@@ -1,0 +1,58 @@
+# Satoshi Forex DEX — Roadmap (proposed)
+
+## Phase 0 — Spec + simulation (now)
+
+- Manifesto, whitepaper (EN + PT), architecture, risks, roadmap.
+- `simulate.py`: multi-currency DLC vault + cross swaps + cost
+  comparison. No funds, no testnet.
+
+## Phase 1 — DLC prototype on Signet
+
+- SATUSD + SATEUR vaults, single-oracle DLC, manual roll, 1 vault per
+  currency, no real value.
+- Prove the payout math and the cross-rate arithmetic on Bitcoin
+  testnet.
+- Success criterion: every row in WHITEPAPER.md §3.3 and §4.2
+  reproduces on Signet.
+
+## Phase 2 — Threshold oracle + rollup testnet
+
+- 5-of-7 FROST oracle with BTC/USD and EUR/USD crosses, auto-roll,
+  mint/redeem on a ZK rollup testnet.
+- First AMM pool: SATEUR/SATUSD. Public testnet, bug bounty.
+- Add SATBRL next — the currency where the bank cost is highest and
+  the advantage is easiest to measure.
+- AMM shoot-out: oracle-re-centred concentrated liquidity vs
+  Curve-style stableswap, decided by simulation before building.
+
+## Phase 3 — Audit + guarded mainnet
+
+- 2 independent audits + formal verification of the payout and
+  cross-rate formulas.
+- Supply cap US$ 100,000 equivalent per currency, in immutable code.
+- Real BTC, real users, limited. SATUSD and SATEUR first.
+
+## Phase 4 — Scale only on evidence
+
+- Per currency: 6 months with no insurance-fund draw and no depeg
+  >1% for >1 hour → cap US$ 1,000,000 for that currency. Another
+  6 months clean → cap US$ 10,000,000.
+- Any insurance draw pauses scaling for that currency until a public
+  post-mortem.
+- Forwards launch in this phase (7 / 30 / 90 days), after spot is
+  proven.
+
+## Phase 5 — Long tail
+
+- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, then SATMXN, SATZAR,
+  SATKRW, SATINR — in liquidity order, each with its own cap ladder
+  and its own oracle diversity review.
+- No further scaling without a second audit after any material change
+  to the oracle set, rollup, or DLC library.
+
+## Gates (hard stops)
+
+- No real BTC before 2 audits + formal verification.
+- No currency launches without its own oracle diversity review.
+- No forwards before spot has 6 clean months.
+- Any insurance-fund draw stops scaling for that currency.
