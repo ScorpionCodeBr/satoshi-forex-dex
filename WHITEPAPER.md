@@ -1,0 +1,557 @@
+# Satoshi Forex DEX (SFD) — Every Fiat, Backed by Bitcoin, Tradable 24/7
+
+**Protocol:** Satoshi Forex DEX
+**Tokens:** SATX — 1 SATX = 1 unit of fiat currency X. SATUSD = US$ 1, SATEUR = € 1, SATBRL = R$ 1, SATJPY = ¥ 1, SATGBP = £ 1, and so on.
+**Hedge-provider position:** BULL2 — a 2x long BTC position, per vault.
+**Status:** Design v0.1 — not deployed, not audited, no token exists, no real funds.
+**Language:** American English. Portuguese version: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md).
+**Predecessor:** Satoshi Dollar (SATD) — this paper generalizes SATD from one currency (USD) to every fiat currency, and adds the Forex DEX. SATD becomes SATUSD, one member of the SATX family.
+
+## Abstract
+
+Satoshi Forex DEX generalizes the Satoshi Dollar vault to any fiat currency and
+turns the family of bitcoin-backed fiat tokens into a foreign-exchange
+market that never closes.
+
+Each SATX token is 1 unit of currency X, backed by bitcoin locked in a DLC
+vault on Bitcoin L1, with the same rules that backed the dollar: a Taproot
+2-of-2 lock (user + hedge provider), a 5-of-7 threshold oracle, a 7-day
+roll, an early roll at ±30%, and an insurance fund. Only the price feed
+changes per currency.
+
+On top of the tokens, SFD is a DEX with two execution paths:
+
+1. **Mint/redeem arbitrage** — burn SATX for BTC, mint SATY with that BTC,
+   at the oracle cross rate. No pool needed, always available, total fee
+   0.20%.
+2. **AMM pools** — SATX/SATY concentrated-liquidity pools centred on the
+   oracle rate, for instant swaps at a 0.05% fee.
+
+The result is a Forex market that is open 24/7/365, settles atomically,
+charges no bank spread and no IOF on the on-chain swap itself, offers
+direct cross pairs without a forced dollar leg, and lets anyone — not only
+banks — hold, hedge, and swap any fiat. The residual trust is the same as
+in SATD and is stated plainly: a 5-of-7 oracle set and the correctness of
+the DLC / ZK / BitVM code.
+
+This paper is a design document, not an investment offer and not financial,
+legal, or tax advice.
+
+---
+
+## 1. The market
+
+The foreign-exchange market is the largest financial market on Earth, by
+an order of magnitude.
+
+| Fact (BIS Triennial Central Bank Survey, April 2025) | Value |
+|---|---|
+| Average daily OTC FX turnover | **US$ 9.6 trillion** (US$ 9.5 trillion in the December 2025 final review) |
+| Change vs April 2022 (US$ 7.5 trillion) | **+28%** in three years |
+| Implied annual turnover | ~**US$ 3.5 quadrillion** |
+| FX turnover vs world GDP | ~**30x** (12x in 1992) |
+| Spot turnover | **US$ 3.0 trillion/day, 31%** of total |
+| FX swaps | **US$ 4.0 trillion/day, 42%** |
+| Outright forwards | **US$ 1.8 trillion/day, 19%** |
+| USD share (one side of trades) | **89.2%** |
+| EUR share | **28.9%** |
+| JPY share | **16.8%** |
+| GBP share | **10.2%** |
+| CNY share | **8.5%** (up from 7.0% in 2022) |
+| Emerging-market currencies, combined | **29%, a record** |
+| Most traded pair, EUR/USD | **21.2%, ~US$ 2.0 trillion/day** |
+| USD/JPY | **14.3%, ~US$ 1.4 trillion/day** |
+| USD/CNY | **8.1%** |
+| Reporting dealers / jurisdictions | 1,100+ banks and dealers, 52 jurisdictions |
+
+Sources: BIS, *Triennial Central Bank Survey of Foreign Exchange and OTC
+Derivatives Markets in 2025* (September 2025) and *BIS Quarterly Review*,
+December 2025, "Global FX markets when hedging takes centre stage".
+Shares add to 200% because every trade involves two currencies.
+
+Three facts matter for this design. First, spot — the product ordinary
+users need — is US$ 3 trillion a day, so even a tiny on-chain share is a
+large market. Second, emerging-market currencies are now 29% of turnover,
+yet they are exactly the currencies banks serve worst: wide spreads, poor
+weekend liquidity, high fees. Third, the market grew 28% in three years
+while its access model did not change at all: banks, brokers, business
+hours, two-day settlement.
+
+## 2. The problem: a US$ 9.6 trillion market with opening hours
+
+### 2.1 It closes
+
+FX shuts on Friday evening (about 22:00 UTC) and reopens Sunday night.
+Bitcoin does not. A crisis, an election result, a central-bank surprise,
+or a war does not wait for Monday — but the price a small holder can
+actually trade at does. Weekend gaps are a real, recurring loss for
+anyone who cannot trade when news breaks, and spreads widen sharply in
+off-hours even on weekdays.
+
+### 2.2 It prices by size
+
+The same EUR/USD trade costs a corporation ~0.05–0.10% in spread and a
+retail user 1–3%, plus fees. In Brazil, a foreign purchase on a card
+carries IOF of **3.5%** (Decree 6,306/2007, art. 15-B, as amended by
+Decree 12,499/2025), on top of the bank's spread. A US$ 10,000
+conversion at a 2% spread + 3.5% IOF costs **US$ 550** before any wire
+fee — 5.5% to move your own money across a border. The toll is not a
+law of nature. It is the price of intermediation.
+
+### 2.3 It settles on trust, in two days
+
+A spot FX trade agreed today typically settles in T+2, through
+correspondent banks. One side pays, the other may fail before delivering
+— Herstatt risk, named after the 1974 failure of Bankhaus Herstatt.
+CLS Bank mitigates it for large members, at a cost, and only for members.
+Everyone else bears it, or pays someone who does.
+
+### 2.4 It needs a bank to enter
+
+No account, no trade. No permission, no hedge. An exporter who wants to
+lock a rate, a freelancer paid in euros who lives in reais, a family
+receiving remittances — all of them must pass a bank's onboarding, fees,
+hours, and, in many countries, capital controls. The market is open to
+institutions and closed, in practice, to people.
+
+### 2.5 The on-chain alternatives so far are permissioned or unbacked
+
+- **Circle StableFX (Arc, 2026):** 24/7 on-chain FX, RFQ pricing, atomic
+  settlement — but for approved institutions, on a company chain, swapping
+  fiat-reserve stablecoins (USDC, EURC, and partner tokens such as BRLA,
+  JPYC) that an issuer can freeze. It modernizes FX for banks. It does
+  not remove the bank.
+- **Synthetix synths (sUSD, sEUR, sJPY…):** proved on-chain forex works,
+  with zero-slippage oracle pricing — but backed by a volatile crypto
+  debt pool, not by bitcoin in a DLC, and with a history of debt-pool
+  and oracle stress.
+- **Curve / Stabull AMMs:** efficient stablecoin-to-stablecoin swaps,
+  but the tokens themselves are fiat-reserve stablecoins. The FX layer
+  is decentralized; the backing is not.
+
+None of them is bitcoin-backed, permissionless, and self-custodied at
+once. That gap is this project.
+
+## 3. The generalization: from SATD to SATX
+
+### 3.1 The theorem, in one paragraph
+
+The Satoshi Dollar vault does not depend on the dollar. It depends on
+three inputs: a mint amount `M` in currency X, a price `P0` of bitcoin
+in currency X, and a hedge provider willing to take the other side.
+Replace USD by any X, replace the BTC/USD feed by a BTC/X feed, and the
+same vault, the same payout formula, the same roll, and the same
+insurance fund produce a token worth exactly 1 unit of X. Nothing else
+changes. That is the whole generalization — and it is why one audit of
+the vault covers every currency, and one liquidity pool design serves
+every pair.
+
+### 3.2 Definition
+
+For each fiat currency X with ISO 4217 code (USD, EUR, BRL, JPY, GBP,
+CHF, CNY, AUD, CAD, MXN, ZAR, KRW, INR, …):
+
+- **SATX** is a token on the ZK rollup. **1 SATX = 1 unit of X**, by
+  construction of the vault below, not by a promise from an issuer.
+- Minting `M` SATX locks `C = M / P0` BTC from the user and the same
+  `C` BTC from a hedge provider (HP), where `P0` is BTC/X at mint.
+  Total locked `T = 2C` BTC, worth `2M` in currency X at entry.
+- At settlement price `P1` (BTC/X), the user receives `M / P1` BTC
+  (worth exactly `M` in currency X) and the HP receives the rest.
+- The HP payoff is a **2x long BTC position in currency X**:
+  `HP return = 2 * (P1 / P0 - 1)`.
+- Range `[0.5x, 2.0x] P0`, roll every 7 days, early roll at ±30%,
+  1-hour TWAP, 5-of-7 FROST oracle — identical to SATD (§4–§6 of the
+  Satoshi Dollar whitepaper, which this paper incorporates by reference).
+- **SATUSD is SATD renamed.** No design change; the dollar vault is the
+  first SATX vault.
+
+### 3.3 Worked example — SATEUR, verified by simulation
+
+Mint **€ 10,000 SATEUR**. Illustrative rates (not live quotes):
+BTC/USD US$ 90,000, EUR/USD 1.08, so BTC/EUR = 90,000 / 1.08 =
+**€ 83,333.33**.
+
+User locks 0.120000 BTC, HP locks 0.120000 BTC. Total 0.240000 BTC
+(€ 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| € 75,000.00 | -10% | 0.133333 BTC = € 10,000 | 0.106667 BTC = € 8,000 | -20.0% |
+| € 91,666.67 | +10% | 0.109091 BTC = € 10,000 | 0.130909 BTC = € 12,000 | +20.0% |
+| € 41,666.67 | -50% | 0.240000 BTC = € 10,000 | 0.000000 BTC = € 0 | -100.0% |
+| € 166,666.67 | +100% | 0.060000 BTC = € 10,000 | 0.180000 BTC = € 30,000 | +200.0% |
+
+The user stays at € 10,000 inside the range. The HP absorbs all
+volatility, leveraged 2x, exactly as in the dollar vault.
+Simulation: `simulate.py` reproduces every row above.
+
+### 3.4 Why one collateral for all currencies matters
+
+- **No fragmentation of trust.** A user does not need to learn a new
+  custodian, bridge, or issuer per currency. The vault is the same.
+- **Capital efficiency.** The HP's BTC can hedge a dollar vault, a euro
+  vault, or a real vault; the protocol routes HP liquidity to the
+  currency where the stability fee is highest.
+- **Cross rates are arithmetic, not a market to bootstrap.** The
+  SATEUR/SATUSD rate is `(BTC/USD) / (BTC/EUR)`. If both pegs hold,
+  the cross holds. A pool adds speed and depth; it is not what makes
+  the cross true.
+
+## 4. The Forex DEX: two execution paths
+
+### 4.1 Path A — Mint/redeem arbitrage (always available, no pool needed)
+
+To swap SATX → SATY:
+
+1. Burn `A` SATX on the rollup.
+2. The vault closes at the current BTC/X TWAP; you receive `A / P_X` BTC.
+3. Mint SATY with that BTC at the current BTC/Y TWAP; you receive
+   `A * (P_Y / P_X)` SATY, minus fees.
+
+The implied cross rate is `P_Y / P_X`. For EUR → USD with the
+illustrative rates above: `P_USD / P_EUR = 90,000 / 83,333.33 = 1.08`.
+So € 10,000 → US$ 10,800 gross.
+
+Fees on this path: redeem 0.10% + mint 0.10% = **0.20%** total.
+On € 10,000 → US$ 10,800 gross, the net is **US$ 10,778.41**.
+Slower than a pool (two vault operations, one rollup round each) but
+always available, even for a pair with no pool at all. It is also the
+arbitrage that keeps every pool honest: if a pool quotes worse than the
+mint/redeem rate by more than the fee difference, arbitrageurs mint
+and redeem against it until it corrects.
+
+### 4.2 Path B — AMM pools (instant, 0.05%)
+
+SATX/SATY concentrated-liquidity pools, centred on the oracle cross
+rate, re-centred automatically as the oracle rate moves. A swap is one
+rollup transaction: instant, atomic, 0.05% fee.
+
+Worked swaps (illustrative rates: EUR/USD 1.08, USD/BRL 5.40,
+EUR/BRL 5.832):
+
+| Swap | Gross | Fee 0.05% | Net |
+|---|---|---|---|
+| 10,000 SATEUR → SATUSD | US$ 10,800.00 | US$ 5.40 | **US$ 10,794.60** |
+| 10,000 SATUSD → SATBRL | R$ 54,000.00 | R$ 27.00 | **R$ 53,973.00** |
+| 10,000 SATEUR → SATBRL (direct) | R$ 58,320.00 | R$ 29.16 | **R$ 58,290.84** |
+
+The direct EUR/BRL swap matters: in traditional FX, EUR/BRL is usually
+routed EUR → USD → BRL, paying two spreads. Here it is one swap, one
+fee. The AMM path beats the mint/redeem path by US$ 16.19 on the
+€ 10,000 → dollar swap above (10,794.60 vs 10,778.41) — which is why
+pools exist — but the mint/redeem path is the backstop that bounds how
+far a pool can deviate.
+
+Liquidity providers earn the 0.05% fee plus a share of mint/redeem fees
+when their pool is the cheapest route. Pool ranges are narrow by design
+(a stablecoin pair moves slowly), so capital efficiency is high; a
+liquidity provider is not taking directional FX risk beyond the peg
+risk of the two tokens, which is the same risk as holding either token.
+
+### 4.3 Atomic settlement
+
+Both paths settle atomically on the rollup: both sides of a swap
+complete in the same transaction, or neither does. There is no T+2,
+no correspondent bank, no Herstatt window. Finality is rollup finality
+(sub-second to seconds, depending on the rollup), anchored to Bitcoin.
+
+### 4.4 Forwards: hedging, not just spot
+
+Spot is US$ 3 trillion a day; forwards are another US$ 1.8 trillion,
+and swaps US$ 4 trillion. A Forex market without forwards serves
+tourists, not exporters. SFD forwards are DLCs with a future
+settlement date:
+
+- An exporter expecting € 100,000 in 90 days locks EUR/BRL at today's
+  rate, illustratively 5.832, for settlement in 90 days: a guaranteed
+  R$ 583,200.
+- If spot at settlement is 6.20, the exporter receives R$ 583,200
+  instead of R$ 620,000 — the cost of certainty. If spot is 5.40, it
+  receives R$ 583,200 instead of R$ 540,000 — the hedge paid.
+- The forward is a DLC between the hedger and an HP, with the same
+  2-of-2 lock and oracle settlement, plus a premium paid to the HP for
+  the 90-day commitment. No margin calls: both sides are fully
+  collateralized at inception, so a move against the HP cannot produce
+  a default — it produces a smaller payout, bounded by the DLC range,
+  with rolls if the move exceeds ±30% before maturity.
+
+Forwards launch after spot is proven (see roadmap §10). They are the
+feature that turns SFD from a swap venue into a treasury tool.
+
+## 5. Oracle: one BTC feed, many FX crosses
+
+The oracle problem grows with the currency list, so the design splits
+it in two:
+
+1. **BTC/X for liquid pairs** (USD, EUR, JPY, GBP, BRL, …): direct
+   BTC/X spot from the same exchange set as SATD (Binance, Coinbase,
+   Kraken, Bitstamp, plus a local exchange where the pair is liquid,
+   e.g. a Brazilian exchange for BTC/BRL). Median, 1-hour TWAP,
+   1% outlier rejection, 5-of-7 FROST.
+2. **BTC/X for thin pairs, via cross:** `BTC/X = BTC/USD × USD/X`,
+   where USD/X comes from the central-bank reference rate (ECB euro
+   reference, Fed H.10, Banco Central do Brasil PTAX, and equivalents)
+   plus the median of two commercial FX data feeds. The cross is
+   computed independently by each oracle; a source more than 0.5% from
+   the median is discarded for that round.
+
+Settlement and roll prices use the 1-hour TWAP; the AMM re-centring
+uses a 5-minute TWAP, so a pool cannot be dragged by a single print.
+Circuit breaker (same as SATD): a >20% BTC move in 1 hour pauses
+minting for 1 hour and requires 6-of-7 signatures for settlement.
+
+Residual risk, stated plainly: the oracle set is the trust point for
+every currency at once. A 5-of-7 collusion on BTC/USD corrupts every
+SATX vault; a collusion on one FX cross corrupts only that currency's
+vaults. Diversifying oracle operators, jurisdictions, and data sources
+per currency is therefore not polish — it is the security model.
+
+## 6. Advantages — investigated, with numbers
+
+1. **24/7/365.** The market never closes. Weekend gaps, Friday-evening
+   shutdowns, and holiday closures disappear. A holder can exit or
+   hedge at 3 a.m. on a Sunday at the same fee as on a Tuesday.
+2. **Atomic settlement, no Herstatt risk.** T+2 and correspondent
+   banking become one transaction. Counterparty failure during the
+   settlement window is impossible by construction.
+3. **No bank spread.** Protocol swap fee 0.05% (AMM) or 0.20%
+   (mint/redeem). Retail bank spreads of 1–3% are not competed with —
+   they are removed.
+4. **No IOF levied on the on-chain swap.** The protocol charges no
+   IOF, because no bank FX operation takes place in the swap. (This is
+   a statement about what the protocol collects, not tax advice: when
+   you convert SATX to fiat in a bank account, your jurisdiction's
+   taxes — including IOF on the bank leg, where applicable — may apply.
+   See §9 and RISKS.md.)
+5. **Direct crosses, no dollar detour.** EUR/BRL, JPY/BRL, EUR/JPY
+   trade directly at the cross rate, paying one fee instead of two
+   spreads. In traditional FX, most exotic crosses are priced through
+   USD precisely because direct liquidity is thin.
+6. **Any fiat, same rules.** Emerging-market currencies are 29% of
+   global turnover and the worst served by banks. SATBRL, SATMXN,
+   SATZAR, SATINR get the same vault as SATUSD. The long tail is not
+   an afterthought; it is where the advantage is largest.
+7. **Self-custody and no de-banking.** SATX lives in your wallet.
+   No account to freeze, no broker to halt trading, no state to
+   de-bank you at the protocol level. Redemption is in BTC, not in a
+   bank promise.
+8. **Micro-FX is viable.** A US$ 50 remittance pays 0.05% (US$ 0.03
+   on the AMM path), not a US$ 25–50 wire fee. Remittances, freelance
+   payments, and small hedges become economical.
+9. **Programmable money.** Payroll in the worker's currency, automatic
+   DCA between currencies, treasury rules in code ("if EUR/BRL crosses
+   6.00, hedge 50%"), forwards that settle themselves. FX becomes a
+   function call, not a phone call to a dealing desk.
+10. **Transparent backing, in real time.** Every vault's BTC is on
+    Bitcoin L1, verifiable by anyone, at any time. Compare a bank's
+    quarterly FX reserve disclosure. Proof of backing is a query, not
+    a report.
+11. **Hedging for the people who need it.** An exporter, an importer,
+    a student abroad, a family split across two countries — all of them
+    face FX risk today and almost none of them can buy a forward from a
+    bank. SFD forwards ( §4.4) are the same contract, without a
+    minimum ticket or a relationship manager.
+12. **Composability.** SATX is a token: it can be lent, used as
+    collateral, streamed, or split, on the same rollup, without leaving
+    the system. A dollar, a euro, and a real become Lego pieces in the
+    same wallet.
+13. **No weekend spread widening.** Spreads do not widen on Friday
+    evening because there is no Friday evening. The fee is a parameter,
+    not a function of a dealer's fear.
+14. **One audit, every currency.** The vault math is currency-agnostic
+    (§3.1). Auditing the vault once audits the mechanism for all
+    SATX. New currencies are a price feed and a parameter set, not a
+    new trusted system.
+
+### Cost comparison — US$ 10,000, USD → BRL (illustrative)
+
+| Route | Cost | Net received |
+|---|---|---|
+| Bank: 2% spread + 3.5% IOF (Brazil, card/cash FX) | US$ 550.00 (5.50%) | R$ 51,030.00 at 5.40* |
+| SFD AMM: 0.05% swap fee | US$ 5.00 (0.05%) | R$ 53,973.00 |
+| SFD mint/redeem: 0.20% | US$ 20.00 (0.20%) | R$ 53,892.00 |
+| **Saving, AMM vs bank** | **US$ 545.00** | **+R$ 2,943.00** |
+
+\* Bank leg shown gross of any wire fee; wire fees make the bank route
+worse. Rates illustrative (USD/BRL 5.40); bank spreads vary by bank,
+amount, and channel. The point is the order of magnitude: a 0.05%
+protocol fee against a 5.5% intermediated cost is a 100x difference,
+and it is the same percentage for US$ 50 as for US$ 5 million.
+
+## 7. Fees and insurance, per currency
+
+Fees are identical for every SATX (same as SATD):
+
+| Fee | Rate |
+|---|---|
+| Mint | 0.10% |
+| Redeem | 0.10% |
+| AMM swap | 0.05% |
+| Stability fee to HP | 1–8% APY, default 3%, algorithmic by HP liquidity |
+| Forward premium | Set by HP competition per maturity (forwards launch in Phase 4) |
+
+For € 10,000 SATEUR over 30 days: mint € 10.00 + stability
+€ 24.66 + redeem € 10.00 = **€ 44.66** — the same arithmetic as
+SATD, in euros.
+
+Insurance is **per currency**, not pooled across currencies: each SATX
+has its own fund targeting 5% of that currency's supply, held in BTC
+in a separate DLC vault with the same oracle set, funded by 50% of
+that currency's mint/redeem fees + 20% of its stability fee. A gap
+crash in BTC/BRL does not drain the euro fund, and vice versa. If a
+currency's fund is exhausted, the shortfall is shared pro-rata by
+holders of that currency only, at redemption — transparent, stated in
+advance, never socialized across currencies.
+
+## 8. Parameters (v0.1 — same for every SATX)
+
+| Parameter | Value |
+|---|---|
+| Collateral per side | 100% of minted value (200% total locked) |
+| DLC range | [0.5x, 2.0x] P0 |
+| Roll cycle | 7 days |
+| Early-roll trigger | ±30% from P0 |
+| Oracle threshold | 5-of-7 FROST, 6-of-7 in stress |
+| Oracle TWAP | 1 hour (settlement/roll); 5 minutes (AMM re-centring) |
+| Mint / redeem fee | 0.10% each |
+| AMM swap fee | 0.05% |
+| Stability fee | 1–8% APY, default 3% |
+| Insurance target | 5% of that currency's supply |
+| Forced-exit window | 7 days |
+| Supply caps (phased, per currency) | US$ 100k equiv. → US$ 1M → US$ 10M (see §10) |
+
+## 9. Risks
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| 5-of-7 oracle collusion (BTC/USD) | Low, core residual risk | Independent oracles, public keys/feeds, 6-of-7 in stress, dispute pause; corrupts all currencies at once, so this set gets the strongest diversity requirement |
+| Oracle collusion/error on one FX cross | Low–medium | Cross computed from central-bank reference + 2 commercial feeds, 0.5% outlier rejection; corrupts only that currency |
+| Flash crash >50% in <1h, before roll | Low | ±30% early roll, 1h TWAP, 5% per-currency insurance fund, pro-rata haircut as last resort |
+| HP liquidity dries up for one currency (no one wants 2x long in a bear market, or in a thin currency) | Medium | Stability fee rises to 8% APY automatically; mint pauses for that currency, redeem stays open; other currencies unaffected |
+| Thin AMM pool for an exotic pair | Medium at launch | Mint/redeem path always available as backstop; pools launch in liquidity order (§10), not all at once |
+| DLC / Taproot implementation bug | Medium | Rust DLC library, 2 independent audits, formal verification of payout math, bug bounty, phased caps |
+| ZK rollup / BitVM2 bug or sequencer censorship | Medium | Forced exit to L1 in 7 days; rollup holds no BTC; DLC still needs oracle signature |
+| SATX depegs on secondary markets if redeem is slow | Low | Redeem is on-chain and permissionless; arbitrage in §4.1; redeem fee only 0.10% |
+| Regulatory / tax | Uncertain, varies by jurisdiction | No fiat, no bank, no issuer holding user funds; mint/redeem/swap is a smart-contract interaction. **Holding or swapping SATX does not remove tax or reporting duties where you live.** Legal and tax review needed per jurisdiction before any public launch. This paper is not legal or tax advice. |
+| A currency's government restricts its FX market | Medium for some currencies | Protocol cannot be switched off per currency by a government, but local off-ramps can be. Users in that jurisdiction face local law; the protocol does not promise access to fiat in that jurisdiction. |
+
+Full risk register: [RISKS.md](RISKS.md).
+
+## 10. Roadmap (proposed)
+
+- **Phase 0 — Spec + simulation (now):** this whitepaper, the manifesto,
+  `simulate.py` (multi-currency vault + cross swaps + cost comparison).
+  No funds, no testnet.
+- **Phase 1 — DLC prototype on Signet:** SATUSD + SATEUR vaults,
+  single-oracle DLC, manual roll, 1 vault per currency, no real value.
+  Prove the payout math and the cross-rate arithmetic on Bitcoin testnet.
+- **Phase 2 — Threshold oracle + rollup testnet:** 5-of-7 FROST oracle
+  with BTC/USD and EUR/USD crosses, auto-roll, mint/redeem on a ZK
+  rollup testnet, first AMM pool (SATEUR/SATUSD). Public testnet, bug
+  bounty. Add SATBRL next — the currency where the bank cost is
+  highest and the advantage is easiest to measure.
+- **Phase 3 — Audit + guarded mainnet:** 2 independent audits + formal
+  verification of the payout and cross-rate formulas. Supply cap
+  US$ 100,000 equivalent per currency in immutable code. Real BTC,
+  real users, limited. SATUSD and SATEUR first.
+- **Phase 4 — Scale only on evidence:** 6 months with no insurance-fund
+  draw and no depeg >1% for >1 hour, per currency → cap US$ 1,000,000
+  for that currency. Another 6 months clean → cap US$ 10,000,000.
+  Any insurance draw pauses scaling for that currency until a public
+  post-mortem. Forwards ( §4.4) launch in this phase, after spot is
+  proven.
+- **Phase 5 — Long tail:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
+  then SATMXN, SATZAR, SATKRW, SATINR, in liquidity order, each with
+  its own cap ladder and its own oracle diversity review. No further
+  scaling without a second audit after any material change to the
+  oracle set, rollup, or DLC library.
+
+## 11. Comparison
+
+| | SFD (this design) | Circle StableFX | Synthetix synths | Curve / Stabull |
+|---|---|---|---|---|
+| Backing | BTC in DLC on L1 | Fiat reserves at issuer | SNX debt pool | Fiat-reserve stablecoins |
+| BTC leaves L1? | No | n/a (no BTC) | No (different collateral) | n/a |
+| Custodian / issuer can freeze? | No | Yes, issuer | No, but debt-pool risk | Yes, at token issuer |
+| Permissionless? | Yes | No — approved institutions | Yes | Yes (for swapping) |
+| Any fiat? | Yes, same vault per currency | Partner tokens only | Listed synths only | Listed stablecoins only |
+| 24/7 atomic settlement | Yes | Yes | Yes | Yes |
+| Direct crosses without USD leg | Yes | Via RFQ | Yes | Via pools |
+| Forwards | Planned (§4.4) | No (spot settlement) | No | No |
+| Governance / admin | None, immutable | Company | DAO token | DAO / company |
+| Live in production? | No — design only | Yes, testnet/mainnet 2026, institutional | Yes | Yes |
+
+## 12. Open decisions
+
+1. **Name / tickers:** confirmed by Álesson 2026-12-07 — Satoshi Forex DEX (SFD); tokens SATX. SATUSD replaces SATD.
+2. **Rollup choice:** Alpen Strata vs Citrea vs a custom BitVM2 rollup
+   (decides the bridge proof, not the DLC or cross math). Inherited
+   from SATD, still open.
+3. **BULL2:** tradable token or internal accounting only? Tradable
+   brings more HP liquidity per currency, but a second token to
+   maintain per currency — or one BULL2 across currencies, with the
+   currency risk pooled? Undecided; needs modelling.
+4. **Launch order of currencies:** SATUSD + SATEUR first is proposed,
+   SATBRL second for the cost-advantage proof. If contributors from
+   another currency community arrive first, order can change — the
+   vault does not care.
+5. **AMM design:** concentrated liquidity re-centred on the oracle
+   (proposed) vs a Curve-style stableswap invariant with an oracle
+   peg. The re-centring design is simpler to reason about; the
+   stableswap design has more production history. Needs a simulation
+   shoot-out before Phase 2.
+6. **Build or publish as a proposal first?** The SATD / BTCDOWN pattern
+   was: whitepaper + simulation in public, invite contributors. The
+   same pattern fits here, with phased caps and audits before any real
+   BTC.
+
+---
+
+## Appendix A — formulas
+
+```
+C  = M / P0                user lock and HP lock (BTC), per currency X
+T  = 2C                    total locked (BTC)
+User(P1) = M / P1          BTC to user at settlement
+HP(P1)   = T - M / P1      BTC to HP at settlement
+HP return = 2 * (P1 / P0 - 1)
+Roll trigger: |P / P0 - 1| >= 0.30
+Range: 0.5 * P0 <= P1 <= 2.0 * P0
+Cross rate SATX -> SATY: P_Y / P_X     (BTC/Y divided by BTC/X)
+  e.g. EUR -> USD: 90,000 / 83,333.33 = 1.08
+  e.g. EUR -> BRL: BTC/BRL / BTC/EUR = 486,000 / 83,333.33 = 5.832
+AMM swap net: gross * (1 - 0.0005)
+Mint/redeem swap net: gross * (1 - 0.001) * (1 - 0.001)
+Stability fee (30d): M * 0.03 * 30 / 365
+```
+
+## Appendix B — references
+
+- Bank for International Settlements (2025), *Triennial Central Bank
+  Survey of Foreign Exchange and Over-the-counter (OTC) Derivatives
+  Markets in 2025*, September 2025 — FX turnover US$ 9.6 trillion/day,
+  April 2025. https://www.bis.org/statistics/rpfx25.htm
+- BIS Quarterly Review, December 2025, "Global FX markets when hedging
+  takes centre stage" — final turnover US$ 9.5 trillion/day, currency
+  shares, instrument split.
+- Satoshi Dollar whitepaper v0.1 (ScorpionCodeBr/satoshi-dollar),
+  WHITEPAPER.md §4–§6 — DLC vault, oracle, rollover, fees. Incorporated
+  by reference for the SATX vault.
+- Circle, StableFX on Arc (2026) — institutional on-chain FX, RFQ +
+  atomic settlement, permissioned. Used in §2.5 / §11 as the
+  permissioned counterpoint.
+- Synthetix docs — synthetic fiat (sUSD, sEUR, sJPY) and debt-pool model.
+- Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
+  12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
+  (card purchases abroad, cash FX, prepaid travel cards, remittances).
+
+## Disclaimer
+
+This is a design document, not an investment offer and not financial,
+legal, or tax advice. SATX tokens do not exist as deployed tokens. No
+funds should be sent to any address claiming to be SATX. The design has
+not been audited. The numbers are simulations on the stated assumptions
+— including illustrative FX rates (EUR/USD 1.08, USD/BRL 5.40) that are
+not live quotes — not guarantees. Swapping tokens on-chain does not
+remove tax or reporting obligations in your jurisdiction.

@@ -1,0 +1,569 @@
+# Satoshi Forex DEX (SFD) — Toda Fiat, Lastreada em Bitcoin, Negociável 24/7
+
+**Protocolo:** Satoshi Forex DEX
+**Tokens:** SATX — 1 SATX = 1 unidade da moeda fiat X. SATUSD = US$ 1, SATEUR = € 1, SATBRL = R$ 1, SATJPY = ¥ 1, SATGBP = £ 1, e assim por diante.
+**Posição do provedor de hedge:** BULL2 — uma posição 2x comprada em BTC, por cofre.
+**Status:** Projeto v0.1 — não implantado, não auditado, nenhum token existe, nenhum fundo real.
+**Idioma:** português. Versão em inglês americano: [WHITEPAPER.md](WHITEPAPER.md).
+**Antecessor:** Satoshi Dollar (SATD) — este paper generaliza o SATD de uma moeda (USD) para toda moeda fiat e acrescenta o Forex DEX. O SATD passa a ser o SATUSD, um membro da família SATX.
+
+## Resumo
+
+O Satoshi Forex DEX generaliza o cofre do Satoshi Dollar para qualquer moeda
+fiat e transforma a família de tokens fiat lastreados em bitcoin num
+mercado de câmbio que nunca fecha.
+
+Cada token SATX é 1 unidade da moeda X, lastreado por bitcoin travado num
+cofre DLC no Bitcoin L1, com as mesmas regras que lastreavam o dólar: trava
+Taproot 2-de-2 (usuário + provedor de hedge), oráculo de limite 5-de-7,
+rolagem de 7 dias, rolagem antecipada a ±30% e fundo de seguro. Só o preço
+de referência muda por moeda.
+
+Sobre os tokens, o SFD é um DEX com dois caminhos de execução:
+
+1. **Arbitragem por cunhagem/resgate** — queime SATX por BTC, cunhe SATY
+   com esse BTC, pela taxa cruzada do oráculo. Sem pool, sempre disponível,
+   taxa total de 0,20%.
+2. **Pools AMM** — pools de liquidez concentrada SATX/SATY centrados na
+   taxa do oráculo, para trocas instantâneas com taxa de 0,05%.
+
+O resultado é um mercado de câmbio aberto 24/7/365, com liquidação
+atômica, sem spread de banco e sem IOF na troca on-chain em si, com pares
+cruzados diretos sem perna forçada em dólar, e que permite a qualquer um —
+não só a bancos — manter, proteger e trocar qualquer fiat. A confiança
+residual é a mesma do SATD e é declarada abertamente: um conjunto de
+oráculos 5-de-7 e a correção do código DLC / ZK / BitVM.
+
+Este paper é um documento de projeto, não uma oferta de investimento nem
+consultoria financeira, jurídica ou tributária.
+
+---
+
+## 1. O mercado
+
+O mercado de câmbio é o maior mercado financeiro da Terra, por uma ordem
+de grandeza.
+
+| Fato (Pesquisa Trienal do BIS, abril de 2025) | Valor |
+|---|---|
+| Giro médio diário de câmbio OTC | **US$ 9,6 trilhões** (US$ 9,5 trilhões na revisão final de dezembro de 2025) |
+| Variação vs abril de 2022 (US$ 7,5 trilhões) | **+28%** em três anos |
+| Giro anual implícito | ~**US$ 3,5 quatrilhões** |
+| Giro de câmbio vs PIB mundial | ~**30x** (12x em 1992) |
+| Giro à vista (spot) | **US$ 3,0 trilhões/dia, 31%** do total |
+| Swaps cambiais | **US$ 4,0 trilhões/dia, 42%** |
+| Contratos a termo (forwards) | **US$ 1,8 trilhão/dia, 19%** |
+| Participação do USD (um lado dos negócios) | **89,2%** |
+| Participação do EUR | **28,9%** |
+| Participação do JPY | **16,8%** |
+| Participação do GBP | **10,2%** |
+| Participação do CNY | **8,5%** (era 7,0% em 2022) |
+| Moedas de mercados emergentes, juntas | **29%, recorde** |
+| Par mais negociado, EUR/USD | **21,2%, ~US$ 2,0 trilhões/dia** |
+| USD/JPY | **14,3%, ~US$ 1,4 trilhão/dia** |
+| USD/CNY | **8,1%** |
+| Bancos / jurisdições participantes | mais de 1.100 bancos e dealers, 52 jurisdições |
+
+Fontes: BIS, *Triennial Central Bank Survey of Foreign Exchange and OTC
+Derivatives Markets in 2025* (setembro de 2025) e *BIS Quarterly Review*,
+dezembro de 2025, "Global FX markets when hedging takes centre stage".
+As participações somam 200% porque todo negócio envolve duas moedas.
+
+Três fatos importam para este projeto. Primeiro, o mercado à vista — o
+produto que o usuário comum precisa — é de US$ 3 trilhões por dia, então
+mesmo uma fatia on-chain minúscula é um mercado grande. Segundo, as moedas
+de mercados emergentes já são 29% do giro e são exatamente as moedas que
+os bancos pior atendem: spreads largos, pouca liquidez de fim de semana,
+taxas altas. Terceiro, o mercado cresceu 28% em três anos enquanto seu
+modelo de acesso não mudou em nada: bancos, corretoras, horário comercial,
+liquidação em dois dias.
+
+## 2. O problema: um mercado de US$ 9,6 trilhões com horário de funcionamento
+
+### 2.1 Ele fecha
+
+O câmbio fecha na sexta à noite (cerca de 22h UTC) e reabre no domingo à
+noite. O Bitcoin não fecha. Uma crise, um resultado eleitoral, uma surpresa
+de banco central ou uma guerra não espera segunda-feira — mas o preço pelo
+qual um pequeno detentor consegue de fato negociar, sim. Os gaps de fim de
+semana são uma perda real e recorrente para quem não pode negociar quando
+a notícia sai, e os spreads alargam muito fora do horário comercial, mesmo
+em dias de semana.
+
+### 2.2 Ele cobra por tamanho
+
+O mesmo negócio EUR/USD custa a uma empresa ~0,05–0,10% de spread e a um
+usuário de varejo 1–3%, mais taxas. No Brasil, uma compra no exterior no
+cartão carrega **IOF de 3,5%** (Decreto 6.306/2007, art. 15-B, com a redação
+do Decreto 12.499/2025), além do spread do banco. Uma conversão de
+US$ 10.000 com spread de 2% + IOF de 3,5% custa **US$ 550** antes de
+qualquer tarifa de remessa — 5,5% para mover o próprio dinheiro através
+de uma fronteira. O pedágio não é uma lei da natureza. É o preço da
+intermediação.
+
+### 2.3 Ele liquida na confiança, em dois dias
+
+Um negócio de câmbio à vista fechado hoje tipicamente liquida em D+2, por
+bancos correspondentes. Um lado paga, o outro pode falhar antes de entregar
+— risco Herstatt, nome da falência do Bankhaus Herstatt em 1974. O CLS Bank
+o mitiga para grandes membros, a um custo, e só para membros. Todos os
+outros arcam com ele, ou pagam alguém que arca.
+
+### 2.4 Ele exige um banco para entrar
+
+Sem conta, sem negócio. Sem permissão, sem hedge. Um exportador que quer
+travar uma taxa, um freelancer pago em euros que vive em reais, uma família
+que recebe remessas — todos precisam passar pelo cadastro, pelas taxas,
+pelos horários e, em muitos países, pelos controles de capital de um banco.
+O mercado é aberto para instituições e fechado, na prática, para pessoas.
+
+### 2.5 As alternativas on-chain até agora são permissionadas ou sem lastro
+
+- **StableFX da Circle (Arc, 2026):** câmbio on-chain 24/7, preço por
+  cotação (RFQ), liquidação atômica — mas para instituições aprovadas,
+  numa chain de empresa, trocando stablecoins de reserva fiat (USDC, EURC
+  e tokens parceiros como BRLA e JPYC) que um emissor pode congelar. Ela
+  moderniza o câmbio para bancos. Não remove o banco.
+- **Synths da Synthetix (sUSD, sEUR, sJPY…):** provaram que o câmbio
+  on-chain funciona, com preço por oráculo e zero slippage — mas com
+  lastro num pool de dívida cripto volátil, não em bitcoin num DLC, e com
+  histórico de estresse no pool de dívida e no oráculo.
+- **AMMs Curve / Stabull:** trocas eficientes entre stablecoins, mas os
+  próprios tokens são stablecoins de reserva fiat. A camada de câmbio é
+  descentralizada; o lastro, não.
+
+Nenhuma delas é lastreada em bitcoin, sem permissão e com autocustódia ao
+mesmo tempo. Essa lacuna é este projeto.
+
+## 3. A generalização: de SATD para SATX
+
+### 3.1 O teorema, em um parágrafo
+
+O cofre do Satoshi Dollar não depende do dólar. Ele depende de três
+entradas: um valor cunhado `M` na moeda X, um preço `P0` do bitcoin na
+moeda X e um provedor de hedge disposto a ficar do outro lado. Troque USD
+por qualquer X, troque o preço BTC/USD por um preço BTC/X, e o mesmo cofre,
+a mesma fórmula de pagamento, a mesma rolagem e o mesmo fundo de seguro
+produzem um token que vale exatamente 1 unidade de X. Nada mais muda. Essa
+é toda a generalização — e é por isso que uma auditoria do cofre cobre
+todas as moedas, e um projeto de pool de liquidez serve todos os pares.
+
+### 3.2 Definição
+
+Para cada moeda fiat X com código ISO 4217 (USD, EUR, BRL, JPY, GBP, CHF,
+CNY, AUD, CAD, MXN, ZAR, KRW, INR, …):
+
+- **SATX** é um token no rollup ZK. **1 SATX = 1 unidade de X**, por
+  construção do cofre abaixo, não por promessa de um emissor.
+- Cunhar `M` SATX trava `C = M / P0` BTC do usuário e o mesmo `C` BTC de
+  um provedor de hedge (HP), onde `P0` é BTC/X na cunhagem. Total travado
+  `T = 2C` BTC, no valor de `2M` na moeda X na entrada.
+- Na liquidação ao preço `P1` (BTC/X), o usuário recebe `M / P1` BTC
+  (no valor exato de `M` na moeda X) e o HP recebe o resto.
+- O pagamento do HP é uma **posição 2x comprada em BTC na moeda X**:
+  `retorno do HP = 2 * (P1 / P0 - 1)`.
+- Faixa `[0,5x, 2,0x] P0`, rolagem a cada 7 dias, rolagem antecipada a
+  ±30%, TWAP de 1 hora, oráculo FROST 5-de-7 — idêntico ao SATD (§4–§6 do
+  whitepaper do Satoshi Dollar, incorporado aqui por referência).
+- **SATUSD é o SATD renomeado.** Sem mudança de projeto; o cofre do dólar
+  é o primeiro cofre SATX.
+
+### 3.3 Exemplo — SATEUR, verificado por simulação
+
+Cunhe **€ 10.000 SATEUR**. Taxas ilustrativas (não são cotações ao vivo):
+BTC/USD US$ 90.000, EUR/USD 1,08, logo BTC/EUR = 90.000 / 1,08 =
+**€ 83.333,33**.
+
+O usuário trava 0,120000 BTC, o HP trava 0,120000 BTC. Total 0,240000 BTC
+(€ 20.000).
+
+| Preço BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| € 75.000,00 | -10% | 0,133333 BTC = € 10.000 | 0,106667 BTC = € 8.000 | -20,0% |
+| € 91.666,67 | +10% | 0,109091 BTC = € 10.000 | 0,130909 BTC = € 12.000 | +20,0% |
+| € 41.666,67 | -50% | 0,240000 BTC = € 10.000 | 0,000000 BTC = € 0 | -100,0% |
+| € 166.666,67 | +100% | 0,060000 BTC = € 10.000 | 0,180000 BTC = € 30.000 | +200,0% |
+
+O usuário fica em € 10.000 dentro da faixa. O HP absorve toda a
+volatilidade, com alavancagem 2x, exatamente como no cofre do dólar.
+Simulação: `simulate.py` reproduz todas as linhas acima.
+
+### 3.4 Por que um só colateral para todas as moedas importa
+
+- **Sem fragmentação de confiança.** O usuário não precisa aprender um
+  novo custodiante, ponte ou emissor por moeda. O cofre é o mesmo.
+- **Eficiência de capital.** O BTC do HP pode proteger um cofre em dólar,
+  em euro ou em real; o protocolo direciona a liquidez de HP para a moeda
+  onde a taxa de estabilidade é maior.
+- **As taxas cruzadas são aritmética, não um mercado a criar.** A taxa
+  SATEUR/SATUSD é `(BTC/USD) / (BTC/EUR)`. Se os dois pegs se mantêm, o
+  cruzamento se mantém. Um pool dá velocidade e profundidade; não é o que
+  torna o cruzamento verdadeiro.
+
+## 4. O Forex DEX: dois caminhos de execução
+
+### 4.1 Caminho A — Arbitragem por cunhagem/resgate (sempre disponível, sem pool)
+
+Para trocar SATX → SATY:
+
+1. Queime `A` SATX no rollup.
+2. O cofre fecha ao TWAP atual de BTC/X; você recebe `A / P_X` BTC.
+3. Cunhe SATY com esse BTC ao TWAP atual de BTC/Y; você recebe
+   `A * (P_Y / P_X)` SATY, menos as taxas.
+
+A taxa cruzada implícita é `P_Y / P_X`. Para EUR → USD com as taxas
+ilustrativas: `P_USD / P_EUR = 90.000 / 83.333,33 = 1,08`.
+Logo € 10.000 → US$ 10.800 brutos.
+
+Taxas neste caminho: resgate 0,10% + cunhagem 0,10% = **0,20%** no total.
+Em € 10.000 → US$ 10.800 brutos, o líquido é **US$ 10.778,41**.
+Mais lento que um pool (duas operações de cofre), mas sempre disponível,
+mesmo para um par sem pool. É também a arbitragem que mantém todo pool
+honesto: se um pool cota pior que a taxa de cunhagem/resgate por mais que
+a diferença de taxas, arbitradores cunham e resgatam contra ele até
+corrigir.
+
+### 4.2 Caminho B — Pools AMM (instantâneo, 0,05%)
+
+Pools de liquidez concentrada SATX/SATY, centrados na taxa cruzada do
+oráculo, recentrados automaticamente conforme a taxa do oráculo se move.
+Uma troca é uma transação no rollup: instantânea, atômica, taxa de 0,05%.
+
+Trocas (taxas ilustrativas: EUR/USD 1,08, USD/BRL 5,40, EUR/BRL 5,832):
+
+| Troca | Bruto | Taxa 0,05% | Líquido |
+|---|---|---|---|
+| 10.000 SATEUR → SATUSD | US$ 10.800,00 | US$ 5,40 | **US$ 10.794,60** |
+| 10.000 SATUSD → SATBRL | R$ 54.000,00 | R$ 27,00 | **R$ 53.973,00** |
+| 10.000 SATEUR → SATBRL (direto) | R$ 58.320,00 | R$ 29,16 | **R$ 58.290,84** |
+
+A troca direta EUR/BRL importa: no câmbio tradicional, EUR/BRL costuma
+ser roteado EUR → USD → BRL, pagando dois spreads. Aqui é uma troca, uma
+taxa. O caminho AMM supera o caminho de cunhagem/resgate em US$ 16,19 na
+troca de € 10.000 → dólar acima (10.794,60 vs 10.778,41) — por isso os
+pools existem — mas o caminho de cunhagem/resgate é a retaguarda que
+limita o quanto um pool pode se desviar.
+
+Provedores de liquidez ganham a taxa de 0,05% mais uma parte das taxas de
+cunhagem/resgate quando seu pool é a rota mais barata. As faixas dos pools
+são estreitas por projeto (um par de stablecoins se move devagar), então
+a eficiência de capital é alta; um provedor de liquidez não assume risco
+direcional de câmbio além do risco de peg dos dois tokens, que é o mesmo
+risco de manter qualquer um dos tokens.
+
+### 4.3 Liquidação atômica
+
+Os dois caminhos liquidam atomicamente no rollup: os dois lados de uma
+troca se completam na mesma transação, ou nenhum se completa. Não há D+2,
+banco correspondente ou janela Herstatt. A finalidade é a finalidade do
+rollup (menos de um segundo a segundos, conforme o rollup), ancorada no
+Bitcoin.
+
+### 4.4 Contratos a termo: hedge, não só à vista
+
+O mercado à vista é de US$ 3 trilhões por dia; os contratos a termo são
+mais US$ 1,8 trilhão, e os swaps, US$ 4 trilhões. Um mercado de câmbio
+sem contratos a termo serve turistas, não exportadores. Os contratos a
+termo do SFD são DLCs com data futura de liquidação:
+
+- Um exportador que espera € 100.000 em 90 dias trava EUR/BRL à taxa de
+  hoje, ilustrativamente 5,832, para liquidação em 90 dias: R$ 583.200
+  garantidos.
+- Se o preço à vista na liquidação for 6,20, o exportador recebe
+  R$ 583.200 em vez de R$ 620.000 — o custo da certeza. Se for 5,40,
+  recebe R$ 583.200 em vez de R$ 540.000 — o hedge pagou.
+- O contrato a termo é um DLC entre o hedger e um HP, com a mesma trava
+  2-de-2 e liquidação por oráculo, mais um prêmio pago ao HP pelo
+  compromisso de 90 dias. Sem chamadas de margem: os dois lados são
+  totalmente colateralizados na origem, então um movimento contra o HP
+  não produz inadimplência — produz um pagamento menor, limitado pela
+  faixa do DLC, com rolagens se o movimento passar de ±30% antes do
+  vencimento.
+
+Os contratos a termo são lançados depois que o mercado à vista for provado
+(veja o roteiro, §10). São o recurso que transforma o SFD de um local de
+trocas numa ferramenta de tesouraria.
+
+## 5. Oráculo: um preço de BTC, muitos cruzamentos de câmbio
+
+O problema do oráculo cresce com a lista de moedas, então o projeto o
+divide em dois:
+
+1. **BTC/X para pares líquidos** (USD, EUR, JPY, GBP, BRL, …): BTC/X à
+   vista direto do mesmo conjunto de exchanges do SATD (Binance, Coinbase,
+   Kraken, Bitstamp, mais uma exchange local onde o par é líquido, por
+   exemplo uma exchange brasileira para BTC/BRL). Mediana, TWAP de 1 hora,
+   rejeição de outliers de 1%, FROST 5-de-7.
+2. **BTC/X para pares finos, via cruzamento:** `BTC/X = BTC/USD × USD/X`,
+   onde USD/X vem da taxa de referência do banco central (referência do
+   euro do BCE, H.10 do Fed, PTAX do Banco Central do Brasil e
+   equivalentes) mais a mediana de dois provedores comerciais de dados de
+   câmbio. O cruzamento é calculado de forma independente por cada oráculo;
+   uma fonte a mais de 0,5% da mediana é descartada naquela rodada.
+
+Os preços de liquidação e rolagem usam o TWAP de 1 hora; a recentragem do
+AMM usa um TWAP de 5 minutos, para que um pool não seja arrastado por uma
+única cotação. Disjuntor (igual ao SATD): um movimento de BTC maior que 20%
+em 1 hora pausa a cunhagem por 1 hora e exige 6 de 7 assinaturas para a
+liquidação.
+
+Risco residual, declarado abertamente: o conjunto de oráculos é o ponto
+de confiança de todas as moedas ao mesmo tempo. Um conluio 5-de-7 sobre o
+BTC/USD corrompe todos os cofres SATX; um conluio sobre um cruzamento de
+câmbio corrompe só os cofres daquela moeda. Diversificar operadores,
+jurisdições e fontes de dados por moeda, portanto, não é acabamento — é o
+modelo de segurança.
+
+## 6. Vantagens — investigadas, com números
+
+1. **24/7/365.** O mercado nunca fecha. Gaps de fim de semana, fechamento
+   de sexta à noite e feriados desaparecem. Um detentor pode sair ou se
+   proteger às 3h da manhã de um domingo com a mesma taxa de uma terça.
+2. **Liquidação atômica, sem risco Herstatt.** D+2 e bancos correspondentes
+   viram uma transação. A falha da contraparte durante a janela de
+   liquidação é impossível por construção.
+3. **Sem spread de banco.** Taxa de troca do protocolo de 0,05% (AMM) ou
+   0,20% (cunhagem/resgate). Spreads de varejo de 1–3% não são competidos
+   — são removidos.
+4. **Sem IOF cobrado na troca on-chain.** O protocolo não cobra IOF,
+   porque nenhuma operação de câmbio bancária ocorre na troca. (Isto é
+   uma afirmação sobre o que o protocolo cobra, não consultoria
+   tributária: quando você converte SATX para fiat numa conta bancária,
+   os impostos da sua jurisdição — incluindo o IOF na perna bancária,
+   quando aplicável — podem incidir. Veja §9 e RISKS.md.)
+5. **Cruzamentos diretos, sem desvio pelo dólar.** EUR/BRL, JPY/BRL,
+   EUR/JPY são negociados direto à taxa cruzada, pagando uma taxa em vez
+   de dois spreads. No câmbio tradicional, a maioria dos cruzamentos
+   exóticos é precificada via USD justamente porque a liquidez direta é
+   fina.
+6. **Qualquer fiat, com as mesmas regras.** As moedas de mercados
+   emergentes são 29% do giro global e as piores atendidas pelos bancos.
+   SATBRL, SATMXN, SATZAR, SATINR têm o mesmo cofre que o SATUSD. A
+   cauda longa não é um detalhe; é onde a vantagem é maior.
+7. **Autocustódia e sem desbancarização.** O SATX vive na sua carteira.
+   Sem conta para congelar, sem corretora para travar a negociação, sem
+   Estado para desbancarizá-lo no nível do protocolo. O resgate é em BTC,
+   não numa promessa de banco.
+8. **Microcâmbio viável.** Uma remessa de US$ 50 paga 0,05% (US$ 0,03 no
+   caminho AMM), não uma tarifa de US$ 25–50. Remessas, pagamentos de
+   freelancers e pequenos hedges passam a ser econômicos.
+9. **Dinheiro programável.** Folha de pagamento na moeda do trabalhador,
+   DCA automático entre moedas, regras de tesouraria em código ("se EUR/BRL
+   cruzar 6,00, proteja 50%"), contratos a termo que se liquidam sozinhos.
+   O câmbio vira uma chamada de função, não uma ligação para uma mesa.
+10. **Lastro transparente, em tempo real.** O BTC de cada cofre está no
+    Bitcoin L1, verificável por qualquer um, a qualquer momento. Compare
+    com a divulgação trimestral de reservas de um banco. A prova de lastro
+    é uma consulta, não um relatório.
+11. **Hedge para quem precisa.** Um exportador, um importador, um estudante
+    no exterior, uma família dividida entre dois países — todos enfrentam
+    risco cambial hoje e quase nenhum consegue comprar um contrato a termo
+    num banco. Os contratos a termo do SFD (§4.4) são o mesmo contrato,
+    sem ticket mínimo nem gerente de relacionamento.
+12. **Componibilidade.** O SATX é um token: pode ser emprestado, usado como
+    colateral, transmitido por streaming ou fracionado, no mesmo rollup,
+    sem sair do sistema. Um dólar, um euro e um real viram peças de Lego
+    na mesma carteira.
+13. **Sem alargamento de spread no fim de semana.** Os spreads não alargam
+    na sexta à noite porque não há sexta à noite. A taxa é um parâmetro,
+    não uma função do medo de um dealer.
+14. **Uma auditoria, todas as moedas.** A matemática do cofre não depende
+    da moeda (§3.1). Auditar o cofre uma vez audita o mecanismo para todos
+    os SATX. Moedas novas são um preço de referência e um conjunto de
+    parâmetros, não um novo sistema confiável.
+
+### Comparação de custo — US$ 10.000, USD → BRL (ilustrativo)
+
+| Rota | Custo | Líquido recebido |
+|---|---|---|
+| Banco: 2% de spread + 3,5% de IOF (Brasil, câmbio em cartão/dinheiro) | US$ 550,00 (5,50%) | R$ 51.030,00 a 5,40* |
+| SFD AMM: taxa de troca de 0,05% | US$ 5,00 (0,05%) | R$ 53.973,00 |
+| SFD cunhagem/resgate: 0,20% | US$ 20,00 (0,20%) | R$ 53.892,00 |
+| **Economia, AMM vs banco** | **US$ 545,00** | **+R$ 2.943,00** |
+
+\* Perna bancária mostrada bruta de qualquer tarifa de remessa; as tarifas
+tornam a rota bancária pior. Taxas ilustrativas (USD/BRL 5,40); os spreads
+de banco variam por banco, valor e canal. O ponto é a ordem de grandeza:
+uma taxa de protocolo de 0,05% contra um custo intermediado de 5,5% é uma
+diferença de 100x, e é o mesmo percentual para US$ 50 e para US$ 5 milhões.
+
+## 7. Taxas e seguro, por moeda
+
+As taxas são idênticas para todo SATX (iguais às do SATD):
+
+| Taxa | Alíquota |
+|---|---|
+| Cunhagem | 0,10% |
+| Resgate | 0,10% |
+| Troca AMM | 0,05% |
+| Taxa de estabilidade ao HP | 1–8% ao ano, padrão 3%, algorítmica conforme a liquidez de HP |
+| Prêmio de contrato a termo | Definido pela concorrência entre HPs por vencimento (contratos a termo lançados na Fase 4) |
+
+Para € 10.000 SATEUR em 30 dias: cunhagem € 10,00 + estabilidade
+€ 24,66 + resgate € 10,00 = **€ 44,66** — a mesma aritmética do SATD,
+em euros.
+
+O seguro é **por moeda**, não compartilhado entre moedas: cada SATX tem
+seu próprio fundo com meta de 5% da oferta daquela moeda, mantido em BTC
+num cofre DLC separado com o mesmo conjunto de oráculos, financiado por
+50% das taxas de cunhagem/resgate daquela moeda + 20% da sua taxa de
+estabilidade. Um crash com gap em BTC/BRL não drena o fundo do euro, e
+vice-versa. Se o fundo de uma moeda se esgotar, o déficit é compartilhado
+proporcionalmente pelos detentores daquela moeda apenas, no resgate —
+transparente, declarado antecipadamente, nunca socializado entre moedas.
+
+## 8. Parâmetros (v0.1 — iguais para todo SATX)
+
+| Parâmetro | Valor |
+|---|---|
+| Colateral por lado | 100% do valor cunhado (200% no total travado) |
+| Faixa do DLC | [0,5x, 2,0x] P0 |
+| Ciclo de rolagem | 7 dias |
+| Gatilho de rolagem antecipada | ±30% de P0 |
+| Limite do oráculo | FROST 5-de-7, 6-de-7 sob estresse |
+| TWAP do oráculo | 1 hora (liquidação/rolagem); 5 minutos (recentragem do AMM) |
+| Taxa de cunhagem / resgate | 0,10% cada |
+| Taxa de troca AMM | 0,05% |
+| Taxa de estabilidade | 1–8% ao ano, padrão 3% |
+| Meta do seguro | 5% da oferta daquela moeda |
+| Janela de saída forçada | 7 dias |
+| Tetos de oferta (por fase, por moeda) | US$ 100 mil equiv. → US$ 1 mi → US$ 10 mi (veja §10) |
+
+## 9. Riscos
+
+| Risco | Probabilidade | Mitigação |
+|---|---|---|
+| Conluio 5-de-7 no oráculo (BTC/USD) | Baixa, mas o principal risco residual | Oráculos independentes, chaves e preços públicos, 6-de-7 sob estresse, pausa para disputa; corrompe todas as moedas de uma vez, então este conjunto tem o requisito de diversidade mais forte |
+| Conluio/erro do oráculo num cruzamento de câmbio | Baixa–média | Cruzamento a partir de taxa de referência de banco central + 2 fontes comerciais, rejeição de outliers de 0,5%; corrompe só aquela moeda |
+| Crash relâmpago >50% em <1h, antes da rolagem | Baixa | Rolagem antecipada a ±30%, TWAP de 1h, fundo de seguro de 5% por moeda, desconto proporcional como último recurso |
+| Liquidez de HP seca para uma moeda | Média | Taxa de estabilidade sobe para 8% ao ano automaticamente; cunhagem pausa naquela moeda, resgate fica aberto; outras moedas não são afetadas |
+| Pool AMM fino para um par exótico | Média no lançamento | Caminho de cunhagem/resgate sempre disponível como retaguarda; pools são lançados em ordem de liquidez (§10), não todos de uma vez |
+| Bug de implementação DLC / Taproot | Média | Biblioteca DLC em Rust, 2 auditorias independentes, verificação formal da matemática de pagamento, bug bounty, tetos por fase |
+| Bug no rollup ZK / BitVM2 ou censura do sequenciador | Média | Saída forçada para L1 em 7 dias; o rollup não guarda BTC; o DLC ainda exige a assinatura do oráculo |
+| SATX perde o peg em mercados secundários se o resgate for lento | Baixa | Resgate on-chain e sem permissão; arbitragem em §4.1; taxa de resgate de só 0,10% |
+| Regulatório / tributário | Incerto, varia por jurisdição | Sem fiat, sem banco, sem emissor guardando fundos de usuários; cunhagem/resgate/troca é uma interação com contrato inteligente. **Manter ou trocar SATX não remove obrigações tributárias ou de reporte onde você mora.** Revisão jurídica e tributária por jurisdição antes de qualquer lançamento público. Este paper não é consultoria jurídica ou tributária. |
+| O governo de uma moeda restringe seu mercado de câmbio | Média para algumas moedas | O protocolo não pode ser desligado por moeda por um governo, mas as rampas de saída locais podem. Usuários nessa jurisdição enfrentam a lei local; o protocolo não promete acesso a fiat nessa jurisdição. |
+
+Registro completo de riscos: [RISKS.md](RISKS.md).
+
+## 10. Roteiro (proposto)
+
+- **Fase 0 — Especificação + simulação (agora):** este whitepaper, o
+  manifesto, `simulate.py` (cofre multi-moeda + trocas cruzadas +
+  comparação de custo). Sem fundos, sem testnet.
+- **Fase 1 — Protótipo DLC na Signet:** cofres SATUSD + SATEUR, DLC com
+  oráculo único, rolagem manual, 1 cofre por moeda, sem valor real.
+  Provar a matemática de pagamento e a aritmética da taxa cruzada na
+  testnet do Bitcoin.
+- **Fase 2 — Oráculo de limite + testnet de rollup:** oráculo FROST 5-de-7
+  com cruzamentos BTC/USD e EUR/USD, rolagem automática, cunhagem/resgate
+  na testnet de um rollup ZK, primeiro pool AMM (SATEUR/SATUSD). Testnet
+  pública, bug bounty. Acrescentar o SATBRL em seguida — a moeda onde o
+  custo bancário é maior e a vantagem é mais fácil de medir.
+- **Fase 3 — Auditoria + mainnet guardada:** 2 auditorias independentes +
+  verificação formal das fórmulas de pagamento e de taxa cruzada. Teto de
+  oferta de US$ 100.000 equivalentes por moeda, em código imutável. BTC
+  real, usuários reais, limitado. SATUSD e SATEUR primeiro.
+- **Fase 4 — Escalar só com evidência:** 6 meses sem saque do fundo de
+  seguro e sem perda de peg >1% por >1 hora, por moeda → teto de
+  US$ 1.000.000 para aquela moeda. Mais 6 meses limpos → teto de
+  US$ 10.000.000. Qualquer saque do seguro pausa a escalada daquela moeda
+  até um post-mortem público. Os contratos a termo (§4.4) são lançados
+  nesta fase, depois que o mercado à vista for provado.
+- **Fase 5 — Cauda longa:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
+  depois SATMXN, SATZAR, SATKRW, SATINR, em ordem de liquidez, cada um
+  com sua própria escada de tetos e sua própria revisão de diversidade
+  de oráculos. Sem mais escalada sem uma segunda auditoria após qualquer
+  mudança relevante no conjunto de oráculos, no rollup ou na biblioteca DLC.
+
+## 11. Comparação
+
+| | SFD (este projeto) | StableFX da Circle | Synths da Synthetix | Curve / Stabull |
+|---|---|---|---|---|
+| Lastro | BTC em DLC no L1 | Reservas fiat no emissor | Pool de dívida SNX | Stablecoins de reserva fiat |
+| BTC sai do L1? | Não | n/d (sem BTC) | Não (outro colateral) | n/d |
+| Custodiante / emissor pode congelar? | Não | Sim, o emissor | Não, mas há risco do pool de dívida | Sim, no emissor do token |
+| Sem permissão? | Sim | Não — instituições aprovadas | Sim | Sim (para trocar) |
+| Qualquer fiat? | Sim, mesmo cofre por moeda | Só tokens parceiros | Só synths listados | Só stablecoins listadas |
+| Liquidação atômica 24/7 | Sim | Sim | Sim | Sim |
+| Cruzamentos diretos sem perna em USD | Sim | Via RFQ | Sim | Via pools |
+| Contratos a termo | Planejado (§4.4) | Não (liquidação à vista) | Não | Não |
+| Governança / admin | Nenhuma, imutável | Empresa | Token de DAO | DAO / empresa |
+| Em produção? | Não — só projeto | Sim, testnet/mainnet em 2026, institucional | Sim | Sim |
+
+## 12. Decisões em aberto
+
+1. **Nome / tickers:** confirmado por Álesson em 07/12/2026 — Satoshi Forex DEX (SFD); tokens SATX. SATUSD substitui SATD.
+2. **Escolha do rollup:** Alpen Strata vs Citrea vs rollup BitVM2 próprio
+   (decide a prova da ponte, não a matemática do DLC ou do cruzamento).
+   Herdado do SATD, ainda em aberto.
+3. **BULL2:** token negociável ou contabilidade interna? Negociável traz
+   mais liquidez de HP por moeda, mas um segundo token para manter por
+   moeda — ou um BULL2 para todas as moedas, com o risco cambial
+   agrupado? Indeciso; precisa de modelagem.
+4. **Ordem de lançamento das moedas:** SATUSD + SATEUR primeiro é a
+   proposta, SATBRL em segundo para a prova da vantagem de custo. Se
+   contribuidores da comunidade de outra moeda chegarem primeiro, a ordem
+   pode mudar — o cofre não se importa.
+5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
+   (proposta) vs invariante stableswap estilo Curve com peg de oráculo.
+   O projeto de recentragem é mais simples de analisar; o stableswap tem
+   mais histórico em produção. Precisa de uma disputa por simulação antes
+   da Fase 2.
+6. **Construir ou publicar como proposta primeiro?** O padrão do SATD /
+   BTCDOWN foi: whitepaper + simulação em público, convidar
+   contribuidores. O mesmo padrão serve aqui, com tetos por fase e
+   auditorias antes de qualquer BTC real.
+
+---
+
+## Apêndice A — fórmulas
+
+```
+C  = M / P0                trava do usuário e do HP (BTC), por moeda X
+T  = 2C                    total travado (BTC)
+Usuário(P1) = M / P1       BTC para o usuário na liquidação
+HP(P1)   = T - M / P1      BTC para o HP na liquidação
+Retorno do HP = 2 * (P1 / P0 - 1)
+Gatilho de rolagem: |P / P0 - 1| >= 0,30
+Faixa: 0,5 * P0 <= P1 <= 2,0 * P0
+Taxa cruzada SATX -> SATY: P_Y / P_X     (BTC/Y dividido por BTC/X)
+  ex. EUR -> USD: 90.000 / 83.333,33 = 1,08
+  ex. EUR -> BRL: BTC/BRL / BTC/EUR = 486.000 / 83.333,33 = 5,832
+Troca AMM líquida: bruto * (1 - 0,0005)
+Troca por cunhagem/resgate líquida: bruto * (1 - 0,001) * (1 - 0,001)
+Taxa de estabilidade (30d): M * 0,03 * 30 / 365
+```
+
+## Apêndice B — referências
+
+- Bank for International Settlements (2025), *Triennial Central Bank
+  Survey of Foreign Exchange and Over-the-counter (OTC) Derivatives
+  Markets in 2025*, setembro de 2025 — giro de câmbio de US$ 9,6 trilhões/dia,
+  abril de 2025. https://www.bis.org/statistics/rpfx25.htm
+- BIS Quarterly Review, dezembro de 2025, "Global FX markets when hedging
+  takes centre stage" — giro final de US$ 9,5 trilhões/dia, participações
+  por moeda, divisão por instrumento.
+- Whitepaper do Satoshi Dollar v0.1 (ScorpionCodeBr/satoshi-dollar),
+  WHITEPAPER.md §4–§6 — cofre DLC, oráculo, rolagem, taxas. Incorporado
+  por referência para o cofre SATX.
+- Circle, StableFX na Arc (2026) — câmbio on-chain institucional, RFQ +
+  liquidação atômica, permissionado. Usado em §2.5 / §11 como contraponto
+  permissionado.
+- Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
+  de pool de dívida.
+- Brasil, Decreto 6.306/2007, art. 15-B, com a redação do Decreto
+  12.499/2025 — IOF de 3,5% sobre operações de câmbio para pessoas físicas
+  (compras no exterior no cartão, câmbio em espécie, cartões pré-pagos de
+  viagem, remessas).
+
+## Aviso legal
+
+Isto é um documento de projeto, não uma oferta de investimento nem
+consultoria financeira, jurídica ou tributária. Os tokens SATX não existem
+como tokens implantados. Nenhum fundo deve ser enviado para nenhum endereço
+que afirme ser SATX. O projeto não foi auditado. Os números são simulações
+sob premissas declaradas — incluindo taxas de câmbio ilustrativas (EUR/USD
+1,08, USD/BRL 5,40) que não são cotações ao vivo — não são garantias.
+Trocar tokens on-chain não remove obrigações tributárias ou de reporte na
+sua jurisdição.

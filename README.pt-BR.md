@@ -1,0 +1,146 @@
+# Satoshi Forex DEX (SFD)
+
+**Toda fiat, lastreada em bitcoin. Todo par, negociável às 3h da manhã de um domingo. Todo detentor, seu próprio banco.**
+
+1 SATX = 1 unidade da moeda fiat X — SATUSD = US$ 1, SATEUR = € 1,
+SATBRL = R$ 1, SATJPY = ¥ 1, SATGBP = £ 1. O BTC nunca sai do Bitcoin.
+Não há banco, custodiante, corretora ou empresa no controle.
+
+> **Status: Projeto v0.1 — não implantado, não auditado, nenhum token existe, nenhum fundo real.**
+> Este repositório contém um manifesto, um paper e uma simulação. Não envie fundos para nenhum endereço que afirme ser SATX.
+
+Versão em inglês: [README.md](README.md) · Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) · Paper completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) · [WHITEPAPER.md](WHITEPAPER.md)
+
+## Por quê
+
+O câmbio movimenta **US$ 9,6 trilhões por dia** (Pesquisa Trienal do BIS,
+abril de 2025) — cerca de US$ 3,5 quatrilhões por ano, ~30x o PIB mundial.
+É o maior mercado da Terra. E, para uma pessoa comum, ele fecha nos fins
+de semana, cobra por tamanho (uma empresa paga ~0,1% de spread, um
+trabalhador paga 1–3%, mais 3,5% de IOF em compras no exterior no Brasil),
+liquida em dois dias por bancos correspondentes e só é acessível com conta
+em banco.
+
+O Satoshi Forex DEX generaliza o cofre do [Satoshi Dollar](https://github.com/ScorpionCodeBr/satoshi-dollar)
+— uma moeda, o dólar — para **toda moeda fiat**, e transforma a família de
+tokens fiat lastreados em bitcoin num Forex DEX que nunca fecha.
+
+## Como funciona
+
+1. **Um cofre, qualquer moeda.** Cunhe `M` SATX travando `M / P0` BTC
+   (você) + o mesmo valor (um provedor de hedge) num cofre DLC Taproot
+   2-de-2 no Bitcoin L1, onde `P0` é BTC/X. Na liquidação, você sempre
+   recebe de volta BTC no valor de `M`; o provedor fica com o resto —
+   uma posição 2x comprada em BTC. Faixa [0,5x, 2,0x], rolagem a cada
+   7 dias ou antecipada a ±30%. A matemática do cofre não depende da
+   moeda: auditá-la uma vez audita todas as moedas.
+2. **Duas formas de trocar.** **Pools AMM** (SATX/SATY, centrados na taxa
+   de câmbio do oráculo, taxa de 0,05%, uma transação, atômica) para
+   velocidade — ou **cunhagem/resgate** (queime SATX por BTC, cunhe SATY,
+   0,20% no total) como retaguarda que funciona para qualquer par, mesmo
+   sem pool, e limita o quanto um pool pode se desviar.
+3. **Cruzamentos diretos.** SATEUR → SATBRL direto pela taxa cruzada
+   (EUR/BRL 5,832 no exemplo), sem desvio forçado pelo dólar, sem spread
+   duplo.
+4. **Oráculo minimizado.** 5 de 7 oráculos independentes (limite FROST),
+   TWAP de 1 hora, BTC/USD das grandes exchanges, cruzamentos finos a
+   partir de taxas de referência de bancos centrais + fontes comerciais.
+   O conjunto de oráculos é a confiança residual, declarada abertamente
+   — não escondida.
+
+## Exemplo — verificado por simulação
+
+Cunhe **€ 10.000 SATEUR** a BTC/EUR € 83.333,33 (ilustrativo: BTC/USD
+US$ 90.000, EUR/USD 1,08). Você trava 0,12 BTC, o provedor trava 0,12 BTC.
+
+- BTC cai 10%: você fica com **0,133333 BTC = € 10.000**. Provedor: € 8.000 (-20%).
+- BTC sobe 10%: você fica com **0,109091 BTC = € 10.000**. Provedor: € 12.000 (+20%).
+- BTC cai 50%: você fica com todos os 0,24 BTC = € 10.000. Provedor: € 0.
+
+Troca **10.000 SATEUR → SATUSD** a 1,08: bruto US$ 10.800, taxa AMM
+US$ 5,40, líquido **US$ 10.794,60**. Troca **10.000 SATEUR → SATBRL**
+direto a 5,832: bruto R$ 58.320, taxa R$ 29,16, líquido **R$ 58.290,84**.
+
+Comparação de custo, **US$ 10.000 → BRL**: banco (2% de spread + 3,5% de
+IOF) custa US$ 550 e entrega R$ 51.030. O SFD AMM custa US$ 5 e entrega
+R$ 53.973 — **US$ 545 economizados**. Taxas ilustrativas; os spreads de
+banco variam. O ponto é a ordem de grandeza.
+
+## Vantagens, em resumo
+
+Negociação 24/7/365 · liquidação atômica, sem risco Herstatt · sem spread
+de banco · sem IOF cobrado na troca on-chain em si · cruzamentos diretos
+sem perna em dólar · qualquer fiat com as mesmas regras, incluindo moedas
+de mercados emergentes (29% do giro global, as piores atendidas pelos
+bancos) · autocustódia, sem desbancarização · microcâmbio viável (uma
+remessa de US$ 50 paga 0,05%, não uma tarifa de US$ 25) · programável
+(folha de pagamento, DCA, regras de tesouraria em código) · contratos a
+termo para exportadores/importadores (Fase 4) · lastro transparente,
+verificável no Bitcoin L1 em tempo real.
+
+Uma ressalva honesta, repetida no paper: trocar tokens on-chain não
+remove obrigações tributárias ou de reporte onde você mora. Quando você
+converte SATX para fiat num banco, os impostos daquela jurisdição podem
+se aplicar. Isto não é consultoria tributária.
+
+## Limites honestos
+
+O SFD é **de confiança minimizada, não 100% sem confiança**. Essa
+afirmação seria falsa para qualquer peg fiat, porque o preço fiat é um
+dado externo. A confiança residual é o conluio de 5 de 7 oráculos e um
+bug crítico no código DLC, do rollup ZK ou do BitVM2. Também não há
+implantação ativa, auditoria, nem garantia de que os números se
+mantenham em produção. A oferta é liberada em tetos imutáveis por moeda
+— US$ 100 mil, depois US$ 1 milhão, depois US$ 10 milhões equivalentes
+— só após auditorias e histórico operacional limpo. Veja
+[WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) e [RISKS.md](RISKS.md).
+
+## Rodar a simulação
+
+A matemática do cofre, as trocas cruzadas, a comparação de custo, o hedge
+a termo e as taxas do paper são verificadas por `simulate.py`. Sem
+chamadas de rede, sem fundos reais.
+
+```bash
+python3 simulate.py
+```
+
+Ele imprime a tabela de liquidação SATEUR, as três trocas AMM, a troca
+por cunhagem/resgate (líquido US$ 10.778,41), a comparação banco vs SFD
+de US$ 545, o hedge a termo de € 100.000 (R$ 583.200 garantidos) e o total
+de taxas de € 44,66 — tudo igual ao paper.
+
+## Repositório
+
+| Arquivo | O que é |
+|---|---|
+| [MANIFESTO.md](MANIFESTO.md) | Por que isto existe, em linguagem simples |
+| [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) | Manifesto, português |
+| [WHITEPAPER.md](WHITEPAPER.md) | Projeto completo, inglês americano |
+| [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) | Projeto completo, português |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Cofres, oráculo, rollup, DEX |
+| [RISKS.md](RISKS.md) | Registro completo de riscos |
+| [ROADMAP.md](ROADMAP.md) | Fases 0–5 e travas rígidas |
+| [README.md](README.md) | Este arquivo, inglês |
+| [README.pt-BR.md](README.pt-BR.md) | Este arquivo |
+| [simulate.py](simulate.py) | Simulação multi-moeda (verificada) |
+| [LICENSE](LICENSE) | MIT |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Como contribuir |
+| [SECURITY.md](SECURITY.md) | Como reportar vulnerabilidades |
+
+## Decisões em aberto
+
+- **Nome / tickers:** confirmado — Satoshi Forex DEX (SFD); tokens SATX; SATUSD substitui SATD.
+- **Rollup:** Alpen Strata vs Citrea vs rollup BitVM2 próprio.
+- **BULL2:** token negociável ou contabilidade interna — por moeda, ou um token para todas as moedas?
+- **Ordem de lançamento:** SATUSD + SATEUR primeiro, SATBRL em segundo (proposta).
+- **Projeto do AMM:** liquidez concentrada recentrada no oráculo vs stableswap estilo Curve — precisa de uma disputa por simulação.
+
+## Aviso legal
+
+Isto é um documento de projeto, não uma oferta de investimento nem
+consultoria financeira, jurídica ou tributária. Os tokens SATX não existem
+como tokens implantados. O projeto não foi auditado. Os números são
+simulações sob premissas declaradas, incluindo taxas de câmbio ilustrativas
+(EUR/USD 1,08, USD/BRL 5,40) que não são cotações ao vivo — não são
+garantias. Nunca envie fundos para nenhum endereço que afirme ser SATX.

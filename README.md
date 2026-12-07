@@ -1,0 +1,144 @@
+# Satoshi Forex DEX (SFD)
+
+**Every fiat, backed by bitcoin. Every pair, tradable at 3 a.m. on a Sunday. Every holder, their own bank.**
+
+1 SATX = 1 unit of fiat currency X — SATUSD = US$ 1, SATEUR = € 1,
+SATBRL = R$ 1, SATJPY = ¥ 1, SATGBP = £ 1. The BTC never leaves
+Bitcoin. There is no bank, no custodian, no broker, and no company
+in control.
+
+> **Status: Design v0.1 — not deployed, not audited, no token exists, no real funds.**
+> This repo holds a manifesto, a paper, and a simulation. Do not send funds to any address claiming to be SATX.
+
+Portuguese version: [README.pt-BR.md](README.pt-BR.md) · Manifesto: [MANIFESTO.md](MANIFESTO.md) · Full design: [WHITEPAPER.md](WHITEPAPER.md) · [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md)
+
+## Why
+
+Foreign exchange moves **US$ 9.6 trillion per day** (BIS Triennial Survey,
+April 2025) — about US$ 3.5 quadrillion a year, ~30x world GDP. It is the
+largest market on Earth. And for an ordinary person it is closed on
+weekends, priced by size (a corporation pays ~0.1% spread, a worker pays
+1–3%, plus 3.5% IOF on foreign purchases in Brazil), settled in two days
+through correspondent banks, and accessible only with a bank account.
+
+Satoshi Forex DEX generalizes the [Satoshi Dollar](https://github.com/ScorpionCodeBr/satoshi-dollar)
+vault — one currency, USD — to **every fiat currency**, and turns the
+family of bitcoin-backed fiat tokens into a Forex DEX that never closes.
+
+## How it works
+
+1. **One vault, any currency.** Mint `M` SATX by locking `M / P0` BTC
+   (you) + the same amount (a hedge provider) in a Taproot 2-of-2 DLC
+   vault on Bitcoin L1, where `P0` is BTC/X. At settlement you always
+   get `M` worth of BTC back; the provider takes the rest — a 2x long
+   BTC position. Range [0.5x, 2.0x], roll every 7 days or early at ±30%.
+   The vault math is currency-agnostic: auditing it once audits every
+   currency.
+2. **Two ways to swap.** **AMM pools** (SATX/SATY, centred on the
+   oracle cross rate, 0.05% fee, one transaction, atomic) for speed —
+   or **mint/redeem** (burn SATX for BTC, mint SATY, 0.20% total) as a
+   backstop that works for any pair, even one with no pool, and bounds
+   how far a pool can deviate.
+3. **Direct crosses.** SATEUR → SATBRL directly at the cross rate
+   (EUR/BRL 5.832 in the worked example), no forced detour through the
+   dollar, no double spread.
+4. **Oracle, minimized.** 5-of-7 independent oracles (FROST threshold),
+   1-hour TWAP, BTC/USD from major exchanges, thin FX crosses from
+   central-bank reference rates + commercial feeds. The oracle set is
+   the residual trust, stated plainly — not hidden.
+
+## Worked example — verified by simulation
+
+Mint **€ 10,000 SATEUR** at BTC/EUR € 83,333.33 (illustrative:
+BTC/USD US$ 90,000, EUR/USD 1.08). You lock 0.12 BTC, the provider
+locks 0.12 BTC.
+
+- BTC falls 10%: you keep **0.133333 BTC = € 10,000**. Provider: € 8,000 (-20%).
+- BTC rises 10%: you keep **0.109091 BTC = € 10,000**. Provider: € 12,000 (+20%).
+- BTC falls 50%: you keep all 0.24 BTC = € 10,000. Provider: € 0.
+
+Swap **10,000 SATEUR → SATUSD** at 1.08: gross US$ 10,800, AMM fee
+US$ 5.40, net **US$ 10,794.60**. Swap **10,000 SATEUR → SATBRL**
+direct at 5.832: gross R$ 58,320, fee R$ 29.16, net **R$ 58,290.84**.
+
+Cost comparison, **US$ 10,000 → BRL**: bank (2% spread + 3.5% IOF)
+costs US$ 550 and nets R$ 51,030. SFD AMM costs US$ 5 and nets
+R$ 53,973 — **US$ 545 saved**. Rates illustrative; bank spreads vary.
+The point is the order of magnitude.
+
+## Advantages, in short
+
+24/7/365 trading · atomic settlement, no Herstatt risk · no bank spread
+· no IOF levied on the on-chain swap itself · direct crosses without a
+dollar leg · any fiat on the same rules, including emerging-market
+currencies (29% of global turnover, worst served by banks) ·
+self-custody, no de-banking · micro-FX viable (a US$ 50 remittance pays
+0.05%, not a US$ 25 wire fee) · programmable (payroll, DCA, treasury
+rules in code) · forwards for exporters/importers (Phase 4) ·
+transparent backing, verifiable on Bitcoin L1 in real time.
+
+One honest caveat, repeated in the paper: swapping tokens on-chain does
+not remove tax or reporting duties where you live. When you convert
+SATX to fiat in a bank, that jurisdiction's taxes may apply. This is
+not tax advice.
+
+## Honest limits
+
+SFD is **trust-minimized, not 100% trustless**. That claim would be
+false for any fiat peg, because the fiat price is external data. The
+residual trust is 5-of-7 oracle collusion and a critical bug in the
+DLC, ZK rollup, or BitVM2 code. There is also no live deployment, no
+audit, and no guarantee the numbers hold in production. Supply is
+phased in immutable per-currency caps — US$ 100k, then US$ 1M, then
+US$ 10M equivalent — only after audits and clean operating history.
+See [WHITEPAPER.md](WHITEPAPER.md) §9–§10 and [RISKS.md](RISKS.md).
+
+## Run the simulation
+
+The vault math, cross swaps, cost comparison, forward hedge, and fees
+in the whitepaper (§3.3, §4.2, §4.4, §6, §7) are verified by
+`simulate.py`. No network calls, no real funds.
+
+```bash
+python3 simulate.py
+```
+
+It prints the SATEUR settlement table, the three AMM swaps, the
+mint/redeem swap (net US$ 10,778.41), the US$ 545 bank-vs-SFD
+comparison, the € 100,000 forward hedge (R$ 583,200 guaranteed), and
+the € 44.66 fee total — all matching the whitepaper.
+
+## Repository
+
+| File | What it is |
+|---|---|
+| [MANIFESTO.md](MANIFESTO.md) | Why this exists, in plain language |
+| [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) | Manifesto, Portuguese |
+| [WHITEPAPER.md](WHITEPAPER.md) | Full design, American English |
+| [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) | Full design, Portuguese |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Vaults, oracle, rollup, DEX |
+| [RISKS.md](RISKS.md) | Full risk register |
+| [ROADMAP.md](ROADMAP.md) | Phases 0–5 and hard gates |
+| [README.md](README.md) | This file |
+| [README.pt-BR.md](README.pt-BR.md) | This file, Portuguese |
+| [simulate.py](simulate.py) | Multi-currency simulation (verified) |
+| [LICENSE](LICENSE) | MIT |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
+| [SECURITY.md](SECURITY.md) | How to report vulnerabilities |
+
+## Open decisions
+
+- **Name / tickers:** confirmed — Satoshi Forex DEX (SFD); tokens SATX; SATUSD replaces SATD.
+- **Rollup:** Alpen Strata vs Citrea vs a custom BitVM2 rollup.
+- **BULL2:** tradable token or internal accounting only — per currency, or one token across currencies?
+- **Launch order:** SATUSD + SATEUR first, SATBRL second (proposed).
+- **AMM design:** oracle-re-centred concentrated liquidity vs Curve-style stableswap — needs a simulation shoot-out.
+
+## Disclaimer
+
+This is a design document, not an investment offer and not financial,
+legal, or tax advice. SATX tokens do not exist as deployed tokens. The
+design has not been audited. Numbers are simulations on stated
+assumptions, including illustrative FX rates (EUR/USD 1.08, USD/BRL
+5.40) that are not live quotes — not guarantees. Never send funds to
+any address claiming to be SATX.
