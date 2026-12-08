@@ -22,8 +22,11 @@
 - First AMM pool: SATEUR/SATUSD. Public testnet, bug bounty.
 - Add SATBRL next — the currency where the bank cost is highest and
   the advantage is easiest to measure.
-- AMM shoot-out: oracle-re-centred concentrated liquidity vs
-  Curve-style stableswap, decided by simulation before building.
+- AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
+  `simulate.py`): no design dominates — CL cheapest in-range but
+  hard-caps, high-A stableswap drains at near-peg prices; hybrid
+  (CL primary + stableswap fallback + mint/redeem backstop) DECIDED
+  by Álesson 2026-12-07. First AMM pool will be built as the hybrid.
 
 ## Phase 3 — Audit + guarded mainnet
 

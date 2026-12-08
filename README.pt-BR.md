@@ -134,7 +134,7 @@ de taxas de € 44,66 — tudo igual ao paper.
 - **Rollup:** Alpen Strata vs Citrea vs rollup BitVM2 próprio.
 - **BULL2:** token negociável ou contabilidade interna — por moeda, ou um token para todas as moedas?
 - **Ordem de lançamento:** SATUSD + SATEUR primeiro, SATBRL em segundo (proposta).
-- **Projeto do AMM:** liquidez concentrada recentrada no oráculo vs stableswap estilo Curve — precisa de uma disputa por simulação.
+- **Projeto do AMM:** decidido por Álesson em 07/12/2026 — híbrido: liquidez concentrada recentrada no oráculo como rota principal, stableswap estilo Curve como retaguarda, cunhagem/resgate como último recurso (disputa em WHITEPAPER.pt-BR.md §4.5).
 
 ## Aviso legal
 

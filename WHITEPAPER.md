@@ -279,6 +279,88 @@ settlement date:
 Forwards launch after spot is proven (see roadmap §10). They are the
 feature that turns SFD from a swap venue into a treasury tool.
 
+### 4.5 AMM design shoot-out (simulation, December 2026)
+
+Section 4.2 proposes oracle-re-centred concentrated liquidity; §12.5
+keeps the choice open against a Curve-style stableswap. The shoot-out
+below simulates both, on the same pool, so the decision can be made on
+numbers instead of taste. It does not make the decision — that stays
+open for Álesson.
+
+Setup: SATEUR/SATUSD pool, US$ 1,000,000 TVL, balanced (US$ 500,000
+each side), oracle rate 1.08 USD/EUR. Four designs: StableSwap with
+A = 100 (Egorov's 2019 reference value), StableSwap with A = 1000
+(3pool-style), oracle-re-centred concentrated liquidity (CL) with all
+liquidity in one ±0.1% range around the oracle rate, and constant
+product (Uniswap v2 style) as a baseline. Slippage is in basis points
+against the oracle rate, gross of the 0.05% protocol fee, which is
+identical for every design. Simulation: `simulate.py`, section "AMM
+shoot-out" — every number below is computed there, none is typed in.
+
+| Sell EUR | StableSwap A=100 | StableSwap A=1000 | CL ±0.1% | Constant product |
+|---|---|---|---|---|
+| € 1,000 | 0.11 bp | 0.01 bp | 0.01 bp | 21.55 bp |
+| € 10,000 | 1.08 bp | 0.11 bp | 0.11 bp | 211.43 bp |
+| € 100,000 | 11.25 bp | 1.13 bp | 1.08 bp | 1776.32 bp |
+| € 250,000 | 37.54 bp | 3.81 bp | 2.70 bp | 3506.49 bp |
+| € 500,000 | 948.01 bp | 767.43 bp | **exhausted** | 5192.31 bp |
+
+Three readings. First, for ordinary sizes (up to € 250,000, a quarter
+of the pool) all three serious designs are within a few basis points
+of each other — the choice barely matters for retail flow, and the
+constant-product baseline is far behind everywhere, so it is out.
+Second, CL is cheapest inside its range but has a hard cap: the
+±0.1% range can absorb at most **463,194 EUR** of one-sided flow —
+about the full EUR side of the pool — and then it holds no USD at
+all. A € 500,000 swap simply cannot complete in-range. Third,
+stableswap never fails, but it degrades by draining: at € 500,000
+the pool is nearly empty of USD and slippage is 7–9%.
+
+Stress test — a € 400,000 one-sided flow, then another € 100,000:
+
+| Design | First swap slippage | Second swap slippage | Marginal price after flow | USD left |
+|---|---|---|---|---|
+| StableSwap A=100 | 150.49 bp | 4138.09 bp | 0.9729 | US$ 74,501 |
+| StableSwap A=1000 | 16.80 bp | 3769.97 bp | 1.0660 | US$ 68,726 |
+| Constant product | 4635.19 bp | 7420.77 bp | 0.3108 | US$ 268,240 |
+| CL ±0.1% | 4.31 bp | **exhausted** (only 63,194 EUR fits) | — | — |
+
+This is the key asymmetry. A high-A stableswap keeps quoting near the
+peg while it is being drained: after the € 400,000 flow, StableSwap
+A=1000 still shows a marginal price of 1.0660 with only US$ 68,726
+left in the pool. If the flow is a depeg run — traders exiting a
+token they believe is breaking — the pool sells its good dollars at
+near-peg prices until it is empty. CL does the opposite: it gives the
+cheapest first execution (4.31 bp) and then hard-stops. Exhaustion is
+a feature when the flow is toxic, and a failure when the flow is a
+legitimate large trade that the mint/redeem backstop (§4.1) must then
+absorb.
+
+Two honest caveats. The simulation puts *all* CL liquidity in one
+±0.1% position; real Uniswap v3 liquidity is fragmented across many
+ranges, so real CL slippage is worse than the table — on-chain
+comparisons (Spark, 2026) put Curve ahead of v3 at US$ 100,000+
+(≈0.01% vs 0.03–0.05%), the reverse of our idealized CL edge. And the
+shoot-out assumes the oracle rate is correct; if the oracle itself is
+wrong, the CL range is centred on the wrong price and the stableswap
+pool's flat curve is the safer shape.
+
+Precedent for the re-centring idea: Curve's CryptoSwap (v2) already
+concentrates liquidity around a moving price, using an internal EMA
+oracle, and rebalances only when accumulated fees exceed the cost of
+moving — so re-centring does not bleed LPs on every tick. SFD's
+oracle-re-centred design would use the same guard, with the external
+5-of-7 oracle instead of an internal EMA.
+
+Decision (Álesson, 7 December 2026): the hybrid is adopted — CL as
+the primary execution path (cheapest for normal flow, hard stop
+against toxic flow), a stableswap pool as fallback for trades larger
+than the CL range, and the mint/redeem path (§4.1) as the final
+backstop. Rationale, from the numbers above: no design dominates on
+its own, so the hybrid takes CL's cheap in-range execution and its
+hard stop against toxic flow, plus stableswap's ability to complete
+large legitimate trades that would exhaust the CL range.
+
 ## 5. Oracle: one BTC feed, many FX crosses
 
 The oracle problem grows with the currency list, so the design splits
@@ -498,9 +580,13 @@ Full risk register: [RISKS.md](RISKS.md).
    vault does not care.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
-   peg. The re-centring design is simpler to reason about; the
-   stableswap design has more production history. Needs a simulation
-   shoot-out before Phase 2.
+   peg. Simulation shoot-out complete (December 2026, §4.5,
+   `simulate.py`): no design dominates — CL is cheapest inside its
+   range but hard-caps at ~€ 463,000 of one-sided flow on a US$ 1M
+   pool, while high-A stableswap keeps quoting near the peg while
+   being drained. Leading candidate is a hybrid (CL primary +
+   stableswap fallback + mint/redeem backstop). Decided by Álesson
+   2026-12-07: hybrid adopted, on the §4.5 shoot-out evidence.
 6. **Build or publish as a proposal first?** The SATD / BTCDOWN pattern
    was: whitepaper + simulation in public, invite contributors. The
    same pattern fits here, with phased caps and audits before any real
@@ -524,6 +610,12 @@ Cross rate SATX -> SATY: P_Y / P_X     (BTC/Y divided by BTC/X)
 AMM swap net: gross * (1 - 0.0005)
 Mint/redeem swap net: gross * (1 - 0.001) * (1 - 0.001)
 Stability fee (30d): M * 0.03 * 30 / 365
+StableSwap invariant (n=2, price-scaled balances):
+  A*4*(x+y) + D = 4*A*D + D^3/(4*x*y)
+Concentrated liquidity in range [pa, pb], price p:
+  x = L*(1/sqrt(p) - 1/sqrt(pb)), y = L*(sqrt(p) - sqrt(pa))
+  max one-sided flow before exhaustion: L*(1/sqrt(pa) - 1/sqrt(pb)) - x
+Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
 ```
 
 ## Appendix B — references
@@ -542,6 +634,19 @@ Stability fee (30d): M * 0.03 * 30 / 365
   atomic settlement, permissioned. Used in §2.5 / §11 as the
   permissioned counterpoint.
 - Synthetix docs — synthetic fiat (sUSD, sEUR, sJPY) and debt-pool model.
+- Egorov, M. (2019), *StableSwap — efficient mechanism for
+  Stablecoin liquidity* — the StableSwap invariant and A = 100
+  reference. https://curve.fi/files/stableswap-paper.pdf
+- Adams, H. et al. (2021), *Uniswap v3 Core* — concentrated
+  liquidity, virtual reserves, up to 4000x capital efficiency vs v2.
+  https://uniswap.org/whitepaper-v3.pdf
+- Curve Docs, *CryptoSwap Exchange: Overview* and *Understanding
+  CryptoSwap* — dynamic peg via internal EMA oracle, rebalance only
+  when fees cover the cost. https://docs.curve.finance/developer/amm/legacy/cryptoswap-overview
+- Spark (2026), *Stablecoin AMMs Compared* — on-chain slippage
+  comparison: at US$ 100,000 Curve ~0.01% vs Uniswap v3 0.03–0.05%;
+  at US$ 1,000,000 Curve 0.01–0.02% vs v3 0.05–0.10%.
+  https://www.spark.money/tools/stablecoin-automated-market-maker-comparison
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances).

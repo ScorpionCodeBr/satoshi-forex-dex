@@ -284,6 +284,92 @@ Os contratos a termo são lançados depois que o mercado à vista for provado
 (veja o roteiro, §10). São o recurso que transforma o SFD de um local de
 trocas numa ferramenta de tesouraria.
 
+### 4.5 Disputa de projeto do AMM (simulação, dezembro de 2026)
+
+A seção 4.2 propõe liquidez concentrada recentrada no oráculo; a §12.5
+mantém a escolha em aberto contra um stableswap estilo Curve. A disputa
+abaixo simula os dois no mesmo pool, para que a decisão seja tomada com
+números, e não por gosto. Ela não toma a decisão — isso continua em
+aberto para o Álesson.
+
+Configuração: pool SATEUR/SATUSD, TVL de US$ 1.000.000, balanceado
+(US$ 500.000 de cada lado), taxa do oráculo 1,08 USD/EUR. Quatro
+projetos: StableSwap com A = 100 (valor de referência de Egorov, 2019),
+StableSwap com A = 1000 (estilo 3pool), liquidez concentrada (CL)
+recentrada no oráculo com toda a liquidez numa única faixa de ±0,1% em
+torno da taxa do oráculo, e produto constante (estilo Uniswap v2) como
+base de comparação. O slippage está em pontos-base contra a taxa do
+oráculo, bruto da taxa de protocolo de 0,05%, que é idêntica para todos
+os projetos. Simulação: `simulate.py`, seção "AMM shoot-out" — cada
+número abaixo é calculado lá, nenhum foi digitado.
+
+| Venda de EUR | StableSwap A=100 | StableSwap A=1000 | CL ±0,1% | Produto constante |
+|---|---|---|---|---|
+| € 1.000 | 0,11 pb | 0,01 pb | 0,01 pb | 21,55 pb |
+| € 10.000 | 1,08 pb | 0,11 pb | 0,11 pb | 211,43 pb |
+| € 100.000 | 11,25 pb | 1,13 pb | 1,08 pb | 1776,32 pb |
+| € 250.000 | 37,54 pb | 3,81 pb | 2,70 pb | 3506,49 pb |
+| € 500.000 | 948,01 pb | 767,43 pb | **esgotado** | 5192,31 pb |
+
+Três leituras. Primeiro, para tamanhos comuns (até € 250.000, um quarto
+do pool), os três projetos sérios ficam a poucos pontos-base um do outro
+— a escolha quase não importa para o fluxo de varejo — e a base de
+produto constante fica muito atrás em todos os casos, então está fora.
+Segundo, a CL é a mais barata dentro da sua faixa, mas tem um teto
+rígido: a faixa de ±0,1% absorve no máximo **463.194 EUR** de fluxo
+unilateral — cerca de todo o lado em EUR do pool — e depois não resta
+nenhum USD. Uma troca de € 500.000 simplesmente não se completa dentro
+da faixa. Terceiro, o stableswap nunca falha, mas se degrada drenando:
+a € 500.000 o pool está quase sem USD e o slippage é de 7–9%.
+
+Teste de estresse — um fluxo unilateral de € 400.000, depois mais
+€ 100.000:
+
+| Projeto | Slippage da 1ª troca | Slippage da 2ª troca | Preço marginal após o fluxo | USD restante |
+|---|---|---|---|---|
+| StableSwap A=100 | 150,49 pb | 4138,09 pb | 0,9729 | US$ 74.501 |
+| StableSwap A=1000 | 16,80 pb | 3769,97 pb | 1,0660 | US$ 68.726 |
+| Produto constante | 4635,19 pb | 7420,77 pb | 0,3108 | US$ 268.240 |
+| CL ±0,1% | 4,31 pb | **esgotado** (só 63.194 EUR cabem) | — | — |
+
+Esta é a assimetria central. Um stableswap de A alto continua cotando
+perto do peg enquanto está sendo drenado: após o fluxo de € 400.000, o
+StableSwap A=1000 ainda mostra preço marginal de 1,0660 com apenas
+US$ 68.726 no pool. Se o fluxo for uma corrida de despeg — traders
+saindo de um token que acreditam estar quebrando — o pool vende seus
+bons dólares a preços próximos do peg até ficar vazio. A CL faz o
+oposto: dá a execução mais barata na primeira troca (4,31 pb) e depois
+trava. O esgotamento é uma proteção quando o fluxo é tóxico, e uma
+falha quando o fluxo é uma troca legítima grande, que o caminho de
+cunhagem/resgate (§4.1) precisa então absorver.
+
+Duas ressalvas honestas. A simulação coloca *toda* a liquidez da CL
+numa única posição de ±0,1%; a liquidez real do Uniswap v3 é
+fragmentada em muitas faixas, então o slippage real da CL é pior que o
+da tabela — comparações on-chain (Spark, 2026) colocam a Curve à frente
+do v3 a partir de US$ 100.000 (≈0,01% vs 0,03–0,05%), o inverso da
+pequena vantagem da CL idealizada aqui. E a disputa assume que a taxa
+do oráculo está correta; se o próprio oráculo estiver errado, a faixa
+da CL fica centrada no preço errado e a curva plana do stableswap é a
+forma mais segura.
+
+Precedente para a ideia de recentragem: o CryptoSwap (v2) da Curve já
+concentra liquidez em torno de um preço que se move, usando um oráculo
+interno de EMA, e só rebalanceia quando as taxas acumuladas cobrem o
+custo da mudança — então a recentragem não sangra os LPs a cada tick.
+O projeto de CL recentrada no oráculo do SFD usaria a mesma proteção,
+com o oráculo externo 5-de-7 no lugar da EMA interna.
+
+Decisão (Álesson, 7 de dezembro de 2026): o híbrido foi adotado — CL
+como caminho primário de execução (mais barata para o fluxo normal,
+trava rígida contra fluxo tóxico), um pool stableswap como retaguarda
+para trocas maiores que a faixa da CL, e o caminho de cunhagem/resgate
+(§4.1) como última retaguarda. Justificativa, a partir dos números
+acima: nenhum projeto domina sozinho, então o híbrido aproveita a
+execução barata da CL dentro da faixa e sua trava rígida contra fluxo
+tóxico, mais a capacidade do stableswap de completar grandes trocas
+legítimas que esgotariam a faixa da CL.
+
 ## 5. Oráculo: um preço de BTC, muitos cruzamentos de câmbio
 
 O problema do oráculo cresce com a lista de moedas, então o projeto o
@@ -507,9 +593,13 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    pode mudar — o cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
    (proposta) vs invariante stableswap estilo Curve com peg de oráculo.
-   O projeto de recentragem é mais simples de analisar; o stableswap tem
-   mais histórico em produção. Precisa de uma disputa por simulação antes
-   da Fase 2.
+   Disputa por simulação concluída (dezembro de 2026, §4.5,
+   `simulate.py`): nenhum projeto domina — a CL é a mais barata dentro
+   da sua faixa, mas trava em ~€ 463.000 de fluxo unilateral num pool
+   de US$ 1 milhão, enquanto o stableswap de A alto continua cotando
+   perto do peg enquanto é drenado. O candidato principal é um híbrido
+   (CL primária + stableswap de retaguarda + cunhagem/resgate como
+   última retaguarda). Decidido por Álesson em 07/12/2026: híbrido adotado, com base na evidência da disputa da §4.5.
 6. **Construir ou publicar como proposta primeiro?** O padrão do SATD /
    BTCDOWN foi: whitepaper + simulação em público, convidar
    contribuidores. O mesmo padrão serve aqui, com tetos por fase e
@@ -533,6 +623,12 @@ Taxa cruzada SATX -> SATY: P_Y / P_X     (BTC/Y dividido por BTC/X)
 Troca AMM líquida: bruto * (1 - 0,0005)
 Troca por cunhagem/resgate líquida: bruto * (1 - 0,001) * (1 - 0,001)
 Taxa de estabilidade (30d): M * 0,03 * 30 / 365
+Invariante StableSwap (n=2, saldos com escala de preço):
+  A*4*(x+y) + D = 4*A*D + D^3/(4*x*y)
+Liquidez concentrada na faixa [pa, pb], preço p:
+  x = L*(1/raiz(p) - 1/raiz(pb)), y = L*(raiz(p) - raiz(pa))
+  fluxo unilateral máximo antes do esgotamento: L*(1/raiz(pa) - 1/raiz(pb)) - x
+Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 10.000
 ```
 
 ## Apêndice B — referências
@@ -552,6 +648,20 @@ Taxa de estabilidade (30d): M * 0,03 * 30 / 365
   permissionado.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
+- Egorov, M. (2019), *StableSwap — efficient mechanism for
+  Stablecoin liquidity* — o invariante StableSwap e o valor de
+  referência A = 100. https://curve.fi/files/stableswap-paper.pdf
+- Adams, H. et al. (2021), *Uniswap v3 Core* — liquidez concentrada,
+  reservas virtuais, eficiência de capital de até 4000x em relação à
+  v2. https://uniswap.org/whitepaper-v3.pdf
+- Documentação da Curve, *CryptoSwap Exchange: Overview* e
+  *Understanding CryptoSwap* — peg dinâmico via oráculo interno de
+  EMA, rebalanceamento só quando as taxas cobrem o custo.
+  https://docs.curve.finance/developer/amm/legacy/cryptoswap-overview
+- Spark (2026), *Stablecoin AMMs Compared* — comparação de slippage
+  on-chain: a US$ 100.000, Curve ~0,01% vs Uniswap v3 0,03–0,05%; a
+  US$ 1.000.000, Curve 0,01–0,02% vs v3 0,05–0,10%.
+  https://www.spark.money/tools/stablecoin-automated-market-maker-comparison
 - Brasil, Decreto 6.306/2007, art. 15-B, com a redação do Decreto
   12.499/2025 — IOF de 3,5% sobre operações de câmbio para pessoas físicas
   (compras no exterior no cartão, câmbio em espécie, cartões pré-pagos de

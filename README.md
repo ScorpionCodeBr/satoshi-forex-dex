@@ -132,7 +132,7 @@ the € 44.66 fee total — all matching the whitepaper.
 - **Rollup:** Alpen Strata vs Citrea vs a custom BitVM2 rollup.
 - **BULL2:** tradable token or internal accounting only — per currency, or one token across currencies?
 - **Launch order:** SATUSD + SATEUR first, SATBRL second (proposed).
-- **AMM design:** oracle-re-centred concentrated liquidity vs Curve-style stableswap — needs a simulation shoot-out.
+- **AMM design:** decided by Álesson 2026-12-07 — hybrid: oracle-re-centred concentrated liquidity as primary, Curve-style stableswap as fallback, mint/redeem as backstop (shoot-out in WHITEPAPER.md §4.5).
 
 ## Disclaimer
 

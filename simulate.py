@@ -127,3 +127,159 @@ if __name__ == "__main__":
     assert abs(MINT_EUR*0.001 + MINT_EUR*0.03*30/365 + MINT_EUR*0.001 - 44.66) < 0.01
 
     print("\nAll rows match WHITEPAPER.md sections 3.3, 4.2, 4.4, 6 and 7.")
+
+    # ================================================================
+    # AMM design shoot-out (WHITEPAPER.md section 4.5)
+    # Pool: SATEUR/SATUSD, oracle rate 1.08 USD/EUR, TVL $1,000,000,
+    # balanced ($500k each side). Slippage is gross of the 0.05%
+    # protocol fee, which is identical for every design.
+    # Designs:
+    #   SS100  Curve-style StableSwap, A = 100  (Egorov 2019 reference)
+    #   SS1000 Curve-style StableSwap, A = 1000 (3pool-style)
+    #   CL     Oracle-re-centred concentrated liquidity, range +-0.1%
+    #   CPMM   Constant product (Uniswap v2 style), baseline
+    # StableSwap uses price-scaled balances: EUR x 1.08, USD x 1.0.
+    # ================================================================
+    print("\n== AMM shoot-out: SATEUR/SATUSD, $1M pool, oracle 1.08 ==")
+
+    def ss_get_d(xp, A):
+        n = len(xp)
+        Ann = A * n ** n
+        S = sum(xp)
+        D = S
+        for _ in range(255):
+            D_P = D
+            for v in xp:
+                D_P = D_P * D / (v * n)
+            D_prev = D
+            D = (Ann * S + D_P * n) * D / ((Ann - 1) * D + (n + 1) * D_P)
+            if abs(D - D_prev) <= 1e-9:
+                return D
+        raise RuntimeError("ss_get_d did not converge")
+
+    def ss_get_y(xp, D, A, i, j):
+        n = len(xp)
+        Ann = A * n ** n
+        c = D
+        S_ = 0.0
+        for k in range(n):
+            if k == j:
+                continue
+            S_ += xp[k]
+            c = c * D / (xp[k] * n)
+        c = c * D / (n * Ann)
+        b = S_ + D / Ann
+        y = D
+        for _ in range(255):
+            y_prev = y
+            y = (y * y + c) / (2 * y + b - D)
+            if abs(y - y_prev) <= 1e-9:
+                return y
+        raise RuntimeError("ss_get_y did not converge")
+
+    def ss_swap(x, y, dx, A):
+        # Sell dx EUR for USD. Returns (dy_usd, x2, y2).
+        xp = [x * ORACLE, y]
+        D = ss_get_d(xp, A)
+        xp2 = [(x + dx) * ORACLE, y]
+        y2 = ss_get_y(xp2, D, A, 0, 1)
+        return y - y2, x + dx, y2
+
+    def cl_liquidity(x, p, pa, pb):
+        import math
+        return x / (1 / math.sqrt(p) - 1 / math.sqrt(pb))
+
+    def cl_swap(x, y, dx, L, pa, pb):
+        # Sell dx EUR for USD. Returns (dy, x2, y2) or None if the
+        # range is exhausted (no USD left in range).
+        import math
+        x_max = L * (1 / math.sqrt(pa) - 1 / math.sqrt(pb))
+        if x + dx > x_max:
+            return None
+        sqrt_p2 = 1 / ((x + dx) / L + 1 / math.sqrt(pb))
+        y2 = L * (sqrt_p2 - math.sqrt(pa))
+        return y - y2, x + dx, y2
+
+    def cl_max_fill(x, L, pa, pb):
+        import math
+        return L * (1 / math.sqrt(pa) - 1 / math.sqrt(pb)) - x
+
+    def cpmm_swap(x, y, dx):
+        k = x * y
+        y2 = k / (x + dx)
+        return y - y2, x + dx, y2
+
+    def slip(dy, dx):
+        return (ORACLE - dy / dx) / ORACLE * 10_000  # basis points
+
+    import math
+    ORACLE = 1.08
+    X0 = 500_000.0 / ORACLE   # 462,962.96 EUR
+    Y0 = 500_000.0            # USD
+    PA = ORACLE / 1.001
+    PB = ORACLE * 1.001
+    L_CL = cl_liquidity(X0, ORACLE, PA, PB)
+    # CL reserves must be consistent: y implied by L must equal Y0.
+    assert abs(L_CL * (math.sqrt(ORACLE) - math.sqrt(PA)) - Y0) < 0.01
+
+    print("Slippage in basis points (1 bp = 0.01%), vs oracle rate 1.08:")
+    print(f"{'Sell EUR':>10} | {'SS A=100':>8} | {'SS A=1000':>9} | "
+          f"{'CL +-0.1%':>9} | {'CPMM':>8}")
+    results = {}
+    for dx in [1_000.0, 10_000.0, 100_000.0, 250_000.0, 500_000.0]:
+        dy100, _, _ = ss_swap(X0, Y0, dx, 100)
+        dy1000, _, _ = ss_swap(X0, Y0, dx, 1000)
+        dy_cp, _, _ = cpmm_swap(X0, Y0, dx)
+        r_cl = cl_swap(X0, Y0, dx, L_CL, PA, PB)
+        s100, s1000, s_cp = slip(dy100, dx), slip(dy1000, dx), slip(dy_cp, dx)
+        s_cl = slip(r_cl[0], dx) if r_cl else None
+        results[dx] = (s100, s1000, s_cl, s_cp)
+        cl_txt = f"{s_cl:8.2f}" if s_cl is not None else "EXHAUSTED"
+        print(f"{dx:10,.0f} | {s100:8.2f} | {s1000:9.2f} | {cl_txt} | {s_cp:8.2f}")
+    # Sanity: near-zero slippage for a tiny trade in every design.
+    for dx in [1_000.0, 10_000.0, 100_000.0]:
+        s100, s1000, s_cl, s_cp = results[dx]
+        assert s1000 < s100, (dx, s1000, s100)
+        assert s100 < s_cp, (dx, s100, s_cp)
+        assert s_cl is not None and s_cl < s1000, (dx, s_cl, s1000)
+    assert abs(results[1_000.0][0]) < 0.5  # ~zero slippage at 1k
+    # CL absorbs a 400k one-sided flow but not 500k.
+    assert cl_swap(X0, Y0, 400_000.0, L_CL, PA, PB) is not None
+    assert cl_swap(X0, Y0, 500_000.0, L_CL, PA, PB) is None
+    max_fill = cl_max_fill(X0, L_CL, PA, PB)
+    print(f"CL range max absorbable EUR->USD flow: {max_fill:,.0f} EUR "
+          f"(about the full EUR side of the pool)")
+
+    print("\n-- Stress: EUR 400,000 one-sided flow, then EUR 100,000 more --")
+    print("First swap drains the pool toward one side; the second swap")
+    print("shows what is left. Marginal price = price of a 1 EUR probe.")
+    for label, fn in [("SS A=100", lambda x, y, dx: ss_swap(x, y, dx, 100)),
+                      ("SS A=1000", lambda x, y, dx: ss_swap(x, y, dx, 1000)),
+                      ("CPMM", cpmm_swap)]:
+        dy1, x1, y1 = fn(X0, Y0, 400_000.0)
+        dy2, _, _ = fn(x1, y1, 100_000.0)
+        dy_probe, _, _ = fn(x1, y1, 1.0)
+        print(f"  {label:>9}: first slippage {slip(dy1, 400_000.0):7.2f} bp "
+              f"| second slippage {slip(dy2, 100_000.0):7.2f} bp "
+              f"| marginal price after flow {dy_probe:.4f} USD/EUR "
+              f"| USD left {y1:,.0f}")
+        if label == "SS A=100":
+            ss100_first = slip(dy1, 400_000.0)
+            ss100_second = slip(dy2, 100_000.0)
+        if label == "SS A=1000":
+            ss1000_first = slip(dy1, 400_000.0)
+            ss1000_second = slip(dy2, 100_000.0)
+    _, x1, y1 = cl_swap(X0, Y0, 400_000.0, L_CL, PA, PB)
+    r2 = cl_swap(x1, y1, 100_000.0, L_CL, PA, PB)
+    print(f"  {'CL +-0.1%':>9}: first slippage "
+          f"{slip(cl_swap(X0, Y0, 400_000.0, L_CL, PA, PB)[0], 400_000.0):7.2f} bp "
+          f"| second swap "
+          f"{'EXHAUSTED — only ' + format(cl_max_fill(x1, L_CL, PA, PB), ',.0f') + ' EUR fits in range' if r2 is None else format(slip(r2[0], 100_000.0), '.2f') + ' bp'}")
+    assert r2 is None
+    # The shoot-out's key asymmetry: stableswap lets a one-sided flow
+    # drain the pool at a near-peg price (cheap first swap, ruined
+    # second swap); CL hard-stops instead (cheap first swap, then
+    # exhaustion). Neither is free.
+    assert ss100_first < 300 and ss100_second > 1000
+    assert ss1000_first < ss100_first and ss1000_second > 1000
+    print("\nShoot-out complete: no design dominates — see WHITEPAPER.md 4.5.")
