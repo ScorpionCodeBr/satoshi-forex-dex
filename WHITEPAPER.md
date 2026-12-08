@@ -357,6 +357,107 @@ What remains for SATJPY is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 
+### 3.7 SATGBP: the fourth most-traded currency, designed (December 2026)
+
+SATGBP is the second currency of the Phase 5 long tail — and the first
+whose settlement fix is a central-bank daily spot rate. Sterling is
+the world's fourth most-traded currency (10.2% of global FX turnover,
+BIS Triennial Survey, April 2025, final tables June 2026) and GBP/USD
+— "Cable", after the transatlantic telegraph cable that once carried
+its prices — is the fourth most-traded pair (7.6%, ~US$ 715
+billion/day). Sterling's story in that survey is the odd one: its
+share fell from 12.9% in 2022 to 10.2% in 2025 not because it traded
+less — daily turnover was flat at about US$ 967 billion — but because
+everything around it grew 27%. This section is its full design: vault
+math, price feed, and cost proof. All numbers are verified by
+`simulate.py`.
+
+**A note on the BTC base first.** Sections 3.3–3.6 use BTC/USD
+US$ 90,000, the design base carried over from the original Satoshi
+Dollar paper. On 8 December 2026 the live BTC price is about
+US$ 47,500 (day's range US$ 46,065–48,720) — roughly half the design
+base. This section is priced at the live level instead. The vault
+ratios are identical at any price level — only the BTC amounts scale
+— so the note changes nothing about the design; it corrects the
+record, and it shows the design working at the price the market
+actually printed that day.
+
+**Vault.** Mint **£ 10,000 SATGBP** — about US$ 13,000 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500, GBP/USD 1.30,
+so BTC/GBP = 47,500 / 1.30 = **£ 36,538.46**.
+
+User locks 0.273684 BTC, HP locks 0.273684 BTC. Total 0.547368 BTC
+(£ 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| £ 32,884.62 | -10% | 0.304094 BTC = £ 10,000 | 0.243275 BTC = £ 8,000 | -20.0% |
+| £ 40,192.31 | +10% | 0.248804 BTC = £ 10,000 | 0.298565 BTC = £ 12,000 | +20.0% |
+| £ 18,269.23 | -50% | 0.547368 BTC = £ 10,000 | 0.000000 BTC = £ 0 | -100.0% |
+| £ 73,076.92 | +100% | 0.136842 BTC = £ 10,000 | 0.410526 BTC = £ 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a fifth
+currency. One sterling-specific detail: GBP is quoted the other way
+round from the other SATX pairs so far — the market quotes GBP/USD
+(pounds per dollar inverted), so the vault rate is a division,
+BTC/GBP = BTC/USD ÷ GBP/USD, not a multiplication. The arithmetic is
+the same; the direction is worth stating so nobody inverts it by
+habit.
+
+**Price feed — the Bank of England daily spot rate as the settlement
+fix.** Sterling has what the yen does not: a central-bank reference
+rate with a published table. The Bank of England publishes daily spot
+exchange rates against sterling in its Statistical Interactive
+Database, each London working day around 16:00 London time, covering
+23 currencies, quoted as foreign currency per £ 1 (the USD series is
+XUDLUSS). The published figure is fixed once printed — it never
+moves after publication — which is exactly the property a DLC fixing
+needs, and it is the rate UK tax and accounting practice already
+cites. The honest nuance, stated plainly as with WMR: the Bank itself
+says these are spot rates, not official rates — a daily market
+reading, not a regulated fixing with a published
+manipulation-resistant construction like PTAX or WMR. As a
+construction it is weaker than either; as an institution it is
+stronger — it is the central bank's own table, citable forever. So
+SATGBP vaults settle and roll on the BoE-based BTC/GBP rate, and
+mint/redeem between fixings uses the live BTC/GBP spot from the
+exchange set (§5). The rule is the same as for PTAX and WMR: **the
+fix fixes the amount owed; a live quote moves the money.** The 16:00
+London publication suits a daily roll. And GBP/USD is also one of
+the 21 WMR trade currencies, so the WMR 4pm London fix is the natural
+second source for SATGBP's oracle diversity review — a point for
+Phase 1, not a decision taken here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → GBP at
+GBP/USD 1.30: the bank route pays the UK high-street margin — 2.5%
+to 4% across the big banks in 2026 (Barclays ~2.75–3.5%, HSBC ~2.9%,
+Lloyds ~3.25%, NatWest ~3%), modelled here at 3.0% plus a £ 15 flat
+fee — converting at 1.339 and netting **£ 7,453.26**; the SFD AMM
+route nets **£ 7,688.46**; the mint/redeem route nets **£ 7,676.93**.
+The saving is **+£ 235.20**, about **US$ 305.76**. The best fintech
+route for this pair (Wise, about 0.41% + US$ 1.70 all-in on live
+quotes checked November–December 2026) nets about £ 7,659.46 —
+roughly eight times the SFD AMM fee, and still on banking rails,
+settling through Faster Payments rather than atomically, 24/7, on
+Bitcoin. For GBP, SFD wins on price and on access at once: the bank
+is neither as cheap as Japan's nor as expensive as Brazil's, and the
+saving lands in the middle of the paper's range.
+
+**Volatility check.** The 30-day GBP/USD range to 7 December 2026
+was 1.2918–1.3503, i.e. −0.63% to +3.87% around 1.30. Sterling fell
+3.38% over the month — the largest drift of the five currencies
+designed so far, driven by the dollar leg — and still a month of real
+moves fits inside ±4%, far inside the ±30% roll trigger. As with BRL
+and JPY, the roll is driven by BTC, not by sterling. The EUR/GBP
+cross at December 2026 rates is 0.8308, so 10,000 SATEUR → SATGBP
+nets £ 8,303.54 on the AMM path.
+
+What remains for SATGBP is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
 ## 4. The Forex DEX: two execution paths
 
 ### 4.1 Path A — Mint/redeem arbitrage (always available, no pool needed)
@@ -709,7 +810,11 @@ Full risk register: [RISKS.md](RISKS.md).
   its own cap ladder and its own oracle diversity review. SATJPY
   design complete December 2026 (§3.6, verified in `simulate.py`):
   WMR 4pm London fix settlement, vault math, cost proof at USD/JPY
-  160.65. No further scaling without a second audit after any material
+  160.65. SATGBP design complete December 2026 (§3.7, verified in
+  `simulate.py`): Bank of England daily spot rate settlement, vault
+  math at BTC/GBP 36,538.46 on the live BTC level (US$ 47,500),
+  cost proof at GBP/USD 1.30 (bank £ 7,453.26 vs AMM £ 7,688.46).
+  No further scaling without a second audit after any material
   change to the oracle set, rollup, or DLC library.
 
 ## 11. Comparison
@@ -744,7 +849,11 @@ Full risk register: [RISKS.md](RISKS.md).
    currency community arrive first, order can change — the vault does
    not care. SATJPY design is also complete (December 2026, §3.6) as
    the first Phase 5 currency — the honest stress test, since the bank
-   is cheapest there.
+   is cheapest there. SATGBP design is also complete (December 2026,
+   §3.7) as the second Phase 5 currency — the first settled on a
+   central-bank daily spot rate, and the first section priced at the
+   live BTC level (US$ 47,500) rather than the US$ 90,000 design base
+   used in §3.3–§3.6.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -810,6 +919,12 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   one-second sampling of executed trades for the 21 trade currencies,
   median bid and offer; FCA-regulated, critical benchmark since 2024.
   Used in §3.6 as the SATJPY settlement fix.
+- Bank of England, *Statistical Interactive Database — daily spot
+  exchange rates* — published each London working day around 16:00
+  London time, 23 currencies against sterling, quoted as foreign
+  currency per £ 1 (USD series XUDLUSS); fixed once published, never
+  revised. The Bank states these are spot rates, not official rates.
+  Used in §3.7 as the SATGBP settlement fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),

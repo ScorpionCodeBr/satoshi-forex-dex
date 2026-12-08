@@ -373,6 +373,112 @@ O que falta para o SATJPY é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
+### 3.7 SATGBP: a quarta moeda mais negociada, projetada (dezembro de 2026)
+
+O SATGBP é a segunda moeda da cauda longa da Fase 5 — e a primeira
+cujo preço de liquidação é uma taxa diária à vista do banco central.
+A libra é a quarta moeda mais negociada do mundo (10,2% do giro
+global de câmbio, Pesquisa Trienal do BIS, abril de 2025, tabelas
+finais de junho de 2026) e o GBP/USD — o "Cable", nome do cabo
+telegráfico transatlântico que um dia transmitia os seus preços — é
+o quarto par mais negociado (7,6%, ~US$ 715 bilhões/dia). A história
+da libra nessa pesquisa é a estranha: a sua fatia caiu de 12,9% em
+2022 para 10,2% em 2025 não porque ela tenha negociado menos — o giro
+diário ficou estável em cerca de US$ 967 bilhões — mas porque tudo ao
+redor cresceu 27%. Esta seção é o seu projeto completo: matemática do
+cofre, preço de referência e prova de custo. Todos os números são
+verificados por `simulate.py`.
+
+**Uma nota sobre a base do BTC antes.** As seções 3.3–3.6 usam BTC/USD
+US$ 90.000, a base de projeto herdada do whitepaper original do
+Satoshi Dollar. Em 8 de dezembro de 2026 o preço ao vivo do BTC é de
+cerca de US$ 47.500 (faixa do dia US$ 46.065–48.720) — aproximadamente
+a metade da base de projeto. Esta seção é precificada no nível ao
+vivo. As proporções do cofre são idênticas em qualquer nível de
+preço — só os valores em BTC mudam — então a nota não muda nada no
+projeto; ela corrige o registro, e mostra o projeto funcionando ao
+preço que o mercado realmente imprimiu naquele dia.
+
+**Cofre.** Cunhe **£ 10.000 SATGBP** — cerca de US$ 13.000 à taxa de
+dezembro de 2026, o valor redondo. Taxas pesquisadas, datadas de 8 de
+dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 47.500,
+GBP/USD 1,30, logo BTC/GBP = 47.500 / 1,30 = **£ 36.538,46**.
+
+O usuário trava 0,273684 BTC, o HP trava 0,273684 BTC. Total 0,547368 BTC
+(£ 20.000).
+
+| Preço BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| £ 32.884,62 | -10% | 0,304094 BTC = £ 10.000 | 0,243275 BTC = £ 8.000 | -20,0% |
+| £ 40.192,31 | +10% | 0,248804 BTC = £ 10.000 | 0,298565 BTC = £ 12.000 | +20,0% |
+| £ 18.269,23 | -50% | 0,547368 BTC = £ 10.000 | 0,000000 BTC = £ 0 | -100,0% |
+| £ 73.076,92 | +100% | 0,136842 BTC = £ 10.000 | 0,410526 BTC = £ 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora demonstrado para uma quinta
+moeda. Um detalhe próprio da libra: o GBP é cotado ao contrário dos
+outros pares SATX até aqui — o mercado cota GBP/USD (libras por dólar
+invertidas), então a taxa do cofre é uma divisão, BTC/GBP = BTC/USD ÷
+GBP/USD, e não uma multiplicação. A aritmética é a mesma; o sentido
+vale ser declarado para que ninguém inverta por hábito.
+
+**Preço de referência — a taxa diária à vista do Banco da Inglaterra
+como preço de liquidação.** A libra tem o que o iene não tem: uma taxa
+de referência do banco central com tabela publicada. O Banco da
+Inglaterra publica taxas diárias à vista de câmbio contra a libra em
+seu Banco de Dados Estatístico Interativo, a cada dia útil de Londres
+por volta das 16:00, horário de Londres, cobrindo 23 moedas, cotadas
+como moeda estrangeira por £ 1 (a série do USD é XUDLUSS). O valor
+publicado é fixo depois de impresso — nunca se move após a publicação
+— que é exatamente a propriedade que um preço de liquidação de DLC
+precisa, e é a taxa que a prática tributária e contábil do Reino Unido
+já cita. A nuance honesta, declarada claramente como no WMR: o
+próprio Banco diz que estas são taxas à vista, não taxas oficiais —
+uma leitura diária de mercado, não um fix regulado com construção
+publicada e resistente a manipulação como a PTAX ou o WMR. Como
+construção, ela é mais fraca que qualquer um dos dois; como
+instituição, é mais forte — é a tabela do próprio banco central,
+citável para sempre. Assim, os cofres SATGBP liquidam e rolam pela
+taxa BTC/GBP baseada no BoE, e a cunhagem/resgate entre os preços de
+referência usa o BTC/GBP à vista ao vivo do conjunto de exchanges
+(§5). A regra é a mesma da PTAX e do WMR: **o fix fixa o valor
+devido; uma cotação ao vivo move o dinheiro.** A publicação das 16:00
+de Londres serve a uma rolagem diária. E o GBP/USD também é uma das
+21 moedas de negociação do WMR, então o fix WMR das 16h de Londres é
+a segunda fonte natural para a revisão de diversidade de oráculos do
+SATGBP — um ponto para a Fase 1, não uma decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → GBP a
+GBP/USD 1,30: a rota do banco paga a margem dos grandes bancos de
+rua do Reino Unido — de 2,5% a 4% entre os grandes bancos em 2026
+(Barclays ~2,75–3,5%, HSBC ~2,9%, Lloyds ~3,25%, NatWest ~3%),
+modelada aqui em 3,0% mais uma tarifa fixa de £ 15 — convertendo a
+1,339 e entregando líquidos **£ 7.453,26**; a rota do AMM do SFD
+entrega **£ 7.688,46**; a rota de cunhagem/resgate entrega
+**£ 7.676,93**. A economia é **+£ 235,20**, cerca de
+**US$ 305,76**. A melhor rota de fintech para esse par (Wise, cerca
+de 0,41% + US$ 1,70 no total em cotações ao vivo verificadas em
+novembro–dezembro de 2026) entrega cerca de £ 7.659,46 — aproximadamente
+oito vezes a taxa do AMM do SFD, e ainda sobre trilhos bancários,
+liquidando pelo Faster Payments em vez de atomicamente, 24/7, no
+Bitcoin. Para o GBP, o SFD vence no preço e no acesso ao mesmo tempo:
+o banco não é nem tão barato quanto o do Japão nem tão caro quanto o
+do Brasil, e a economia cai no meio da faixa do whitepaper.
+
+**Checagem de volatilidade.** A faixa de 30 dias do GBP/USD até
+7 de dezembro de 2026 foi 1,2918–1,3503, isto é, −0,63% a +3,87% em
+torno de 1,30. A libra caiu 3,38% no mês — a maior variação das cinco
+moedas projetadas até aqui, movida pela perna do dólar — e mesmo assim
+um mês de movimentos reais cabe dentro de ±4%, bem dentro do gatilho
+de rolagem de ±30%. Como no BRL e no JPY, a rolagem é movida pelo
+BTC, não pela libra. O cruzamento EUR/GBP às taxas de dezembro de
+2026 é 0,8308, então 10.000 SATEUR → SATGBP entregam líquidos
+£ 8.303,54 no caminho do AMM.
+
+O que falta para o SATGBP é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
 ## 4. O Forex DEX: dois caminhos de execução
 
 ### 4.1 Caminho A — Arbitragem por cunhagem/resgate (sempre disponível, sem pool)
@@ -737,7 +843,12 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   com sua própria escada de tetos e sua própria revisão de diversidade
   de oráculos. Projeto do SATJPY concluído em dezembro de 2026 (§3.6,
   verificado em `simulate.py`): liquidação pelo fix WMR das 16h,
-  matemática do cofre, prova de custo a USD/JPY 160,65. Sem mais
+  matemática do cofre, prova de custo a USD/JPY 160,65. Projeto do
+  SATGBP concluído em dezembro de 2026 (§3.7, verificado em
+  `simulate.py`): liquidação pela taxa diária à vista do Banco da
+  Inglaterra, matemática do cofre a BTC/GBP 36.538,46 no nível ao vivo
+  do BTC (US$ 47.500), prova de custo a GBP/USD 1,30 (banco
+  £ 7.453,26 vs AMM £ 7.688,46). Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
@@ -772,7 +883,12 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    protótipo Signet e a revisão de diversidade de oráculos ainda estão
    pendentes. O projeto do SATJPY também está concluído (dezembro de
    2026, §3.6), como a primeira moeda da Fase 5 — o teste de esforço
-   honesto, já que o banco é mais barato nela. Se contribuidores da
+   honesto, já que o banco é mais barato nela. O projeto do SATGBP
+   também está concluído (dezembro de 2026, §3.7), como a segunda
+   moeda da Fase 5 — a primeira liquidada por uma taxa diária à vista
+   do banco central, e a primeira seção precificada no nível ao vivo
+   do BTC (US$ 47.500) em vez da base de projeto de US$ 90.000 usada
+   nas §3.3–§3.6. Se contribuidores da
    comunidade de outra moeda chegarem primeiro, a ordem pode mudar — o
    cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
@@ -842,6 +958,12 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   para as 21 moedas de negociação, mediana das ofertas de compra e de
   venda; regulado pela FCA, benchmark crítico desde 2024. Usada na
   §3.6 como preço de liquidação do SATJPY.
+- Banco da Inglaterra, *Statistical Interactive Database — daily spot
+  exchange rates* — publicado a cada dia útil de Londres por volta das
+  16:00, horário de Londres, 23 moedas contra a libra, cotadas como
+  moeda estrangeira por £ 1 (série do USD XUDLUSS); fixo depois de
+  publicado, nunca revisado. O Banco afirma que são taxas à vista, não
+  taxas oficiais. Usado na §3.7 como preço de liquidação do SATGBP.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for

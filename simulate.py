@@ -427,3 +427,93 @@ if __name__ == "__main__":
     assert abs(158.15 / USD_JPY_DEC2026 - 1) < 0.30
 
     print("\nSATJPY rows match WHITEPAPER.md section 3.6.")
+
+    # ================================================================
+    # SATGBP design (WHITEPAPER.md section 3.7, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, day's range
+    #   46,065-48,720 across sources; Finnhub 46,893.93 at 17:58 UTC)
+    #   GBP/USD 1.30 (8 Dec 2026: 1.2987-1.3012 across sources)
+    #   => BTC/GBP = 47,500 / 1.30 = 36,538.46
+    #   => EUR/GBP cross = 1.08 / 1.30 = 0.8308
+    # NOTE: this is the first section priced at the LIVE BTC level.
+    # Sections 3.3-3.6 use the BTC/USD 90,000 design base from the
+    # original Satoshi Dollar paper; the live price on 8 Dec 2026 is
+    # about half that. The vault ratios are identical at any price
+    # level — only the BTC amounts scale — so the note changes
+    # nothing about the design and corrects the record.
+    # BoE daily spot rate: Bank of England, Statistical Interactive
+    # Database, each London working day ~16:00 London, 23 currencies
+    # vs sterling, quoted as foreign currency per GBP 1 (USD series
+    # XUDLUSS). Fixed once published, never revised. The Bank states
+    # these are spot rates, not official rates — a daily market
+    # reading, not a regulated fixing with a published
+    # anti-manipulation construction like PTAX or WMR. GBP/USD is
+    # also a WMR trade currency, so the WMR 4pm fix is the natural
+    # second source for the oracle diversity review.
+    # Bank cost, Dec 2026: UK high-street FX margin 2.5-4%
+    # (Barclays ~2.75-3.5%, HSBC ~2.9%, Lloyds ~3.25%, NatWest ~3%),
+    # modelled at 3.0% + GBP 15 flat fee. Wise ~0.41% + $1.70 on
+    # USD->GBP (third-party checks of live quotes, Nov-Dec 2026).
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): GBP 10.2% of
+    # turnover (down from 12.9% in 2022, turnover flat ~$967bn/day
+    # while the market grew 27%); GBP/USD 7.6% of turnover,
+    # ~$715bn/day, 4th most-traded pair.
+    # 30-day GBP/USD range: 1.2918-1.3503 (30 daily candles to
+    # 7 Dec 2026, Finnhub) = -0.63% to +3.87% around 1.30.
+    # ================================================================
+    print("\n== SATGBP design: mint 10,000 GBP at BTC/GBP 36,538.46 (Dec 2026) ==")
+    BTC_USD_DEC2026 = 47_500.0
+    GBP_USD_DEC2026 = 1.30
+    BTC_GBP = BTC_USD_DEC2026 / GBP_USD_DEC2026   # 36,538.46
+    EUR_GBP_DEC2026 = EUR_USD / GBP_USD_DEC2026   # 0.8308
+    MINT_GBP = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"GBP/USD {GBP_USD_DEC2026} (8 Dec 2026) | "
+          f"BTC/GBP {BTC_GBP:,.2f} | EUR/GBP {EUR_GBP_DEC2026:.4f}")
+    print(f"Each side locks {MINT_GBP/BTC_GBP:.6f} BTC, "
+          f"total {2*MINT_GBP/BTC_GBP:.6f} BTC (20,000 GBP)\n")
+    print("-- SATGBP vault settlement (WHITEPAPER.md section 3.7) --")
+    for p1 in [32_884.62, 40_192.31, 18_269.23, 73_076.92]:
+        show("settle", MINT_GBP, BTC_GBP, p1, ccy="GBP")
+    for p1, hp_ret in [(32_884.62, -0.20), (40_192.31, 0.20),
+                       (18_269.23, -1.00), (73_076.92, 2.00)]:
+        r = settle(MINT_GBP, BTC_GBP, p1)
+        assert abs(r["user_ccy"] - MINT_GBP) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (GBP/USD 1.30) --")
+    bank_net_gbp = 10_000 / (GBP_USD_DEC2026 * 1.03) - 15
+    amm_net_gbp = (10_000 / GBP_USD_DEC2026) * (1 - AMM_FEE)
+    vault_net_gbp = (10_000 / GBP_USD_DEC2026) * (1 - REDEEM_FEE) * (1 - MINT_FEE)
+    wise_net_gbp = (10_000 - (10_000 * 0.0041 + 1.70)) / GBP_USD_DEC2026
+    print(f"  Bank (3.0% margin + GBP 15 fee): net {bank_net_gbp:,.2f} GBP")
+    print(f"  SFD AMM (0.05%):               net {amm_net_gbp:,.2f} GBP")
+    print(f"  SFD vault (0.20%):             net {vault_net_gbp:,.2f} GBP")
+    print(f"  Wise (~0.41% + $1.70):         net {wise_net_gbp:,.2f} GBP")
+    print(f"  Saving, AMM vs bank: +{amm_net_gbp-bank_net_gbp:,.2f} GBP "
+          f"(about US$ {(amm_net_gbp-bank_net_gbp)*GBP_USD_DEC2026:,.2f})")
+    assert abs(bank_net_gbp - 7_453.26) < 0.01
+    assert abs(amm_net_gbp - 7_688.46) < 0.01
+    assert abs(vault_net_gbp - 7_676.93) < 0.01
+    assert abs(wise_net_gbp - 7_659.46) < 0.01
+    assert abs(amm_net_gbp - bank_net_gbp - 235.20) < 0.01
+
+    print("\n-- EUR/GBP cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_GBP_DEC2026)
+    print(f"  10,000 SATEUR -> SATGBP: gross {gross:,.2f} GBP | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} GBP")
+    assert abs(EUR_GBP_DEC2026 - 0.8308) < 0.0001
+    assert abs(net - 8_303.54) < 0.01
+
+    print("\n-- GBP volatility vs the +-30% roll band --")
+    print(f"  30-day GBP/USD range 1.2918-1.3503 = "
+          f"{(1.2918/GBP_USD_DEC2026-1)*100:+.2f}% to "
+          f"{(1.3503/GBP_USD_DEC2026-1)*100:+.2f}% around 1.30")
+    print("  Sterling fell 3.38% over the month — the largest drift of")
+    print("  the five currencies designed so far, still single digits")
+    print("  and far inside the +-30% roll trigger.")
+    assert abs(1.3503 / GBP_USD_DEC2026 - 1) < 0.30
+    assert abs(1.2918 / GBP_USD_DEC2026 - 1) < 0.30
+
+    print("\nSATGBP rows match WHITEPAPER.md section 3.7.")
