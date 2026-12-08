@@ -351,3 +351,79 @@ if __name__ == "__main__":
     assert abs(5.5108 / USD_BRL_DEC2026 - 1) < 0.30
 
     print("\nSATBRL rows match WHITEPAPER.md section 3.5.")
+
+    # ================================================================
+    # SATJPY design (WHITEPAPER.md section 3.6, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 90,000 (same illustrative base as the rest of the paper)
+    #   USD/JPY 160.65 (7 Dec 2026: Finnhub 160.652; Dec 2026 range
+    #   159.87-161.36; 30-day range 158.15-160.82 to 5 Dec 2026)
+    #   => BTC/JPY = 90,000 * 160.65 = 14,458,500
+    #   => EUR/JPY cross = 1.08 * 160.65 = 173.502
+    # WMR 4pm London fix: FTSE Russell (Refinitiv Benchmark Services
+    # (UK) Ltd), FCA-regulated, critical benchmark since 2024. 5-minute
+    # window 15:57:30-16:02:30 London; trade currencies (incl. USD/JPY)
+    # sampled every 1 second from EBS / LSEG Matching / Currenex;
+    # median bid and offer; window widened from 60s to 300s in Feb 2015
+    # after the FSB 2014 reforms. DLC settlement uses the WMR fix (as FX
+    # derivatives do); the fix fixes the amount owed, live spot moves
+    # the money. Japan has no central-bank daily reference table — the
+    # BoJ publishes a Tokyo-market rate and Japanese accounting uses
+    # each bank's TTM (MUFG's ~11:00 Tokyo board is the standard) — so
+    # a single bank's TTM is not a fixing source.
+    # Bank cost, Dec 2026: MUFG/SMBC board 8 Dec 2026 — TTB 159.40 /
+    # 159.55 vs mid 160.40 / 160.55, i.e. JPY 1.00 below mid (~0.62%
+    # one-way); receiving fee JPY 1,500 on a foreign-currency wire
+    # converted to yen. JPY is ISO 4217 zero-decimal: SATJPY amounts
+    # are whole yen.
+    # ================================================================
+    print("\n== SATJPY design: mint 1,000,000 JPY at BTC/JPY 14,458,500 (Dec 2026) ==")
+    USD_JPY_DEC2026 = 160.65
+    BTC_JPY = BTC_USD * USD_JPY_DEC2026   # 14,458,500
+    EUR_JPY_DEC2026 = EUR_USD * USD_JPY_DEC2026   # 173.502
+    MINT_JPY = 1_000_000.0
+    print(f"BTC/USD {BTC_USD:,.0f} | USD/JPY {USD_JPY_DEC2026} (7 Dec 2026) | "
+          f"BTC/JPY {BTC_JPY:,.0f} | EUR/JPY {EUR_JPY_DEC2026:.3f}")
+    print(f"Each side locks {MINT_JPY/BTC_JPY:.6f} BTC, "
+          f"total {2*MINT_JPY/BTC_JPY:.6f} BTC (2,000,000 JPY)\n")
+    print("-- SATJPY vault settlement (WHITEPAPER.md section 3.6) --")
+    for p1 in [13_012_650.00, 15_904_350.00, 7_229_250.00, 28_917_000.00]:
+        show("settle", MINT_JPY, BTC_JPY, p1, ccy="JPY")
+    for p1, hp_ret in [(13_012_650.00, -0.20), (15_904_350.00, 0.20),
+                       (7_229_250.00, -1.00), (28_917_000.00, 2.00)]:
+        r = settle(MINT_JPY, BTC_JPY, p1)
+        assert abs(r["user_ccy"] - MINT_JPY) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/JPY 160.65) --")
+    bank_net_jpy = 10_000 * (USD_JPY_DEC2026 - 1.00) - 1_500
+    amm_net_jpy = amm_swap(10_000, USD_JPY_DEC2026)[1]
+    vault_net_jpy = vault_swap(10_000, USD_JPY_DEC2026)[1]
+    print(f"  Bank (TTB 159.65 + JPY 1,500 receiving fee): net {bank_net_jpy:,.2f} JPY")
+    print(f"  SFD AMM (0.05%):            net {amm_net_jpy:,.2f} JPY")
+    print(f"  SFD vault (0.20%):          net {vault_net_jpy:,.2f} JPY")
+    print(f"  Saving, AMM vs bank: +{amm_net_jpy-bank_net_jpy:,.2f} JPY "
+          f"(about US$ {(amm_net_jpy-bank_net_jpy)/USD_JPY_DEC2026:,.2f})")
+    assert abs(bank_net_jpy - 1_595_000.00) < 0.01
+    assert abs(amm_net_jpy - 1_605_696.75) < 0.01
+    assert abs(vault_net_jpy - 1_603_288.61) < 0.01
+    assert abs(amm_net_jpy - bank_net_jpy - 10_696.75) < 0.01
+
+    print("\n-- EUR/JPY cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_JPY_DEC2026)
+    print(f"  10,000 SATEUR -> SATJPY: gross {gross:,.2f} JPY | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} JPY")
+    assert abs(EUR_JPY_DEC2026 - 173.502) < 0.001
+    assert abs(net - 1_734_152.49) < 0.01
+
+    print("\n-- JPY volatility vs the +-30% roll band --")
+    print(f"  30-day USD/JPY range 158.15-160.82 = "
+          f"{(158.15/USD_JPY_DEC2026-1)*100:+.2f}% to "
+          f"{(160.82/USD_JPY_DEC2026-1)*100:+.2f}% around 160.65")
+    print("  A month of yen moves fits inside +-2%, far inside the")
+    print("  +-30% roll trigger — the calmest of the four currencies")
+    print("  designed so far.")
+    assert abs(160.82 / USD_JPY_DEC2026 - 1) < 0.30
+    assert abs(158.15 / USD_JPY_DEC2026 - 1) < 0.30
+
+    print("\nSATJPY rows match WHITEPAPER.md section 3.6.")

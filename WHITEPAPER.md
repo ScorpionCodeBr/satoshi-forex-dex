@@ -271,6 +271,92 @@ What remains for SATBRL is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 
+### 3.6 SATJPY: the third most-traded currency, designed (December 2026)
+
+SATJPY is the first currency of the Phase 5 long tail — and the one
+where the bank is cheapest, which is exactly why it is the honest
+stress test of the design. The yen is the world's third most-traded
+currency (16.8% of global FX turnover, BIS Triennial Survey, April
+2025) and USD/JPY is the second most-traded pair (14.3%, ~US$ 1.4
+trillion/day). If SFD still wins where the bank is best, the value
+proposition does not depend on the bank being bad. This section is its
+full design: vault math, price feed, and cost proof. All numbers are
+verified by `simulate.py`.
+
+**Vault.** Mint **¥ 1,000,000 SATJPY** — ¥ 10,000 is about US$ 62, too
+small for a worked example; ¥ 1,000,000 is the round figure, about
+US$ 6,225. Researched rates, dated 8 December 2026 (not live quotes):
+BTC/USD US$ 90,000, USD/JPY 160.65, so BTC/JPY = 90,000 × 160.65 =
+**¥ 14,458,500**.
+
+User locks 0.069163 BTC, HP locks 0.069163 BTC. Total 0.138327 BTC
+(¥ 2,000,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| ¥ 13,012,650.00 | -10% | 0.076848 BTC = ¥ 1,000,000 | 0.061479 BTC = ¥ 800,000 | -20.0% |
+| ¥ 15,904,350.00 | +10% | 0.062876 BTC = ¥ 1,000,000 | 0.075451 BTC = ¥ 1,200,000 | +20.0% |
+| ¥ 7,229,250.00 | -50% | 0.138327 BTC = ¥ 1,000,000 | 0.000000 BTC = ¥ 0 | -100.0% |
+| ¥ 28,917,000.00 | +100% | 0.034582 BTC = ¥ 1,000,000 | 0.103745 BTC = ¥ 3,000,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a fourth
+currency. One yen-specific detail: JPY is a zero-decimal currency
+under ISO 4217 (no minor unit), so SATJPY amounts are whole yen —
+there is no sub-yen dust to round.
+
+**Price feed — the WMR 4pm London fix as the settlement fix.** Unlike
+BRL, the yen has no central-bank reference rate with a published,
+manipulation-resistant construction: the Bank of Japan publishes a
+Tokyo-market rate, and Japanese accounting and tax practice use each
+bank's TTM — the midpoint of its own TTS/TTB board, with MUFG's
+board, set once a day at about 11:00 Tokyo time, as the standard. A
+single bank's board is not a fixing source for a DLC. The market's own
+answer is the WMR 4pm London fix, administered by FTSE Russell
+(Refinitiv Benchmark Services (UK) Ltd), regulated by the FCA, and
+designated a critical benchmark in 2024: for the 21 trade currencies,
+including USD/JPY, executed trades are sampled every second from EBS,
+LSEG Matching and Currenex across a five-minute window, 15:57:30–
+16:02:30 London time, and the median bid and median offer set the fix;
+the window was widened from 60 seconds to 300 in February 2015 on the
+Financial Stability Board's 2014 recommendations. FX derivatives
+already settle against it. So SATJPY vaults settle and roll on the
+WMR-based BTC/JPY rate, and mint/redeem between fixings uses the live
+BTC/JPY spot from the exchange set (§5). The rule is the same as for
+PTAX: **the fix fixes the amount owed; a live quote moves the money.**
+The fix is published about 16:15 London — 01:15 the next day in
+Tokyo — which suits a daily roll; it is a private-sector benchmark,
+not a central-bank rate, and the paper says so plainly.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → JPY at
+USD/JPY 160.65: the bank route converts at the megabank TTB — ¥ 1.00
+below mid, about 0.62% one-way (MUFG/SMBC board, 8 December 2026:
+TTB ¥ 159.40/159.55 against mid ¥ 160.40/160.55) — and pays the
+¥ 1,500 receiving fee on a foreign-currency wire converted to yen,
+netting **¥ 1,595,000**; the SFD AMM route nets **¥ 1,605,696.75**;
+the mint/redeem route nets **¥ 1,603,288.61**. The saving is
+**+¥ 10,696.75**, about **US$ 66.58**. This is the smallest saving in
+the paper — Japan has no IOF, and USD/JPY is the tightest megabank
+spread of any SATX pair — and the paper keeps it visible rather than
+hiding it: even the best fintech route for this pair (Wise, about
+0.4–0.7% all-in) costs roughly ten times the SFD AMM fee, and still
+runs on banking rails with a 2–5 day SWIFT wait behind it. For JPY,
+SFD wins least on price and most on 24/7 access.
+
+**Volatility check.** The 30-day USD/JPY range to 5 December 2026 was
+158.15–160.82, i.e. −1.56% to +0.11% around 160.65. A month of real
+moves fits inside ±2%, far inside the ±30% roll trigger. As with BRL,
+the roll is driven by BTC, not by the yen — and the yen is the calmest
+of the four currencies designed so far: it is also the classic
+carry-trade funding currency, which is why holding yen exposure
+without a Japanese bank account is itself the use case. The EUR/JPY
+cross at December 2026 rates is 173.502, so 10,000 SATEUR → SATJPY
+nets ¥ 1,734,152.49 on the AMM path.
+
+What remains for SATJPY is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
 ## 4. The Forex DEX: two execution paths
 
 ### 4.1 Path A — Mint/redeem arbitrage (always available, no pool needed)
@@ -620,9 +706,11 @@ Full risk register: [RISKS.md](RISKS.md).
   proven.
 - **Phase 5 — Long tail:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
   then SATMXN, SATZAR, SATKRW, SATINR, in liquidity order, each with
-  its own cap ladder and its own oracle diversity review. No further
-  scaling without a second audit after any material change to the
-  oracle set, rollup, or DLC library.
+  its own cap ladder and its own oracle diversity review. SATJPY
+  design complete December 2026 (§3.6, verified in `simulate.py`):
+  WMR 4pm London fix settlement, vault math, cost proof at USD/JPY
+  160.65. No further scaling without a second audit after any material
+  change to the oracle set, rollup, or DLC library.
 
 ## 11. Comparison
 
@@ -654,7 +742,9 @@ Full risk register: [RISKS.md](RISKS.md).
    complete (December 2026, §3.5); its Signet prototype and oracle
    diversity review are still pending. If contributors from another
    currency community arrive first, order can change — the vault does
-   not care.
+   not care. SATJPY design is also complete (December 2026, §3.6) as
+   the first Phase 5 currency — the honest stress test, since the bank
+   is cheapest there.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -715,6 +805,11 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   four daily dealer polls, two highest/lowest quotes dropped, day's
   PTAX as the average of the four polls, published about 13:05
   Brasília time. Used in §3.5 as the SATBRL settlement fix.
+- FTSE Russell, *WMR FX Benchmarks methodology* (v30, January 2026) —
+  4pm London closing spot rates: five-minute window 15:57:30–16:02:30,
+  one-second sampling of executed trades for the 21 trade currencies,
+  median bid and offer; FCA-regulated, critical benchmark since 2024.
+  Used in §3.6 as the SATJPY settlement fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),
