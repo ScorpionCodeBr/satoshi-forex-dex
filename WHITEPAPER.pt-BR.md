@@ -279,6 +279,100 @@ O que falta para o SATBRL é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
+### 3.6 SATJPY: a terceira moeda mais negociada, projetada (dezembro de 2026)
+
+O SATJPY é a primeira moeda da cauda longa da Fase 5 — e aquela em que
+o banco é mais barato, o que é exatamente por que ele é o teste de
+esforço honesto do projeto. O iene é a terceira moeda mais negociada
+do mundo (16,8% do giro global de câmbio, Pesquisa Trienal do BIS,
+abril de 2025) e o USD/JPY é o segundo par mais negociado (14,3%,
+~US$ 1,4 trilhão/dia). Se o SFD ainda vence onde o banco é melhor, a
+proposta de valor não depende de o banco ser ruim. Esta seção é o seu
+projeto completo: matemática do cofre, preço de referência e prova de
+custo. Todos os números são verificados por `simulate.py`.
+
+**Cofre.** Cunhe **¥ 1.000.000 SATJPY** — ¥ 10.000 são cerca de
+US$ 62, pouco demais para um exemplo resolvido; ¥ 1.000.000 é o valor
+redondo, cerca de US$ 6.225. Taxas pesquisadas, datadas de 8 de
+dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 90.000,
+USD/JPY 160,65, logo BTC/JPY = 90.000 × 160,65 = **¥ 14.458.500**.
+
+O usuário trava 0,069163 BTC, o HP trava 0,069163 BTC. Total 0,138327 BTC
+(¥ 2.000.000).
+
+| Preço BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| ¥ 13.012.650,00 | -10% | 0,076848 BTC = ¥ 1.000.000 | 0,061479 BTC = ¥ 800.000 | -20,0% |
+| ¥ 15.904.350,00 | +10% | 0,062876 BTC = ¥ 1.000.000 | 0,075451 BTC = ¥ 1.200.000 | +20,0% |
+| ¥ 7.229.250,00 | -50% | 0,138327 BTC = ¥ 1.000.000 | 0,000000 BTC = ¥ 0 | -100,0% |
+| ¥ 28.917.000,00 | +100% | 0,034582 BTC = ¥ 1.000.000 | 0,103745 BTC = ¥ 3.000.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora demonstrado para uma quarta
+moeda. Um detalhe próprio do iene: o JPY é uma moeda de zero casas
+decimais pela ISO 4217 (sem unidade fracionária), então os valores de
+SATJPY são em ienes inteiros — não há poeira sub-iene para arredondar.
+
+**Preço de referência — o fix WMR das 16h de Londres como preço de
+liquidação.** Ao contrário do BRL, o iene não tem uma taxa de
+referência do banco central com construção publicada e resistente a
+manipulação: o Banco do Japão publica uma taxa do mercado de Tóquio, e
+a prática contábil e tributária japonesa usa o TTM de cada banco — o
+ponto médio da sua própria tabela TTS/TTB, com a tabela do MUFG,
+fixada uma vez por dia por volta das 11:00, horário de Tóquio, como
+padrão. A tabela de um só banco não é um preço de referência para um
+DLC. A resposta do próprio mercado é o fix WMR das 16h de Londres,
+administrado pela FTSE Russell (Refinitiv Benchmark Services (UK)
+Ltd), regulado pela FCA e designado benchmark crítico em 2024: para
+as 21 moedas de negociação, incluindo o USD/JPY, as operações
+executadas são amostradas a cada segundo na EBS, na LSEG Matching e
+na Currenex ao longo de uma janela de cinco minutos, 15:57:30–
+16:02:30, horário de Londres, e a mediana das ofertas de compra e de
+venda define o fix; a janela foi ampliada de 60 segundos para 300 em
+fevereiro de 2015, por recomendação do Conselho de Estabilidade
+Financeira de 2014. Os derivativos de câmbio já liquidam contra ele.
+Assim, os cofres SATJPY liquidam e rolam pela taxa BTC/JPY baseada no
+WMR, e a cunhagem/resgate entre os preços de referência usa o BTC/JPY
+à vista ao vivo do conjunto de exchanges (§5). A regra é a mesma da
+PTAX: **o fix fixa o valor devido; uma cotação ao vivo move o
+dinheiro.** O fix é publicado por volta das 16:15 de Londres — 01:15
+do dia seguinte em Tóquio — o que serve a uma rolagem diária; ele é
+um benchmark do setor privado, não uma taxa do banco central, e o
+whitepaper diz isso claramente.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → JPY a
+USD/JPY 160,65: a rota do banco converte pela TTB dos megabancos —
+¥ 1,00 abaixo do ponto médio, cerca de 0,62% em um sentido (tabela do
+MUFG/SMBC, 8 de dezembro de 2026: TTB ¥ 159,40/159,55 contra ponto
+médio ¥ 160,40/160,55) — e paga a tarifa de recebimento de ¥ 1.500
+sobre uma transferência em moeda estrangeira convertida para iene,
+entregando líquidos **¥ 1.595.000**; a rota do AMM do SFD entrega
+**¥ 1.605.696,75**; a rota de cunhagem/resgate entrega
+**¥ 1.603.288,61**. A economia é **+¥ 10.696,75**, cerca de
+**US$ 66,58**. Esta é a menor economia do whitepaper — o Japão não tem
+IOF, e o USD/JPY é o spread mais apertado dos megabancos entre todos
+os pares SATX — e o whitepaper a mantém visível em vez de escondê-la:
+até a melhor rota de fintech para esse par (Wise, cerca de 0,4–0,7%
+no total) custa aproximadamente dez vezes a taxa do AMM do SFD, e
+ainda corre sobre trilhos bancários com uma espera de 2–5 dias do
+SWIFT por trás. Para o JPY, o SFD vence menos no preço e mais no
+acesso 24/7.
+
+**Checagem de volatilidade.** A faixa de 30 dias do USD/JPY até
+5 de dezembro de 2026 foi 158,15–160,82, isto é, −1,56% a +0,11% em
+torno de 160,65. Um mês de movimentos reais cabe dentro de ±2%, bem
+dentro do gatilho de rolagem de ±30%. Como no BRL, a rolagem é movida
+pelo BTC, não pelo iene — e o iene é a mais calma das quatro moedas
+projetadas até aqui: ele também é a moeda clássica de financiamento
+do carry trade, e é por isso que manter exposição ao iene sem uma
+conta em um banco japonês já é, por si só, o caso de uso. O cruzamento
+EUR/JPY às taxas de dezembro de 2026 é 173,502, então 10.000 SATEUR →
+SATJPY entregam líquidos ¥ 1.734.152,49 no caminho do AMM.
+
+O que falta para o SATJPY é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
 ## 4. O Forex DEX: dois caminhos de execução
 
 ### 4.1 Caminho A — Arbitragem por cunhagem/resgate (sempre disponível, sem pool)
@@ -641,8 +735,11 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
 - **Fase 5 — Cauda longa:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
   depois SATMXN, SATZAR, SATKRW, SATINR, em ordem de liquidez, cada um
   com sua própria escada de tetos e sua própria revisão de diversidade
-  de oráculos. Sem mais escalada sem uma segunda auditoria após qualquer
-  mudança relevante no conjunto de oráculos, no rollup ou na biblioteca DLC.
+  de oráculos. Projeto do SATJPY concluído em dezembro de 2026 (§3.6,
+  verificado em `simulate.py`): liquidação pelo fix WMR das 16h,
+  matemática do cofre, prova de custo a USD/JPY 160,65. Sem mais
+  escalada sem uma segunda auditoria após qualquer mudança relevante
+  no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
 ## 11. Comparação
 
@@ -673,8 +770,11 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    proposta, SATBRL em segundo para a prova da vantagem de custo. O
    projeto do SATBRL está concluído (dezembro de 2026, §3.5); seu
    protótipo Signet e a revisão de diversidade de oráculos ainda estão
-   pendentes. Se contribuidores da comunidade de outra moeda chegarem
-   primeiro, a ordem pode mudar — o cofre não se importa.
+   pendentes. O projeto do SATJPY também está concluído (dezembro de
+   2026, §3.6), como a primeira moeda da Fase 5 — o teste de esforço
+   honesto, já que o banco é mais barato nela. Se contribuidores da
+   comunidade de outra moeda chegarem primeiro, a ordem pode mudar — o
+   cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
    (proposta) vs invariante stableswap estilo Curve com peg de oráculo.
    Disputa por simulação concluída (dezembro de 2026, §4.5,
@@ -736,6 +836,12 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   as duas menores cotações, a PTAX do dia como média das quatro
   pesquisas, publicada por volta das 13:05, horário de Brasília. Usada
   na §3.5 como preço de liquidação do SATBRL.
+- FTSE Russell, *WMR FX Benchmarks methodology* (v30, janeiro de 2026) —
+  taxas de fechamento das 16h de Londres: janela de cinco minutos
+  15:57:30–16:02:30, amostragem de um segundo das operações executadas
+  para as 21 moedas de negociação, mediana das ofertas de compra e de
+  venda; regulado pela FCA, benchmark crítico desde 2024. Usada na
+  §3.6 como preço de liquidação do SATJPY.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for

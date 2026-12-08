@@ -133,7 +133,7 @@ de taxas de € 44,66 — tudo igual ao paper.
 - **Nome / tickers:** confirmado — Satoshi Forex DEX (SFD); tokens SATX; SATUSD substitui SATD.
 - **Rollup:** Alpen Strata vs Citrea vs rollup BitVM2 próprio.
 - **BULL2:** token negociável ou contabilidade interna — por moeda, ou um token para todas as moedas?
-- **Ordem de lançamento:** SATUSD + SATEUR primeiro, SATBRL em segundo (proposta). Projeto do SATBRL concluído em dez. de 2026 (WHITEPAPER.pt-BR.md §3.5: preço de liquidação pela PTAX, matemática do cofre, prova de custo a USD/BRL 5,68).
+- **Ordem de lançamento:** SATUSD + SATEUR primeiro, SATBRL em segundo (proposta). Projeto do SATBRL concluído em dez. de 2026 (WHITEPAPER.pt-BR.md §3.5: preço de liquidação pela PTAX, matemática do cofre, prova de custo a USD/BRL 5,68). Projeto do SATJPY concluído em dez. de 2026 (WHITEPAPER.pt-BR.md §3.6: liquidação pelo fix WMR das 16h de Londres, matemática do cofre, prova de custo a USD/JPY 160,65) — o teste de esforço honesto, já que o banco é mais barato nele.
 - **Projeto do AMM:** decidido por Álesson em 07/12/2026 — híbrido: liquidez concentrada recentrada no oráculo como rota principal, stableswap estilo Curve como retaguarda, cunhagem/resgate como último recurso (disputa em WHITEPAPER.pt-BR.md §4.5).
 
 ## Aviso legal
