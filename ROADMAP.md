@@ -54,6 +54,12 @@
 - SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, then SATMXN, SATZAR,
   SATKRW, SATINR — in liquidity order, each with its own cap ladder
   and its own oracle diversity review.
+- SATJPY design complete December 2026 (WHITEPAPER.md §3.6, verified
+  in `simulate.py`): WMR 4pm London fix settlement, vault math at
+  BTC/JPY 14,458,500, cost proof at USD/JPY 160.65 (bank ¥ 1,595,000
+  vs AMM ¥ 1,605,696.75 — the smallest saving in the paper, kept
+  visible on purpose). Prototype and oracle diversity review still
+  pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 
