@@ -120,10 +120,14 @@ O mercado é aberto para instituições e fechado, na prática, para pessoas.
 ### 2.5 As alternativas on-chain até agora são permissionadas ou sem lastro
 
 - **StableFX da Circle (Arc, 2026):** câmbio on-chain 24/7, preço por
-  cotação (RFQ), liquidação atômica — mas para instituições aprovadas,
-  numa chain de empresa, trocando stablecoins de reserva fiat (USDC, EURC
-  e tokens parceiros como BRLA e JPYC) que um emissor pode congelar. Ela
-  moderniza o câmbio para bancos. Não remove o banco.
+  cotação (RFQ), liquidação atômica — no ar na mainnet da Arc desde
+  22 de setembro de 2026 (mainnet da Arc em 16 de setembro de 2026) —
+  mas para instituições aprovadas, numa chain de empresa, trocando
+  stablecoins de reserva fiat (USDC, EURC e tokens parceiros como BRLA
+  e JPYC) que um emissor pode congelar. A própria documentação da
+  Circle lista USDC/EURC como o par de troca ao vivo; os tokens
+  parceiros estão ativos ou em integração. Ela moderniza o câmbio para
+  bancos. Não remove o banco.
 - **Synths da Synthetix (sUSD, sEUR, sJPY…):** provaram que o câmbio
   on-chain funciona, com preço por oráculo e zero slippage — mas com
   lastro num pool de dívida cripto volátil, não em bitcoin num DLC, e com
@@ -199,6 +203,81 @@ Simulação: `simulate.py` reproduz todas as linhas acima.
   SATEUR/SATUSD é `(BTC/USD) / (BTC/EUR)`. Se os dois pegs se mantêm, o
   cruzamento se mantém. Um pool dá velocidade e profundidade; não é o que
   torna o cruzamento verdadeiro.
+
+### 3.5 SATBRL: a primeira moeda emergente, projetada (dezembro de 2026)
+
+O SATBRL é a moeda onde o custo bancário é maior e a vantagem é mais
+fácil de medir — por isso o roteiro o coloca em segundo, logo depois
+de SATUSD e SATEUR. Esta seção é o seu projeto completo: matemática
+do cofre, preço de referência e prova de custo. Todos os números são
+verificados por `simulate.py`.
+
+**Cofre.** Cunhe **R$ 10.000 SATBRL**. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 90.000,
+USD/BRL 5,68, logo BTC/BRL = 90.000 × 5,68 = **R$ 511.200**.
+
+O usuário trava 0,019562 BTC, o HP trava 0,019562 BTC. Total 0,039124 BTC
+(R$ 20.000).
+
+| Preço BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| R$ 460.080,00 | -10% | 0,021735 BTC = R$ 10.000 | 0,017388 BTC = R$ 8.000 | -20,0% |
+| R$ 562.320,00 | +10% | 0,017783 BTC = R$ 10.000 | 0,021340 BTC = R$ 12.000 | +20,0% |
+| R$ 255.600,00 | -50% | 0,039124 BTC = R$ 10.000 | 0,000000 BTC = R$ 0 | -100,0% |
+| R$ 1.022.400,00 | +100% | 0,009781 BTC = R$ 10.000 | 0,029343 BTC = R$ 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora demonstrado para uma terceira
+moeda.
+
+**Preço de referência — a PTAX como preço de liquidação.** O BRL tem
+algo que a maioria das moedas não tem: uma taxa de referência do banco
+central com construção publicada e resistente a manipulação. O Banco
+Central do Brasil publica a PTAX todo dia útil, pela Resolução BCB
+45/2020: quatro pesquisas de 2 minutos com dealers credenciados, com
+início aleatório dentro das janelas 10:00–10:10, 11:00–11:10,
+12:00–12:10 e 13:00–13:10 (horário de Brasília), descartando as duas
+maiores e as duas menores cotações de cada lado; a PTAX do dia é a média
+das quatro pesquisas, publicada por volta das 13:05. A diferença entre
+a PTAX de compra e de venda é mínima (média de 0,012% em julho de
+2026), então o próprio preço de referência quase não custa nada.
+
+O projeto do DLC segue o precedente do próprio mercado: as NDFs de real
+liquidam em dinheiro pela PTAX. Assim, os cofres SATBRL liquidam e rolam
+pela taxa BTC/BRL baseada na PTAX, e a cunhagem/resgate entre os
+preços de referência usa o BTC/BRL à vista ao vivo do conjunto de
+exchanges (§5). A regra é curta: **a PTAX fixa o valor devido; uma
+cotação ao vivo move o dinheiro.** A PTAX é uma média diária de cotações
+passadas — ninguém negocia nela — então é o número certo para escrever
+num contrato e o número errado para executar. Usá-la como preço de
+referência também deixa o SATBRL legível para as instituições que já
+liquidam derivativos de BRL contra ela.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → BRL a
+USD/BRL 5,68: a rota do banco (2% de spread + 3,5% de IOF) entrega
+líquidos **R$ 53.676,00**; a rota do AMM do SFD entrega **R$ 56.771,60**;
+a rota de cunhagem/resgate entrega **R$ 56.686,46**. A economia é a
+mesma de US$ 545,00 da §6, agora **+R$ 3.095,60** à taxa atual. E o
+próprio número de 3,5% de IOF foi reverificado em dezembro de 2026: o
+Decreto 12.499/2025 fixa 3,5% sobre o câmbio de saída em geral, em
+vigor desde 11 de junho de 2025 e restabelecido por liminar do Supremo
+Tribunal Federal em 16 de julho de 2025 (ADC 96, mérito ainda pendente);
+remessas com finalidade de investimento pagam 1,10% e o câmbio de
+entrada 0,38%. A comparação da §6 está atualizada, não defasada.
+
+**Checagem de volatilidade.** A faixa de 30 dias do USD/BRL até
+8 de dezembro de 2026 foi 5,5108–5,9490, isto é, −2,98% a +4,74% em
+torno de 5,68. Um mês de movimentos reais cabe dentro de ±5%, bem
+dentro do gatilho de rolagem de ±30%. Para o SATBRL, a rolagem é
+movida pelo BTC, não pelo real — o risco extra do HP em relação a um
+cofre SATUSD é a deriva do próprio real, medida em poucos pontos
+percentuais por mês, não o movimento 2x do BTC. O cruzamento EUR/BRL
+às taxas de dezembro de 2026 é 6,1344, então 10.000 SATEUR → SATBRL
+entregam líquidos R$ 61.313,33 no caminho do AMM.
+
+O que falta para o SATBRL é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
 
 ## 4. O Forex DEX: dois caminhos de execução
 
@@ -385,7 +464,10 @@ divide em dois:
    euro do BCE, H.10 do Fed, PTAX do Banco Central do Brasil e
    equivalentes) mais a mediana de dois provedores comerciais de dados de
    câmbio. O cruzamento é calculado de forma independente por cada oráculo;
-   uma fonte a mais de 0,5% da mediana é descartada naquela rodada.
+   uma fonte a mais de 0,5% da mediana é descartada naquela rodada. O
+   projeto do preço de referência do BRL — a PTAX como preço de
+   liquidação, o preço à vista ao vivo entre os preços de referência —
+   está desenvolvido por completo na §3.5.
 
 Os preços de liquidação e rolagem usam o TWAP de 1 hora; a recentragem do
 AMM usa um TWAP de 5 minutos, para que um pool não seja arrastado por uma
@@ -575,7 +657,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
 | Cruzamentos diretos sem perna em USD | Sim | Via RFQ | Sim | Via pools |
 | Contratos a termo | Planejado (§4.4) | Não (liquidação à vista) | Não | Não |
 | Governança / admin | Nenhuma, imutável | Empresa | Token de DAO | DAO / empresa |
-| Em produção? | Não — só projeto | Sim, testnet/mainnet em 2026, institucional | Sim | Sim |
+| Em produção? | Não — só projeto | Sim — mainnet da Arc em 22 de set. de 2026, só instituições aprovadas | Sim | Sim |
 
 ## 12. Decisões em aberto
 
@@ -588,9 +670,11 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    moeda — ou um BULL2 para todas as moedas, com o risco cambial
    agrupado? Indeciso; precisa de modelagem.
 4. **Ordem de lançamento das moedas:** SATUSD + SATEUR primeiro é a
-   proposta, SATBRL em segundo para a prova da vantagem de custo. Se
-   contribuidores da comunidade de outra moeda chegarem primeiro, a ordem
-   pode mudar — o cofre não se importa.
+   proposta, SATBRL em segundo para a prova da vantagem de custo. O
+   projeto do SATBRL está concluído (dezembro de 2026, §3.5); seu
+   protótipo Signet e a revisão de diversidade de oráculos ainda estão
+   pendentes. Se contribuidores da comunidade de outra moeda chegarem
+   primeiro, a ordem pode mudar — o cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
    (proposta) vs invariante stableswap estilo Curve com peg de oráculo.
    Disputa por simulação concluída (dezembro de 2026, §4.5,
@@ -644,8 +728,14 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   WHITEPAPER.md §4–§6 — cofre DLC, oráculo, rolagem, taxas. Incorporado
   por referência para o cofre SATX.
 - Circle, StableFX na Arc (2026) — câmbio on-chain institucional, RFQ +
-  liquidação atômica, permissionado. Usado em §2.5 / §11 como contraponto
-  permissionado.
+  liquidação atômica, permissionado. No ar na mainnet da Arc em
+  22 de setembro de 2026 (mainnet da Arc em 16 de setembro de 2026).
+  Usado em §2.5 / §11 como contraponto permissionado.
+- Banco Central do Brasil, Resolução BCB 45/2020 — construção da PTAX:
+  quatro pesquisas diárias com dealers, descartando as duas maiores e
+  as duas menores cotações, a PTAX do dia como média das quatro
+  pesquisas, publicada por volta das 13:05, horário de Brasília. Usada
+  na §3.5 como preço de liquidação do SATBRL.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for
@@ -665,7 +755,10 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
 - Brasil, Decreto 6.306/2007, art. 15-B, com a redação do Decreto
   12.499/2025 — IOF de 3,5% sobre operações de câmbio para pessoas físicas
   (compras no exterior no cartão, câmbio em espécie, cartões pré-pagos de
-  viagem, remessas).
+  viagem, remessas), em vigor desde 11 de junho de 2025, restabelecido por
+  liminar do Supremo Tribunal Federal em 16 de julho de 2025 (ADC 96,
+  mérito pendente); 1,10% para remessas com finalidade de investimento,
+  0,38% sobre o câmbio de entrada. Reverificado em dezembro de 2026.
 
 ## Aviso legal
 

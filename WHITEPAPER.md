@@ -117,10 +117,13 @@ institutions and closed, in practice, to people.
 ### 2.5 The on-chain alternatives so far are permissioned or unbacked
 
 - **Circle StableFX (Arc, 2026):** 24/7 on-chain FX, RFQ pricing, atomic
-  settlement — but for approved institutions, on a company chain, swapping
-  fiat-reserve stablecoins (USDC, EURC, and partner tokens such as BRLA,
-  JPYC) that an issuer can freeze. It modernizes FX for banks. It does
-  not remove the bank.
+  settlement — live on Arc mainnet since 22 September 2026 (Arc mainnet
+  16 September 2026) — but for approved institutions, on a company
+  chain, swapping fiat-reserve stablecoins (USDC, EURC, and partner
+  tokens such as BRLA, JPYC) that an issuer can freeze. Circle's own
+  docs list USDC/EURC as the live swap pair; partner tokens are active
+  or onboarding. It modernizes FX for banks. It does not remove the
+  bank.
 - **Synthetix synths (sUSD, sEUR, sJPY…):** proved on-chain forex works,
   with zero-slippage oracle pricing — but backed by a volatile crypto
   debt pool, not by bitcoin in a DLC, and with a history of debt-pool
@@ -197,6 +200,76 @@ Simulation: `simulate.py` reproduces every row above.
   SATEUR/SATUSD rate is `(BTC/USD) / (BTC/EUR)`. If both pegs hold,
   the cross holds. A pool adds speed and depth; it is not what makes
   the cross true.
+
+### 3.5 SATBRL: the first emerging-market currency, designed (December 2026)
+
+SATBRL is the currency where the bank cost is highest and the advantage
+is easiest to measure — which is why the roadmap puts it second, right
+after SATUSD and SATEUR. This section is its full design: vault math,
+price feed, and cost proof. All numbers are verified by `simulate.py`.
+
+**Vault.** Mint **R$ 10,000 SATBRL**. Researched rates, dated 8 December
+2026 (not live quotes): BTC/USD US$ 90,000, USD/BRL 5.68, so BTC/BRL =
+90,000 × 5.68 = **R$ 511,200**.
+
+User locks 0.019562 BTC, HP locks 0.019562 BTC. Total 0.039124 BTC
+(R$ 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| R$ 460,080.00 | -10% | 0.021735 BTC = R$ 10,000 | 0.017388 BTC = R$ 8,000 | -20.0% |
+| R$ 562,320.00 | +10% | 0.017783 BTC = R$ 10,000 | 0.021340 BTC = R$ 12,000 | +20.0% |
+| R$ 255,600.00 | -50% | 0.039124 BTC = R$ 10,000 | 0.000000 BTC = R$ 0 | -100.0% |
+| R$ 1,022,400.00 | +100% | 0.009781 BTC = R$ 10,000 | 0.029343 BTC = R$ 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a third
+currency.
+
+**Price feed — PTAX as the settlement fix.** BRL has something most
+currencies do not: a central-bank reference rate with a published,
+manipulation-resistant construction. The Banco Central do Brasil
+publishes PTAX every business day under Resolution BCB 45/2020: four
+2-minute polls of accredited dealers at random starts inside the
+windows 10:00–10:10, 11:00–11:10, 12:00–12:10 and 13:00–13:10 Brasília
+time, the two highest and two lowest quotes dropped on each side, the
+day's PTAX being the average of the four polls, published about 13:05.
+The PTAX buy/sell gap is tiny (average 0.012% over July 2026), so the
+fix itself costs almost nothing.
+
+The DLC design follows the market's own precedent: Brazilian-real NDFs
+settle in cash against PTAX. So SATBRL vaults settle and roll on the
+PTAX-based BTC/BRL rate, and mint/redeem between fixings uses the live
+BTC/BRL spot from the exchange set (§5). The rule is short: **PTAX
+fixes the amount owed; a live quote moves the money.** PTAX is a daily
+average of past quotes — nobody transacts at it — so it is the right
+number to write into a contract and the wrong number to execute at.
+Using it as the fixing source also makes SATBRL legible to the
+institutions that already settle BRL derivatives against it.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → BRL at USD/BRL
+5.68: the bank route (2% spread + 3.5% IOF) nets **R$ 53,676.00**; the
+SFD AMM route nets **R$ 56,771.60**; the mint/redeem route nets
+**R$ 56,686.46**. The saving is the same US$ 545.00 as in §6, now
+**+R$ 3,095.60** at the current rate. And the 3.5% IOF figure itself
+was re-verified in December 2026: Decree 12,499/2025 sets 3.5% on
+general outbound FX, in force since 11 June 2025 and restored by a
+Supreme Court injunction on 16 July 2025 (ADC 96, merits still pending);
+investment-purpose remittances pay 1.10% and inbound FX 0.38%. The
+§6 comparison is current, not stale.
+
+**Volatility check.** The 30-day USD/BRL range to 8 December 2026 was
+5.5108–5.9490, i.e. −2.98% to +4.74% around 5.68. A month of real
+moves fits inside ±5%, far inside the ±30% roll trigger. For SATBRL
+the roll is driven by BTC, not by the real — the HP's extra risk
+versus a SATUSD vault is the real's own drift, measured in single
+digits per month, not the 2x BTC swing. The EUR/BRL cross at December
+2026 rates is 6.1344, so 10,000 SATEUR → SATBRL nets R$ 61,313.33 on
+the AMM path.
+
+What remains for SATBRL is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
 
 ## 4. The Forex DEX: two execution paths
 
@@ -376,7 +449,9 @@ it in two:
    reference, Fed H.10, Banco Central do Brasil PTAX, and equivalents)
    plus the median of two commercial FX data feeds. The cross is
    computed independently by each oracle; a source more than 0.5% from
-   the median is discarded for that round.
+   the median is discarded for that round. The BRL fixing design —
+   PTAX as the settlement fix, live spot between fixings — is worked
+   out in full in §3.5.
 
 Settlement and roll prices use the 1-hour TWAP; the AMM re-centring
 uses a 5-minute TWAP, so a pool cannot be dragged by a single print.
@@ -562,7 +637,7 @@ Full risk register: [RISKS.md](RISKS.md).
 | Direct crosses without USD leg | Yes | Via RFQ | Yes | Via pools |
 | Forwards | Planned (§4.4) | No (spot settlement) | No | No |
 | Governance / admin | None, immutable | Company | DAO token | DAO / company |
-| Live in production? | No — design only | Yes, testnet/mainnet 2026, institutional | Yes | Yes |
+| Live in production? | No — design only | Yes — Arc mainnet 22 Sep 2026, approved institutions only | Yes | Yes |
 
 ## 12. Open decisions
 
@@ -575,9 +650,11 @@ Full risk register: [RISKS.md](RISKS.md).
    maintain per currency — or one BULL2 across currencies, with the
    currency risk pooled? Undecided; needs modelling.
 4. **Launch order of currencies:** SATUSD + SATEUR first is proposed,
-   SATBRL second for the cost-advantage proof. If contributors from
-   another currency community arrive first, order can change — the
-   vault does not care.
+   SATBRL second for the cost-advantage proof. SATBRL design is
+   complete (December 2026, §3.5); its Signet prototype and oracle
+   diversity review are still pending. If contributors from another
+   currency community arrive first, order can change — the vault does
+   not care.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -631,8 +708,19 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   WHITEPAPER.md §4–§6 — DLC vault, oracle, rollover, fees. Incorporated
   by reference for the SATX vault.
 - Circle, StableFX on Arc (2026) — institutional on-chain FX, RFQ +
-  atomic settlement, permissioned. Used in §2.5 / §11 as the
+  atomic settlement, permissioned. Live on Arc mainnet 22 September
+  2026 (Arc mainnet 16 September 2026). Used in §2.5 / §11 as the
   permissioned counterpoint.
+- Banco Central do Brasil, Resolution BCB 45/2020 — PTAX construction:
+  four daily dealer polls, two highest/lowest quotes dropped, day's
+  PTAX as the average of the four polls, published about 13:05
+  Brasília time. Used in §3.5 as the SATBRL settlement fix.
+- Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
+  12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
+  (card purchases abroad, cash FX, prepaid travel cards, remittances),
+  in force 11 June 2025, restored by Supreme Court injunction 16 July
+  2025 (ADC 96, merits pending); 1.10% for investment-purpose
+  remittances, 0.38% on inbound FX. Re-verified December 2026.
 - Synthetix docs — synthetic fiat (sUSD, sEUR, sJPY) and debt-pool model.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for
   Stablecoin liquidity* — the StableSwap invariant and A = 100

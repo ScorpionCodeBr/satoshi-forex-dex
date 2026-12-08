@@ -21,7 +21,11 @@
   mint/redeem on a ZK rollup testnet.
 - First AMM pool: SATEUR/SATUSD. Public testnet, bug bounty.
 - Add SATBRL next — the currency where the bank cost is highest and
-  the advantage is easiest to measure.
+  the advantage is easiest to measure. Design complete December 2026
+  (WHITEPAPER.md §3.5, verified in `simulate.py`): PTAX settlement
+  fix per BCB Resolution 45/2020, vault math at BTC/BRL 511,200,
+  cost proof at USD/BRL 5.68 (bank R$ 53,676 vs AMM R$ 56,771.60).
+  Prototype and oracle diversity review still pending.
 - AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
   `simulate.py`): no design dominates — CL cheapest in-range but
   hard-caps, high-A stableswap drains at near-peg prices; hybrid

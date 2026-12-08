@@ -283,3 +283,71 @@ if __name__ == "__main__":
     assert ss100_first < 300 and ss100_second > 1000
     assert ss1000_first < ss100_first and ss1000_second > 1000
     print("\nShoot-out complete: no design dominates — see WHITEPAPER.md 4.5.")
+
+    # ================================================================
+    # SATBRL design (WHITEPAPER.md section 3.5, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 90,000 (same illustrative base as the rest of the paper)
+    #   USD/BRL 5.68 (8 Dec 2026: Finnhub 5.6828; Trading Economics
+    #   5.7016 on 4 Dec 2026; 30-day range 5.5108-5.9490)
+    #   => BTC/BRL = 90,000 * 5.68 = 511,200
+    #   => EUR/BRL cross = 511,200 / 83,333.33 = 6.1344
+    # PTAX fixing design: BCB Resolution 45/2020 — four 2-minute polls
+    # at random starts inside 10:00-10:10, 11:00-11:10, 12:00-12:10 and
+    # 13:00-13:10 Brasilia time; two highest and two lowest quotes
+    # dropped on each side; day's PTAX = average of the four polls,
+    # published about 13:05. DLC settlement uses PTAX (as BRL NDFs do);
+    # PTAX fixes the amount owed, live spot moves the money.
+    # IOF re-verified Dec 2026: 3.5% on general outbound FX (Decree
+    # 12,499/2025, in force 11 Jun 2025, restored by STF injunction
+    # 16 Jul 2025 in ADC 96, merits still pending); 1.10% for
+    # investment-purpose remittances; 0.38% on inbound FX.
+    # ================================================================
+    print("\n== SATBRL design: mint R$ 10,000 at BTC/BRL 511,200 (Dec 2026) ==")
+    USD_BRL_DEC2026 = 5.68
+    BTC_BRL = BTC_USD * USD_BRL_DEC2026   # 511,200
+    EUR_BRL_DEC2026 = BTC_BRL / BTC_EUR   # 6.1344
+    MINT_BRL = 10_000.0
+    print(f"BTC/USD {BTC_USD:,.0f} | USD/BRL {USD_BRL_DEC2026} (8 Dec 2026) | "
+          f"BTC/BRL {BTC_BRL:,.0f} | EUR/BRL {EUR_BRL_DEC2026:.4f}")
+    print(f"Each side locks {MINT_BRL/BTC_BRL:.6f} BTC, "
+          f"total {2*MINT_BRL/BTC_BRL:.6f} BTC (R$ 20,000)\n")
+    print("-- SATBRL vault settlement (WHITEPAPER.md section 3.5) --")
+    for p1 in [460_080.00, 562_320.00, 255_600.00, 1_022_400.00]:
+        show("settle", MINT_BRL, BTC_BRL, p1, ccy="BRL")
+    for p1, hp_ret in [(460_080.00, -0.20), (562_320.00, 0.20),
+                       (255_600.00, -1.00), (1_022_400.00, 2.00)]:
+        r = settle(MINT_BRL, BTC_BRL, p1)
+        assert abs(r["user_ccy"] - MINT_BRL) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/BRL 5.68) --")
+    bank_net_dec = 10_000 * (1 - 0.02 - 0.035) * USD_BRL_DEC2026
+    amm_net_dec = amm_swap(10_000, USD_BRL_DEC2026)[1]
+    vault_net_dec = vault_swap(10_000, USD_BRL_DEC2026)[1]
+    print(f"  Bank (2% spread + 3.5% IOF): net R$ {bank_net_dec:,.2f}")
+    print(f"  SFD AMM (0.05%):            net R$ {amm_net_dec:,.2f}")
+    print(f"  SFD vault (0.20%):          net R$ {vault_net_dec:,.2f}")
+    print(f"  Saving, AMM vs bank: US$ 545.00 | +R$ {amm_net_dec-bank_net_dec:,.2f}")
+    assert abs(bank_net_dec - 53_676.00) < 0.01
+    assert abs(amm_net_dec - 56_771.60) < 0.01
+    assert abs(vault_net_dec - 56_686.46) < 0.01
+    assert abs(amm_net_dec - bank_net_dec - 3_095.60) < 0.01
+
+    print("\n-- EUR/BRL cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_BRL_DEC2026)
+    print(f"  10,000 SATEUR -> SATBRL: gross R$ {gross:,.2f} | "
+          f"fee R$ {gross*AMM_FEE:,.2f} | net R$ {net:,.2f}")
+    assert abs(EUR_BRL_DEC2026 - 6.1344) < 0.0001
+    assert abs(net - 61_313.33) < 0.01
+
+    print("\n-- BRL volatility vs the +-30% roll band --")
+    print(f"  30-day USD/BRL range 5.5108-5.9490 = "
+          f"{(5.5108/USD_BRL_DEC2026-1)*100:+.2f}% to "
+          f"{(5.9490/USD_BRL_DEC2026-1)*100:+.2f}% around 5.68")
+    print("  The roll band is driven by BTC, not by BRL: a month of real")
+    print("  moves fits inside +-5%, far inside the +-30% roll trigger.")
+    assert abs(5.9490 / USD_BRL_DEC2026 - 1) < 0.30
+    assert abs(5.5108 / USD_BRL_DEC2026 - 1) < 0.30
+
+    print("\nSATBRL rows match WHITEPAPER.md section 3.5.")
