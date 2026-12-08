@@ -60,6 +60,14 @@
   vs AMM ¥ 1,605,696.75 — the smallest saving in the paper, kept
   visible on purpose). Prototype and oracle diversity review still
   pending.
+- SATGBP design complete December 2026 (WHITEPAPER.md §3.7, verified
+  in `simulate.py`): Bank of England daily spot rate settlement,
+  vault math at BTC/GBP 36,538.46 on the live BTC level
+  (US$ 47,500), cost proof at GBP/USD 1.30 (bank £ 7,453.26 vs AMM
+  £ 7,688.46 — saving +£ 235.20, mid-range of the paper). First
+  section priced at the live BTC level, not the US$ 90,000 design
+  base used in §3.3–§3.6. Prototype and oracle diversity review
+  still pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 
