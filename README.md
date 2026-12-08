@@ -131,7 +131,7 @@ the € 44.66 fee total — all matching the whitepaper.
 - **Name / tickers:** confirmed — Satoshi Forex DEX (SFD); tokens SATX; SATUSD replaces SATD.
 - **Rollup:** Alpen Strata vs Citrea vs a custom BitVM2 rollup.
 - **BULL2:** tradable token or internal accounting only — per currency, or one token across currencies?
-- **Launch order:** SATUSD + SATEUR first, SATBRL second (proposed).
+- **Launch order:** SATUSD + SATEUR first, SATBRL second (proposed). SATBRL design complete Dec 2026 (WHITEPAPER.md §3.5: PTAX settlement fix, vault math, cost proof at USD/BRL 5.68).
 - **AMM design:** decided by Álesson 2026-12-07 — hybrid: oracle-re-centred concentrated liquidity as primary, Curve-style stableswap as fallback, mint/redeem as backstop (shoot-out in WHITEPAPER.md §4.5).
 
 ## Disclaimer
