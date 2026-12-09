@@ -68,6 +68,14 @@
   section priced at the live BTC level, not the US$ 90,000 design
   base used in §3.3–§3.6. Prototype and oracle diversity review
   still pending.
+- SATCHF design complete December 2026 (WHITEPAPER.md §3.8, verified
+  in `simulate.py`): SNB 11am rates settlement (computed from
+  Bloomberg BFIX), vault math at BTC/CHF 40,660 on the live BTC
+  level (US$ 47,500), cost proof at USD/CHF 0.856 (bank CHF 8,409.48
+  vs AMM CHF 8,555.72 — saving +CHF 146.24). The franc is the
+  currency that once moved ~30% in a day (15 January 2015 floor
+  removal), the honest stress test of the ±30% roll band. Prototype
+  and oracle diversity review still pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 

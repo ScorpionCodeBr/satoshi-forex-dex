@@ -479,6 +479,131 @@ O que falta para o SATGBP é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
+### 3.8 SATCHF: a sexta moeda mais negociada, projetada (dezembro de 2026)
+
+O SATCHF é a terceira moeda da cauda longa da Fase 5 — e a primeira
+cujo preço de liquidação é uma taxa das 11h de um banco central, e a
+moeda que um dia moveu o tamanho de toda a banda de rolagem em um só
+dia. O franco é a sexta moeda mais negociada do mundo (6,3% do
+volume global de FX, BIS Triennial Survey, abril de 2025, tabelas
+finais de junho de 2026 — 6,4% na divulgação preliminar de setembro
+de 2025), cerca de US$ 601 bilhões por dia, acima dos 5,2% de 2022;
+USD/CHF é o quinto par mais negociado (4,8%, ~US$ 455 bilhões/dia),
+60% acima de 2022. A história do franco nessa pesquisa é o oposto da
+libra: sua participação subiu enquanto o mercado crescia, e ele
+ultrapassou tanto o dólar australiano quanto o canadense. Esta seção
+é o seu projeto completo: matemática do cofre, preço de referência e
+prova de custo. Todos os números são verificados pelo `simulate.py`.
+
+**Cofre.** Cunhe **CHF 10.000 SATCHF** — cerca de US$ 11.682 à taxa
+de dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 47.500
+(o nível ao vivo, o mesmo da §3.7), USD/CHF 0,856, então BTC/CHF =
+47.500 × 0,856 = **40.660**.
+
+O usuário trava 0,245942 BTC, o HP trava 0,245942 BTC. Total 0,491884
+BTC (CHF 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 36.594,00 | -10% | 0,273269 BTC = CHF 10.000 | 0,218615 BTC = CHF 8.000 | -20,0% |
+| 44.726,00 | +10% | 0,223584 BTC = CHF 10.000 | 0,268300 BTC = CHF 12.000 | +20,0% |
+| 20.330,00 | -50% | 0,491884 BTC = CHF 10.000 | 0,000000 BTC = CHF 0 | -100,0% |
+| 81.320,00 | +100% | 0,122971 BTC = CHF 10.000 | 0,368913 BTC = CHF 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma sexta moeda.
+Um detalhe específico do franco: o CHF é cotado no mesmo sentido que
+USD/BRL e USD/JPY — francos por dólar — então a taxa do cofre é uma
+multiplicação, BTC/CHF = BTC/USD × USD/CHF, e o cruzamento EUR/CHF
+= EUR/USD × USD/CHF. A aritmética é a mesma; o sentido vale ser
+dito para ninguém dividir por hábito. Note também a própria taxa:
+USD/CHF 0,856 está no extremo do ano — a máxima de 52 semanas foi
+0,85619 em 7 de dezembro de 2026, então o projeto é precificado com
+o franco no seu ponto mais fraco contra o dólar no ano (mínima de 52
+semanas 0,76038, 26 de janeiro de 2026; USD/CHF subiu 12,6% no ano).
+O projeto funciona em qualquer nível; a nota registra onde o nível
+estava.
+
+**Preço de referência — as taxas das 11h do SNB como preço de
+liquidação.** O franco tem o que a libra tem e o iene não tem: uma
+tabela de referência de banco central com construção publicada. O
+Banco Nacional Suíço publica taxas do franco das 11h em todos os
+dias úteis para o euro, o dólar, a libra e o iene — taxas calculadas
+pelo SNB com base nas taxas BFIX da Bloomberg, publicadas com quatro
+casas decimais. A tabela fica fixa depois de publicada, que é
+exatamente a propriedade que um preço de liquidação de DLC precisa, e
+é a taxa que a prática fiscal e contábil suíça já cita — o arquivo do
+SNB remonta a 1914, um dos registros oficiais de taxas de câmbio mais
+longos que existem. A nuance honesta, dita com a mesma clareza que
+no caso do Banco da Inglaterra: o SNB publica essas taxas "apenas
+para fins informativos" — uma leitura diária de mercado, não um
+fixing regulado com construção publicada resistente a manipulação,
+como a PTAX ou o WMR. Como construção, é mais fraco que os dois;
+como instituição, é mais forte — é a tabela do próprio banco central,
+citável para sempre. A sua própria tabela de 8 de dezembro de 2026
+traz 1 USD = 0,8555 CHF e 1 EUR = 0,9281 CHF, dentro de 0,06% dos
+0,856 usados aqui (o cruzamento EUR/CHF que ela implica é 0,9281,
+contra o cruzamento de projeto 0,92448 — a diferença de 0,39% é o
+EUR/USD ao vivo, cerca de 1,0849, contra a base de projeto de 1,08
+do documento). Assim, os cofres SATCHF liquidam e rolam pela taxa
+BTC/CHF baseada no SNB, e a cunhagem/resgate entre fixações usa o
+BTC/CHF à vista ao vivo do conjunto de exchanges (§5). A regra é a
+mesma que para a PTAX, o WMR e o BoE: **o fix fixa o valor devido;
+uma cotação ao vivo move o dinheiro.** A publicação das 11h serve
+para uma rolagem diária. E USD/CHF também é uma das moedas
+negociadas do WMR, então o fix WMR das 16h de Londres é a segunda
+fonte natural para a revisão de diversidade de oráculos do SATCHF —
+um ponto para a Fase 1, não uma decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → CHF a
+USD/CHF 0,856: a rota do banco paga o ágio publicado do UBS — o
+maior banco da Suíça cobra 1,70% no à vista de moedas principais até
+CHF 25.000 (1,60% até 50.000, 1,40% até 100.000, 0,40% acima de CHF
+1.000.000, conforme sua tabela de dezembro de 2025), mais uma taxa
+de CHF 5 por pagamento ao exterior — convertendo a 0,84145 e
+entregando líquidos **CHF 8.409,48**; a rota do AMM da SFD entrega
+líquidos **CHF 8.555,72**; a rota de cunhagem/resgate entrega
+líquidos **CHF 8.542,89**. A economia é de **+CHF 146,24**, cerca de
+**US$ 170,84**. A melhor rota fintech para esse par (Wise, cerca de
+0,45% + US$ 1,70 no total, em cotações ao vivo verificadas em
+dezembro de 2026) entrega cerca de CHF 8.520,02 — aproximadamente
+nove vezes a taxa do AMM da SFD, e ainda sobre trilhos bancários,
+liquidando pelo sistema bancário em vez de atomicamente, 24/7, no
+Bitcoin. Para o CHF, a SFD vence em preço e em acesso ao mesmo tempo:
+o banco não é tão barato quanto o do Japão nem tão caro quanto o do
+Brasil, e a economia cai perto da ponta baixa da faixa do documento —
+o franco é o segundo banco mais barato do documento, depois do iene,
+porque os bancos suíços publicam o ágio e ele é menor que o das
+grandes redes do Reino Unido.
+
+**Verificação de volatilidade — e o precedente de 2015.** A faixa
+USD/CHF de 30 dias até 7 de dezembro de 2026 foi 0,81276–0,85619,
+isto é, −5,05% a +0,02% em torno de 0,856. O franco variou 5% no mês
+— a maior variação das seis moedas projetadas até aqui, movida pela
+perna do dólar e pela divergência de política monetária (a taxa de
+juros do SNB está em 0,00% desde 20 de junho de 2025, com a próxima
+decisão em 10 de dezembro de 2026 e expectativa de manutenção
+enquanto o Fed sobe) — e mesmo assim um mês de movimentos reais cabe
+dentro de ±5%, bem dentro do gatilho de rolagem de ±30%. Como no BRL,
+no JPY e na GBP, a rolagem é movida pelo BTC, não pelo franco. Mas o
+franco carrega o único precedente que testa a própria banda: em 15 de
+janeiro de 2015 o SNB abandonou o piso de EUR/CHF 1,20 que mantinha
+desde 2011, e o EUR/CHF caiu para cerca de 0,85 no intradia —
+aproximadamente 30% em um só dia. O franco já moveu o tamanho de
+toda a banda de rolagem em uma sessão. A banda é calibrada para um
+movimento que essa moeda de fato já fez, e um cofre SATCHF aberto
+naquele dia teria rolado — não quebrado — porque a faixa do DLC
+[0,5x, 2,0x] o contém e a rolagem é a resposta projetada, não um modo
+de falha. Esse é o teste de esforço honesto, e é por isso que o
+franco pertence ao documento. O cruzamento EUR/CHF às taxas de
+dezembro de 2026 é 0,92448, então 10.000 SATEUR → SATCHF entregam
+líquidos CHF 9.240,18 no caminho do AMM.
+
+O que falta para o SATCHF é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
 ## 4. O Forex DEX: dois caminhos de execução
 
 ### 4.1 Caminho A — Arbitragem por cunhagem/resgate (sempre disponível, sem pool)
@@ -848,7 +973,14 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   `simulate.py`): liquidação pela taxa diária à vista do Banco da
   Inglaterra, matemática do cofre a BTC/GBP 36.538,46 no nível ao vivo
   do BTC (US$ 47.500), prova de custo a GBP/USD 1,30 (banco
-  £ 7.453,26 vs AMM £ 7.688,46). Sem mais
+  £ 7.453,26 vs AMM £ 7.688,46). Projeto do SATCHF concluído em
+  dezembro de 2026 (§3.8, verificado em `simulate.py`): liquidação
+  pelas taxas das 11h do SNB (calculadas a partir do BFIX da
+  Bloomberg), matemática do cofre a BTC/CHF 40.660 no nível ao vivo
+  do BTC (US$ 47.500), prova de custo a USD/CHF 0,856 (banco
+  CHF 8.409,48 vs AMM CHF 8.555,72) — o franco é a moeda que um dia
+  moveu ~30% em um dia (remoção do piso em 15 de janeiro de 2015),
+  o teste de esforço honesto da banda de rolagem de ±30%. Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
@@ -888,7 +1020,12 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    moeda da Fase 5 — a primeira liquidada por uma taxa diária à vista
    do banco central, e a primeira seção precificada no nível ao vivo
    do BTC (US$ 47.500) em vez da base de projeto de US$ 90.000 usada
-   nas §3.3–§3.6. Se contribuidores da
+   nas §3.3–§3.6. O projeto do SATCHF também está concluído
+   (dezembro de 2026, §3.8), como a terceira moeda da Fase 5 — a
+   primeira liquidada por uma taxa das 11h de um banco central (SNB,
+   a partir do BFIX da Bloomberg), e a moeda que um dia moveu ~30%
+   em um dia (remoção do piso em 15 de janeiro de 2015), o teste de
+   esforço honesto da banda de rolagem de ±30%. Se contribuidores da
    comunidade de outra moeda chegarem primeiro, a ordem pode mudar — o
    cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
@@ -964,6 +1101,14 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   moeda estrangeira por £ 1 (série do USD XUDLUSS); fixo depois de
   publicado, nunca revisado. O Banco afirma que são taxas à vista, não
   taxas oficiais. Usado na §3.7 como preço de liquidação do SATGBP.
+- Banco Nacional Suíço, *Current interest rates and exchange rates* —
+  taxas do franco das 11h publicadas em todos os dias úteis para EUR,
+  USD, GBP e JPY; taxas calculadas pelo SNB com base nas taxas BFIX da
+  Bloomberg, publicadas com quatro casas decimais, "apenas para fins
+  informativos"; taxa de juros do SNB de 0,00% desde 20 de junho de
+  2025. Tabela de 8 de dezembro de 2026: 1 USD = 0,8555 CHF,
+  1 EUR = 0,9281 CHF. Usado na §3.8 como preço de liquidação do
+  SATCHF.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for

@@ -458,6 +458,124 @@ What remains for SATGBP is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 
+### 3.8 SATCHF: the sixth most-traded currency, designed (December 2026)
+
+SATCHF is the third currency of the Phase 5 long tail — and the first
+whose settlement fix is a central-bank 11am rate, and the currency
+that once moved the size of the whole roll band in a single day. The
+franc is the world's sixth most-traded currency (6.3% of global FX
+turnover, BIS Triennial Survey, April 2025, final tables June 2026 —
+6.4% in the September 2025 preliminary release), about US$ 601
+billion a day, up from 5.2% in 2022; USD/CHF is the fifth
+most-traded pair (4.8%, ~US$ 455 billion/day), up 60% since 2022.
+The franc's story in that survey is the opposite of sterling's: its
+share rose while the market grew, and it overtook both the
+Australian and the Canadian dollar. This section is its full design:
+vault math, price feed, and cost proof. All numbers are verified by
+`simulate.py`.
+
+**Vault.** Mint **CHF 10,000 SATCHF** — about US$ 11,682 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
+level, same as §3.7), USD/CHF 0.856, so BTC/CHF = 47,500 × 0.856 =
+**40,660**.
+
+User locks 0.245942 BTC, HP locks 0.245942 BTC. Total 0.491884 BTC
+(CHF 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 36,594.00 | -10% | 0.273269 BTC = CHF 10,000 | 0.218615 BTC = CHF 8,000 | -20.0% |
+| 44,726.00 | +10% | 0.223584 BTC = CHF 10,000 | 0.268300 BTC = CHF 12,000 | +20.0% |
+| 20,330.00 | -50% | 0.491884 BTC = CHF 10,000 | 0.000000 BTC = CHF 0 | -100.0% |
+| 81,320.00 | +100% | 0.122971 BTC = CHF 10,000 | 0.368913 BTC = CHF 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a sixth
+currency. One franc-specific detail: CHF is quoted the same way
+round as USD/BRL and USD/JPY — francs per dollar — so the vault rate
+is a multiplication, BTC/CHF = BTC/USD × USD/CHF, and the cross
+EUR/CHF = EUR/USD × USD/CHF. The arithmetic is the same; the
+direction is worth stating so nobody divides by habit. Also note the
+rate itself: USD/CHF 0.856 sits at the year's extreme — the 52-week
+high was 0.85619 on 7 December 2026, so the design is priced with the
+franc at its weakest against the dollar in a year (52-week low
+0.76038, 26 January 2026; USD/CHF up 12.6% across the year). The
+design works at any level; the note records where the level was.
+
+**Price feed — the SNB 11am rates as the settlement fix.** The franc
+has what sterling has and the yen does not: a central-bank reference
+table with a published construction. The Swiss National Bank
+publishes 11am franc exchange rates every business day for the euro,
+US dollar, pound sterling and yen — SNB computed rates based on
+Bloomberg BFIX rates, published to four decimal places. The table is
+fixed once printed, which is exactly the property a DLC fixing needs,
+and it is the rate Swiss tax and accounting practice already cites —
+the SNB's archive reaches back to 1914, one of the longest official
+exchange-rate records anywhere. The honest nuance, stated plainly as
+with the Bank of England: the SNB publishes these rates "for
+information purposes only" — a daily market reading, not a regulated
+fixing with a published manipulation-resistant construction like PTAX
+or WMR. As a construction it is weaker than either; as an
+institution it is stronger — it is the central bank's own table,
+citable forever. Its own table on 8 December 2026 reads 1 USD =
+0.8555 CHF and 1 EUR = 0.9281 CHF, within 0.06% of the 0.856 used
+here (the EUR/CHF cross it implies is 0.9281, against the design
+cross 0.92448 — the 0.39% gap is the live EUR/USD, about 1.0849,
+against the paper's 1.08 design base). So SATCHF vaults settle and
+roll on the SNB-based BTC/CHF rate, and mint/redeem between fixings
+uses the live BTC/CHF spot from the exchange set (§5). The rule is
+the same as for PTAX, WMR and the BoE: **the fix fixes the amount
+owed; a live quote moves the money.** The 11am publication suits a
+daily roll. And USD/CHF is also one of the WMR trade currencies, so
+the WMR 4pm London fix is the natural second source for SATCHF's
+oracle diversity review — a point for Phase 1, not a decision taken
+here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → CHF at
+USD/CHF 0.856: the bank route pays UBS's published markup —
+Switzerland's largest bank charges 1.70% on major-currency spot up
+to CHF 25,000 (1.60% to 50,000, 1.40% to 100,000, 0.40% above CHF
+1,000,000, per its December 2025 price list), plus a CHF 5
+outgoing-payment fee — converting at 0.84145 and netting
+**CHF 8,409.48**; the SFD AMM route nets **CHF 8,555.72**; the
+mint/redeem route nets **CHF 8,542.89**. The saving is
+**+CHF 146.24**, about **US$ 170.84**. The best fintech route for
+this pair (Wise, about 0.45% + US$ 1.70 all-in on live quotes
+checked December 2026) nets about CHF 8,520.02 — roughly nine times
+the SFD AMM fee, and still on banking rails, settling through the
+banking system rather than atomically, 24/7, on Bitcoin. For CHF,
+SFD wins on price and on access at once: the bank is neither as
+cheap as Japan's nor as expensive as Brazil's, and the saving lands
+near the low end of the paper's range — the franc is the
+second-cheapest bank in the paper after the yen, because Swiss banks
+publish their markup and it is smaller than the UK high street's.
+
+**Volatility check — and the 2015 precedent.** The 30-day USD/CHF
+range to 7 December 2026 was 0.81276–0.85619, i.e. −5.05% to +0.02%
+around 0.856. The franc drifted 5% over the month — the largest
+drift of the six currencies designed so far, driven by the dollar leg
+and the policy divergence (the SNB policy rate has been 0.00% since
+20 June 2025, with the next decision on 10 December 2026 expected to
+hold while the Fed hikes) — and still a month of real moves fits
+inside ±5%, far inside the ±30% roll trigger. As with BRL, JPY and
+GBP, the roll is driven by BTC, not by the franc. But the franc
+carries the one precedent that tests the band itself: on 15 January
+2015 the SNB abandoned the EUR/CHF 1.20 floor it had held since
+2011, and EUR/CHF fell to about 0.85 intraday — roughly 30% in a
+single day. The franc once moved the size of the whole roll band in
+one session. The band is calibrated to a move this currency has
+actually made, and a SATCHF vault open on that day would have
+rolled — not broken — because the DLC range [0.5x, 2.0x] contains it
+and the roll is the designed response, not a failure mode. That is
+the honest stress test, and it is why the franc belongs in the paper.
+The EUR/CHF cross at December 2026 rates is 0.92448, so 10,000
+SATEUR → SATCHF nets CHF 9,240.18 on the AMM path.
+
+What remains for SATCHF is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
 ## 4. The Forex DEX: two execution paths
 
 ### 4.1 Path A — Mint/redeem arbitrage (always available, no pool needed)
@@ -814,6 +932,13 @@ Full risk register: [RISKS.md](RISKS.md).
   `simulate.py`): Bank of England daily spot rate settlement, vault
   math at BTC/GBP 36,538.46 on the live BTC level (US$ 47,500),
   cost proof at GBP/USD 1.30 (bank £ 7,453.26 vs AMM £ 7,688.46).
+  SATCHF design complete December 2026 (§3.8, verified in
+  `simulate.py`): SNB 11am rates settlement (computed from Bloomberg
+  BFIX), vault math at BTC/CHF 40,660 on the live BTC level
+  (US$ 47,500), cost proof at USD/CHF 0.856 (bank CHF 8,409.48 vs
+  AMM CHF 8,555.72) — the franc is the currency that once moved
+  ~30% in a day (15 January 2015 floor removal), the honest stress
+  test of the ±30% roll band.
   No further scaling without a second audit after any material
   change to the oracle set, rollup, or DLC library.
 
@@ -853,7 +978,11 @@ Full risk register: [RISKS.md](RISKS.md).
    §3.7) as the second Phase 5 currency — the first settled on a
    central-bank daily spot rate, and the first section priced at the
    live BTC level (US$ 47,500) rather than the US$ 90,000 design base
-   used in §3.3–§3.6.
+   used in §3.3–§3.6. SATCHF design is also complete (December 2026,
+   §3.8) as the third Phase 5 currency — the first settled on a
+   central-bank 11am rate (SNB, from Bloomberg BFIX), and the
+   currency that once moved ~30% in a day (15 January 2015 floor
+   removal), the honest stress test of the ±30% roll band.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -925,6 +1054,13 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   currency per £ 1 (USD series XUDLUSS); fixed once published, never
   revised. The Bank states these are spot rates, not official rates.
   Used in §3.7 as the SATGBP settlement fix.
+- Swiss National Bank, *Current interest rates and exchange rates* —
+  11am franc exchange rates published every business day for EUR,
+  USD, GBP and JPY; SNB computed rates based on Bloomberg BFIX
+  rates, published to four decimal places, "for information purposes
+  only"; SNB policy rate 0.00% since 20 June 2025. Table 8 December
+  2026: 1 USD = 0.8555 CHF, 1 EUR = 0.9281 CHF. Used in §3.8 as the
+  SATCHF settlement fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),
