@@ -961,15 +961,15 @@ if __name__ == "__main__":
     #   16:15; mid-market, indicative only. USD/SEK is derived as
     #   EUR/SEK / EUR/USD, not quoted directly. Finnhub OANDA
     #   close the same day 10.34646 — 0.09% from the fixing.)
-    #   => BTC/SEK = 47,500 / 10.3554 = 4,586.98
+    #   => BTC/SEK = 47,500 * 10.3554 = 491,881.50
     #   => EUR/SEK cross = 1.08 * 10.3554 = 11.183832
     # BIS Triennial Apr 2025 (final tables, Jun 2026): SEK 1.7% of
     # turnover (~$158bn/day), down from 2.2% in 2022 — the only
     # top-20 currency whose turnover FELL (-5.4%, $167bn -> $158bn)
     # while the market grew 27%; thirteenth most-traded currency.
-    # USD/SEK 1.1%, ~$102bn/day. SEK completes the G10 set in
-    # this paper except NOK (only the Norwegian krone remains
-    # undesigned).
+    # USD/SEK 1.1%, ~$102bn/day. SEK completed nine of the ten
+    # G10 currencies in this paper; section 3.13 (SATNOK) completes
+    # the set.
     # Riksbank settlement fix: the Riksbank runs NO fixing of its
     # own — it republishes the ECB's 14:10 CET concertation,
     # converted to SEK. The honest nuance, stated plainly: the
@@ -1024,9 +1024,9 @@ if __name__ == "__main__":
     # export currency (vehicles, machinery, telecom equipment),
     # and the Riksbank is the world's oldest central bank (1668).
     # ================================================================
-    print("\n== SATSEK design: mint 10,000 SEK at BTC/SEK 4,586.98 (Dec 2026) ==")
+    print("\n== SATSEK design: mint 10,000 SEK at BTC/SEK 491,881.50 (Dec 2026) ==")
     USD_SEK_DEC2026 = 10.3554
-    BTC_SEK = BTC_USD_DEC2026 / USD_SEK_DEC2026   # 4,586.98
+    BTC_SEK = BTC_USD_DEC2026 * USD_SEK_DEC2026   # 491,881.50
     EUR_SEK_DEC2026 = EUR_USD * USD_SEK_DEC2026   # 11.183832
     MINT_SEK = 10_000.0
     print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
@@ -1035,10 +1035,10 @@ if __name__ == "__main__":
     print(f"Each side locks {MINT_SEK/BTC_SEK:.6f} BTC, "
           f"total {2*MINT_SEK/BTC_SEK:.6f} BTC (20,000 SEK)\n")
     print("-- SATSEK vault settlement (WHITEPAPER.md section 3.12) --")
-    for p1 in [4_128.28, 5_045.68, 2_293.49, 9_173.96]:
+    for p1 in [442_693.35, 541_069.65, 245_940.75, 983_763.00]:
         show("settle", MINT_SEK, BTC_SEK, p1, ccy="SEK")
-    for p1, hp_ret in [(4_128.28, -0.20), (5_045.68, 0.20),
-                       (2_293.49, -1.00), (9_173.96, 2.00)]:
+    for p1, hp_ret in [(442_693.35, -0.20), (541_069.65, 0.20),
+                       (245_940.75, -1.00), (983_763.00, 2.00)]:
         r = settle(MINT_SEK, BTC_SEK, p1)
         assert abs(r["user_ccy"] - MINT_SEK) < 0.01, r
         assert abs(r["hp_return"] - hp_ret) < 0.001, r

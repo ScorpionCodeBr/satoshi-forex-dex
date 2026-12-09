@@ -959,25 +959,24 @@ the krona shrank 5.4% in dollars (US$ 167 billion to US$ 158
 billion) while the market grew 27%. But the krona completes
 something no other currency in this paper does: with it, nine of
 the ten G10 currencies are designed — USD, EUR, JPY, GBP, CHF,
-AUD, CAD, NZD and now SEK — and only the Norwegian krone remains
-undesigned. This section is its full design: vault math, price
+AUD, CAD, NZD and now SEK — and §3.13 completes the set with NOK. This section is its full design: vault math, price
 feed, and cost proof. All numbers are verified by `simulate.py`.
 
 **Vault.** Mint **kr 10,000 SATSEK** — about US$ 966 at the
 December 2026 rate, the round figure. Researched rates, dated
 8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
 level, same as §3.7, §3.8, §3.9, §3.10 and §3.11), USD/SEK 10.3554,
-so BTC/SEK = 47,500 / 10.3554 = **4,586.98**.
+so BTC/SEK = 47,500 × 10.3554 = **491,881.50**.
 
-User locks 2.180084 BTC, HP locks 2.180084 BTC. Total 4.360168 BTC
+User locks 0.020330 BTC, HP locks 0.020330 BTC. Total 0.040660 BTC
 (kr 20,000).
 
 | BTC price P1 | Move | User gets | HP gets | HP return |
 |---|---|---|---|---|
-| 4,128.28 | -10% | 2.422316 BTC = kr 10,000 | 1.937852 BTC = kr 8,000 | -20.0% |
-| 5,045.68 | +10% | 1.981893 BTC = kr 10,000 | 2.378275 BTC = kr 12,000 | +20.0% |
-| 2,293.49 | -50% | 4.360167 BTC = kr 10,000 | 0.000000 BTC = kr 0 | -100.0% |
-| 9,173.96 | +100% | 1.090042 BTC = kr 10,000 | 3.270127 BTC = kr 30,000 | +200.0% |
+| 442,693.35 | -10% | 0.022589 BTC = kr 10,000 | 0.018071 BTC = kr 8,000 | -20.0% |
+| 541,069.65 | +10% | 0.018482 BTC = kr 10,000 | 0.022178 BTC = kr 12,000 | +20.0% |
+| 245,940.75 | -50% | 0.040660 BTC = kr 10,000 | 0.000000 BTC = kr 0 | -100.0% |
+| 983,763.00 | +100% | 0.010165 BTC = kr 10,000 | 0.030495 BTC = kr 30,000 | +200.0% |
 
 The same vault, the same 2x HP payoff, the same range — only the
 currency changed. That is the point of §3.1, now shown for a tenth
@@ -1631,7 +1630,7 @@ Full risk register: [RISKS.md](RISKS.md).
   complete December 2026 (§3.12, verified in `simulate.py`):
   Riksbank/ECB rate settlement (ECB daily concertation ~14:10 CET,
   published by the Riksbank at 16:15), vault math at BTC/SEK
-  4,586.98 on the live BTC level (US$ 47,500), cost proof at
+  491,881.50 on the live BTC level (US$ 47,500), cost proof at
   USD/SEK 10.3554 (bank kr 102,664.00 vs AMM kr 103,502.22 — saving
   +kr 838.22, about US$ 80.95, the seventh-largest in the paper).
   The krona is the first section settled on a rate its own central

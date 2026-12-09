@@ -109,15 +109,15 @@
   verified in `simulate.py`): Riksbank/ECB rate settlement (ECB
   daily concertation ~14:10 CET, published by the Riksbank at
   16:15 — the Riksbank produces no fixing of its own, it
-  republishes Frankfurt's), vault math at BTC/SEK 4,586.98 on the
+  republishes Frankfurt's), vault math at BTC/SEK 491,881.50 on the
   live BTC level (US$ 47,500), cost proof at USD/SEK 10.3554 (bank
   kr 102,664.00 vs AMM kr 103,502.22 — saving +kr 838.22, about
   US$ 80.95, the seventh-largest in the paper). The krona is the
   first section settled on a rate its own central bank does not
   produce, the only top-20 currency whose turnover fell in the BIS
   survey, and the widest 30-day range in the paper (−5.73% to
-  +0.80%). Nine of the ten G10 currencies are now designed; only
-  the Norwegian krone remains undesigned. Prototype and oracle
+  +0.80%). All ten G10 currencies are now designed (§3.13 SATNOK
+  completes the set). Prototype and oracle
   diversity review still pending.
 - SATNOK design complete December 2026 (WHITEPAPER.md §3.13,
   verified in `simulate.py`): Norges Bank rate settlement (daily

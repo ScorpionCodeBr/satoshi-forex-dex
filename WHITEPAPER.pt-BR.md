@@ -1019,8 +1019,8 @@ dois dígitos, e a coroa encolheu 5,4% em dólares (US$ 167 bilhões
 para US$ 158 bilhões) enquanto o mercado crescia 27%. Mas a coroa
 completa algo que nenhuma outra moeda deste documento completa: com
 ela, nove das dez moedas do G10 estão projetadas — USD, EUR, JPY,
-GBP, CHF, AUD, CAD, NZD e agora SEK — e só a coroa norueguesa segue
-sem projeto. Esta seção é o seu projeto completo: matemática do
+GBP, CHF, AUD, CAD, NZD e agora SEK — e a §3.13 completa o
+conjunto com a NOK. Esta seção é o seu projeto completo: matemática do
 cofre, preço de referência e prova de custo. Todos os números são
 verificados pelo `simulate.py`.
 
@@ -1028,18 +1028,18 @@ verificados pelo `simulate.py`.
 dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
 8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$
 47.500 (o nível ao vivo, o mesmo da §3.7, da §3.8, da §3.9, da §3.10
-e da §3.11), USD/SEK 10,3554, então BTC/SEK = 47.500 / 10,3554 =
-**4.586,98**.
+e da §3.11), USD/SEK 10,3554, então BTC/SEK = 47.500 × 10,3554 =
+**491.881,50**.
 
-O usuário trava 2,180084 BTC, o HP trava 2,180084 BTC. Total
-4,360168 BTC (kr 20.000).
+O usuário trava 0,020330 BTC, o HP trava 0,020330 BTC. Total
+0,040660 BTC (kr 20.000).
 
 | Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
 |---|---|---|---|---|
-| 4.128,28 | -10% | 2,422316 BTC = kr 10.000 | 1,937852 BTC = kr 8.000 | -20,0% |
-| 5.045,68 | +10% | 1,981893 BTC = kr 10.000 | 2,378275 BTC = kr 12.000 | +20,0% |
-| 2.293,49 | -50% | 4,360167 BTC = kr 10.000 | 0,000000 BTC = kr 0 | -100,0% |
-| 9.173,96 | +100% | 1,090042 BTC = kr 10.000 | 3,270127 BTC = kr 30.000 | +200,0% |
+| 442.693,35 | -10% | 0,022589 BTC = kr 10.000 | 0,018071 BTC = kr 8.000 | -20,0% |
+| 541.069,65 | +10% | 0,018482 BTC = kr 10.000 | 0,022178 BTC = kr 12.000 | +20,0% |
+| 245.940,75 | -50% | 0,040660 BTC = kr 10.000 | 0,000000 BTC = kr 0 | -100,0% |
+| 983.763,00 | +100% | 0,010165 BTC = kr 10.000 | 0,030495 BTC = kr 30.000 | +200,0% |
 
 O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
 mudou. Esse é o ponto da §3.1, agora mostrado para uma décima
@@ -1728,7 +1728,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   `simulate.py`): liquidação pela taxa do Riksbank/BCE (concertação
   diária do BCE por volta das 14:10 (horário da Europa Central),
   publicada pelo Riksbank às 16:15), matemática do cofre a BTC/SEK
-  4.586,98 no nível ao vivo do BTC (US$ 47.500), prova de custo a
+  491.881,50 no nível ao vivo do BTC (US$ 47.500), prova de custo a
   USD/SEK 10,3554 (banco kr 102.664,00 vs AMM kr 103.502,22 —
   economia de +kr 838,22, cerca de US$ 80,95, a sétima maior do
   documento). A coroa é a primeira seção liquidada por uma taxa que o
