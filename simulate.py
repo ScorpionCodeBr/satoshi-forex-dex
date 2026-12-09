@@ -517,3 +517,103 @@ if __name__ == "__main__":
     assert abs(1.2918 / GBP_USD_DEC2026 - 1) < 0.30
 
     print("\nSATGBP rows match WHITEPAPER.md section 3.7.")
+
+    # ================================================================
+    # SATCHF design (WHITEPAPER.md section 3.8, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, same level as section
+    #   3.7; Finnhub BTC/USDT daily candle 8 Dec: open 47,427.88,
+    #   high 48,168, low 46,550.50, close 47,709.61)
+    #   USD/CHF 0.856 (8 Dec 2026: Finnhub 0.856 as of 00:00 UTC;
+    #   SNB's own table that day 0.8555; ECB reference 0.85543 —
+    #   all three within 0.06%)
+    #   => BTC/CHF = 47,500 * 0.856 = 40,660
+    #   => EUR/CHF cross = 1.08 * 0.856 = 0.92448
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): CHF 6.3% of
+    # turnover (~$601bn/day), up from 5.2% in 2022 (6.4% in the Sep
+    # 2025 preliminary release); USD/CHF 4.8%, ~$455bn/day, up 60%
+    # since 2022. Sixth most-traded currency, ahead of AUD and CAD.
+    # SNB settlement fix: the SNB publishes 11am franc exchange
+    # rates every business day for EUR, USD, GBP and JPY — SNB
+    # computed rates based on Bloomberg BFIX, published to four
+    # decimal places, "for information purposes only" (SNB, Current
+    # interest rates and exchange rates). SNB table 8 Dec 2026:
+    # 1 USD = 0.8555 CHF, 1 EUR = 0.9281 CHF. SNB policy rate 0.00%
+    # since 20 Jun 2025; next decision 10 Dec 2026, expected to hold
+    # while the Fed hikes 25bp to 4.00-4.25% — policy divergence.
+    # Bank cost, Dec 2026: UBS FX spot markup, official price list
+    # (Dec 2025) — major currencies up to CHF 25,000: 1.70%
+    # (1.60% to 50,000; 1.40% to 100,000; 0.40% above 1,000,000),
+    # plus a CHF 5 outgoing-payment fee. US$ 10,000 is CHF 8,560,
+    # inside the 1.70% tier.
+    # Wise USD->CHF ~0.45% + $1.70 (third-party checks of live
+    # quotes, Dec 2026: moneytransfers $27.42 on $7,000 = 0.39%;
+    # currencycalculator ~0.45% estimate).
+    # 30-day USD/CHF range: 0.81276-0.85619 (Finnhub daily candles,
+    # 27 Oct-7 Dec 2026) = -5.05% to +0.02% around 0.856. The rate
+    # sits at the 52-week high (0.85619, 7 Dec 2026): the franc at
+    # its weakest vs the dollar in a year (52-week low 0.76038,
+    # 26 Jan 2026 — USD/CHF up 12.6% across the year).
+    # Stress-test note: on 15 Jan 2015 the SNB abandoned the
+    # EUR/CHF 1.20 floor and EUR/CHF fell to about 0.85 intraday —
+    # roughly 30% in a day. The franc itself once moved the size of
+    # the whole +-30% roll band in one session; that is the honest
+    # precedent for why the band exists.
+    # ================================================================
+    print("\n== SATCHF design: mint 10,000 CHF at BTC/CHF 40,660 (Dec 2026) ==")
+    USD_CHF_DEC2026 = 0.856
+    BTC_CHF = BTC_USD_DEC2026 * USD_CHF_DEC2026   # 40,660
+    EUR_CHF_DEC2026 = EUR_USD * USD_CHF_DEC2026   # 0.92448
+    MINT_CHF = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"USD/CHF {USD_CHF_DEC2026} (8 Dec 2026) | "
+          f"BTC/CHF {BTC_CHF:,.0f} | EUR/CHF {EUR_CHF_DEC2026:.5f}")
+    print(f"Each side locks {MINT_CHF/BTC_CHF:.6f} BTC, "
+          f"total {2*MINT_CHF/BTC_CHF:.6f} BTC (20,000 CHF)\n")
+    print("-- SATCHF vault settlement (WHITEPAPER.md section 3.8) --")
+    for p1 in [36_594.00, 44_726.00, 20_330.00, 81_320.00]:
+        show("settle", MINT_CHF, BTC_CHF, p1, ccy="CHF")
+    for p1, hp_ret in [(36_594.00, -0.20), (44_726.00, 0.20),
+                       (20_330.00, -1.00), (81_320.00, 2.00)]:
+        r = settle(MINT_CHF, BTC_CHF, p1)
+        assert abs(r["user_ccy"] - MINT_CHF) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/CHF 0.856) --")
+    bank_net_chf = 10_000 * USD_CHF_DEC2026 * (1 - 0.017) - 5
+    amm_net_chf = amm_swap(10_000, USD_CHF_DEC2026)[1]
+    vault_net_chf = vault_swap(10_000, USD_CHF_DEC2026)[1]
+    wise_net_chf = (10_000 * (1 - 0.0045) - 1.70) * USD_CHF_DEC2026
+    print(f"  Bank (UBS 1.70% markup + CHF 5 fee): net {bank_net_chf:,.2f} CHF")
+    print(f"  SFD AMM (0.05%):                   net {amm_net_chf:,.2f} CHF")
+    print(f"  SFD vault (0.20%):                 net {vault_net_chf:,.2f} CHF")
+    print(f"  Wise (~0.45% + $1.70):             net {wise_net_chf:,.2f} CHF")
+    print(f"  Saving, AMM vs bank: +{amm_net_chf-bank_net_chf:,.2f} CHF "
+          f"(about US$ {(amm_net_chf-bank_net_chf)/USD_CHF_DEC2026:,.2f})")
+    assert abs(bank_net_chf - 8_409.48) < 0.01
+    assert abs(amm_net_chf - 8_555.72) < 0.01
+    assert abs(vault_net_chf - 8_542.89) < 0.01
+    assert abs(wise_net_chf - 8_520.02) < 0.01
+    assert abs(amm_net_chf - bank_net_chf - 146.24) < 0.01
+
+    print("\n-- EUR/CHF cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_CHF_DEC2026)
+    print(f"  10,000 SATEUR -> SATCHF: gross {gross:,.2f} CHF | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} CHF")
+    assert abs(EUR_CHF_DEC2026 - 0.92448) < 0.00001
+    assert abs(net - 9_240.18) < 0.01
+
+    print("\n-- CHF volatility vs the +-30% roll band --")
+    print(f"  30-day USD/CHF range 0.81276-0.85619 = "
+          f"{(0.81276/USD_CHF_DEC2026-1)*100:+.2f}% to "
+          f"{(0.85619/USD_CHF_DEC2026-1)*100:+.2f}% around 0.856")
+    print("  The franc drifted 5% over the month — the largest drift")
+    print("  of the six currencies designed so far — still single")
+    print("  digits and far inside the +-30% roll trigger. But the")
+    print("  2015 floor removal moved EUR/CHF ~30% in one day: the")
+    print("  roll band is calibrated to a move this currency has")
+    print("  actually made.")
+    assert abs(0.85619 / USD_CHF_DEC2026 - 1) < 0.30
+    assert abs(0.81276 / USD_CHF_DEC2026 - 1) < 0.30
+
+    print("\nSATCHF rows match WHITEPAPER.md section 3.8.")
