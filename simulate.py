@@ -948,3 +948,146 @@ if __name__ == "__main__":
     assert abs(0.53611 / NZD_USD_DEC2026 - 1) < 0.30
 
     print("\nSATNZD rows match WHITEPAPER.md section 3.11.")
+
+    # ================================================================
+    # SATSEK design (WHITEPAPER.md section 3.12, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
+    #   sections 3.7, 3.8, 3.9, 3.10 and 3.11)
+    #   USD/SEK 10.3554 (8 Dec 2026: Sveriges Riksbank official
+    #   rate — since 27 Nov 2023 the Riksbank publishes the ECB's
+    #   rates, set in the daily concertation ~14:10 CET and
+    #   converted to SEK, published every Swedish business day at
+    #   16:15; mid-market, indicative only. USD/SEK is derived as
+    #   EUR/SEK / EUR/USD, not quoted directly. Finnhub OANDA
+    #   close the same day 10.34646 — 0.09% from the fixing.)
+    #   => BTC/SEK = 47,500 / 10.3554 = 4,586.98
+    #   => EUR/SEK cross = 1.08 * 10.3554 = 11.183832
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): SEK 1.7% of
+    # turnover (~$158bn/day), down from 2.2% in 2022 — the only
+    # top-20 currency whose turnover FELL (-5.4%, $167bn -> $158bn)
+    # while the market grew 27%; thirteenth most-traded currency.
+    # USD/SEK 1.1%, ~$102bn/day. SEK completes the G10 set in
+    # this paper except NOK (only the Norwegian krone remains
+    # undesigned).
+    # Riksbank settlement fix: the Riksbank runs NO fixing of its
+    # own — it republishes the ECB's 14:10 CET concertation,
+    # converted to SEK. The honest nuance, stated plainly: the
+    # rate is a mid-market reading set in Frankfurt, not a
+    # transaction price and not a Riksbank-produced fixing; the
+    # Riksbank itself says the rates are indicative only and
+    # should not be used for transactional purposes. But it is
+    # fixed once published at 16:15, which is what a DLC fixing
+    # needs, and the construction is the most transparent of the
+    # daily tables in this paper: a named time, a named procedure,
+    # a named administrator. USD/SEK is also a WMR trade currency,
+    # so the WMR 4pm London fix is the natural second source for
+    # the oracle diversity review. Note the cross: the official
+    # EUR/SEK on 8 Dec 2026 is 11.2315, implying EUR/USD 1.0846,
+    # while this paper's design EUR/USD is 1.08 — so the paper's
+    # EUR/SEK cross (11.183832) sits 0.42% below the official
+    # table, the same convention as every previous cross (all
+    # computed from the design EUR/USD 1.08).
+    # Riksbank policy rate 2.00% on 8 Dec 2026; hiked 25bp on
+    # 4 Nov 2026 (first hike in three years), next decision
+    # 16 Dec 2026 — Governor Thedeen called a December hike
+    # "quite unlikely"; CPIF 1.9% in November, near the 2% target.
+    # Bank cost, Dec 2026: SEB (Skandinaviska Enskilda Banken) —
+    # spot (avista) board for payments and transfers, captured
+    # 8 Dec 2026 20:52 UTC: USD buy 10.2664, sell 10.4187, spread
+    # 1.47%, official 10.35543. The customer sells USD, so the
+    # bank buys at 10.2664 — 0.86% below official, the thinnest
+    # bank margin in this paper (ANZ 1.7%, UBS 1.70%, CommBank
+    # 2.5%, RBC 3.13%). No separate transfer fee is modelled:
+    # the avista board rate carries the cost. US$ 10,000 is
+    # kr 103,554.00 gross.
+    # Wise USD->SEK 0.30% + US$ 7.60 (bank-transfer funding;
+    # two-point fit from Dec 2026 quotes via the Wise Comparison
+    # API: US$ 10.59 on US$ 1,000, US$ 15.07 on US$ 2,500,
+    # US$ 22.55 on US$ 5,000 — the fit predicts US$ 15.10 at
+    # US$ 2,500 and US$ 28.60 at US$ 7,000 vs quoted US$ 15.07
+    # and US$ 28.54; rate at mid-market, 0.00% margin).
+    # 30-day USD/SEK range: 9.76198-10.43792 (Finnhub OANDA daily
+    # candles, 9 Nov-8 Dec 2026) = -5.73% to +0.80% around
+    # 10.3554 — the widest 30-day range in the paper (CHF held
+    # the record at -5.05%/+0.02%). 1-month return +4.73%
+    # (USD/SEK up = krona down); YTD +12.25%, 1-year +11.59%.
+    # 52-week range 8.7385 (26 Jan 2026) to 10.43792 (3 Dec 2026):
+    # the design rate sits 0.79% below the year's high — the
+    # krona at its weakest in a year, +18.50% above its low.
+    # History note: Sep 2023-Jan 2024 the Riksbank sold USD 8bn
+    # + EUR 2bn against SEK (hedging ~a quarter of its SEK 430bn
+    # FX reserves), maintained via FX swaps — officially risk
+    # management, widely read as covert intervention; EUR/SEK had
+    # peaked at 11.9872 on 18 Sep 2023, the krona's weakest level
+    # on record, just short of 12. The krona is the classic industrial-
+    # export currency (vehicles, machinery, telecom equipment),
+    # and the Riksbank is the world's oldest central bank (1668).
+    # ================================================================
+    print("\n== SATSEK design: mint 10,000 SEK at BTC/SEK 4,586.98 (Dec 2026) ==")
+    USD_SEK_DEC2026 = 10.3554
+    BTC_SEK = BTC_USD_DEC2026 / USD_SEK_DEC2026   # 4,586.98
+    EUR_SEK_DEC2026 = EUR_USD * USD_SEK_DEC2026   # 11.183832
+    MINT_SEK = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"USD/SEK {USD_SEK_DEC2026} (Riksbank official, 8 Dec 2026) | "
+          f"BTC/SEK {BTC_SEK:,.2f} | EUR/SEK {EUR_SEK_DEC2026:.6f}")
+    print(f"Each side locks {MINT_SEK/BTC_SEK:.6f} BTC, "
+          f"total {2*MINT_SEK/BTC_SEK:.6f} BTC (20,000 SEK)\n")
+    print("-- SATSEK vault settlement (WHITEPAPER.md section 3.12) --")
+    for p1 in [4_128.28, 5_045.68, 2_293.49, 9_173.96]:
+        show("settle", MINT_SEK, BTC_SEK, p1, ccy="SEK")
+    for p1, hp_ret in [(4_128.28, -0.20), (5_045.68, 0.20),
+                       (2_293.49, -1.00), (9_173.96, 2.00)]:
+        r = settle(MINT_SEK, BTC_SEK, p1)
+        assert abs(r["user_ccy"] - MINT_SEK) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/SEK 10.3554) --")
+    bank_net_sek = 10_000 * 10.2664
+    amm_net_sek = amm_swap(10_000, USD_SEK_DEC2026)[1]
+    vault_net_sek = vault_swap(10_000, USD_SEK_DEC2026)[1]
+    wise_net_sek = (10_000 - (10_000 * 0.003 + 7.60)) * USD_SEK_DEC2026
+    print(f"  Bank (SEB buy 10.2664, 0.86% below official): net {bank_net_sek:,.2f} SEK")
+    print(f"  SFD AMM (0.05%):                          net {amm_net_sek:,.2f} SEK")
+    print(f"  SFD vault (0.20%):                        net {vault_net_sek:,.2f} SEK")
+    print(f"  Wise (0.30% + $7.60):                     net {wise_net_sek:,.2f} SEK")
+    print(f"  Saving, AMM vs bank: +{amm_net_sek-bank_net_sek:,.2f} SEK "
+          f"(about US$ {(amm_net_sek-bank_net_sek)/USD_SEK_DEC2026:,.2f})")
+    assert abs(bank_net_sek - 102_664.00) < 0.01
+    assert abs(amm_net_sek - 103_502.22) < 0.01
+    assert abs(vault_net_sek - 103_347.00) < 0.01
+    assert abs(wise_net_sek - 103_164.64) < 0.01
+    assert abs(amm_net_sek - bank_net_sek - 838.22) < 0.01
+
+    print("\n-- EUR/SEK cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_SEK_DEC2026)
+    print(f"  10,000 SATEUR -> SATSEK: gross {gross:,.2f} SEK | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} SEK")
+    assert abs(EUR_SEK_DEC2026 - 11.183832) < 0.000001
+    assert abs(net - 111_782.40) < 0.01
+
+    print("\n-- SEK volatility vs the +-30% roll band --")
+    print(f"  30-day USD/SEK range 9.76198-10.43792 = "
+          f"{(9.76198/USD_SEK_DEC2026-1)*100:+.2f}% to "
+          f"{(10.43792/USD_SEK_DEC2026-1)*100:+.2f}% around 10.3554")
+    print("  The krona fell 4.73% in a month and sits 0.79% below its")
+    print("  52-week high — the weakest design rate in the paper")
+    print("  relative to its own year, and the widest 30-day range")
+    print("  in the paper. Still single digits and far inside the")
+    print("  +-30% roll trigger. The roll is driven by BTC, not by")
+    print("  the krona. But the krona carries its own honest note:")
+    print("  it is the classic industrial-export currency — and it")
+    print("  is falling while its central bank hikes: the Riksbank")
+    print("  lifted its policy rate to 2.00% on 4 Nov 2026, its")
+    print("  first hike in three years, and the krona still printed")
+    print("  its weakest level of the year a month later. High rates")
+    print("  did not hold it up; risk appetite and the dollar did")
+    print("  the moving — the same story as the kiwi, the Aussie")
+    print("  and the loonie, only with the thinnest bank margin in")
+    print("  the paper: SEB's 0.86% is the cheapest bank in the")
+    print("  paper, and the AMM still beats it by kr 838.22.")
+    assert abs(10.43792 / USD_SEK_DEC2026 - 1) < 0.30
+    assert abs(9.76198 / USD_SEK_DEC2026 - 1) < 0.30
+
+    print("\nSATSEK rows match WHITEPAPER.md section 3.12.")

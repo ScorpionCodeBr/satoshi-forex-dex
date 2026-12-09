@@ -845,7 +845,7 @@ do mercado.
 faixa USD/CAD de 30 dias até 8 de dezembro de 2026 foi 1,41054–
 1,43848, isto é, −1,06% a +0,90% em torno de 1,4256. Um mês de
 movimentos reais cabe dentro de ±1,1% — a faixa de 30 dias mais
-estreita das nove moedas projetadas até aqui, bem dentro do gatilho
+estreita das oito moedas projetadas até aqui, bem dentro do gatilho
 de rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF e no AUD, a
 rolagem é movida pelo BTC, não pelo loonie. Mas o loonie carrega a
 sua própria nota honesta: ele é a clássica petromoeda — o petróleo
@@ -1002,6 +1002,160 @@ dezembro de 2026 é 1,99963, então 10.000 SATEUR → SATNZD entregam
 líquidos NZ$ 19.986,30 no caminho do AMM.
 
 O que falta para o SATNZD é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
+### 3.12 SATSEK: a décima terceira moeda mais negociada, projetada (dezembro de 2026)
+
+O SATSEK é a sétima moeda da cauda longa da Fase 5 — e a única
+moeda do top 20 da pesquisa do BIS cujo volume caiu. A coroa sueca
+é a décima terceira moeda mais negociada do mundo (1,7% do volume
+global de FX, BIS Triennial Survey, abril de 2025, tabelas finais
+de junho de 2026 — 2,2% em 2022), cerca de US$ 158 bilhões por
+dia; USD/SEK é o décimo terceiro par mais negociado (1,1%, ~US$
+102 bilhões/dia). A história da coroa nessa pesquisa é única neste
+documento: todas as outras moedas do top 20 cresceram, algumas em
+dois dígitos, e a coroa encolheu 5,4% em dólares (US$ 167 bilhões
+para US$ 158 bilhões) enquanto o mercado crescia 27%. Mas a coroa
+completa algo que nenhuma outra moeda deste documento completa: com
+ela, nove das dez moedas do G10 estão projetadas — USD, EUR, JPY,
+GBP, CHF, AUD, CAD, NZD e agora SEK — e só a coroa norueguesa segue
+sem projeto. Esta seção é o seu projeto completo: matemática do
+cofre, preço de referência e prova de custo. Todos os números são
+verificados pelo `simulate.py`.
+
+**Cofre.** Cunhe **kr 10.000 SATSEK** — cerca de US$ 966 à taxa de
+dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$
+47.500 (o nível ao vivo, o mesmo da §3.7, da §3.8, da §3.9, da §3.10
+e da §3.11), USD/SEK 10,3554, então BTC/SEK = 47.500 / 10,3554 =
+**4.586,98**.
+
+O usuário trava 2,180084 BTC, o HP trava 2,180084 BTC. Total
+4,360168 BTC (kr 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 4.128,28 | -10% | 2,422316 BTC = kr 10.000 | 1,937852 BTC = kr 8.000 | -20,0% |
+| 5.045,68 | +10% | 1,981893 BTC = kr 10.000 | 2,378275 BTC = kr 12.000 | +20,0% |
+| 2.293,49 | -50% | 4,360167 BTC = kr 10.000 | 0,000000 BTC = kr 0 | -100,0% |
+| 9.173,96 | +100% | 1,090042 BTC = kr 10.000 | 3,270127 BTC = kr 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma décima
+moeda. Um detalhe específico da coroa: a SEK é cotada como o BRL, o
+JPY e o CAD — coroas por dólar, não dólares por coroa — então a
+taxa do cofre é uma multiplicação, BTC/SEK = BTC/USD × USD/SEK, e o
+cruzamento EUR/SEK = EUR/USD × USD/SEK. A aritmética é a mesma; o
+sentido vale ser dito para ninguém dividir por hábito. Note também
+a própria taxa: USD/SEK 10,3554 está 0,79% abaixo da máxima de 52
+semanas de 10,43792 (3 de dezembro de 2026), então o projeto é
+precificado com a coroa no seu ponto mais fraco contra o dólar no
+ano (mínima de 52 semanas 8,7385, 26 de janeiro de 2026; USD/SEK
+subiu 11,59% no ano, 12,25% no acumulado do ano). O projeto funciona
+em qualquer nível; a nota registra onde o nível estava.
+
+**Preço de referência — a taxa do Riksbank como preço de
+liquidação, e a taxa não é do Riksbank.** A coroa tem o que nenhuma
+outra moeda deste documento tem: uma tabela de referência de banco
+central cujo próprio banco diz que não define as taxas. Desde 27 de
+novembro de 2023, as taxas de câmbio publicadas pelo Sveriges
+Riksbank são definidas pelo Banco Central Europeu — o procedimento
+diário de concertação, normalmente por volta das 14:10 (horário da
+Europa Central) — e convertidas pelo Riksbank para taxas contra a
+coroa sueca, publicadas cada dia útil sueco às 16:15. São taxas
+médias de mercado, e o Riksbank afirma com clareza que são apenas
+indicativas e "não devem ser usadas para fins transacionais". A
+nuance honesta, dita com a mesma clareza que no caso do Banco da
+Inglaterra, do SNB, do RBA, do Banco do Canadá e do RBNZ: o banco
+central da Suécia não produz fixação própria — ele republica a de
+Frankfurt — e o USD/SEK nem é cotado diretamente pelo BCE, ele é
+derivado como EUR/SEK dividido por EUR/USD. Mas a taxa fica fixa
+depois de publicada às 16:15, que é exatamente a propriedade que um
+preço de liquidação de DLC precisa, e a construção é a mais
+transparente das tabelas diárias deste documento: um horário
+nomeado, um procedimento nomeado, um administrador nomeado. A sua
+própria tabela de 8 de dezembro de 2026 traz 1 USD = 10,3554 SEK —
+a própria taxa de projeto, então, para o SATSEK, o preço de
+liquidação e a taxa de projeto são o mesmo número. Uma consequência
+da derivação vale ser dita, porque o documento calcula cada
+cruzamento a partir do seu EUR/USD de projeto de 1,08: o EUR/SEK
+oficial de 8 de dezembro de 2026 é 11,2315, o que implica EUR/USD
+1,0846, então o cruzamento EUR/SEK do documento (11,183832) fica
+0,42% abaixo da tabela oficial. Essa é a mesma convenção de todos
+os cruzamentos anteriores deste documento, e a diferença é registrada
+aqui em vez de escondida. Assim, os cofres SATSEK liquidam e rolam
+pela taxa BTC/SEK baseada no Riksbank, e a cunhagem/resgate entre
+fixações usa o BTC/SEK à vista ao vivo do conjunto de exchanges
+(§5). A regra é a mesma que para a PTAX, o WMR, o BoE, o SNB, o RBA,
+o BoC e o RBNZ: **o fix fixa o valor devido; uma cotação ao vivo
+move o dinheiro.** A publicação das 16:15 serve para uma rolagem
+diária. E USD/SEK também é uma das moedas negociadas do WMR, então
+o fix WMR das 16h de Londres é a segunda fonte natural para a
+revisão de diversidade de oráculos do SATSEK — um ponto para a Fase
+1, não uma decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → SEK a
+USD/SEK 10,3554 (kr 103.554,00 brutos): a rota do banco paga o
+quadro à vista do SEB — o Skandinaviska Enskilda Banken, um dos
+maiores bancos da Suécia, publica taxas avista para pagamentos e
+transferências, atualizadas a cada meia hora em dias de negociação;
+o seu quadro de USD capturado em 8 de dezembro de 2026 às 20:52 UTC
+trazia compra 10,2664, venda 10,4187, um spread de 1,47% contra a
+oficial 10,3554. O cliente vende dólares, então o banco compra a
+10,2664 — 0,86% abaixo da oficial, a margem bancária mais fina
+deste documento (ANZ 1,7%, UBS 1,70%, CommBank 2,5%, RBC 3,13%),
+sem taxa de transferência separada modelada: a taxa do quadro avista
+carrega o custo — convertendo à taxa de compra e entregando líquidos
+**kr 102.664,00**; a rota do AMM da SFD entrega líquidos
+**kr 103.502,22**; a rota de cunhagem/resgate entrega líquidos
+**kr 103.347,00**. A economia é de **+kr 838,22**, cerca de
+**US$ 80,95**. A melhor rota fintech para esse par (Wise, 0,30% +
+US$ 7,60 com financiamento por transferência bancária — um ajuste de
+dois pontos a partir de cotações de dezembro de 2026 pela API de
+comparação da Wise: US$ 10,59 sobre US$ 1.000, US$ 15,07 sobre US$
+2.500, US$ 22,55 sobre US$ 5.000, todas à taxa média de mercado —
+aplicada à taxa do Riksbank de 8 de dezembro) entrega cerca de
+kr 103.164,64 — aproximadamente sete vezes e meia a taxa do AMM da
+SFD, e ainda sobre trilhos bancários, liquidando pelo sistema
+bancário em vez de atomicamente, 24/7, no Bitcoin. Para a SEK, a SFD
+vence em preço e em acesso ao mesmo tempo: a economia cai em sétimo
+lugar em dólares no documento, a segunda menor, à frente só do iene
+— porque os 0,86% do SEB são o banco mais barato do documento — e
+ainda assim o AMM a supera em kr 838,22.
+
+**Verificação de volatilidade — a faixa de 30 dias mais larga do
+documento.** A faixa USD/SEK de 30 dias até 8 de dezembro de 2026
+foi 9,76198–10,43792, isto é, −5,73% a +0,80% em torno de 10,3554.
+Um mês de movimentos reais cabe dentro de ±5,8% — mais larga que os
+±5,1% do franco, o recorde anterior, mas bem dentro do gatilho de
+rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF, no AUD, no
+CAD e no NZD, a rolagem é movida pelo BTC, não pela coroa. Mas a
+coroa carrega a sua própria nota honesta: ela é a clássica moeda de
+exportação industrial — veículos, máquinas e equipamentos de
+telecomunicações dominam as exportações da Suécia, então seus termos
+de troca se movem com a demanda mundial por manufaturados — e ela
+está caindo enquanto seu banco central aperta: o Riksbank elevou sua
+taxa básica para 2,00% em 4 de novembro de 2026, sua primeira alta em
+três anos, com nova alta esperada no próximo ano, e a coroa ainda
+assim marcou seu nível mais fraco do ano um mês depois — USD/SEK
+subiu 4,73% em um mês e 12,25% no acumulado do ano. Juros altos não
+a seguraram; o apetite por risco e o dólar fizeram o movimento — a
+mesma história do kiwi, do dólar australiano e do loonie, só que com
+a margem bancária mais fina do documento. E a história é instrutiva:
+de setembro de 2023 a janeiro de 2024, o Riksbank vendeu US$ 8
+bilhões e € 2 bilhões contra coroas, protegendo cerca de um quarto
+das suas reservas cambiais de SEK 430 bilhões e mantendo a proteção
+por meio de swaps de câmbio — oficialmente gestão de risco,
+amplamente lida como intervenção disfarçada depois que o EUR/SEK
+atingiu 11,9872 em 18 de setembro de 2023, seu nível mais fraco já
+registrado, a um triz de 12 — e a coroa ainda passou 2026 caindo até o seu nível
+mais fraco do ano. O banco central mais antigo do mundo (1668) também
+não conseguiu segurá-la vendendo dólares. O cruzamento EUR/SEK às
+taxas de dezembro de 2026 é 11,183832, então 10.000 SATEUR → SATSEK
+entregam líquidos kr 111.782,40 no caminho do AMM.
+
+O que falta para o SATSEK é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
@@ -1401,7 +1555,25 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   a segunda maior do documento). O loonie é a primeira seção cujo
   preço de liquidação é uma média diária em vez de um fix de um
   instante, e o mês mais calmo do documento: uma faixa de 30 dias de
-  −1,06% a +0,90%. Sem mais
+  −1,06% a +0,90%. Projeto do SATNZD concluído em dezembro de 2026
+  (§3.11, verificado em `simulate.py`): liquidação pela tabela B1 do
+  Reserve Bank of New Zealand (fix das 14h da WM/LSEG, publicado
+  por volta das 15h no horário da Nova Zelândia), matemática do cofre
+  a BTC/NZD 87.946,68 no nível ao vivo do BTC (US$ 47.500), prova de
+  custo a NZD/USD 0,5401 (banco NZ$ 18.200,33 vs AMM NZ$ 18.505,83 —
+  economia de +NZ$ 305,50, cerca de US$ 165,00, a sexta maior do
+  documento). O kiwi é a primeira seção precificada na sua própria
+  mínima de 52 semanas, 0,74% acima da mínima do ano. Projeto do
+  SATSEK concluído em dezembro de 2026 (§3.12, verificado em
+  `simulate.py`): liquidação pela taxa do Riksbank/BCE (concertação
+  diária do BCE por volta das 14:10 (horário da Europa Central),
+  publicada pelo Riksbank às 16:15), matemática do cofre a BTC/SEK
+  4.586,98 no nível ao vivo do BTC (US$ 47.500), prova de custo a
+  USD/SEK 10,3554 (banco kr 102.664,00 vs AMM kr 103.502,22 —
+  economia de +kr 838,22, cerca de US$ 80,95, a sétima maior do
+  documento). A coroa é a primeira seção liquidada por uma taxa que o
+  seu próprio banco central não produz, e a faixa de 30 dias mais
+  larga do documento: −5,73% a +0,80%. Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
@@ -1458,7 +1630,16 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    média aparada das cotações da LSEG das 8h às 16h (horário do
    leste), publicada até as 16h30 (horário do leste)), a oitava moeda
    mais negociada após o rebaixamento da sétima posição, e o mês mais
-   calmo do documento, uma faixa de 30 dias de −1,06% a +0,90%. Se contribuidores da
+   calmo do documento, uma faixa de 30 dias de −1,06% a +0,90%. O projeto do SATNZD
+   também está concluído (dezembro de 2026, §3.11), como a sexta moeda da Fase 5 — a
+   primeira liquidada pela tabela B1 do Reserve Bank of New Zealand (fix das 14h da
+   WM/LSEG), a décima quinta moeda mais negociada, e a primeira seção precificada na
+   sua própria mínima de 52 semanas. O projeto do SATSEK também está concluído
+   (dezembro de 2026, §3.12), como a sétima moeda da Fase 5 — a primeira liquidada por
+   uma taxa que o seu banco central republica em vez de produzir (concertação diária
+   do BCE por volta das 14:10 (horário da Europa Central), publicada pelo Riksbank às
+   16:15), a décima terceira moeda mais negociada e a única moeda do top 20 cujo volume
+   caiu na pesquisa do BIS, e a faixa de 30 dias mais larga do documento. Se contribuidores da
    comunidade de outra moeda chegarem primeiro, a ordem pode mudar — o
    cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
@@ -1570,6 +1751,28 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   dezembro de 2026, uma segunda alta para 2,75% amplamente esperada
   (pesquisa da Reuters, 24 de 30 economistas). Usado na §3.10 como
   preço de liquidação do SATCAD.
+- Reserve Bank of New Zealand, *Exchange rates — tabela estatística
+  B1* — taxas de câmbio diárias do dólar neozelandês contra 17
+  moedas, mais o índice ponderado pelo comércio, publicadas cada dia
+  útil por volta das 15h no horário da Nova Zelândia; desde 1º de
+  maio de 2015, as taxas são os fixes das 14h da WM/LSEG, da
+  Associação de Mercados Financeiros da Nova Zelândia. Tabela de 8 de
+  dezembro de 2026: 1 NZD = 0,5401 USD. Taxa Oficial de Juros (OCR)
+  de 2,75% em 8 de dezembro de 2026, elevada em 25 pontos-base para
+  3,00% em 9 de dezembro de 2026. Usado na §3.11 como preço de
+  liquidação do SATNZD.
+- Sveriges Riksbank, *Search interest rates and exchange rates* —
+  desde 27 de novembro de 2023, as taxas de câmbio publicadas pelo
+  Riksbank são definidas pelo BCE (procedimento diário de
+  concertação, normalmente por volta das 14:10 (horário da Europa
+  Central)) e convertidas pelo Riksbank para taxas contra a coroa
+  sueca; publicadas cada dia útil sueco às 16:15; taxas médias de
+  mercado, apenas indicativas, "não devem ser usadas para fins
+  transacionais". Tabela de 8 de dezembro de 2026: 1 USD = 10,3554
+  SEK, 1 EUR = 11,2315 SEK. Taxa básica do Riksbank de 2,00% desde a
+  alta de 25 pontos-base de 4 de novembro de 2026 (primeira alta em
+  três anos); próxima decisão em 16 de dezembro de 2026. Usado na
+  §3.12 como preço de liquidação do SATSEK.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for

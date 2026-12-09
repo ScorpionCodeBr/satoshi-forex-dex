@@ -795,7 +795,7 @@ more than 2% off the market.
 **Volatility check — the calmest month in the paper.** The 30-day
 USD/CAD range to 8 December 2026 was 1.41054–1.43848, i.e. −1.06% to
 +0.90% around 1.4256. A month of real moves fits inside ±1.1% — the
-tightest 30-day range of the nine currencies designed so far, far
+tightest 30-day range of the eight currencies designed so far, far
 inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF and AUD,
 the roll is driven by BTC, not by the loonie. But the loonie carries
 its own honest note: it is the classic petrocurrency — crude oil is
@@ -942,6 +942,153 @@ is 1.99963, so 10,000 SATEUR → SATNZD nets NZ$ 19,986.30 on the
 AMM path.
 
 What remains for SATNZD is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
+### 3.12 SATSEK: the thirteenth most-traded currency, designed (December 2026)
+
+SATSEK is the seventh currency of the Phase 5 long tail — and the
+only top-20 currency in the BIS survey whose turnover fell. The
+Swedish krona is the world's thirteenth most-traded currency (1.7%
+of global FX turnover, BIS Triennial Survey, April 2025, final
+tables June 2026 — 2.2% in 2022), about US$ 158 billion a day;
+USD/SEK is the thirteenth most-traded pair (1.1%, ~US$ 102
+billion/day). The krona's story in that survey is unique in this
+paper: every other top-20 currency grew, some by double digits, and
+the krona shrank 5.4% in dollars (US$ 167 billion to US$ 158
+billion) while the market grew 27%. But the krona completes
+something no other currency in this paper does: with it, nine of
+the ten G10 currencies are designed — USD, EUR, JPY, GBP, CHF,
+AUD, CAD, NZD and now SEK — and only the Norwegian krone remains
+undesigned. This section is its full design: vault math, price
+feed, and cost proof. All numbers are verified by `simulate.py`.
+
+**Vault.** Mint **kr 10,000 SATSEK** — about US$ 966 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
+level, same as §3.7, §3.8, §3.9, §3.10 and §3.11), USD/SEK 10.3554,
+so BTC/SEK = 47,500 / 10.3554 = **4,586.98**.
+
+User locks 2.180084 BTC, HP locks 2.180084 BTC. Total 4.360168 BTC
+(kr 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 4,128.28 | -10% | 2.422316 BTC = kr 10,000 | 1.937852 BTC = kr 8,000 | -20.0% |
+| 5,045.68 | +10% | 1.981893 BTC = kr 10,000 | 2.378275 BTC = kr 12,000 | +20.0% |
+| 2,293.49 | -50% | 4.360167 BTC = kr 10,000 | 0.000000 BTC = kr 0 | -100.0% |
+| 9,173.96 | +100% | 1.090042 BTC = kr 10,000 | 3.270127 BTC = kr 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a tenth
+currency. One krona-specific detail: SEK is quoted like BRL, JPY
+and CAD — kronor per dollar, not dollars per krona — so the vault
+rate is a multiplication, BTC/SEK = BTC/USD × USD/SEK, and the
+cross EUR/SEK = EUR/USD × USD/SEK. The arithmetic is the same; the
+direction is worth stating so nobody divides by habit. Also note
+the rate itself: USD/SEK 10.3554 sits 0.79% below the 52-week high
+of 10.43792 (3 December 2026), so the design is priced with the
+krona at its weakest against the dollar in a year (52-week low
+8.7385, 26 January 2026; USD/SEK up 11.59% across the year, 12.25%
+year to date). The design works at any level; the note records
+where the level was.
+
+**Price feed — the Riksbank rate as the settlement fix, and the
+rate is not the Riksbank's.** The krona has what no other currency
+in this paper has: a central-bank reference table whose own bank
+says it does not set the rates. Since 27 November 2023, the
+exchange rates published by Sveriges Riksbank are set by the
+European Central Bank — the daily concertation procedure, normally
+around 14:10 CET — and converted by the Riksbank to rates against
+Swedish kronor, published every Swedish business day at 16:15.
+They are mid-market rates, and the Riksbank states plainly that
+they are indicative only and "should not be used for transactional
+purposes". The honest nuance, stated plainly as with the Bank of
+England, the SNB, the RBA, the Bank of Canada and the RBNZ:
+Sweden's central bank runs no fixing of its own — it republishes
+Frankfurt's — and USD/SEK is not even quoted directly by the ECB,
+it is derived as EUR/SEK divided by EUR/USD. But the rate is fixed
+once published at 16:15, which is exactly the property a DLC
+fixing needs, and the construction is the most transparent of the
+daily tables in this paper: a named time, a named procedure, a
+named administrator. Its own table on 8 December 2026 reads 1 USD
+= 10.3554 SEK — the design rate itself, so for SATSEK the
+settlement fix and the design rate are the same number. One
+consequence of the derivation is worth stating, because the paper
+computes every cross from its design EUR/USD of 1.08: the official
+EUR/SEK on 8 December 2026 is 11.2315, which implies EUR/USD
+1.0846, so the paper's EUR/SEK cross of 11.183832 sits 0.42%
+below the official table. That is the same convention as every
+previous cross in this paper, and the gap is recorded here rather
+than hidden. So SATSEK vaults settle and roll on the
+Riksbank-based BTC/SEK rate, and mint/redeem between fixings uses
+the live BTC/SEK spot from the exchange set (§5). The rule is the
+same as for PTAX, WMR, the BoE, the SNB, the RBA, the BoC and the
+RBNZ: **the fix fixes the amount owed; a live quote moves the
+money.** The 16:15 publication suits a daily roll. And USD/SEK is
+also one of the WMR trade currencies, so the WMR 4pm London fix is
+the natural second source for SATSEK's oracle diversity review — a
+point for Phase 1, not a decision taken here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → SEK at
+USD/SEK 10.3554 (kr 103,554.00 gross): the bank route pays SEB's
+spot board — Skandinaviska Enskilda Banken, one of Sweden's
+largest banks, publishes avista (spot) rates for payments and
+transfers, refreshed every half hour on trading days; its USD board
+captured 8 December 2026 at 20:52 UTC read buy 10.2664, sell
+10.4187, a 1.47% spread against the official 10.3554. The customer
+sells dollars, so the bank buys at 10.2664 — 0.86% below official,
+the thinnest bank margin in this paper (ANZ 1.7%, UBS 1.70%,
+CommBank 2.5%, RBC 3.13%), with no separate transfer fee modelled:
+the avista board rate carries the cost — converting at the buy
+rate and netting **kr 102,664.00**; the SFD AMM route nets
+**kr 103,502.22**; the mint/redeem route nets **kr 103,347.00**.
+The saving is **+kr 838.22**, about **US$ 80.95**. The best
+fintech route for this pair (Wise, 0.30% + US$ 7.60 on
+bank-transfer funding — a two-point fit from December 2026 quotes
+via the Wise Comparison API: US$ 10.59 on US$ 1,000, US$ 15.07 on
+US$ 2,500, US$ 22.55 on US$ 5,000, all at the mid-market rate —
+applied at the 8 December Riksbank rate) nets about
+kr 103,164.64 — roughly seven and a half times the SFD AMM fee,
+and still on banking rails, settling through the banking system
+rather than atomically, 24/7, on Bitcoin. For SEK, SFD wins on
+price and on access at once: the saving lands seventh-largest in
+dollars in the paper, the second-smallest, ahead of only the yen —
+because SEB's 0.86% is the cheapest bank in the paper — and still
+the AMM beats it by kr 838.22.
+
+**Volatility check — the widest 30-day range in the paper.** The
+30-day USD/SEK range to 8 December 2026 was 9.76198–10.43792, i.e.
+−5.73% to +0.80% around 10.3554. A month of real moves fits inside
+±5.8% — wider than the franc's ±5.1%, the previous record, but far
+inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD
+and NZD, the roll is driven by BTC, not by the krona. But the
+krona carries its own honest note: it is the classic
+industrial-export currency — vehicles, machinery and telecom
+equipment dominate Sweden's exports, so its terms of trade move
+with world manufacturing demand — and it is falling while its
+central bank hikes: the Riksbank lifted its policy rate to 2.00%
+on 4 November 2026, its first hike in three years, with a further
+rise expected in the coming year, and the krona still printed its
+weakest level of the year a month later — USD/SEK up 4.73% in a
+month and 12.25% year to date. High rates did not hold it up; risk
+appetite and the dollar did the moving — the same story as the
+kiwi, the Aussie and the loonie, only with the thinnest bank
+margin in the paper. And the history is instructive: from
+September 2023 to January 2024 the Riksbank sold US$ 8 billion
+and € 2 billion against kronor, hedging about a quarter of its
+SEK 430 billion of foreign-exchange reserves and maintaining the
+hedge through FX swaps — officially risk management, widely read
+as covert intervention after EUR/SEK peaked at 11.9872 on
+18 September 2023, the krona's weakest level on record, just short
+of 12 — and the krona
+still spent 2026 falling to its weakest level of the year. The
+world's oldest central bank (1668) could not hold it up by selling
+dollars, either. The EUR/SEK cross at December 2026 rates is
+11.183832, so 10,000 SATEUR → SATSEK nets kr 111,782.40 on the
+AMM path.
+
+What remains for SATSEK is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 
@@ -1324,7 +1471,23 @@ Full risk register: [RISKS.md](RISKS.md).
   saving +C$ 477.87, about US$ 335.21, the second-largest in the
   paper). The loonie is the first section settled on a daily average
   rather than a point-in-time fix, and the calmest month in the
-  paper: a 30-day range of −1.06% to +0.90%.
+  paper: a 30-day range of −1.06% to +0.90%. SATNZD design complete
+  December 2026 (§3.11, verified in `simulate.py`): Reserve Bank of
+  New Zealand B1 table settlement (WM/LSEG 2pm fix, published ~3pm
+  NZ time), vault math at BTC/NZD 87,946.68 on the live BTC level
+  (US$ 47,500), cost proof at NZD/USD 0.5401 (bank NZ$ 18,200.33 vs
+  AMM NZ$ 18,505.83 — saving +NZ$ 305.50, about US$ 165.00, the
+  sixth-largest in the paper). The kiwi is the first section priced
+  at its own 52-week low, 0.74% above the year's low. SATSEK design
+  complete December 2026 (§3.12, verified in `simulate.py`):
+  Riksbank/ECB rate settlement (ECB daily concertation ~14:10 CET,
+  published by the Riksbank at 16:15), vault math at BTC/SEK
+  4,586.98 on the live BTC level (US$ 47,500), cost proof at
+  USD/SEK 10.3554 (bank kr 102,664.00 vs AMM kr 103,502.22 — saving
+  +kr 838.22, about US$ 80.95, the seventh-largest in the paper).
+  The krona is the first section settled on a rate its own central
+  bank does not produce, and the widest 30-day range in the paper:
+  −5.73% to +0.80%.
   No further scaling without a second audit after any material
   change to the oracle set, rollup, or DLC library.
 
@@ -1379,7 +1542,18 @@ Full risk register: [RISKS.md](RISKS.md).
    daily exchange rate, truncated mean of LSEG quotes 8:00–16:00
    ET, published by 16:30 ET), the eighth most-traded currency
    after its demotion from seventh, and the calmest month in the
-   paper, a 30-day range of −1.06% to +0.90%.
+   paper, a 30-day range of −1.06% to +0.90%. SATNZD design is also
+   complete (December 2026, §3.11) as the sixth Phase 5 currency —
+   the first settled on the Reserve Bank of New Zealand B1 table
+   (WM/LSEG 2pm fix), the fifteenth most-traded currency, and the
+   first section priced at its own 52-week low. SATSEK design is
+   also complete (December 2026, §3.12) as the seventh Phase 5
+   currency — the first settled on a rate its central bank
+   republishes rather than produces (ECB daily concertation ~14:10
+   CET, published by the Riksbank at 16:15), the thirteenth
+   most-traded currency and the only top-20 currency whose turnover
+   fell in the BIS survey, and the widest 30-day range in the
+   paper.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -1483,6 +1657,25 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   decision 9 December 2026, a second hike to 2.75% widely expected
   (Reuters poll, 24 of 30 economists). Used in §3.10 as the SATCAD
   settlement fix.
+- Reserve Bank of New Zealand, *Exchange rates — statistical table
+  B1* — daily exchange rates for the New Zealand dollar against 17
+  currencies plus the trade-weighted index, published each business
+  day around 3pm New Zealand time; since 1 May 2015 the rates are
+  the WM/LSEG 2:00pm fixes from the New Zealand Financial Markets
+  Association. Table 8 December 2026: 1 NZD = 0.5401 USD. Official
+  Cash Rate 2.75% on 8 December 2026, hiked 25bp to 3.00% on
+  9 December 2026. Used in §3.11 as the SATNZD settlement fix.
+- Sveriges Riksbank, *Search interest rates and exchange rates* —
+  since 27 November 2023 the exchange rates published by the
+  Riksbank are set by the ECB (daily concertation procedure,
+  normally around 14:10 CET) and converted by the Riksbank to rates
+  against Swedish kronor; published every Swedish business day at
+  16:15; mid-market rates, indicative only, "should not be used for
+  transactional purposes". Table 8 December 2026: 1 USD = 10.3554
+  SEK, 1 EUR = 11.2315 SEK. Riksbank policy rate 2.00% since the
+  25bp hike of 4 November 2026 (first hike in three years); next
+  decision 16 December 2026. Used in §3.12 as the SATSEK settlement
+  fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),
