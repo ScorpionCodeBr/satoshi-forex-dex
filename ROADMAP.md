@@ -51,7 +51,7 @@
 
 ## Phase 5 — Long tail
 
-- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, SATNZD, SATSEK, then SATMXN, SATZAR,
+- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, SATNZD, SATSEK, SATNOK, then SATMXN, SATZAR,
   SATKRW, SATINR — in liquidity order, each with its own cap ladder
   and its own oracle diversity review.
 - SATJPY design complete December 2026 (WHITEPAPER.md §3.6, verified
@@ -119,6 +119,19 @@
   +0.80%). Nine of the ten G10 currencies are now designed; only
   the Norwegian krone remains undesigned. Prototype and oracle
   diversity review still pending.
+- SATNOK design complete December 2026 (WHITEPAPER.md §3.13,
+  verified in `simulate.py`): Norges Bank rate settlement (daily
+  middle rates based on market rates around 14:15 CET, published
+  ~16:00 CET — the USD figure itself derived from the ECB
+  concertation, EUR/NOK / EUR/USD, the same derivation as SEK),
+  vault math at BTC/NOK 468,407.00 on the live BTC level
+  (US$ 47,500), cost proof at USD/NOK 9.8612 (bank kr 98,340.00 vs
+  AMM kr 98,562.69 — saving +kr 222.69, about US$ 22.58, the
+  smallest in the paper). The krone is the first section where the
+  bank beats the best fintech route (DNB's 0.28% margin is thinner
+  than Wise's 0.39% fee), and the last of the G10 set: all ten G10
+  currencies are now designed. Prototype and oracle diversity review
+  still pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 

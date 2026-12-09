@@ -1159,6 +1159,165 @@ O que falta para o SATSEK é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
+### 3.13 SATNOK: a décima sexta moeda mais negociada, projetada (dezembro de 2026)
+
+O SATNOK é a oitava moeda da cauda longa da Fase 5 — e a última
+moeda do G10. A coroa norueguesa é a décima sexta moeda mais
+negociada do mundo (1,3% do volume global de FX, BIS Triennial
+Survey, abril de 2025, tabelas finais de junho de 2026 — 1,7% em
+2022), cerca de US$ 127 bilhões por dia; USD/NOK é um dos vinte
+pares mais negociados (0,9%, ~US$ 83 bilhões/dia). A história da
+coroa nessa pesquisa é a mesma demissão lenta da coroa sueca na
+§3.12 e do kiwi na §3.11: o volume ficou praticamente estável em
+dólares (cerca de US$ 127 bilhões, o mesmo de 2022) enquanto o
+mercado crescia 27%, então sua participação caiu 0,4 ponto. Mas a
+coroa completa algo que nenhuma outra moeda deste documento completa:
+com ela, as dez moedas do G10 estão projetadas — USD, EUR, JPY, GBP,
+CHF, AUD, CAD, NZD, SEK e agora NOK. Esta seção é o seu projeto
+completo: matemática do cofre, preço de referência e prova de custo.
+Todos os números são verificados pelo `simulate.py`.
+
+**Cofre.** Cunhe **kr 10.000 SATNOK** — cerca de US$ 1.014 à taxa de
+dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$
+47.500 (o nível ao vivo, o mesmo da §3.7, da §3.8, da §3.9, da §3.10,
+da §3.11 e da §3.12), USD/NOK 9,8612, então BTC/NOK =
+47.500 × 9,8612 = **468.407,00**.
+
+O usuário trava 0,021349 BTC, o HP trava 0,021349 BTC. Total
+0,042698 BTC (kr 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 421.566,30 | -10% | 0,023721 BTC = kr 10.000 | 0,018977 BTC = kr 8.000 | -20,0% |
+| 515.247,70 | +10% | 0,019408 BTC = kr 10.000 | 0,023290 BTC = kr 12.000 | +20,0% |
+| 234.203,50 | -50% | 0,042698 BTC = kr 10.000 | 0,000000 BTC = kr 0 | -100,0% |
+| 936.814,00 | +100% | 0,010674 BTC = kr 10.000 | 0,032023 BTC = kr 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma décima
+primeira moeda. Um detalhe específico da coroa: a NOK é cotada como
+o BRL, o JPY, o CAD e a SEK — coroas por dólar, não dólares por
+coroa — então a taxa do cofre é uma multiplicação, BTC/NOK = BTC/USD
+× USD/NOK, e o cruzamento EUR/NOK = EUR/USD × USD/NOK. A aritmética
+é a mesma; o sentido vale ser dito para ninguém dividir por hábito.
+Note também a própria taxa: USD/NOK 9,8612 está 7,81% acima da
+mínima de 52 semanas de 9,14688 (11 de maio de 2026) e 3,73% abaixo
+da máxima de 52 semanas de 10,24306 (17 de dezembro de 2025), então
+o projeto é precificado no meio da faixa do seu próprio ano — nem
+numa mínima como o kiwi, nem numa máxima como a coroa sueca (USD/NOK
+subiu 3,61% no mês, caiu 2,32% no ano). O projeto funciona em
+qualquer nível; a nota registra onde o nível estava.
+
+**Preço de referência — a taxa do Norges Bank como preço de
+liquidação, e a taxa é uma taxa média, não um preço de transação.**
+A coroa tem o que a coroa sueca tem de outra forma: uma tabela de
+referência de banco central com uma construção publicada — mas a da
+Noruega é a mais explícita sobre o que ela não é. O Norges Bank
+publica taxas de câmbio diárias de cerca de 40 moedas em cada dia
+útil: taxas médias, o ponto médio entre as taxas de compra e venda
+no mercado interbancário num dado momento, baseadas nas taxas de
+mercado observadas por volta das 14:15 (horário da Europa Central),
+publicadas por volta das 16:00 (horário da Europa Central). O banco
+diz com clareza que as taxas "servem apenas como indicação e não
+vinculam o Norges Bank nem outros bancos". A nuance honesta, dita
+com a mesma clareza que no caso do Banco da Inglaterra, do SNB, do
+RBA, do Banco do Canadá, do RBNZ e do Riksbank: a tabela é uma
+leitura diária de mercado publicada por um banco central, não um fix
+regulado com uma construção publicada e resistente a manipulação como
+a PTAX ou o próprio WMR. E o próprio valor em USD é derivado: o
+USD/NOK 9,8612 da tabela é igual ao EUR/NOK 10,6955 da concertação
+do BCE do mesmo dia dividido pelo EUR/USD 1,0846 — a mesma derivação
+da taxa em USD da SEK na §3.12. Uma consequência da derivação vale
+ser dita, porque o documento calcula cada cruzamento a partir do seu
+EUR/USD de projeto de 1,08: o EUR/NOK oficial de 8 de dezembro de
+2026 é 10,6955, o que implica EUR/USD 1,0846, então o cruzamento
+EUR/NOK do documento (10,650096) fica 0,42% abaixo da tabela oficial
+— a mesma diferença de 0,42% da SEK, porque ambas derivam do mesmo
+EUR/USD implícito de 1,0846. Essa é a mesma convenção de todos os
+cruzamentos anteriores deste documento, e a diferença é registrada
+aqui em vez de escondida. Mas a taxa fica fixa depois de publicada
+por volta das 16:00, que é exatamente a propriedade que um preço de
+liquidação de DLC precisa. A sua própria tabela de 8 de dezembro de
+2026 traz 1 USD = 9,8612 NOK — a própria taxa de projeto, então,
+para o SATNOK, o preço de liquidação e a taxa de projeto são o mesmo
+número. Assim, os cofres SATNOK liquidam e rolam pela taxa BTC/NOK
+baseada no Norges Bank, e a cunhagem/resgate entre fixações usa o
+BTC/NOK à vista ao vivo do conjunto de exchanges (§5). A regra é a
+mesma que para a PTAX, o WMR, o BoE, o SNB, o RBA, o BoC, o RBNZ e o
+Riksbank: **o fix fixa o valor devido; uma cotação ao vivo move o
+dinheiro.** A publicação por volta das 16:00 serve para uma rolagem
+diária. E USD/NOK também é uma das moedas negociadas do WMR, então
+o fix WMR das 16h de Londres é a segunda fonte natural para a
+revisão de diversidade de oráculos do SATNOK — um ponto para a Fase
+1, não uma decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → NOK a
+USD/NOK 9,8612 (kr 98.612,00 brutos): a rota do banco paga o quadro
+de transferência do DNB — o DNB, o maior banco da Noruega, define
+suas taxas de transferência (overførsel) uma vez por dia às 09:00;
+seu quadro de USD de 8 de dezembro de 2026 trazia compra 9,8340,
+venda 9,9280, um spread de 0,95% contra a oficial de 9,8612. O
+cliente vende dólares, então o banco compra a 9,8340 — 0,28% abaixo
+da oficial, a margem bancária mais fina deste documento (os 0,86%
+do SEB eram a mais fina), sem taxa de transferência separada
+modelada: a taxa do quadro carrega o custo, a mesma convenção da SEK
+— convertendo à taxa de compra e entregando líquidos
+**kr 98.340,00**; a rota do AMM da SFD entrega líquidos
+**kr 98.562,69**; a rota de cunhagem/resgate entrega líquidos
+**kr 98.414,87**. A economia é de **+kr 222,69**, cerca de
+**US$ 22,58**. A melhor rota fintech para esse par (Wise, 0,39% numa
+única cotação de dezembro de 2026 — US$ 27,10 sobre US$ 7.000 à taxa
+média de mercado, com financiamento por transferência bancária —
+aplicada à taxa do Norges Bank de 8 de dezembro) entrega cerca de
+kr 98.230,23 — menos que o banco. Essa é a primeira moeda deste
+documento em que o banco supera a melhor rota fintech, e isso
+acontece porque a margem de 0,28% do DNB é mais fina que a taxa de
+0,39% da Wise: a vantagem da fintech desaparece quando a margem do
+banco é mais fina que a sua taxa. Para a NOK, a SFD vence em preço e
+em acesso ao mesmo tempo, mas pela menor margem do documento — a
+economia cai em último lugar em dólares, à frente de nada, porque o
+DNB é o banco mais barato do documento — e ainda assim o AMM a
+supera em kr 222,69, e supera a Wise em kr 332,46.
+
+**Verificação de volatilidade — a menor economia do documento.** A
+faixa USD/NOK de 30 dias até 8 de dezembro de 2026 foi
+9,38746–9,95737, isto é, −4,80% a +0,98% em torno de 9,8612. Um mês
+de movimentos reais cabe dentro de ±4,9% — mais larga que os ±1,1%
+do loonie e os ±4,6% do kiwi, mas bem dentro do gatilho de rolagem
+de ±30%. Como no BRL, no JPY, na GBP, no CHF, no AUD, no CAD, no
+NZD e na SEK, a rolagem é movida pelo BTC, não pela coroa. Mas a
+coroa carrega a sua própria nota honesta: ela é a clássica moeda do
+petróleo — petróleo e gás foram 22,7% do valor agregado da Noruega e
+cerca de 57% das suas exportações de mercadorias em 2025, e o gás
+norueguês forneceu mais de 30% do consumo de gás da União Europeia
+e do Reino Unido em 2025, fazendo da Noruega a maior fornecedora de
+gás da Europa — e ela está caindo enquanto seu banco central aperta
+e o petróleo fica perto de US$ 98 o barril: o Norges Bank manteve
+sua taxa básica em 4,50% em 8 de dezembro de 2026 (subiu 25
+pontos-base em 24 de setembro, sua segunda alta do ciclo; próxima
+decisão em 17 de dezembro), com o Brent a US$ 98,28 o barril em 1º
+de dezembro, 53% acima do ano anterior — e a coroa ainda assim caiu
+3,61% em um mês. Juros altos e petróleo alto não a seguraram; o
+apetite por risco e o dólar fizeram o movimento — a mesma história
+do kiwi, do dólar australiano, do loonie e da coroa sueca, só que com
+a margem bancária mais fina do documento e a menor economia. E a
+história é instrutiva no sentido contrário: a Noruega guardou o
+dinheiro do petróleo em vez de gastá-lo — o Fundo Governamental de
+Pensão Global, o maior fundo soberano do mundo, valia
+NOK 22.014 bilhões em 30 de setembro de 2026, cerca de
+US$ 2,2 trilhões, com cerca de 1,5% de todas as ações listadas do
+mundo, e a regra fiscal permite ao orçamento gastar só cerca de 3%
+dele por ano (2,8% no orçamento de 2026). O país que melhor geriu
+uma bonança de petróleo ainda assim não consegue segurar sua moeda
+subindo os juros. O cruzamento EUR/NOK às taxas de dezembro de 2026
+é 10,650096, então 10.000 SATEUR → SATNOK entregam líquidos
+kr 106.447,71 no caminho do AMM.
+
+O que falta para o SATNOK é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
 ## 4. O Forex DEX: dois caminhos de execução
 
 ### 4.1 Caminho A — Arbitragem por cunhagem/resgate (sempre disponível, sem pool)
@@ -1519,7 +1678,8 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   até um post-mortem público. Os contratos a termo (§4.4) são lançados
   nesta fase, depois que o mercado à vista for provado.
 - **Fase 5 — Cauda longa:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
-  depois SATMXN, SATZAR, SATKRW, SATINR, em ordem de liquidez, cada um
+  SATNZD, SATSEK, SATNOK, depois SATMXN, SATZAR, SATKRW, SATINR, em
+  ordem de liquidez, cada um
   com sua própria escada de tetos e sua própria revisão de diversidade
   de oráculos. Projeto do SATJPY concluído em dezembro de 2026 (§3.6,
   verificado em `simulate.py`): liquidação pelo fix WMR das 16h,
@@ -1573,7 +1733,21 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   economia de +kr 838,22, cerca de US$ 80,95, a sétima maior do
   documento). A coroa é a primeira seção liquidada por uma taxa que o
   seu próprio banco central não produz, e a faixa de 30 dias mais
-  larga do documento: −5,73% a +0,80%. Sem mais
+  larga do documento: −5,73% a +0,80%. Projeto do SATNOK concluído
+  em dezembro de 2026 (§3.13, verificado em `simulate.py`):
+  liquidação pela taxa do Norges Bank (taxas médias diárias baseadas
+  nas taxas de mercado por volta das 14:15 (horário da Europa
+  Central), publicadas por volta das 16:00 (horário da Europa
+  Central) — o próprio valor em USD derivado da concertação do BCE,
+  EUR/NOK / EUR/USD, a mesma derivação da SEK), matemática do cofre
+  a BTC/NOK 468.407,00 no nível ao vivo do BTC (US$ 47.500), prova
+  de custo a USD/NOK 9,8612 (banco kr 98.340,00 vs AMM kr 98.562,69
+  — economia de +kr 222,69, cerca de US$ 22,58, a menor do
+  documento). A coroa norueguesa é a primeira seção em que o banco
+  supera a melhor rota fintech (a margem de 0,28% do DNB é mais fina
+  que a taxa de 0,39% da Wise), e a última do conjunto do G10: as
+  dez moedas do G10 agora estão projetadas. Protótipo e revisão de
+  diversidade de oráculos ainda pendentes. Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
@@ -1773,6 +1947,22 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   alta de 25 pontos-base de 4 de novembro de 2026 (primeira alta em
   três anos); próxima decisão em 16 de dezembro de 2026. Usado na
   §3.12 como preço de liquidação do SATSEK.
+- Norges Bank, *Exchange rates* — taxas médias diárias de cerca de
+  40 moedas, o ponto médio entre as taxas de compra e venda no
+  mercado interbancário num dado momento, baseadas nas taxas de
+  mercado observadas por volta das 14:15 (horário da Europa
+  Central), publicadas cada dia útil por volta das 16:00 (horário da
+  Europa Central); o Banco afirma que as taxas "servem apenas como
+  indicação e não vinculam o Norges Bank nem outros bancos". O valor
+  em USD é igual ao EUR/NOK da concertação do BCE do mesmo dia
+  dividido pelo EUR/USD, a mesma derivação da taxa em USD da SEK.
+  Tabela de 8 de dezembro de 2026: 1 USD = 9,8612 NOK,
+  1 EUR = 10,6955 NOK. Taxa básica do Norges Bank de 4,50% desde a
+  alta de 25 pontos-base de 24 de setembro de 2026 (segunda alta do
+  ciclo); próxima decisão em 17 de dezembro de 2026. Quadro de
+  transferência (overførsel) do DNB, 8 de dezembro de 2026: compra
+  de USD 9,8340, venda 9,9280. Usado na §3.13 como preço de
+  liquidação do SATNOK.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for

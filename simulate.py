@@ -1091,3 +1091,150 @@ if __name__ == "__main__":
     assert abs(9.76198 / USD_SEK_DEC2026 - 1) < 0.30
 
     print("\nSATSEK rows match WHITEPAPER.md section 3.12.")
+
+    # ================================================================
+    # SATNOK design (WHITEPAPER.md section 3.13, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
+    #   sections 3.7, 3.8, 3.9, 3.10, 3.11 and 3.12)
+    #   USD/NOK 9.8612 (8 Dec 2026: Norges Bank official table —
+    #   daily middle rates for roughly 40 currencies, based on
+    #   market rates observed around 14:15 CET, published each
+    #   business day at approximately 16:00 CET; middle rates,
+    #   indicative only, not binding on any bank. The table's USD
+    #   figure equals the same day's ECB concertation EUR/NOK
+    #   10.6955 divided by EUR/USD 1.0846 — the same derivation
+    #   as SEK's USD rate. Finnhub OANDA close the same day
+    #   9.85134 — 0.10% from the fixing.)
+    #   => BTC/NOK = 47,500 * 9.8612 = 468,407.00 (exact)
+    #   => EUR/NOK cross = 1.08 * 9.8612 = 10.650096
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): NOK 1.3% of
+    # turnover (~$127bn/day), down from 1.7% in 2022; sixteenth
+    # most-traded currency — the smallest share of the ten G10
+    # currencies, and the last of the G10 set designed. USD/NOK
+    # 0.9%, ~$83bn/day, one of the twenty most-traded pairs.
+    # Norges Bank's own BIS report: global NOK turnover ~USD 127bn
+    # a day, roughly unchanged in dollars vs 2022 while the market
+    # grew 27%; USD/NOK the most-traded pair (67% of NOK turnover),
+    # EUR/NOK second (25%); spot USD 42bn/day (+17% vs 2022).
+    # Norges Bank settlement fix: daily middle rates — the mid-point
+    # between buying and selling rates in the interbank market at a
+    # given time — published ~16:00 CET. The honest nuance, stated
+    # plainly: the rates are "only intended to serve as an
+    # indication, and are not binding on Norges Bank or other
+    # banks"; the USD figure is arithmetically the ECB concertation
+    # EUR/NOK / EUR/USD, the same derivation as SEK. But it is
+    # fixed once published at ~16:00, which is what a DLC fixing
+    # needs. USD/NOK is also a WMR trade currency, so the WMR 4pm
+    # London fix is the natural second source for the oracle
+    # diversity review. Note the cross: the official EUR/NOK on
+    # 8 Dec 2026 is 10.6955, implying EUR/USD 1.0846, while this
+    # paper's design EUR/USD is 1.08 — so the paper's EUR/NOK cross
+    # (10.650096) sits 0.42% below the official table, the same
+    # 0.42% gap as SEK, because both derive from the same implied
+    # EUR/USD 1.0846; the same convention as every previous cross.
+    # Norges Bank policy rate 4.50% on 8 Dec 2026; hiked 25bp on
+    # 24 Sep 2026 (second hike of the cycle, after May 2026), held
+    # 4 Nov 2026, next decision 17 Dec 2026. Headline CPI 3.5% in
+    # October, core below 3%.
+    # Bank cost, Dec 2026: DNB (Norway's largest bank) — transfer
+    # (overførsel) rates, set once daily at 09:00; board 8 Dec 2026:
+    # USD buy 9.8340, sell 9.9280, spread 0.95%, mid 9.8810
+    # (+0.20% vs official). The customer sells USD, so the bank
+    # buys at 9.8340 — 0.28% below official, the thinnest bank
+    # margin in this paper (SEB 0.86% was thinnest). No separate
+    # transfer fee is modelled: the board rate carries the cost
+    # (same convention as SEK). US$ 10,000 is kr 98,612.00 gross.
+    # Wise USD->NOK 0.39% (single December 2026 quote: $27.10 on
+    # $7,000 at the mid-market rate, bank-transfer funding,
+    # moneytransfers.com 2 Dec 2026), applied at the 8 Dec Norges
+    # Bank rate. The bank beats Wise here — the first currency in
+    # the paper where that happens — because DNB's 0.28% margin is
+    # thinner than Wise's 0.39% fee.
+    # 30-day USD/NOK range: 9.38746-9.95737 (Finnhub OANDA daily
+    # candles, 9 Nov-8 Dec 2026) = -4.80% to +0.98% around 9.8612.
+    # 1-month return +3.61% (USD/NOK up = krone down); YTD -2.33%,
+    # 1-year -2.32% (Finnhub): down 3.6% in a month but still up
+    # ~2.3% over the year. 52-week range 9.14688 (11 May 2026) to
+    # 10.24306 (17 Dec 2025): the design rate sits 7.81% above the
+    # year's low and 3.73% below its high — mid-range in its own
+    # year, neither at a low like the kiwi nor at a high like the
+    # krona.
+    # Oil note: oil and gas were 22.7% of Norway's value added and
+    # ~57% of its goods exports in 2025 (about NOK 1,000bn);
+    # Norwegian gas supplied more than 30% of EU and UK gas
+    # consumption in 2025, Europe's largest gas supplier. Brent
+    # $98.28/bbl on 1 Dec 2026 (EIA daily spot, +53% year-on-year).
+    # The Government Pension Fund Global was worth NOK 22,014bn at
+    # 30 Sep 2026 (~$2.2 trillion), the world's largest sovereign
+    # wealth fund, owning ~1.5% of all listed shares; the fiscal
+    # rule lets the budget spend ~3% of it a year (2.8% in the 2026
+    # budget).
+    # ================================================================
+    print("\n== SATNOK design: mint 10,000 NOK at BTC/NOK 468,407.00 (Dec 2026) ==")
+    USD_NOK_DEC2026 = 9.8612
+    BTC_NOK = BTC_USD_DEC2026 * USD_NOK_DEC2026   # 468,407.00
+    EUR_NOK_DEC2026 = EUR_USD * USD_NOK_DEC2026   # 10.650096
+    MINT_NOK = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"USD/NOK {USD_NOK_DEC2026} (Norges Bank official, 8 Dec 2026) | "
+          f"BTC/NOK {BTC_NOK:,.2f} | EUR/NOK {EUR_NOK_DEC2026:.6f}")
+    print(f"Each side locks {MINT_NOK/BTC_NOK:.6f} BTC, "
+          f"total {2*MINT_NOK/BTC_NOK:.6f} BTC (20,000 NOK)\n")
+    print("-- SATNOK vault settlement (WHITEPAPER.md section 3.13) --")
+    for p1 in [421_566.30, 515_247.70, 234_203.50, 936_814.00]:
+        show("settle", MINT_NOK, BTC_NOK, p1, ccy="NOK")
+    for p1, hp_ret in [(421_566.30, -0.20), (515_247.70, 0.20),
+                       (234_203.50, -1.00), (936_814.00, 2.00)]:
+        r = settle(MINT_NOK, BTC_NOK, p1)
+        assert abs(r["user_ccy"] - MINT_NOK) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/NOK 9.8612) --")
+    bank_net_nok = 10_000 * 9.8340
+    amm_net_nok = amm_swap(10_000, USD_NOK_DEC2026)[1]
+    vault_net_nok = vault_swap(10_000, USD_NOK_DEC2026)[1]
+    wise_net_nok = (10_000 * (1 - 27.10 / 7_000)) * USD_NOK_DEC2026
+    print(f"  Bank (DNB buy 9.8340, 0.28% below official): net {bank_net_nok:,.2f} NOK")
+    print(f"  SFD AMM (0.05%):                          net {amm_net_nok:,.2f} NOK")
+    print(f"  SFD vault (0.20%):                        net {vault_net_nok:,.2f} NOK")
+    print(f"  Wise (0.39%):                             net {wise_net_nok:,.2f} NOK")
+    print(f"  Saving, AMM vs bank: +{amm_net_nok-bank_net_nok:,.2f} NOK "
+          f"(about US$ {(amm_net_nok-bank_net_nok)/USD_NOK_DEC2026:,.2f})")
+    assert abs(bank_net_nok - 98_340.00) < 0.01
+    assert abs(amm_net_nok - 98_562.69) < 0.01
+    assert abs(vault_net_nok - 98_414.87) < 0.01
+    assert abs(wise_net_nok - 98_230.23) < 0.01
+    assert abs(amm_net_nok - bank_net_nok - 222.69) < 0.01
+
+    print("\n-- EUR/NOK cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_NOK_DEC2026)
+    print(f"  10,000 SATEUR -> SATNOK: gross {gross:,.2f} NOK | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} NOK")
+    assert abs(EUR_NOK_DEC2026 - 10.650096) < 0.000001
+    assert abs(net - 106_447.71) < 0.01
+
+    print("\n-- NOK volatility vs the +-30% roll band --")
+    print(f"  30-day USD/NOK range 9.38746-9.95737 = "
+          f"{(9.38746/USD_NOK_DEC2026-1)*100:+.2f}% to "
+          f"{(9.95737/USD_NOK_DEC2026-1)*100:+.2f}% around 9.8612")
+    print("  The krone fell 3.61% in a month and sits mid-range in")
+    print("  its own year — 7.81% above the 52-week low, 3.73% below")
+    print("  the high — neither at a low like the kiwi nor at a high")
+    print("  like the krona. Still single digits and far inside the")
+    print("  +-30% roll trigger. The roll is driven by BTC, not by")
+    print("  the krone. But the krone carries its own honest note:")
+    print("  it is the classic petrocurrency — oil and gas were 57%")
+    print("  of Norway's goods exports in 2025 — and it is falling")
+    print("  while its central bank hikes and oil sits near $98 a")
+    print("  barrel. High rates and high oil did not hold it up;")
+    print("  risk appetite and the dollar did the moving — the same")
+    print("  story as the kiwi, the Aussie, the loonie and the")
+    print("  krona, only with the thinnest bank margin in the paper")
+    print("  and the smallest saving: DNB's 0.28% is the cheapest")
+    print("  bank in the paper, and the AMM still beats it by")
+    print("  kr 222.69 — and beats Wise by kr 332.46.")
+    assert abs(9.95737 / USD_NOK_DEC2026 - 1) < 0.30
+    assert abs(9.38746 / USD_NOK_DEC2026 - 1) < 0.30
+
+    print("\nSATNOK rows match WHITEPAPER.md section 3.13.")

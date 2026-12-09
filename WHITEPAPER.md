@@ -1092,6 +1092,154 @@ What remains for SATSEK is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 
+### 3.13 SATNOK: the sixteenth most-traded currency, designed (December 2026)
+
+SATNOK is the eighth currency of the Phase 5 long tail — and the
+last G10 currency. The Norwegian krone is the world's sixteenth
+most-traded currency (1.3% of global FX turnover, BIS Triennial
+Survey, April 2025, final tables June 2026 — 1.7% in 2022), about
+US$ 127 billion a day; USD/NOK is one of the twenty most-traded
+pairs (0.9%, ~US$ 83 billion/day). The krone's story in that survey
+is the same slow demotion as the krona's in §3.12 and the kiwi's in
+§3.11: turnover was roughly flat in dollars (about US$ 127 billion,
+the same as in 2022) while the market grew 27%, so its share fell
+0.4 points. But the krone completes something no other currency in
+this paper does: with it, all ten G10 currencies are designed — USD,
+EUR, JPY, GBP, CHF, AUD, CAD, NZD, SEK and now NOK. This section
+is its full design: vault math, price feed, and cost proof. All
+numbers are verified by `simulate.py`.
+
+**Vault.** Mint **kr 10,000 SATNOK** — about US$ 1,014 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
+level, same as §3.7, §3.8, §3.9, §3.10, §3.11 and §3.12), USD/NOK
+9.8612, so BTC/NOK = 47,500 × 9.8612 = **468,407.00**.
+
+User locks 0.021349 BTC, HP locks 0.021349 BTC. Total 0.042698 BTC
+(kr 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 421,566.30 | -10% | 0.023721 BTC = kr 10,000 | 0.018977 BTC = kr 8,000 | -20.0% |
+| 515,247.70 | +10% | 0.019408 BTC = kr 10,000 | 0.023290 BTC = kr 12,000 | +20.0% |
+| 234,203.50 | -50% | 0.042698 BTC = kr 10,000 | 0.000000 BTC = kr 0 | -100.0% |
+| 936,814.00 | +100% | 0.010674 BTC = kr 10,000 | 0.032023 BTC = kr 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for an
+eleventh currency. One krone-specific detail: NOK is quoted like
+BRL, JPY, CAD and SEK — kroner per dollar, not dollars per krone —
+so the vault rate is a multiplication, BTC/NOK = BTC/USD × USD/NOK,
+and the cross EUR/NOK = EUR/USD × USD/NOK. The arithmetic is the
+same; the direction is worth stating so nobody divides by habit.
+Also note the rate itself: USD/NOK 9.8612 sits 7.81% above the
+52-week low of 9.14688 (11 May 2026) and 3.73% below the 52-week
+high of 10.24306 (17 December 2025), so the design is priced
+mid-range in its own year — neither at a low like the kiwi nor at a
+high like the krona (USD/NOK up 3.61% in the month, down 2.32% over
+the year). The design works at any level; the note records where
+the level was.
+
+**Price feed — the Norges Bank rate as the settlement fix, and the
+rate is a middle rate, not a transaction price.** The krone has
+what the krona has in a different form: a central-bank reference
+table with a published construction — but Norway's is the most
+explicit about what it is not. Norges Bank publishes daily exchange
+rates for roughly 40 currencies each business day: middle rates,
+the mid-point between buying and selling rates in the interbank
+market at a given time, based on market rates observed around
+14:15 CET, published at approximately 16:00 CET. The bank says
+plainly that the rates are "only intended to serve as an indication,
+and are not binding on Norges Bank or other banks". The honest
+nuance, stated plainly as with the Bank of England, the SNB, the
+RBA, the Bank of Canada, the RBNZ and the Riksbank: the table is a
+daily market reading published by a central bank, not a regulated
+fixing with a published manipulation-resistant construction like
+PTAX or WMR itself. And the USD figure itself is derived: the
+table's USD/NOK 9.8612 equals the same day's ECB concertation
+EUR/NOK 10.6955 divided by EUR/USD 1.0846 — the same derivation as
+SEK's USD rate in §3.12. One consequence of the derivation is worth
+stating, because the paper computes every cross from its design
+EUR/USD of 1.08: the official EUR/NOK on 8 December 2026 is
+10.6955, which implies EUR/USD 1.0846, so the paper's EUR/NOK cross
+of 10.650096 sits 0.42% below the official table — the same 0.42%
+gap as SEK, because both derive from the same implied EUR/USD
+1.0846. That is the same convention as every previous cross in this
+paper, and the gap is recorded here rather than hidden. But the rate
+is fixed once published at ~16:00, which is exactly the property a
+DLC fixing needs. Its own table on 8 December 2026 reads 1 USD =
+9.8612 NOK — the design rate itself, so for SATNOK the settlement
+fix and the design rate are the same number. So SATNOK vaults settle
+and roll on the Norges Bank-based BTC/NOK rate, and mint/redeem
+between fixings uses the live BTC/NOK spot from the exchange set
+(§5). The rule is the same as for PTAX, WMR, the BoE, the SNB, the
+RBA, the BoC, the RBNZ and the Riksbank: **the fix fixes the amount
+owed; a live quote moves the money.** The ~16:00 publication suits
+a daily roll. And USD/NOK is also one of the WMR trade currencies,
+so the WMR 4pm London fix is the natural second source for SATNOK's
+oracle diversity review — a point for Phase 1, not a decision taken
+here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → NOK at
+USD/NOK 9.8612 (kr 98,612.00 gross): the bank route pays DNB's
+transfer board — DNB, Norway's largest bank, sets its transfer
+(overførsel) rates once a day at 09:00; its USD board for
+8 December 2026 read buy 9.8340, sell 9.9280, a 0.95% spread
+against the official 9.8612. The customer sells dollars, so the
+bank buys at 9.8340 — 0.28% below official, the thinnest bank
+margin in this paper (SEB's 0.86% was thinnest), with no separate
+transfer fee modelled: the board rate carries the cost, the same
+convention as SEK — converting at the buy rate and netting
+**kr 98,340.00**; the SFD AMM route nets **kr 98,562.69**; the
+mint/redeem route nets **kr 98,414.87**. The saving is
+**+kr 222.69**, about **US$ 22.58**. The best fintech route for
+this pair (Wise, 0.39% on a single December 2026 quote — US$ 27.10
+on US$ 7,000 at the mid-market rate, bank-transfer funding —
+applied at the 8 December Norges Bank rate) nets about
+kr 98,230.23 — less than the bank. That is the first currency in
+this paper where the bank beats the best fintech route, and it
+happens because DNB's 0.28% margin is thinner than Wise's 0.39%
+fee: the fintech's edge disappears when the bank's margin is
+thinner than its fee. For NOK, SFD wins on price and on access at
+once, but by the smallest margin in the paper — the saving lands
+smallest in dollars, ahead of nothing, because DNB is the cheapest
+bank in the paper — and still the AMM beats it by kr 222.69, and
+beats Wise by kr 332.46.
+
+**Volatility check — the smallest saving in the paper.** The
+30-day USD/NOK range to 8 December 2026 was 9.38746–9.95737, i.e.
+−4.80% to +0.98% around 9.8612. A month of real moves fits inside
+±4.9% — wider than the loonie's ±1.1% and the kiwi's ±4.6%, but far
+inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD,
+NZD and SEK, the roll is driven by BTC, not by the krone. But the
+krone carries its own honest note: it is the classic petrocurrency —
+oil and gas were 22.7% of Norway's value added and about 57% of its
+goods exports in 2025, and Norwegian gas supplied more than 30% of
+EU and UK gas consumption in 2025, making Norway Europe's largest
+gas supplier — and it is falling while its central bank hikes and
+oil sits near US$ 98 a barrel: Norges Bank held its policy rate at
+4.50% on 8 December 2026 (hiked 25 basis points on 24 September,
+its second hike of the cycle; next decision 17 December), with Brent
+at US$ 98.28 a barrel on 1 December, up 53% on a year earlier — and
+the krone still fell 3.61% in a month. High rates and high oil
+prices did not hold it up; risk appetite and the dollar did the
+moving — the same story as the kiwi, the Aussie, the loonie and the
+krona, only with the thinnest bank margin in the paper and the
+smallest saving. And the history is instructive in the other
+direction: Norway saved the oil money instead of spending it — the
+Government Pension Fund Global, the world's largest sovereign
+wealth fund, was worth NOK 22,014 billion at 30 September 2026,
+about US$ 2.2 trillion, owning about 1.5% of all listed shares in
+the world, and the fiscal rule lets the budget spend only about 3%
+of it a year (2.8% in the 2026 budget). The country that best
+managed an oil windfall still cannot hold its currency up by
+hiking. The EUR/NOK cross at December 2026 rates is 10.650096, so
+10,000 SATEUR → SATNOK nets kr 106,447.71 on the AMM path.
+
+What remains for SATNOK is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
 ## 4. The Forex DEX: two execution paths
 
 ### 4.1 Path A — Mint/redeem arbitrage (always available, no pool needed)
@@ -1440,7 +1588,8 @@ Full risk register: [RISKS.md](RISKS.md).
   post-mortem. Forwards ( §4.4) launch in this phase, after spot is
   proven.
 - **Phase 5 — Long tail:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
-  then SATMXN, SATZAR, SATKRW, SATINR, in liquidity order, each with
+  SATNZD, SATSEK, SATNOK, then SATMXN, SATZAR, SATKRW, SATINR, in
+  liquidity order, each with
   its own cap ladder and its own oracle diversity review. SATJPY
   design complete December 2026 (§3.6, verified in `simulate.py`):
   WMR 4pm London fix settlement, vault math, cost proof at USD/JPY
@@ -1487,7 +1636,19 @@ Full risk register: [RISKS.md](RISKS.md).
   +kr 838.22, about US$ 80.95, the seventh-largest in the paper).
   The krona is the first section settled on a rate its own central
   bank does not produce, and the widest 30-day range in the paper:
-  −5.73% to +0.80%.
+  −5.73% to +0.80%. SATNOK design complete December 2026 (§3.13,
+  verified in `simulate.py`): Norges Bank rate settlement (daily
+  middle rates based on market rates around 14:15 CET, published
+  ~16:00 CET — the USD figure itself derived from the ECB
+  concertation, EUR/NOK / EUR/USD, the same derivation as SEK),
+  vault math at BTC/NOK 468,407.00 on the live BTC level
+  (US$ 47,500), cost proof at USD/NOK 9.8612 (bank kr 98,340.00 vs
+  AMM kr 98,562.69 — saving +kr 222.69, about US$ 22.58, the
+  smallest in the paper). The krone is the first section where the
+  bank beats the best fintech route (DNB's 0.28% margin is thinner
+  than Wise's 0.39% fee), and the last of the G10 set: all ten G10
+  currencies are now designed. Prototype and oracle diversity review
+  still pending.
   No further scaling without a second audit after any material
   change to the oracle set, rollup, or DLC library.
 
@@ -1676,6 +1837,20 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   25bp hike of 4 November 2026 (first hike in three years); next
   decision 16 December 2026. Used in §3.12 as the SATSEK settlement
   fix.
+- Norges Bank, *Exchange rates* — daily middle rates for roughly 40
+  currencies, the mid-point between buying and selling rates in the
+  interbank market at a given time, based on market rates observed
+  around 14:15 CET, published each business day at approximately
+  16:00 CET; the Bank states the rates are "only intended to serve
+  as an indication, and are not binding on Norges Bank or other
+  banks". The USD figure equals the same day's ECB concertation
+  EUR/NOK divided by EUR/USD, the same derivation as SEK's USD
+  rate. Table 8 December 2026: 1 USD = 9.8612 NOK,
+  1 EUR = 10.6955 NOK. Norges Bank policy rate 4.50% since the
+  25bp hike of 24 September 2026 (second hike of the cycle); next
+  decision 17 December 2026. DNB transfer (overførsel) board,
+  8 December 2026: USD buy 9.8340, sell 9.9280. Used in §3.13 as
+  the SATNOK settlement fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),
