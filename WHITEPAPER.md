@@ -576,6 +576,246 @@ What remains for SATCHF is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 
+### 3.9 SATAUD: the seventh most-traded currency, designed (December 2026)
+
+SATAUD is the fourth currency of the Phase 5 long tail — and the
+first settled on a central-bank 4pm rate, and the first priced at the
+bottom of its own recent range. The Australian dollar is the world's
+seventh most-traded currency (6.1% of global FX turnover, BIS
+Triennial Survey, April 2025, final tables June 2026 — 6.4% in
+2022), about US$ 582 billion a day; AUD/USD is the sixth
+most-traded pair (4.9%, ~US$ 467 billion/day). The dollar's story in
+that survey is a demotion: it fell from sixth to seventh, overtaken
+by the franc — the currency of §3.8 — while its share slipped 0.3
+points as the market grew 27%. This section is its full design:
+vault math, price feed, and cost proof. All numbers are verified by
+`simulate.py`.
+
+**Vault.** Mint **AUD 10,000 SATAUD** — about US$ 6,576 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
+level, same as §3.7 and §3.8), AUD/USD 0.6576, so BTC/AUD = 47,500
+/ 0.6576 = **72,232.36**.
+
+User locks 0.138442 BTC, HP locks 0.138442 BTC. Total 0.276884 BTC
+(AUD 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 65,009.12 | -10% | 0.153825 BTC = AUD 10,000 | 0.123060 BTC = AUD 8,000 | -20.0% |
+| 79,455.60 | +10% | 0.125856 BTC = AUD 10,000 | 0.151028 BTC = AUD 12,000 | +20.0% |
+| 36,116.18 | -50% | 0.276884 BTC = AUD 10,000 | 0.000000 BTC = AUD 0 | -100.0% |
+| 144,464.72 | +100% | 0.069221 BTC = AUD 10,000 | 0.207663 BTC = AUD 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a seventh
+currency. One dollar-specific detail: AUD is quoted the other way
+round from CHF, JPY and BRL — dollars per Aussie dollar, not Aussie
+dollars per dollar — so the vault rate is a division, BTC/AUD =
+BTC/USD / AUD/USD, and the cross EUR/AUD = EUR/USD / AUD/USD. The
+arithmetic is the same; the direction is worth stating so nobody
+multiplies by habit. Also note the rate itself: AUD/USD 0.6576 sits
+at the year's extreme — the 52-week low was 0.65499 on 7 December
+2026, so the design is priced with the Aussie at its weakest
+against the dollar in a year (52-week high 0.72777, 5 May 2026;
+AUD/USD down 5.12% over the month, 1.06% over the year). The design
+works at any level; the note records where the level was.
+
+**Price feed — the RBA daily exchange rates as the settlement fix.**
+The Aussie dollar has what sterling, the franc and the yen have in
+different forms: a central-bank reference table with a published
+construction. The Reserve Bank of Australia publishes daily exchange
+rates each business day — excluding New South Wales public and bank
+holidays — for the US dollar and around 18 other currencies plus
+the trade-weighted index, based on market rates around 4:00 pm
+Sydney time (statistical table F11.1). The table is fixed once
+printed, which is exactly the property a DLC fixing needs, and it is
+the rate Australian tax practice already cites — the Australian
+Taxation Office has used RBA rates for its own tables since
+1 January 2020. The honest nuance, stated plainly as with the Bank
+of England and the SNB: the RBA describes its rates as "indications
+of market value" and states they "should not be relied upon for any
+regulatory or commercial purposes" — a daily market reading, not a
+regulated fixing with a published manipulation-resistant construction
+like PTAX or WMR. As a construction it is weaker than either; as an
+institution it is stronger — it is the central bank's own table,
+citable forever. Its own table on 8 December 2026 reads 1 AUD =
+0.6561 USD and 1 AUD = 0.6040 EUR, within 0.23% of the 0.6576 used
+here (the EUR/AUD cross it implies is 1.65563, against the design
+cross 1.64234 — the 0.81% gap is the live EUR/USD, about 1.0863,
+against the paper's 1.08 design base). So SATAUD vaults settle and
+roll on the RBA-based BTC/AUD rate, and mint/redeem between fixings
+uses the live BTC/AUD spot from the exchange set (§5). The rule is
+the same as for PTAX, WMR, the BoE and the SNB: **the fix fixes the
+amount owed; a live quote moves the money.** The 4pm publication
+suits a daily roll. And AUD/USD is also one of the WMR trade
+currencies, so the WMR 4pm London fix is the natural second source
+for SATAUD's oracle diversity review — a point for Phase 1, not a
+decision taken here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → AUD at
+AUD/USD 0.6576 (1.52068 AUD per dollar): the bank route pays
+Commonwealth Bank's monitored FX margin — Australia's largest bank
+charges 2.5% on AUD/USD (BER benchmark of monitored rates, updated
+9 December 2026: CommBank 0.6421 against a mid-market 0.6585; 4.4%
+on average across the 35 AUD corridors it tracks), with the digital
+transfer fee waived for eligible transfers — converting at 1.48266
+AUD per dollar and netting **AUD 14,826.64**; the SFD AMM route nets
+**AUD 15,199.21**; the mint/redeem route nets **AUD 15,176.41**. The
+saving is **+AUD 372.57**, about **US$ 245.00**. The best fintech
+route for this pair (Wise, 0.28% + US$ 0.52 on its USD→AUD business
+pricing, checked December 2026; 0.45% on a live AUD→USD quote
+collected 7 December 2026) nets about AUD 15,163.44 — roughly five
+and a half times the SFD AMM fee, and still on banking rails,
+settling through the banking system rather than atomically, 24/7, on
+Bitcoin. For AUD, SFD wins on price and on access at once: the bank
+is the third-most expensive in the paper after Brazil's and
+Britain's, and the saving lands near the top of the paper's range —
+the third-largest in dollars after the real and sterling — because
+the big-four banks' retail margins are wide even on a major pair.
+
+**Volatility check — priced at the low.** The 30-day AUD/USD range
+to 8 December 2026 was 0.65758–0.69234, i.e. −0.00% to +5.28%
+around 0.6576. The design rate sits exactly at the 30-day low: the
+Aussie fell 5% in a month, and a month of real moves still fits
+inside ±5.3%, far inside the ±30% roll trigger. As with BRL, JPY,
+GBP and CHF, the roll is driven by BTC, not by the Aussie. But the
+Aussie carries its own honest note: it is the classic commodity
+currency — iron ore, coal and LNG exports priced in dollars, so its
+terms of trade move with commodity prices and with China — and it is
+falling while its central bank tightens: the RBA held its cash rate
+at 4.85% on 8 December 2026, an 18-year high after five hikes in the
+year (3.60% to 4.85%), with unemployment and inflation both at 4.9%,
+and the currency still printed its low for the year. High rates did
+not hold it up; the dollar leg and risk sentiment did the moving.
+The EUR/AUD cross at December 2026 rates is 1.64234, so 10,000
+SATEUR → SATAUD nets AUD 16,415.15 on the AMM path.
+
+What remains for SATAUD is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
+### 3.10 SATCAD: the eighth most-traded currency, designed (December 2026)
+
+SATCAD is the fifth currency of the Phase 5 long tail — and the
+first settled on a daily average rather than a point-in-time fix, and
+the first with the tightest 30-day range in the paper. The Canadian
+dollar is the world's eighth most-traded currency (5.8% of global FX
+turnover, BIS Triennial Survey, April 2025, final tables June 2026 —
+6.2% in 2022), about US$ 552 billion a day; USD/CAD is the fifth
+most-traded pair (5.3%, ~US$ 504 billion/day). The loonie's story in
+that survey is the same demotion as the Aussie's in §3.9: it fell
+from seventh to eighth, overtaken by the franc — the currency of
+§3.8 — while its share slipped 0.4 points as the market grew 27%.
+This section is its full design: vault math, price feed, and cost
+proof. All numbers are verified by `simulate.py`.
+
+**Vault.** Mint **CAD 10,000 SATCAD** — about US$ 7,015 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
+level, same as §3.7, §3.8 and §3.9), USD/CAD 1.4256, so BTC/CAD =
+47,500 × 1.4256 = **67,716.00** — an exact round number, a
+coincidence of the two levels, not a design choice.
+
+User locks 0.147676 BTC, HP locks 0.147676 BTC. Total 0.295351 BTC
+(CAD 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 60,944.40 | -10% | 0.164084 BTC = CAD 10,000 | 0.131267 BTC = CAD 8,000 | -20.0% |
+| 74,487.60 | +10% | 0.134251 BTC = CAD 10,000 | 0.161101 BTC = CAD 12,000 | +20.0% |
+| 33,858.00 | -50% | 0.295351 BTC = CAD 10,000 | 0.000000 BTC = CAD 0 | -100.0% |
+| 135,432.00 | +100% | 0.073838 BTC = CAD 10,000 | 0.221513 BTC = CAD 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for an eighth
+currency. One loonie-specific detail: CAD is quoted like CHF, JPY
+and BRL — loonies per dollar, not dollars per loonie — so the vault
+rate is a multiplication, BTC/CAD = BTC/USD × USD/CAD, and the cross
+EUR/CAD = EUR/USD × USD/CAD. The arithmetic is the same; the
+direction is worth stating so nobody divides by habit. Also note the
+rate itself: USD/CAD 1.4256 sits 0.90% below the 52-week high of
+1.43848 (22 November 2026), so the design is priced with the loonie
+near its weakest against the dollar in a year (52-week low 1.34818,
+29 January 2026; USD/CAD up 5.74% across the year). The design works
+at any level; the note records where the level was.
+
+**Price feed — the Bank of Canada daily exchange rate as the settlement fix.**
+The loonie has what sterling, the franc, the yen and the Aussie have
+in different forms: a central-bank reference table with a published
+construction — but Canada's is a different animal. Since 1 May 2017
+the Bank of Canada has published a single indicative daily exchange
+rate per currency, once a day by 16:30 Eastern time: a daily average,
+the truncated mean of LSEG indicative quotes collected every minute
+from 8:00 to 16:00 ET, for 26 currencies (the old noon and closing
+rates were discontinued on that date). The rate is fixed once
+printed, which is exactly the property a DLC fixing needs. The honest
+nuance, stated plainly as with the Bank of England, the SNB and the
+RBA: the Bank states its rates are "indicative only and are not meant
+as a benchmark for executing FX trades" — a daily market reading, not
+a regulated fixing with a published manipulation-resistant
+construction like PTAX or WMR. But the construction itself is arguably
+the strongest of the daily tables in this paper: a truncated mean over
+eight hours of minute-by-minute quotes cannot be pushed by a single
+print, the way a 4pm snapshot can. The trade-off is the other way
+round — a daily average is not a snapshot of any moment, so a vault
+that settles on it settles on the day's average move, not on the price
+at any instant. Its own table on 8 December 2026 reads 1 USD =
+1.4256 CAD — the design rate itself, so for SATCAD the settlement fix
+and the design rate are the same number, and the EUR/CAD cross it
+implies is 1.53965. So SATCAD vaults settle and roll on the
+BoC-based BTC/CAD rate, and mint/redeem between fixings uses the live
+BTC/CAD spot from the exchange set (§5). The rule is the same as for
+PTAX, WMR, the BoE, the SNB and the RBA: **the fix fixes the amount
+owed; a live quote moves the money.** The 16:30 publication suits a
+daily roll. And USD/CAD is also one of the WMR trade currencies, so
+the WMR 4pm London fix is the natural second source for SATCAD's
+oracle diversity review — a point for Phase 1, not a decision taken
+here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → CAD at
+USD/CAD 1.4256 (C$ 14,256 gross): the bank route pays Royal Bank of
+Canada's published rate — Canada's largest bank posted 1.3816 CAD per
+US dollar on the morning of 8 December 2026, 3.13% below the market
+rate, plus a C$ 45 outgoing wire fee — converting at 1.3816 and
+netting **C$ 13,771.00**; the SFD AMM route nets **C$ 14,248.87**;
+the mint/redeem route nets **C$ 14,227.50**. The saving is
+**+C$ 477.87**, about **US$ 335.21**. The best fintech route for this
+pair (Wise, US$ 35.28 fee on its USD→CAD quote checked 8 December
+2026) nets about C$ 14,218.66 — roughly five times the SFD AMM fee,
+and still on banking rails, settling through the banking system
+rather than atomically, 24/7, on Bitcoin. For CAD, SFD wins on price
+and on access at once: RBC is near the expensive end of the five
+banks compared that day — National Bank was best at 2.28% below
+market, Scotiabank worst at 3.17%, the average 2.77% — and the saving
+lands near the top of the paper's range, the second-largest in dollars
+after the real, because even the cheapest Big Five rate still sits
+more than 2% off the market.
+
+**Volatility check — the calmest month in the paper.** The 30-day
+USD/CAD range to 8 December 2026 was 1.41054–1.43848, i.e. −1.06% to
++0.90% around 1.4256. A month of real moves fits inside ±1.1% — the
+tightest 30-day range of the eight currencies designed so far, far
+inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF and AUD,
+the roll is driven by BTC, not by the loonie. But the loonie carries
+its own honest note: it is the classic petrocurrency — crude oil is
+Canada's largest export, so its terms of trade move with the oil
+price — and it is falling while its central bank tightens: the Bank of
+Canada held its overnight rate at 2.50% on 8 December 2026 after
+hiking 25 basis points on 28 October (its first hike since July 2023;
+prime 4.70%), with a second hike to 2.75% widely expected at the next
+day's decision, and the currency still sat near its low for the year.
+High rates did not hold it up; oil did the moving — WTI closed near
+US$ 81.28 on 8 December after four straight down days on robust
+supply, and Western Canadian Select, the heavy crude Canadian
+producers actually sell, was US$ 59.09 on 7 December, a US$ 22.50
+discount to WTI. The EUR/CAD cross at December 2026 rates is
+1.53965, so 10,000 SATEUR → SATCAD nets C$ 15,388.78 on the AMM path.
+
+What remains for SATCAD is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
 ## 4. The Forex DEX: two execution paths
 
 ### 4.1 Path A — Mint/redeem arbitrage (always available, no pool needed)
@@ -938,7 +1178,24 @@ Full risk register: [RISKS.md](RISKS.md).
   (US$ 47,500), cost proof at USD/CHF 0.856 (bank CHF 8,409.48 vs
   AMM CHF 8,555.72) — the franc is the currency that once moved
   ~30% in a day (15 January 2015 floor removal), the honest stress
-  test of the ±30% roll band.
+  test of the ±30% roll band. SATAUD design complete December 2026
+  (§3.9, verified in `simulate.py`): RBA daily exchange rates
+  settlement (4pm Sydney, table F11.1), vault math at BTC/AUD
+  72,232.36 on the live BTC level (US$ 47,500), cost proof at
+  AUD/USD 0.6576 (bank AUD 14,826.64 vs AMM AUD 15,199.21 — saving
+  +AUD 372.57, about US$ 245.00, the third-largest in the paper).
+  The Aussie is the first section priced at the bottom of its own
+  30-day range, falling 5% in a month while the RBA held its cash
+  rate at an 18-year high of 4.85%. SATCAD design complete December
+  2026 (§3.10, verified in `simulate.py`): Bank of Canada daily
+  exchange rate settlement (daily average, truncated mean of LSEG
+  quotes 8:00–16:00 ET, published by 16:30 ET), vault math at
+  BTC/CAD 67,716.00 on the live BTC level (US$ 47,500), cost proof
+  at USD/CAD 1.4256 (bank C$ 13,771.00 vs AMM C$ 14,248.87 —
+  saving +C$ 477.87, about US$ 335.21, the second-largest in the
+  paper). The loonie is the first section settled on a daily average
+  rather than a point-in-time fix, and the calmest month in the
+  paper: a 30-day range of −1.06% to +0.90%.
   No further scaling without a second audit after any material
   change to the oracle set, rollup, or DLC library.
 
@@ -982,7 +1239,18 @@ Full risk register: [RISKS.md](RISKS.md).
    §3.8) as the third Phase 5 currency — the first settled on a
    central-bank 11am rate (SNB, from Bloomberg BFIX), and the
    currency that once moved ~30% in a day (15 January 2015 floor
-   removal), the honest stress test of the ±30% roll band.
+   removal), the honest stress test of the ±30% roll band. SATAUD
+   design is also complete (December 2026, §3.9) as the fourth
+   Phase 5 currency — the first settled on a central-bank 4pm rate
+   (RBA daily exchange rates, table F11.1), the seventh most-traded
+   currency after its demotion from sixth, and the first section
+   priced at the bottom of its own 30-day range. SATCAD design is
+   also complete (December 2026, §3.10) as the fifth Phase 5
+   currency — the first settled on a daily average (Bank of Canada
+   daily exchange rate, truncated mean of LSEG quotes 8:00–16:00
+   ET, published by 16:30 ET), the eighth most-traded currency
+   after its demotion from seventh, and the calmest month in the
+   paper, a 30-day range of −1.06% to +0.90%.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -1061,6 +1329,31 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   only"; SNB policy rate 0.00% since 20 June 2025. Table 8 December
   2026: 1 USD = 0.8555 CHF, 1 EUR = 0.9281 CHF. Used in §3.8 as the
   SATCHF settlement fix.
+- Reserve Bank of Australia, *Exchange rates — statistical table
+  F11.1* — daily exchange rates published each business day
+  (excluding New South Wales public and bank holidays), based on
+  market rates around 4:00 pm Sydney time, for the US dollar and
+  around 18 other currencies plus the trade-weighted index; the RBA
+  describes them as "indications of market value" and states they
+  "should not be relied upon for any regulatory or commercial
+  purposes". The Australian Taxation Office has used RBA rates since
+  1 January 2020. Table 8 December 2026: 1 AUD = 0.6561 USD,
+  1 AUD = 0.6040 EUR, TWI 61.3. RBA cash rate 4.85%, held
+  8 December 2026 after five hikes in 2026 (3.60% to 4.85%), an
+  18-year high. Used in §3.9 as the SATAUD settlement fix.
+- Bank of Canada, *Daily exchange rates* — a single indicative
+  daily exchange rate per currency, published each business day by
+  16:30 Eastern time, a daily average: the truncated mean of LSEG
+  indicative quotes collected every minute from 8:00 to 16:00 ET,
+  for 26 currencies (noon and closing rates discontinued
+  1 May 2017); the Bank states the rates are "indicative only and
+  are not meant as a benchmark for executing FX trades". Daily
+  history from 3 January 2017 (Valet API). Table 8 December 2026:
+  1 USD = 1.4256 CAD. Overnight rate 2.50% since the 25bp hike of
+  28 October 2026 (first hike since July 2023; prime 4.70%); next
+  decision 9 December 2026, a second hike to 2.75% widely expected
+  (Reuters poll, 24 of 30 economists). Used in §3.10 as the SATCAD
+  settlement fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),

@@ -76,6 +76,25 @@
   currency that once moved ~30% in a day (15 January 2015 floor
   removal), the honest stress test of the ±30% roll band. Prototype
   and oracle diversity review still pending.
+- SATAUD design complete December 2026 (WHITEPAPER.md §3.9, verified
+  in `simulate.py`): RBA daily exchange rates settlement (4pm Sydney,
+  table F11.1), vault math at BTC/AUD 72,232.36 on the live BTC
+  level (US$ 47,500), cost proof at AUD/USD 0.6576 (bank
+  AUD 14,826.64 vs AMM AUD 15,199.21 — saving +AUD 372.57, about
+  US$ 245.00, the third-largest in the paper). First section priced
+  at the bottom of its own 30-day range, falling 5% in a month while
+  the RBA held its cash rate at an 18-year high of 4.85%. Prototype
+  and oracle diversity review still pending.
+- SATCAD design complete December 2026 (WHITEPAPER.md §3.10,
+  verified in `simulate.py`): Bank of Canada daily exchange rate
+  settlement (daily average, truncated mean of LSEG quotes 8:00–
+  16:00 ET, published by 16:30 ET), vault math at BTC/CAD 67,716.00
+  on the live BTC level (US$ 47,500), cost proof at USD/CAD 1.4256
+  (bank C$ 13,771.00 vs AMM C$ 14,248.87 — saving +C$ 477.87, about
+  US$ 335.21, the second-largest in the paper). First section settled
+  on a daily average rather than a point-in-time fix, and the calmest
+  month in the paper: a 30-day range of −1.06% to +0.90%. Prototype
+  and oracle diversity review still pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 
