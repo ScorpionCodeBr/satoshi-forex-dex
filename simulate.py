@@ -826,3 +826,125 @@ if __name__ == "__main__":
     assert abs(1.41054 / USD_CAD_DEC2026 - 1) < 0.30
 
     print("\nSATCAD rows match WHITEPAPER.md section 3.10.")
+
+    # ================================================================
+    # SATNZD design (WHITEPAPER.md section 3.11, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
+    #   sections 3.7, 3.8, 3.9 and 3.10)
+    #   NZD/USD 0.5401 (8 Dec 2026: Reserve Bank of New Zealand B1
+    #   table — daily exchange rates and TWI, published each
+    #   business day ~3pm NZ time; since 1 May 2015 the rates are
+    #   the WM/LSEG 2:00pm fixes from NZFMA. The 9 Dec 2026 table
+    #   (published after the design date) read 0.54205 — the kiwi
+    #   rose 0.36% on the RBNZ hike.)
+    #   => USD/NZD = 1 / 0.5401 = 1.851509
+    #   => BTC/NZD = 47,500 / 0.5401 = 87,946.68
+    #   => EUR/NZD cross = 1.08 / 0.5401 = 1.999630
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): NZD 1.5% of
+    # turnover (~$147bn/day), down from 1.7% in 2022; fifteenth
+    # most-traded currency — the smallest share of the nine
+    # currencies designed so far, and the last of the G10 set in
+    # this paper (only SEK and NOK remain undesigned). NZD/USD
+    # 1.2%, ~$118.7bn/day, fourteenth most-traded pair (spot
+    # $43.1bn/day).
+    # RBNZ settlement fix: the B1 table is a central-bank reference
+    # table with a published construction — the WM/LSEG 2pm fix —
+    # but it is a daily market reading, not a regulated fixing with
+    # a published manipulation-resistant construction like PTAX or
+    # WMR; same caveat pattern as BoE/RBA/SNB. The fix is fixed
+    # once published, which is what a DLC fixing needs. NZD/USD is
+    # also a WMR trade currency, so the WMR 4pm London fix is the
+    # natural second source for the oracle diversity review.
+    # RBNZ OCR 2.75% on 8 Dec 2026; hiked 25bp to 3.00% on 9 Dec
+    # (25 of 27 economists polled by Reuters expected it; consensus
+    # decision after the 4-3 hold in October), with a projected peak
+    # of ~3.50% in late 2027. CPI 3.7% in the Sep quarter, expected
+    # 4.3% in the Dec quarter. TWI down ~5% since September;
+    # NZD/USD down ~7.9% since the September MPS (RBNZ).
+    # Bank cost, Dec 2026: ANZ Bank New Zealand — the country's
+    # largest bank — IMT board. ANZ does not publish one standard
+    # markup; its USD buying rate sat 1.67-1.71% below the RBNZ
+    # official rate on the 9-10 Dec 2026 boards (buy 1.8139/1.8132
+    # vs official 1.8448), modelled here at 1.7% below official,
+    # digital IMT transfer fee NZ$0 (ANZ fees schedule effective
+    # 1 Dec 2026). US$ 10,000 is NZ$ 18,515.09 gross.
+    # Wise USD->NZD 0.31% + US$ 7.34 (bank-account funding,
+    # RemitFinder, checked Dec 2026), applied at the 8 Dec RBNZ
+    # rate: fee US$ 38.34 on US$ 10,000.
+    # 30-day NZD/USD range: 0.53611-0.56496 (Finnhub OANDA daily
+    # candles, 9 Nov-8 Dec 2026) = -0.74% to +4.60% around 0.5401.
+    # 52-week range 0.53611 (3 Dec 2026) to 0.60927 (28 Jan 2026):
+    # the design rate sits 0.74% above the year's low — the kiwi at
+    # its weakest in a year. 1-month return -3.16% (Finnhub).
+    # Dairy note: dairy is New Zealand's largest export — NZ$23.8bn
+    # in 2024, 34% of merchandise exports, ~95% of milk production
+    # exported (USDA FAS); Fonterra collects ~80% of the milk and
+    # China takes ~35% of dairy export volume. The kiwi is the
+    # classic dairy currency the way the loonie is a petrocurrency:
+    # its terms of trade move with the milk price.
+    # ================================================================
+    print("\n== SATNZD design: mint 10,000 NZD at BTC/NZD 87,946.68 (Dec 2026) ==")
+    NZD_USD_DEC2026 = 0.5401
+    USD_NZD_DEC2026 = 1 / NZD_USD_DEC2026   # 1.851509
+    BTC_NZD = BTC_USD_DEC2026 / NZD_USD_DEC2026   # 87,946.68
+    EUR_NZD_DEC2026 = EUR_USD / NZD_USD_DEC2026   # 1.999630
+    MINT_NZD = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"NZD/USD {NZD_USD_DEC2026} (RBNZ B1 table, 8 Dec 2026) | "
+          f"BTC/NZD {BTC_NZD:,.2f} | EUR/NZD {EUR_NZD_DEC2026:.6f}")
+    print(f"Each side locks {MINT_NZD/BTC_NZD:.6f} BTC, "
+          f"total {2*MINT_NZD/BTC_NZD:.6f} BTC (20,000 NZD)\n")
+    print("-- SATNZD vault settlement (WHITEPAPER.md section 3.11) --")
+    for p1 in [79_152.01, 96_741.34, 43_973.34, 175_893.35]:
+        show("settle", MINT_NZD, BTC_NZD, p1, ccy="NZD")
+    for p1, hp_ret in [(79_152.01, -0.20), (96_741.34, 0.20),
+                       (43_973.34, -1.00), (175_893.35, 2.00)]:
+        r = settle(MINT_NZD, BTC_NZD, p1)
+        assert abs(r["user_ccy"] - MINT_NZD) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (NZD/USD 0.5401) --")
+    bank_net_nzd = 10_000 * USD_NZD_DEC2026 * (1 - 0.017)
+    amm_net_nzd = amm_swap(10_000, USD_NZD_DEC2026)[1]
+    vault_net_nzd = vault_swap(10_000, USD_NZD_DEC2026)[1]
+    wise_net_nzd = (10_000 - (10_000 * 0.0031 + 7.34)) * USD_NZD_DEC2026
+    print(f"  Bank (ANZ 1.7% margin, NZ$0 digital fee): net {bank_net_nzd:,.2f} NZD")
+    print(f"  SFD AMM (0.05%):                          net {amm_net_nzd:,.2f} NZD")
+    print(f"  SFD vault (0.20%):                        net {vault_net_nzd:,.2f} NZD")
+    print(f"  Wise (0.31% + $7.34):                     net {wise_net_nzd:,.2f} NZD")
+    print(f"  Saving, AMM vs bank: +{amm_net_nzd-bank_net_nzd:,.2f} NZD "
+          f"(about US$ {(amm_net_nzd-bank_net_nzd)/USD_NZD_DEC2026:,.2f})")
+    assert abs(bank_net_nzd - 18_200.33) < 0.01
+    assert abs(amm_net_nzd - 18_505.83) < 0.01
+    assert abs(vault_net_nzd - 18_478.08) < 0.01
+    assert abs(wise_net_nzd - 18_444.10) < 0.01
+    assert abs(amm_net_nzd - bank_net_nzd - 305.50) < 0.01
+
+    print("\n-- EUR/NZD cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_NZD_DEC2026)
+    print(f"  10,000 SATEUR -> SATNZD: gross {gross:,.2f} NZD | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} NZD")
+    assert abs(EUR_NZD_DEC2026 - 1.999630) < 0.000001
+    assert abs(net - 19_986.30) < 0.01
+
+    print("\n-- NZD volatility vs the +-30% roll band --")
+    print(f"  30-day NZD/USD range 0.53611-0.56496 = "
+          f"{(0.53611/NZD_USD_DEC2026-1)*100:+.2f}% to "
+          f"{(0.56496/NZD_USD_DEC2026-1)*100:+.2f}% around 0.5401")
+    print("  The kiwi fell 3.16% in a month and sits 0.74% above its")
+    print("  52-week low — the weakest design rate in the paper")
+    print("  relative to its own year. Still single digits and far")
+    print("  inside the +-30% roll trigger. The roll is driven by")
+    print("  BTC, not by the kiwi. But the kiwi carries its own")
+    print("  honest note: it is the classic dairy currency — dairy")
+    print("  is New Zealand's largest export, 34% of merchandise")
+    print("  exports — and it is falling while its central bank")
+    print("  hikes: the RBNZ held the OCR at 2.75% on 8 Dec 2026")
+    print("  and hiked to 3.00% the next day, with more hikes")
+    print("  signalled. High rates did not hold it up; the milk")
+    print("  price and risk appetite did the moving.")
+    assert abs(0.56496 / NZD_USD_DEC2026 - 1) < 0.30
+    assert abs(0.53611 / NZD_USD_DEC2026 - 1) < 0.30
+
+    print("\nSATNZD rows match WHITEPAPER.md section 3.11.")
