@@ -604,6 +604,270 @@ O que falta para o SATCHF é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
+### 3.9 SATAUD: a sétima moeda mais negociada, projetada (dezembro de 2026)
+
+O SATAUD é a quarta moeda da cauda longa da Fase 5 — e a primeira
+cujo preço de liquidação é uma taxa das 16h de um banco central, e a
+primeira precificada no fundo da sua própria faixa recente. O dólar
+australiano é a sétima moeda mais negociada do mundo (6,1% do volume
+global de FX, BIS Triennial Survey, abril de 2025, tabelas finais de
+junho de 2026 — 6,4% em 2022), cerca de US$ 582 bilhões por dia;
+AUD/USD é o sexto par mais negociado (4,9%, ~US$ 467 bilhões/dia).
+A história do dólar nessa pesquisa é um rebaixamento: ele caiu da
+sexta para a sétima posição, ultrapassado pelo franco — a moeda da
+§3.8 — enquanto sua participação caía 0,3 ponto com o mercado
+crescendo 27%. Esta seção é o seu projeto completo: matemática do
+cofre, preço de referência e prova de custo. Todos os números são
+verificados pelo `simulate.py`.
+
+**Cofre.** Cunhe **AUD 10.000 SATAUD** — cerca de US$ 6.576 à taxa
+de dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 47.500
+(o nível ao vivo, o mesmo da §3.7 e da §3.8), AUD/USD 0,6576, então
+BTC/AUD = 47.500 / 0,6576 = **72.232,36**.
+
+O usuário trava 0,138442 BTC, o HP trava 0,138442 BTC. Total 0,276884
+BTC (AUD 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 65.009,12 | -10% | 0,153825 BTC = AUD 10.000 | 0,123060 BTC = AUD 8.000 | -20,0% |
+| 79.455,60 | +10% | 0,125856 BTC = AUD 10.000 | 0,151028 BTC = AUD 12.000 | +20,0% |
+| 36.116,18 | -50% | 0,276884 BTC = AUD 10.000 | 0,000000 BTC = AUD 0 | -100,0% |
+| 144.464,72 | +100% | 0,069221 BTC = AUD 10.000 | 0,207663 BTC = AUD 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma sétima moeda.
+Um detalhe específico do dólar australiano: o AUD é cotado no sentido
+inverso ao do CHF, do JPY e do BRL — dólares por dólar australiano,
+não dólares australianos por dólar — então a taxa do cofre é uma
+divisão, BTC/AUD = BTC/USD / AUD/USD, e o cruzamento EUR/AUD =
+EUR/USD / AUD/USD. A aritmética é a mesma; o sentido vale ser dito
+para ninguém multiplicar por hábito. Note também a própria taxa:
+AUD/USD 0,6576 está no extremo do ano — a mínima de 52 semanas foi
+0,65499 em 7 de dezembro de 2026, então o projeto é precificado com
+o dólar australiano no seu ponto mais fraco contra o dólar no ano
+(máxima de 52 semanas 0,72777, 5 de maio de 2026; AUD/USD caiu 5,12%
+no mês, 1,06% no ano). O projeto funciona em qualquer nível; a nota
+registra onde o nível estava.
+
+**Preço de referência — as taxas de câmbio diárias do RBA como preço
+de liquidação.** O dólar australiano tem o que a libra, o franco e o
+iene têm em formas diferentes: uma tabela de referência de banco
+central com construção publicada. O Reserve Bank of Australia publica
+taxas de câmbio diárias em cada dia útil — exceto feriados públicos e
+bancários de Nova Gales do Sul — para o dólar americano e cerca de 18
+outras moedas, mais o índice ponderado pelo comércio, com base nas
+taxas de mercado por volta das 16h de Sydney (tabela estatística
+F11.1). A tabela fica fixa depois de publicada, que é exatamente a
+propriedade que um preço de liquidação de DLC precisa, e é a taxa que
+a prática fiscal australiana já cita — o Australian Taxation Office
+usa as taxas do RBA em suas próprias tabelas desde 1º de janeiro de
+2020. A nuance honesta, dita com a mesma clareza que no caso do Banco
+da Inglaterra e do SNB: o RBA descreve suas taxas como "indicações
+do valor de mercado" e afirma que elas "não devem ser usadas para
+fins regulatórios ou comerciais" — uma leitura diária de mercado, não
+um fixing regulado com construção publicada resistente a manipulação,
+como a PTAX ou o WMR. Como construção, é mais fraco que os dois;
+como instituição, é mais forte — é a tabela do próprio banco central,
+citável para sempre. A sua própria tabela de 8 de dezembro de 2026
+traz 1 AUD = 0,6561 USD e 1 AUD = 0,6040 EUR, dentro de 0,23% dos
+0,6576 usados aqui (o cruzamento EUR/AUD que ela implica é 1,65563,
+contra o cruzamento de projeto 1,64234 — a diferença de 0,81% é o
+EUR/USD ao vivo, cerca de 1,0863, contra a base de projeto de 1,08
+do documento). Assim, os cofres SATAUD liquidam e rolam pela taxa
+BTC/AUD baseada no RBA, e a cunhagem/resgate entre fixações usa o
+BTC/AUD à vista ao vivo do conjunto de exchanges (§5). A regra é a
+mesma que para a PTAX, o WMR, o BoE e o SNB: **o fix fixa o valor
+devido; uma cotação ao vivo move o dinheiro.** A publicação das 16h
+serve para uma rolagem diária. E AUD/USD também é uma das moedas
+negociadas do WMR, então o fix WMR das 16h de Londres é a segunda
+fonte natural para a revisão de diversidade de oráculos do SATAUD —
+um ponto para a Fase 1, não uma decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → AUD a
+AUD/USD 0,6576 (1,52068 AUD por dólar): a rota do banco paga o ágio
+monitorado do Commonwealth Bank — o maior banco da Austrália cobra
+2,5% no AUD/USD (benchmark BER de taxas monitoradas, atualizado em
+9 de dezembro de 2026: CommBank 0,6421 contra um mid-market de
+0,6585; 4,4% em média nos 35 corredores em AUD que ele acompanha),
+com a taxa de transferência digital isenta para transferências
+elegíveis — convertendo a 1,48266 AUD por dólar e entregando
+líquidos **AUD 14.826,64**; a rota do AMM da SFD entrega líquidos
+**AUD 15.199,21**; a rota de cunhagem/resgate entrega líquidos **AUD
+15.176,41**. A economia é de **+AUD 372,57**, cerca de **US$ 245,00**.
+A melhor rota fintech para esse par (Wise, 0,28% + US$ 0,52 na sua
+tabela de preços empresarial de USD→AUD, verificada em dezembro de
+2026; 0,45% em uma cotação ao vivo de AUD→USD coletada em 7 de
+dezembro de 2026) entrega cerca de AUD 15.163,44 — aproximadamente
+cinco vezes e meia a taxa do AMM da SFD, e ainda sobre trilhos
+bancários, liquidando pelo sistema bancário em vez de atomicamente,
+24/7, no Bitcoin. Para o AUD, a SFD vence em preço e em acesso ao
+mesmo tempo: o banco é o terceiro mais caro do documento, depois do
+Brasil e do Reino Unido, e a economia cai perto do topo da faixa do
+documento — a terceira maior em dólares, depois do real e da libra —
+porque os ágios de varejo dos quatro grandes bancos são largos mesmo
+num par principal.
+
+**Verificação de volatilidade — precificado na mínima.** A faixa
+AUD/USD de 30 dias até 8 de dezembro de 2026 foi 0,65758–0,69234,
+isto é, −0,00% a +5,28% em torno de 0,6576. A taxa de projeto está
+exatamente na mínima de 30 dias: o dólar australiano caiu 5% em um
+mês, e um mês de movimentos reais ainda cabe dentro de ±5,3%, bem
+dentro do gatilho de rolagem de ±30%. Como no BRL, no JPY, na GBP e
+no CHF, a rolagem é movida pelo BTC, não pelo dólar australiano. Mas
+o dólar australiano carrega a sua própria nota honesta: ele é a
+clássica moeda de commodities — exportações de minério de ferro,
+carvão e GNL precificadas em dólares, então seus termos de troca se
+movem com os preços das commodities e com a China — e ele está caindo
+enquanto seu banco central aperta: o RBA manteve a taxa básica em
+4,85% em 8 de dezembro de 2026, máxima em 18 anos após cinco altas
+no ano (3,60% para 4,85%), com desemprego e inflação ambos em 4,9%,
+e a moeda ainda assim marcou a mínima do ano. Juros altos não a
+seguraram; a perna do dólar e o sentimento de risco fizeram o
+movimento. O cruzamento EUR/AUD às taxas de dezembro de 2026 é
+1,64234, então 10.000 SATEUR → SATAUD entregam líquidos AUD 16.415,15
+no caminho do AMM.
+
+O que falta para o SATAUD é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
+### 3.10 SATCAD: a oitava moeda mais negociada, projetada (dezembro de 2026)
+
+O SATCAD é a quinta moeda da cauda longa da Fase 5 — e a primeira
+cujo preço de liquidação é uma média diária em vez de um fix de um
+instante, e a primeira com a faixa de 30 dias mais estreita do
+documento. O dólar canadense é a oitava moeda mais negociada do mundo
+(5,8% do volume global de FX, BIS Triennial Survey, abril de 2025,
+tabelas finais de junho de 2026 — 6,2% em 2022), cerca de US$ 552
+bilhões por dia; USD/CAD é o quinto par mais negociado (5,3%, ~US$
+504 bilhões/dia). A história do loonie nessa pesquisa é o mesmo
+rebaixamento do dólar australiano na §3.9: ele caiu da sétima para a
+oitava posição, ultrapassado pelo franco — a moeda da §3.8 —
+enquanto sua participação caía 0,4 ponto com o mercado crescendo 27%.
+Esta seção é o seu projeto completo: matemática do cofre, preço de
+referência e prova de custo. Todos os números são verificados pelo
+`simulate.py`.
+
+**Cofre.** Cunhe **CAD 10.000 SATCAD** — cerca de US$ 7.015 à taxa
+de dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 47.500
+(o nível ao vivo, o mesmo da §3.7, da §3.8 e da §3.9), USD/CAD
+1,4256, então BTC/CAD = 47.500 × 1,4256 = **67.716,00** — um número
+redondo exato, uma coincidência dos dois níveis, não uma escolha de
+projeto.
+
+O usuário trava 0,147676 BTC, o HP trava 0,147676 BTC. Total 0,295351
+BTC (CAD 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 60.944,40 | -10% | 0,164084 BTC = CAD 10.000 | 0,131267 BTC = CAD 8.000 | -20,0% |
+| 74.487,60 | +10% | 0,134251 BTC = CAD 10.000 | 0,161101 BTC = CAD 12.000 | +20,0% |
+| 33.858,00 | -50% | 0,295351 BTC = CAD 10.000 | 0,000000 BTC = CAD 0 | -100,0% |
+| 135.432,00 | +100% | 0,073838 BTC = CAD 10.000 | 0,221513 BTC = CAD 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma oitava moeda.
+Um detalhe específico do loonie: o CAD é cotado como o CHF, o JPY e
+o BRL — loonies por dólar, não dólares por loonie — então a taxa do
+cofre é uma multiplicação, BTC/CAD = BTC/USD × USD/CAD, e o
+cruzamento EUR/CAD = EUR/USD × USD/CAD. A aritmética é a mesma; o
+sentido vale ser dito para ninguém dividir por hábito. Note também a
+própria taxa: USD/CAD 1,4256 está 0,90% abaixo da máxima de 52
+semanas de 1,43848 (22 de novembro de 2026), então o projeto é
+precificado com o loonie perto do seu ponto mais fraco contra o dólar
+no ano (mínima de 52 semanas 1,34818, 29 de janeiro de 2026; USD/CAD
+subiu 5,74% no ano). O projeto funciona em qualquer nível; a nota
+registra onde o nível estava.
+
+**Preço de referência — a taxa de câmbio diária do Banco do Canadá
+como preço de liquidação.** O loonie tem o que a libra, o franco, o
+iene e o dólar australiano têm em formas diferentes: uma tabela de
+referência de banco central com construção publicada — mas a do
+Canadá é um animal diferente. Desde 1º de maio de 2017, o Banco do
+Canadá publica uma única taxa de câmbio diária indicativa por moeda,
+uma vez por dia até as 16h30 do horário do leste: uma média diária, a
+média aparada das cotações indicativas da LSEG coletadas a cada
+minuto das 8h às 16h (horário do leste), para 26 moedas (as antigas
+taxas de meio-dia e de fechamento foram descontinuadas nessa data). A
+taxa fica fixa depois de publicada, que é exatamente a propriedade
+que um preço de liquidação de DLC precisa. A nuance honesta, dita com
+a mesma clareza que no caso do Banco da Inglaterra, do SNB e do RBA:
+o Banco afirma que suas taxas são "apenas indicativas e não se
+destinam a servir de referência para a execução de operações de
+câmbio" — uma leitura diária de mercado, não um fixing regulado com
+construção publicada resistente a manipulação, como a PTAX ou o WMR.
+Mas a construção em si é sem dúvida a mais forte das tabelas diárias
+deste documento: uma média aparada ao longo de oito horas de cotações
+minuto a minuto não pode ser empurrada por uma única impressão, como
+pode um instantâneo das 16h. O trade-off é no sentido oposto — uma
+média diária não é um instantâneo de nenhum momento, então um cofre
+que liquida por ela liquida pelo movimento médio do dia, não pelo
+preço em nenhum instante. A sua própria tabela de 8 de dezembro de
+2026 traz 1 USD = 1,4256 CAD — a própria taxa de projeto, então, para
+o SATCAD, o preço de liquidação e a taxa de projeto são o mesmo
+número, e o cruzamento EUR/CAD que ela implica é 1,53965. Assim, os
+cofres SATCAD liquidam e rolam pela taxa BTC/CAD baseada no BoC, e a
+cunhagem/resgate entre fixações usa o BTC/CAD à vista ao vivo do
+conjunto de exchanges (§5). A regra é a mesma que para a PTAX, o WMR,
+o BoE, o SNB e o RBA: **o fix fixa o valor devido; uma cotação ao
+vivo move o dinheiro.** A publicação das 16h30 serve para uma
+rolagem diária. E USD/CAD também é uma das moedas negociadas do WMR,
+então o fix WMR das 16h de Londres é a segunda fonte natural para a
+revisão de diversidade de oráculos do SATCAD — um ponto para a Fase 1,
+não uma decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → CAD a
+USD/CAD 1,4256 (C$ 14.256 brutos): a rota do banco paga a taxa
+publicada do Royal Bank of Canada — o maior banco do Canadá publicou
+1,3816 CAD por dólar americano na manhã de 8 de dezembro de 2026,
+3,13% abaixo da taxa de mercado, mais uma taxa de C$ 45 por
+transferência internacional — convertendo a 1,3816 e entregando
+líquidos **C$ 13.771,00**; a rota do AMM da SFD entrega líquidos
+**C$ 14.248,87**; a rota de cunhagem/resgate entrega líquidos
+**C$ 14.227,50**. A economia é de **+C$ 477,87**, cerca de
+**US$ 335,21**. A melhor rota fintech para esse par (Wise, taxa de
+US$ 35,28 na sua cotação de USD→CAD verificada em 8 de dezembro de
+2026) entrega cerca de C$ 14.218,66 — aproximadamente cinco vezes a
+taxa do AMM da SFD, e ainda sobre trilhos bancários, liquidando pelo
+sistema bancário em vez de atomicamente, 24/7, no Bitcoin. Para o
+CAD, a SFD vence em preço e em acesso ao mesmo tempo: o RBC está
+perto da ponta cara dos cinco bancos comparados naquele dia — o
+National Bank foi o melhor, a 2,28% abaixo do mercado, o Scotiabank
+o pior, a 3,17%, a média 2,77% — e a economia cai perto do topo da
+faixa do documento, a segunda maior em dólares depois do real,
+porque até a taxa mais barata dos Big Five ainda está mais de 2% fora
+do mercado.
+
+**Verificação de volatilidade — o mês mais calmo do documento.** A
+faixa USD/CAD de 30 dias até 8 de dezembro de 2026 foi 1,41054–
+1,43848, isto é, −1,06% a +0,90% em torno de 1,4256. Um mês de
+movimentos reais cabe dentro de ±1,1% — a faixa de 30 dias mais
+estreita das oito moedas projetadas até aqui, bem dentro do gatilho
+de rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF e no AUD, a
+rolagem é movida pelo BTC, não pelo loonie. Mas o loonie carrega a
+sua própria nota honesta: ele é a clássica petromoeda — o petróleo
+bruto é a maior exportação do Canadá, então seus termos de troca se
+movem com o preço do petróleo — e ele está caindo enquanto seu banco
+central aperta: o Banco do Canadá manteve a taxa overnight em 2,50%
+em 8 de dezembro de 2026 após subir 25 pontos-base em 28 de outubro
+(sua primeira alta desde julho de 2023; prime 4,70%), com uma segunda
+alta para 2,75% amplamente esperada na decisão do dia seguinte, e a
+moeda ainda assim estava perto da mínima do ano. Juros altos não a
+seguraram; o petróleo fez o movimento — o WTI fechou perto de US$
+81,28 em 8 de dezembro após quatro quedas seguidas com a oferta
+robusta, e o Western Canadian Select, o petróleo pesado que os
+produtores canadenses de fato vendem, estava em US$ 59,09 em 7 de
+dezembro, um desconto de US$ 22,50 em relação ao WTI. O cruzamento
+EUR/CAD às taxas de dezembro de 2026 é 1,53965, então 10.000 SATEUR
+→ SATCAD entregam líquidos C$ 15.388,78 no caminho do AMM.
+
+O que falta para o SATCAD é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
 ## 4. O Forex DEX: dois caminhos de execução
 
 ### 4.1 Caminho A — Arbitragem por cunhagem/resgate (sempre disponível, sem pool)
@@ -980,7 +1244,27 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   do BTC (US$ 47.500), prova de custo a USD/CHF 0,856 (banco
   CHF 8.409,48 vs AMM CHF 8.555,72) — o franco é a moeda que um dia
   moveu ~30% em um dia (remoção do piso em 15 de janeiro de 2015),
-  o teste de esforço honesto da banda de rolagem de ±30%. Sem mais
+  o teste de esforço honesto da banda de rolagem de ±30%. Projeto do
+  SATAUD concluído em dezembro de 2026 (§3.9, verificado em
+  `simulate.py`): liquidação pelas taxas de câmbio diárias do RBA
+  (16h de Sydney, tabela F11.1), matemática do cofre a BTC/AUD
+  72.232,36 no nível ao vivo do BTC (US$ 47.500), prova de custo a
+  AUD/USD 0,6576 (banco AUD 14.826,64 vs AMM AUD 15.199,21 —
+  economia de +AUD 372,57, cerca de US$ 245,00, a terceira maior do
+  documento). O dólar australiano é a primeira seção precificada no
+  fundo da sua própria faixa de 30 dias, caindo 5% em um mês enquanto
+  o RBA mantinha a taxa básica na máxima em 18 anos de 4,85%. Projeto
+  do SATCAD concluído em dezembro de 2026 (§3.10, verificado em
+  `simulate.py`): liquidação pela taxa de câmbio diária do Banco do
+  Canadá (média diária, média aparada das cotações da LSEG das 8h às
+  16h (horário do leste), publicada até as 16h30 (horário do leste)),
+  matemática do cofre a BTC/CAD 67.716,00 no nível ao vivo do BTC
+  (US$ 47.500), prova de custo a USD/CAD 1,4256 (banco C$ 13.771,00
+  vs AMM C$ 14.248,87 — economia de +C$ 477,87, cerca de US$ 335,21,
+  a segunda maior do documento). O loonie é a primeira seção cujo
+  preço de liquidação é uma média diária em vez de um fix de um
+  instante, e o mês mais calmo do documento: uma faixa de 30 dias de
+  −1,06% a +0,90%. Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
@@ -1025,7 +1309,19 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    primeira liquidada por uma taxa das 11h de um banco central (SNB,
    a partir do BFIX da Bloomberg), e a moeda que um dia moveu ~30%
    em um dia (remoção do piso em 15 de janeiro de 2015), o teste de
-   esforço honesto da banda de rolagem de ±30%. Se contribuidores da
+   esforço honesto da banda de rolagem de ±30%. O projeto do SATAUD
+   também está concluído (dezembro de 2026, §3.9), como a quarta
+   moeda da Fase 5 — a primeira liquidada por uma taxa das 16h de um
+   banco central (taxas de câmbio diárias do RBA, tabela F11.1), a
+   sétima moeda mais negociada após o rebaixamento da sexta posição,
+   e a primeira seção precificada no fundo da sua própria faixa de
+   30 dias. O projeto do SATCAD também está concluído (dezembro de
+   2026, §3.10), como a quinta moeda da Fase 5 — a primeira liquidada
+   por uma média diária (taxa de câmbio diária do Banco do Canadá,
+   média aparada das cotações da LSEG das 8h às 16h (horário do
+   leste), publicada até as 16h30 (horário do leste)), a oitava moeda
+   mais negociada após o rebaixamento da sétima posição, e o mês mais
+   calmo do documento, uma faixa de 30 dias de −1,06% a +0,90%. Se contribuidores da
    comunidade de outra moeda chegarem primeiro, a ordem pode mudar — o
    cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
@@ -1109,6 +1405,34 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   2025. Tabela de 8 de dezembro de 2026: 1 USD = 0,8555 CHF,
   1 EUR = 0,9281 CHF. Usado na §3.8 como preço de liquidação do
   SATCHF.
+- Reserve Bank of Australia, *Exchange rates — statistical table
+  F11.1* — taxas de câmbio diárias publicadas em cada dia útil
+  (exceto feriados públicos e bancários de Nova Gales do Sul), com
+  base nas taxas de mercado por volta das 16h de Sydney, para o
+  dólar americano e cerca de 18 outras moedas, mais o índice
+  ponderado pelo comércio; o RBA as descreve como "indicações do
+  valor de mercado" e afirma que elas "não devem ser usadas para fins
+  regulatórios ou comerciais". O Australian Taxation Office usa as
+  taxas do RBA desde 1º de janeiro de 2020. Tabela de 8 de dezembro
+  de 2026: 1 AUD = 0,6561 USD, 1 AUD = 0,6040 EUR, TWI 61,3. Taxa
+  básica do RBA de 4,85%, mantida em 8 de dezembro de 2026 após
+  cinco altas em 2026 (3,60% para 4,85%), máxima em 18 anos. Usado
+  na §3.9 como preço de liquidação do SATAUD.
+- Bank of Canada, *Daily exchange rates* — uma única taxa de câmbio
+  diária indicativa por moeda, publicada em cada dia útil até as
+  16h30 do horário do leste, uma média diária: a média aparada das
+  cotações indicativas da LSEG coletadas a cada minuto das 8h às 16h
+  (horário do leste), para 26 moedas (taxas de meio-dia e de
+  fechamento descontinuadas em 1º de maio de 2017); o Banco afirma
+  que as taxas são "apenas indicativas e não se destinam a servir de
+  referência para a execução de operações de câmbio". Histórico
+  diário desde 3 de janeiro de 2017 (API Valet). Tabela de 8 de
+  dezembro de 2026: 1 USD = 1,4256 CAD. Taxa overnight de 2,50%
+  desde a alta de 25 pontos-base de 28 de outubro de 2026 (primeira
+  alta desde julho de 2023; prime 4,70%); próxima decisão em 9 de
+  dezembro de 2026, uma segunda alta para 2,75% amplamente esperada
+  (pesquisa da Reuters, 24 de 30 economistas). Usado na §3.10 como
+  preço de liquidação do SATCAD.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for

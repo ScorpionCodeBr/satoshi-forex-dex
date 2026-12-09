@@ -617,3 +617,212 @@ if __name__ == "__main__":
     assert abs(0.81276 / USD_CHF_DEC2026 - 1) < 0.30
 
     print("\nSATCHF rows match WHITEPAPER.md section 3.8.")
+
+    # ================================================================
+    # SATAUD design (WHITEPAPER.md section 3.9, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
+    #   sections 3.7 and 3.8; Finnhub BTC/USDT daily candle 8 Dec:
+    #   open 47,427.88, high 48,168, low 46,550.50, close 47,709.61)
+    #   AUD/USD 0.6576 (8 Dec 2026 close; exchangerates.org.uk and
+    #   currencynews; Finnhub close 0.65719; RBA 4pm table 0.6561)
+    #   => BTC/AUD = 47,500 / 0.6576 = 72,232.36
+    #   => EUR/AUD cross = 1.08 / 0.6576 = 1.64234
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): AUD 6.1% of
+    # turnover (~$582bn/day), down from 6.4% in 2022; seventh
+    # most-traded currency, down from sixth — CHF (6.4%) overtook
+    # it; AUD/USD 4.9%, ~$467bn/day, sixth most-traded pair.
+    # RBA settlement fix: the RBA publishes daily exchange rates
+    # each business day (excl. NSW public and bank holidays), based
+    # on market rates around 4:00pm Sydney time, table F11.1, the
+    # US dollar and ~18 other currencies plus the trade-weighted
+    # index; "indications of market value", "should not be relied
+    # upon for any regulatory or commercial purposes" (RBA). The
+    # ATO has used RBA rates since 1 Jan 2020. RBA table 8 Dec 2026:
+    # USD 0.6561, EUR 0.6040, GBP 0.5054, JPY 105.32, TWI 61.3.
+    # RBA cash rate 4.85%, held 8 Dec 2026 after five hikes in 2026
+    # (3.60% -> 4.85%), an 18-year high; unemployment and inflation
+    # both 4.9%; next decision 9 Feb 2027.
+    # Bank cost, Dec 2026: CommBank AUD/USD FX margin 2.5% (BER
+    # benchmark of monitored rates, updated 9 Dec 2026: CommBank
+    # 0.6421 vs mid-market 0.6585; 4.4% on average across the 35 AUD
+    # corridors tracked); digital transfer fee waived for eligible
+    # transfers. US$ 10,000 is AUD 15,206.81 gross.
+    # Wise USD->AUD 0.28% + $0.52 (Wise business pricing, checked
+    # Dec 2026); AUD->USD live quote 7 Dec 2026: 0.45% (FXSkipper).
+    # 30-day AUD/USD range: 0.69234-0.65758 (exchange-rates.org
+    # daily data, ~9 Nov-8 Dec 2026) = +5.28% to -0.00% around
+    # 0.6576. The design rate sits at the 30-day low; AUD at its
+    # 52-week low (0.65499 intraday, 7 Dec 2026; 52-week high
+    # 0.72777, 5 May 2026); 1-month return -5.12% (Finnhub).
+    # ================================================================
+    print("\n== SATAUD design: mint 10,000 AUD at BTC/AUD 72,232.36 (Dec 2026) ==")
+    AUD_USD_DEC2026 = 0.6576
+    BTC_AUD = BTC_USD_DEC2026 / AUD_USD_DEC2026   # 72,232.36
+    EUR_AUD_DEC2026 = EUR_USD / AUD_USD_DEC2026   # 1.64234
+    USD_AUD_DEC2026 = 1 / AUD_USD_DEC2026         # 1.52068 AUD per USD
+    MINT_AUD = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"AUD/USD {AUD_USD_DEC2026} (8 Dec 2026) | "
+          f"BTC/AUD {BTC_AUD:,.2f} | EUR/AUD {EUR_AUD_DEC2026:.5f}")
+    print(f"Each side locks {MINT_AUD/BTC_AUD:.6f} BTC, "
+          f"total {2*MINT_AUD/BTC_AUD:.6f} BTC (20,000 AUD)\n")
+    print("-- SATAUD vault settlement (WHITEPAPER.md section 3.9) --")
+    for p1 in [65_009.12, 79_455.60, 36_116.18, 144_464.72]:
+        show("settle", MINT_AUD, BTC_AUD, p1, ccy="AUD")
+    for p1, hp_ret in [(65_009.12, -0.20), (79_455.60, 0.20),
+                       (36_116.18, -1.00), (144_464.72, 2.00)]:
+        r = settle(MINT_AUD, BTC_AUD, p1)
+        assert abs(r["user_ccy"] - MINT_AUD) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (AUD/USD 0.6576) --")
+    bank_net_aud = 10_000 * USD_AUD_DEC2026 * (1 - 0.025)
+    amm_net_aud = amm_swap(10_000, USD_AUD_DEC2026)[1]
+    vault_net_aud = vault_swap(10_000, USD_AUD_DEC2026)[1]
+    wise_net_aud = (10_000 * (1 - 0.0028) - 0.52) * USD_AUD_DEC2026
+    print(f"  Bank (CommBank 2.5% margin, fee waived): net {bank_net_aud:,.2f} AUD")
+    print(f"  SFD AMM (0.05%):                        net {amm_net_aud:,.2f} AUD")
+    print(f"  SFD vault (0.20%):                      net {vault_net_aud:,.2f} AUD")
+    print(f"  Wise (0.28% + $0.52):                   net {wise_net_aud:,.2f} AUD")
+    print(f"  Saving, AMM vs bank: +{amm_net_aud-bank_net_aud:,.2f} AUD "
+          f"(about US$ {(amm_net_aud-bank_net_aud)*AUD_USD_DEC2026:,.2f})")
+    assert abs(bank_net_aud - 14_826.64) < 0.01
+    assert abs(amm_net_aud - 15_199.21) < 0.01
+    assert abs(vault_net_aud - 15_176.41) < 0.01
+    assert abs(wise_net_aud - 15_163.44) < 0.01
+    assert abs(amm_net_aud - bank_net_aud - 372.57) < 0.01
+
+    print("\n-- EUR/AUD cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_AUD_DEC2026)
+    print(f"  10,000 SATEUR -> SATAUD: gross {gross:,.2f} AUD | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} AUD")
+    assert abs(EUR_AUD_DEC2026 - 1.64234) < 0.00001
+    assert abs(net - 16_415.15) < 0.01
+
+    print("\n-- AUD volatility vs the +-30% roll band --")
+    print(f"  30-day AUD/USD range 0.65758-0.69234 = "
+          f"{(0.65758/AUD_USD_DEC2026-1)*100:+.2f}% to "
+          f"{(0.69234/AUD_USD_DEC2026-1)*100:+.2f}% around 0.6576")
+    print("  The design rate sits at the 30-day low: the Aussie fell")
+    print("  5% in a month — still single digits and far inside the")
+    print("  +-30% roll trigger. The roll is driven by BTC, not by")
+    print("  the Aussie. But note the context: the RBA held its cash")
+    print("  rate at 4.85% on 8 Dec 2026, an 18-year high after five")
+    print("  hikes in the year — and the currency still printed its")
+    print("  low for the year. High rates did not hold it up.")
+    assert abs(0.69234 / AUD_USD_DEC2026 - 1) < 0.30
+    assert abs(0.65758 / AUD_USD_DEC2026 - 1) < 0.30
+
+    print("\nSATAUD rows match WHITEPAPER.md section 3.9.")
+
+    # ================================================================
+    # SATCAD design (WHITEPAPER.md section 3.10, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
+    #   sections 3.7, 3.8 and 3.9)
+    #   USD/CAD 1.4256 (8 Dec 2026: Bank of Canada daily exchange
+    #   rate for that day; Finnhub OANDA close 1.42528, day range
+    #   1.42407-1.42809; Morningstar 5pm ET 1.4252)
+    #   => BTC/CAD = 47,500 * 1.4256 = 67,716.00 (exact)
+    #   => EUR/CAD cross = 1.08 * 1.4256 = 1.539648
+    # BIS Triennial Apr 2025 (final tables, Jun 2026): CAD 5.8% of
+    # turnover (~$552bn/day), down from 6.2% in 2022; eighth
+    # most-traded currency, down from seventh — CHF (6.4%) overtook
+    # it, the same demotion story as AUD in section 3.9; USD/CAD
+    # 5.3%, ~$504bn/day, fifth most-traded pair.
+    # BoC settlement fix: the Bank of Canada publishes a single
+    # indicative daily exchange rate per currency each business day
+    # by 16:30 ET — a daily average, the truncated mean of LSEG
+    # indicative quotes collected every minute 8:00-16:00 ET
+    # (noon and closing rates discontinued 1 May 2017; 26 currencies
+    # at launch). The Bank states the rates are "indicative only
+    # and are not meant as a benchmark for executing FX trades" —
+    # stated plainly, same caveat pattern as BoE/RBA/SNB. A daily
+    # average is a different animal from a point-in-time fix: it
+    # cannot be pushed by a single print, but it is also not a
+    # snapshot of any moment — the DLC fixes the amount owed on the
+    # day's average, and a live quote moves the money. USD/CAD is
+    # also a WMR trade currency, so the WMR 4pm London fix is the
+    # natural second source for the oracle diversity review.
+    # BoC policy rate 2.50% since the 25bp hike of 28 Oct 2026
+    # (first hike since Jul 2023; prime 4.70%); next decision
+    # 9 Dec 2026, a second hike to 2.75% widely expected (Reuters
+    # poll 24 of 30 economists; OIS ~86%). BoC neutral range
+    # 2.25-3.25%.
+    # Bank cost, 8 Dec 2026: RBC published 1.3816 CAD per USD
+    # (3.13% below the market rate that morning; five-bank
+    # comparison: National Bank best 2.28%, Scotiabank worst 3.17%,
+    # average 2.77%) + C$45 outgoing wire fee. US$ 10,000 is
+    # C$ 14,256 gross.
+    # Wise USD->CAD 8 Dec 2026: C$ 1.4269 per US$ 1, fee US$ 35.28,
+    # nets C$ 14,218.66 (0.29% all-in on the day's quote).
+    # 30-day USD/CAD range: 1.41054-1.43848 (Finnhub OANDA daily
+    # candles, 9 Nov-8 Dec 2026) = -1.06% to +0.90% around 1.4256
+    # — the tightest 30-day range of the eight currencies designed
+    # so far. 52-week range 1.34818 (29 Jan 2026) to 1.43848
+    # (22 Nov 2026): the design rate sits 0.90% below the year's
+    # high — the loonie near its weakest in a year.
+    # Oil note: crude is Canada's largest export; WTI closed near
+    # US$ 81.28 on 8 Dec 2026 after four straight down days on
+    # robust supply, and Western Canadian Select — what Canadian
+    # producers actually receive — was US$ 59.09 on 7 Dec, a
+    # US$ 22.50 discount to WTI.
+    # ================================================================
+    print("\n== SATCAD design: mint 10,000 CAD at BTC/CAD 67,716.00 (Dec 2026) ==")
+    USD_CAD_DEC2026 = 1.4256
+    BTC_CAD = BTC_USD_DEC2026 * USD_CAD_DEC2026   # 67,716.00
+    EUR_CAD_DEC2026 = EUR_USD * USD_CAD_DEC2026   # 1.539648
+    MINT_CAD = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC2026:,.0f} (live, 8 Dec 2026) | "
+          f"USD/CAD {USD_CAD_DEC2026} (BoC daily rate, 8 Dec 2026) | "
+          f"BTC/CAD {BTC_CAD:,.2f} | EUR/CAD {EUR_CAD_DEC2026:.6f}")
+    print(f"Each side locks {MINT_CAD/BTC_CAD:.6f} BTC, "
+          f"total {2*MINT_CAD/BTC_CAD:.6f} BTC (20,000 CAD)\n")
+    print("-- SATCAD vault settlement (WHITEPAPER.md section 3.10) --")
+    for p1 in [60_944.40, 74_487.60, 33_858.00, 135_432.00]:
+        show("settle", MINT_CAD, BTC_CAD, p1, ccy="CAD")
+    for p1, hp_ret in [(60_944.40, -0.20), (74_487.60, 0.20),
+                       (33_858.00, -1.00), (135_432.00, 2.00)]:
+        r = settle(MINT_CAD, BTC_CAD, p1)
+        assert abs(r["user_ccy"] - MINT_CAD) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/CAD 1.4256) --")
+    bank_net_cad = 10_000 * 1.3816 - 45
+    amm_net_cad = amm_swap(10_000, USD_CAD_DEC2026)[1]
+    vault_net_cad = vault_swap(10_000, USD_CAD_DEC2026)[1]
+    wise_net_cad = (10_000 - 35.28) * 1.4269
+    print(f"  Bank (RBC 1.3816 + C$45 wire fee): net {bank_net_cad:,.2f} CAD")
+    print(f"  SFD AMM (0.05%):                  net {amm_net_cad:,.2f} CAD")
+    print(f"  SFD vault (0.20%):                net {vault_net_cad:,.2f} CAD")
+    print(f"  Wise (US$35.28 fee):              net {wise_net_cad:,.2f} CAD")
+    print(f"  Saving, AMM vs bank: +{amm_net_cad-bank_net_cad:,.2f} CAD "
+          f"(about US$ {(amm_net_cad-bank_net_cad)/USD_CAD_DEC2026:,.2f})")
+    assert abs(bank_net_cad - 13_771.00) < 0.01
+    assert abs(amm_net_cad - 14_248.87) < 0.01
+    assert abs(vault_net_cad - 14_227.50) < 0.01
+    assert abs(wise_net_cad - 14_218.66) < 0.01
+    assert abs(amm_net_cad - bank_net_cad - 477.87) < 0.01
+
+    print("\n-- EUR/CAD cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_CAD_DEC2026)
+    print(f"  10,000 SATEUR -> SATCAD: gross {gross:,.2f} CAD | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} CAD")
+    assert abs(EUR_CAD_DEC2026 - 1.539648) < 0.000001
+    assert abs(net - 15_388.78) < 0.01
+
+    print("\n-- CAD volatility vs the +-30% roll band --")
+    print(f"  30-day USD/CAD range 1.41054-1.43848 = "
+          f"{(1.41054/USD_CAD_DEC2026-1)*100:+.2f}% to "
+          f"{(1.43848/USD_CAD_DEC2026-1)*100:+.2f}% around 1.4256")
+    print("  The tightest 30-day range of the eight currencies")
+    print("  designed so far — a month of loonie moves fits inside")
+    print("  +-1.1%, far inside the +-30% roll trigger. The roll is")
+    print("  driven by BTC, not by the loonie. But the rate sits")
+    print("  0.90% below the 52-week high: the loonie is near its")
+    print("  weakest in a year while its central bank is hiking.")
+    assert abs(1.43848 / USD_CAD_DEC2026 - 1) < 0.30
+    assert abs(1.41054 / USD_CAD_DEC2026 - 1) < 0.30
+
+    print("\nSATCAD rows match WHITEPAPER.md section 3.10.")
