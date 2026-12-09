@@ -795,7 +795,7 @@ more than 2% off the market.
 **Volatility check — the calmest month in the paper.** The 30-day
 USD/CAD range to 8 December 2026 was 1.41054–1.43848, i.e. −1.06% to
 +0.90% around 1.4256. A month of real moves fits inside ±1.1% — the
-tightest 30-day range of the eight currencies designed so far, far
+tightest 30-day range of the nine currencies designed so far, far
 inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF and AUD,
 the roll is driven by BTC, not by the loonie. But the loonie carries
 its own honest note: it is the classic petrocurrency — crude oil is
@@ -813,6 +813,135 @@ discount to WTI. The EUR/CAD cross at December 2026 rates is
 1.53965, so 10,000 SATEUR → SATCAD nets C$ 15,388.78 on the AMM path.
 
 What remains for SATCAD is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch.
+
+### 3.11 SATNZD: the fifteenth most-traded currency, designed (December 2026)
+
+SATNZD is the sixth currency of the Phase 5 long tail — and the
+smallest share of the nine currencies designed so far, and the first
+priced at its own 52-week low. The New Zealand dollar is the world's
+fifteenth most-traded currency (1.5% of global FX turnover, BIS
+Triennial Survey, April 2025, final tables June 2026 — 1.7% in
+2022), about US$ 147 billion a day; NZD/USD is the fourteenth
+most-traded pair (1.2%, ~US$ 119 billion/day, of which US$ 43
+billion spot). The kiwi's story in that survey is the same slow
+demotion as the Aussie's in §3.9 and the loonie's in §3.10: it fell
+from 1.7% to 1.5% while the market grew 27%. But the kiwi completes
+something the other two do not: it is the last of the G10 set in
+this paper — USD, EUR, JPY, GBP, CHF, AUD, CAD and now NZD are all
+designed, and only the Swedish krona and the Norwegian krone remain
+undesigned. This section is its full design: vault math, price feed,
+and cost proof. All numbers are verified by `simulate.py`.
+
+**Vault.** Mint **NZ$ 10,000 SATNZD** — about US$ 5,401 at the
+December 2026 rate, the round figure. Researched rates, dated
+8 December 2026 (not live quotes): BTC/USD US$ 47,500 (the live
+level, same as §3.7, §3.8, §3.9 and §3.10), NZD/USD 0.5401, so
+BTC/NZD = 47,500 / 0.5401 = **87,946.68**.
+
+User locks 0.113705 BTC, HP locks 0.113705 BTC. Total 0.227411 BTC
+(NZ$ 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 79,152.01 | -10% | 0.126339 BTC = NZ$ 10,000 | 0.101071 BTC = NZ$ 8,000 | -20.0% |
+| 96,741.34 | +10% | 0.103368 BTC = NZ$ 10,000 | 0.124042 BTC = NZ$ 12,000 | +20.0% |
+| 43,973.34 | -50% | 0.227411 BTC = NZ$ 10,000 | 0.000000 BTC = NZ$ 0 | -100.0% |
+| 175,893.35 | +100% | 0.056853 BTC = NZ$ 10,000 | 0.170558 BTC = NZ$ 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a ninth
+currency. One kiwi-specific detail: NZD is quoted like GBP, EUR and
+AUD — dollars per kiwi, not kiwis per dollar — so the vault rate is
+a division, BTC/NZD = BTC/USD / NZD/USD, and the cross EUR/NZD =
+EUR/USD / NZD/USD. The arithmetic is the same; the direction is
+worth stating so nobody multiplies by habit. Also note the rate
+itself: NZD/USD 0.5401 sits 0.74% above the 52-week low of 0.53611
+(3 December 2026), so the design is priced with the kiwi at its
+weakest against the dollar in a year (52-week high 0.60927, 28
+January 2026; NZD/USD down 6.69% across the year). The design works
+at any level; the note records where the level was.
+
+**Price feed — the Reserve Bank of New Zealand B1 table as the settlement fix.**
+The kiwi has what sterling, the franc, the yen, the Aussie and the
+loonie have in different forms: a central-bank reference table with
+a published construction — but New Zealand's is the most honest
+about what it is. The Reserve Bank publishes daily exchange rates
+for the New Zealand dollar against 17 currencies (its B1 statistical
+series), alongside the trade-weighted index, each business day at
+around 3pm New Zealand time. Since 1 May 2015 the rates are the
+WM/LSEG 2:00pm fixes from the New Zealand Financial Markets
+Association — a real fixing construction, produced by the same
+house that produces the WMR fixes, not a snapshot taken by the
+bank itself. The rate is fixed once printed, which is exactly the
+property a DLC fixing needs. The honest nuance, stated plainly as
+with the Bank of England, the SNB, the RBA and the Bank of Canada:
+the table is a daily market reading published by a central bank, not
+a regulated fixing with a published manipulation-resistant
+construction like PTAX or WMR itself — the WM 2pm fix is a
+commercial fixing, and the RBNZ republishes it rather than
+regulating it. But the construction is arguably the cleanest of the
+daily tables in this paper: a 2pm fix from the WMR house is the
+closest thing to a WMR fix a central-bank table can offer without
+being one. Its own table on 8 December 2026 reads 1 NZD = 0.5401
+USD — the design rate itself, so for SATNZD the settlement fix and
+the design rate are the same number, and the EUR/NZD cross it
+implies is 1.99963. So SATNZD vaults settle and roll on the
+RBNZ-based BTC/NZD rate, and mint/redeem between fixings uses the
+live BTC/NZD spot from the exchange set (§5). The rule is the same
+as for PTAX, WMR, the BoE, the SNB, the RBA and the BoC: **the fix
+fixes the amount owed; a live quote moves the money.** The 3pm
+publication suits a daily roll. And NZD/USD is also one of the WMR
+trade currencies, so the WMR 4pm London fix is the natural second
+source for SATNZD's oracle diversity review — a point for Phase 1,
+not a decision taken here.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → NZD at
+USD/NZD 1.851509 (NZ$ 18,515.09 gross): the bank route pays ANZ Bank
+New Zealand's published rate — the country's largest bank does not
+publish one standard markup, but its international money transfer
+board buying rate sat 1.67–1.71% below the RBNZ official rate on
+the 9–10 December 2026 boards (buy 1.8139/1.8132 vs official
+1.8448), modelled here at 1.7% below official, with a NZ$ 0
+digital transfer fee (ANZ fees schedule effective 1 December
+2026) — converting at 1.7% below official and netting
+**NZ$ 18,200.33**; the SFD AMM route nets **NZ$ 18,505.83**; the
+mint/redeem route nets **NZ$ 18,478.08**. The saving is
+**+NZ$ 305.50**, about **US$ 165.00**. The best fintech route for
+this pair (Wise, 0.31% + US$ 7.34 on bank-account funding, checked
+December 2026, applied at the 8 December RBNZ rate) nets about
+NZ$ 18,444.10 — roughly five times the SFD AMM fee, and still on
+banking rails, settling through the banking system rather than
+atomically, 24/7, on Bitcoin. For NZD, SFD wins on price and on
+access at once: the saving lands mid-range in the paper, the
+sixth-largest in dollars, because ANZ's 1.7% margin is thinner than
+the Canadian, British and Australian bank margins in this paper —
+only the yen's bank was cheaper — and still the AMM beats it by
+NZ$ 305.50.
+
+**Volatility check — the weakest design rate in the paper.** The
+30-day NZD/USD range to 8 December 2026 was 0.53611–0.56496, i.e.
+−0.74% to +4.60% around 0.5401. A month of real moves fits inside
+±4.6% — wider than the loonie's ±1.1% but far inside the ±30% roll
+trigger. As with BRL, JPY, GBP, CHF, AUD and CAD, the roll is
+driven by BTC, not by the kiwi. But the kiwi carries its own honest
+note: it is the classic dairy currency — dairy is New Zealand's
+largest export, NZ$ 23.8 billion in 2024, 34% of merchandise
+exports, with about 95% of milk production exported — and it is
+falling while its central bank hikes: the Reserve Bank held the
+Official Cash Rate at 2.75% on 8 December 2026 and hiked 25 basis
+points to 3.00% the next day, its third hike since the Middle East
+conflict began, with a projected peak of about 3.50% in late 2027
+and annual inflation expected to reach 4.3% in the December
+quarter. High rates did not hold it up; the milk price and risk
+appetite did the moving — the trade-weighted kiwi had fallen about
+5% since September, and NZD/USD about 7.9% since the September
+Monetary Policy Statement. The EUR/NZD cross at December 2026 rates
+is 1.99963, so 10,000 SATEUR → SATNZD nets NZ$ 19,986.30 on the
+AMM path.
+
+What remains for SATNZD is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
 

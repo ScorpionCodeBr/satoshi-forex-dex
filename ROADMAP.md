@@ -51,7 +51,7 @@
 
 ## Phase 5 — Long tail
 
-- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, then SATMXN, SATZAR,
+- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, SATNZD, then SATMXN, SATZAR,
   SATKRW, SATINR — in liquidity order, each with its own cap ladder
   and its own oracle diversity review.
 - SATJPY design complete December 2026 (WHITEPAPER.md §3.6, verified
@@ -95,6 +95,16 @@
   on a daily average rather than a point-in-time fix, and the calmest
   month in the paper: a 30-day range of −1.06% to +0.90%. Prototype
   and oracle diversity review still pending.
+- SATNZD design complete December 2026 (WHITEPAPER.md §3.11,
+  verified in `simulate.py`): Reserve Bank of New Zealand B1 table
+  settlement (WM/LSEG 2pm fix, published ~3pm NZ time), vault math
+  at BTC/NZD 87,946.68 on the live BTC level (US$ 47,500), cost proof
+  at NZD/USD 0.5401 (bank NZ$ 18,200.33 vs AMM NZ$ 18,505.83 —
+  saving +NZ$ 305.50, about US$ 165.00, the sixth-largest in the
+  paper). First section priced at its own 52-week low, 0.74% above
+  the year's low, and the last of the G10 set: only SEK and NOK
+  remain undesigned. Prototype and oracle diversity review still
+  pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 

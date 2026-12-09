@@ -845,7 +845,7 @@ do mercado.
 faixa USD/CAD de 30 dias até 8 de dezembro de 2026 foi 1,41054–
 1,43848, isto é, −1,06% a +0,90% em torno de 1,4256. Um mês de
 movimentos reais cabe dentro de ±1,1% — a faixa de 30 dias mais
-estreita das oito moedas projetadas até aqui, bem dentro do gatilho
+estreita das nove moedas projetadas até aqui, bem dentro do gatilho
 de rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF e no AUD, a
 rolagem é movida pelo BTC, não pelo loonie. Mas o loonie carrega a
 sua própria nota honesta: ele é a clássica petromoeda — o petróleo
@@ -865,6 +865,143 @@ EUR/CAD às taxas de dezembro de 2026 é 1,53965, então 10.000 SATEUR
 → SATCAD entregam líquidos C$ 15.388,78 no caminho do AMM.
 
 O que falta para o SATCAD é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento.
+
+### 3.11 SATNZD: a décima quinta moeda mais negociada, projetada (dezembro de 2026)
+
+O SATNZD é a sexta moeda da cauda longa da Fase 5 — e a menor
+participação das nove moedas projetadas até aqui, e a primeira
+precificada na sua própria mínima de 52 semanas. O dólar
+neozelandês é a décima quinta moeda mais negociada do mundo (1,5%
+do volume global de FX, BIS Triennial Survey, abril de 2025,
+tabelas finais de junho de 2026 — 1,7% em 2022), cerca de US$ 147
+bilhões por dia; NZD/USD é o décimo quarto par mais negociado
+(1,2%, ~US$ 119 bilhões/dia, dos quais US$ 43 bilhões à vista). A
+história do kiwi nessa pesquisa é o mesmo rebaixamento lento do
+dólar australiano na §3.9 e do loonie na §3.10: ele caiu de 1,7%
+para 1,5% enquanto o mercado crescia 27%. Mas o kiwi completa algo
+que as outras duas não completam: ele é a última do conjunto do G10
+neste documento — USD, EUR, JPY, GBP, CHF, AUD, CAD e agora NZD
+estão todos projetados, e só a coroa sueca e a coroa norueguesa
+seguem sem projeto. Esta seção é o seu projeto completo: matemática
+do cofre, preço de referência e prova de custo. Todos os números são
+verificados pelo `simulate.py`.
+
+**Cofre.** Cunhe **NZ$ 10.000 SATNZD** — cerca de US$ 5.401 à taxa
+de dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+8 de dezembro de 2026 (não são cotações ao vivo): BTC/USD US$ 47.500
+(o nível ao vivo, o mesmo da §3.7, da §3.8, da §3.9 e da §3.10),
+NZD/USD 0,5401, então BTC/NZD = 47.500 / 0,5401 = **87.946,68**.
+
+O usuário trava 0,113705 BTC, o HP trava 0,113705 BTC. Total 0,227411
+BTC (NZ$ 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 79.152,01 | -10% | 0,126339 BTC = NZ$ 10.000 | 0,101071 BTC = NZ$ 8.000 | -20,0% |
+| 96.741,34 | +10% | 0,103368 BTC = NZ$ 10.000 | 0,124042 BTC = NZ$ 12.000 | +20,0% |
+| 43.973,34 | -50% | 0,227411 BTC = NZ$ 10.000 | 0,000000 BTC = NZ$ 0 | -100,0% |
+| 175.893,35 | +100% | 0,056853 BTC = NZ$ 10.000 | 0,170558 BTC = NZ$ 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma nona moeda.
+Um detalhe específico do kiwi: o NZD é cotado como a GBP, o EUR e o
+AUD — dólares por kiwi, não kiwis por dólar — então a taxa do cofre
+é uma divisão, BTC/NZD = BTC/USD / NZD/USD, e o cruzamento EUR/NZD
+= EUR/USD / NZD/USD. A aritmética é a mesma; o sentido vale ser dito
+para ninguém multiplicar por hábito. Note também a própria taxa:
+NZD/USD 0,5401 está 0,74% acima da mínima de 52 semanas de 0,53611
+(3 de dezembro de 2026), então o projeto é precificado com o kiwi no
+seu ponto mais fraco contra o dólar no ano (máxima de 52 semanas
+0,60927, 28 de janeiro de 2026; NZD/USD caiu 6,69% no ano). O projeto
+funciona em qualquer nível; a nota registra onde o nível estava.
+
+**Preço de referência — a tabela B1 do Reserve Bank of New Zealand
+como preço de liquidação.** O kiwi tem o que a libra, o franco, o
+iene, o dólar australiano e o loonie têm em formas diferentes: uma
+tabela de referência de banco central com construção publicada — mas
+a da Nova Zelândia é a mais honesta sobre o que é. O Reserve Bank
+publica taxas de câmbio diárias do dólar neozelandês contra 17
+moedas (sua série estatística B1), junto com o índice ponderado pelo
+comércio, cada dia útil por volta das 15h no horário da Nova
+Zelândia. Desde 1º de maio de 2015, as taxas são os fixes das 14h
+da WM/LSEG, da Associação de Mercados Financeiros da Nova Zelândia
+— uma construção real de fix, produzida pela mesma casa que produz
+os fixes do WMR, não um instantâneo tirado pelo próprio banco. A
+taxa fica fixa depois de publicada, que é exatamente a propriedade
+que um preço de liquidação de DLC precisa. A nuance honesta, dita com
+a mesma clareza que no caso do Banco da Inglaterra, do SNB, do RBA e
+do Banco do Canadá: a tabela é uma leitura diária de mercado
+publicada por um banco central, não um fixing regulado com construção
+publicada resistente a manipulação, como a PTAX ou o próprio WMR — o
+fix das 14h da WM é um fix comercial, e o RBNZ o republica em vez de
+regulá-lo. Mas a construção é sem dúvida a mais limpa das tabelas
+diárias deste documento: um fix das 14h da casa do WMR é o mais
+próximo que uma tabela de banco central chega de um fix WMR sem ser
+um. A sua própria tabela de 8 de dezembro de 2026 traz 1 NZD =
+0,5401 USD — a própria taxa de projeto, então, para o SATNZD, o preço
+de liquidação e a taxa de projeto são o mesmo número, e o cruzamento
+EUR/NZD que ela implica é 1,99963. Assim, os cofres SATNZD liquidam
+e rolam pela taxa BTC/NZD baseada no RBNZ, e a cunhagem/resgate entre
+fixações usa o BTC/NZD à vista ao vivo do conjunto de exchanges
+(§5). A regra é a mesma que para a PTAX, o WMR, o BoE, o SNB, o RBA
+e o BoC: **o fix fixa o valor devido; uma cotação ao vivo move o
+dinheiro.** A publicação das 15h serve para uma rolagem diária. E
+NZD/USD também é uma das moedas negociadas do WMR, então o fix WMR
+das 16h de Londres é a segunda fonte natural para a revisão de
+diversidade de oráculos do SATNZD — um ponto para a Fase 1, não uma
+decisão tomada aqui.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → NZD a
+USD/NZD 1,851509 (NZ$ 18.515,09 brutos): a rota do banco paga a taxa
+publicada do ANZ Bank New Zealand — o maior banco do país não
+publica uma margem padrão única, mas a taxa de compra do seu quadro
+de transferência internacional de dinheiro ficou 1,67–1,71% abaixo
+da taxa oficial do RBNZ nos quadros de 9–10 de dezembro de 2026
+(compra 1,8139/1,8132 contra a oficial 1,8448), modelada aqui em
+1,7% abaixo da oficial, com taxa de transferência digital de NZ$ 0
+(tabela de taxas do ANZ em vigor a partir de 1º de dezembro de
+2026) — convertendo a 1,7% abaixo da oficial e entregando líquidos
+**NZ$ 18.200,33**; a rota do AMM da SFD entrega líquidos
+**NZ$ 18.505,83**; a rota de cunhagem/resgate entrega líquidos
+**NZ$ 18.478,08**. A economia é de **+NZ$ 305,50**, cerca de
+**US$ 165,00**. A melhor rota fintech para esse par (Wise, 0,31% +
+US$ 7,34 com financiamento por conta bancária, verificada em
+dezembro de 2026, aplicada à taxa do RBNZ de 8 de dezembro) entrega
+cerca de NZ$ 18.444,10 — aproximadamente cinco vezes a taxa do AMM
+da SFD, e ainda sobre trilhos bancários, liquidando pelo sistema
+bancário em vez de atomicamente, 24/7, no Bitcoin. Para o NZD, a SFD
+vence em preço e em acesso ao mesmo tempo: a economia cai no meio da
+faixa do documento, a sexta maior em dólares, porque a margem de
+1,7% do ANZ é mais fina que as margens dos bancos canadense,
+britânico e australiano neste documento — só o banco do iene foi mais
+barato — e ainda assim o AMM a supera em NZ$ 305,50.
+
+**Verificação de volatilidade — a taxa de projeto mais fraca do
+documento.** A faixa NZD/USD de 30 dias até 8 de dezembro de 2026
+foi 0,53611–0,56496, isto é, −0,74% a +4,60% em torno de 0,5401. Um
+mês de movimentos reais cabe dentro de ±4,6% — mais larga que os
+±1,1% do loonie, mas bem dentro do gatilho de rolagem de ±30%. Como
+no BRL, no JPY, na GBP, no CHF, no AUD e no CAD, a rolagem é movida
+pelo BTC, não pelo kiwi. Mas o kiwi carrega a sua própria nota
+honesta: ele é a clássica moeda do leite — o leite é a maior
+exportação da Nova Zelândia, NZ$ 23,8 bilhões em 2024, 34% das
+exportações de mercadorias, com cerca de 95% da produção de leite
+exportada — e ele está caindo enquanto seu banco central aperta: o
+Reserve Bank manteve a Taxa Oficial de Juros (OCR) em 2,75% em 8 de
+dezembro de 2026 e subiu 25 pontos-base para 3,00% no dia seguinte,
+sua terceira alta desde o início do conflito no Oriente Médio, com
+pico projetado de cerca de 3,50% no fim de 2027 e inflação anual
+esperada em 4,3% no trimestre de dezembro. Juros altos não o
+seguraram; o preço do leite e o apetite por risco fizeram o
+movimento — o kiwi ponderado pelo comércio havia caído cerca de 5%
+desde setembro, e o NZD/USD cerca de 7,9% desde o Relatório de
+Política Monetária de setembro. O cruzamento EUR/NZD às taxas de
+dezembro de 2026 é 1,99963, então 10.000 SATEUR → SATNZD entregam
+líquidos NZ$ 19.986,30 no caminho do AMM.
+
+O que falta para o SATNZD é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
 
