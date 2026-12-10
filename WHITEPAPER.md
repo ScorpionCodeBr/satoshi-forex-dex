@@ -335,9 +335,9 @@ TTB ¥ 159.40/159.55 against mid ¥ 160.40/160.55) — and pays the
 ¥ 1,500 receiving fee on a foreign-currency wire converted to yen,
 netting **¥ 1,595,000**; the SFD AMM route nets **¥ 1,605,696.75**;
 the mint/redeem route nets **¥ 1,603,288.61**. The saving is
-**+¥ 10,696.75**, about **US$ 66.58**. This is the smallest saving in
-the paper — Japan has no IOF, and USD/JPY is the tightest megabank
-spread of any SATX pair — and the paper keeps it visible rather than
+**+¥ 10,696.75**, about **US$ 66.58**. This was the smallest saving in
+the paper at the time — Japan has no IOF, and USD/JPY had the tightest megabank
+spread of any SATX pair at the time — and the paper keeps it visible rather than
 hiding it: even the best fintech route for this pair (Wise, about
 0.4–0.7% all-in) costs roughly ten times the SFD AMM fee, and still
 runs on banking rails with a 2–5 day SWIFT wait behind it. For JPY,
@@ -548,7 +548,8 @@ banking system rather than atomically, 24/7, on Bitcoin. For CHF,
 SFD wins on price and on access at once: the bank is neither as
 cheap as Japan's nor as expensive as Brazil's, and the saving lands
 near the low end of the paper's range — the franc is the
-second-cheapest bank in the paper after the yen, because Swiss banks
+fourth-cheapest bank in the paper after the krone, the yen and the
+krona — tied with ANZ's 1.7% — because Swiss banks
 publish their markup and it is smaller than the UK high street's.
 
 **Volatility check — and the 2015 precedent.** The 30-day USD/CHF
@@ -669,9 +670,9 @@ collected 7 December 2026) nets about AUD 15,163.44 — roughly five
 and a half times the SFD AMM fee, and still on banking rails,
 settling through the banking system rather than atomically, 24/7, on
 Bitcoin. For AUD, SFD wins on price and on access at once: the bank
-is the third-most expensive in the paper after Brazil's and
-Britain's, and the saving lands near the top of the paper's range —
-the third-largest in dollars after the real and sterling — because
+is the fifth-most expensive in the paper after Brazil's, Mexico's,
+Canada's and Britain's, and the saving lands near the top of the paper's range —
+the fifth-largest in dollars after the real, the peso, the loonie and sterling — because
 the big-four banks' retail margins are wide even on a major pair.
 
 **Volatility check — priced at the low.** The 30-day AUD/USD range
@@ -788,8 +789,8 @@ rather than atomically, 24/7, on Bitcoin. For CAD, SFD wins on price
 and on access at once: RBC is near the expensive end of the five
 banks compared that day — National Bank was best at 2.28% below
 market, Scotiabank worst at 3.17%, the average 2.77% — and the saving
-lands near the top of the paper's range, the second-largest in dollars
-after the real, because even the cheapest Big Five rate still sits
+lands near the top of the paper's range, the third-largest in dollars
+after the real and the loonie, because even the cheapest Big Five rate still sits
 more than 2% off the market.
 
 **Volatility check — the calmest month in the paper.** The 30-day
@@ -828,10 +829,10 @@ most-traded pair (1.2%, ~US$ 119 billion/day, of which US$ 43
 billion spot). The kiwi's story in that survey is the same slow
 demotion as the Aussie's in §3.9 and the loonie's in §3.10: it fell
 from 1.7% to 1.5% while the market grew 27%. But the kiwi completes
-something the other two do not: it is the last of the G10 set in
-this paper — USD, EUR, JPY, GBP, CHF, AUD, CAD and now NZD are all
-designed, and only the Swedish krona and the Norwegian krone remain
-undesigned. This section is its full design: vault math, price feed,
+something the other two do not: it was the last of the G10 set
+designed at the time — USD, EUR, JPY, GBP, CHF, AUD, CAD and now NZD are all
+designed, and only the Swedish krona and the Norwegian krone remained
+undesigned (designed since, in §3.12 and §3.13). This section is its full design: vault math, price feed,
 and cost proof. All numbers are verified by `simulate.py`.
 
 **Vault.** Mint **NZ$ 10,000 SATNZD** — about US$ 5,401 at the
@@ -915,9 +916,9 @@ NZ$ 18,444.10 — roughly five times the SFD AMM fee, and still on
 banking rails, settling through the banking system rather than
 atomically, 24/7, on Bitcoin. For NZD, SFD wins on price and on
 access at once: the saving lands mid-range in the paper, the
-sixth-largest in dollars, because ANZ's 1.7% margin is thinner than
+seventh-largest in dollars, because ANZ's 1.7% margin is thinner than
 the Canadian, British and Australian bank margins in this paper —
-only the yen's bank was cheaper — and still the AMM beats it by
+only the krone's, the yen's and the krona's banks are cheaper — and still the AMM beats it by
 NZ$ 305.50.
 
 **Volatility check — the weakest design rate in the paper.** The
@@ -1037,8 +1038,9 @@ transfers, refreshed every half hour on trading days; its USD board
 captured 8 December 2026 at 20:52 UTC read buy 10.2664, sell
 10.4187, a 1.47% spread against the official 10.3554. The customer
 sells dollars, so the bank buys at 10.2664 — 0.86% below official,
-the thinnest bank margin in this paper (ANZ 1.7%, UBS 1.70%,
-CommBank 2.5%, RBC 3.13%), with no separate transfer fee modelled:
+the third-thinnest bank margin in this paper (after the krone's 0.28%
+and the yen's 0.62%; ANZ 1.7%, UBS 1.70%,
+CommBank 2.5%, RBC 3.13% are wider), with no separate transfer fee modelled:
 the avista board rate carries the cost — converting at the buy
 rate and netting **kr 102,664.00**; the SFD AMM route nets
 **kr 103,502.22**; the mint/redeem route nets **kr 103,347.00**.
@@ -1051,12 +1053,13 @@ applied at the 8 December Riksbank rate) nets about
 kr 103,164.64 — roughly seven and a half times the SFD AMM fee,
 and still on banking rails, settling through the banking system
 rather than atomically, 24/7, on Bitcoin. For SEK, SFD wins on
-price and on access at once: the saving lands seventh-largest in
-dollars in the paper, the second-smallest, ahead of only the yen —
-because SEB's 0.86% is the cheapest bank in the paper — and still
+price and on access at once: the saving lands eighth-largest in
+dollars in the paper, the third-smallest, ahead of only the yen and the krone —
+because SEB's 0.86% is the third-thinnest bank margin in the paper, after the
+krone's 0.28% and the yen's 0.62% — and still
 the AMM beats it by kr 838.22.
 
-**Volatility check — the widest 30-day range in the paper.** The
+**Volatility check — the widest 30-day range in the paper at the time.** The
 30-day USD/SEK range to 8 December 2026 was 9.76198–10.43792, i.e.
 −5.73% to +0.80% around 10.3554. A month of real moves fits inside
 ±5.8% — wider than the franc's ±5.1%, the previous record, but far
@@ -1072,7 +1075,7 @@ rise expected in the coming year, and the krona still printed its
 weakest level of the year a month later — USD/SEK up 4.73% in a
 month and 12.25% year to date. High rates did not hold it up; risk
 appetite and the dollar did the moving — the same story as the
-kiwi, the Aussie and the loonie, only with the thinnest bank
+kiwi, the Aussie and the loonie, only with the third-thinnest bank
 margin in the paper. And the history is instructive: from
 September 2023 to January 2024 the Riksbank sold US$ 8 billion
 and € 2 billion against kronor, hedging about a quarter of its
@@ -1238,6 +1241,155 @@ hiking. The EUR/NOK cross at December 2026 rates is 10.650096, so
 What remains for SATNOK is implementation, not design: the Phase 1
 Signet prototype (§10) and its own oracle diversity review before any
 launch.
+
+### 3.14 SATMXN: the fourteenth most-traded currency, designed (December 2026)
+
+SATMXN is the ninth currency of the Phase 5 long tail — and the
+first designed after the G10 set was completed, and the second
+emerging-market currency after SATBRL. The Mexican peso is the
+world's fourteenth most-traded currency (1.6% of global FX turnover,
+about US$ 153 billion a day — Banxico's release of the BIS Triennial
+Survey, April 2025; the net-net table prints 1.55%, US$ 147 billion),
+up from sixteenth (1.5%, ~US$ 114 billion) in 2022, a 35% rise in
+turnover while the market grew 27%; USD/MXN is one of the twenty
+most-traded pairs (1.5%, ~US$ 140 billion/day). The peso is the
+most-traded Latin American currency and the third among emerging
+markets, after the renminbi and the rupee; 82% of its turnover takes
+place outside Mexico, and local turnover is about US$ 28 billion a
+day. This section is its full design: vault math, price feed, and
+cost proof. All numbers are verified by `simulate.py`.
+
+**Vault.** Mint **Mex$ 10,000 SATMXN** — about US$ 506.10 at the
+December 2026 rate, the round figure. Researched rates, dated
+9 December 2026 (not live quotes): BTC/USD US$ 49,342.13 (Finnhub
+Binance BTC/USDT daily close — the first section priced at the day's
+close rather than a round live level; BTC is up 3.88% from the
+US$ 47,500 level used in §3.7–§3.13, after a US$ 46,830.64–49,499.00
+day; live at writing, ~US$ 50,200), USD/MXN 19.7590, so
+BTC/MXN = 49,342.13 × 19.7590 = **974,951.15**.
+
+User locks 0.010257 BTC, HP locks 0.010257 BTC. Total 0.020514 BTC
+(Mex$ 20,000).
+
+| BTC price P1 | Move | User gets | HP gets | HP return |
+|---|---|---|---|---|
+| 877,456.03 | -10% | 0.011397 BTC = Mex$ 10,000 | 0.009117 BTC = Mex$ 8,000 | -20.0% |
+| 1,072,446.26 | +10% | 0.009324 BTC = Mex$ 10,000 | 0.011189 BTC = Mex$ 12,000 | +20.0% |
+| 487,475.58 | -50% | 0.020514 BTC = Mex$ 10,000 | 0.000000 BTC = Mex$ 0 | -100.0% |
+| 1,949,902.29 | +100% | 0.005128 BTC = Mex$ 10,000 | 0.015385 BTC = Mex$ 30,000 | +200.0% |
+
+The same vault, the same 2x HP payoff, the same range — only the
+currency changed. That is the point of §3.1, now shown for a twelfth
+currency. One peso-specific detail: MXN is quoted like BRL, JPY,
+CAD, SEK and NOK — pesos per dollar, not dollars per peso — so the
+vault rate is a multiplication, BTC/MXN = BTC/USD × USD/MXN, and
+the cross EUR/MXN = EUR/USD × USD/MXN. The arithmetic is the same;
+the direction is worth stating so nobody divides by habit. Also note
+the rate itself: USD/MXN 19.7590 sits 17.22% above the 52-week low
+of 16.85701 (3 September 2026) and 1.03% below the 52-week high of
+19.9656 (7 December 2026), so the design is priced at the top of its
+own year — the weakest peso in a year (USD/MXN up 6.4% in the month,
+13.71% in six months, 9.07% over the year). The design works at any
+level; the note records where the level was.
+
+**Price feed — the Banxico FIX as the settlement fix, and the FIX is
+a legal settlement rate with a two-day lag.** The peso has what no
+other currency in this paper has: a central-bank rate that actually
+settles obligations by law. Banco de México determines the FIX each
+banking day as an average of quotes in the wholesale foreign-exchange
+market for operations payable in 48 hours; it informs the FIX from
+12:00 onwards (Mexico City time), publishes it in the Diario Oficial
+de la Federación one banking day after determination, and the rate
+settles US-dollar-denominated liabilities payable in Mexico on the
+day after that publication (Circular 3/2012, Title III, Chapter V;
+SIE series SF43718). The honest nuance, stated plainly as with the
+Bank of England, the SNB, the RBA, the Bank of Canada, the RBNZ, the
+Riksbank and Norges Bank: the FIX is a wholesale average, not a
+transaction price — but unlike every other table in this paper, it is
+not "indicative only": it is the rate the law names for settling
+dollar debts in Mexico. The catch is the calendar. The FIX has three
+dates, and they are not the same day: the FIX determined on
+9 December 2026 is 19.7590 — the design rate itself, so for SATMXN
+the settlement fix and the design rate are the same number — but it
+is published in the Diario Oficial on 10 December and settles
+obligations payable on 11 December; the FIX that settled obligations
+on 9 December was 19.8195, determined on 7 December. So a vault
+settling "on the FIX" settles on a price determined two days earlier.
+That is the slowest fix in the paper — PTAX, WMR, the BoE, the SNB,
+the RBA, the BoC, the RBNZ, the Riksbank and Norges Bank all publish
+the same day they determine — and the oracle design has to pick:
+accept the T−2 FIX as the settlement price (the amount owed is fixed
+by law; the money still moves at the live rate, the paper's rule),
+or use the close-of-day rate (tipo de cambio de cierre de jornada,
+methodology changed 1 November 2021, published ~14:10) as the
+same-day complement. That is a point for Phase 1, not a decision
+taken here. Cross-checks on 9 December: the Finnhub OANDA close was
+19.8117 (+0.27% above the FIX), the ECB reference 19.7963, and
+Banxico's own closing rate 19.7740 — the FIX sits within 0.27% of
+three independent prints. And USD/MXN is also one of the WMR trade
+currencies, so the WMR 4pm London fix is the natural second source
+for SATMXN's oracle diversity review. The ~12:00 determination and
+next-day publication suit a daily roll, with the two-day lag carried
+openly in the design.
+
+**Cost proof, at the December 2026 rate.** US$ 10,000 → MXN at
+USD/MXN 19.7590 (Mex$ 197,590.00 gross): the bank route pays BBVA
+México's branch-counter (ventanilla) board — BBVA México, Mexico's
+largest bank, posts a buy and a sell price for dollars; its board on
+9 December 2026, read at 15:37, read buy 18.9100, sell 20.0600, a
+5.90% spread against the FIX. The customer sells dollars, so the
+bank buys at 18.9100 — 4.30% below the FIX, the widest bank margin
+in this paper (RBC's 3.13% was widest), with no separate transfer
+fee modelled: the board rate carries the cost, the same convention
+as SEK and NOK — converting at the buy rate and netting
+**Mex$ 189,100.00**; the SFD AMM route nets **Mex$ 197,491.21**;
+the mint/redeem route nets **Mex$ 197,195.02**. The saving is
+**+Mex$ 8,391.21**, about **US$ 424.68**. The best fintech route for
+this pair (Wise, 0.68% on a November 2026 live quote — US$ 67.57 on
+US$ 10,000 at the mid-market rate, Glide True Cost index,
+21 November 2026 — applied at the 9 December FIX) nets about
+Mex$ 196,254.88 — better than the bank by a wide margin, but still
+Mex$ 1,236.33 short of the AMM. Unlike NOK, the bank does not beat
+Wise here: the fintech wins over the bank, and SFD beats both. For
+MXN, SFD wins on price and on access at once, by the second-largest
+saving in dollars in the paper, after the real — because the
+ventanilla spread is wide even on the most-traded emerging-market
+currency in the world. The range across banks shows the BBVA choice
+is not cherry-picked: on 7 December, Banamex bought dollars at
+19.22, BBVA at 18.86, Banorte at 18.65 and Banco Azteca at 18.50
+(El Imparcial) — BBVA's 18.91 on 9 December sits in the same range,
+and even the best buy that day, Banamex's 19.22, was 3.49% below the
+FIX determined that day (19.9158).
+
+**Volatility check — the widest 30-day range in the paper.** The
+30-day USD/MXN range to 9 December 2026 was 18.4197–19.8515 (daily
+closes, Finnhub OANDA, 9 November–9 December 2026), i.e. −6.78% to
++0.47% around 19.7590. A month of real moves fits inside ±6.8% —
+wider than the krona's ±5.8%, the previous record, but far inside the
+±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD, NZD, SEK
+and NOK, the roll is driven by BTC, not by the peso. But the peso
+carries its own honest note: it is falling while its central bank
+cuts and the Fed hikes — Banxico cut its policy rate to 6.25% on
+5 November 2026 (−25bp; next decision 17 December), while the
+Federal Reserve hiked 25bp on 9 December 2026, the day of this
+design — the mirror image of the krone and the krona, which fell
+while their central banks hiked. And the forecasters were behind the
+move: Banxico's November survey of private-sector economists put the
+median end-2026 forecast at 18.93 pesos per dollar, raised from
+18.39 — the actual rate is 19.76. The dollar has gained 17.2% on
+the peso since its September low (16.85701 on 3 September), and the
+design rate sits 1.03% below the year's high (19.9656 on
+7 December). Cutting into a hiking Fed did not hold it up; the
+dollar did the moving — the same story as the kiwi, the Aussie, the
+loonie, the krona and the krone, only with the widest bank margin in
+the paper and the second-largest saving in dollars. The EUR/MXN
+cross at December 2026 rates is 21.33972, so 10,000 SATEUR → SATMXN
+nets Mex$ 213,290.50 on the AMM path.
+
+What remains for SATMXN is implementation, not design: the Phase 1
+Signet prototype (§10) and its own oracle diversity review before any
+launch — including the FIX's two-day lag, which the review must
+settle.
 
 ## 4. The Forex DEX: two execution paths
 
@@ -1587,7 +1739,7 @@ Full risk register: [RISKS.md](RISKS.md).
   post-mortem. Forwards ( §4.4) launch in this phase, after spot is
   proven.
 - **Phase 5 — Long tail:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
-  SATNZD, SATSEK, SATNOK, then SATMXN, SATZAR, SATKRW, SATINR, in
+  SATNZD, SATSEK, SATNOK, SATMXN, then SATZAR, SATKRW, SATINR, in
   liquidity order, each with
   its own cap ladder and its own oracle diversity review. SATJPY
   design complete December 2026 (§3.6, verified in `simulate.py`):
@@ -1607,7 +1759,7 @@ Full risk register: [RISKS.md](RISKS.md).
   settlement (4pm Sydney, table F11.1), vault math at BTC/AUD
   72,232.36 on the live BTC level (US$ 47,500), cost proof at
   AUD/USD 0.6576 (bank AUD 14,826.64 vs AMM AUD 15,199.21 — saving
-  +AUD 372.57, about US$ 245.00, the third-largest in the paper).
+  +AUD 372.57, about US$ 245.00, the fifth-largest in the paper).
   The Aussie is the first section priced at the bottom of its own
   30-day range, falling 5% in a month while the RBA held its cash
   rate at an 18-year high of 4.85%. SATCAD design complete December
@@ -1616,7 +1768,7 @@ Full risk register: [RISKS.md](RISKS.md).
   quotes 8:00–16:00 ET, published by 16:30 ET), vault math at
   BTC/CAD 67,716.00 on the live BTC level (US$ 47,500), cost proof
   at USD/CAD 1.4256 (bank C$ 13,771.00 vs AMM C$ 14,248.87 —
-  saving +C$ 477.87, about US$ 335.21, the second-largest in the
+  saving +C$ 477.87, about US$ 335.21, the third-largest in the
   paper). The loonie is the first section settled on a daily average
   rather than a point-in-time fix, and the calmest month in the
   paper: a 30-day range of −1.06% to +0.90%. SATNZD design complete
@@ -1625,16 +1777,16 @@ Full risk register: [RISKS.md](RISKS.md).
   NZ time), vault math at BTC/NZD 87,946.68 on the live BTC level
   (US$ 47,500), cost proof at NZD/USD 0.5401 (bank NZ$ 18,200.33 vs
   AMM NZ$ 18,505.83 — saving +NZ$ 305.50, about US$ 165.00, the
-  sixth-largest in the paper). The kiwi is the first section priced
+  seventh-largest in the paper). The kiwi is the first section priced
   at its own 52-week low, 0.74% above the year's low. SATSEK design
   complete December 2026 (§3.12, verified in `simulate.py`):
   Riksbank/ECB rate settlement (ECB daily concertation ~14:10 CET,
   published by the Riksbank at 16:15), vault math at BTC/SEK
   491,881.50 on the live BTC level (US$ 47,500), cost proof at
   USD/SEK 10.3554 (bank kr 102,664.00 vs AMM kr 103,502.22 — saving
-  +kr 838.22, about US$ 80.95, the seventh-largest in the paper).
+  +kr 838.22, about US$ 80.95, the eighth-largest in the paper).
   The krona is the first section settled on a rate its own central
-  bank does not produce, and the widest 30-day range in the paper:
+  bank does not produce, and, at the time, the widest 30-day range in the paper:
   −5.73% to +0.80%. SATNOK design complete December 2026 (§3.13,
   verified in `simulate.py`): Norges Bank rate settlement (daily
   middle rates based on market rates around 14:15 CET, published
@@ -1646,7 +1798,19 @@ Full risk register: [RISKS.md](RISKS.md).
   smallest in the paper). The krone is the first section where the
   bank beats the best fintech route (DNB's 0.28% margin is thinner
   than Wise's 0.39% fee), and the last of the G10 set: all ten G10
-  currencies are now designed. Prototype and oracle diversity review
+  currencies are now designed. SATMXN design complete December 2026
+  (§3.14, verified in `simulate.py`): Banxico FIX settlement (average
+  of wholesale quotes for settlement in 48 hours, announced from
+  12:00 Mexico City time — the FIX determined on 9 December is
+  19.7590, but it settles obligations on 11 December, the slowest fix
+  in the paper), vault math at BTC/MXN 974,951.15 on the 9 December
+  BTC close (US$ 49,342.13), cost proof at USD/MXN 19.7590 (bank
+  Mex$ 189,100.00 vs AMM Mex$ 197,491.21 — saving +Mex$ 8,391.21,
+  about US$ 424.68, the second-largest in the paper). The peso is the
+  first section priced at the day's close rather than a round live
+  level, the first whose fix is a legally binding settlement rate
+  with a two-day lag, and the widest 30-day range in the paper:
+  −6.78% to +0.47%. Prototype and oracle diversity review
   still pending.
   No further scaling without a second audit after any material
   change to the oracle set, rollup, or DLC library.
@@ -1713,7 +1877,15 @@ Full risk register: [RISKS.md](RISKS.md).
    CET, published by the Riksbank at 16:15), the thirteenth
    most-traded currency and the only top-20 currency whose turnover
    fell in the BIS survey, and the widest 30-day range in the
-   paper.
+   paper at the time. SATMXN design is also complete (December 2026,
+   §3.14) as the ninth Phase 5 currency — the first settled on the
+   Banxico FIX (average of wholesale quotes for settlement in 48
+   hours; the FIX determined 9 December 2026 is 19.7590 but settles
+   obligations on 11 December, the slowest fix in the paper), the
+   fourteenth most-traded currency and the most-traded Latin American
+   currency, and the first section priced at the day's close rather
+   than a round live level, with the widest 30-day range in the
+   paper, −6.78% to +0.47%.
 5. **AMM design:** concentrated liquidity re-centred on the oracle
    (proposed) vs a Curve-style stableswap invariant with an oracle
    peg. Simulation shoot-out complete (December 2026, §4.5,
@@ -1753,6 +1925,19 @@ Concentrated liquidity in range [pa, pb], price p:
   max one-sided flow before exhaustion: L*(1/sqrt(pa) - 1/sqrt(pb)) - x
 Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
 ```
+
+**Verification — independent cross-check (December 2026).**
+`simulate.py` asserts every derived number in §§3.5–3.13. A second,
+independent check, `scripts/audit_currency_math.py`, recomputes the
+same numbers from the researched input rates with Decimal arithmetic
+and no shared code with `simulate.py`: 144 checks across the nine
+designed sections (vault rates, lock amounts, settlement tables, cost
+proofs, savings in local currency and in dollars, EUR crosses, EUR →
+X AMM nets, 30-day ranges, 52-week positions), 0 failures. The audit
+exists because the SATSEK vault rate shipped wrong — BTC/SEK 4,586.98,
+dividing by USD/SEK instead of multiplying — and was corrected to
+491,881.50 after upload; the audit checks the divide/multiply
+direction, and every other derived figure, for all nine sections.
 
 ## Appendix B — references
 
@@ -1850,6 +2035,22 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
   decision 17 December 2026. DNB transfer (overførsel) board,
   8 December 2026: USD buy 9.8340, sell 9.9280. Used in §3.13 as
   the SATNOK settlement fix.
+- Banco de México, *Exchange rate (FIX)* — determined each banking
+  day as an average of quotes in the wholesale foreign-exchange
+  market for operations payable in 48 hours; informed from 12:00
+  onwards (Mexico City time); published in the Diario Oficial de la
+  Federación one banking day after determination; used to settle
+  US-dollar-denominated liabilities payable in Mexico on the day
+  after that publication (Circular 3/2012, Title III, Chapter V; SIE
+  series SF43718). The FIX determined 9 December 2026 was 19.7590
+  (settles obligations on 11 December); the FIX that settled
+  obligations on 9 December was 19.8195 (determined 7 December).
+  Cross-checks 9 December 2026: Finnhub OANDA close 19.8117, ECB
+  reference 19.7963, Banxico closing rate 19.7740. Banxico policy
+  rate 6.25% since the 25bp cut of 5 November 2026; next decision
+  17 December 2026. BBVA México branch-counter board, 9 December
+  2026: USD buy 18.9100, sell 20.0600. Used in §3.14 as the SATMXN
+  settlement fix.
 - Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
   12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
   (card purchases abroad, cash FX, prepaid travel cards, remittances),

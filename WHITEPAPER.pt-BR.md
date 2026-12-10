@@ -349,9 +349,9 @@ sobre uma transferência em moeda estrangeira convertida para iene,
 entregando líquidos **¥ 1.595.000**; a rota do AMM do SFD entrega
 **¥ 1.605.696,75**; a rota de cunhagem/resgate entrega
 **¥ 1.603.288,61**. A economia é **+¥ 10.696,75**, cerca de
-**US$ 66,58**. Esta é a menor economia do whitepaper — o Japão não tem
-IOF, e o USD/JPY é o spread mais apertado dos megabancos entre todos
-os pares SATX — e o whitepaper a mantém visível em vez de escondê-la:
+**US$ 66,58**. Esta era a menor economia do whitepaper na época — o Japão não tem
+IOF, e o USD/JPY tinha o spread mais apertado dos megabancos entre todos
+os pares SATX na época — e o whitepaper a mantém visível em vez de escondê-la:
 até a melhor rota de fintech para esse par (Wise, cerca de 0,4–0,7%
 no total) custa aproximadamente dez vezes a taxa do AMM do SFD, e
 ainda corre sobre trilhos bancários com uma espera de 2–5 dias do
@@ -573,7 +573,7 @@ liquidando pelo sistema bancário em vez de atomicamente, 24/7, no
 Bitcoin. Para o CHF, a SFD vence em preço e em acesso ao mesmo tempo:
 o banco não é tão barato quanto o do Japão nem tão caro quanto o do
 Brasil, e a economia cai perto da ponta baixa da faixa do documento —
-o franco é o segundo banco mais barato do documento, depois do iene,
+o franco é o quarto banco mais barato do documento, depois da coroa norueguesa, do iene e da coroa sueca — empatado com os 1,7% do ANZ —,
 porque os bancos suíços publicam o ágio e ele é menor que o das
 grandes redes do Reino Unido.
 
@@ -703,9 +703,9 @@ dezembro de 2026) entrega cerca de AUD 15.163,44 — aproximadamente
 cinco vezes e meia a taxa do AMM da SFD, e ainda sobre trilhos
 bancários, liquidando pelo sistema bancário em vez de atomicamente,
 24/7, no Bitcoin. Para o AUD, a SFD vence em preço e em acesso ao
-mesmo tempo: o banco é o terceiro mais caro do documento, depois do
-Brasil e do Reino Unido, e a economia cai perto do topo da faixa do
-documento — a terceira maior em dólares, depois do real e da libra —
+mesmo tempo: o banco é o quinto mais caro do documento, depois do
+Brasil, do México, do Canadá e do Reino Unido, e a economia cai perto do topo da faixa do
+documento — a quinta maior em dólares, depois do real, do peso, do loonie e da libra —
 porque os ágios de varejo dos quatro grandes bancos são largos mesmo
 num par principal.
 
@@ -837,7 +837,7 @@ CAD, a SFD vence em preço e em acesso ao mesmo tempo: o RBC está
 perto da ponta cara dos cinco bancos comparados naquele dia — o
 National Bank foi o melhor, a 2,28% abaixo do mercado, o Scotiabank
 o pior, a 3,17%, a média 2,77% — e a economia cai perto do topo da
-faixa do documento, a segunda maior em dólares depois do real,
+faixa do documento, a terceira maior em dólares depois do real e do loonie,
 porque até a taxa mais barata dos Big Five ainda está mais de 2% fora
 do mercado.
 
@@ -882,9 +882,10 @@ história do kiwi nessa pesquisa é o mesmo rebaixamento lento do
 dólar australiano na §3.9 e do loonie na §3.10: ele caiu de 1,7%
 para 1,5% enquanto o mercado crescia 27%. Mas o kiwi completa algo
 que as outras duas não completam: ele é a última do conjunto do G10
-neste documento — USD, EUR, JPY, GBP, CHF, AUD, CAD e agora NZD
+projetada na época — USD, EUR, JPY, GBP, CHF, AUD, CAD e agora NZD
 estão todos projetados, e só a coroa sueca e a coroa norueguesa
-seguem sem projeto. Esta seção é o seu projeto completo: matemática
+seguiam sem projeto (projetadas desde então, na §3.12 e na §3.13).
+Esta seção é o seu projeto completo: matemática
 do cofre, preço de referência e prova de custo. Todos os números são
 verificados pelo `simulate.py`.
 
@@ -973,10 +974,10 @@ cerca de NZ$ 18.444,10 — aproximadamente cinco vezes a taxa do AMM
 da SFD, e ainda sobre trilhos bancários, liquidando pelo sistema
 bancário em vez de atomicamente, 24/7, no Bitcoin. Para o NZD, a SFD
 vence em preço e em acesso ao mesmo tempo: a economia cai no meio da
-faixa do documento, a sexta maior em dólares, porque a margem de
+faixa do documento, a sétima maior em dólares, porque a margem de
 1,7% do ANZ é mais fina que as margens dos bancos canadense,
-britânico e australiano neste documento — só o banco do iene foi mais
-barato — e ainda assim o AMM a supera em NZ$ 305,50.
+britânico e australiano neste documento — só os bancos da coroa norueguesa, do iene e da coroa sueca são mais
+baratos — e ainda assim o AMM a supera em NZ$ 305,50.
 
 **Verificação de volatilidade — a taxa de projeto mais fraca do
 documento.** A faixa NZD/USD de 30 dias até 8 de dezembro de 2026
@@ -1103,8 +1104,8 @@ transferências, atualizadas a cada meia hora em dias de negociação;
 o seu quadro de USD capturado em 8 de dezembro de 2026 às 20:52 UTC
 trazia compra 10,2664, venda 10,4187, um spread de 1,47% contra a
 oficial 10,3554. O cliente vende dólares, então o banco compra a
-10,2664 — 0,86% abaixo da oficial, a margem bancária mais fina
-deste documento (ANZ 1,7%, UBS 1,70%, CommBank 2,5%, RBC 3,13%),
+10,2664 — 0,86% abaixo da oficial, a terceira margem bancária mais fina
+deste documento (depois dos 0,28% da coroa norueguesa e dos 0,62% do iene; ANZ 1,7%, UBS 1,70%, CommBank 2,5%, RBC 3,13% são mais largas),
 sem taxa de transferência separada modelada: a taxa do quadro avista
 carrega o custo — convertendo à taxa de compra e entregando líquidos
 **kr 102.664,00**; a rota do AMM da SFD entrega líquidos
@@ -1119,13 +1120,13 @@ aplicada à taxa do Riksbank de 8 de dezembro) entrega cerca de
 kr 103.164,64 — aproximadamente sete vezes e meia a taxa do AMM da
 SFD, e ainda sobre trilhos bancários, liquidando pelo sistema
 bancário em vez de atomicamente, 24/7, no Bitcoin. Para a SEK, a SFD
-vence em preço e em acesso ao mesmo tempo: a economia cai em sétimo
-lugar em dólares no documento, a segunda menor, à frente só do iene
-— porque os 0,86% do SEB são o banco mais barato do documento — e
+vence em preço e em acesso ao mesmo tempo: a economia cai em oitavo
+lugar em dólares no documento, a terceira menor, à frente só do iene e da coroa norueguesa
+— porque os 0,86% do SEB são a terceira margem bancária mais fina do documento, depois dos 0,28% da coroa norueguesa e dos 0,62% do iene — e
 ainda assim o AMM a supera em kr 838,22.
 
 **Verificação de volatilidade — a faixa de 30 dias mais larga do
-documento.** A faixa USD/SEK de 30 dias até 8 de dezembro de 2026
+documento até então.** A faixa USD/SEK de 30 dias até 8 de dezembro de 2026
 foi 9,76198–10,43792, isto é, −5,73% a +0,80% em torno de 10,3554.
 Um mês de movimentos reais cabe dentro de ±5,8% — mais larga que os
 ±5,1% do franco, o recorde anterior, mas bem dentro do gatilho de
@@ -1142,7 +1143,7 @@ assim marcou seu nível mais fraco do ano um mês depois — USD/SEK
 subiu 4,73% em um mês e 12,25% no acumulado do ano. Juros altos não
 a seguraram; o apetite por risco e o dólar fizeram o movimento — a
 mesma história do kiwi, do dólar australiano e do loonie, só que com
-a margem bancária mais fina do documento. E a história é instrutiva:
+a terceira margem bancária mais fina do documento. E a história é instrutiva:
 de setembro de 2023 a janeiro de 2024, o Riksbank vendeu US$ 8
 bilhões e € 2 bilhões contra coroas, protegendo cerca de um quarto
 das suas reservas cambiais de SEK 430 bilhões e mantendo a proteção
@@ -1317,6 +1318,171 @@ kr 106.447,71 no caminho do AMM.
 O que falta para o SATNOK é implementação, não projeto: o protótipo
 Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
 oráculos antes de qualquer lançamento.
+
+### 3.14 SATMXN: a décima quarta moeda mais negociada, projetada (dezembro de 2026)
+
+O SATMXN é a nona moeda da cauda longa da Fase 5 — e a primeira
+projetada depois que o conjunto do G10 foi concluído, e a segunda
+moeda de mercado emergente depois do SATBRL. O peso mexicano é a
+décima quarta moeda mais negociada do mundo (1,6% do volume global
+de FX, cerca de US$ 153 bilhões por dia — comunicado do Banxico
+sobre o BIS Triennial Survey, abril de 2025; a tabela líquida
+(net-net) traz 1,55%, US$ 147 bilhões), subindo da décima sexta
+posição (1,5%, ~US$ 114 bilhões) em 2022, uma alta de 35% no volume
+enquanto o mercado crescia 27%; USD/MXN é um dos vinte pares mais
+negociados (1,5%, ~US$ 140 bilhões/dia). O peso é a moeda
+latino-americana mais negociada e a terceira entre os mercados
+emergentes, depois do renminbi e da rúpia; 82% do seu volume acontece
+fora do México, e o volume local é de cerca de US$ 28 bilhões por
+dia. Esta seção é o seu projeto completo: matemática do cofre, preço
+de referência e prova de custo. Todos os números são verificados pelo
+`simulate.py`.
+
+**Cofre.** Cunhe **Mex$ 10.000 SATMXN** — cerca de US$ 506,10 à taxa
+de dezembro de 2026, o número redondo. Taxas pesquisadas, datadas de
+9 de dezembro de 2026 (não são cotações ao vivo): BTC/USD
+US$ 49.342,13 (fechamento diário do BTC/USDT na Binance, Finnhub —
+a primeira seção precificada pelo fechamento do dia em vez de um
+nível redondo ao vivo; o BTC está 3,88% acima do nível de
+US$ 47.500 usado na §3.7–§3.13, depois de um dia de
+US$ 46.830,64–49.499,00; ao vivo, no momento da redação,
+~US$ 50.200), USD/MXN 19,7590, então BTC/MXN =
+49.342,13 × 19,7590 = **974.951,15**.
+
+O usuário trava 0,010257 BTC, o HP trava 0,010257 BTC. Total
+0,020514 BTC (Mex$ 20.000).
+
+| Preço do BTC P1 | Variação | Usuário recebe | HP recebe | Retorno do HP |
+|---|---|---|---|---|
+| 877.456,03 | -10% | 0,011397 BTC = Mex$ 10.000 | 0,009117 BTC = Mex$ 8.000 | -20,0% |
+| 1.072.446,26 | +10% | 0,009324 BTC = Mex$ 10.000 | 0,011189 BTC = Mex$ 12.000 | +20,0% |
+| 487.475,58 | -50% | 0,020514 BTC = Mex$ 10.000 | 0,000000 BTC = Mex$ 0 | -100,0% |
+| 1.949.902,29 | +100% | 0,005128 BTC = Mex$ 10.000 | 0,015385 BTC = Mex$ 30.000 | +200,0% |
+
+O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
+mudou. Esse é o ponto da §3.1, agora mostrado para uma décima
+segunda moeda. Um detalhe específico do peso: o MXN é cotado como o
+BRL, o JPY, o CAD, a SEK e a NOK — pesos por dólar, não dólares por
+peso — então a taxa do cofre é uma multiplicação, BTC/MXN = BTC/USD
+× USD/MXN, e o cruzamento EUR/MXN = EUR/USD × USD/MXN. A aritmética
+é a mesma; o sentido vale ser dito para ninguém dividir por hábito.
+Note também a própria taxa: USD/MXN 19,7590 está 17,22% acima da
+mínima de 52 semanas de 16,85701 (3 de setembro de 2026) e 1,03%
+abaixo da máxima de 52 semanas de 19,9656 (7 de dezembro de 2026),
+então o projeto é precificado no topo do seu próprio ano — o peso
+mais fraco em um ano (USD/MXN subiu 6,4% no mês, 13,71% em seis
+meses, 9,07% no ano). O projeto funciona em qualquer nível; a nota
+registra onde o nível estava.
+
+**Preço de referência — o FIX do Banxico como preço de liquidação,
+e o FIX é uma taxa de liquidação legal com uma defasagem de dois
+dias.** O peso tem o que nenhuma outra moeda deste documento tem:
+uma taxa de banco central que de fato liquida obrigações por força
+de lei. O Banco de México determina o FIX em cada dia útil como uma
+média das cotações do mercado atacadista de câmbio para operações
+com liquidação em 48 horas; ele informa o FIX a partir das 12:00
+(horário da Cidade do México), publica-o no Diario Oficial de la
+Federación um dia útil depois da determinação, e a taxa liquida
+obrigações denominadas em dólares pagáveis no México no dia seguinte
+a essa publicação (Circular 3/2012, Título III, Capítulo V; série
+SF43718 do SIE). A nuance honesta, dita com a mesma clareza que no
+caso do Banco da Inglaterra, do SNB, do RBA, do Banco do Canadá, do
+RBNZ, do Riksbank e do Norges Bank: o FIX é uma média atacadista,
+não um preço de transação — mas, ao contrário de todas as outras
+tabelas deste documento, ele não é "apenas indicativo": é a taxa que
+a lei nomeia para liquidar dívidas em dólares no México. O problema
+é o calendário. O FIX tem três datas, e elas não são o mesmo dia: o
+FIX determinado em 9 de dezembro de 2026 é 19,7590 — a própria taxa
+de projeto, então, para o SATMXN, o preço de liquidação e a taxa de
+projeto são o mesmo número — mas ele é publicado no Diario Oficial
+em 10 de dezembro e liquida obrigações pagáveis em 11 de dezembro;
+o FIX que liquidou obrigações em 9 de dezembro foi 19,8195,
+determinado em 7 de dezembro. Ou seja, um cofre que liquida "pelo
+FIX" liquida por um preço determinado dois dias antes. Esse é o fix
+mais lento do documento — PTAX, WMR, BoE, SNB, RBA, BoC, RBNZ,
+Riksbank e Norges Bank publicam todos no mesmo dia em que
+determinam — e o projeto de oráculo tem de escolher: aceitar o FIX
+de T−2 como preço de liquidação (o valor devido é fixado por lei; o
+dinheiro continua se movendo pela taxa ao vivo, a regra do
+documento), ou usar a taxa de fechamento do dia (tipo de cambio de
+cierre de jornada, metodologia alterada em 1º de novembro de 2021,
+publicada por volta das 14:10) como complemento no mesmo dia. Isso é
+um ponto para a Fase 1, não uma decisão tomada aqui. Conferências em
+9 de dezembro: o fechamento OANDA da Finnhub foi 19,8117 (+0,27%
+acima do FIX), a referência do BCE 19,7963, e a taxa de fechamento
+do próprio Banxico 19,7740 — o FIX fica dentro de 0,27% de três
+leituras independentes. E USD/MXN também é uma das moedas
+negociadas do WMR, então o fix WMR das 16h de Londres é a segunda
+fonte natural para a revisão de diversidade de oráculos do SATMXN.
+A determinação por volta das 12:00 e a publicação no dia seguinte
+servem para uma rolagem diária, com a defasagem de dois dias
+carregada abertamente no projeto.
+
+**Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → MXN a
+USD/MXN 19,7590 (Mex$ 197.590,00 brutos): a rota do banco paga o
+quadro de balcão (ventanilla) do BBVA México — o BBVA México, o
+maior banco do México, publica um preço de compra e um de venda
+para dólares; seu quadro de 9 de dezembro de 2026, lido às 15:37,
+trazia compra 18,9100, venda 20,0600, um spread de 5,90% contra o
+FIX. O cliente vende dólares, então o banco compra a 18,9100 —
+4,30% abaixo do FIX, a margem bancária mais larga deste documento
+(os 3,13% do RBC eram a mais larga), sem taxa de transferência
+separada modelada: a taxa do quadro carrega o custo, a mesma
+convenção da SEK e da NOK — convertendo à taxa de compra e
+entregando líquidos **Mex$ 189.100,00**; a rota do AMM da SFD
+entrega líquidos **Mex$ 197.491,21**; a rota de cunhagem/resgate
+entrega líquidos **Mex$ 197.195,02**. A economia é de
+**+Mex$ 8.391,21**, cerca de **US$ 424,68**. A melhor rota fintech
+para esse par (Wise, 0,68% numa cotação ao vivo de novembro de 2026
+— US$ 67,57 sobre US$ 10.000 à taxa média de mercado, índice Glide
+True Cost, 21 de novembro de 2026 — aplicada ao FIX de 9 de
+dezembro) entrega cerca de Mex$ 196.254,88 — melhor que o banco por
+uma margem larga, mas ainda Mex$ 1.236,33 abaixo do AMM. Ao
+contrário da NOK, o banco não supera a Wise aqui: a fintech vence o
+banco, e a SFD vence os dois. Para o MXN, a SFD vence em preço e em
+acesso ao mesmo tempo, pela segunda maior economia em dólares do
+documento, depois do real — porque o spread de balcão é largo mesmo
+na moeda de mercado emergente mais negociada do mundo. A faixa entre
+os bancos mostra que a escolha do BBVA não é seletiva: em
+7 de dezembro, o Banamex comprava dólares a 19,22, o BBVA a 18,86,
+o Banorte a 18,65 e o Banco Azteca a 18,50 (El Imparcial) — os 18,91
+do BBVA em 9 de dezembro ficam na mesma faixa, e até a melhor compra
+daquele dia, os 19,22 do Banamex, estava 3,49% abaixo do FIX
+determinado naquele dia (19,9158).
+
+**Verificação de volatilidade — a faixa de 30 dias mais larga do
+documento.** A faixa USD/MXN de 30 dias até 9 de dezembro de 2026
+foi 18,4197–19,8515 (fechamentos diários, OANDA da Finnhub, 9 de
+novembro–9 de dezembro de 2026), isto é, −6,78% a +0,47% em torno de
+19,7590. Um mês de movimentos reais cabe dentro de ±6,8% — mais
+larga que os ±5,8% da coroa sueca, o recorde anterior, mas bem
+dentro do gatilho de rolagem de ±30%. Como no BRL, no JPY, na GBP,
+no CHF, no AUD, no CAD, no NZD, na SEK e na NOK, a rolagem é movida
+pelo BTC, não pelo peso. Mas o peso carrega a sua própria nota
+honesta: ele está caindo enquanto seu banco central corta os juros e
+o Fed sobe — o Banxico cortou sua taxa básica para 6,25% em
+5 de novembro de 2026 (−25 pontos-base; próxima decisão em
+17 de dezembro), enquanto o Federal Reserve subiu 25 pontos-base em
+9 de dezembro de 2026, o dia deste projeto — a imagem espelhada da
+coroa norueguesa e da coroa sueca, que caíram enquanto seus bancos
+centrais subiam os juros. E os analistas estavam atrás do movimento:
+a pesquisa de novembro do Banxico com economistas do setor privado
+colocou a mediana da previsão para o fim de 2026 em 18,93 pesos por
+dólar, elevada de 18,39 — a taxa real é 19,76. O dólar ganhou 17,2%
+sobre o peso desde a mínima de setembro (16,85701 em 3 de setembro),
+e a taxa de projeto fica 1,03% abaixo da máxima do ano (19,9656 em
+7 de dezembro). Cortar os juros com o Fed subindo também não o
+segurou; o dólar fez o movimento — a mesma história do kiwi, do
+dólar australiano, do loonie, da coroa sueca e da coroa norueguesa,
+só que com a margem bancária mais larga do documento e a segunda
+maior economia em dólares. O cruzamento EUR/MXN às taxas de dezembro
+de 2026 é 21,33972, então 10.000 SATEUR → SATMXN entregam líquidos
+Mex$ 213.290,50 no caminho do AMM.
+
+O que falta para o SATMXN é implementação, não projeto: o protótipo
+Signet da Fase 1 (§10) e a sua própria revisão de diversidade de
+oráculos antes de qualquer lançamento — incluindo a defasagem de dois
+dias do FIX, que a revisão precisa resolver.
 
 ## 4. O Forex DEX: dois caminhos de execução
 
@@ -1678,7 +1844,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   até um post-mortem público. Os contratos a termo (§4.4) são lançados
   nesta fase, depois que o mercado à vista for provado.
 - **Fase 5 — Cauda longa:** SATJPY, SATGBP, SATCHF, SATCAD, SATAUD,
-  SATNZD, SATSEK, SATNOK, depois SATMXN, SATZAR, SATKRW, SATINR, em
+  SATNZD, SATSEK, SATNOK, SATMXN, depois SATZAR, SATKRW, SATINR, em
   ordem de liquidez, cada um
   com sua própria escada de tetos e sua própria revisão de diversidade
   de oráculos. Projeto do SATJPY concluído em dezembro de 2026 (§3.6,
@@ -1701,7 +1867,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   (16h de Sydney, tabela F11.1), matemática do cofre a BTC/AUD
   72.232,36 no nível ao vivo do BTC (US$ 47.500), prova de custo a
   AUD/USD 0,6576 (banco AUD 14.826,64 vs AMM AUD 15.199,21 —
-  economia de +AUD 372,57, cerca de US$ 245,00, a terceira maior do
+  economia de +AUD 372,57, cerca de US$ 245,00, a quinta maior do
   documento). O dólar australiano é a primeira seção precificada no
   fundo da sua própria faixa de 30 dias, caindo 5% em um mês enquanto
   o RBA mantinha a taxa básica na máxima em 18 anos de 4,85%. Projeto
@@ -1712,7 +1878,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   matemática do cofre a BTC/CAD 67.716,00 no nível ao vivo do BTC
   (US$ 47.500), prova de custo a USD/CAD 1,4256 (banco C$ 13.771,00
   vs AMM C$ 14.248,87 — economia de +C$ 477,87, cerca de US$ 335,21,
-  a segunda maior do documento). O loonie é a primeira seção cujo
+  a terceira maior do documento). O loonie é a primeira seção cujo
   preço de liquidação é uma média diária em vez de um fix de um
   instante, e o mês mais calmo do documento: uma faixa de 30 dias de
   −1,06% a +0,90%. Projeto do SATNZD concluído em dezembro de 2026
@@ -1721,7 +1887,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   por volta das 15h no horário da Nova Zelândia), matemática do cofre
   a BTC/NZD 87.946,68 no nível ao vivo do BTC (US$ 47.500), prova de
   custo a NZD/USD 0,5401 (banco NZ$ 18.200,33 vs AMM NZ$ 18.505,83 —
-  economia de +NZ$ 305,50, cerca de US$ 165,00, a sexta maior do
+  economia de +NZ$ 305,50, cerca de US$ 165,00, a sétima maior do
   documento). O kiwi é a primeira seção precificada na sua própria
   mínima de 52 semanas, 0,74% acima da mínima do ano. Projeto do
   SATSEK concluído em dezembro de 2026 (§3.12, verificado em
@@ -1730,9 +1896,9 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   publicada pelo Riksbank às 16:15), matemática do cofre a BTC/SEK
   491.881,50 no nível ao vivo do BTC (US$ 47.500), prova de custo a
   USD/SEK 10,3554 (banco kr 102.664,00 vs AMM kr 103.502,22 —
-  economia de +kr 838,22, cerca de US$ 80,95, a sétima maior do
+  economia de +kr 838,22, cerca de US$ 80,95, a oitava maior do
   documento). A coroa é a primeira seção liquidada por uma taxa que o
-  seu próprio banco central não produz, e a faixa de 30 dias mais
+  seu próprio banco central não produz, e, até então, a faixa de 30 dias mais
   larga do documento: −5,73% a +0,80%. Projeto do SATNOK concluído
   em dezembro de 2026 (§3.13, verificado em `simulate.py`):
   liquidação pela taxa do Norges Bank (taxas médias diárias baseadas
@@ -1746,8 +1912,21 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   documento). A coroa norueguesa é a primeira seção em que o banco
   supera a melhor rota fintech (a margem de 0,28% do DNB é mais fina
   que a taxa de 0,39% da Wise), e a última do conjunto do G10: as
-  dez moedas do G10 agora estão projetadas. Protótipo e revisão de
-  diversidade de oráculos ainda pendentes. Sem mais
+  dez moedas do G10 agora estão projetadas. Projeto do SATMXN
+  concluído em dezembro de 2026 (§3.14, verificado em `simulate.py`):
+  liquidação pelo FIX do Banxico (média das cotações atacadistas para
+  liquidação em 48 horas, anunciado a partir das 12:00 no horário da
+  Cidade do México — o FIX determinado em 9 de dezembro é 19,7590,
+  mas liquida obrigações em 11 de dezembro, o fix mais lento do
+  documento), matemática do cofre a BTC/MXN 974.951,15 no fechamento
+  do BTC de 9 de dezembro (US$ 49.342,13), prova de custo a USD/MXN
+  19,7590 (banco Mex$ 189.100,00 vs AMM Mex$ 197.491,21 — economia de
+  +Mex$ 8.391,21, cerca de US$ 424,68, a segunda maior do documento).
+  O peso é a primeira seção precificada pelo fechamento do dia em vez
+  de um nível redondo ao vivo, a primeira cujo fix é uma taxa de
+  liquidação legalmente vinculante com uma defasagem de dois dias, e
+  a faixa de 30 dias mais larga do documento: −6,78% a +0,47%.
+  Protótipo e revisão de diversidade de oráculos ainda pendentes. Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
 
@@ -1813,9 +1992,18 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    uma taxa que o seu banco central republica em vez de produzir (concertação diária
    do BCE por volta das 14:10 (horário da Europa Central), publicada pelo Riksbank às
    16:15), a décima terceira moeda mais negociada e a única moeda do top 20 cujo volume
-   caiu na pesquisa do BIS, e a faixa de 30 dias mais larga do documento. Se contribuidores da
-   comunidade de outra moeda chegarem primeiro, a ordem pode mudar — o
-   cofre não se importa.
+   caiu na pesquisa do BIS, e a faixa de 30 dias mais larga do documento
+   até então. O projeto do SATMXN também está concluído (dezembro de
+   2026, §3.14), como a nona moeda da Fase 5 — a primeira liquidada
+   pelo FIX do Banxico (média das cotações atacadistas para liquidação
+   em 48 horas; o FIX determinado em 9 de dezembro de 2026 é 19,7590,
+   mas liquida obrigações em 11 de dezembro, o fix mais lento do
+   documento), a décima quarta moeda mais negociada e a moeda
+   latino-americana mais negociada, e a primeira seção precificada
+   pelo fechamento do dia em vez de um nível redondo ao vivo, com a
+   faixa de 30 dias mais larga do documento, −6,78% a +0,47%. Se
+   contribuidores da comunidade de outra moeda chegarem primeiro, a
+   ordem pode mudar — o cofre não se importa.
 5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
    (proposta) vs invariante stableswap estilo Curve com peg de oráculo.
    Disputa por simulação concluída (dezembro de 2026, §4.5,
@@ -1855,6 +2043,21 @@ Liquidez concentrada na faixa [pa, pb], preço p:
   fluxo unilateral máximo antes do esgotamento: L*(1/raiz(pa) - 1/raiz(pb)) - x
 Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 10.000
 ```
+
+**Verificação — checagem cruzada independente (dezembro de 2026).**
+O `simulate.py` verifica cada número derivado nas §§3.5–3.13. Uma
+segunda checagem independente, `scripts/audit_currency_math.py`,
+recomputa os mesmos números a partir das taxas pesquisadas, com
+aritmética Decimal e sem nenhum código compartilhado com o
+`simulate.py`: 144 verificações nas nove seções projetadas (taxas de
+cofre, valores travados, tabelas de liquidação, provas de custo,
+economias em moeda local e em dólares, cruzes em EUR, valores líquidos
+AMM de EUR → X, faixas de 30 dias, posições de 52 semanas), 0 falhas.
+A auditoria existe porque a taxa de cofre do SATSEK foi publicada
+errada — BTC/SEK 4.586,98, dividindo por USD/SEK em vez de
+multiplicar — e foi corrigida para 491.881,50 após o upload; a auditoria
+confere a direção da divisão/multiplicação, e todos os demais valores
+derivados, nas nove seções.
 
 ## Apêndice B — referências
 
@@ -1963,6 +2166,24 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
   transferência (overførsel) do DNB, 8 de dezembro de 2026: compra
   de USD 9,8340, venda 9,9280. Usado na §3.13 como preço de
   liquidação do SATNOK.
+- Banco de México, *Exchange rate (FIX)* — determinado em cada dia
+  útil como uma média das cotações do mercado atacadista de câmbio
+  para operações com liquidação em 48 horas; informado a partir das
+  12:00 (horário da Cidade do México); publicado no Diario Oficial de
+  la Federación um dia útil depois da determinação; usado para
+  liquidar obrigações denominadas em dólares pagáveis no México no
+  dia seguinte a essa publicação (Circular 3/2012, Título III,
+  Capítulo V; série SF43718 do SIE). O FIX determinado em 9 de
+  dezembro de 2026 foi 19,7590 (liquida obrigações em 11 de
+  dezembro); o FIX que liquidou obrigações em 9 de dezembro foi
+  19,8195 (determinado em 7 de dezembro). Conferências em 9 de
+  dezembro de 2026: fechamento OANDA da Finnhub 19,8117, referência
+  do BCE 19,7963, taxa de fechamento do Banxico 19,7740. Taxa básica
+  do Banxico de 6,25% desde o corte de 25 pontos-base de 5 de
+  novembro de 2026; próxima decisão em 17 de dezembro de 2026.
+  Quadro de balcão do BBVA México, 9 de dezembro de 2026: compra de
+  USD 18,9100, venda 20,0600. Usado na §3.14 como preço de liquidação
+  do SATMXN.
 - Documentação da Synthetix — fiat sintético (sUSD, sEUR, sJPY) e modelo
   de pool de dívida.
 - Egorov, M. (2019), *StableSwap — efficient mechanism for
