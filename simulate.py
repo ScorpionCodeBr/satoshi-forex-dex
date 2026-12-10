@@ -1009,7 +1009,7 @@ if __name__ == "__main__":
     # and US$ 28.54; rate at mid-market, 0.00% margin).
     # 30-day USD/SEK range: 9.76198-10.43792 (Finnhub OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -5.73% to +0.80% around
-    # 10.3554 — the widest 30-day range in the paper (CHF held
+    # 10.3554 — the widest 30-day range in the paper at the time (CHF held
     # the record at -5.05%/+0.02%). 1-month return +4.73%
     # (USD/SEK up = krona down); YTD +12.25%, 1-year +11.59%.
     # 52-week range 8.7385 (26 Jan 2026) to 10.43792 (3 Dec 2026):
@@ -1072,9 +1072,8 @@ if __name__ == "__main__":
           f"{(9.76198/USD_SEK_DEC2026-1)*100:+.2f}% to "
           f"{(10.43792/USD_SEK_DEC2026-1)*100:+.2f}% around 10.3554")
     print("  The krona fell 4.73% in a month and sits 0.79% below its")
-    print("  52-week high — the weakest design rate in the paper")
-    print("  relative to its own year, and the widest 30-day range")
-    print("  in the paper. Still single digits and far inside the")
+    print("  52-week high — near its weakest level of the year, and the widest 30-day range")
+    print("  in the paper at the time. Still single digits and far inside the")
     print("  +-30% roll trigger. The roll is driven by BTC, not by")
     print("  the krona. But the krona carries its own honest note:")
     print("  it is the classic industrial-export currency — and it")
@@ -1084,8 +1083,8 @@ if __name__ == "__main__":
     print("  its weakest level of the year a month later. High rates")
     print("  did not hold it up; risk appetite and the dollar did")
     print("  the moving — the same story as the kiwi, the Aussie")
-    print("  and the loonie, only with the thinnest bank margin in")
-    print("  the paper: SEB's 0.86% is the cheapest bank in the")
+    print("  and the loonie, only with the third-thinnest bank margin in")
+    print("  the paper: SEB's 0.86% is the third-cheapest bank in the")
     print("  paper, and the AMM still beats it by kr 838.22.")
     assert abs(10.43792 / USD_SEK_DEC2026 - 1) < 0.30
     assert abs(9.76198 / USD_SEK_DEC2026 - 1) < 0.30
@@ -1238,3 +1237,239 @@ if __name__ == "__main__":
     assert abs(9.38746 / USD_NOK_DEC2026 - 1) < 0.30
 
     print("\nSATNOK rows match WHITEPAPER.md section 3.13.")
+
+    # SATMXN design (WHITEPAPER.md section 3.14, December 2026)
+    # Researched, dated rates — NOT live quotes:
+    #   BTC/USD 49,342.13 (9 Dec 2026: Finnhub Binance BTC/USDT
+    #   daily close — the first section priced at the day's close
+    #   rather than a round live level; BTC up 3.88% from the
+    #   US$ 47,500 level used in sections 3.7-3.13, after a
+    #   US$ 46,830.64-49,499.00 day. Live at writing ~US$ 50,200.)
+    #   USD/MXN 19.7590 (9 Dec 2026: Banxico FIX determined 9 Dec
+    #   2026 — average of wholesale market quotes for operations
+    #   payable in 48 hours, announced from 12:00 Mexico City time,
+    #   published in the Diario Oficial the next banking day,
+    #   settles USD-denominated obligations payable in Mexico the
+    #   day after that publication; Circular 3/2012, Title III,
+    #   Chapter V; SIE series SF43718. The FIX that settled
+    #   obligations on 9 Dec was 19.8195, determined 7 Dec; the FIX
+    #   determined 9 Dec settles obligations on 11 Dec. Cross-checks
+    #   the same day: Finnhub OANDA close 19.8117 (+0.27% above the
+    #   FIX), ECB reference 19.7963, Banxico closing rate 19.7740.)
+    #   => BTC/MXN = 49,342.13 * 19.7590 = 974,951.15 (exact to the cent)
+    #   => EUR/MXN cross = 1.08 * 19.7590 = 21.33972
+    # BIS Triennial Apr 2025 (Banxico release, 30 Sep 2025): MXN
+    # 1.6% of turnover (~$153bn/day, net-net table 1.55% / $147bn),
+    # up from 16th / 1.5% / $114bn in 2022 (+35%); fourteenth
+    # most-traded currency, most-traded Latin American currency,
+    # third among emerging markets after CNY and INR. USD/MXN 1.5%,
+    # ~$140bn/day; 82% of turnover outside Mexico; local turnover
+    # ~$28bn/day.
+    # Banxico FIX as settlement fix: the strongest legal fix in the
+    # paper — it actually settles dollar obligations in Mexico by
+    # law (Circular 3/2012), unlike the BoE/SNB/RBA tables, which
+    # disclaim commercial reliance — but also the slowest: the FIX
+    # that settles obligations on day T was determined on T-2, so a
+    # vault settling "on the FIX" settles on a price determined two
+    # days earlier. The oracle design must pick: accept the T-2 FIX,
+    # or use the close-of-day rate (cierre de jornada, methodology
+    # changed 1 Nov 2021, published ~14:10) as the same-day
+    # complement. Noted for Phase 1, not decided here. USD/MXN is
+    # also a WMR trade currency, so the WMR 4pm London fix is the
+    # natural second source for the oracle diversity review.
+    # Banxico policy rate 6.25% (cut 25bp on 5 Nov 2026; next
+    # decision 17 Dec 2026); the Fed hiked 25bp on 9 Dec 2026, the
+    # day of this design. Banxico's November survey median end-2026
+    # forecast was 18.93, raised from 18.39 — forecasters were
+    # already behind the move.
+    # Bank cost, Dec 2026: BBVA Mexico (Mexico's largest bank) —
+    # branch-counter (ventanilla) board, 9 Dec 2026, read 15:37:
+    # USD buy 18.9100, sell 20.0600, spread 5.90%. The customer
+    # sells USD, so the bank buys at 18.9100 — 4.30% below the FIX,
+    # the widest bank margin in this paper (RBC's 3.13% was widest).
+    # Other banks' buys on 7 Dec (El Imparcial): Banamex 19.22,
+    # BBVA 18.86, Banorte 18.65, Banco Azteca 18.50 — BBVA's 18.91
+    # sits mid-range, not cherry-picked; even the best buy (Banamex
+    # 19.22) was 3.49% below the FIX determined that day (19.9158).
+    # No separate transfer fee is modelled: the board rate carries
+    # the cost (same convention as SEK/NOK). US$ 10,000 is
+    # Mex$ 197,590.00 gross.
+    # Wise USD->MXN 0.68% (Glide True Cost index, live quote
+    # 21 Nov 2026: $67.57 on $10,000 at the mid-market rate),
+    # applied at the 9 Dec FIX. Unlike NOK, the bank does NOT beat
+    # Wise here — the fintech wins over the bank by a wide margin,
+    # and SFD beats both.
+    # 30-day USD/MXN range: daily closes 18.4197-19.8515 (Finnhub
+    # OANDA daily candles, 9 Nov-9 Dec 2026) = -6.78% to +0.47%
+    # around 19.7590 — the widest 30-day range in the paper (SEK's
+    # -5.73% to +0.80% was widest). 1-month return +6.4% (USD/MXN
+    # up = peso down); 6 months +13.71%, 1 year +9.07%, YTD +10.02%
+    # (Finnhub). 52-week range 16.85701 (3 Sep 2026) to 19.9656
+    # (7 Dec 2026): the design rate sits 17.22% above the year's
+    # low and 1.03% below its high — priced at the top of its own
+    # year, the weakest peso in a year.
+    # ================================================================
+    print("\n== SATMXN design: mint 10,000 MXN at BTC/MXN 974,951.15 (Dec 2026) ==")
+    BTC_USD_DEC09_2026 = 49_342.13
+    USD_MXN_DEC2026 = 19.7590
+    BTC_MXN = BTC_USD_DEC09_2026 * USD_MXN_DEC2026   # 974,951.15
+    EUR_MXN_DEC2026 = EUR_USD * USD_MXN_DEC2026   # 21.33972
+    MINT_MXN = 10_000.0
+    print(f"BTC/USD {BTC_USD_DEC09_2026:,.2f} (close, 9 Dec 2026) | "
+          f"USD/MXN {USD_MXN_DEC2026} (Banxico FIX determined 9 Dec 2026) | "
+          f"BTC/MXN {BTC_MXN:,.2f} | EUR/MXN {EUR_MXN_DEC2026:.5f}")
+    print(f"Each side locks {MINT_MXN/BTC_MXN:.6f} BTC, "
+          f"total {2*MINT_MXN/BTC_MXN:.6f} BTC (20,000 MXN)\n")
+    print("-- SATMXN vault settlement (WHITEPAPER.md section 3.14) --")
+    # Note: the -50% P1 is 487,475.58, not 487,475.57: the exact half
+    # of BTC/MXN is 487,475.573335, and rounding it down to .57 leaves
+    # the HP a -1.4e-10 BTC dust balance; rounding up to .58 leaves the
+    # HP exactly zero, as in every other section's -50% row.
+    for p1 in [877_456.03, 1_072_446.26, 487_475.58, 1_949_902.29]:
+        show("settle", MINT_MXN, BTC_MXN, p1, ccy="MXN")
+    for p1, hp_ret in [(877_456.03, -0.20), (1_072_446.26, 0.20),
+                       (487_475.58, -1.00), (1_949_902.29, 2.00)]:
+        r = settle(MINT_MXN, BTC_MXN, p1)
+        assert abs(r["user_ccy"] - MINT_MXN) < 0.01, r
+        assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Cost comparison at the December 2026 rate (USD/MXN 19.7590) --")
+    bank_net_mxn = 10_000 * 18.9100
+    amm_net_mxn = amm_swap(10_000, USD_MXN_DEC2026)[1]
+    vault_net_mxn = vault_swap(10_000, USD_MXN_DEC2026)[1]
+    wise_net_mxn = (10_000 * (1 - 67.57 / 10_000)) * USD_MXN_DEC2026
+    print(f"  Bank (BBVA buy 18.9100, 4.30% below FIX): net {bank_net_mxn:,.2f} MXN")
+    print(f"  SFD AMM (0.05%):                          net {amm_net_mxn:,.2f} MXN")
+    print(f"  SFD vault (0.20%):                        net {vault_net_mxn:,.2f} MXN")
+    print(f"  Wise (0.68%):                             net {wise_net_mxn:,.2f} MXN")
+    print(f"  Saving, AMM vs bank: +{amm_net_mxn-bank_net_mxn:,.2f} MXN "
+          f"(about US$ {(amm_net_mxn-bank_net_mxn)/USD_MXN_DEC2026:,.2f})")
+    assert abs(bank_net_mxn - 189_100.00) < 0.01
+    assert abs(amm_net_mxn - 197_491.21) < 0.01
+    assert abs(vault_net_mxn - 197_195.02) < 0.01
+    assert abs(wise_net_mxn - 196_254.88) < 0.01
+    assert abs(amm_net_mxn - bank_net_mxn - 8_391.21) < 0.01
+
+    print("\n-- EUR/MXN cross at December 2026 rates --")
+    gross, net = amm_swap(10_000, EUR_MXN_DEC2026)
+    print(f"  10,000 SATEUR -> SATMXN: gross {gross:,.2f} MXN | "
+          f"fee {gross*AMM_FEE:,.2f} | net {net:,.2f} MXN")
+    assert abs(EUR_MXN_DEC2026 - 21.33972) < 0.000001
+    assert abs(net - 213_290.50) < 0.01
+
+    print("\n-- MXN volatility vs the +-30% roll band --")
+    print(f"  30-day USD/MXN range 18.4197-19.8515 = "
+          f"{(18.4197/USD_MXN_DEC2026-1)*100:+.2f}% to "
+          f"{(19.8515/USD_MXN_DEC2026-1)*100:+.2f}% around 19.7590")
+    print("  The peso fell 6.4% in a month and sits at the top of")
+    print("  its own year — 17.22% above the 52-week low, 1.03% below")
+    print("  the high — the weakest peso in a year, and the widest")
+    print("  30-day range in the paper. Still single digits and far")
+    print("  inside the +-30% roll trigger. The roll is driven by")
+    print("  BTC, not by the peso. But the peso carries its own")
+    print("  honest note: it is falling while its central bank cuts")
+    print("  and the Fed hikes — Banxico cut to 6.25% on 5 November")
+    print("  while the Fed hiked 25bp on 9 December, the day of this")
+    print("  design — the mirror image of the krone and the krona,")
+    print("  which fell while their central banks hiked. Cutting")
+    print("  into a hiking Fed did not hold it up either; the dollar")
+    print("  did the moving — the same story, only with the widest")
+    print("  bank margin in the paper and the second-largest saving")
+    print("  in dollars: BBVA's 4.30% is the widest bank margin in")
+    print("  the paper, and the AMM still beats it by")
+    print("  Mex$ 8,391.21 — and beats Wise by Mex$ 1,236.33.")
+    assert abs(19.8515 / USD_MXN_DEC2026 - 1) < 0.30
+    assert abs(18.4197 / USD_MXN_DEC2026 - 1) < 0.30
+
+    print("\nSATMXN rows match WHITEPAPER.md section 3.14.")
+
+    # ================================================================
+    # Phase 1 prototype on Signet (PHASE1_PLAN.md WP2/WP5/WP6)
+    # Prototype scale: mint US$ 100 SATUSD and EUR 100 SATEUR at the
+    # design rates of WHITEPAPER.md section 3.3 (BTC/USD 90,000,
+    # EUR/USD 1.08, BTC/EUR 83,333.33). The payout math is linear in
+    # the mint size, so the prototype proves the same rows as the
+    # canonical EUR 10,000 vault at a scale a Signet faucet can fund.
+    # ================================================================
+    import math
+
+    MINT_PROTO_USD = 100.0
+    MINT_PROTO_EUR = 100.0
+    FEE_BUDGET_BTC = 0.0001  # 10,000 sats per wallet for all prototype txs
+
+    print("\n== Phase 1 prototype vaults: US$ 100 SATUSD + EUR 100 SATEUR ==")
+    usd_side = MINT_PROTO_USD / BTC_USD
+    eur_side = MINT_PROTO_EUR / BTC_EUR
+    print(f"  SATUSD: each side locks {usd_side:.8f} BTC, "
+          f"total {2 * usd_side:.8f} BTC")
+    print(f"  SATEUR: each side locks {eur_side:.8f} BTC, "
+          f"total {2 * eur_side:.8f} BTC")
+    assert abs(usd_side - 0.00111111) < 1e-8
+    assert abs(2 * usd_side - 0.00222222) < 1e-8
+    assert abs(eur_side - 0.0012) < 1e-8
+    assert abs(2 * eur_side - 0.0024) < 1e-8
+
+    print("-- Prototype settlement rows (same percentages as section 3.3) --")
+    for label, mint, p0, ccy in [
+        ("SATUSD", MINT_PROTO_USD, BTC_USD, "USD"),
+        ("SATEUR", MINT_PROTO_EUR, BTC_EUR, "EUR"),
+    ]:
+        for move, hp_ret in [(-0.10, -0.20), (0.10, 0.20),
+                             (-0.50, -1.00), (1.00, 2.00)]:
+            r = show(label, mint, p0, p0 * (1 + move), ccy)
+            assert abs(r["user_ccy"] - mint) < 0.01, r
+            assert abs(r["hp_return"] - hp_ret) < 0.001, r
+
+    print("\n-- Manual roll at -30% (SATEUR, early-roll trigger) --")
+    p1_roll = BTC_EUR * 0.70
+    r_roll = show("roll", MINT_PROTO_EUR, BTC_EUR, p1_roll)
+    new_side = MINT_PROTO_EUR / p1_roll
+    top_up = new_side - r_roll["hp_btc"]
+    print(f"  New vault at P {p1_roll:,.2f}: each side locks "
+          f"{new_side:.8f} BTC; HP tops up {top_up:.8f} BTC "
+          f"(its {r_roll['hp_btc']:.8f} BTC from the old vault is not enough)")
+    assert abs(r_roll["user_ccy"] - MINT_PROTO_EUR) < 0.01, r_roll
+    assert abs(r_roll["hp_return"] - (-0.60)) < 0.001, r_roll
+    assert abs(new_side - 0.00171429) < 1e-8
+    assert abs(top_up - 0.00102857) < 1e-8
+
+    print("\n-- Prototype funding (faucet math) --")
+    per_wallet = usd_side + eur_side
+    both_vaults = 2 * per_wallet
+    per_wallet_fees = per_wallet + FEE_BUDGET_BTC
+    req_10k = math.ceil(per_wallet_fees / 0.0001)
+    req_1k = math.ceil(per_wallet_fees / 0.00001)
+    req_babylon = math.ceil(per_wallet_fees / 0.00102)
+    print(f"  Per wallet: {per_wallet:.8f} BTC collateral "
+          f"(+ {FEE_BUDGET_BTC:.8f} fee budget = {per_wallet_fees:.8f} BTC)")
+    print(f"  Both vaults, both sides: {both_vaults:.8f} BTC")
+    print(f"  Faucet requests per wallet: {req_10k} at 10,000 sats, "
+          f"{req_1k} at 1,000 sats, {req_babylon} at 0.00102 sBTC (Babylon)")
+    assert abs(per_wallet - 0.00231111) < 1e-8
+    assert abs(both_vaults - 0.00462222) < 1e-8
+    assert abs(per_wallet_fees - 0.00241111) < 1e-8
+    assert req_10k == 25
+    assert req_1k == 242
+    assert req_babylon == 3
+
+    print("\n-- Cross-rate check (SATEUR/SATUSD must equal EUR/USD) --")
+    cross = BTC_USD / BTC_EUR
+    print(f"  (BTC/USD) / (BTC/EUR) = {cross:.6f} vs oracle EUR/USD {EUR_USD}")
+    assert abs(cross - EUR_USD) < 1e-9
+
+    print("\n-- Scale invariance (US$ 10 / EUR 10 fallback scale) --")
+    for move in (-0.10, 0.10, -0.50, 1.00):
+        p1 = BTC_EUR * (1 + move)
+        r_small = settle(10.0, BTC_EUR, p1)
+        r_proto = settle(MINT_PROTO_EUR, BTC_EUR, p1)
+        assert abs(r_small["hp_return"] - r_proto["hp_return"]) < 1e-9
+        assert abs(r_small["user_ccy"] - 10.0) < 0.01
+    small_wallet = 10.0 / BTC_USD + 10.0 / BTC_EUR
+    print(f"  US$ 10 / EUR 10 per wallet: {small_wallet:.8f} BTC collateral, "
+          f"{math.ceil((small_wallet + FEE_BUDGET_BTC) / 0.0001)} requests "
+          f"at 10,000 sats")
+    assert abs(small_wallet - 0.00023111) < 1e-8
+    assert math.ceil((small_wallet + FEE_BUDGET_BTC) / 0.0001) == 4
+
+    print("\nPrototype rows match PHASE1_PLAN.md WP2 (SATUSD + SATEUR, "
+          "single oracle, manual roll).")

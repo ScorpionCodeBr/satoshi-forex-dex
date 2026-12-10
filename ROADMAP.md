@@ -5,6 +5,10 @@
 - Manifesto, whitepaper (EN + PT), architecture, risks, roadmap.
 - `simulate.py`: multi-currency DLC vault + cross swaps + cost
   comparison. No funds, no testnet.
+- `scripts/audit_currency_math.py`: independent Decimal cross-check of
+  every derived number in WHITEPAPER.md §§3.5–3.13 (144 checks, 0
+  failures, December 2026) — closes the divide/multiply error class
+  that forced the SATSEK rate correction (BTC/SEK 4,586.98 → 491,881.50).
 
 ## Phase 1 — DLC prototype on Signet
 
@@ -14,6 +18,18 @@
   testnet.
 - Success criterion: every row in WHITEPAPER.md §3.3 and §4.2
   reproduces on Signet.
+- Status December 2026 (PHASE1_PLAN.md): WP1 environment green —
+  tools installed (Bitcoin Core 32.1.0, Rust 1.100.1), node running at
+  block 0 (P2P egress blocked on this VM; public Signet API is the
+  chain view), wallets `sfd-user` / `sfd-hp` created and unfunded.
+  Faucet coins are the immediate blocker (needs a browser). WP2 vault
+  crate done (`prototype/sfd-vault`, 15 Rust tests): CET tables for
+  both vaults reproduce the §3.3 rows within 1 satoshi of
+  `simulate.py`, manual-roll top-up 102,858 sats on the SATEUR vault;
+  rust-dlc 0.8 evaluated (shared with SATD) — not a go, the Schnorr
+  adaptor-signature prototype is next. Prototype scale US$ 100 /
+  €100, funding need 0.00241111 BTC per wallet, all verified in
+  `simulate.py` (149 asserts, exit 0). No vault has run on Signet yet.
 
 ## Phase 2 — Threshold oracle + rollup testnet
 
@@ -51,13 +67,13 @@
 
 ## Phase 5 — Long tail
 
-- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, SATNZD, SATSEK, SATNOK, then SATMXN, SATZAR,
+- SATJPY, SATGBP, SATCHF, SATCAD, SATAUD, SATNZD, SATSEK, SATNOK, SATMXN, then SATZAR,
   SATKRW, SATINR — in liquidity order, each with its own cap ladder
   and its own oracle diversity review.
 - SATJPY design complete December 2026 (WHITEPAPER.md §3.6, verified
   in `simulate.py`): WMR 4pm London fix settlement, vault math at
   BTC/JPY 14,458,500, cost proof at USD/JPY 160.65 (bank ¥ 1,595,000
-  vs AMM ¥ 1,605,696.75 — the smallest saving in the paper, kept
+  vs AMM ¥ 1,605,696.75 — the smallest saving in the paper at the time, kept
   visible on purpose). Prototype and oracle diversity review still
   pending.
 - SATGBP design complete December 2026 (WHITEPAPER.md §3.7, verified
@@ -81,7 +97,7 @@
   table F11.1), vault math at BTC/AUD 72,232.36 on the live BTC
   level (US$ 47,500), cost proof at AUD/USD 0.6576 (bank
   AUD 14,826.64 vs AMM AUD 15,199.21 — saving +AUD 372.57, about
-  US$ 245.00, the third-largest in the paper). First section priced
+  US$ 245.00, the fifth-largest in the paper). First section priced
   at the bottom of its own 30-day range, falling 5% in a month while
   the RBA held its cash rate at an 18-year high of 4.85%. Prototype
   and oracle diversity review still pending.
@@ -91,7 +107,7 @@
   16:00 ET, published by 16:30 ET), vault math at BTC/CAD 67,716.00
   on the live BTC level (US$ 47,500), cost proof at USD/CAD 1.4256
   (bank C$ 13,771.00 vs AMM C$ 14,248.87 — saving +C$ 477.87, about
-  US$ 335.21, the second-largest in the paper). First section settled
+  US$ 335.21, the third-largest in the paper). First section settled
   on a daily average rather than a point-in-time fix, and the calmest
   month in the paper: a 30-day range of −1.06% to +0.90%. Prototype
   and oracle diversity review still pending.
@@ -100,11 +116,10 @@
   settlement (WM/LSEG 2pm fix, published ~3pm NZ time), vault math
   at BTC/NZD 87,946.68 on the live BTC level (US$ 47,500), cost proof
   at NZD/USD 0.5401 (bank NZ$ 18,200.33 vs AMM NZ$ 18,505.83 —
-  saving +NZ$ 305.50, about US$ 165.00, the sixth-largest in the
+  saving +NZ$ 305.50, about US$ 165.00, the seventh-largest in the
   paper). First section priced at its own 52-week low, 0.74% above
-  the year's low, and the last of the G10 set: only SEK and NOK
-  remain undesigned. Prototype and oracle diversity review still
-  pending.
+  the year's low, and the last of the G10 set designed before SEK and NOK.
+  Prototype and oracle diversity review still pending.
 - SATSEK design complete December 2026 (WHITEPAPER.md §3.12,
   verified in `simulate.py`): Riksbank/ECB rate settlement (ECB
   daily concertation ~14:10 CET, published by the Riksbank at
@@ -112,10 +127,10 @@
   republishes Frankfurt's), vault math at BTC/SEK 491,881.50 on the
   live BTC level (US$ 47,500), cost proof at USD/SEK 10.3554 (bank
   kr 102,664.00 vs AMM kr 103,502.22 — saving +kr 838.22, about
-  US$ 80.95, the seventh-largest in the paper). The krona is the
+  US$ 80.95, the eighth-largest in the paper). The krona is the
   first section settled on a rate its own central bank does not
   produce, the only top-20 currency whose turnover fell in the BIS
-  survey, and the widest 30-day range in the paper (−5.73% to
+  survey, and the widest 30-day range in the paper at the time (−5.73% to
   +0.80%). All ten G10 currencies are now designed (§3.13 SATNOK
   completes the set). Prototype and oracle
   diversity review still pending.
@@ -132,6 +147,20 @@
   than Wise's 0.39% fee), and the last of the G10 set: all ten G10
   currencies are now designed. Prototype and oracle diversity review
   still pending.
+- SATMXN design complete December 2026 (WHITEPAPER.md §3.14,
+  verified in `simulate.py`): Banxico FIX settlement (average of
+  wholesale quotes for settlement in 48 hours, announced from 12:00
+  Mexico City time — the FIX determined 9 December is 19.7590 but
+  settles obligations on 11 December, the slowest fix in the paper),
+  vault math at BTC/MXN 974,951.15 on the 9 December BTC close
+  (US$ 49,342.13), cost proof at USD/MXN 19.7590 (bank
+  Mex$ 189,100.00 vs AMM Mex$ 197,491.21 — saving +Mex$ 8,391.21,
+  about US$ 424.68, the second-largest in the paper). The peso is the
+  first section priced at the day's close rather than a round live
+  level, the first whose fix is a legally binding settlement rate
+  with a two-day lag, and the widest 30-day range in the paper
+  (−6.78% to +0.47%). Prototype and oracle diversity review still
+  pending.
 - No further scaling without a second audit after any material change
   to the oracle set, rollup, or DLC library.
 
