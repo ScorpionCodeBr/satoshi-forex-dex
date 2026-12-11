@@ -82,7 +82,7 @@ em `prototype/WP1_ENVIRONMENT.md`):
 | APIs públicas | As APIs Signet da `blockstream.info` e da `mempool.space` respondem (altura 334559 na checagem); a mempool.space expirou duas vezes na mesma manhã — tratá-la como instável, manter os dois endpoints. |
 | Carteiras `sfd-user`, `sfd-hp` | Criadas, carregadas, sem fundos (0,00000000 BTC). Endereços em `prototype/WP1_ENVIRONMENT.md`. |
 | Moedas da faucet | **Ainda não recebidas — o bloqueador imediato.** Precisa de navegador (captcha Turnstile). Ver WP1. |
-| Biblioteca DLC | Avaliada em 2026-12-10 (compartilhada com a execução do SATD — mesma toolchain, mesmo desenho Taproot da especificação): o `rust-dlc` 0.8 não compila de ponta a ponta aqui (o `dlc-manager` falha no rustc 1.100.1 via `lightning` 0.0.125) e sua maquinaria de CETs é ECDSA, não a Schnorr da especificação. Nenhuma escolha de biblioteca feita; o próximo passo é uma assinatura adaptadora Schnorr com o módulo adaptador do `musig2`. Ver `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`. |
+| Biblioteca DLC | Avaliada em 2026-12-10 (compartilhada com a execução do SATD — mesma toolchain, mesmo desenho Taproot da especificação): o `rust-dlc` 0.8 não compila de ponta a ponta aqui (o `dlc-manager` falha no rustc 1.100.1 via `lightning` 0.0.125) e sua maquinaria de CETs é ECDSA, não a Schnorr da especificação. Nenhuma escolha de biblioteca feita; o protótipo de assinatura adaptadora Schnorr está pronto em 2026-12-10 (`sfd-vault/src/adaptor.rs`, 7 testes — ver WP2). Ver `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`. |
 
 Registro da instalação e evidências do bloqueio de saída P2P:
 `~/workspace/satoshi-dollar/prototype/SIGNET_ENV_SETUP.md`.
@@ -101,8 +101,8 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2: termos dos cofres, grade de CETs, chaves MuSig2 (construído, 15 testes)
-      src/terms.rs cet.rs keys.rs lib.rs
+    sfd-vault/                           # WP2: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras (construído, 22 testes)
+      src/terms.rs cet.rs keys.rs adaptor.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação (a construir)
     cli.py                               # WP4: driver do ciclo de vida (a construir)
@@ -153,7 +153,7 @@ transação pela API pública.
 ### WP2 — Termos dos cofres e geração de CETs
 
 **Estado: crate de cofres pronta em 2026-12-10 (`prototype/sfd-vault`,
-15 testes Rust, clippy + fmt limpos).** `VaultTerms` em satoshis
+22 testes Rust, clippy + fmt limpos).** `VaultTerms` em satoshis
 inteiros (id do cofre com a moeda marcada, para um cofre SATUSD e um
 SATEUR nunca colidirem) e a grade de CETs de 301 para os dois cofres
 do protótipo reproduzem cada linha de liquidação da seção 3.3 dentro
@@ -179,9 +179,21 @@ especificação — ver
 `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`): o
 `rust-dlc` 0.8 não compila de ponta a ponta aqui e sua maquinaria de
 CETs é ECDSA, não Schnorr, então não é um vai. Nenhuma escolha de
-biblioteca é feita: o próximo passo é prototipar uma assinatura
-adaptadora Schnorr com o módulo adaptador do `musig2` contra uma
-única CET.
+biblioteca é feita. O protótipo de assinatura adaptadora Schnorr
+está pronto em 2026-12-10 (`sfd-vault/src/adaptor.rs`, 7 testes, o
+mesmo desenho de código do `satd-vault/src/adaptor.rs` da execução do
+SATD): as duas partes assinam de forma adaptadora a CET de +10% de
+cada cofre sob a chave agregada MuSig2, cifrada sob o ponto
+adaptador do oráculo; a assinatura adaptadora verifica, adaptar com
+o segredo do oráculo produz uma assinatura Schnorr BIP-340 válida, e
+o par revela o segredo do oráculo. A assinatura do SATUSD não
+verifica contra a mensagem do SATEUR (mesmo degrau, id de cofre
+diferente — a marca da moeda está no hash), e mover o pagamento em
+um satoshi quebra a mensagem. A mensagem assinada ainda é a mensagem
+protótipo da CET (SHA-256 da codificação canônica da CET), não o
+sighash BIP-341 da transação da CET: o próximo passo do WP2 é o
+construtor manual de CETs que assina o sighash real, depois o WP3
+(serviço do oráculo).
 
 Cofres do protótipo (taxas de projeto da WHITEPAPER.md §3.3):
 
@@ -352,7 +364,7 @@ navegador, não de uma decisão.
       confirmado.
 - [x] Tabelas de CETs do SATUSD + SATEUR geradas, conferindo com as
       linhas do `simulate.py` dentro de 1 satoshi (crate do WP2,
-      2026-12-10 — 15 testes Rust).
+      2026-12-10 — 22 testes Rust).
 - [ ] Serviço de atestação de oráculo único assina e verifica;
       preços atestados conferem com checagens independentes dentro de
       0,5%.
@@ -372,9 +384,10 @@ navegador, não de uma decisão.
 Os números deste plano são verificados, não afirmados: `simulate.py`
 com saída 0 (149 verificações, incluindo a seção do protótipo),
 `scripts/audit_currency_math.py` passa 167 checagens independentes em
-Decimal nos desenhos das moedas, e `prototype/sfd-vault` passa 15
+Decimal nos desenhos das moedas, e `prototype/sfd-vault` passa 22
 testes Rust (tabelas de CETs dos dois cofres dentro de 1 satoshi do
-`simulate.py`, aporte da rolagem dentro de 1 sat). O que a Fase 1
+`simulate.py`, aporte da rolagem dentro de 1 sat, assinaturas
+adaptadoras indo e voltando na CET de +10% dos dois cofres). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.
