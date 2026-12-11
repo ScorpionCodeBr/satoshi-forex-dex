@@ -126,7 +126,7 @@ de taxas de € 44,66 — tudo igual ao paper.
 | [simulate.py](simulate.py) | Simulação multi-moeda (verificada) |
 | [PHASE1_PLAN.pt-BR.md](PHASE1_PLAN.pt-BR.md) | Plano da Fase 1: protótipo DLC na Signet (SATUSD + SATEUR, oráculo único, rolagem manual) |
 | [prototype/WP1_ENVIRONMENT.md](prototype/WP1_ENVIRONMENT.md) | Estado do ambiente do WP1 (nó Signet, carteiras, faucet) |
-| [prototype/sfd-vault/](prototype/sfd-vault/) | Crate de cofres do WP2: termos, grade de CETs de 301, chaves MuSig2 (15 testes Rust) |
+| [prototype/sfd-vault/](prototype/sfd-vault/) | Crate de cofres do WP2: termos, grade de CETs de 301, chaves MuSig2, assinaturas adaptadoras (22 testes Rust) |
 | [prototype/README.md](prototype/README.md) | Estado do protótipo e números |
 | [scripts/check_signet_env.py](scripts/check_signet_env.py) | Checagem de ambiente do WP1 (`--self-test` incluído) |
 | [LICENSE](LICENSE) | MIT |

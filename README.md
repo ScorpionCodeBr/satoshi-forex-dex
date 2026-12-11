@@ -124,7 +124,7 @@ the € 44.66 fee total — all matching the whitepaper.
 | [simulate.py](simulate.py) | Multi-currency simulation (verified) |
 | [PHASE1_PLAN.md](PHASE1_PLAN.md) | Phase 1 plan: Signet DLC prototype (SATUSD + SATEUR, single oracle, manual roll) |
 | [prototype/WP1_ENVIRONMENT.md](prototype/WP1_ENVIRONMENT.md) | WP1 environment state (Signet node, wallets, faucet) |
-| [prototype/sfd-vault/](prototype/sfd-vault/) | WP2 vault crate: terms, 301-CET grid, MuSig2 keys (15 Rust tests) |
+| [prototype/sfd-vault/](prototype/sfd-vault/) | WP2 vault crate: terms, 301-CET grid, MuSig2 keys, adaptor signatures (22 Rust tests) |
 | [prototype/README.md](prototype/README.md) | Prototype status and numbers |
 | [scripts/check_signet_env.py](scripts/check_signet_env.py) | WP1 environment check (`--self-test` included) |
 | [LICENSE](LICENSE) | MIT |

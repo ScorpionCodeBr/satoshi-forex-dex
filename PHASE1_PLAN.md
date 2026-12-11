@@ -78,7 +78,7 @@ prototypes. Status at the time of writing (2026-12-10, recorded in
 | Public APIs | `blockstream.info` and `mempool.space` Signet APIs both answer (tip 334559 at the check); mempool.space timed out twice the same morning — treat it as flaky, keep both endpoints. |
 | Wallets `sfd-user`, `sfd-hp` | Created, loaded, unfunded (0.00000000 BTC). Addresses in `prototype/WP1_ENVIRONMENT.md`. |
 | Faucet coins | **Not yet received — the immediate blocker.** Needs a browser (Turnstile captcha). See WP1. |
-| DLC library | Evaluated 2026-12-10 (shared with the SATD run — same toolchain, same Taproot spec shape): `rust-dlc` 0.8 does not build end to end here (`dlc-manager` fails on rustc 1.100.1 via `lightning` 0.0.125) and its CET machinery is ECDSA, not the spec's Schnorr. No library choice made; the next step is one Schnorr adaptor signature with the `musig2` adaptor module. See `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`. |
+| DLC library | Evaluated 2026-12-10 (shared with the SATD run — same toolchain, same Taproot spec shape): `rust-dlc` 0.8 does not build end to end here (`dlc-manager` fails on rustc 1.100.1 via `lightning` 0.0.125) and its CET machinery is ECDSA, not the spec's Schnorr. No library choice made; the Schnorr adaptor prototype is done 2026-12-10 (`sfd-vault/src/adaptor.rs`, 7 tests — see WP2). See `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`. |
 
 Install record and P2P-egress evidence:
 `~/workspace/satoshi-dollar/prototype/SIGNET_ENV_SETUP.md`.
@@ -97,8 +97,8 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2: vault terms, CET grid, MuSig2 keys (built, 15 tests)
-      src/terms.rs cet.rs keys.rs lib.rs
+    sfd-vault/                           # WP2: vault terms, CET grid, MuSig2 keys, adaptor signatures (built, 22 tests)
+      src/terms.rs cet.rs keys.rs adaptor.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service (to be built)
     cli.py                               # WP4: lifecycle driver (to be built)
@@ -143,7 +143,7 @@ the public API.
 
 ### WP2 — Vault terms and CET generation
 
-**Status: vault crate done 2026-12-10 (`prototype/sfd-vault`, 15 Rust
+**Status: vault crate done 2026-12-10 (`prototype/sfd-vault`, 22 Rust
 tests, clippy + fmt clean).** `VaultTerms` in integer satoshis
 (currency-tagged vault id, so a SATUSD vault and a SATEUR vault can
 never collide) and the 301-CET payout grid for both prototype vaults
@@ -167,9 +167,21 @@ The library evaluation is done and shared with the SATD run (same
 toolchain, same Taproot spec shape — see
 `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`):
 `rust-dlc` 0.8 does not build end to end here and its CET machinery
-is ECDSA, not Schnorr, so it is not a go. No library choice is made:
-the next step is prototyping one Schnorr adaptor signature with the
-`musig2` adaptor module against a single CET.
+is ECDSA, not Schnorr, so it is not a go. No library choice is made.
+The Schnorr adaptor prototype is done 2026-12-10
+(`sfd-vault/src/adaptor.rs`, 7 tests, same code shape as the SATD
+run's `satd-vault/src/adaptor.rs`): both parties adaptor-sign the
++10% CET of each vault under the MuSig2 aggregate key, encrypted
+under the oracle adaptor point; the adaptor signature verifies,
+adapting with the oracle secret yields a valid BIP-340 Schnorr
+signature, and the pair reveals the oracle secret. The SATUSD
+signature does not verify against the SATEUR message (same step,
+different vault id — the currency tag is in the hash), and a
+one-satoshi payout move breaks the message. The signed message is
+still the prototype CET message (SHA-256 of the canonical CET
+encoding), not the BIP-341 sighash of the CET transaction: the next
+WP2 step is the hand-rolled CET builder that signs the real sighash,
+then WP3 (oracle service).
 
 Prototype vaults (design rates from WHITEPAPER.md §3.3):
 
@@ -326,7 +338,7 @@ listed in §2 — and the faucet, which needs a browser, not a decision.
 
 - [ ] Both wallets funded from the faucet; test payment confirmed.
 - [x] CET tables for SATUSD + SATEUR generated, matching `simulate.py`
-      rows within 1 satoshi (WP2 crate, 2026-12-10 — 15 Rust tests).
+      rows within 1 satoshi (WP2 crate, 2026-12-10 — 22 Rust tests).
 - [ ] Single-oracle attestation service signs and verifies; attested
       prices match independent checks within 0.5%.
 - [ ] Both vaults funded and settled on Signet; payouts match the
@@ -343,9 +355,10 @@ listed in §2 — and the faucet, which needs a browser, not a decision.
 The numbers in this plan are verified, not asserted: `simulate.py`
 exit 0 (149 asserts, including the prototype section),
 `scripts/audit_currency_math.py` passes 167 independent Decimal
-checks on the currency designs, and `prototype/sfd-vault` passes 15
+checks on the currency designs, and `prototype/sfd-vault` passes 22
 Rust tests (CET tables for both vaults within 1 satoshi of
-`simulate.py`, roll top-up within 1 sat). What Phase 1 has not done
+`simulate.py`, roll top-up within 1 sat, adaptor signatures
+round-tripping on the +10% CET of both vaults). What Phase 1 has not done
 — funding, settlement, roll on Signet — is listed as open in every
 work package above. Nothing in this plan upgrades a target to a
 result.

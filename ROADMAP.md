@@ -23,13 +23,18 @@
   block 0 (P2P egress blocked on this VM; public Signet API is the
   chain view), wallets `sfd-user` / `sfd-hp` created and unfunded.
   Faucet coins are the immediate blocker (needs a browser). WP2 vault
-  crate done (`prototype/sfd-vault`, 15 Rust tests): CET tables for
+  crate done (`prototype/sfd-vault`, 22 Rust tests): CET tables for
   both vaults reproduce the §3.3 rows within 1 satoshi of
   `simulate.py`, manual-roll top-up 102,858 sats on the SATEUR vault;
-  rust-dlc 0.8 evaluated (shared with SATD) — not a go, the Schnorr
-  adaptor-signature prototype is next. Prototype scale US$ 100 /
-  €100, funding need 0.00241111 BTC per wallet, all verified in
-  `simulate.py` (149 asserts, exit 0). No vault has run on Signet yet.
+  rust-dlc 0.8 evaluated (shared with SATD) — not a go — and the
+  Schnorr adaptor-signature prototype is done 2026-12-10 (7 tests:
+  both parties adaptor-sign the +10% CET of each vault, adapt with
+  the oracle secret into a valid BIP-340 signature; the SATUSD
+  signature does not verify on the SATEUR message). Next: the
+  hand-rolled CET builder signing the real BIP-341 sighash, then WP3
+  (oracle service). Prototype scale US$ 100 / €100, funding need
+  0.00241111 BTC per wallet, all verified in `simulate.py`
+  (149 asserts, exit 0). No vault has run on Signet yet.
 
 ## Phase 2 — Threshold oracle + rollup testnet
 
