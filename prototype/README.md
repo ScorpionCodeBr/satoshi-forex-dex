@@ -183,6 +183,14 @@ prototype/
   against the tweaked aggregate key. Earlier locktime, moved fees,
   final sequence, another script's funding, wrong outpoint, and
   the other vault's signature are refused.
+- **Refund completion built 2026-12-13**
+  (`sfd-vault/src/tx.rs::complete_signed_refund`, 2 tests — 57 Rust
+  total): verify-then-witness for the refund, mirroring
+  `complete_cet` — the regtest example previously hand-attached
+  the witness with no verification. Zero total fee (non-relaying),
+  earlier agreed locktime, and one-satoshi redirects are refused;
+  locktime/sequence/outputs are preserved (154 vB signed). The
+  regtest example now completes through this function.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222

@@ -26,9 +26,10 @@ use bitcoin::{
 };
 use secp256k1::{Keypair, PublicKey, Secp256k1, SecretKey};
 use sfd_vault::{
-    adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet, funding_address,
-    funding_txout, oracle_attestation_secret, payout_script_pubkey, presign_all_cets,
-    roll_top_up_sats, sign_refund_tx, tap_tweak, Currency, VaultTerms,
+    adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet,
+    complete_signed_refund, funding_address, funding_txout, oracle_attestation_secret,
+    payout_script_pubkey, presign_all_cets, roll_top_up_sats, sign_refund_tx, tap_tweak, Currency,
+    VaultTerms,
 };
 use std::str::FromStr;
 
@@ -169,14 +170,17 @@ fn main() {
             let fee_each: u64 = args[5].parse().expect("fee each");
             let internal = aggregate_internal_key(&user_pk, &hp_pk).expect("aggregate");
             let funding = funding_txout(&t, &internal).expect("funding txout");
-            let (mut tx, sig) = sign_refund_tx(
+            let (tx, sig) = sign_refund_tx(
                 &user_sk, &hp_sk, &t, outpoint, &funding, locktime, fee_each, fee_each, [0x33; 32],
                 [0x44; 32],
             )
             .expect("sign refund");
-            tx.input[0].witness = bitcoin::Witness::from_slice(&[
-                secp256k1::schnorr::Signature::from(sig.compact()).to_byte_array(),
-            ]);
+            // Verify-then-witness, never hand-attached: the same gate
+            // a receiving party runs before funding.
+            let tx = complete_signed_refund(
+                &tx, &sig, &t, outpoint, &funding, locktime, fee_each, fee_each,
+            )
+            .expect("complete verified refund");
             println!("tx_hex={}", serialize_hex(&tx));
             println!("each_sats={}", t.collateral_sats - fee_each);
         }

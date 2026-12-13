@@ -504,6 +504,22 @@ move, final sequence, an attached witness, another script's
 funding output, the wrong outpoint, and the other vault's refund
 signature.
 
+Completion now goes through that gate, 2026-12-13
+(`tx.rs::complete_signed_refund`, 2 tests — 57 Rust total): the
+only code attaching the refund witness was the regtest example,
+doing so by hand with no verification, so a wrong refund would
+surface as a consensus rejection only after the oracle had gone
+silent — exactly when the refund is the only exit. Completion
+runs `verify_signed_refund` first and only then attaches the
+64-byte key-path witness, preserving locktime, sequence, and
+outputs (154 vB signed, both vaults); a zero total fee is refused
+rather than handed back as broadcast-ready (it would not relay,
+mirroring `complete_cet`'s floor guard — one side may pay zero if
+the other covers the fee), as are an earlier agreed locktime and
+a one-satoshi redirect. The regtest example now completes its
+refund through this function instead of hand-attaching the
+witness.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -652,7 +668,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2 (55 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2 (57 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

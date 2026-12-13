@@ -1168,6 +1168,58 @@ pub fn verify_signed_refund(
     })
 }
 
+/// Complete a verified co-signed refund into a broadcast-ready
+/// transaction — the refund counterpart of `complete_cet`.
+///
+/// Until now the only code attaching the refund witness was the
+/// regtest example, which did so by hand with no verification: a
+/// caller holding a wrong refund (earlier locktime, redirected
+/// outputs, another vault's signature) would only learn it from
+/// consensus rejection after the oracle had already gone silent —
+/// exactly when the refund is the only exit. This runs
+/// `verify_signed_refund` first (no secrets: rebuilt refund for the
+/// agreed locktime/fee shares/outpoint, funding output is this
+/// vault's `2 * C` Taproot output, signature under the tweaked
+/// aggregate key) and only then attaches the 64-byte key-path
+/// witness. A zero total fee is refused rather than handed back as
+/// "broadcast-ready": it would not relay, mirroring `complete_cet`'s
+/// floor guard (one side may pay zero if the other covers the fee).
+/// The locktime is preserved untouched — the result is non-final
+/// until `refund_locktime`, by design. This function broadcasts
+/// nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn complete_signed_refund(
+    tx: &Transaction,
+    sig: &LiftedSignature,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_output: &TxOut,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+) -> Result<Transaction, TxError> {
+    verify_signed_refund(
+        tx,
+        sig,
+        terms,
+        funding_outpoint,
+        funding_output,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    if user_fee_sats + hp_fee_sats == 0 {
+        return Err(TxError::InvalidTransaction(
+            "refund carries no fee and would not relay; at least one              side must carry a fee share"
+                .to_string(),
+        ));
+    }
+    let sig_bytes: [u8; 64] = secp256k1::schnorr::Signature::from(sig.compact()).to_byte_array();
+    let mut completed = tx.clone();
+    completed.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
+    Ok(completed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2189,6 +2241,143 @@ mod tests {
         assert!(verify_signed_refund(
             &tx,
             &other_sig,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn complete_signed_refund_attaches_witness_after_verification() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let funding = funding_for(&terms);
+            let locktime = (terms.maturity + 86_400) as u32;
+            let (tx, sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+                [0x33; 32],
+                [0x44; 32],
+            )
+            .expect("refund co-signing works");
+            let done = complete_signed_refund(
+                &tx,
+                &sig,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .expect("verified refund completes");
+            // Only the witness changed: locktime, sequence, outputs kept.
+            assert_eq!(done.lock_time, tx.lock_time);
+            assert_eq!(done.input[0].sequence, Sequence(0xFFFF_FFFE));
+            assert_eq!(done.output, tx.output);
+            assert_eq!(done.input[0].witness.len(), 1);
+            assert_eq!(done.input[0].witness[0].len(), 64);
+            assert_eq!(done.vsize(), 154);
+            // One side may carry the whole fee.
+            let (tx2, sig2) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                200,
+                0,
+                [0x35; 32],
+                [0x46; 32],
+            )
+            .expect("refund co-signing works");
+            assert!(complete_signed_refund(
+                &tx2,
+                &sig2,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                200,
+                0,
+            )
+            .is_ok());
+        }
+    }
+
+    #[test]
+    fn complete_signed_refund_refuses_zero_fee_and_tampered() {
+        let terms = sateur_prototype();
+        let funding = funding_for(&terms);
+        let locktime = (terms.maturity + 86_400) as u32;
+        // Zero total fee verifies as agreed terms but must not be
+        // handed back as broadcast-ready (it would not relay).
+        let (tx0, sig0) = sign_refund_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            0,
+            0,
+            [0x33; 32],
+            [0x44; 32],
+        )
+        .expect("refund co-signing works");
+        assert!(complete_signed_refund(
+            &tx0,
+            &sig0,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            0,
+            0,
+        )
+        .is_err());
+        let (tx, sig) = sign_refund_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
+            [0x33; 32],
+            [0x44; 32],
+        )
+        .expect("refund co-signing works");
+        // Earlier agreed locktime than signed, and a 1-sat redirect:
+        // verification runs before any witness is attached.
+        assert!(complete_signed_refund(
+            &tx,
+            &sig,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime - 86_400,
+            100,
+            100,
+        )
+        .is_err());
+        let mut moved = tx.clone();
+        moved.output[0].value = Amount::from_sat(moved.output[0].value.to_sat() - 1);
+        moved.output[1].value = Amount::from_sat(moved.output[1].value.to_sat() + 1);
+        assert!(complete_signed_refund(
+            &moved,
+            &sig,
             &terms,
             funding_outpoint(),
             &funding,

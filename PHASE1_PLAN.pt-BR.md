@@ -550,6 +550,22 @@ payout, sequência final, testemunha anexada, saída de
 financiamento de outro script, outpoint errado e a assinatura de
 reembolso do outro cofre.
 
+A conclusão agora passa por esse portão, 2026-12-13
+(`tx.rs::complete_signed_refund`, 2 testes — 57 Rust no total): o
+único código que anexava a testemunha do reembolso era o exemplo
+regtest, fazendo isso à mão sem verificação, então um reembolso
+errado apareceria como rejeição de consenso só depois que o
+oráculo ficasse em silêncio — exatamente quando o reembolso é a
+única saída. A conclusão roda `verify_signed_refund` primeiro e
+só então anexa a testemunha key-path de 64 bytes, preservando
+locktime, sequência e saídas (154 vB assinado, os dois cofres);
+taxa total zero é recusada em vez de entregue como pronta para
+broadcast (não propagaria, espelhando a guarda de piso do
+`complete_cet` — um lado pode pagar zero se o outro cobrir a
+taxa), assim como locktime acordado mais cedo e redirecionamento
+de um satoshi. O exemplo regtest agora conclui seu reembolso por
+essa função em vez de anexar a testemunha à mão.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -715,7 +731,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2 (55 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2 (57 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
