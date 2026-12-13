@@ -141,7 +141,17 @@ fn main() {
                     .to_byte_array()]);
                 tx
             } else {
-                complete_cet(target, &funding, &user_pk, &hp_pk, &revealed).expect("complete CET")
+                complete_cet(
+                    target,
+                    &t,
+                    &pubkey(&oracle_sk),
+                    &pubkey(&nonce_sk),
+                    outpoint,
+                    &funding,
+                    fee,
+                    &revealed,
+                )
+                .expect("complete CET")
             };
             println!("tx_hex={}", serialize_hex(&tx));
             println!("user_sats={}", target.payout.user_sats);

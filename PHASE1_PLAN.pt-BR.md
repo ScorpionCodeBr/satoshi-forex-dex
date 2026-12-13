@@ -657,7 +657,15 @@ ou não cobre saídas + a taxa registrada exatamente é recusada,
 uma CET já assinada é recusada, e uma CET sem taxa ou abaixo do
 dust é recusada em vez de devolvida como pronta para broadcast —
 o que mantém a CET do piso inconcluível até a questão aberta de
-quem paga no piso ser decidida. Medido na CET de +10% do SATUSD
+quem paga no piso ser decidida. Desde 2026-12-13 a conclusão
+também é vinculada ao acordo (68 testes Rust no total): ela
+re-deriva a linha da grade, a taxa acordada limitada à parte do
+HP, o ponto de resultado do oráculo do passo e a CET reconstruída
+para o outpoint de financiamento acordado antes de anexar a
+testemunha — antes ela não recebia os termos e checava só a
+consistência interna, então uma CET pré-assinada com dez vezes a
+taxa acordada, ou a CET do outro cofre entre as mesmas partes,
+concluía tão bem quanto a acordada. Medido na CET de +10% do SATUSD
 com taxa de 200 sats: 154 vB, usuário 101.010 sats (a linha exata
 da seção 3.3), HP 121.212 − 200. Não transmite nada; o WP5
 on-chain continua esperando moedas da faucet.
@@ -993,7 +1001,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2 (67 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1 (68 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

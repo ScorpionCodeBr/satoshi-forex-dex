@@ -229,6 +229,18 @@ prototype/
   the supplied UTXOs exactly, not that they exist or are unspent —
   take your own inputs from your own wallet or the corroborated
   chain view, never from the received PSBT.
+- **Terms-bound CET completion done 2026-12-13**
+  (`sfd-vault/src/tx.rs::complete_cet`, 1 test — 68 Rust total):
+  completion was the one completer not bound to the agreement —
+  it took no terms and checked only internal consistency, so a
+  CET pre-signed at ten times the agreed fee, an edited payout
+  record, or the other vault's CET between the same parties
+  completed as happily as the agreed one. It now re-derives the
+  grid row, agreed fee capped at the HP share, the step's oracle
+  outcome point, and the rebuilt CET for the agreed funding
+  outpoint/output before attaching the witness, mirroring
+  `complete_signed_refund`. The regtest example completes through
+  the bound signature.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

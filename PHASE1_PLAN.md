@@ -600,7 +600,14 @@ recorded fee exactly is refused, an already-signed CET is
 refused, and a zero-fee or below-dust CET is refused rather than
 handed back as broadcast-ready — which keeps the floor CET
 uncompletable until the open who-pays-at-the-floor question is
-decided. Measured on the +10% SATUSD CET with a 200-sat fee:
+decided. Since 2026-12-13 completion is also bound to the
+agreement (68 Rust total): it re-derives the grid row, the agreed
+fee capped at the HP share, the step's oracle outcome point, and
+the rebuilt CET for the agreed funding outpoint before attaching
+the witness — previously it took no terms and checked only
+internal consistency, so a CET pre-signed at ten times the agreed
+fee, or the other vault's CET between the same parties, completed
+as happily as the agreed one. Measured on the +10% SATUSD CET with a 200-sat fee:
 154 vB, user 101,010 sats (the exact section 3.3 row), HP
 121,212 − 200. It broadcasts nothing; WP5 on chain still waits
 for faucet coins.
@@ -906,7 +913,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2 (67 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1 (68 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
