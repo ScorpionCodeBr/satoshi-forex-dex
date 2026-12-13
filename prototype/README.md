@@ -289,6 +289,20 @@ prototype/
   swapped/corrupted signatures and header tampering refuse at
   load. Whole exchange tested as bytes only; attested CET and
   refund complete from the reloaded set. No secret material.
+- **Final funding-transaction verification done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_final_funding_tx`, 2 tests — 78
+  Rust total): the unsigned PSBT had a receiving gate, but the
+  finalized transaction coming back from two wallets'
+  `walletprocesspsbt` + `combinepsbt` + `finalizepsbt` had none —
+  a redirected change or 1-sat fee shave there moves the txid off
+  the outpoint the CET grid and refund were pre-signed against.
+  Secret-free: agreed tx re-derived, witness-stripped received tx
+  must equal it exactly, and every witness must spend its agreed
+  UTXO under a full-commitment sighash (P2WPKH `[DER||0x01,
+  pubkey]` low-S over BIP 143; P2TR one 64-byte
+  `SIGHASH_DEFAULT` over BIP 341). Weaker sighash bytes and other
+  witness programs (P2WSH) refused by name; unsigned/half-signed,
+  RBF sequence, swapped witnesses, foreign pubkey refused.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

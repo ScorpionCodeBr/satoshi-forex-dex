@@ -770,6 +770,32 @@ bytes only and complete the attested +10% CET and the refund
 from the reloaded set (154 vB each). No secret material in the
 encoding.
 
+The finalized funding transaction now has a pre-broadcast gate,
+2026-12-13 (`tx.rs::verify_final_funding_tx`, 2 tests — 78 Rust
+total): `verify_funding_psbt` checked the unsigned PSBT before
+either wallet signed, but the transaction that actually gets
+broadcast returns from `walletprocesspsbt` on two machines,
+`combinepsbt`, and `finalizepsbt`, and nothing checked that
+return path — a redirected change output or a one-satoshi fee
+shave there would move the txid (computed without witnesses) off
+the outpoint the whole CET grid and the refund were pre-signed
+against, or surface only as a broadcast failure. With no secrets,
+the agreed unsigned transaction is re-derived and the received
+transaction with witnesses stripped must equal it exactly; every
+input witness must then actually spend its agreed UTXO under a
+full-commitment sighash — P2WPKH (the WP1 wallets' shape) exactly
+`[DER signature || 0x01, compressed pubkey]` hashing to the spent
+program, low-S, verifying over the BIP 143 sighash; P2TR exactly
+one 64-byte `SIGHASH_DEFAULT` signature verifying over the BIP 341
+sighash. A weaker sighash byte is refused by name even when the
+signature verifies, and any other witness program (P2WSH, future
+versions) is refused as unsupported rather than waved through.
+Refused by test: unsigned and half-signed returns, redirected
+change, fee shave, RBF sequence, swapped witnesses, foreign
+pubkey, `0x83` sighash byte, P2WSH input. Same honest limit as
+the PSBT gate: agreed UTXOs are proven spent as agreed, not
+proven to exist or be unspent.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -990,7 +1016,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3 (76 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2 (78 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

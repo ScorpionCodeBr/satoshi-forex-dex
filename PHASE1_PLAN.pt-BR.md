@@ -843,6 +843,35 @@ concluem o CET atestado de +10% e o reembolso a partir do
 conjunto recarregado (154 vB cada). Nenhum material secreto na
 codificação.
 
+A transação de financiamento finalizada agora tem um portão
+pré-broadcast, 2026-12-13 (`tx.rs::verify_final_funding_tx`, 2
+testes — 78 testes Rust no total): `verify_funding_psbt` conferia
+o PSBT não assinado antes de qualquer carteira assinar, mas a
+transação que de fato vai ao broadcast volta de
+`walletprocesspsbt` em duas máquinas, `combinepsbt` e
+`finalizepsbt`, e nada conferia esse caminho de volta — um troco
+redirecionado ou um satoshi raspado para a taxa ali moveria o
+txid (calculado sem witnesses) para fora do outpoint contra o
+qual a grade inteira de CETs e o reembolso foram pré-assinados,
+ou apareceria só como falha de broadcast. Sem segredos, a
+transação não assinada acordada é re-derivada e a transação
+recebida, sem os witnesses, tem de ser exatamente igual a ela;
+cada witness de entrada tem então de gastar de fato o seu UTXO
+acordado sob um sighash de compromisso total — P2WPKH (o formato
+das carteiras do WP1) exatamente `[assinatura DER || 0x01, chave
+pública comprimida]` com hash igual ao programa gasto, low-S,
+verificando sobre o sighash BIP 143; P2TR exatamente uma
+assinatura de 64 bytes `SIGHASH_DEFAULT` verificando sobre o
+sighash BIP 341. Um byte de sighash mais fraco é recusado pelo
+nome mesmo quando a assinatura verifica, e qualquer outro
+programa witness (P2WSH, versões futuras) é recusado como não
+suportado em vez de passar sem verificação. Recusados por teste:
+retornos não assinado e meio-assinado, troco redirecionado,
+raspa na taxa, sequência RBF, witnesses trocados, chave pública
+estranha, byte de sighash `0x83`, entrada P2WSH. Mesmo limite
+honesto do portão do PSBT: prova-se que os UTXOs acordados são
+gastos como acordado, não que existam ou estejam não gastos.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1088,7 +1117,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3 (76 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2 (78 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

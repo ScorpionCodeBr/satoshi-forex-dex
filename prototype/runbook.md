@@ -137,7 +137,10 @@ construction exists since 2026-12-13 (`funding_psbt` in
 fixed as the funding output, per-side collateral + explicit fee
 shares, duplicate-UTXO and dust-change refusals); what remains
 once coins arrive is signing it in both wallets
-(`walletprocesspsbt`), combining, finalizing, broadcasting via
+(`walletprocesspsbt`), combining, finalizing, verifying the
+finalized transaction with `verify_final_funding_tx` (agreed tx
+re-derived, every witness checked — never broadcast a finalizer
+return that has not passed it), broadcasting via
 the public API, and the CET broadcast. The CET builder is the
 same file (137 vB unsigned / 154 vB signed, BIP-341 sighash
 verified two ways). Record every txid in the ledger and in this
