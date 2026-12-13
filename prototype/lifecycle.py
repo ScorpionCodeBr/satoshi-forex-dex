@@ -57,7 +57,20 @@
 # fee must recompute exactly from currency/P0/mint/keys/created_at
 # (legacy entries are judged on the fields they carry) -- and
 # status() flags mismatches as mint_record_mismatch_vaults while
-# settle/roll/cross-check refuse a mismatched vault.
+# settle/roll/cross-check refuse a mismatched vault. The same held
+# for the close record itself: rewriting a settlement's payouts
+# (user 222,222 / HP 0 on the prototype SATUSD vault) and
+# recomputing the chain replayed cleanly, cross-check still
+# passed, and a second hand-appended close silently overwrote the
+# first in replay. Every settle/roll record therefore re-derives
+# too -- currency, CET step/price/payouts, exact split, grid
+# deviation and recorded redeem fee from the mint terms and the
+# attested price, signer equal to the oracle key pinned before
+# the close, no second close, no close of an unminted vault, and
+# for a roll the new P0/collateral/top-up/excess figures plus a
+# successor mint that matches them. status() flags mismatches as
+# close_record_mismatch_vaults; cross-check refuses them and a
+# successor vault of a mismatched roll cannot close.
 #
 # Signet only. No mainnet, no token, no real funds.
 
@@ -314,6 +327,142 @@ class Ledger:
                 bad.append(label)
         return sorted(set(bad))
 
+    def close_record_mismatches(self):
+        """Vault ids whose settle/roll record does not re-derive.
+
+        The settlement is the payout record WP5/WP6 will be audited
+        against, so it gets the mint treatment: recompute it from
+        the mint terms and the recorded attested price instead of
+        trusting it. A close must name a vault minted earlier in
+        the ledger, in the same currency, not already closed, in
+        dry-run mode with no settlement txid claimed; the signer
+        must be the oracle key pinned before the close (a
+        pre-pinning close has no verifiable signer and mismatches,
+        on top of its oracle_unpinned flag); the attested price
+        must land on the CET grid and reproduce the recorded step,
+        CET price, user/HP payouts, exact split, grid deviation
+        and -- on entries that carry them -- the redeem-fee
+        fields. A roll must additionally record the new P0 (the
+        attested price), the reopened collateral and both sides'
+        top-up/excess exactly, and be followed by a successor
+        mint matching them (same parties/currency/mint, P0 the
+        attested price, rolled_from this vault); a roll whose
+        successor mint is missing is an incomplete roll, not an
+        open vault. What this cannot check: that the attested
+        price really came from the pinned oracle -- the round
+        itself is not stored in the ledger, so that stays the
+        verify_round gate at close time plus the signer recorded
+        here.
+        """
+        bad = []
+        mints = {}       # vault_id -> mint entry, first occurrence
+        mint_index = {}  # vault_id -> entry index of that mint
+        for i, entry in enumerate(self.entries):
+            if entry.get("kind") == "mint" and \
+                    isinstance(entry.get("vault_id"), str) and \
+                    entry["vault_id"] not in mints:
+                mints[entry["vault_id"]] = entry
+                mint_index[entry["vault_id"]] = i
+        minted, closed, pin = set(), set(), None
+        for i, entry in enumerate(self.entries):
+            kind = entry.get("kind")
+            if kind == "pin-oracle":
+                if pin is None:
+                    pin = entry.get("oracle_pubkey")
+                continue
+            if kind == "mint":
+                if isinstance(entry.get("vault_id"), str):
+                    minted.add(entry["vault_id"])
+                continue
+            if kind not in ("settle", "roll"):
+                continue
+            vid = entry.get("vault_id")
+            label = vid if isinstance(vid, str) else repr(vid)
+            try:
+                mint = mints[vid]
+                s = entry["settlement"]
+                p1 = s["attested_price_cents"]
+                signed_at = s["oracle_signed_at"]
+                cet = cet_for_price(mint["p0_cents"],
+                                    mint["mint_cents"],
+                                    mint["total_sats"], p1) \
+                    if type(p1) is int else None
+                exact_user, exact_hp = settle_sats(
+                    mint["total_sats"], mint["mint_cents"], p1) \
+                    if cet is not None else (None, None)
+                fee = fee_sats(cet["user_sats"], REDEEM_FEE_BPS) \
+                    if cet is not None else None
+                ok = (
+                    vid in minted and vid not in closed
+                    and entry.get("mode") == "dry-run"
+                    and entry.get("currency") == mint.get("currency")
+                    and isinstance(s, dict)
+                    and type(p1) is int and p1 > 0
+                    and type(signed_at) is int
+                    and type(mint.get("created_at")) is int
+                    and signed_at >= mint["created_at"]
+                    and pin is not None
+                    and s.get("oracle_pubkey") == pin
+                    and type(s.get("eur_usd_micro")) is int
+                    and s["eur_usd_micro"] > 0
+                    and type(s.get("cross_divergence_bps"))
+                    in (int, float)  # oracle records it as a float
+                    and 0 <= s["cross_divergence_bps"]
+                    <= CROSS_TOLERANCE_BPS
+                    and cet is not None
+                    and s.get("cet_step") == cet["step"]
+                    and s.get("cet_price_cents") == cet["price_cents"]
+                    and s.get("user_sats") == cet["user_sats"]
+                    and s.get("hp_sats") == cet["hp_sats"]
+                    and s.get("exact_user_sats") == exact_user
+                    and s.get("exact_hp_sats") == exact_hp
+                    and s.get("grid_deviation_sats")
+                    == cet["user_sats"] - exact_user
+                    and s.get("redeem_fee_bps", REDEEM_FEE_BPS)
+                    == REDEEM_FEE_BPS
+                    and s.get("redeem_fee_sats", fee) == fee
+                    and s.get("user_net_sats", cet["user_sats"] - fee)
+                    == cet["user_sats"] - fee
+                    and s.get("settlement_txid") is None)
+                if ok and kind == "roll":
+                    new_coll = collateral_sats(p1, mint["mint_cents"])
+                    successor = mints.get(entry.get("new_vault_id"))
+                    ok = (
+                        new_coll > 0
+                        and entry.get("new_vault_id") != vid
+                        and entry.get("new_p0_cents") == p1
+                        and entry.get("new_collateral_sats_per_side")
+                        == new_coll
+                        and entry.get("hp_top_up_sats")
+                        == max(0, new_coll - cet["hp_sats"])
+                        and entry.get("hp_excess_sats")
+                        == max(0, cet["hp_sats"] - new_coll)
+                        and entry.get("user_top_up_sats")
+                        == max(0, new_coll - cet["user_sats"])
+                        and entry.get("user_excess_sats")
+                        == max(0, cet["user_sats"] - new_coll)
+                        and successor is not None
+                        and mint_index[entry["new_vault_id"]] > i
+                        and successor.get("rolled_from") == vid
+                        and successor.get("currency")
+                        == mint.get("currency")
+                        and successor.get("p0_cents") == p1
+                        and successor.get("mint_cents")
+                        == mint.get("mint_cents")
+                        and successor.get("user_pubkey")
+                        == mint.get("user_pubkey")
+                        and successor.get("hp_pubkey")
+                        == mint.get("hp_pubkey")
+                        and successor.get("collateral_sats_per_side")
+                        == new_coll)
+            except (KeyError, TypeError, ValueError):
+                ok = False
+            if isinstance(vid, str):
+                closed.add(vid)
+            if not ok:
+                bad.append(label)
+        return sorted(set(bad))
+
     def status(self):
         """Vaults plus oracle-pinning flags for legacy state."""
         pin = self.pinned_oracle_pubkey()
@@ -350,6 +499,8 @@ class Ledger:
                 "invalid_party_key_vaults": sorted(set(invalid_party)),
                 "mint_record_mismatch_vaults":
                     self.mint_record_mismatches(),
+                "close_record_mismatch_vaults":
+                    self.close_record_mismatches(),
                 "oracle_unpinned_vaults": sorted(set(unpinned)),
                 "oracle_key_mismatch_vaults": sorted(set(mismatch)),
                 "vaults": self.vaults()}
@@ -358,8 +509,8 @@ class Ledger:
         """Reconstruct every vault state by replaying the ledger.
 
         Replay must not crash on a hand-edited record -- status()
-        flags it (mint_record_mismatches / invalid party keys)
-        instead. Missing mint fields replay as None and a
+        flags it (mint/close record mismatches, invalid party
+        keys) instead. Missing mint fields replay as None and a
         settle/roll naming no minted vault is skipped; the guards
         in _open_vault/cross_check refuse to act on either.
         """
@@ -522,6 +673,14 @@ def _open_vault(ledger, vault_id):
             "its terms (vault id/collateral/total/maturity/fee); "
             "refusing to close against an unverified record")
     vault = ledger.vaults().get(vault_id)
+    close_bad = ledger.close_record_mismatches()
+    if vault_id in close_bad or \
+            (vault is not None and vault.get("rolled_from") in close_bad):
+        raise LifecycleError(
+            f"vault {vault_id} close record (or the roll that "
+            "opened it) does not re-derive from the mint terms "
+            "and attested price; refusing to act on an "
+            "unverified settlement record")
     if vault is None:
         raise LifecycleError(f"unknown vault {vault_id}")
     if vault["status"] != "open":
@@ -608,11 +767,14 @@ def cross_check(ledger):
             "cross-check needs one closed SATUSD and one closed "
             f"SATEUR vault; ledger has {sorted(closed) or 'none'}")
     mismatched = [e["vault_id"] for e in closed.values()
-                  if e["vault_id"] in ledger.mint_record_mismatches()]
+                  if e["vault_id"] in ledger.mint_record_mismatches()
+                  or e["vault_id"]
+                  in ledger.close_record_mismatches()]
     if mismatched:
         raise LifecycleError(
-            f"cross-check vault(s) {mismatched} have mint records "
-            "that do not re-derive; refusing the comparison")
+            f"cross-check vault(s) {mismatched} have mint or "
+            "close records that do not re-derive; refusing the "
+            "comparison")
     usd, eur = closed["USD"]["settlement"], closed["EUR"]["settlement"]
     if usd["oracle_signed_at"] != eur["oracle_signed_at"]:
         raise LifecycleError(

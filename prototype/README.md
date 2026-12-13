@@ -124,7 +124,16 @@ prototype/
   recomputed) settle 2,121,210 sats to the HP out of a 222,222-sat
   vault; vault id/collateral/total/maturity/fee now recompute from
   the terms, `status` flags `mint_record_mismatch_vaults`, and
-  settle/roll/cross-check refuse a mismatched vault. Dry-run only:
+  settle/roll/cross-check refuse a mismatched vault. Close
+  records re-derive too 2026-12-13 (44 WP4 tests): a rewritten
+  payout (user 222,222 / HP 0, chain recomputed) replayed cleanly
+  and cross-check still passed, and a second hand-appended close
+  overwrote the first; CET step/price/payouts, exact split, grid
+  deviation, redeem fee, pinned signer and -- for a roll -- the
+  top-up/excess figures and successor mint now recompute from
+  the mint terms and attested price, `status` flags
+  `close_record_mismatch_vaults`, and cross-check / a mismatched
+  roll's successor refuse. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

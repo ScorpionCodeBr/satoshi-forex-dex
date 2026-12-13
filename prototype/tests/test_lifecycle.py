@@ -538,6 +538,107 @@ class OraclePinningTest(unittest.TestCase):
         self.assertIn(vault["vault_id"],
                       ledger.status()["mint_record_mismatch_vaults"])
 
+    def test_tampered_settlement_payout_flagged_cross_refused(self):
+        # The mint guard left the close record trusted: rewriting
+        # the SATUSD payout to user 222,222 / HP 0 and recomputing
+        # the chain replayed cleanly, no status flag, and the WP6
+        # cross-check still passed. Now the close re-derives from
+        # the mint terms + attested price, is flagged, and the
+        # cross-check refuses the comparison.
+        self.ledger.pin_oracle(PUBKEY)
+        usd = self.mint_usd()
+        eur = lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+        rnd = signed_round(99_000.0)
+        for vault in (usd, eur):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=rnd, oracle_pubkey=PUBKEY,
+                             now=NOW)
+        self.assertEqual(
+            self.ledger.status()["close_record_mismatch_vaults"], [])
+        self.assertTrue(lifecycle.cross_check(self.ledger)
+                        ["within_tolerance"])
+
+        def steal(entries):
+            settle = next(e for e in entries
+                          if e["kind"] == "settle"
+                          and e["currency"] == "USD")
+            settle["settlement"].update(
+                user_sats=222_222, hp_sats=0,
+                redeem_fee_sats=0, user_net_sats=222_222)
+
+        ledger = self.rewrite_ledger(steal)
+        self.assertEqual(
+            ledger.status()["close_record_mismatch_vaults"],
+            [usd["vault_id"]])
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(ledger)
+
+    def test_close_record_fields_rederive(self):
+        # Each recorded close field must recompute: a shaved HP
+        # top-up, a swapped successor id, a moved CET step, and a
+        # signer that is not the pinned oracle all mismatch; so do
+        # a second hand-appended close (replay would silently
+        # overwrite the first) and a close naming no minted vault.
+        # The successor of a mismatched roll cannot close either.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+        roll = lifecycle.roll(self.ledger, vault_id=vault["vault_id"],
+                              attestation=signed_round(63_000.0),
+                              oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(
+            self.ledger.status()["close_record_mismatch_vaults"], [])
+        honest = self.path.read_text()
+        edits = [
+            lambda e: e.update(hp_top_up_sats=0),
+            lambda e: e.update(new_vault_id="cd" * 32),
+            lambda e: e["settlement"].update(
+                cet_step=e["settlement"]["cet_step"] + 1),
+            lambda e: e["settlement"].update(
+                oracle_pubkey="ab" * 32),
+            lambda e: e["settlement"].update(
+                settlement_txid="ef" * 32),
+        ]
+        for edit in edits:
+            def mutate(entries, edit=edit):
+                edit(next(e for e in entries if e["kind"] == "roll"))
+
+            ledger = self.rewrite_ledger(mutate)
+            self.assertEqual(
+                ledger.status()["close_record_mismatch_vaults"],
+                [vault["vault_id"]], "roll edit not flagged")
+            self.path.write_text(honest)
+        # Successor of a mismatched roll refuses to close.
+        ledger = self.rewrite_ledger(
+            lambda entries: next(
+                e for e in entries if e["kind"] == "roll"
+            ).update(hp_top_up_sats=0))
+        before = len(ledger.entries)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(ledger, vault_id=roll["new_vault_id"],
+                             attestation=signed_round(63_000.0),
+                             oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(len(ledger.entries), before)
+        # Second close and unknown-vault close, hand-appended.
+        self.path.write_text(honest)
+        ledger = lifecycle.Ledger(self.path)
+        duplicate = dict(next(e for e in ledger.entries
+                              if e["kind"] == "roll"))
+        for key in ("seq", "prev_hash", "entry_hash"):
+            duplicate.pop(key)
+        ledger.append(duplicate)
+        ledger.append({"kind": "settle", "mode": "dry-run",
+                       "vault_id": "12" * 32, "currency": "USD",
+                       "settlement": {"oracle_signed_at": NOW}})
+        self.assertEqual(
+            ledger.status()["close_record_mismatch_vaults"],
+            sorted([vault["vault_id"], "12" * 32]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -389,6 +389,27 @@ naming no earlier mint mismatch; legacy entries judged on the
 fields they carry), `status` flags `mint_record_mismatch_vaults`,
 settle/roll/cross-check refuse a mismatched vault, and replay no
 longer crashes on a hand-edited record.
+Close-record re-derivation landed 2026-12-13 (2 more WP4 tests,
+44 total): the mint guard left the settle/roll record trusted --
+rewriting the SATUSD payout to user 222,222 / HP 0 and
+recomputing the chain replayed cleanly with no status flag, the
+WP6 cross-check still passed, and a second hand-appended close
+silently overwrote the first in replay, all reproduced before
+the fix. Every close record now re-derives from the mint terms
+and the recorded attested price (currency, CET step/price/
+payouts, exact split, grid deviation, recorded redeem fee;
+signer equal to the oracle key pinned before the close; no
+second close, no close of an unminted vault, no settlement txid
+claimed in dry-run), and a roll additionally re-derives its new
+P0/collateral/top-up/excess figures and must be followed by a
+successor mint matching them. `status` flags
+`close_record_mismatch_vaults`, cross-check refuses a mismatched
+close, and the successor of a mismatched roll cannot close.
+Honest limit: the oracle round itself is not stored in the
+ledger, so this proves the record is internally the settlement
+the terms imply at the recorded price, not that the pinned
+oracle attested that price -- that remains the `verify_round`
+gate at close time.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -744,14 +765,15 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 42 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 44 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
 withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning
 tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1
 party-key validation test, 2026-12-12; 8 WP7 preflight tests; 2
-mint-record re-derivation tests, 2026-12-13).
+mint-record re-derivation tests, 2026-12-13; 2 close-record
+re-derivation tests, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

@@ -424,6 +424,28 @@ legados julgados pelos campos que carregam), `status` sinaliza
 `mint_record_mismatch_vaults`, settle/roll/cross-check recusam um
 cofre divergente, e o replay não quebra mais com registro editado
 à mão.
+Re-derivação do registro de fechamento em 2026-12-13 (mais 2
+testes no WP4, 44 no total): a proteção do mint deixava o registro
+de settle/roll confiado como gravado — reescrever o pagamento do
+SATUSD para usuário 222.222 / HP 0 e recalcular a cadeia repetia
+limpo sem sinalização no status, o cross-check do WP6 ainda
+passava, e um segundo fechamento acrescentado à mão sobrescrevia
+o primeiro no replay, tudo reproduzido antes da correção. Cada
+registro de fechamento agora se re-deriva dos termos do mint e do
+preço atestado registrado (moeda, passo/preço/pagamentos do CET,
+divisão exata, desvio da grade, taxa de resgate registrada;
+assinante igual à chave do oráculo fixada antes do fechamento;
+sem segundo fechamento, sem fechamento de cofre sem mint, sem
+txid de liquidação alegado em dry-run), e uma rolagem re-deriva
+ainda o novo P0/colateral/aporte/excesso e precisa ser seguida
+por um mint sucessor que corresponda a eles. `status` sinaliza
+`close_record_mismatch_vaults`, o cross-check recusa um
+fechamento divergente e o sucessor de uma rolagem divergente não
+fecha. Limite honesto: a rodada do oráculo em si não fica gravada
+no livro-razão, então isso prova que o registro é internamente a
+liquidação que os termos implicam ao preço registrado, não que o
+oráculo fixado atestou aquele preço — isso continua sendo o
+portão `verify_round` no momento do fechamento.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -813,7 +835,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 42 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 44 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -822,6 +844,7 @@ cima e cross-check do WP6, 2026-12-12; 4 testes de fixação do
 oráculo, 2026-12-12; 1 recusa de rodada com janela spot, 2026-12-12;
 1 teste de validação das chaves das partes, 2026-12-12; 8 testes de
 preflight do WP7; 2 testes de re-derivação do registro de mint,
+2026-12-13; 2 testes de re-derivação do registro de fechamento,
 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
