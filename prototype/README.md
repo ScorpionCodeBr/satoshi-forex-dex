@@ -315,6 +315,20 @@ prototype/
   refused); witness-stripped received tx must equal it exactly;
   witness exactly one 64-byte `SIGHASH_DEFAULT` signature verifying
   under the tweaked aggregate key.
+- **Completed-refund verification done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_completed_refund`, 1 test — 80 Rust
+  total): the last broadcast-ready artifact without a secret-free
+  receiving gate. The completed refund is meant to survive storage
+  and cross machines, broadcast when the oracle has gone silent;
+  an earlier locktime, the final sequence disabling `nLockTime`, a
+  redirected output, or a shaved satoshi in a stored copy would
+  surface only at consensus — or as an early unwind. Secret-free:
+  agreed refund re-derived from terms, funding outpoint, locktime
+  and fee shares (zero total refused); witness-stripped received tx
+  must equal it exactly; witness exactly one 64-byte
+  `SIGHASH_DEFAULT` signature verifying under the tweaked aggregate
+  key. Limit: proves the agreed refund, not unspent funding or a
+  passed locktime.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

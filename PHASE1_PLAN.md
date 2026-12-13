@@ -819,6 +819,30 @@ as the other received-transaction gates: the transaction is proven
 to be the agreed CET for the claimed step, not that the oracle
 attested that step or that the funding output is still unspent.
 
+The finalized refund now has the same gate, 2026-12-13
+(`tx.rs::verify_completed_refund`, 1 test — 80 Rust total): it was
+the last broadcast-ready artifact without a secret-free receiving
+check — `complete_signed_refund` gates the refund it completes and
+`verify_signed_refund` gates the unsigned transaction plus detached
+signature at setup, but the completed refund is the artifact meant
+to survive storage and cross machines, broadcast precisely when the
+oracle has gone silent and it is the only exit. A stored copy with
+an earlier locktime, the final sequence that disables `nLockTime`,
+a redirected output, or a shaved satoshi would surface only as a
+consensus rejection — or as an early unwind. With no secrets, the
+agreed refund is re-derived from the terms, funding outpoint,
+agreed locktime and fee shares (zero total fee refused as
+non-relaying); the received transaction with its witness stripped
+must equal it exactly, and the witness must be exactly one 64-byte
+`SIGHASH_DEFAULT` signature verifying over the BIP-341 sighash
+under the tweaked aggregate key. Refused by test, both vaults:
+different claimed locktime or fee split, zero fee, wrong funding
+outpoint, earlier locktime or final sequence baked in, fee shave,
+redirected payout, unsigned return, corrupted signature,
+explicit-sighash witness, another vault's terms. Same honest
+limit: the transaction is proven to be the agreed refund, not that
+the funding output is still unspent or the locktime has passed.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1039,7 +1063,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1 (79 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1 (80 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

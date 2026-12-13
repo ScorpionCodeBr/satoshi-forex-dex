@@ -1796,6 +1796,106 @@ pub fn complete_signed_refund(
     Ok(completed)
 }
 
+/// Verify a finalized refund transaction received as raw hex — the
+/// refund counterpart of `verify_completed_cet`, and the last
+/// broadcast-ready artifact without a secret-free receiving gate.
+///
+/// `complete_signed_refund` gates the refund it completes itself,
+/// and `verify_signed_refund` gates the unsigned transaction plus
+/// detached signature at setup. But the completed refund is exactly
+/// the artifact meant to survive storage and cross machines: it is
+/// broadcast, possibly long after setup, precisely when the oracle
+/// has gone silent and it is the only exit. A stored or handed-over
+/// copy with an earlier locktime (broadcastable before settlement,
+/// unwinding the vault early), a redirected output, or a shaved
+/// satoshi would surface only as a consensus rejection — or worse,
+/// as an early unwind — at that moment. With no secrets, the agreed
+/// refund is re-derived from the terms, funding outpoint, agreed
+/// locktime and fee shares; the received transaction with its
+/// witness stripped must equal it exactly (locktime, the
+/// locktime-enabling sequence, both payout scripts and amounts),
+/// the funding output must be this vault's `2 * C` Taproot output,
+/// a zero total fee is refused as non-relaying (mirroring
+/// `complete_signed_refund`), and the witness must be exactly one
+/// 64-byte `SIGHASH_DEFAULT` signature verifying over the BIP-341
+/// sighash under the tweaked aggregate key. Honest limit, as with
+/// the other received-transaction gates: this proves the
+/// transaction is the agreed refund, not that the funding output
+/// is still unspent or that the locktime has passed — the caller
+/// still checks finality against the chain before broadcast.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_completed_refund(
+    tx: &Transaction,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_output: &TxOut,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+) -> Result<(), TxError> {
+    if user_fee_sats + hp_fee_sats == 0 {
+        return Err(TxError::InvalidTransaction(
+            "completed refund carries no fee and would not relay; \
+             at least one side must carry a fee share"
+                .to_string(),
+        ));
+    }
+    let user_pk = PublicKey::from_slice(&terms.user_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
+    let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad HP key in terms: {e}")))?;
+    check_funding_txout_is_vaults(terms, funding_output)?;
+    let expected = refund_tx(
+        terms,
+        funding_outpoint,
+        funding_output,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    let mut stripped = tx.clone();
+    for input in &mut stripped.input {
+        input.witness = Default::default();
+    }
+    if stripped != expected {
+        return Err(TxError::InvalidTransaction(
+            "completed refund is not the agreed refund (outpoint, \
+             sequence, locktime, payout scripts, amounts, or fee \
+             shares differ); it is not the timelocked exit both \
+             parties co-signed"
+                .to_string(),
+        ));
+    }
+    let witness = &tx.input[0].witness;
+    if witness.len() != 1 || witness[0].len() != 64 {
+        return Err(TxError::InvalidTransaction(
+            "completed refund witness is not exactly one 64-byte \
+             SIGHASH_DEFAULT signature"
+                .to_string(),
+        ));
+    }
+    let sig_bytes: [u8; 64] = witness[0][..]
+        .try_into()
+        .expect("witness item length checked above");
+    let agg = tweaked_aggregate_pubkey(&user_pk, &hp_pk)?;
+    let output_key =
+        XOnlyPublicKey::from_byte_array(agg[1..].try_into().expect("33-byte key minus prefix"))
+            .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
+    let sighash = cet_sighash(tx, funding_output)?;
+    Secp256k1::new()
+        .verify_schnorr(
+            &secp256k1::schnorr::Signature::from_byte_array(sig_bytes),
+            &sighash,
+            &output_key,
+        )
+        .map_err(|e| {
+            TxError::SigningFailed(format!(
+                "completed refund signature does not verify under the \
+                 tweaked aggregate key: {e}"
+            ))
+        })
+}
+
 /// The reopened vault's terms for a roll: same parties, currency,
 /// and mint, entry price the settled CET's grid price. Derived, not
 /// caller-supplied — a reopened vault naming other parties, another
@@ -7012,6 +7112,230 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn verify_completed_refund_gates_the_received_exit() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let funding = funding_for(&terms);
+            let locktime = (terms.maturity + 86_400) as u32;
+            let (tx, sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+                [0x33; 32],
+                [0x44; 32],
+            )
+            .expect("refund co-signing works");
+            let done = complete_signed_refund(
+                &tx,
+                &sig,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .expect("verified refund completes");
+
+            // The genuine finalized refund passes with no secrets.
+            assert!(verify_completed_refund(
+                &done,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_ok());
+            // Claimed under a different locktime or fee split: refused
+            // even though the witness is valid for the agreed refund.
+            assert!(verify_completed_refund(
+                &done,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime - 86_400,
+                100,
+                100,
+            )
+            .is_err());
+            assert!(verify_completed_refund(
+                &done,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                200,
+                0,
+            )
+            .is_err());
+            // Zero total fee: refused as non-relaying.
+            assert!(verify_completed_refund(
+                &done,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                0,
+                0,
+            )
+            .is_err());
+            // Wrong funding outpoint: refused.
+            let mut wrong_outpoint = funding_outpoint();
+            wrong_outpoint.vout += 1;
+            assert!(verify_completed_refund(
+                &done,
+                &terms,
+                wrong_outpoint,
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+
+            // An earlier locktime baked in (early unwind), the final
+            // sequence that disables nLockTime, a one-satoshi shave,
+            // and a redirected payout: all refused.
+            let mut early = done.clone();
+            early.lock_time = bitcoin::absolute::LockTime::from_consensus(locktime - 86_400);
+            assert!(verify_completed_refund(
+                &early,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+            let mut final_seq = done.clone();
+            final_seq.input[0].sequence = Sequence(0xFFFF_FFFF);
+            assert!(verify_completed_refund(
+                &final_seq,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+            let mut shaved = done.clone();
+            shaved.output[0].value = Amount::from_sat(shaved.output[0].value.to_sat() - 1);
+            assert!(verify_completed_refund(
+                &shaved,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+            let mut redirected = done.clone();
+            redirected.output[1].script_pubkey =
+                payout_script_pubkey(&pubkey_of(&secret(9)).serialize())
+                    .expect("payout script works");
+            assert!(verify_completed_refund(
+                &redirected,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+            // Unsigned, corrupted signature, and a 65-byte witness
+            // carrying an explicit sighash byte: all refused.
+            let mut unsigned = done.clone();
+            unsigned.input[0].witness = Default::default();
+            assert!(verify_completed_refund(
+                &unsigned,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+            let mut corrupted = done.clone();
+            let mut sig_bytes = corrupted.input[0].witness[0].to_vec();
+            sig_bytes[40] ^= 1;
+            corrupted.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
+            assert!(verify_completed_refund(
+                &corrupted,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+            let mut explicit_sighash = done.clone();
+            let mut sig65 = explicit_sighash.input[0].witness[0].to_vec();
+            sig65.push(0x01);
+            explicit_sighash.input[0].witness = bitcoin::Witness::from_slice(&[sig65]);
+            assert!(verify_completed_refund(
+                &explicit_sighash,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .is_err());
+        }
+        // Another vault's terms against a genuine refund: refused.
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let locktime = (terms.maturity + 86_400) as u32;
+        let (tx, sig) = sign_refund_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
+            [0x33; 32],
+            [0x44; 32],
+        )
+        .expect("refund co-signing works");
+        let done = complete_signed_refund(
+            &tx,
+            &sig,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
+        )
+        .expect("verified refund completes");
+        assert!(verify_completed_refund(
+            &done,
+            &sateur_prototype(),
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
         )
         .is_err());
     }
