@@ -141,7 +141,16 @@ prototype/
   clean; now the first pin is the pin, a second/malformed pin
   flags `oracle_pin_mismatch_entries` and every transition
   refuses, and provenance must match the exact shapes `mint()`
-  writes. Dry-run only:
+  writes. Unknown kinds and extra fields re-derive too
+  2026-12-13 (50 WP4 tests): a hand-appended live-mode "transfer"
+  replayed invisibly, and so did a mint hand-edited to carry
+  "beneficiary" / "live_payout_address" / "private_key" (chain
+  recomputed past `append()`'s secret check); unknown kinds flag
+  `unknown_record_entries`, known records must carry exactly
+  their writer's fields (legacy fee fields may be absent, never
+  extra, settlement sub-record included) or flag
+  `unaudited_field_entries`, and every transition refuses while
+  either exists. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

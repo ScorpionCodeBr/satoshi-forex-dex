@@ -774,6 +774,69 @@ class OraclePinningTest(unittest.TestCase):
         with self.assertRaises(lifecycle.LifecycleError):
             lifecycle.Ledger(bad)
 
+    def test_extra_fields_on_known_record_flagged_and_refused(self):
+        # Extra fields on a known kind were unaudited claims: a
+        # hand-edited mint carrying "beneficiary" /
+        # "live_payout_address" -- or "private_key", which
+        # append() refuses but a chain-recomputing hand edit
+        # bypasses -- replayed with no status flag at all
+        # (reproduced). Exact writer shape now flags
+        # unaudited_field_entries and every transition refuses.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        self.assertEqual(
+            self.ledger.status()["unaudited_field_entries"], [])
+
+        def smuggle(entries):
+            mint = next(e for e in entries if e["kind"] == "mint")
+            mint["beneficiary"] = "attacker-wallet"
+            mint["live_payout_address"] = "tb1qattacker"
+            mint["private_key"] = "deadbeef"
+
+        ledger = self.rewrite_ledger(smuggle)
+        self.assertEqual(ledger.status()["unaudited_field_entries"],
+                         [1])
+        before = len(ledger.entries)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(
+                ledger, vault_id=vault["vault_id"],
+                attestation=signed_round(99_000.0),
+                oracle_pubkey=PUBKEY, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(ledger)
+        self.assertEqual(len(ledger.entries), before)
+
+    def test_extra_settlement_field_and_missing_field_flagged(self):
+        # The settlement sub-record gets the same exact shape,
+        # and a record missing a required field is a shape no
+        # writer emits. Legacy fee fields may be absent.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                         attestation=signed_round(99_000.0),
+                         oracle_pubkey=PUBKEY, now=NOW)
+        honest = self.path.read_text()
+
+        def extra(entries):
+            close = next(e for e in entries if e["kind"] == "settle")
+            close["settlement"]["payout_address"] = "tb1qattacker"
+
+        ledger = self.rewrite_ledger(extra)
+        self.assertEqual(ledger.status()["unaudited_field_entries"],
+                         [2])
+        self.path.write_text(honest)
+
+        def missing_and_legacy(entries):
+            mint = next(e for e in entries if e["kind"] == "mint")
+            del mint["mint_fee_bps"], mint["mint_fee_sats"]
+            close = next(e for e in entries if e["kind"] == "settle")
+            del close["settlement"]["redeem_fee_sats"]
+            del close["currency"]
+
+        ledger = self.rewrite_ledger(missing_and_legacy)
+        self.assertEqual(ledger.status()["unaudited_field_entries"],
+                         [2])
+
 
 if __name__ == "__main__":
     unittest.main()

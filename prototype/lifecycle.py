@@ -90,7 +90,15 @@
 # crashed status() instead of flagging. Unknown kinds now flag
 # unknown_record_entries, every transition refuses while one
 # exists, and status() flags malformed shapes instead of
-# crashing on them.
+# crashing on them. Extra fields on a known kind were the same
+# hole one level in: a hand-edited mint carrying "beneficiary",
+# "live_payout_address" -- or even "private_key", which append()
+# refuses but a chain-recomputing hand edit bypasses -- replayed
+# with no flag, an unaudited claim (or secret) sitting in the
+# audit trail. Every record must now carry exactly the fields
+# its writer emits (legacy fee fields may be absent, never
+# extra ones, settlement sub-record included); anything else
+# flags unaudited_field_entries and every transition refuses.
 #
 # Signet only. No mainnet, no token, no real funds.
 
@@ -113,6 +121,33 @@ REDEEM_FEE_BPS = 10  # 0.10%, taken on the BTC leg (simulate.py)
 CROSS_TOLERANCE_BPS = 50  # 0.5%, whitepaper section 5 / WP6 pass bar
 CURRENCIES = {"USD": 0x55, "EUR": 0x45}  # tag bytes, terms.rs Currency
 KNOWN_KINDS = {"pin-oracle", "mint", "settle", "roll"}
+_CHAIN_FIELDS = {"seq", "prev_hash", "entry_hash"}
+# Exact field shape per kind, as the writers below emit them.
+# The fee fields are legacy-optional (entries predating fee
+# accounting are judged on the fields they carry); every other
+# field is required, and no extra field is ever audited.
+_RECORD_FIELDS = {
+    "pin-oracle": ({"kind", "mode", "oracle_pubkey"}, set()),
+    "mint": ({"kind", "mode", "vault_id", "currency", "p0_cents",
+              "p0_source", "oracle_signed_at", "oracle_pubkey",
+              "mint_cents", "collateral_sats_per_side", "total_sats",
+              "user_pubkey", "hp_pubkey", "created_at", "maturity",
+              "rolled_from", "funding_txid"},
+             {"mint_fee_bps", "mint_fee_sats"}),
+    "settle": ({"kind", "mode", "vault_id", "currency",
+                "settlement"}, set()),
+    "roll": ({"kind", "mode", "vault_id", "currency", "settlement",
+              "new_vault_id", "new_p0_cents",
+              "new_collateral_sats_per_side", "hp_top_up_sats",
+              "hp_excess_sats", "user_top_up_sats",
+              "user_excess_sats"}, set()),
+}
+_SETTLEMENT_FIELDS = (
+    {"attested_price_cents", "oracle_signed_at", "oracle_pubkey",
+     "eur_usd_micro", "cross_divergence_bps", "cet_step",
+     "cet_price_cents", "user_sats", "hp_sats", "exact_user_sats",
+     "exact_hp_sats", "grid_deviation_sats", "settlement_txid"},
+    {"redeem_fee_bps", "redeem_fee_sats", "user_net_sats"})
 _FORBIDDEN_KEYS = {"secret", "secret_hex", "private_key", "privkey", "seed"}
 _SECP256K1_P = \
     0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
@@ -352,6 +387,35 @@ class Ledger:
         return [entry.get("seq") for entry in self.entries
                 if entry.get("kind") not in KNOWN_KINDS]
 
+    def unaudited_field_entries(self):
+        """Seqs of known-kind records with unaudited fields.
+
+        Re-derivation judges the fields it knows; a field no
+        writer emits (a "beneficiary" or "live_payout_address"
+        hand-added to a mint, a "private_key" smuggled past
+        append()'s secret check by recomputing the chain, an
+        extra settlement sub-field) is a claim nothing audits,
+        and a missing required field is a shape no writer
+        emits. Legacy fee fields may be absent; nothing may
+        be extra.
+        """
+        bad = []
+        for entry in self.entries:
+            shape = _RECORD_FIELDS.get(entry.get("kind"))
+            if shape is None:
+                continue  # unknown kind: flagged separately
+            required, optional = shape
+            keys = set(entry) - _CHAIN_FIELDS
+            ok = required <= keys <= required | optional
+            if ok and entry["kind"] in ("settle", "roll"):
+                settlement = entry.get("settlement")
+                if isinstance(settlement, dict):
+                    req, opt = _SETTLEMENT_FIELDS
+                    ok = req <= set(settlement) <= req | opt
+            if not ok:
+                bad.append(entry.get("seq"))
+        return bad
+
     def _require_sound_pin(self):
         bad = self.oracle_pin_mismatches()
         if bad:
@@ -365,6 +429,12 @@ class Ledger:
                 f"unknown record(s) at seq {unknown} (kind no "
                 "writer emits); refusing to act on a ledger "
                 "carrying unaudited records")
+        unaudited = self.unaudited_field_entries()
+        if unaudited:
+            raise LifecycleError(
+                f"record(s) at seq {unaudited} carry fields no "
+                "writer emits (or miss required ones); refusing "
+                "to act on a ledger carrying unaudited claims")
 
     def pin_oracle(self, oracle_pubkey):
         """Pin the single Phase 1 oracle key in the ledger.
@@ -658,6 +728,8 @@ class Ledger:
                     self.oracle_pin_mismatches(),
                 "unknown_record_entries":
                     self.unknown_record_entries(),
+                "unaudited_field_entries":
+                    self.unaudited_field_entries(),
                 "oracle_unpinned_vaults": sorted(set(unpinned)),
                 "oracle_key_mismatch_vaults": sorted(set(mismatch)),
                 "vaults": self.vaults()}

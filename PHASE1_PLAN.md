@@ -428,6 +428,19 @@ with signer the pin in force before the mint and `signed_at` not
 after creation). Same honest limit as closes: the round is not
 stored, so a relabel naming the pin with a pre-creation
 `signed_at` is record-internally an attested mint.
+Unknown-record and exact-shape re-derivation landed 2026-12-13
+(4 more WP4 tests, 50 total): a hand-appended record of a kind no
+writer emits (a live-mode "transfer") replayed invisibly, and so
+did extra fields on a known kind -- a mint hand-edited to carry
+"beneficiary", "live_payout_address", or even "private_key"
+(which `append()` refuses but a chain-recomputing hand edit
+bypasses), all reproduced before the fix. Unknown kinds flag
+`unknown_record_entries`; every known record must now carry
+exactly the fields its writer emits (legacy fee fields may be
+absent, never extra ones, settlement sub-record included) or it
+flags `unaudited_field_entries`; every transition refuses while
+either exists, and malformed shapes flag instead of crashing
+`status`.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -783,7 +796,7 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 48 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 50 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
@@ -793,7 +806,8 @@ party-key validation test, 2026-12-12; 8 WP7 preflight tests; 2
 mint-record re-derivation tests, 2026-12-13; 2 close-record
 re-derivation tests, 2026-12-13; 2 pin-record/mint-provenance
 re-derivation tests, 2026-12-13; 2 unknown-record/malformed-
-shape tests, 2026-12-13).
+shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
+2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

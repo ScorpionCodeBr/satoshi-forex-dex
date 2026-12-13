@@ -467,6 +467,21 @@ posterior à criação). Mesmo limite honesto dos fechamentos: a
 rodada não fica gravada, então um re-rótulo nomeando o pin com
 `signed_at` anterior à criação é, internamente ao registro, um
 mint atestado.
+Re-derivação de registro desconhecido e de formato exato em
+2026-12-13 (mais 4 testes no WP4, 50 no total): um registro
+acrescentado à mão de um tipo que nenhum escritor emite (um
+"transfer" em modo live) repetia invisível, e o mesmo valia para
+campos extras num tipo conhecido — um mint editado à mão para
+carregar "beneficiary", "live_payout_address" ou até
+"private_key" (que o `append()` recusa, mas uma edição à mão que
+recomputa a cadeia contorna), tudo reproduzido antes da correção.
+Tipos desconhecidos sinalizam `unknown_record_entries`; todo
+registro conhecido agora precisa carregar exatamente os campos
+que seu escritor emite (campos legados de taxa podem faltar,
+nunca sobrar, inclusive no sub-registro de liquidação) ou
+sinaliza `unaudited_field_entries`; toda transição recusa
+enquanto qualquer um existir, e formatos malformados sinalizam
+em vez de derrubar o `status`.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -856,7 +871,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 48 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 50 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -868,7 +883,8 @@ preflight do WP7; 2 testes de re-derivação do registro de mint,
 2026-12-13; 2 testes de re-derivação do registro de fechamento,
 2026-12-13; 2 testes de re-derivação do pin/proveniência do mint,
 2026-12-13; 2 testes de registro desconhecido/formato
-malformado, 2026-12-13). O que a Fase 1
+malformado, 2026-12-13; 2 testes de formato exato/campo não
+auditado, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.
