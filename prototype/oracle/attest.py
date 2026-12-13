@@ -1,0 +1,113 @@
+# SFD oracle CLI (PHASE1_PLAN.md WP3): keygen / attest / verify.
+#
+# The oracle test key lives OUTSIDE the repo
+# (~/.config/sfd-oracle/oracle_key.json, mode 0600) and is never
+# committed, printed, or logged. Only its public key is recorded
+# (in the run output and RUNBOOK.md). Signet prototype only.
+
+import argparse
+import json
+import os
+import secrets
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import oracle  # noqa: E402
+from bip340 import pubkey_from_secret  # noqa: E402
+
+KEY_PATH = Path.home() / ".config" / "sfd-oracle" / "oracle_key.json"
+RUNS_DIR = Path(__file__).resolve().parent / "runs"
+
+
+def load_secret():
+    data = json.loads(KEY_PATH.read_text())
+    return bytes.fromhex(data["secret_hex"])
+
+
+def cmd_keygen(_args):
+    if KEY_PATH.exists():
+        print(f"refusing to overwrite existing key at {KEY_PATH}")
+        return 1
+    secret = secrets.token_bytes(32)
+    KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
+    KEY_PATH.write_text(json.dumps({"secret_hex": secret.hex()}))
+    os.chmod(KEY_PATH, 0o600)
+    print(f"oracle key written to {KEY_PATH} (mode 0600, outside the repo)")
+    print(f"oracle public key: {pubkey_from_secret(secret).hex()}")
+    return 0
+
+
+def cmd_attest(_args):
+    secret = load_secret()
+    pubkey = pubkey_from_secret(secret)
+    samples = oracle.fetch_minute_medians(minutes=90)
+    window = oracle.latest_full_window(samples)
+    if window is None:
+        print("HALT: no fully covered 1-hour TWAP window from candle medians")
+        return 2
+    start, end, window_samples = window
+    btc_twap = oracle.twap(window_samples, start, end)
+    btc_spot, btc_err = oracle.fetch_btc_usd_spot()
+    btc_eur_spot, be_err = oracle.fetch_btc_eur_spot()
+    eur_usd, eur_err, ecb_date = oracle.fetch_eur_usd()
+    print(f"btc_usd spot: {btc_spot} errors: {btc_err}")
+    print(f"btc_eur spot: {btc_eur_spot} errors: {be_err}")
+    print(f"eur_usd: {eur_usd} ecb_date: {ecb_date} errors: {eur_err}")
+    print(f"btc_usd 1h TWAP: {btc_twap:.2f} window {start}..{end} "
+          f"({len(window_samples)} minute medians)")
+    rnd, halts = oracle.build_round(
+        btc_usd_twap=btc_twap, twap_start=start, twap_end=end,
+        btc_usd_spot_prices=btc_spot, btc_eur_spot_prices=btc_eur_spot,
+        eur_usd_prices=eur_usd, ecb_date=ecb_date)
+    RUNS_DIR.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
+    if halts:
+        record = {"halted": True, "halt_reasons": halts, "round": rnd}
+        path = RUNS_DIR / f"halt-{stamp}.json"
+        path.write_text(json.dumps(record, indent=2, sort_keys=True))
+        print(f"HALT (no signature issued): {halts}")
+        print(f"halt record: {path}")
+        return 2
+    signed = oracle.sign_round(rnd, secret)
+    failures = oracle.verify_round(signed, pubkey)
+    path = RUNS_DIR / f"attestation-{stamp}.json"
+    path.write_text(json.dumps(signed, indent=2, sort_keys=True))
+    print(f"attestation: {path}")
+    print(json.dumps(signed, indent=2, sort_keys=True))
+    print(f"oracle public key: {pubkey.hex()}")
+    print(f"self-verify failures: {failures}")
+    return 0 if not failures else 3
+
+
+def cmd_verify(args):
+    signed = json.loads(Path(args.file).read_text())
+    pubkey = bytes.fromhex(args.pubkey) if args.pubkey else pubkey_from_secret(load_secret())
+    failures = oracle.verify_round(signed, pubkey)
+    if failures:
+        print("FAIL:")
+        for failure in failures:
+            print(f"  - {failure}")
+        return 1
+    print("OK: signature, freshness, sources, divergence and derived "
+          "BTC/EUR all verify")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="SFD Phase 1 oracle (WP3)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("keygen")
+    sub.add_parser("attest")
+    verify = sub.add_parser("verify")
+    verify.add_argument("file")
+    verify.add_argument("--pubkey", help="oracle public key hex (default: local key)")
+    args = parser.parse_args()
+    return {"keygen": cmd_keygen, "attest": cmd_attest,
+            "verify": cmd_verify}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

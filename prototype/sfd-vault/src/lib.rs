@@ -1,0 +1,33 @@
+//! SFD Phase 1 vault crate (PHASE1_PLAN.md WP2).
+//!
+//! Integer-satoshi implementation of the vault terms (WHITEPAPER.md
+//! section 3.3) and the CET payout grid for both prototype vaults —
+//! SATUSD (US$ 100 at BTC/USD 90,000) and SATEUR (EUR 100 at BTC/EUR
+//! 83,333.33). The Python simulation (`simulate.py`) is the reference:
+//! every payout here must match `settle()` within 1 satoshi. All money
+//! math is integer arithmetic in cents (prices, notional, in the vault
+//! currency) and satoshis (collateral); no floats.
+//!
+//! Signet only. No mainnet transaction, no real BTC, no token.
+
+pub mod adaptor;
+pub mod cet;
+pub mod keys;
+pub mod terms;
+pub mod tx;
+
+pub use adaptor::{
+    adapt_cet_signature, cet_message, oracle_adaptor_point, reveal_oracle_secret, sign_cet_adaptor,
+    verify_cet_adaptor, verify_cet_signature, AdaptorError,
+};
+pub use cet::{
+    all_cets, cet_for_price, cet_payout, roll_top_up_sats, settle_sats, CetPayout, CET_COUNT,
+    CET_STEP_BPS,
+};
+pub use keys::{aggregate_keys, KeyAggError};
+pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
+pub use tx::{
+    aggregate_internal_key, cet_sighash, cet_tx, funding_address, funding_txout,
+    p2tr_script_pubkey, payout_script_pubkey, sign_cet_tx_adaptor, tap_tweak, taproot_output_key,
+    taproot_output_key_manual, tweaked_aggregate_pubkey, TxError,
+};

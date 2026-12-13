@@ -1,0 +1,180 @@
+# SFD Phase 1 lifecycle CLI (PHASE1_PLAN.md WP4, first slice).
+#
+# Commands: mint / status / settle / roll over the append-only
+# ledger in lifecycle.py. Dry-run only: this CLI builds no
+# transaction, signs nothing, and broadcasts nothing. Funding and
+# settlement on Signet are WP5, gated on faucet coins; --broadcast
+# is refused explicitly rather than silently ignored, so nobody can
+# mistake a ledger entry for an on-chain event. Settle and roll
+# require a signed oracle attestation file (prototype/oracle/) and
+# the oracle public key; the round is verified before anything is
+# recorded. Mint is bound the same way: pass --attestation +
+# --oracle-pubkey and P0 must equal the attested price, or pass
+# --operator-p0 to record an explicitly labelled fixture mint.
+# An unlabelled operator P0 is refused. `cross-check` runs the
+# WP6 implied-cross arithmetic over the ledger (offline harness;
+# the on-chain WP6 run is still gated on faucet coins). The
+# The oracle key must be pinned in the ledger first (`pin-oracle`);
+# a per-call --oracle-pubkey that differs from the pin is refused.
+# The ledger holds no private keys.
+#
+# Signet only. No mainnet, no token, no real funds.
+#
+# Examples:
+#   python3 cli.py --ledger ledger/sfd.jsonl mint --currency EUR \
+#       --p0-cents 8333333 --mint-cents 10000 --operator-p0 \
+#       --user-pubkey <66 hex> --hp-pubkey <66 hex>
+#   python3 cli.py --ledger ledger/sfd.jsonl mint --currency USD \
+#       --p0-cents <attested cents> \
+#       --attestation oracle/runs/<file>.json \
+#       --oracle-pubkey <64 hex> \
+#       --user-pubkey <66 hex> --hp-pubkey <66 hex>
+#   python3 cli.py --ledger ledger/sfd.jsonl status
+#   python3 cli.py --ledger ledger/sfd.jsonl settle \
+#       --vault-id <64 hex> --attestation oracle/runs/<file>.json \
+#       --oracle-pubkey <64 hex>
+#   python3 cli.py --ledger ledger/sfd.jsonl roll ... (same flags)
+#   python3 cli.py --ledger ledger/sfd.jsonl cross-check
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import chainview  # noqa: E402
+import lifecycle  # noqa: E402
+
+
+def _print(obj):
+    print(json.dumps(obj, indent=2, sort_keys=True))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="SFD Phase 1 lifecycle driver (WP4, dry-run only)")
+    parser.add_argument("--ledger", default="ledger/sfd.jsonl",
+                        help="append-only JSONL ledger path")
+    parser.add_argument("--broadcast", action="store_true",
+                        help="refused: on-chain funding/settlement is "
+                             "WP5, gated on faucet coins")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    mint = sub.add_parser("mint", help="record a new vault (dry-run)")
+    mint.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    mint.add_argument("--p0-cents", type=int, required=True)
+    mint.add_argument("--mint-cents", type=int, default=10_000)
+    mint.add_argument("--user-pubkey", required=True, help="33-byte hex")
+    mint.add_argument("--hp-pubkey", required=True, help="33-byte hex")
+    mint.add_argument("--created-at", type=int, default=None)
+    mint.add_argument("--attestation", default=None,
+                      help="signed oracle round JSON file; P0 must "
+                           "equal its attested price")
+    mint.add_argument("--oracle-pubkey", default=None,
+                      help="32-byte hex (with --attestation)")
+    mint.add_argument("--operator-p0", action="store_true",
+                      help="record an operator-asserted fixture P0, "
+                           "labelled as such in the ledger")
+    mint.add_argument("--now", type=int, default=None,
+                      help="verification time (default: current time)")
+
+    pin = sub.add_parser(
+        "pin-oracle", help="pin the Phase 1 oracle key in the ledger")
+    pin.add_argument("--oracle-pubkey", required=True, help="32-byte hex")
+    sub.add_parser("status", help="reconstruct vault states from the ledger")
+    sub.add_parser("cross-check",
+                   help="WP6 implied-cross check over closed vaults "
+                        "(offline ledger arithmetic)")
+
+    chain = sub.add_parser(
+        "chain-status",
+        help="read-only Signet funding check via public API (WP5 gate)")
+    chain.add_argument("--user-address",
+                       default=chainview.DEFAULT_ADDRESSES["sfd-user"])
+    chain.add_argument("--hp-address",
+                       default=chainview.DEFAULT_ADDRESSES["sfd-hp"])
+
+    for name in ("settle", "roll"):
+        cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
+        cmd.add_argument("--vault-id", required=True)
+        cmd.add_argument("--attestation", required=True,
+                         help="signed oracle round JSON file")
+        cmd.add_argument("--oracle-pubkey", required=True, help="32-byte hex")
+        cmd.add_argument("--now", type=int, default=None,
+                         help="verification time (default: current time)")
+
+    args = parser.parse_args(argv)
+    if args.broadcast:
+        print("refused: --broadcast is WP5 (Signet funding/settlement), "
+              "gated on faucet coins; this CLI is dry-run only",
+              file=sys.stderr)
+        return 2
+    try:
+        if args.cmd == "chain-status":
+            result = chainview.funding_status(
+                {"sfd-user": args.user_address, "sfd-hp": args.hp_address})
+            _print(result)
+            return 0 if result["ready"] else 3
+        ledger = lifecycle.Ledger(args.ledger)
+        if args.cmd == "pin-oracle":
+            _print(ledger.pin_oracle(bytes.fromhex(args.oracle_pubkey)))
+        elif args.cmd == "mint":
+            if bool(args.attestation) != bool(args.oracle_pubkey):
+                print("refused: --attestation and --oracle-pubkey "
+                      "must be given together", file=sys.stderr)
+                return 2
+            if not args.attestation and not args.operator_p0:
+                print("refused: mint needs a verified attestation "
+                      "(--attestation + --oracle-pubkey) or an "
+                      "explicit --operator-p0 fixture label",
+                      file=sys.stderr)
+                return 2
+            if args.attestation and args.operator_p0:
+                print("refused: --operator-p0 contradicts "
+                      "--attestation", file=sys.stderr)
+                return 2
+            entry = lifecycle.mint(
+                ledger, currency=args.currency, p0_cents=args.p0_cents,
+                mint_cents=args.mint_cents,
+                user_pubkey=bytes.fromhex(args.user_pubkey),
+                hp_pubkey=bytes.fromhex(args.hp_pubkey),
+                created_at=int(time.time()) if args.created_at is None
+                else args.created_at,
+                attestation=(json.loads(
+                    Path(args.attestation).read_text())
+                    if args.attestation else None),
+                oracle_pubkey=(bytes.fromhex(args.oracle_pubkey)
+                               if args.oracle_pubkey else None),
+                now=args.now)
+            _print(entry)
+        elif args.cmd == "cross-check":
+            result = lifecycle.cross_check(ledger)
+            _print(result)
+            return 0 if result["within_tolerance"] else 4
+        elif args.cmd == "status":
+            _print(ledger.status())
+        else:
+            attestation = json.loads(Path(args.attestation).read_text())
+            fn = lifecycle.settle if args.cmd == "settle" else lifecycle.roll
+            entry = fn(ledger, vault_id=args.vault_id,
+                       attestation=attestation,
+                       oracle_pubkey=bytes.fromhex(args.oracle_pubkey),
+                       now=args.now)
+            _print(entry)
+            if args.cmd == "roll":
+                print(f"HP top-up before signing: "
+                      f"{entry['hp_top_up_sats']} sats "
+                      f"(excess {entry['hp_excess_sats']} sats); "
+                      f"new vault {entry['new_vault_id']}",
+                      file=sys.stderr)
+    except (lifecycle.LifecycleError, chainview.ChainViewError,
+            ValueError, KeyError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

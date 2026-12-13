@@ -1,0 +1,556 @@
+# SFD Phase 1 lifecycle driver core (PHASE1_PLAN.md WP4, first slice).
+#
+# Append-only JSONL ledger + vault state machine for the SATUSD and
+# SATEUR prototype vaults. The integer math mirrors the Rust crate
+# (prototype/sfd-vault/src/terms.rs and cet.rs) exactly: collateral is
+# floor(mint * 1e8 / P0), settlement is round-half-up clamped to the
+# vault total, and the payout that a DLC would enforce is the nearest
+# CET on the 301-step, 0.5% grid over [0.5x, 2.0x] of P0 -- not the
+# exact-price split. Both are recorded so the grid deviation is
+# visible in the audit trail, never hidden.
+#
+# Honest scope: this slice is offline / dry-run only. It builds no
+# transaction, signs nothing, and broadcasts nothing; funding and
+# settlement on Signet are WP5 and remain gated on faucet coins.
+# Every ledger entry therefore records mode="dry-run" and null
+# transaction ids. A settle or roll is accepted only against a
+# signed oracle round that passes oracle.verify_round (signature,
+# freshness, source minimums, cross-divergence halt, derived
+# BTC/EUR recomputation); a halted or forged round settles nothing.
+# A mint may likewise be bound to a verified round: then P0 must
+# equal the attested price for the currency exactly, and the entry
+# records p0_source="oracle-attestation". A mint without a round is
+# an operator-asserted dry-run fixture and is labelled as such
+# (p0_source="operator-asserted-fixture") -- it can never pass for
+# an attested mint in the audit trail. The CLI refuses an
+# unlabelled operator P0 (see cli.py --operator-p0).
+#
+# Fees (whitepaper section 4.1, simulate.py MINT_FEE/REDEEM_FEE):
+# mint and redeem each cost 0.10% (10 bps). The ledger records the
+# fee in satoshis next to every mint and settlement, plus the user
+# net after the redeem fee, so the cost is visible before any
+# signing. The CET payout itself is unchanged -- it is the split a
+# DLC would enforce on chain; the fee is a separate leg. Who
+# receives the fee (LP/HP split) is a Phase 2 decision and is not
+# allocated here. Whether a roll charges redeem+mint fees is
+# likewise open: a roll records both legs' would-be fees, but its
+# top-up math uses the gross CET shares, matching the WP6 figure.
+#
+# Party keys are validated at mint: each must be a real compressed
+# secp256k1 point (prefix 0x02/0x03, x < p, x^3+7 a quadratic
+# residue) and the two must differ. A garbage 33-byte string would
+# record an open vault no MuSig2 aggregate can ever be built for,
+# and user == HP collapses the 2-of-2 into one party holding both
+# shares -- that party could spend the vault alone, hedge or not.
+# status() flags pre-guard/hand-edited mints that break either rule.
+#
+# The ledger holds no private keys and rejects entries that try to
+# carry secret material. Each entry is hash-chained to its
+# predecessor, so tampering with history is detectable on load, and
+# vault states are reconstructed purely by replaying the ledger
+# (the WP4 acceptance criterion for the ledger half).
+#
+# Signet only. No mainnet, no token, no real funds.
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
+
+import oracle  # noqa: E402
+
+SATS_PER_BTC = 100_000_000
+CET_COUNT = 301
+CET_STEP_BPS = 50
+RANGE_MIN_BPS = 5_000
+MATURITY_SECONDS = 604_800
+MINT_FEE_BPS = 10    # 0.10%, whitepaper section 4.1 / simulate.py
+REDEEM_FEE_BPS = 10  # 0.10%, taken on the BTC leg (simulate.py)
+CROSS_TOLERANCE_BPS = 50  # 0.5%, whitepaper section 5 / WP6 pass bar
+CURRENCIES = {"USD": 0x55, "EUR": 0x45}  # tag bytes, terms.rs Currency
+_FORBIDDEN_KEYS = {"secret", "secret_hex", "private_key", "privkey", "seed"}
+_SECP256K1_P = \
+    0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+
+
+class LifecycleError(ValueError):
+    """A lifecycle transition the ledger must refuse."""
+
+
+# --- Integer vault math (mirror of sfd-vault terms.rs / cet.rs) -----
+
+def collateral_sats(p0_cents, mint_cents):
+    if p0_cents <= 0 or mint_cents <= 0:
+        raise LifecycleError("entry price and mint must be positive")
+    return mint_cents * SATS_PER_BTC // p0_cents
+
+
+def settle_sats(total_sats, mint_cents, p1_cents):
+    """Exact-price split: round-half-up user share, clamped."""
+    if p1_cents <= 0:
+        raise LifecycleError("settlement price must be positive")
+    num = mint_cents * SATS_PER_BTC
+    user = (2 * num + p1_cents) // (2 * p1_cents)
+    user = min(user, total_sats)
+    return user, total_sats - user
+
+
+def cet_payout(p0_cents, mint_cents, total_sats, step):
+    if not 0 <= step < CET_COUNT:
+        raise LifecycleError(f"CET step {step} outside 0..{CET_COUNT - 1}")
+    price_bps = RANGE_MIN_BPS + step * CET_STEP_BPS
+    price_cents = (p0_cents * price_bps + 5_000) // 10_000
+    user, hp = settle_sats(total_sats, mint_cents, price_cents)
+    return {"step": step, "price_bps": price_bps,
+            "price_cents": price_cents, "user_sats": user, "hp_sats": hp}
+
+
+def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents):
+    """Nearest CET, or None outside [0.5x, 2.0x] of P0 (cet.rs)."""
+    floor = (p0_cents * RANGE_MIN_BPS + 5_000) // 10_000
+    cap_bps = RANGE_MIN_BPS + (CET_COUNT - 1) * CET_STEP_BPS
+    cap = (p0_cents * cap_bps + 5_000) // 10_000
+    if p1_cents < floor or p1_cents > cap:
+        return None
+    bps = (p1_cents * 10_000 + p0_cents // 2) // p0_cents
+    step = ((bps - RANGE_MIN_BPS) + CET_STEP_BPS // 2) // CET_STEP_BPS
+    return cet_payout(p0_cents, mint_cents, total_sats, step)
+
+
+def fee_sats(amount_sats, fee_bps):
+    """Floor fee in satoshis; the sub-satoshi remainder stays with
+    the user, never rounded up against them."""
+    if amount_sats < 0 or fee_bps < 0:
+        raise LifecycleError("fee amount and rate must be non-negative")
+    return amount_sats * fee_bps // 10_000
+
+
+def valid_compressed_pubkey(pk):
+    """True iff pk is a compressed secp256k1 point (not just 33 bytes)."""
+    if len(pk) != 33 or pk[0] not in (0x02, 0x03):
+        return False
+    x = int.from_bytes(pk[1:], "big")
+    if x >= _SECP256K1_P:
+        return False
+    y_sq = (pow(x, 3, _SECP256K1_P) + 7) % _SECP256K1_P
+    y = pow(y_sq, (_SECP256K1_P + 1) // 4, _SECP256K1_P)
+    return pow(y, 2, _SECP256K1_P) == y_sq
+
+
+def _check_party_keys(user_pubkey, hp_pubkey):
+    for name, pk in (("user", user_pubkey), ("hp", hp_pubkey)):
+        if len(pk) != 33:
+            raise LifecycleError(f"{name} pubkey must be 33-byte compressed")
+        if not valid_compressed_pubkey(pk):
+            raise LifecycleError(
+                f"{name} pubkey is not a compressed secp256k1 point; "
+                "no MuSig2 aggregate can be built for it")
+    if user_pubkey == hp_pubkey:
+        raise LifecycleError(
+            "user and HP pubkeys are identical; the 2-of-2 would "
+            "collapse to one party holding both shares")
+
+
+def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
+                 created_at):
+    """sha256(user || hp || tag || P0 || mint || created_at), terms.rs."""
+    if currency not in CURRENCIES:
+        raise LifecycleError(f"unknown currency {currency!r} (USD or EUR)")
+    _check_party_keys(user_pubkey, hp_pubkey)
+    h = hashlib.sha256()
+    h.update(user_pubkey)
+    h.update(hp_pubkey)
+    h.update(bytes([CURRENCIES[currency]]))
+    for value in (p0_cents, mint_cents, created_at):
+        h.update(int(value).to_bytes(8, "big"))
+    return h.hexdigest()
+
+
+# --- Ledger ----------------------------------------------------------
+
+def _canonical(entry):
+    return json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _check_no_secrets(obj):
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key.lower() in _FORBIDDEN_KEYS:
+                raise LifecycleError(f"ledger must never hold {key!r}")
+            _check_no_secrets(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            _check_no_secrets(value)
+
+
+class Ledger:
+    """Append-only JSONL ledger with a SHA-256 hash chain."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.entries = []
+        if self.path.exists():
+            for line in self.path.read_text().splitlines():
+                if line.strip():
+                    self.entries.append(json.loads(line))
+            self._verify_chain()
+
+    def _verify_chain(self):
+        prev = None
+        for i, entry in enumerate(self.entries):
+            if entry.get("seq") != i:
+                raise LifecycleError(f"ledger seq gap at entry {i}")
+            if entry.get("prev_hash") != prev:
+                raise LifecycleError(f"ledger hash chain broken at entry {i}")
+            body = {k: v for k, v in entry.items() if k != "entry_hash"}
+            if hashlib.sha256(_canonical(body)).hexdigest() != \
+                    entry.get("entry_hash"):
+                raise LifecycleError(f"ledger entry {i} hash mismatch "
+                                     "(tampered or corrupted)")
+            prev = entry["entry_hash"]
+
+    def append(self, event):
+        _check_no_secrets(event)
+        entry = dict(event)
+        entry["seq"] = len(self.entries)
+        entry["prev_hash"] = self.entries[-1]["entry_hash"] \
+            if self.entries else None
+        entry["entry_hash"] = hashlib.sha256(_canonical(entry)).hexdigest()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+        self.entries.append(entry)
+        return entry
+
+    def pinned_oracle_pubkey(self):
+        """The pinned oracle x-only pubkey (hex), or None."""
+        pin = None
+        for entry in self.entries:
+            if entry.get("kind") == "pin-oracle":
+                pin = entry["oracle_pubkey"]
+        return pin
+
+    def pin_oracle(self, oracle_pubkey):
+        """Pin the single Phase 1 oracle key in the ledger.
+
+        Idempotent for the same key; a different key is refused --
+        silently rotating the trust root mid-ledger would make every
+        earlier attestation ambiguous.
+        """
+        if len(oracle_pubkey) != 32:
+            raise LifecycleError("oracle pubkey must be 32-byte x-only")
+        pin = self.pinned_oracle_pubkey()
+        if pin is not None:
+            if pin == oracle_pubkey.hex():
+                return {"kind": "pin-oracle", "oracle_pubkey": pin,
+                        "already_pinned": True}
+            raise LifecycleError(
+                "oracle already pinned to a different key; rotation "
+                "means a new ledger (Phase 2: the FROST set)")
+        return self.append({"kind": "pin-oracle", "mode": "dry-run",
+                            "oracle_pubkey": oracle_pubkey.hex()})
+
+    def status(self):
+        """Vaults plus oracle-pinning flags for legacy state."""
+        pin = self.pinned_oracle_pubkey()
+        unpinned, mismatch = [], []
+        for entry in self.entries:
+            signer = None
+            if entry.get("kind") == "mint" and \
+                    str(entry.get("p0_source", "")).startswith(
+                        "oracle-attestation"):
+                signer = entry.get("oracle_pubkey")
+            elif entry.get("kind") in ("settle", "roll"):
+                signer = entry.get("settlement", {}).get("oracle_pubkey")
+            else:
+                continue
+            if signer is None:
+                unpinned.append(entry["vault_id"])
+            elif pin is None or signer != pin:
+                mismatch.append(entry["vault_id"])
+        invalid_party = []
+        for entry in self.entries:
+            if entry.get("kind") != "mint":
+                continue
+            try:
+                user = bytes.fromhex(entry.get("user_pubkey", ""))
+                hp = bytes.fromhex(entry.get("hp_pubkey", ""))
+            except ValueError:
+                invalid_party.append(entry["vault_id"])
+                continue
+            if user == hp or not valid_compressed_pubkey(user) \
+                    or not valid_compressed_pubkey(hp):
+                invalid_party.append(entry["vault_id"])
+        return {"entries": len(self.entries),
+                "pinned_oracle_pubkey": pin,
+                "invalid_party_key_vaults": sorted(set(invalid_party)),
+                "oracle_unpinned_vaults": sorted(set(unpinned)),
+                "oracle_key_mismatch_vaults": sorted(set(mismatch)),
+                "vaults": self.vaults()}
+
+    def vaults(self):
+        """Reconstruct every vault state by replaying the ledger."""
+        vaults = {}
+        for entry in self.entries:
+            kind = entry["kind"]
+            if kind == "mint":
+                vaults[entry["vault_id"]] = {
+                    "vault_id": entry["vault_id"],
+                    "currency": entry["currency"],
+                    "p0_cents": entry["p0_cents"],
+                    "mint_cents": entry["mint_cents"],
+                    "collateral_sats_per_side":
+                        entry["collateral_sats_per_side"],
+                    "total_sats": entry["total_sats"],
+                    "user_pubkey": entry["user_pubkey"],
+                    "hp_pubkey": entry["hp_pubkey"],
+                    "created_at": entry["created_at"],
+                    "maturity": entry["maturity"],
+                    "status": "open",
+                    "p0_source": entry.get("p0_source"),
+                    "mint_fee_sats": entry.get("mint_fee_sats"),
+                    "rolled_from": entry.get("rolled_from"),
+                    "settlement": None,
+                }
+            elif kind in ("settle", "roll"):
+                vault = vaults[entry["vault_id"]]
+                vault["status"] = "settled" if kind == "settle" else "rolled"
+                vault["settlement"] = entry["settlement"]
+                if kind == "roll":
+                    vault["rolled_into"] = entry["new_vault_id"]
+        return vaults
+
+
+# --- Lifecycle transitions (dry-run; no transaction is built) ------
+
+def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
+         created_at, rolled_from=None, attestation=None,
+         oracle_pubkey=None, now=None, p0_source=None):
+    """Record a new vault (dry-run).
+
+    With `attestation` + `oracle_pubkey`, the round must pass
+    oracle.verify_round and P0 must equal its attested price for
+    the currency exactly -- an invented entry price mints nothing.
+    Without a round the mint is an operator-asserted fixture and is
+    labelled so; `p0_source` is only for the roll path, whose P0
+    was already verified inside _settlement.
+    """
+    if (attestation is None) != (oracle_pubkey is None):
+        raise LifecycleError(
+            "attestation and oracle_pubkey must be given together")
+    oracle_signed_at = None
+    if attestation is not None:
+        _require_pinned_oracle(ledger, oracle_pubkey)
+        failures = oracle.verify_round(attestation, oracle_pubkey,
+                                       now=now)
+        if failures:
+            raise LifecycleError("oracle round refused: "
+                                 + "; ".join(failures))
+        attested = _attested_price_cents(currency, attestation)
+        if p0_cents != attested:
+            raise LifecycleError(
+                f"P0 {p0_cents} cents does not equal the attested "
+                f"BTC/{currency} price {attested} cents; refusing "
+                "to mint at an unattested entry price")
+        p0_source = "oracle-attestation"
+        oracle_signed_at = attestation["signed_at"]
+    elif p0_source is None:
+        p0_source = "operator-asserted-fixture"
+    vid = vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents,
+                       mint_cents, created_at)
+    if vid in ledger.vaults():
+        raise LifecycleError(f"vault {vid} already exists in the ledger")
+    coll = collateral_sats(p0_cents, mint_cents)
+    if coll == 0:
+        raise LifecycleError("collateral rounds to 0 sats; mint too small")
+    return ledger.append({
+        "kind": "mint", "mode": "dry-run", "vault_id": vid,
+        "currency": currency, "p0_cents": p0_cents,
+        "p0_source": p0_source, "oracle_signed_at": oracle_signed_at,
+        "oracle_pubkey": (oracle_pubkey.hex()
+                          if attestation is not None else
+                          ledger.pinned_oracle_pubkey()
+                          if str(p0_source).startswith(
+                              "oracle-attestation") else None),
+        "mint_cents": mint_cents, "collateral_sats_per_side": coll,
+        "total_sats": 2 * coll,
+        # 0.10% of the mint value in sats at P0 (= 10 bps of the
+        # user collateral); recorded, not deducted from collateral.
+        "mint_fee_bps": MINT_FEE_BPS,
+        "mint_fee_sats": fee_sats(coll, MINT_FEE_BPS),
+        "user_pubkey": user_pubkey.hex(),
+        "hp_pubkey": hp_pubkey.hex(), "created_at": int(created_at),
+        "maturity": int(created_at) + MATURITY_SECONDS,
+        "rolled_from": rolled_from, "funding_txid": None,
+    })
+
+
+def _require_pinned_oracle(ledger, oracle_pubkey):
+    pin = ledger.pinned_oracle_pubkey()
+    if pin is None:
+        raise LifecycleError(
+            "no oracle key pinned in the ledger; pin it first "
+            "(cli.py pin-oracle) -- a per-call key pins itself")
+    if len(oracle_pubkey) != 32 or oracle_pubkey.hex() != pin:
+        raise LifecycleError(
+            "oracle key does not match the pinned oracle key; "
+            "refusing a round from an unpinned signer")
+
+
+def _attested_price_cents(currency, rnd):
+    # USD settles on the attested BTC/USD TWAP; EUR on the derived
+    # BTC/EUR (whitepaper section 3.4 -- the cross is arithmetic).
+    return rnd["btc_usd_twap_cents"] if currency == "USD" \
+        else rnd["btc_eur_derived_cents"]
+
+
+def _settlement(ledger, vault, rnd, oracle_pubkey, now):
+    _require_pinned_oracle(ledger, oracle_pubkey)
+    failures = oracle.verify_round(rnd, oracle_pubkey, now=now)
+    if failures:
+        raise LifecycleError("oracle round refused: " + "; ".join(failures))
+    p1 = _attested_price_cents(vault["currency"], rnd)
+    cet = cet_for_price(vault["p0_cents"], vault["mint_cents"],
+                        vault["total_sats"], p1)
+    if cet is None:
+        raise LifecycleError(
+            f"attested price {p1} cents is outside the CET range "
+            f"[0.5x, 2.0x] of P0 {vault['p0_cents']}; no CET exists")
+    exact_user, exact_hp = settle_sats(vault["total_sats"],
+                                       vault["mint_cents"], p1)
+    return {
+        "attested_price_cents": p1,
+        "oracle_signed_at": rnd["signed_at"],
+        "oracle_pubkey": oracle_pubkey.hex(),
+        "eur_usd_micro": rnd["eur_usd_micro"],
+        "cross_divergence_bps": rnd["cross_divergence_bps"],
+        "cet_step": cet["step"], "cet_price_cents": cet["price_cents"],
+        "user_sats": cet["user_sats"], "hp_sats": cet["hp_sats"],
+        "exact_user_sats": exact_user, "exact_hp_sats": exact_hp,
+        "grid_deviation_sats": cet["user_sats"] - exact_user,
+        # 0.10% redeem fee on the user's BTC leg (section 4.1).
+        # The CET split above is gross and unchanged; the fee is a
+        # separate leg, recorded with the user net so the cost is
+        # visible before signing. Recipient split is Phase 2.
+        "redeem_fee_bps": REDEEM_FEE_BPS,
+        "redeem_fee_sats": fee_sats(cet["user_sats"], REDEEM_FEE_BPS),
+        "user_net_sats": cet["user_sats"]
+        - fee_sats(cet["user_sats"], REDEEM_FEE_BPS),
+        "settlement_txid": None,
+    }
+
+
+def _open_vault(ledger, vault_id):
+    vault = ledger.vaults().get(vault_id)
+    if vault is None:
+        raise LifecycleError(f"unknown vault {vault_id}")
+    if vault["status"] != "open":
+        raise LifecycleError(f"vault {vault_id} is {vault['status']}, "
+                             "not open; refusing a second close")
+    return vault
+
+
+def settle(ledger, *, vault_id, attestation, oracle_pubkey, now=None):
+    vault = _open_vault(ledger, vault_id)
+    settlement = _settlement(ledger, vault, attestation, oracle_pubkey, now)
+    return ledger.append({
+        "kind": "settle", "mode": "dry-run", "vault_id": vault_id,
+        "currency": vault["currency"], "settlement": settlement,
+    })
+
+
+def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
+         created_at=None):
+    """Close at the attested price and reopen at that price.
+
+    The HP top-up is computed and recorded before any signing (WP4):
+    the new vault needs floor(mint * 1e8 / P1) sats per side, the HP
+    keeps its CET share of the old vault, so it tops up the
+    difference (or withdraws the excess when the price rose). The
+    user's CET share funds the new user side the same way; both
+    differences are recorded, so no satoshi appears or vanishes
+    silently. On the prototype SATEUR vault at -30% this gives the
+    PHASE1_PLAN.md WP6 top-up of 102,857 sats (0.00102857 BTC).
+    """
+    vault = _open_vault(ledger, vault_id)
+    settlement = _settlement(ledger, vault, attestation, oracle_pubkey, now)
+    p1 = settlement["attested_price_cents"]
+    new_coll = collateral_sats(p1, vault["mint_cents"])
+    if new_coll == 0:
+        raise LifecycleError("new collateral rounds to 0 sats")
+    created = int(attestation["signed_at"] if created_at is None
+                  else created_at)
+    new_id = vault_id_hex(bytes.fromhex(vault["user_pubkey"]),
+                          bytes.fromhex(vault["hp_pubkey"]),
+                          vault["currency"], p1, vault["mint_cents"],
+                          created)
+    if new_id in ledger.vaults():
+        raise LifecycleError(f"roll target vault {new_id} already exists")
+    entry = ledger.append({
+        "kind": "roll", "mode": "dry-run", "vault_id": vault_id,
+        "currency": vault["currency"], "settlement": settlement,
+        "new_vault_id": new_id, "new_p0_cents": p1,
+        "new_collateral_sats_per_side": new_coll,
+        "hp_top_up_sats": max(0, new_coll - settlement["hp_sats"]),
+        "hp_excess_sats": max(0, settlement["hp_sats"] - new_coll),
+        "user_top_up_sats": max(0, new_coll - settlement["user_sats"]),
+        "user_excess_sats": max(0, settlement["user_sats"] - new_coll),
+    })
+    mint(ledger, currency=vault["currency"], p0_cents=p1,
+         mint_cents=vault["mint_cents"],
+         user_pubkey=bytes.fromhex(vault["user_pubkey"]),
+         hp_pubkey=bytes.fromhex(vault["hp_pubkey"]),
+         created_at=created, rolled_from=vault_id,
+         p0_source="oracle-attestation (roll)")
+    return entry
+
+
+def cross_check(ledger):
+    """WP6 cross-rate check over the ledger (offline harness).
+
+    Finds the most recent settled/rolled SATUSD and SATEUR vaults
+    that closed on the same oracle round and compares the implied
+    cross (attested BTC/USD) / (attested BTC/EUR) with that round's
+    attested EUR/USD. Pass: deviation within 0.5% (50 bps).
+
+    Honest scope: BTC/EUR is derived from BTC/USD and EUR/USD
+    (section 3.4), so offline this is an arithmetic/ledger
+    consistency check -- it catches a mismatched round, a wrong
+    leg, or rounding drift, not a dishonest oracle. The WP6
+    acceptance itself still needs both payouts on Signet.
+    """
+    closed = {}
+    for entry in ledger.entries:
+        if entry["kind"] in ("settle", "roll"):
+            closed[entry["currency"]] = entry  # latest wins
+    if set(closed) != {"USD", "EUR"}:
+        raise LifecycleError(
+            "cross-check needs one closed SATUSD and one closed "
+            f"SATEUR vault; ledger has {sorted(closed) or 'none'}")
+    usd, eur = closed["USD"]["settlement"], closed["EUR"]["settlement"]
+    if usd["oracle_signed_at"] != eur["oracle_signed_at"]:
+        raise LifecycleError(
+            "vaults closed on different oracle rounds "
+            f"({usd['oracle_signed_at']} vs "
+            f"{eur['oracle_signed_at']}); WP6 requires the same round")
+    if usd["eur_usd_micro"] != eur["eur_usd_micro"]:
+        raise LifecycleError("settlements disagree on EUR/USD")
+    # Integer bps deviation of implied cross vs attested EUR/USD:
+    # implied = usd_cents/eur_cents; attested = eur_usd_micro/1e6.
+    num = usd["attested_price_cents"] * 1_000_000
+    den = eur["attested_price_cents"] * usd["eur_usd_micro"]
+    deviation_bps = abs(num - den) * 10_000 // den
+    return {
+        "oracle_signed_at": usd["oracle_signed_at"],
+        "btc_usd_cents": usd["attested_price_cents"],
+        "btc_eur_cents": eur["attested_price_cents"],
+        "eur_usd_micro": usd["eur_usd_micro"],
+        "implied_cross_micro": num // eur["attested_price_cents"],
+        "deviation_bps": deviation_bps,
+        "tolerance_bps": CROSS_TOLERANCE_BPS,
+        "within_tolerance": deviation_bps <= CROSS_TOLERANCE_BPS,
+        "mode": "dry-run (ledger arithmetic; WP6 on-chain payouts "
+                "still gated on faucet coins)",
+    }

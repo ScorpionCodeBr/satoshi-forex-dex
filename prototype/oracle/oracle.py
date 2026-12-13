@@ -1,0 +1,468 @@
+# SFD Phase 1 single-oracle attestation service (PHASE1_PLAN.md WP3).
+#
+# One oracle attests both legs of the prototype (WHITEPAPER.md
+# section 5, PHASE1_PLAN.md claim 4):
+#
+#   - BTC/USD: median of Binance/Coinbase/Kraken/Bitstamp (1% outlier
+#     discard), settlement price = 1-hour TWAP of per-minute medians.
+#   - EUR/USD: median of the ECB daily euro reference rate and two
+#     live commercial feeds (Kraken EUR/USD, Bitstamp EUR/USD), 0.5%
+#     outlier discard (section 5 cross rule).
+#   - BTC/EUR is derived: BTC/USD / EUR/USD. It is never attested
+#     directly; instead the direct BTC/EUR spot median (Coinbase/
+#     Kraken/Bitstamp) is an independent cross-check. The spot-implied
+#     EUR/USD (BTC/USD spot / BTC/EUR spot) must agree with the
+#     attested EUR/USD within 0.5%, or the round halts: no signature
+#     is issued and the halt is recorded, not overridden (WP3/WP6).
+#
+# Honest limitation, recorded here and in RUNBOOK.md: the ECB leg is
+# a daily reference rate (published ~16:00 CET on business days, "for
+# information purposes only"), so the EUR/USD leg cannot be a 1-hour
+# TWAP in Phase 1. It is a spot median at round time anchored by the
+# ECB reference. The BTC/USD leg is the 1-hour TWAP. A Phase 2
+# intraday FX TWAP needs a commercial intraday feed; that is a
+# procurement decision, not taken here.
+#
+# Aggregators that republish central-bank reference rates (Frankfurter,
+# open.er-api) were probed 2026-12-11 and deliberately excluded: they
+# are not independent of the ECB leg, so counting them would fake
+# source diversity.
+#
+# Signet only. No mainnet, no token, no real funds. The oracle never
+# holds funds; it only attests prices. One operator key in Phase 1,
+# replaced by 5-of-7 FROST in Phase 2; the attestation format is
+# threshold-ready (only the signer changes).
+
+import hashlib
+import json
+import re
+import statistics
+import time
+import urllib.request
+
+from bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
+
+BTC_SOURCES = ("binance", "coinbase", "kraken", "bitstamp")
+BTC_EUR_SOURCES = ("coinbase", "kraken", "bitstamp")
+EUR_SOURCES = ("ecb", "kraken", "bitstamp")
+MIN_BTC_SOURCES = 3       # of 4 (Binance is region-blocked here)
+MIN_EUR_SOURCES = 2       # of 3, and the ECB leg must be present
+MIN_BTC_EUR_SOURCES = 2   # of 3, for the cross-check
+BTC_DISCARD_TOL = 0.01    # 1% (whitepaper section 5, BTC leg)
+EUR_DISCARD_TOL = 0.005   # 0.5% (whitepaper section 5, cross leg)
+CROSS_TOL_BPS = 50        # 0.5% halt threshold (WP3/WP6)
+TWAP_WINDOW_SECONDS = 3600
+FRESHNESS_SECONDS = 600
+ATTESTATION_VERSION = 1
+
+_URLS = {
+    "btc_usd_binance": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
+    "btc_usd_coinbase": "https://api.coinbase.com/v2/prices/BTC-USD/spot",
+    "btc_usd_kraken": "https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+    "btc_usd_bitstamp": "https://www.bitstamp.net/api/v2/ticker/btcusd",
+    "btc_eur_coinbase": "https://api.coinbase.com/v2/prices/BTC-EUR/spot",
+    "btc_eur_kraken": "https://api.kraken.com/0/public/Ticker?pair=XBTEUR",
+    "btc_eur_bitstamp": "https://www.bitstamp.net/api/v2/ticker/btceur",
+    "eur_usd_kraken": "https://api.kraken.com/0/public/Ticker?pair=EURUSD",
+    "eur_usd_bitstamp": "https://www.bitstamp.net/api/v2/ticker/eurusd",
+    "ecb_daily": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+}
+_CANDLE_URLS = {
+    "kraken": "https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1",
+    "coinbase": "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",
+    "bitstamp": "https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=60&limit={limit}",
+}
+
+
+def _http_get(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": "sfd-oracle/0.1"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8")
+
+
+def _http_get_json(url, timeout=15):
+    return json.loads(_http_get(url, timeout))
+
+
+# --- Pure parsers (fixture-tested offline) ---------------------------
+
+def parse_ecb_daily(xml_text):
+    """(date, eur_usd) from the ECB eurofxref-daily.xml text.
+
+    The rate is USD per 1 EUR, exactly the EUR/USD convention used
+    here. Raises ValueError if the USD cube or its date is absent --
+    never guess a reference rate.
+    """
+    date_m = re.search(r"<Cube time='(\d{4}-\d{2}-\d{2})'>", xml_text)
+    usd_m = re.search(r"<Cube currency='USD' rate='([0-9.]+)'/>", xml_text)
+    if not date_m or not usd_m:
+        raise ValueError("ECB daily XML has no dated USD cube")
+    return date_m.group(1), float(usd_m.group(1))
+
+
+def parse_kraken_ticker(data, pair_key):
+    return float(data["result"][pair_key]["c"][0])
+
+
+def parse_coinbase_spot(data):
+    return float(data["data"]["amount"])
+
+
+def parse_bitstamp_ticker(data):
+    return float(data["last"])
+
+
+# --- Live fetchers (failures logged per source, never fatal alone) ---
+
+def fetch_btc_usd_spot():
+    prices, errors = {}, {}
+    fetchers = {
+        "binance": lambda: float(_http_get_json(_URLS["btc_usd_binance"])["price"]),
+        "coinbase": lambda: parse_coinbase_spot(_http_get_json(_URLS["btc_usd_coinbase"])),
+        "kraken": lambda: parse_kraken_ticker(_http_get_json(_URLS["btc_usd_kraken"]), "XXBTZUSD"),
+        "bitstamp": lambda: parse_bitstamp_ticker(_http_get_json(_URLS["btc_usd_bitstamp"])),
+    }
+    for source, fn in fetchers.items():
+        try:
+            prices[source] = fn()
+        except Exception as exc:  # noqa: BLE001 - logged, not fatal
+            errors[source] = str(exc)
+    return prices, errors
+
+
+def fetch_btc_eur_spot():
+    prices, errors = {}, {}
+    fetchers = {
+        "coinbase": lambda: parse_coinbase_spot(_http_get_json(_URLS["btc_eur_coinbase"])),
+        "kraken": lambda: parse_kraken_ticker(_http_get_json(_URLS["btc_eur_kraken"]), "XXBTZEUR"),
+        "bitstamp": lambda: parse_bitstamp_ticker(_http_get_json(_URLS["btc_eur_bitstamp"])),
+    }
+    for source, fn in fetchers.items():
+        try:
+            prices[source] = fn()
+        except Exception as exc:  # noqa: BLE001
+            errors[source] = str(exc)
+    return prices, errors
+
+
+def fetch_eur_usd():
+    """Returns (prices, errors, ecb_date). ecb_date is None if the ECB
+    leg failed; the round then halts (the reference anchor is required)."""
+    prices, errors, ecb_date = {}, {}, None
+    try:
+        ecb_date, prices["ecb"] = parse_ecb_daily(_http_get(_URLS["ecb_daily"]))
+    except Exception as exc:  # noqa: BLE001
+        errors["ecb"] = str(exc)
+    fetchers = {
+        "kraken": lambda: parse_kraken_ticker(_http_get_json(_URLS["eur_usd_kraken"]), "ZEURZUSD"),
+        "bitstamp": lambda: parse_bitstamp_ticker(_http_get_json(_URLS["eur_usd_bitstamp"])),
+    }
+    for source, fn in fetchers.items():
+        try:
+            prices[source] = fn()
+        except Exception as exc:  # noqa: BLE001
+            errors[source] = str(exc)
+    return prices, errors, ecb_date
+
+
+def fetch_candles(source, minutes=90):
+    """1-minute BTC/USD candle closes, sorted (ts, close)."""
+    if source == "kraken":
+        rows = _http_get_json(_CANDLE_URLS[source])["result"]["XXBTZUSD"]
+        return sorted((int(r[0]), float(r[4])) for r in rows)[-minutes:]
+    if source == "coinbase":
+        data = _http_get_json(_CANDLE_URLS[source])
+        return sorted((int(r[0]), float(r[4])) for r in data)[-minutes:]
+    if source == "bitstamp":
+        rows = _http_get_json(_CANDLE_URLS[source].format(limit=minutes + 10))["data"]["ohlc"]
+        return sorted((int(r["timestamp"]), float(r["close"])) for r in rows)[-minutes:]
+    raise ValueError(f"no candle fetcher for source: {source}")
+
+
+def fetch_minute_medians(minutes=90):
+    """Per-minute median BTC/USD from candle closes (3 sources;
+    Binance is region-blocked in this environment)."""
+    by_source = {}
+    for source in ("kraken", "coinbase", "bitstamp"):
+        try:
+            by_source[source] = dict(fetch_candles(source, minutes))
+        except Exception:  # noqa: BLE001 - missing source = skipped minutes
+            by_source[source] = {}
+    stamps = sorted({ts for rows in by_source.values() for ts in rows})
+    samples = []
+    for ts in stamps:
+        present = {s: rows[ts] for s, rows in by_source.items() if ts in rows}
+        if len(present) < MIN_BTC_SOURCES:
+            continue
+        price, _, _, _ = median_discard(present, BTC_DISCARD_TOL)
+        samples.append((ts, price))
+    return samples
+
+
+# --- Pure math --------------------------------------------------------
+
+def median_discard(prices, tol):
+    """Median + outlier discard (whitepaper section 5).
+
+    Returns (price, kept, discarded, fallback). Discard is strict
+    (> tol from the median of all present). If the discard empties
+    the set, fall back to the unfiltered median and flag it -- the
+    caller must log that, not treat it as a clean round.
+    """
+    if not prices:
+        raise ValueError("at least one source price is required")
+    median = statistics.median(prices.values())
+    kept = {s: v for s, v in prices.items() if abs(v - median) / median <= tol}
+    discarded = sorted(set(prices) - set(kept))
+    if not kept:
+        return median, [], discarded, True
+    return statistics.median(kept.values()), sorted(kept), discarded, False
+
+
+def twap(samples, start, end):
+    """Trapezoid TWAP over [start, end]; samples must cover it."""
+    if end <= start:
+        raise ValueError("TWAP window must be non-empty")
+    if not samples or samples[0][0] > start or samples[-1][0] < end:
+        raise ValueError("sample series does not cover the TWAP window")
+
+    def price_at(ts):
+        if ts <= samples[0][0]:
+            return samples[0][1]
+        if ts >= samples[-1][0]:
+            return samples[-1][1]
+        for (t0, p0), (t1, p1) in zip(samples, samples[1:]):
+            if t0 <= ts <= t1:
+                return p1 if t1 == t0 else p0 + (p1 - p0) * (ts - t0) / (t1 - t0)
+        return samples[-1][1]
+
+    points = [(start, price_at(start))]
+    points += [(ts, p) for ts, p in samples if start < ts < end]
+    points.append((end, price_at(end)))
+    area = sum((t1 - t0) * (p0 + p1) / 2
+               for (t0, p0), (t1, p1) in zip(points, points[1:]))
+    return area / (end - start)
+
+
+def latest_full_window(samples, window_seconds=TWAP_WINDOW_SECONDS):
+    """Latest fully covered per-minute window, or None."""
+    if not samples:
+        return None
+    step = 60
+    needed = window_seconds // step + 1
+    by_ts = dict(samples)
+    end = samples[-1][0] - (samples[-1][0] % step)
+    while end - window_seconds >= samples[0][0]:
+        start = end - window_seconds
+        window = [(ts, by_ts[ts]) for ts in range(start, end + 1, step)
+                  if ts in by_ts]
+        if len(window) == needed:
+            return start, end, window
+        end -= step
+    return None
+
+
+def derived_btc_eur_cents(btc_usd_cents, eur_usd_micro):
+    """BTC/EUR euro-cents = BTC/USD cents / EUR/USD, rounded."""
+    return int(round(btc_usd_cents * 1_000_000 / eur_usd_micro))
+
+
+def cross_divergence_bps(eur_usd, btc_usd_spot, btc_eur_spot):
+    """|spot-implied EUR/USD - attested EUR/USD| in bps of attested."""
+    implied = btc_usd_spot / btc_eur_spot
+    return abs(implied - eur_usd) / eur_usd * 10_000
+
+
+# --- Round building, signing, verification ----------------------------
+
+def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
+                btc_eur_spot_prices, eur_usd_prices, ecb_date, now=None):
+    """Build one unsigned oracle round; returns (round, halt_reasons).
+
+    A non-empty halt_reasons means: do not sign, do not settle on
+    this round; record it. Prices are integers in the round:
+    BTC/USD and BTC/EUR in cents, EUR/USD in micro-units (1.08 =
+    1_080_000), divergence in bps rounded to 2 decimals.
+    """
+    now = int(time.time()) if now is None else int(now)
+    halts = []
+    if int(twap_end) - int(twap_start) != TWAP_WINDOW_SECONDS:
+        # Settlement/roll prices are the 1-hour TWAP (whitepaper
+        # section 5). A shorter window is a spot price wearing a
+        # TWAP label; a longer one is a stale average. Neither may
+        # be signed as this round.
+        halts.append(f"twap window spans {int(twap_end) - int(twap_start)}s, "
+                     f"not the {TWAP_WINDOW_SECONDS}s settlement window")
+    if len(btc_usd_spot_prices) < MIN_BTC_SOURCES:
+        halts.append(f"btc_usd spot: {len(btc_usd_spot_prices)} sources, "
+                     f"need {MIN_BTC_SOURCES}")
+    if "ecb" not in eur_usd_prices:
+        halts.append("eur_usd: ECB reference leg missing")
+    if len(eur_usd_prices) < MIN_EUR_SOURCES:
+        halts.append(f"eur_usd: {len(eur_usd_prices)} sources, "
+                     f"need {MIN_EUR_SOURCES}")
+    if len(btc_eur_spot_prices) < MIN_BTC_EUR_SOURCES:
+        halts.append(f"btc_eur spot: {len(btc_eur_spot_prices)} sources, "
+                     f"need {MIN_BTC_EUR_SOURCES}")
+    if halts:
+        return None, halts
+
+    btc_spot, btc_kept, btc_disc, btc_fb = median_discard(
+        btc_usd_spot_prices, BTC_DISCARD_TOL)
+    eur_usd, eur_kept, eur_disc, eur_fb = median_discard(
+        eur_usd_prices, EUR_DISCARD_TOL)
+    btc_eur_spot, be_kept, be_disc, be_fb = median_discard(
+        btc_eur_spot_prices, BTC_DISCARD_TOL)
+    if btc_fb or eur_fb or be_fb:
+        halts.append("median discard emptied a source set (fallback)")
+
+    divergence = cross_divergence_bps(eur_usd, btc_spot, btc_eur_spot)
+    if divergence > CROSS_TOL_BPS:
+        halts.append(f"cross divergence {divergence:.2f} bps exceeds "
+                     f"{CROSS_TOL_BPS} bps halt threshold")
+
+    btc_usd_cents = int(round(btc_usd_twap * 100))
+    eur_usd_micro = int(round(eur_usd * 1_000_000))
+    rnd = {
+        "version": ATTESTATION_VERSION,
+        "kind": "sfd_oracle_round",
+        "signed_at": now,
+        "btc_usd_twap_cents": btc_usd_cents,
+        "twap_window_seconds": TWAP_WINDOW_SECONDS,
+        "twap_start": int(twap_start),
+        "twap_end": int(twap_end),
+        "eur_usd_micro": eur_usd_micro,
+        "btc_eur_derived_cents": derived_btc_eur_cents(btc_usd_cents, eur_usd_micro),
+        "ecb_reference_date": ecb_date,
+        "cross_divergence_bps": round(divergence, 2),
+        "sources": {
+            "btc_usd_spot": btc_kept,
+            "btc_eur_spot": be_kept,
+            "eur_usd": eur_kept,
+        },
+        "discarded": {
+            "btc_usd_spot": btc_disc,
+            "btc_eur_spot": be_disc,
+            "eur_usd": eur_disc,
+        },
+    }
+    return rnd, halts
+
+
+def canonical_message(rnd):
+    unsigned = {k: v for k, v in rnd.items() if k != "signature"}
+    return json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+
+
+def sign_round(rnd, oracle_secret):
+    signed = dict(rnd)
+    msg_hash = hashlib.sha256(canonical_message(signed)).digest()
+    signed["signature"] = schnorr_sign(oracle_secret, msg_hash).hex()
+    return signed
+
+
+def verify_round(rnd, oracle_pubkey32, now=None):
+    """Independent verifier. Returns failure strings; empty = usable.
+
+    Checks: signature, the settlement window is exactly the 1-hour
+    TWAP of whitepaper section 5 (a 60-second "TWAP" is a spot price
+    and a 24-hour one is a stale average; neither settles), freshness
+    of the TWAP window, signing time sane (signed after the window
+    closed, not in the future -- the ledger uses signed_at as the
+    round identity and as a roll's creation time), source minimums
+    counted as distinct known venues incl. the ECB leg (the same
+    venue listed three times is one source, not three), divergence
+    within [0, halt threshold], and that the derived BTC/EUR
+    recomputes exactly from the two attested legs (the cross is
+    arithmetic, section 3.4).
+    """
+    failures = []
+    now = int(time.time()) if now is None else int(now)
+    if rnd.get("version") != ATTESTATION_VERSION:
+        failures.append(f"version {rnd.get('version')!r} is not 1")
+    if rnd.get("kind") != "sfd_oracle_round":
+        failures.append(f"kind {rnd.get('kind')!r} is not sfd_oracle_round")
+    try:
+        sig = bytes.fromhex(rnd.get("signature", ""))
+    except ValueError:
+        failures.append("signature is not hex")
+        sig = b""
+    msg_hash = hashlib.sha256(canonical_message(rnd)).digest()
+    if not schnorr_verify(oracle_pubkey32, msg_hash, sig):
+        failures.append("signature does not verify against the oracle public key")
+    start, end = rnd.get("twap_start"), rnd.get("twap_end")
+    window = rnd.get("twap_window_seconds")
+    if not all(isinstance(v, int) and not isinstance(v, bool)
+               for v in (start, end, window)):
+        failures.append("twap window fields are not integers")
+    else:
+        if end - start != window:
+            failures.append(f"twap window spans {end - start}s, not {window}s")
+        if window != TWAP_WINDOW_SECONDS:
+            failures.append(
+                f"twap window is {window}s, not the "
+                f"{TWAP_WINDOW_SECONDS}s settlement window")
+        if end > now:
+            failures.append("twap_end is in the future")
+        if now - end > FRESHNESS_SECONDS:
+            failures.append(f"twap_end is {now - end}s old, over the "
+                            f"{FRESHNESS_SECONDS}s freshness bound")
+    signed_at = rnd.get("signed_at")
+    if not isinstance(signed_at, int) or isinstance(signed_at, bool):
+        failures.append("signed_at is not an integer")
+    else:
+        if isinstance(end, int) and not isinstance(end, bool) \
+                and signed_at < end:
+            failures.append("signed_at is before twap_end "
+                            "(signed before the window closed)")
+        if signed_at > now:
+            failures.append("signed_at is in the future")
+    sources = rnd.get("sources", {})
+
+    def distinct_known(leg, known):
+        names = sources.get(leg, [])
+        if not isinstance(names, list) or \
+                not all(isinstance(n, str) for n in names):
+            return None
+        return set(names) & set(known), set(names) - set(known)
+
+    for leg, known, minimum in (
+            ("btc_usd_spot", BTC_SOURCES, MIN_BTC_SOURCES),
+            ("eur_usd", EUR_SOURCES, MIN_EUR_SOURCES),
+            ("btc_eur_spot", BTC_EUR_SOURCES, MIN_BTC_EUR_SOURCES)):
+        checked = distinct_known(leg, known)
+        if checked is None:
+            failures.append(f"{leg} sources are not a list of names")
+            continue
+        present, unknown = checked
+        if unknown:
+            failures.append(f"{leg} sources include unknown venues "
+                            f"{sorted(unknown)}")
+        if len(present) < minimum:
+            failures.append(f"{leg} sources below minimum "
+                            f"({len(present)} distinct known venues)")
+    if "ecb" not in sources.get("eur_usd", []):
+        # The ECB leg may be discarded as an outlier only if it was
+        # present; presence is proven by kept+discarded. A round with
+        # no ECB anywhere never had its reference anchor.
+        if "ecb" not in rnd.get("discarded", {}).get("eur_usd", []):
+            failures.append("ECB leg absent from eur_usd sources")
+    divergence = rnd.get("cross_divergence_bps")
+    if isinstance(divergence, bool) or \
+            not isinstance(divergence, (int, float)) or \
+            not 0 <= divergence <= CROSS_TOL_BPS:
+        failures.append(f"cross divergence {divergence!r} bps outside "
+                        f"[0, {CROSS_TOL_BPS}] halt threshold")
+    btc_cents, eur_micro = rnd.get("btc_usd_twap_cents"), rnd.get("eur_usd_micro")
+    if not (isinstance(btc_cents, int)
+            and not isinstance(btc_cents, bool) and btc_cents > 0):
+        failures.append("btc_usd_twap_cents is not a positive integer")
+    elif not (isinstance(eur_micro, int) and 500_000 <= eur_micro <= 2_000_000):
+        failures.append("eur_usd_micro outside sanity range [0.5, 2.0]")
+    elif rnd.get("btc_eur_derived_cents") != derived_btc_eur_cents(btc_cents, eur_micro):
+        failures.append("btc_eur_derived_cents does not recompute from the legs")
+    return failures
+
+
+def oracle_pubkey_hex(secret):
+    return pubkey_from_secret(secret).hex()

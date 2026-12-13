@@ -1,0 +1,97 @@
+# Offline tests for the WP5 preflight (PHASE1_PLAN.md WP7).
+# No network, no node: funding and key paths are injected fixtures.
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import chainview  # noqa: E402
+import preflight  # noqa: E402
+
+
+def funding(ready, confirmed=0):
+    need = chainview.FUNDING_NEED_SATS
+    wallet = {"confirmed_sats": confirmed,
+              "shortfall_sats": max(0, need - confirmed),
+              "source": "fixture", "ready": ready}
+    return {"wallets": {"sfd-user": dict(wallet), "sfd-hp": dict(wallet)},
+            "ready": ready}
+
+
+class PreflightTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.key = Path(self.tmp.name) / "oracle_key.json"
+        self.key.write_text("{}")
+        os.chmod(self.key, 0o600)
+        self.ledger = str(Path(self.tmp.name) / "sfd.jsonl")
+
+    def test_all_green_is_ready(self):
+        result = preflight.run(
+            ledger_path=self.ledger, oracle_key_path=self.key,
+            funding_status=lambda: funding(True, 241_111))
+        # Tools are checked against this machine; only assert the
+        # injected checks and that readiness requires all of them.
+        by_name = {c["name"]: c for c in result["checks"]}
+        self.assertTrue(by_name["funding"]["ok"])
+        self.assertTrue(by_name["ledger"]["ok"])
+        self.assertTrue(by_name["oracle-key"]["ok"])
+        self.assertEqual(result["ready_for_wp5"],
+                         all(c["ok"] for c in result["checks"]))
+
+    def test_unfunded_wallets_block_wp5(self):
+        result = preflight.run(
+            ledger_path=self.ledger, oracle_key_path=self.key,
+            funding_status=lambda: funding(False, 0))
+        self.assertFalse(result["ready_for_wp5"])
+        funding_check = result["checks"][1]
+        self.assertEqual(
+            funding_check["detail"]["sfd-user"]["shortfall_sats"],
+            241_111)
+
+    def test_funding_api_failure_fails_closed(self):
+        def boom():
+            raise chainview.ChainViewError("no Signet API answered")
+        check = preflight.check_funding(boom)
+        self.assertFalse(check["ok"])
+        self.assertIn("no Signet API answered", check["detail"])
+
+    def test_offline_is_never_ready(self):
+        result = preflight.run(ledger_path=self.ledger, offline=True,
+                               oracle_key_path=self.key)
+        self.assertFalse(result["ready_for_wp5"])
+        self.assertIn("not checked", result["checks"][1]["detail"])
+
+    def test_absent_ledger_is_ok_but_reported_absent(self):
+        check = preflight.check_ledger(self.ledger)
+        self.assertTrue(check["ok"])
+        self.assertIn("absent", check["detail"])
+
+    def test_tampered_ledger_fails_closed(self):
+        Path(self.ledger).write_text('{"seq": 0, "hash": "00"}\n')
+        check = preflight.check_ledger(self.ledger)
+        self.assertFalse(check["ok"])
+
+    def test_oracle_key_missing_or_loose_mode_fails(self):
+        missing = preflight.check_oracle_key(
+            Path(self.tmp.name) / "nope.json")
+        self.assertFalse(missing["ok"])
+        os.chmod(self.key, 0o644)
+        loose = preflight.check_oracle_key(self.key)
+        self.assertFalse(loose["ok"])
+        self.assertIn("0o644", loose["detail"])
+
+    def test_missing_tool_is_named(self):
+        check = preflight.check_tools(which=lambda name: None,
+                                      extra_dirs=())
+        self.assertFalse(check["ok"])
+        for tool in preflight.REQUIRED_TOOLS:
+            self.assertIn(tool, check["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

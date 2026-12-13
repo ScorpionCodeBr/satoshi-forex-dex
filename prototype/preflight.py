@@ -1,0 +1,148 @@
+# SFD Phase 1 WP5 preflight (PHASE1_PLAN.md WP7 runbook, step 0).
+#
+# One command that answers "can the WP5 acceptance run start?" with
+# evidence instead of hand-copied state. Checks, in order:
+#
+#   1. tools      bitcoind / bitcoin-cli / cargo / rustc present
+#                 (PATH, then ~/.local/bin and ~/.cargo/bin, same
+#                 lookup as scripts/check_signet_env.py).
+#   2. funding    both Signet wallets hold >= 241,111 confirmed sats
+#                 (chainview.funding_status; mempool never counts).
+#   3. ledger     the local ledger, if it exists, replays cleanly
+#                 (hash chain intact). Absent is fine before the
+#                 first mint and is reported as absent, not as ok.
+#   4. oracle-key the oracle test key file exists outside the repo
+#                 with mode 0600. Existence and mode only: this
+#                 script never reads the secret.
+#
+# Fail closed: any check that errors is a failed check with the
+# error in its detail, never a crash and never a silent pass.
+# Exit 0 only when every check passes (ready for WP5); exit 3 when
+# not ready, mirroring `cli.py chain-status`.
+#
+# Signet only. No mainnet, no token, no real funds. Read-only: this
+# script builds, signs, and broadcasts nothing.
+#
+# Run:  python3 preflight.py [--ledger ledger/sfd.jsonl]
+#       python3 preflight.py --offline   (skip the funding API call;
+#                                         funding reports not-checked
+#                                         and the verdict is not-ready)
+
+import argparse
+import json
+import os
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import chainview  # noqa: E402
+import lifecycle  # noqa: E402
+
+REQUIRED_TOOLS = ("bitcoind", "bitcoin-cli", "cargo", "rustc")
+EXTRA_DIRS = (os.path.expanduser("~/.local/bin"),
+              os.path.expanduser("~/.cargo/bin"))
+ORACLE_KEY_PATH = Path.home() / ".config" / "sfd-oracle" / "oracle_key.json"
+
+
+def _check(name, ok, detail):
+    return {"name": name, "ok": bool(ok), "detail": detail}
+
+
+def check_tools(which=shutil.which, extra_dirs=EXTRA_DIRS):
+    missing, found = [], {}
+    for tool in REQUIRED_TOOLS:
+        path = which(tool)
+        if path is None:
+            for d in extra_dirs:
+                cand = os.path.join(d, tool)
+                if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                    path = cand
+                    break
+        if path is None:
+            missing.append(tool)
+        else:
+            found[tool] = path
+    if missing:
+        return _check("tools", False, f"missing: {', '.join(missing)}")
+    return _check("tools", True, found)
+
+
+def check_funding(funding_status=chainview.funding_status):
+    try:
+        result = funding_status()
+    except Exception as exc:  # API down / malformed: fail closed
+        return _check("funding", False, f"chain view failed: {exc}")
+    detail = {
+        name: {"confirmed_sats": w["confirmed_sats"],
+               "shortfall_sats": w["shortfall_sats"],
+               "source": w["source"]}
+        for name, w in result["wallets"].items()
+    }
+    return _check("funding", result["ready"], detail)
+
+
+def check_ledger(ledger_path):
+    path = Path(ledger_path)
+    if not path.exists():
+        return _check("ledger", True,
+                      f"absent ({ledger_path}); fine before first mint")
+    try:
+        ledger = lifecycle.Ledger(path)
+        vaults = ledger.vaults()
+    except Exception as exc:  # tampered / corrupt: fail closed
+        return _check("ledger", False, f"replay failed: {exc}")
+    return _check("ledger", True,
+                  {"entries": len(ledger.entries),
+                   "vaults": len(vaults)})
+
+
+def check_oracle_key(key_path=ORACLE_KEY_PATH):
+    path = Path(key_path)
+    if not path.exists():
+        return _check("oracle-key", False,
+                      f"absent ({path}); run oracle/attest.py keygen")
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if mode != 0o600:
+        return _check("oracle-key", False,
+                      f"mode {oct(mode)} != 0o600 ({path}); chmod 600")
+    return _check("oracle-key", True, f"present, mode 0600 ({path})")
+
+
+def evaluate(checks):
+    """Verdict over check dicts: ready only if every check passed."""
+    return {"ready_for_wp5": all(c["ok"] for c in checks),
+            "checks": checks}
+
+
+def run(ledger_path="ledger/sfd.jsonl", offline=False,
+        funding_status=chainview.funding_status,
+        oracle_key_path=ORACLE_KEY_PATH):
+    checks = [check_tools()]
+    if offline:
+        checks.append(_check("funding", False,
+                             "not checked (--offline); verdict is "
+                             "not-ready by construction"))
+    else:
+        checks.append(check_funding(funding_status))
+    checks.append(check_ledger(ledger_path))
+    checks.append(check_oracle_key(oracle_key_path))
+    return evaluate(checks)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="SFD Phase 1 WP5 preflight (read-only)")
+    parser.add_argument("--ledger", default="ledger/sfd.jsonl")
+    parser.add_argument("--offline", action="store_true",
+                        help="skip the public-API funding check")
+    args = parser.parse_args(argv)
+    result = run(ledger_path=args.ledger, offline=args.offline)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0 if result["ready_for_wp5"] else 3
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

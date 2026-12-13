@@ -1,0 +1,176 @@
+# SFD Signet prototype — Rust workspace (PHASE1_PLAN.md)
+
+Phase 1 is the smallest end-to-end slice of SFD: one SATUSD vault and
+one SATEUR vault on Bitcoin Signet, one oracle, manual roll, no real
+value. This workspace holds the Rust vault crate (WP2), the Python
+oracle service (WP3), and the Python CLI driver + local ledger
+(WP4, dry-run only so far), reusing `simulate.py` as the reference
+implementation.
+
+Signet only. No mainnet transaction, no real BTC, no token.
+
+## Layout
+
+```
+prototype/
+  Cargo.toml                 # workspace
+  sfd-vault/                 # WP2: vault terms, CET payouts, MuSig2 keys
+    src/
+      lib.rs
+      terms.rs               # VaultTerms, Currency (WHITEPAPER.md section 3.3)
+      cet.rs                 # 301-CET payout grid + manual-roll top-up
+      keys.rs                # MuSig2 aggregation (WHITEPAPER.md section 4.1)
+      adaptor.rs             # Schnorr adaptor signatures (WHITEPAPER.md section 4.2)
+  oracle/                    # WP3: single-oracle attestation (built 2026-12-11)
+    oracle.py attest.py bip340.py tests/ runs/ README.md RUNBOOK.md
+  cli.py lifecycle.py chainview.py tests/ # WP4: lifecycle driver + ledger + read-only chain view (built 2026-12-11, dry-run only)
+  runbook.md preflight.py            # WP7: operator runbook + WP5 preflight (drafted 2026-12-12)
+  WP1_ENVIRONMENT.md         # Signet environment record (WP1)
+  README.md                  # this file
+```
+
+## Status (2026-12-10)
+
+- **WP1 environment: green, node not syncing.** All tools present
+  (`bitcoind`/`bitcoin-cli` 32.1.0, `cargo`/`rustc` 1.100.1); node
+  running, Signet, block 0, 0 peers (structural egress block — see
+  `WP1_ENVIRONMENT.md`); wallets `sfd-user` / `sfd-hp` loaded,
+  balances 0. **Faucet coins are the WP1 blocker:** the Turnstile
+  captcha on the faucets failed repeatedly on 2026-12-10 in the cloud
+  browser; do not retry the automated attempts — a human in his own
+  browser, or a retry when `signetfaucet.com` is back up. See
+  `WP1_ENVIRONMENT.md`.
+- **WP2 vault crate done.** `VaultTerms` (integer satoshis,
+  `vault_id = sha256(...)`, currency-tagged so a SATUSD vault and a
+  SATEUR vault can never collide) and the 301-CET payout grid for
+  both prototype vaults reproduce the section 3.3 settlement rows
+  within 1 satoshi of `simulate.py`; MuSig2 aggregation is
+  order-independent and rejects empty key sets; the manual-roll
+  top-up is computed (102,858 sats on the SATEUR vault at −30%,
+  within 1 sat of the `simulate.py` float 0.00102857 BTC).
+  **Adaptor signatures prototyped 2026-12-10** in
+  `sfd-vault/src/adaptor.rs` (7 tests, 36 Rust tests total — same
+  code shape as the sibling SATD prototype): both parties
+  adaptor-sign the +10% CET of each vault under the MuSig2 aggregate
+  key, encrypted under the oracle point; the adaptor signature
+  verifies, adapting with the oracle secret yields a valid Schnorr
+  signature, and the pair reveals the oracle secret. The SATUSD
+  signature does not verify against the SATEUR message (same step,
+  different vault id), and a one-satoshi payout move breaks the
+  message. The hand-rolled CET builder is done 2026-12-11 in
+  `sfd-vault/src/tx.rs` (12 tests): the funding output and the CET
+  transactions are built on `rust-bitcoin`, the BIP-341 Taproot
+  sighash is computed two ways (the `bitcoin` crate and a hand-built
+  preimage, agreeing exactly) and pinned against the BIP 341 wallet
+  test vector, and both parties adaptor-sign that sighash under the
+  Taproot-tweaked aggregate key — adapting with the oracle secret
+  yields a valid key-path witness. The CET size is measured: 137 vB
+  unsigned / 154 vB signed for both vaults. A fixture fix along the
+  way: the `HP_PK` test constant was not a curve point (same bad
+  fixture the SATD run found), corrected to the real 2G and pinned
+  by a regression test.
+
+- **WP3 oracle service done 2026-12-11** (`prototype/oracle/`,
+  Python stdlib only, 23 offline tests): BTC/USD 1-hour TWAP of
+  per-minute medians, EUR/USD median of the ECB daily reference +
+  Kraken + Bitstamp live feeds (0.5% discard), BTC/EUR derived, and
+  the direct BTC/EUR spot median as the independent cross-check —
+  divergence over 0.5% halts the round unsigned. First live round
+  2026-12-11 12:08 UTC: TWAP US$ 46,874.73, EUR/USD 1.082300,
+  derived BTC/EUR €43,310.29, cross divergence 0.11 bps, signature
+  verifies. Verifier hardening 2026-12-12: the window is pinned
+  to exactly 3,600 s (a signed 60-second or 24-hour window verified
+  before), `signed_at` must satisfy `twap_end <= signed_at <= now`,
+  source minimums count distinct known venues, and divergence must
+  lie in [0, 50] bps; the producer halts on a non-hour window.
+  See `oracle/README.md` / `oracle/RUNBOOK.md`.
+- **WP4 lifecycle driver, first slice done 2026-12-11**
+  (`cli.py` + `lifecycle.py` + `chainview.py`, 19 offline tests):
+  `mint` / `status` / `chain-status` /
+  `settle` / `roll` over an append-only, hash-chained JSONL ledger
+  that reconstructs every vault state by replay and detects
+  tampering on load. Integer math mirrors the Rust crate; settle
+  and roll require a signed oracle round passing
+  `oracle.verify_round`; the SATEUR −30% roll records the WP6 HP
+  top-up of exactly 102,857 sats before any signing. Second slice
+  2026-12-12 (26 WP4 tests): attested mint (P0 must equal the
+  verified round's price; fixture P0s are labelled, never pass as
+  attested), mint/redeem fee accounting at 0.10% each recorded in
+  satoshis with the user net (CET split stays gross; fee recipient
+  and roll-fee policy stay open), roll-up HP withdraw (55,385 sats
+  excess at +30%), and `cli.py cross-check`, the offline WP6
+  implied-cross harness over same-round closes. Oracle pinning
+  2026-12-12 (30 WP4 tests): `cli.py pin-oracle` fixes the oracle
+  key in the ledger; attested operations refuse unpinned ledgers
+  and non-pinned signers, re-pinning a different key is refused.
+  A spot-window oracle round settles nothing (31 WP4 tests,
+  2026-12-12). Party keys must be real, distinct compressed
+  secp256k1 points in both the ledger and `VaultTerms::new` --
+  identical keys would collapse the 2-of-2 to one party, garbage
+  keys have no MuSig2 aggregate (32 WP4 tests, 36 Rust tests,
+  2026-12-12); `status` flags legacy mints that break the rule.
+  Dry-run only:
+  no transaction is built, signed, or broadcast (`--broadcast` is
+  refused); funding and on-chain settlement are WP5, still gated
+  on faucet coins.
+- **WP7 runbook drafted 2026-12-12** (`runbook.md` +
+  `preflight.py`, 8 offline tests): every command that exists
+  today, on-chain WP5/WP6 steps marked PENDING with their exact
+  blocker, Phase 2 notes as notes. `preflight.py` is the one-
+  command WP5 gate (tools, funding, ledger replay, oracle-key
+  presence; fail-closed, exit 0/3). First live run: not ready for
+  exactly one reason — both wallets at 0 confirmed sats. WP7
+  acceptance (second operator repeats fund/settle/roll) is not
+  claimed until WP5/WP6 run on chain.
+
+## Build and test
+
+```bash
+cd prototype
+cargo test --offline   # 36 tests; dependencies are in the local cargo cache
+cargo clippy --offline --all-targets
+cargo fmt --check
+```
+
+Builds that pull new crates must set `CARGO_TARGET_DIR` under `$HOME`
+(e.g. `CARGO_TARGET_DIR=$HOME/.cargo-target/sfd-prototype`): `/tmp`
+is a 512 MB tmpfs and a dependency-heavy build exhausts it (see the
+SATD evaluation doc). `/usr/local/bin` is ephemeral on this VM —
+installs live in `$HOME` (`~/.local/bin`, `~/.cargo/bin`).
+
+## Numbers
+
+Every figure in this workspace comes from `simulate.py` (run
+`python3 simulate.py` in the repo root). The Rust code uses integer
+satoshis; the Python simulation uses floats and is the reference, not
+the implementation.
+
+SATUSD — US$ 100 at BTC/USD 90,000 (P0 9,000,000 cents, C 111,111
+sats per side, total 222,222 sats):
+
+| P1 | User | HP |
+|---|---|---|
+| $81,000 (−10%) | 123,457 | 98,765 |
+| $99,000 (+10%) | 101,010 | 121,212 |
+| $45,000 (−50%, floor) | 222,222 | 0 |
+| $180,000 (+100%, cap) | 55,556 | 166,666 |
+| $63,000 (−30%, roll) | 158,730 | 63,492 (top-up 95,238) |
+
+SATEUR — EUR 100 at BTC/EUR 83,333.33 (P0 8,333,333 euro-cents, C
+120,000 sats per side, total 240,000 sats):
+
+| P1 | User | HP |
+|---|---|---|
+| €75,000 (−10%) | 133,333 | 106,667 |
+| €91,666.67 (+10%) | 109,091 | 130,909 |
+| €41,666.67 (−50%, floor) | 240,000 | 0 |
+| €166,666.67 (+100%, cap) | 60,000 | 180,000 |
+| €58,333.33 (−30%, roll) | 171,429 | 68,571 (top-up 102,858) |
+
+The CET grid is 301 steps at 0.5% across [0.5x, 2.0x]; the nearest
+CET is within half a step of the price — 0.25% at the peg, 0.50% at
+the floor (whitepaper section 5.5). One cent-rounding note: BTC/EUR
+83,333.33 is the rounded display of 90,000/1.08, so the integer P0
+is 8,333,333 euro-cents and the cross implied by the two integer P0s
+is 1.08000004, not exactly 1.08 — a 4e-8 artefact, far inside the
+0.5% cross tolerance of WP6.

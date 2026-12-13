@@ -101,13 +101,12 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras (construído, 22 testes)
-      src/terms.rs cet.rs keys.rs adaptor.rs lib.rs
+    sfd-vault/                           # WP2: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs (construído, 35 testes)
+      src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação (a construir)
-    cli.py                               # WP4: driver do ciclo de vida (a construir)
-    ledger/                              # WP4: livro-razão local em JSON (a construir)
-    runbook.md                           # WP7: runbook do operador (a construir)
+    oracle/                              # WP3: serviço de atestação (construído 2026-12-11, 23 testes)
+    cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
+    runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 8 testes)
 ```
 
 ## 5. Pacotes de trabalho
@@ -152,8 +151,9 @@ transação pela API pública.
 
 ### WP2 — Termos dos cofres e geração de CETs
 
-**Estado: crate de cofres pronta em 2026-12-10 (`prototype/sfd-vault`,
-22 testes Rust, clippy + fmt limpos).** `VaultTerms` em satoshis
+**Estado: crate de cofres pronta em 2026-12-10, construtor de CETs
+pronto em 2026-12-11 (`prototype/sfd-vault`, 35 testes Rust, clippy +
+fmt limpos).** `VaultTerms` em satoshis
 inteiros (id do cofre com a moeda marcada, para um cofre SATUSD e um
 SATEUR nunca colidirem) e a grade de CETs de 301 para os dois cofres
 do protótipo reproduzem cada linha de liquidação da seção 3.3 dentro
@@ -189,10 +189,26 @@ o segredo do oráculo produz uma assinatura Schnorr BIP-340 válida, e
 o par revela o segredo do oráculo. A assinatura do SATUSD não
 verifica contra a mensagem do SATEUR (mesmo degrau, id de cofre
 diferente — a marca da moeda está no hash), e mover o pagamento em
-um satoshi quebra a mensagem. A mensagem assinada ainda é a mensagem
-protótipo da CET (SHA-256 da codificação canônica da CET), não o
-sighash BIP-341 da transação da CET: o próximo passo do WP2 é o
-construtor manual de CETs que assina o sighash real, depois o WP3
+um satoshi quebra a mensagem. O construtor manual de CETs está
+pronto em 2026-12-11 (`sfd-vault/src/tx.rs`, 12 testes, o mesmo
+desenho de código do `satd-vault/src/tx.rs` da execução do SATD): a
+saída de financiamento e as transações das CETs são construídas
+sobre o `rust-bitcoin`, o sighash Taproot BIP-341 é calculado de
+duas formas (o `SighashCache` da crate `bitcoin` e um preimage
+montado à mão, concordando exatamente) e fixado contra o vetor de
+teste de carteira do BIP 341, e as duas partes assinam de forma
+adaptadora esse sighash sob a chave agregada com o tweak Taproot —
+adaptar com o segredo do oráculo produz uma testemunha válida de
+caminho de chave para a CET. O tweak é calculado de três formas
+(manual, crate `bitcoin`, `musig2`) e as três concordam sobre o
+agregado MuSig2 dos dois cofres. O tamanho da CET agora é medido,
+não estimado: 137 vB sem assinatura / 154 vB assinada para os dois
+cofres (1 entrada de caminho de chave, 2 saídas P2TR). Uma correção
+de fixture no caminho: a constante de teste `HP_PK` não era um
+ponto da curva (sua coordenada x era um não-resíduo quadrático — a
+mesma fixture ruim que a execução do SATD encontrou em 2026-12-10),
+corrigida para o 2G real e fixada por um teste de regressão que
+deriva as duas chaves de teste dos segredos 1 e 2. Depois vem o WP3
 (serviço do oráculo).
 
 Cofres do protótipo (taxas de projeto da WHITEPAPER.md §3.3):
@@ -232,7 +248,42 @@ biblioteca registrada com um vai/não-vai.
 
 ### WP3 — Serviço de atestação de oráculo único
 
-**Estado: não construído.**
+**Estado: construído em 2026-12-11 (`prototype/oracle/`, só biblioteca
+padrão do Python, 23 testes offline; primeira rodada ao vivo assinada
+e verificada no mesmo dia).** BTC/USD é o TWAP de 1 hora das medianas
+por minuto (candles Coinbase/Kraken/Bitstamp; spot da Binance tentado
+e bloqueado por região, HTTP 451, regra de 3 de 4). EUR/USD é a
+mediana da taxa de referência diária do BCE e de dois feeds
+comerciais ao vivo (Kraken, Bitstamp), rejeição de 0,5%, perna do BCE
+obrigatória. BTC/EUR é derivado (BTC/USD / EUR/USD, §3.4); a mediana
+spot direta de BTC/EUR é a conferência independente — divergência
+acima de 0,5% entre o EUR/USD implícito spot e o atestado para a
+rodada sem assinatura. Primeira rodada ao vivo, 2026-12-11 12:08 UTC:
+TWAP BTC/USD US$ 46.874,73, EUR/USD 1,082300 (BCE 1,0855 de
+2026-12-10, a 0,30% da mediana, mantido), BTC/EUR derivado
+€43.310,29, divergência do cruzamento de 0,11 bps, assinatura
+verifica. Limitação honesta: a perna do BCE é uma referência diária,
+então a perna EUR/USD é uma mediana spot ancorada nela, não um TWAP
+de 1 hora; um TWAP intradiário de FX exige feed comercial (compra da
+Fase 2, não decidida aqui). Agregadores de taxas de referência
+(Frankfurter, open.er-api) foram testados e excluídos por não serem
+independentes da perna do BCE. Chave de teste do oráculo fora do
+repositório (`~/.config/sfd-oracle/`, modo 0600); chave pública em
+`prototype/oracle/RUNBOOK.md`. Endurecimento do verificador em
+2026-12-12 (4 testes a mais do oráculo, 1 teste de integração do
+WP4): o `verify_round` dizia conferir o horário da assinatura, mas
+nunca conferia, e aceitava janela de TWAP de qualquer tamanho --
+uma janela de 60 segundos validamente assinada (um preço spot) ou
+de 24 horas (uma média vencida) verificava, o `signed_at` podia ser
+0 ou uma semana no futuro (o livro-razão o usa como identidade da
+rodada e como horário de criação da rolagem), a mesma venue listada
+três vezes cumpria o mínimo de três fontes, e uma divergência de
+cruzamento negativa passava pelo limite de parada. Agora o
+verificador fixa a janela em exatamente 3.600 s, exige `twap_end
+<= signed_at <= agora`, conta venues conhecidas distintas por
+perna e exige divergência em [0, 50] bps; o produtor para diante
+de janela fora de 1 hora em vez de assiná-la. Depois vem o WP4
+(CLI + ledger).
 
 - O oráculo publica dois preços por rodada: BTC/USD (direto — mediana
   do conjunto de exchanges da §5: Binance, Coinbase, Kraken,
@@ -259,7 +310,78 @@ exchanges para o BTC/USD, referência do BCE para o EUR/USD) dentro de
 
 ### WP4 — Driver de ciclo de vida em CLI e livro-razão local
 
-**Estado: não construído.**
+**Estado: primeira fatia construída em 2026-12-11
+(`prototype/cli.py` + `prototype/lifecycle.py`, 10 testes offline,
+só dry-run).** O livro-razão JSONL append-only é encadeado por
+hash (adulteração detectada na leitura) e reconstrói cada estado de
+cofre por replay; a matemática inteira espelha o crate Rust
+exatamente (colateral floor, liquidação round-half-up, pagamento
+pela CET mais próxima com o desvio de grade registrado). `mint` /
+`status` / `settle` / `roll` rodam pela CLI; settle e roll só são
+aceitos contra rodada assinada do oráculo que passe no
+`oracle.verify_round`, preço fora da faixa de CETs é recusado,
+segundo fechamento é recusado, e a rolagem registra o aporte do HP
+antes de qualquer assinatura (102.857 sats no cofre SATEUR do
+protótipo a −30%, o valor do WP6, com o excesso de 1 sat do usuário
+registrado, não descartado). Verificado de ponta a ponta contra o
+primeiro atestado ao vivo (2026-12-11: settle dry-run do SATEUR no
+BTC/EUR derivado de € 43.310,29, passo CET 4, desvio de grade de
+−123 sats). Escopo honesto: esta fatia não constrói transação, não
+assina nada e não transmite nada — `--broadcast` é recusado
+explicitamente, as entradas registram `mode: dry-run` e ids de
+transação nulos. A visão da cadeia somente-leitura chegou em
+2026-12-11 (`prototype/chainview.py`, 9 testes offline,
+`cli.py chain-status`): saldos confirmado/mempool das duas carteiras
+via blockstream.info com fallback mempool.space (fonte registrada,
+payloads malformados e queda total falham fechado, fundos em mempool
+nunca contam para a prontidão), julgados contra a necessidade de
+241.111 sats por carteira; saída 0 só quando as duas carteiras estão
+prontas, 3 quando não. Primeira execução ao vivo em 2026-12-11: 0
+sats confirmados nas duas carteiras, falta de 241.111 sats em cada —
+o bloqueio da faucet segue o mesmo, agora verificável por máquina em
+vez de copiado à mão. Segunda fatia construída em 2026-12-12 (mais
+7 testes offline, 26 no WP4): o mint é vinculado ao oráculo do
+mesmo jeito que settle/roll — com atestado, o P0 tem de ser
+exatamente o preço atestado, e um P0 de fixture afirmado pelo
+operador é rotulado `operator-asserted-fixture` no livro-razão (a
+CLI recusa um sem rótulo); as taxas de mint/redeem (0,10% cada,
+whitepaper seção 4.1) são registradas em satoshis junto a cada
+mint e liquidação, com o líquido do usuário após a taxa de redeem
+(taxa de mint SATEUR 120 sats, SATUSD 111; settle SATUSD a +10%:
+bruto 101.010, taxa 101, líquido 100.909), enquanto a divisão da
+CET segue bruta — quem recebe a taxa, e se a rolagem cobra as duas
+pernas, seguem decisões abertas da Fase 2, registradas, não
+adotadas; uma rolagem para cima no gatilho de +30% retira o excesso
+do HP (55.385 sats no cofre SATEUR do protótipo); e
+`cli.py cross-check` pré-constrói a aritmética do cross implícito
+do WP6 sobre o livro-razão (fechamentos SATUSD+SATEUR na mesma
+rodada, desvio dentro do limite de 0,5%; rodadas diferentes
+recusadas) — um harness offline de consistência, já que o BTC/EUR
+é derivado, não o aceite on-chain do WP6, que segue travado nas
+moedas da faucet.
+Fixação da chave do oráculo em 2026-12-12 (mais 4 testes, 30 no
+WP4): a chave do oráculo é fixada no livro-razão
+(`cli.py pin-oracle`) antes de qualquer mint/settle/roll atestado,
+porque um `--oracle-pubkey` por chamada se autofixa — qualquer
+chave nova poderia assinar um preço falso e a verificação
+concordaria que o assinante era a chave entregue a ela. Livros sem
+fixação e assinantes não fixados são recusados sem mudar o estado,
+refixar uma chave diferente é recusado (rotação significa um livro
+novo, ou o conjunto FROST da Fase 2), o assinante é registrado em
+cada lançamento atestado e `status` sinaliza lançamentos legados
+com assinante ausente ou divergente.
+Validação das chaves das partes em 2026-12-12 (mais 1 teste no WP4,
+32 no total; mais 1 teste Rust, 36 no total): o mint só conferia se
+cada chave pública tinha 33 bytes, então a mesma chave dos dois
+lados (o 2-of-2 colapsando numa parte só com as duas cotas, capaz
+de gastar o cofre sozinha), bytes lixo, prefixo errado e uma
+coordenada x fora da curva registravam cofres abertos para os quais
+não existe agregado MuSig2 — reproduzido antes da correção. As
+duas camadas agora recusam sem mudar o estado (`lifecycle.py`
+confere prefixo, x < p e x^3+7 resíduo quadrático, além de usuário
+!= HP; `VaultTerms::new` analisa as duas chaves com `secp256k1` e
+recusa chaves idênticas), e `status` sinaliza mints anteriores à
+proteção ou editados à mão como `invalid_party_key_vaults`.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -317,7 +439,22 @@ exato que a simulação prevê; nenhuma perda por arredondamento além de
 
 ### WP7 — Runbook, entrega e notas da Fase 2
 
-**Estado: não construído.**
+**Estado: runbook rascunhado em 2026-12-12 (`prototype/runbook.md`)
+com um preflight executável (`prototype/preflight.py`, 8 testes
+offline); aceite não reivindicado.** O runbook cobre cada comando
+que existe hoje (ambiente, portão de financiamento, rodada do
+oráculo, mint/settle/roll/cross-check em dry-run, suíte de testes)
+e marca os passos on-chain do WP5/WP6 como PENDENTES com o bloqueio
+exato (moedas da faucet; o caminho de transmissão é o primeiro
+código a escrever quando elas chegarem). O `preflight.py` responde
+"o WP5 pode começar?" num comando só — ferramentas, portão de
+financiamento, replay do livro-razão, presença da chave do oráculo
+(modo 0600, segredo nunca lido) — fail-closed, exit 0 só quando
+pronto, 3 quando não. Primeira execução ao vivo em 2026-12-12: não
+pronto por exatamente um motivo, as duas carteiras com 0 sats
+confirmados (falta de 241.111 em cada uma); ferramentas,
+livro-razão e chave do oráculo verdes. O aceite do WP7 ainda exige
+o WP5/WP6 on-chain mais um segundo operador repetindo-os.
 
 - Runbook (`prototype/runbook.md`): cada comando, cada endereço, cada
   id de transação, o procedimento da faucet, os modos de falha
@@ -364,10 +501,12 @@ navegador, não de uma decisão.
       confirmado.
 - [x] Tabelas de CETs do SATUSD + SATEUR geradas, conferindo com as
       linhas do `simulate.py` dentro de 1 satoshi (crate do WP2,
-      2026-12-10 — 22 testes Rust).
-- [ ] Serviço de atestação de oráculo único assina e verifica;
+      2026-12-10 — 35 testes Rust depois que o construtor de CETs
+      chegou em 2026-12-11).
+- [x] Serviço de atestação de oráculo único assina e verifica;
       preços atestados conferem com checagens independentes dentro de
-      0,5%.
+      0,5% (WP3, 2026-12-11: divergência do cruzamento de 0,11 bps na
+      primeira rodada ao vivo).
 - [ ] Os dois cofres financiados e liquidados na Signet; pagamentos
       conferem com a simulação dentro de 1 satoshi.
 - [ ] Cruzamento implícito SATEUR/SATUSD dentro de 0,5% do EUR/USD do
@@ -384,10 +523,21 @@ navegador, não de uma decisão.
 Os números deste plano são verificados, não afirmados: `simulate.py`
 com saída 0 (149 verificações, incluindo a seção do protótipo),
 `scripts/audit_currency_math.py` passa 167 checagens independentes em
-Decimal nos desenhos das moedas, e `prototype/sfd-vault` passa 22
+Decimal nos desenhos das moedas, e `prototype/sfd-vault` passa 35
 testes Rust (tabelas de CETs dos dois cofres dentro de 1 satoshi do
 `simulate.py`, aporte da rolagem dentro de 1 sat, assinaturas
-adaptadoras indo e voltando na CET de +10% dos dois cofres). O que a Fase 1
+adaptadoras indo e voltando na CET de +10% dos dois cofres, e o
+construtor manual de CETs assinando o sighash BIP-341 real — sighash
+verificado de duas formas e fixado no vetor de teste do BIP 341,
+tamanho da CET medido em 137 / 154 vB), `prototype/oracle` passa 23
+testes offline com a primeira rodada assinada ao vivo verificada em
+2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
+vida do WP4 passa 32 testes offline (10 de mint/settle/roll em
+dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
+e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
+de financiamento da visão da cadeia somente-leitura; 7 testes de
+mint atestado, contabilidade de taxas, retirada na rolagem para
+cima e cross-check do WP6, 2026-12-12; 4 testes de fixação do oráculo, 2026-12-12; 1 recusa de rodada com janela spot, 2026-12-12; 1 teste de validação das chaves das partes, 2026-12-12). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

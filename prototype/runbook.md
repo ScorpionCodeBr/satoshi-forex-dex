@@ -1,0 +1,145 @@
+# SFD Phase 1 operator runbook (WP7)
+
+Signet only. No mainnet transaction, no real BTC, no token. This
+runbook is written so a second operator can repeat the Phase 1 run
+from scratch: one SATUSD vault and one SATEUR vault, one oracle,
+manual roll (PHASE1_PLAN.md). Steps that cannot run yet are marked
+**PENDING** with the exact blocker — nothing here upgrades a target
+to a result. WP7 acceptance ("a reader who did not build the
+prototype can fund, settle, and roll a vault by following this
+runbook alone") is **not** claimed until WP5/WP6 have run on chain
+and a second operator has repeated them.
+
+## 0. Preflight — can WP5 start?
+
+```bash
+cd prototype
+python3 preflight.py        # exit 0 = ready, exit 3 = not ready
+```
+
+Checks tools (`bitcoind`/`bitcoin-cli`/`cargo`/`rustc`), the
+funding gate (both wallets >= 241,111 confirmed sats via public
+API; mempool never counts), ledger replay, and oracle-key presence
+(mode 0600, secret never read). As of 2026-12-12 the verdict is
+not-ready for exactly one reason: both wallets hold 0 confirmed
+sats (shortfall 241,111 each). Everything else is green.
+
+## 1. Environment (WP1)
+
+```bash
+python3 scripts/check_signet_env.py     # tools, node, public APIs
+bitcoind -daemon                        # Signet; block 0 / 0 peers is
+                                        # expected on this VM (P2P
+                                        # egress blocked) — the node
+                                        # is wallet + offline signer,
+                                        # chain view is the public API
+bitcoin-cli -signet loadwallet sfd-user
+bitcoin-cli -signet loadwallet sfd-hp
+```
+
+Wallets (public addresses only; never record private material):
+
+| Wallet | Address |
+|---|---|
+| `sfd-user` | `tb1qg2zq3lc0jrzmsyq0wtrw59l775nvpx9kwl4sy2` |
+| `sfd-hp` | `tb1q297wdy88t4d3k0a5cmgzlnl0hey7cftxkcrly6` |
+
+Failure mode met: after a VM restart the daemon is down and the
+wallets are unloaded; `bitcoind -daemon` then `loadwallet` restores
+both (wallet loading can take minutes — RPC error -28 "Loading
+wallet…" means wait, not failure).
+
+## 2. Funding (WP1, **PENDING — the blocker**)
+
+Each wallet needs 241,111 sats (231,111 collateral: 111,111 SATUSD
++ 120,000 SATEUR, plus a 10,000-sat fee budget). Faucet options and
+the Turnstile failure history are in `WP1_ENVIRONMENT.md`: the
+automated attempts failed repeatedly on 2026-12-10 and must not be
+retried as-is; this step needs a human in his own browser, or a
+retry when `signetfaucet.com` is back up. Check arrival with:
+
+```bash
+python3 cli.py chain-status   # exit 0 only when both wallets ready
+```
+
+Fallback scale if funding stalls: US$ 10 / €10 vaults (23,111 sats
+collateral per wallet). The payout math is scale-invariant
+(`simulate.py`); only the amounts change.
+
+## 3. Oracle round (WP3)
+
+Full procedure in `oracle/RUNBOOK.md`. Short form:
+
+```bash
+cd oracle && python3 attest.py attest   # writes runs/attestation-*.json
+python3 attest.py verify runs/attestation-<stamp>.json \
+    --pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+```
+
+Verify promptly: a round older than the 600 s freshness window
+correctly fails. A halt file (`runs/halt-*.json`, exit 2) means no
+signature was issued and nothing may settle on that round.
+
+## 4. Mint, settle, roll — dry-run ledger (WP4, works today)
+
+Pin the oracle key in the ledger first — attested mint/settle/roll
+refuse without a pin and refuse any other signer (a per-call key
+would pin itself):
+
+```bash
+cd prototype
+python3 cli.py --ledger ledger/sfd.jsonl pin-oracle \
+    --oracle-pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+python3 cli.py --ledger ledger/sfd.jsonl mint --currency EUR \
+    --p0-cents <attested BTC/EUR cents> \
+    --attestation oracle/runs/attestation-<stamp>.json \
+    --oracle-pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738 \
+    --user-pubkey <66 hex> --hp-pubkey <66 hex>
+python3 cli.py --ledger ledger/sfd.jsonl status
+python3 cli.py --ledger ledger/sfd.jsonl settle --vault-id <64 hex> \
+    --attestation oracle/runs/attestation-<stamp>.json \
+    --oracle-pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+python3 cli.py --ledger ledger/sfd.jsonl roll   ... (same flags)
+python3 cli.py --ledger ledger/sfd.jsonl cross-check
+```
+
+Mint P0 must equal the attested price exactly; an operator-asserted
+fixture P0 needs `--operator-p0` and is labelled as such forever.
+Roll prints the HP top-up before anything is recorded (102,857
+sats on the prototype SATEUR vault at −30%). This layer builds no
+transaction, signs nothing, broadcasts nothing; `--broadcast` is
+refused explicitly.
+
+## 5. On-chain acceptance (WP5/WP6, **PENDING**)
+
+Blocked on §2 faucet coins. When preflight exits 0: fund both
+vaults from the two wallets, settle both on one oracle round,
+compare on-chain payouts with `simulate.py` (tolerance 1 satoshi
+plus documented fees), verify every txid through the public API,
+then the WP6 cross check (implied EUR/USD within 0.5%) and one
+manual SATEUR roll with the exact top-up. The broadcast path
+(funding tx construction from wallet UTXOs + CET broadcast via the
+public API) does not exist yet and is the first code to write once
+coins arrive; the CET builder it will use is `sfd-vault/src/tx.rs`
+(137 vB unsigned / 154 vB signed, BIP-341 sighash verified two
+ways). Record every txid in the ledger and in this file.
+
+## 6. Test suite (run before trusting any change)
+
+```bash
+python3 simulate.py                                   # exit 0
+cd prototype && cargo test --offline                  # 35 Rust tests
+python3 -m unittest discover -s tests                 # WP4 + preflight
+python3 -m unittest discover -s oracle/tests          # WP3 oracle
+```
+
+## 7. Phase 2 notes (notes, not decisions)
+
+- FROST 5-of-7 oracle must preserve: attestation format, 1-hour
+  TWAP windows, 0.5% outlier/discard rule, halt-on-divergence.
+- AMM first pool SATEUR/SATUSD, hybrid design (owner decision
+  2026-12-07). SATBRL is the next currency (width frozen until the
+  Signet prototype runs).
+- Open owner gates, untouched here: rollup choice, BULL2 tradable
+  vs internal accounting, launch order of currencies, fee recipient
+  and roll-fee policy.

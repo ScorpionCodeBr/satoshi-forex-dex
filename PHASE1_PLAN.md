@@ -97,13 +97,12 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2: vault terms, CET grid, MuSig2 keys, adaptor signatures (built, 22 tests)
-      src/terms.rs cet.rs keys.rs adaptor.rs lib.rs
+    sfd-vault/                           # WP2: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder (built, 36 tests)
+      src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
-    oracle/                              # WP3: attestation service (to be built)
-    cli.py                               # WP4: lifecycle driver (to be built)
-    ledger/                              # WP4: local JSON ledger (to be built)
-    runbook.md                           # WP7: operator runbook (to be built)
+    oracle/                              # WP3: attestation service (built 2026-12-11, 23 tests)
+    cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
+    runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 8 tests)
 ```
 
 ## 5. Work packages
@@ -143,8 +142,8 @@ the public API.
 
 ### WP2 — Vault terms and CET generation
 
-**Status: vault crate done 2026-12-10 (`prototype/sfd-vault`, 22 Rust
-tests, clippy + fmt clean).** `VaultTerms` in integer satoshis
+**Status: vault crate done 2026-12-10, CET builder done 2026-12-11
+(`prototype/sfd-vault`, 36 Rust tests, clippy + fmt clean).** `VaultTerms` in integer satoshis
 (currency-tagged vault id, so a SATUSD vault and a SATEUR vault can
 never collide) and the 301-CET payout grid for both prototype vaults
 reproduce every section 3.3 settlement row within 1 satoshi of
@@ -177,11 +176,24 @@ adapting with the oracle secret yields a valid BIP-340 Schnorr
 signature, and the pair reveals the oracle secret. The SATUSD
 signature does not verify against the SATEUR message (same step,
 different vault id — the currency tag is in the hash), and a
-one-satoshi payout move breaks the message. The signed message is
-still the prototype CET message (SHA-256 of the canonical CET
-encoding), not the BIP-341 sighash of the CET transaction: the next
-WP2 step is the hand-rolled CET builder that signs the real sighash,
-then WP3 (oracle service).
+one-satoshi payout move breaks the message. The hand-rolled CET
+builder is done 2026-12-11 (`sfd-vault/src/tx.rs`, 12 tests, same
+code shape as the SATD run's `satd-vault/src/tx.rs`): the funding
+output and the CET transactions are built on `rust-bitcoin`, the
+BIP-341 Taproot sighash is computed two ways (the `bitcoin` crate's
+`SighashCache` and a hand-built preimage, agreeing exactly) and
+pinned against the BIP 341 wallet test vector, and both parties
+adaptor-sign that sighash under the Taproot-tweaked aggregate key —
+adapting with the oracle secret yields a valid key-path witness for
+the CET. The tweak is computed three ways (manual, `bitcoin` crate,
+`musig2`) and all three agree on the MuSig2 aggregate of both
+vaults. The CET size is now measured, not estimated: 137 vB unsigned
+/ 154 vB signed for both vaults (1 key-path input, 2 P2TR outputs).
+One fixture fix along the way: the `HP_PK` test constant was not a
+curve point (its x-coordinate was a quadratic non-residue — the same
+bad fixture the SATD run found on 2026-12-10), corrected to the real
+2G and pinned by a regression test deriving both test keys from
+secrets 1 and 2. Next is WP3 (oracle service).
 
 Prototype vaults (design rates from WHITEPAPER.md §3.3):
 
@@ -218,7 +230,38 @@ recorded with a go/no-go.
 
 ### WP3 — Single-oracle attestation service
 
-**Status: not built.**
+**Status: built 2026-12-11 (`prototype/oracle/`, Python stdlib only,
+23 offline tests; first live round signed and verified the same
+day).** BTC/USD is the 1-hour TWAP of per-minute medians
+(Coinbase/Kraken/Bitstamp candles; Binance spot attempted and
+region-blocked HTTP 451, 3-of-4 rule). EUR/USD is the median of the
+ECB daily reference rate and two live commercial feeds (Kraken,
+Bitstamp), 0.5% discard, ECB leg required. BTC/EUR is derived
+(BTC/USD / EUR/USD, §3.4); the direct BTC/EUR spot median is the
+independent cross-check — spot-implied EUR/USD vs attested EUR/USD
+divergence over 0.5% halts the round unsigned. First live round
+2026-12-11 12:08 UTC: BTC/USD TWAP US$ 46,874.73, EUR/USD 1.082300
+(ECB 1.0855 dated 2026-12-10, 0.30% from the median, kept), derived
+BTC/EUR €43,310.29, cross divergence 0.11 bps, signature verifies.
+Honest limitation: the ECB leg is a daily reference, so the EUR/USD
+leg is a spot median anchored by it, not a 1-hour TWAP; an intraday
+FX TWAP needs a commercial feed (Phase 2 procurement, not decided
+here). Reference-rate aggregators (Frankfurter, open.er-api) were
+probed and excluded as non-independent of the ECB leg. Oracle test
+key outside the repo (`~/.config/sfd-oracle/`, mode 0600); public key
+in `prototype/oracle/RUNBOOK.md`. Verifier hardening 2026-12-12
+(4 more oracle tests, 1 WP4 integration test): `verify_round`
+claimed to check signing time but never did, and accepted a TWAP
+window of any length -- a validly signed 60-second window (a spot
+price) or 24-hour window (a stale average) verified, `signed_at`
+could be 0 or a week in the future (the ledger uses it as the
+round identity and as a roll's creation time), the same venue
+listed three times met the three-source minimum, and a negative
+cross divergence passed the halt threshold. The verifier now pins
+the window to exactly 3,600 s, requires `twap_end <= signed_at
+<= now`, counts distinct known venues per leg, and requires
+divergence in [0, 50] bps; the producer halts on a non-hour
+window instead of signing it. Next is WP4 (CLI + ledger).
 
 - The oracle publishes two prices per round: BTC/USD (direct — median
   of the exchange set in §5: Binance, Coinbase, Kraken, Bitstamp) and
@@ -242,7 +285,71 @@ BTC/USD, ECB reference for EUR/USD) within 0.5%.
 
 ### WP4 — CLI lifecycle driver and local ledger
 
-**Status: not built.**
+**Status: first slice built 2026-12-11 (`prototype/cli.py` +
+`prototype/lifecycle.py`, 10 offline tests, dry-run only).** The
+append-only JSONL ledger is hash-chained (tampering is detected on
+load) and reconstructs every vault state by replay; the integer
+math mirrors the Rust crate exactly (floor collateral, round-half-up
+settlement, nearest-CET payout with the grid deviation recorded).
+`mint` / `status` / `settle` / `roll` run from the CLI; settle and
+roll are accepted only against a signed oracle round that passes
+`oracle.verify_round`, a price outside the CET range is refused, a
+second close is refused, and the roll records the HP top-up before
+any signing (102,857 sats on the prototype SATEUR vault at −30%,
+the WP6 figure, with the 1-sat user excess recorded, not dropped).
+Verified end to end against the first live attestation
+(2026-12-11: SATEUR dry-run settle at derived BTC/EUR €43,310.29,
+CET step 4, grid deviation −123 sats). Honest scope: this slice
+builds no transaction, signs nothing, and broadcasts nothing —
+`--broadcast` is refused explicitly, entries record
+`mode: dry-run` and null transaction ids. The read-only chain view
+landed 2026-12-11 (`prototype/chainview.py`, 9 offline tests,
+`cli.py chain-status`): confirmed/mempool balances for both wallets
+from blockstream.info with mempool.space fallback (source recorded,
+malformed payloads and total outage fail closed, mempool funds never
+count toward readiness), judged against the 241,111-sat per-wallet
+funding need; exit 0 only when both wallets are ready, 3 when not.
+First live run 2026-12-11: 0 confirmed sats in both wallets,
+shortfall 241,111 sats each — the faucet blocker is unchanged, and
+is now machine-checkable instead of hand-copied. Second slice built
+2026-12-12 (7 more offline tests, 26 WP4 total): mint is bound to
+the oracle the same way settle/roll are -- with an attestation,
+P0 must equal the attested price exactly, and an operator-asserted
+fixture P0 is labelled `operator-asserted-fixture` in the ledger
+(the CLI refuses an unlabelled one); mint/redeem fees (0.10% each,
+whitepaper section 4.1) are recorded in satoshis next to every
+mint and settlement with the user net after the redeem fee (SATEUR
+mint fee 120 sats, SATUSD 111; +10% SATUSD settle gross 101,010,
+fee 101, net 100,909) while the CET split stays gross -- who
+receives the fee, and whether a roll charges both legs, stay open
+Phase 2 decisions, recorded not adopted; a roll up at the +30%
+trigger withdraws the HP excess (55,385 sats on the prototype
+SATEUR vault); and `cli.py cross-check` pre-builds the WP6
+implied-cross arithmetic over the ledger (same-round SATUSD+SATEUR
+closes, deviation within the 0.5% bar; mismatched rounds refused)
+-- an offline consistency harness, since BTC/EUR is derived, not
+the on-chain WP6 acceptance, which remains gated on faucet coins.
+Oracle pinning landed 2026-12-12 (4 more tests, 30 WP4 total):
+the oracle key is pinned in the ledger (`cli.py pin-oracle`)
+before any attested mint/settle/roll, because a per-call
+`--oracle-pubkey` pins itself -- any fresh key could sign a fake
+price and verification would agree the signer matched the key it
+was handed. Unpinned ledgers and non-pinned signers are refused
+state-unchanged, re-pinning a different key is refused (rotation
+means a new ledger, or the Phase 2 FROST set), the signer is
+recorded on every attested entry, and `status` flags legacy
+entries with a missing or mismatched signer.
+Party-key validation landed 2026-12-12 (1 more WP4 test, 32 total;
+1 more Rust test, 36 total): mint checked only that each party
+pubkey was 33 bytes, so the same key on both sides (the 2-of-2
+collapsing to one party holding both shares, able to spend the
+vault alone), garbage bytes, a bad prefix, and an x-coordinate off
+the curve all recorded open vaults no MuSig2 aggregate exists for
+-- reproduced before the fix. Both layers now refuse them
+state-unchanged (`lifecycle.py` checks prefix, x < p, and x^3+7 a
+quadratic residue, plus user != HP; `VaultTerms::new` parses both
+keys with `secp256k1` and refuses identical keys), and `status`
+flags pre-guard/hand-edited mints as `invalid_party_key_vaults`.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -296,7 +403,20 @@ satoshi per leg.
 
 ### WP7 — Runbook, handover, and Phase 2 notes
 
-**Status: not built.**
+**Status: runbook drafted 2026-12-12 (`prototype/runbook.md`) with
+an executable preflight (`prototype/preflight.py`, 8 offline
+tests); acceptance not claimed.** The runbook covers every command
+that exists today (environment, funding gate, oracle round,
+dry-run mint/settle/roll/cross-check, test suite) and marks the
+on-chain WP5/WP6 steps PENDING with their exact blocker (faucet
+coins; the broadcast path is the first code to write once they
+arrive). `preflight.py` answers "can WP5 start?" in one command —
+tools, funding gate, ledger replay, oracle-key presence (mode
+0600, secret never read) — fail-closed, exit 0 only when ready,
+3 when not. First live run 2026-12-12: not ready for exactly one
+reason, both wallets at 0 confirmed sats (shortfall 241,111 each);
+tools, ledger, and oracle key green. WP7 acceptance still needs
+WP5/WP6 on chain plus a second operator repeating them.
 
 - Runbook (`prototype/runbook.md`): every command, every address,
   every transaction id, the faucet procedure, the failure modes met
@@ -338,9 +458,11 @@ listed in §2 — and the faucet, which needs a browser, not a decision.
 
 - [ ] Both wallets funded from the faucet; test payment confirmed.
 - [x] CET tables for SATUSD + SATEUR generated, matching `simulate.py`
-      rows within 1 satoshi (WP2 crate, 2026-12-10 — 22 Rust tests).
-- [ ] Single-oracle attestation service signs and verifies; attested
-      prices match independent checks within 0.5%.
+      rows within 1 satoshi (WP2 crate, 2026-12-10 — 35 Rust tests
+      after the CET builder landed 2026-12-11).
+- [x] Single-oracle attestation service signs and verifies; attested
+      prices match independent checks within 0.5% (WP3, 2026-12-11:
+      cross divergence 0.11 bps on the first live round).
 - [ ] Both vaults funded and settled on Signet; payouts match the
       simulation within 1 satoshi.
 - [ ] Implied SATEUR/SATUSD cross within 0.5% of the oracle EUR/USD.
@@ -355,10 +477,19 @@ listed in §2 — and the faucet, which needs a browser, not a decision.
 The numbers in this plan are verified, not asserted: `simulate.py`
 exit 0 (149 asserts, including the prototype section),
 `scripts/audit_currency_math.py` passes 167 independent Decimal
-checks on the currency designs, and `prototype/sfd-vault` passes 22
+checks on the currency designs, and `prototype/sfd-vault` passes 35
 Rust tests (CET tables for both vaults within 1 satoshi of
 `simulate.py`, roll top-up within 1 sat, adaptor signatures
-round-tripping on the +10% CET of both vaults). What Phase 1 has not done
-— funding, settlement, roll on Signet — is listed as open in every
-work package above. Nothing in this plan upgrades a target to a
-result.
+round-tripping on the +10% CET of both vaults, and the hand-rolled
+CET builder signing the real BIP-341 sighash — sighash verified two
+ways and pinned to the BIP 341 test vector, CET size measured 137 /
+154 vB), `prototype/oracle` passes 23 offline tests with a first
+live signed round verified 2026-12-11 (cross divergence 0.11 bps),
+and the WP4 lifecycle driver passes 32 offline tests (10 dry-run
+mint/settle/roll, forged and stale rounds refused, ledger replay
+and tamper detection, WP6 top-up exact; 9 read-only chain-view
+funding-gate checks; 7 attested-mint, fee-accounting, roll-up
+withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1 party-key validation test, 2026-12-12).
+What Phase 1 has not done — funding, settlement, roll on
+Signet — is listed as open in every work package above. Nothing in
+this plan upgrades a target to a result.

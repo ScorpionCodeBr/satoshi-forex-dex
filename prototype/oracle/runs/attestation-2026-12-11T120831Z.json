@@ -1,0 +1,36 @@
+{
+  "btc_eur_derived_cents": 4331029,
+  "btc_usd_twap_cents": 4687473,
+  "cross_divergence_bps": 0.11,
+  "discarded": {
+    "btc_eur_spot": [],
+    "btc_usd_spot": [],
+    "eur_usd": []
+  },
+  "ecb_reference_date": "2026-12-10",
+  "eur_usd_micro": 1082300,
+  "kind": "sfd_oracle_round",
+  "signature": "ae5650ab0d5600d2299bcef303581703136fa52594e06e1991c56fd460c97ae768130d5c3d884f1fed6fe6dee285da647438e80c4a040b5c91cbcb78ee52e893",
+  "signed_at": 1796990911,
+  "sources": {
+    "btc_eur_spot": [
+      "bitstamp",
+      "coinbase",
+      "kraken"
+    ],
+    "btc_usd_spot": [
+      "bitstamp",
+      "coinbase",
+      "kraken"
+    ],
+    "eur_usd": [
+      "bitstamp",
+      "ecb",
+      "kraken"
+    ]
+  },
+  "twap_end": 1796990580,
+  "twap_start": 1796986980,
+  "twap_window_seconds": 3600,
+  "version": 1
+}

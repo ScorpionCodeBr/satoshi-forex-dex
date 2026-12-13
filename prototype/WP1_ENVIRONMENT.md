@@ -193,3 +193,72 @@ without a human is not expected to work. WP1 acceptance still NOT met.
   `signetfaucet.com` is back up.
 - WP2 crate work in this run does not need coins; see
   `prototype/README.md`.
+
+## Run 2026-12-10 21:04 -03 (SFD loop)
+
+- Node was already running at run start (a `bitcoind -daemon` start
+  attempt failed on the datadir lock; `getblockchaininfo` answered:
+  Signet, block 0, 0 peers, as before). Wallets `satd-user` /
+  `satd-hp` were loaded; `sfd-user` / `sfd-hp` were reloaded with
+  `bitcoin-cli -signet loadwallet`; `sfd-user` balance still
+  0.00000000.
+- Public API: blockstream.info tip 334658. `signetfaucet.com` still
+  unreachable (curl: 000 after 15 s — same timeout as the 06:05 and
+  09:05 checks); `alt.signetfaucet.com` answers 301 (site up).
+- Faucet: NOT retried — status check only, no form opened, no captcha
+  attempted. Turnstile still fails in the cloud browser and the step
+  still needs a human in his own browser (the Babylon form was left
+  filled in and ready in the browser tab) or a retry when
+  `signetfaucet.com` is back up.
+- WP2 work in this run (adaptor signatures) does not need coins; see
+  `prototype/README.md`.
+
+## Run 2026-12-11 03:04 -03 (SFD loop)
+
+- Node was DOWN at run start (`bitcoin-cli -signet` could not connect
+  to 127.0.0.1:38332 — the daemon had stopped since the 2026-12-10
+  21:04 run). Restarted with `bitcoind -daemon`; `getblockchaininfo`
+  answers: Signet, block 0, 0 peers, as before. Wallets `sfd-user` /
+  `sfd-hp` reloaded with `bitcoin-cli -signet loadwallet`; both
+  balances still 0.00000000.
+- Faucet: NOT retried — still needs a human in his own browser (the
+  Babylon form was left filled in and ready in the browser tab) or a
+  retry when `signetfaucet.com` is back up.
+- WP2 work in this run (hand-rolled CET builder, `sfd-vault/src/tx.rs`)
+  does not need coins; see `prototype/README.md`.
+
+## Run 2026-12-12 03:04 -03 (SFD loop)
+
+- Node was DOWN at run start; restarted with `bitcoind -daemon`
+  (Signet, block 0, 0 peers, as before; wallet loading took
+  minutes, RPC -28). Wallets `sfd-user` / `sfd-hp` reloaded; both
+  balances still 0.00000000. Public APIs: blockstream.info and
+  mempool.space both at tip 334819.
+- Faucet: NOT retried — still needs a human in his own browser.
+  `cli.py chain-status`: 0 confirmed sats in both wallets,
+  shortfall 241,111 sats each (exit 3).
+- WP7 work in this run (runbook draft + `preflight.py`) does not
+  need coins; see `prototype/runbook.md`.
+
+## Run 2026-12-12 15:04 -03 (SFD loop)
+
+- Node was DOWN at run start; restarted with `bitcoind -daemon`
+  (Signet, block 0, 0 peers, as before). Wallets `sfd-user` /
+  `sfd-hp` reloaded; both balances still 0.00000000.
+  `cli.py chain-status`: 0 confirmed sats in both wallets,
+  shortfall 241,111 sats each (exit 3); `preflight.py` not ready
+  for funding only (tools, ledger, oracle key green).
+- Faucet: NOT retried — still needs a human in his own browser.
+- WP3 work in this run (oracle verifier hardening: exact 3,600 s
+  TWAP window, sane `signed_at`, distinct known venues, divergence
+  in [0, 50] bps) does not need coins; see `prototype/README.md`.
+
+## Run 2026-12-12 21:04 -03 (SFD loop)
+
+- Node was DOWN at run start; restarted with `bitcoind -daemon`
+  (Signet, block 0, 0 peers, as before). Wallets `sfd-user` /
+  `sfd-hp` reloaded; both balances still 0.00000000.
+- Faucet: NOT retried — still needs a human in his own browser.
+- WP4/WP2 work in this run (party-key validation: real, distinct
+  compressed secp256k1 points in the ledger and `VaultTerms::new`)
+  does not need coins; see `prototype/README.md`.

@@ -1,0 +1,448 @@
+# Offline tests for the SFD WP4 lifecycle driver (first slice).
+# No network, no chain: signed oracle rounds are built with the WP3
+# code and a fixed test key, and every payout is checked against
+# the section 3.3 rows / PHASE1_PLAN.md WP6 numbers.
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle"))
+
+import lifecycle  # noqa: E402
+import oracle  # noqa: E402
+from bip340 import pubkey_from_secret  # noqa: E402
+
+SECRET = (9).to_bytes(32, "big")  # fixed test key, never a real one
+PUBKEY = pubkey_from_secret(SECRET)
+NOW = 1_796_990_000
+# Compressed pubkeys of secrets 1 and 2 (same fixtures as sfd-vault).
+USER_PK = bytes.fromhex(
+    "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+HP_PK = bytes.fromhex(
+    "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+
+
+def signed_round(btc_usd_twap, eur_usd=1.08):
+    """A clean signed round at the given BTC/USD TWAP and EUR/USD."""
+    btc_eur = btc_usd_twap / eur_usd
+    rnd, halts = oracle.build_round(
+        btc_usd_twap=btc_usd_twap, twap_start=NOW - 3600, twap_end=NOW,
+        btc_usd_spot_prices={"coinbase": btc_usd_twap,
+                             "kraken": btc_usd_twap,
+                             "bitstamp": btc_usd_twap},
+        btc_eur_spot_prices={"coinbase": btc_eur, "kraken": btc_eur,
+                             "bitstamp": btc_eur},
+        eur_usd_prices={"ecb": eur_usd, "kraken": eur_usd,
+                        "bitstamp": eur_usd},
+        ecb_date="2026-12-10", now=NOW)
+    assert not halts, halts
+    return oracle.sign_round(rnd, SECRET)
+
+
+def signed_round_as(secret, btc_usd_twap):
+    rnd = signed_round(btc_usd_twap)
+    return oracle.sign_round(rnd, secret)
+
+
+class LifecycleTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "ledger.jsonl"
+        self.ledger = lifecycle.Ledger(self.path)
+        self.ledger.pin_oracle(PUBKEY)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mint_eur(self):
+        return lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+
+    def mint_usd(self):
+        return lifecycle.mint(
+            self.ledger, currency="USD", p0_cents=9_000_000,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+
+    def test_prototype_collateral_matches_rust_terms(self):
+        eur, usd = self.mint_eur(), self.mint_usd()
+        self.assertEqual(eur["collateral_sats_per_side"], 120_000)
+        self.assertEqual(usd["collateral_sats_per_side"], 111_111)
+        self.assertEqual(eur["mode"], "dry-run")
+        self.assertIsNone(eur["funding_txid"])
+        self.assertNotEqual(eur["vault_id"], usd["vault_id"])
+
+    def test_duplicate_mint_and_zero_collateral_refused(self):
+        self.mint_eur()
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.mint_eur()
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.mint(self.ledger, currency="USD",
+                           p0_cents=9_000_000_000, mint_cents=1,
+                           user_pubkey=USER_PK, hp_pubkey=HP_PK,
+                           created_at=NOW)
+
+    def test_settle_usd_plus_10pct_matches_section_3_3(self):
+        vault = self.mint_usd()
+        entry = lifecycle.settle(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(99_000.0), oracle_pubkey=PUBKEY,
+            now=NOW)
+        s = entry["settlement"]
+        self.assertEqual((s["user_sats"], s["hp_sats"]), (101_010, 121_212))
+        self.assertEqual(s["user_sats"] + s["hp_sats"], 222_222)
+        self.assertIsNone(s["settlement_txid"])
+        state = self.ledger.vaults()[vault["vault_id"]]
+        self.assertEqual(state["status"], "settled")
+
+    def test_roll_eur_minus_30pct_top_up_matches_wp6(self):
+        vault = self.mint_eur()
+        # BTC/USD 63,000 at EUR/USD 1.08 -> derived BTC/EUR
+        # 58,333.33, the -30% early-roll trigger (WP6).
+        entry = lifecycle.roll(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(63_000.0), oracle_pubkey=PUBKEY,
+            now=NOW)
+        s = entry["settlement"]
+        self.assertEqual(s["attested_price_cents"], 5_833_333)
+        self.assertEqual((s["user_sats"], s["hp_sats"]), (171_429, 68_571))
+        # PHASE1_PLAN.md WP6: HP tops up 0.00102857 BTC.
+        self.assertEqual(entry["hp_top_up_sats"], 102_857)
+        self.assertEqual(entry["new_collateral_sats_per_side"], 171_428)
+        # The 1-sat user excess is recorded, not silently dropped.
+        self.assertEqual(entry["user_excess_sats"], 1)
+        vaults = self.ledger.vaults()
+        self.assertEqual(vaults[vault["vault_id"]]["status"], "rolled")
+        new = vaults[entry["new_vault_id"]]
+        self.assertEqual(new["status"], "open")
+        self.assertEqual(new["p0_cents"], 5_833_333)
+        self.assertEqual(new["rolled_from"], vault["vault_id"])
+
+    def test_double_close_refused(self):
+        vault = self.mint_usd()
+        lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                         attestation=signed_round(99_000.0),
+                         oracle_pubkey=PUBKEY, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=signed_round(99_000.0),
+                             oracle_pubkey=PUBKEY, now=NOW)
+
+    def test_forged_and_stale_rounds_settle_nothing(self):
+        vault = self.mint_usd()
+        forged = signed_round(99_000.0)
+        forged["btc_usd_twap_cents"] = 45_000_00  # tamper after signing
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=forged, oracle_pubkey=PUBKEY,
+                             now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=signed_round(99_000.0),
+                             oracle_pubkey=PUBKEY, now=NOW + 3600)
+        self.assertEqual(
+            self.ledger.vaults()[vault["vault_id"]]["status"], "open")
+        self.assertEqual(len(self.ledger.entries), 2)  # pin + mint
+
+    def test_price_outside_cet_range_refused(self):
+        vault = self.mint_usd()
+        # BTC/USD 30,000 is below the 0.5x floor of P0 90,000: no CET.
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=signed_round(30_000.0),
+                             oracle_pubkey=PUBKEY, now=NOW)
+
+    def test_ledger_replay_and_tamper_detection(self):
+        vault = self.mint_eur()
+        lifecycle.roll(self.ledger, vault_id=vault["vault_id"],
+                       attestation=signed_round(63_000.0),
+                       oracle_pubkey=PUBKEY, now=NOW)
+        reloaded = lifecycle.Ledger(self.path)
+        self.assertEqual(reloaded.vaults(), self.ledger.vaults())
+        lines = self.path.read_text().splitlines()
+        entry = json.loads(lines[0])
+        entry["collateral_sats_per_side"] = 1  # rewrite history
+        lines[0] = json.dumps(entry, sort_keys=True)
+        self.path.write_text("\n".join(lines) + "\n")
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.Ledger(self.path)
+
+    def test_ledger_refuses_secret_material(self):
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.ledger.append({"kind": "mint", "secret_hex": "00"})
+
+    def test_cet_grid_deviation_is_recorded(self):
+        vault = self.mint_usd()
+        # 91,000 is between CET steps; payout is the nearest CET's,
+        # and the deviation from the exact split is in the record.
+        entry = lifecycle.settle(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(91_000.0), oracle_pubkey=PUBKEY,
+            now=NOW)
+        s = entry["settlement"]
+        self.assertEqual(s["user_sats"] + s["hp_sats"], 222_222)
+        self.assertEqual(s["grid_deviation_sats"],
+                         s["user_sats"] - s["exact_user_sats"])
+        self.assertNotEqual(s["cet_price_cents"],
+                            s["attested_price_cents"])
+
+
+class AttestedMintFeeCrossTest(unittest.TestCase):
+    """WP4 second slice: attested mint, fee accounting, WP6 cross."""
+
+    setUp = LifecycleTest.setUp
+    tearDown = LifecycleTest.tearDown
+    mint_eur = LifecycleTest.mint_eur
+    mint_usd = LifecycleTest.mint_usd
+
+    def test_attested_mint_binds_p0_to_round(self):
+        # Round at BTC/USD 90,000, EUR/USD 1.08 -> BTC/EUR 83,333.33.
+        entry = lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW, attestation=signed_round(90_000.0),
+            oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(entry["p0_source"], "oracle-attestation")
+        self.assertEqual(entry["oracle_signed_at"], NOW)
+        self.assertEqual(entry["mint_fee_sats"], 120)  # 0.10% of 120,000
+
+    def test_mint_at_unattested_or_forged_price_refused(self):
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.mint(
+                self.ledger, currency="EUR", p0_cents=8_000_000,
+                mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+                created_at=NOW, attestation=signed_round(90_000.0),
+                oracle_pubkey=PUBKEY, now=NOW)
+        forged = signed_round(90_000.0)
+        forged["btc_eur_derived_cents"] = 8_000_000
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.mint(
+                self.ledger, currency="EUR", p0_cents=8_000_000,
+                mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+                created_at=NOW, attestation=forged,
+                oracle_pubkey=PUBKEY, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.mint(
+                self.ledger, currency="EUR", p0_cents=8_333_333,
+                mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+                created_at=NOW, attestation=signed_round(90_000.0),
+                now=NOW)  # pubkey missing
+        self.assertEqual(len(self.ledger.entries), 1)  # pin only
+
+    def test_fixture_mint_is_labelled_never_attested(self):
+        entry = self.mint_usd()
+        self.assertEqual(entry["p0_source"],
+                         "operator-asserted-fixture")
+        self.assertIsNone(entry["oracle_signed_at"])
+        self.assertEqual(entry["mint_fee_sats"], 111)  # floor(111.111)
+
+    def test_redeem_fee_recorded_gross_cet_unchanged(self):
+        vault = self.mint_usd()
+        entry = lifecycle.settle(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(99_000.0), oracle_pubkey=PUBKEY,
+            now=NOW)
+        s = entry["settlement"]
+        self.assertEqual(s["user_sats"], 101_010)  # section 3.3 gross
+        self.assertEqual(s["redeem_fee_sats"], 101)  # floor(101.01)
+        self.assertEqual(s["user_net_sats"], 100_909)
+
+    def test_roll_up_withdraws_hp_excess(self):
+        vault = self.mint_eur()
+        # BTC/USD 117,000 at 1.08 -> BTC/EUR 108,333.33 (+30% trigger).
+        entry = lifecycle.roll(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(117_000.0), oracle_pubkey=PUBKEY,
+            now=NOW)
+        s = entry["settlement"]
+        self.assertEqual((s["user_sats"], s["hp_sats"]),
+                         (92_308, 147_692))
+        self.assertEqual(entry["new_collateral_sats_per_side"], 92_307)
+        self.assertEqual(entry["hp_top_up_sats"], 0)
+        self.assertEqual(entry["hp_excess_sats"], 55_385)  # withdraw
+        self.assertEqual(entry["user_top_up_sats"], 0)
+        self.assertEqual(entry["user_excess_sats"], 1)
+        new = self.ledger.vaults()[entry["new_vault_id"]]
+        self.assertEqual(new["p0_source"],
+                         "oracle-attestation (roll)")
+
+    def test_cross_check_same_round_within_tolerance(self):
+        usd, eur = self.mint_usd(), self.mint_eur()
+        rnd = signed_round(99_000.0)
+        for vault in (usd, eur):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=rnd, oracle_pubkey=PUBKEY,
+                             now=NOW)
+        result = lifecycle.cross_check(self.ledger)
+        self.assertEqual(result["btc_usd_cents"], 9_900_000)
+        self.assertEqual(result["btc_eur_cents"], 9_166_667)
+        self.assertEqual(result["eur_usd_micro"], 1_080_000)
+        self.assertLessEqual(result["deviation_bps"], 1)
+        self.assertTrue(result["within_tolerance"])
+
+    def test_cross_check_refuses_missing_or_mismatched_rounds(self):
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(self.ledger)
+        usd, eur = self.mint_usd(), self.mint_eur()
+        lifecycle.settle(self.ledger, vault_id=usd["vault_id"],
+                         attestation=signed_round(99_000.0),
+                         oracle_pubkey=PUBKEY, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(self.ledger)  # EUR still open
+        # EUR closes on a round signed 60 s later: different round.
+        rnd = signed_round(99_000.0)
+        rnd["signed_at"] = NOW + 60
+        rnd = oracle.sign_round(rnd, SECRET)
+        lifecycle.settle(self.ledger, vault_id=eur["vault_id"],
+                         attestation=rnd, oracle_pubkey=PUBKEY,
+                         now=NOW + 60)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(self.ledger)
+
+
+
+
+class OraclePinningTest(unittest.TestCase):
+    """A per-call oracle key pins itself; the ledger pin must rule."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "ledger.jsonl"
+        self.ledger = lifecycle.Ledger(self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def mint_usd(self):
+        return lifecycle.mint(
+            self.ledger, currency="USD", p0_cents=9_000_000,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+
+    def test_unpinned_attested_mint_and_settle_refused(self):
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.mint(
+                self.ledger, currency="USD", p0_cents=9_000_000,
+                mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+                created_at=NOW, attestation=signed_round(90_000.0),
+                oracle_pubkey=PUBKEY, now=NOW)
+        vault = self.mint_usd()  # fixture mint stays possible
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=signed_round(99_000.0),
+                             oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(
+            self.ledger.vaults()[vault["vault_id"]]["status"], "open")
+
+    def test_fresh_signer_refused_despite_valid_signature(self):
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        other_secret = (11).to_bytes(32, "big")
+        other_pub = pubkey_from_secret(other_secret)
+        # Validly signed by the fresh key at a fake +10% price.
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(
+                self.ledger, vault_id=vault["vault_id"],
+                attestation=signed_round_as(other_secret, 99_000.0),
+                oracle_pubkey=other_pub, now=NOW)
+        entry = lifecycle.settle(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(99_000.0),
+            oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(entry["settlement"]["oracle_pubkey"],
+                         PUBKEY.hex())
+        status = self.ledger.status()
+        self.assertEqual(status["pinned_oracle_pubkey"], PUBKEY.hex())
+        self.assertEqual(status["oracle_unpinned_vaults"], [])
+        self.assertEqual(status["oracle_key_mismatch_vaults"], [])
+
+    def test_repin_different_key_refused_same_key_idempotent(self):
+        first = self.ledger.pin_oracle(PUBKEY)
+        again = self.ledger.pin_oracle(PUBKEY)
+        self.assertTrue(again["already_pinned"])
+        self.assertEqual(len(self.ledger.entries), 1)
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.ledger.pin_oracle(pubkey_from_secret(
+                (11).to_bytes(32, "big")))
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.ledger.pin_oracle(b"\x02" * 33)  # not x-only
+        self.assertEqual(first["oracle_pubkey"], PUBKEY.hex())
+
+    def test_spot_window_round_settles_nothing(self):
+        # A validly signed round over a 60-second window is a spot
+        # price wearing the 1-hour TWAP label (whitepaper section
+        # 5); settle must refuse it and leave the vault open.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        rnd = signed_round(99_000.0)
+        rnd["twap_start"] = NOW - 60
+        rnd["twap_window_seconds"] = 60
+        rnd = oracle.sign_round(rnd, SECRET)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                             attestation=rnd, oracle_pubkey=PUBKEY,
+                             now=NOW)
+        self.assertEqual(
+            self.ledger.vaults()[vault["vault_id"]]["status"], "open")
+
+    def test_status_flags_legacy_unpinned_settlement(self):
+        vault = self.mint_usd()
+        # Hand-append a pre-pinning style settlement (no signer).
+        self.ledger.append({
+            "kind": "settle", "mode": "dry-run",
+            "vault_id": vault["vault_id"], "currency": "USD",
+            "settlement": {"oracle_signed_at": NOW}})
+        status = self.ledger.status()
+        self.assertEqual(status["oracle_unpinned_vaults"],
+                         [vault["vault_id"]])
+
+    def test_party_keys_must_be_real_distinct_points(self):
+        # Same key both sides collapses the 2-of-2 to one party;
+        # garbage 33-byte strings, a bad prefix, x >= p, and an x
+        # with x^3+7 a non-residue (x=5) are not curve points -- no
+        # MuSig2 aggregate exists for any of them. All refused
+        # state-unchanged; the real fixture keys still mint.
+        bad = [
+            (USER_PK, USER_PK),
+            (b"\x02" + b"\xff" * 32, HP_PK),
+            (b"\x04" + USER_PK[1:], HP_PK),
+            (bytes.fromhex("02" + "00" * 31 + "05"), HP_PK),
+            (USER_PK, b"\x03" + b"\xff" * 32),
+        ]
+        before = len(self.ledger.entries)
+        for user, hp in bad:
+            with self.assertRaises(lifecycle.LifecycleError):
+                lifecycle.mint(
+                    self.ledger, currency="USD", p0_cents=9_000_000,
+                    mint_cents=10_000, user_pubkey=user, hp_pubkey=hp,
+                    created_at=NOW)
+        self.assertEqual(len(self.ledger.entries), before)
+        self.assertTrue(lifecycle.valid_compressed_pubkey(USER_PK))
+        self.assertTrue(lifecycle.valid_compressed_pubkey(HP_PK))
+        vault = self.mint_usd()
+        self.assertEqual(
+            self.ledger.status()["invalid_party_key_vaults"], [])
+        # A pre-guard/hand-edited mint with identical party keys is
+        # flagged, not silently trusted.
+        self.ledger.append({
+            "kind": "mint", "mode": "dry-run", "vault_id": "ab" * 32,
+            "currency": "USD", "p0_cents": 9_000_000,
+            "mint_cents": 10_000, "collateral_sats_per_side": 111_111,
+            "total_sats": 222_222, "user_pubkey": USER_PK.hex(),
+            "hp_pubkey": USER_PK.hex(), "created_at": NOW,
+            "maturity": NOW + 604_800})
+        self.assertEqual(
+            self.ledger.status()["invalid_party_key_vaults"],
+            ["ab" * 32])
+        self.assertNotIn(vault["vault_id"],
+                         self.ledger.status()["invalid_party_key_vaults"])
+
+
+if __name__ == "__main__":
+    unittest.main()
