@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT (built, 41 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx (built, 45 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service (built 2026-12-11, 23 tests)
@@ -385,6 +385,20 @@ sequence, no RBF: a replacement funding tx would change the txid
 and invalidate every CET adaptor-signed against it. Who pays the
 funding fee stays the caller's explicit per-side shares, not a
 default. Signing, broadcast, and settlement still wait for coins.
+The refund transaction is also built 2026-12-13
+(`tx.rs::refund_tx` + `sign_refund_tx`, 4 tests — 45 Rust total):
+the DLC liveness leg. If the oracle never attests, the CETs can
+never be completed, so each vault is co-signed at setup with a
+plain MuSig2 refund returning exactly `C` to each side (minus each
+side's explicit fee share, dust outputs refused), timelocked to a
+caller-chosen `refund_locktime` well after the expected
+attestation (zero refused). The input sequence is `0xFFFFFFFE`
+(`ENABLE_LOCKTIME`) — the CETs' final sequence would disable
+`nLockTime` and make the refund broadcastable immediately. The
+signature verifies at setup with no oracle secret, moving the
+locktime earlier invalidates it, and the signed size is the same
+154 vB as a CET. Both parties must hold the signed refund before
+the funding transaction is broadcast.
 
 1. Fund both vaults from the two wallets (0.00231111 BTC per wallet
    collateral + fees) by signing the funding PSBTs above.
@@ -503,9 +517,13 @@ CET builder signing the real BIP-341 sighash — sighash verified two
 ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 23 offline tests with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
-the WP5 funding PSBT builder passes 5 offline tests (41 Rust
+the WP5 funding PSBT builder passes 5 offline tests and the
+refund transaction builder + setup co-signing pass 4 (45 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
-and dust-change refusals, output 0 fixed as the funding outpoint),
+and dust-change refusals, output 0 fixed as the funding outpoint;
+refund returns exactly `C` per side under an enforced locktime,
+zero-locktime and dust refusals, locktime committed by the
+signature),
 and the WP4 lifecycle driver passes 32 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view

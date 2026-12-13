@@ -107,14 +107,14 @@ prototype/
   2026-12-12). Party keys must be real, distinct compressed
   secp256k1 points in both the ledger and `VaultTerms::new` --
   identical keys would collapse the 2-of-2 to one party, garbage
-  keys have no MuSig2 aggregate (32 WP4 tests, 41 Rust tests,
+  keys have no MuSig2 aggregate (32 WP4 tests,
   2026-12-12); `status` flags legacy mints that break the rule.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.
 - **WP5 funding PSBT builder done 2026-12-13**
-  (`sfd-vault/src/tx.rs::funding_psbt`, 5 tests — 41 Rust total):
+  (`sfd-vault/src/tx.rs::funding_psbt`, 5 tests):
   the unsigned funding transaction as a BIP 174 PSBT, built
   offline so WP5 starts at signing once faucet coins arrive. User
   inputs first, then HP; output 0 fixed as the funding output
@@ -127,6 +127,21 @@ prototype/
   sign their own inputs, final sequence (no RBF — a replacement
   would invalidate the pre-signed CETs). Signs and broadcasts
   nothing; WP5 on chain still waits for faucet coins.
+- **Refund transaction built 2026-12-13**
+  (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
+  45 Rust total): the DLC liveness leg the CETs cannot provide. If
+  the oracle never attests, no CET can be completed, so each vault
+  is co-signed at setup with a plain MuSig2 refund returning
+  exactly `C` per side (SATUSD 111,111 / SATEUR 120,000 sats, minus
+  each side's explicit fee share; dust outputs refused),
+  timelocked to a caller-chosen `refund_locktime` well after the
+  expected attestation (zero refused). Input sequence is
+  `0xFFFFFFFE` (`ENABLE_LOCKTIME`) — a final sequence would disable
+  `nLockTime` and make the refund broadcastable immediately. The
+  signature verifies at setup with no oracle secret, moving the
+  locktime earlier invalidates it, signed size 154 vB like a CET.
+  Both parties must hold the signed refund before funding is
+  broadcast.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +
   `preflight.py`, 8 offline tests): every command that exists
   today, on-chain WP5/WP6 steps marked PENDING with their exact
@@ -141,7 +156,7 @@ prototype/
 
 ```bash
 cd prototype
-cargo test --offline   # 41 tests; dependencies are in the local cargo cache
+cargo test --offline   # 45 tests; dependencies are in the local cargo cache
 cargo clippy --offline --all-targets
 cargo fmt --check
 ```

@@ -42,11 +42,11 @@ use bitcoin::taproot::TaprootSpendInfo;
 use bitcoin::{absolute::LockTime, transaction::Version};
 use bitcoin::{Address, Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut};
 use musig2::secp::{Point, Scalar};
-use musig2::{AdaptorSignature, KeyAggContext};
+use musig2::{AdaptorSignature, KeyAggContext, LiftedSignature};
 use secp256k1::{PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
 use sha2::{Digest, Sha256};
 
-use crate::adaptor::{sign_adaptor_with_context, AdaptorError};
+use crate::adaptor::{sign_adaptor_with_context, sign_plain_with_context, AdaptorError};
 use crate::cet::CetPayout;
 use crate::terms::VaultTerms;
 
@@ -582,6 +582,140 @@ pub fn sign_cet_tx_adaptor(
 
     let ctx = tweaked_key_agg_context(&user_pk, &hp_pk)?;
     let sig = sign_adaptor_with_context(&ctx, &signers, adaptor_point, sighash)?;
+    Ok((tx, sig))
+}
+
+/// Relay dust threshold for the P2TR payout outputs, satoshis (the
+/// same 330 the funding PSBT builder refuses change below).
+pub const P2TR_DUST_SATS: u64 = 330;
+
+/// Build the DLC refund transaction: spends the funding output and
+/// returns each side's collateral `C`, minus that side's explicit fee
+/// share, once `refund_locktime` passes.
+///
+/// This is the liveness leg of the DLC (dlcspecs: funding / CET /
+/// refund are the three transaction types). The CETs can only be
+/// completed with the oracle's attestation; if the oracle never
+/// attests, a vault without a pre-signed refund locks both collaterals
+/// in the 2-of-2 forever. The refund is co-signed at setup with a
+/// plain MuSig2 signature (see `sign_refund_tx`) — no oracle secret —
+/// and either party can broadcast it after the locktime.
+///
+/// Two fields carry the timelock, and both matter: `lock_time` is the
+/// negotiated `refund_locktime` (a block height below 500,000,000, a
+/// Unix timestamp at or above it; the caller picks, well after the
+/// expected attestation — the prototype maturity is 7 days, so a
+/// refund locktime at maturity plus a grace period is the natural
+/// choice, recorded by the caller, not defaulted here), and the input
+/// sequence is `0xFFFFFFFE` (`ENABLE_LOCKTIME`): the CET builder's
+/// final sequence `0xFFFFFFFF` would disable `nLockTime` entirely and
+/// make the refund broadcastable immediately, letting either party
+/// unwind the vault before settlement. A zero locktime is refused for
+/// the same reason. No RBF is signalled, matching the CETs.
+///
+/// Fee shares are explicit per side, as in `funding_psbt`: each side
+/// pays its own, a share that would push its output below the P2TR
+/// dust threshold is refused rather than built non-relayable, and
+/// with both shares zero each side recovers exactly `C`.
+pub fn refund_tx(
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+) -> Result<Transaction, TxError> {
+    if refund_locktime == 0 {
+        return Err(TxError::InvalidTransaction(
+            "refund locktime 0 would make the refund broadcastable              immediately; it must sit well after the expected attestation"
+                .to_string(),
+        ));
+    }
+    let input_value = funding_txout.value.to_sat();
+    if input_value != terms.total_sats() {
+        return Err(TxError::InvalidTransaction(format!(
+            "refund input {input_value} != vault total {} (2 * C)",
+            terms.total_sats()
+        )));
+    }
+    for (side, fee) in [("user", user_fee_sats), ("HP", hp_fee_sats)] {
+        if fee >= terms.collateral_sats || terms.collateral_sats - fee < P2TR_DUST_SATS {
+            return Err(TxError::InvalidTransaction(format!(
+                "{side} fee share {fee} leaves a refund output below                  the P2TR dust threshold {P2TR_DUST_SATS} (collateral {})",
+                terms.collateral_sats
+            )));
+        }
+    }
+    Ok(Transaction {
+        version: Version(2),
+        lock_time: LockTime::from_consensus(refund_locktime),
+        input: vec![TxIn {
+            previous_output: funding_outpoint,
+            script_sig: ScriptBuf::new(),
+            // ENABLE_LOCKTIME: nLockTime enforced, no RBF. Sequence::MAX
+            // here would silently disable the timelock.
+            sequence: Sequence(0xFFFF_FFFE),
+            witness: Default::default(),
+        }],
+        output: vec![
+            TxOut {
+                value: Amount::from_sat(terms.collateral_sats - user_fee_sats),
+                script_pubkey: payout_script_pubkey(&terms.user_pubkey)?,
+            },
+            TxOut {
+                value: Amount::from_sat(terms.collateral_sats - hp_fee_sats),
+                script_pubkey: payout_script_pubkey(&terms.hp_pubkey)?,
+            },
+        ],
+    })
+}
+
+/// Co-sign the refund transaction at contract setup.
+///
+/// Builds the refund (see `refund_tx`), computes its BIP-341 sighash
+/// (the same `cet_sighash` — a key-path spend of the funding output),
+/// and signs it with a plain MuSig2 aggregate signature under the
+/// Taproot-tweaked aggregate key. Unlike a CET adaptor signature this
+/// needs no oracle secret: the returned signature is a valid key-path
+/// witness as soon as it is made, and only the transaction's locktime
+/// keeps it unbroadcastable until the refund time. Both parties must
+/// hold the signed refund before the funding transaction is
+/// broadcast — after funding, a party that refuses to co-sign can
+/// hold the other's collateral hostage to a silent oracle.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_refund_tx(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    user_nonce_seed: [u8; 32],
+    hp_nonce_seed: [u8; 32],
+) -> Result<(Transaction, LiftedSignature), TxError> {
+    let tx = refund_tx(
+        terms,
+        funding_outpoint,
+        funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    let sighash = cet_sighash(&tx, funding_txout)?;
+
+    let secp = Secp256k1::new();
+    let user_pk = PublicKey::from_secret_key(&secp, user_sk);
+    let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
+    let mut signers = [
+        (*user_sk, user_pk, user_nonce_seed),
+        (*hp_sk, hp_pk, hp_nonce_seed),
+    ];
+    signers.sort_by_key(|(_, pk, _)| pk.serialize());
+
+    let ctx = tweaked_key_agg_context(&user_pk, &hp_pk)?;
+    let sig = sign_plain_with_context(&ctx, &signers, sighash)?;
     Ok((tx, sig))
 }
 
@@ -1369,6 +1503,128 @@ mod tests {
             assert_eq!(signed_vsize - unsigned_vsize, 17);
             assert_eq!(tx.output[0].value.to_sat(), user);
             assert_eq!(tx.output[1].value.to_sat(), hp);
+        }
+    }
+
+    fn funding_for(terms: &VaultTerms) -> TxOut {
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        funding_txout(terms, &internal).expect("funding output works")
+    }
+
+    #[test]
+    fn refund_returns_exact_collateral_both_vaults_timelocked() {
+        // Maturity + 1 day grace, as a Unix timestamp locktime.
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let funding = funding_for(&terms);
+            let locktime = (terms.maturity + 86_400) as u32;
+            let tx = refund_tx(&terms, funding_outpoint(), &funding, locktime, 0, 0)
+                .expect("refund builds");
+            assert_eq!(tx.lock_time.to_consensus_u32(), locktime);
+            // ENABLE_LOCKTIME, not final: Sequence::MAX would disable
+            // nLockTime and make the refund spendable immediately.
+            assert_eq!(tx.input[0].sequence, Sequence(0xFFFF_FFFE));
+            assert_ne!(tx.input[0].sequence, Sequence::MAX);
+            assert_eq!(tx.output[0].value.to_sat(), terms.collateral_sats);
+            assert_eq!(tx.output[1].value.to_sat(), terms.collateral_sats);
+            assert_eq!(
+                tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>(),
+                terms.total_sats()
+            );
+            // Same shape as a CET: 137 vB unsigned / 154 vB signed.
+            assert_eq!(tx.vsize(), 137);
+        }
+        // The exact prototype collaterals: SATUSD 111,111, SATEUR 120,000.
+        assert_eq!(satusd_prototype().collateral_sats, 111_111);
+        assert_eq!(sateur_prototype().collateral_sats, 120_000);
+    }
+
+    #[test]
+    fn refund_fee_shares_come_out_of_each_side_only() {
+        let terms = sateur_prototype();
+        let funding = funding_for(&terms);
+        let tx = refund_tx(
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_800_000_000,
+            154,
+            308,
+        )
+        .expect("refund with fees builds");
+        assert_eq!(tx.output[0].value.to_sat(), 120_000 - 154);
+        assert_eq!(tx.output[1].value.to_sat(), 120_000 - 308);
+    }
+
+    #[test]
+    fn refund_refuses_zero_locktime_dust_and_wrong_input() {
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        assert!(refund_tx(&terms, funding_outpoint(), &funding, 0, 0, 0).is_err());
+        // Fee leaving exactly dust-1, and fee eating the whole side.
+        assert!(refund_tx(
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_800_000_000,
+            terms.collateral_sats - P2TR_DUST_SATS + 1,
+            0
+        )
+        .is_err());
+        assert!(refund_tx(
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_800_000_000,
+            0,
+            terms.collateral_sats
+        )
+        .is_err());
+        let mut wrong = funding.clone();
+        wrong.value = Amount::from_sat(terms.total_sats() - 1);
+        assert!(refund_tx(&terms, funding_outpoint(), &wrong, 1_800_000_000, 0, 0).is_err());
+    }
+
+    #[test]
+    fn refund_cosigned_at_setup_verifies_and_locktime_is_committed() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let funding = funding_for(&terms);
+            let locktime = (terms.maturity + 86_400) as u32;
+            let (tx, sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                0,
+                0,
+                [0x33; 32],
+                [0x44; 32],
+            )
+            .expect("refund co-signing works");
+            // No oracle secret: the signature is already a valid
+            // BIP-340 signature under the tweaked aggregate key.
+            let agg = tweaked_aggregate_pubkey(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+                .expect("tweak works");
+            let agg_pk = PublicKey::from_slice(&agg).expect("aggregate parses");
+            let sighash = cet_sighash(&tx, &funding).expect("sighash works");
+            crate::adaptor::verify_cet_signature(&agg_pk, &sig, &sighash)
+                .expect("refund signature verifies at setup");
+            // Sighash cross-check, as for CETs.
+            assert_eq!(sighash, manual_taproot_sighash(&tx, &funding));
+            // Moving the locktime earlier invalidates the signature:
+            // neither party can pull the refund forward alone.
+            let mut early = tx.clone();
+            early.lock_time = LockTime::from_consensus(locktime - 86_400);
+            let early_sighash = cet_sighash(&early, &funding).expect("sighash works");
+            assert!(crate::adaptor::verify_cet_signature(&agg_pk, &sig, &early_sighash).is_err());
+            // Signed size matches the CET measurement.
+            let mut signed = tx.clone();
+            let sig_bytes: [u8; 64] =
+                secp256k1::schnorr::Signature::from(sig.compact()).to_byte_array();
+            signed.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
+            assert_eq!(signed.vsize(), 154);
         }
     }
 }

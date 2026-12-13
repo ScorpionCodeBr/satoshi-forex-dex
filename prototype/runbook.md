@@ -133,7 +133,7 @@ file.
 
 ```bash
 python3 simulate.py                                   # exit 0
-cd prototype && cargo test --offline                  # 41 Rust tests
+cd prototype && cargo test --offline                  # 45 Rust tests
 python3 -m unittest discover -s tests                 # WP4 + preflight
 python3 -m unittest discover -s oracle/tests          # WP3 oracle
 ```

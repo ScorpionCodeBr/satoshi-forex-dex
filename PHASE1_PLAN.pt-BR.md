@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento (construído, 41 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso (construído, 45 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação (construído 2026-12-11, 23 testes)
@@ -401,8 +401,9 @@ partir dos próprios registros.
 
 **Estado: não executado (bloqueado nas moedas da faucet do WP1);
 construtor do PSBT de financiamento concluído em 2026-12-13
-(`sfd-vault/src/tx.rs::funding_psbt`, 5 testes — 41 testes Rust no
-total, clippy + fmt limpos).** A transação de financiamento não
+(`sfd-vault/src/tx.rs::funding_psbt`, 5 testes; transação de
+reembolso `tx.rs::refund_tx` + `sign_refund_tx`, 4 testes — 45
+testes Rust no total, clippy + fmt limpos).** A transação de financiamento não
 assinada é construída offline como um PSBT BIP 174: entradas do
 usuário primeiro, depois as do HP, saída 0 fixa como a saída de
 financiamento (`2 * C` sats para a chave Taproot do cofre — o
@@ -421,7 +422,21 @@ sem RBF: uma transação de financiamento substituta mudaria o txid
 e invalidaria cada CET assinado por adaptador contra ela. Quem
 paga a taxa de financiamento continua sendo a parcela explícita
 por lado de quem chama, não um padrão. Assinatura, transmissão e
-liquidação ainda esperam pelas moedas.
+liquidação ainda esperam pelas moedas. A transação de reembolso
+também foi construída em 2026-12-13: a perna de vivacidade do DLC.
+Se o oráculo nunca atestar, as CETs nunca podem ser completadas,
+então cada cofre é co-assinado na montagem com um reembolso MuSig2
+comum que devolve exatamente `C` a cada lado (menos a parcela
+explícita da taxa de cada lado, saídas dust recusadas), com
+timelock em um `refund_locktime` escolhido por quem chama, bem
+depois da atestação esperada (zero recusado). A sequence da entrada
+é `0xFFFFFFFE` (`ENABLE_LOCKTIME`) — a sequence final das CETs
+desabilitaria o `nLockTime` e tornaria o reembolso transmissível
+imediatamente. A assinatura verifica na montagem sem segredo do
+oráculo, antecipar o locktime a invalida, e o tamanho assinado é
+os mesmos 154 vB de uma CET. As duas partes precisam ter o
+reembolso assinado antes de a transação de financiamento ser
+transmitida.
 
 1. Financiar os dois cofres a partir das duas carteiras (0,00231111
    BTC por carteira de colateral + taxas).
@@ -552,7 +567,12 @@ testes Rust (tabelas de CETs dos dois cofres dentro de 1 satoshi do
 adaptadoras indo e voltando na CET de +10% dos dois cofres, e o
 construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
-tamanho da CET medido em 137 / 154 vB), `prototype/oracle` passa 23
+tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
+offline e o construtor da transação de reembolso + co-assinatura na
+montagem passam 4 (45 testes Rust no total: reembolso devolve
+exatamente `C` por lado sob locktime imposto, recusas de locktime
+zero e dust, locktime comprometido pela assinatura),
+`prototype/oracle` passa 23
 testes offline com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
 vida do WP4 passa 32 testes offline (10 de mint/settle/roll em

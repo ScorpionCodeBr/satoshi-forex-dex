@@ -40,8 +40,10 @@ use musig2::{
         aggregate_partial_signatures, sign_partial, verify_partial as verify_partial_adaptor,
         verify_single as verify_adaptor,
     },
+    aggregate_partial_signatures as aggregate_plain,
     secp::{MaybeScalar, Point, Scalar},
-    AdaptorSignature, AggNonce, KeyAggContext, LiftedSignature, PartialSignature, SecNonce,
+    sign_partial as sign_partial_plain, verify_partial as verify_partial_plain, AdaptorSignature,
+    AggNonce, KeyAggContext, LiftedSignature, PartialSignature, SecNonce,
 };
 use secp256k1::{PublicKey, SecretKey};
 use sha2::{Digest, Sha256};
@@ -192,6 +194,43 @@ pub(crate) fn sign_adaptor_with_context(
     }
 
     aggregate_partial_signatures(ctx, &aggnonce, adaptor_point, partials, message)
+        .map_err(|e| AdaptorError::SigningFailed(format!("{e:?}")))
+}
+
+/// Sign one 32-byte message with a plain (non-adaptor) MuSig2
+/// aggregate signature under a pre-built `KeyAggContext`.
+///
+/// This is the refund-transaction signature (see
+/// `crate::tx::sign_refund_tx`): no oracle secret is involved, so the
+/// signature is complete at contract setup and either party can
+/// broadcast the timelocked refund once its locktime passes. Each
+/// partial signature is verified before aggregation, as in the
+/// adaptor path.
+pub(crate) fn sign_plain_with_context(
+    ctx: &KeyAggContext,
+    signers: &[(SecretKey, PublicKey, [u8; 32])],
+    message: [u8; 32],
+) -> Result<LiftedSignature, AdaptorError> {
+    let secnonces: Vec<SecNonce> = signers
+        .iter()
+        .map(|(_, pk, seed)| SecNonce::build_with_pubkey(*seed, *pk).build())
+        .collect();
+    let pubnonces: Vec<_> = secnonces.iter().map(SecNonce::public_nonce).collect();
+    let aggnonce = AggNonce::sum(&pubnonces);
+
+    let mut partials = Vec::with_capacity(signers.len());
+    for ((sk, pk, _), secnonce) in signers.iter().zip(secnonces) {
+        let scalar: Scalar = (*sk).into();
+        let pubnonce = secnonce.public_nonce();
+        let partial: PartialSignature =
+            sign_partial_plain(ctx, scalar, secnonce, &aggnonce, message)
+                .map_err(|e| AdaptorError::SigningFailed(format!("{e:?}")))?;
+        verify_partial_plain(ctx, partial, &aggnonce, *pk, &pubnonce, message)
+            .map_err(|e| AdaptorError::SigningFailed(format!("partial rejected: {e:?}")))?;
+        partials.push(partial);
+    }
+
+    aggregate_plain::<_, LiftedSignature>(ctx, &aggnonce, partials, message)
         .map_err(|e| AdaptorError::SigningFailed(format!("{e:?}")))
 }
 
