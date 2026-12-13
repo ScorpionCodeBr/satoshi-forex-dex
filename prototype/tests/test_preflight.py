@@ -151,6 +151,22 @@ class PreflightTest(unittest.TestCase):
             check["detail"]["sfd-user"]["sources"],
             {"blockstream.info": 241_111, "mempool.space": 241_111})
 
+    def test_lone_source_figures_do_not_pass_funding(self):
+        # Full-need figures standing on one endpoint while the
+        # other errored passed the funding check. Corroboration
+        # is re-derived: "sources" must cover every known
+        # endpoint. The honest lone figures still report (not an
+        # inconsistency error), they just do not pass.
+        result = funding(True, 241_111)
+        for wallet in result["wallets"].values():
+            wallet["sources"] = {"blockstream.info": 241_111}
+        check = preflight.check_funding(lambda: result)
+        self.assertFalse(check["ok"])
+        self.assertEqual(
+            check["detail"]["sfd-user"]["confirmed_sats"], 241_111)
+        self.assertEqual(check["detail"]["sfd-user"]["sources"],
+                         {"blockstream.info": 241_111})
+
     def test_offline_is_never_ready(self):
         result = preflight.run(ledger_path=self.ledger, offline=True,
                                oracle_key_path=self.key)

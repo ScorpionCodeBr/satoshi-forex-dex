@@ -503,9 +503,18 @@ reports, with the per-endpoint figures carried in `sources`; the
 preflight re-derives that minimum (known endpoints only, `source`
 naming an endpoint that reported it), so a disagreeing endpoint
 can no longer be hidden behind a higher claimed figure.
-Disagreement can only block, never fund. Honest limit: if only
-one endpoint answers at all, that lone answer is still trusted --
-`sources` makes the corroboration count visible.
+Disagreement can only block, never fund. Full-corroboration
+gate landed 2026-12-13 (3 more tests, 67 total): silence did
+not block -- one endpoint claiming the full need while the
+other errored still read ready for both wallets, against the
+"never depend on one" mitigation in the risk table, reproduced
+before the fix. A lone answer still reports its balance and
+shortfall, but readiness now requires every configured
+endpoint to answer validly (`corroborated`, with
+`endpoint_errors` naming who did not), duplicate endpoint
+labels or bases are refused so one endpoint listed twice is
+not corroboration, and the preflight re-derives that `sources`
+covers every known endpoint.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -861,7 +870,7 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 64 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 67 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 14 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
@@ -878,7 +887,8 @@ shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
 2 funding-payload consistency tests and 1 preflight
 funding-identity test, 2026-12-13; 2 cross-endpoint corroboration
 tests and 1 preflight cross-endpoint re-derivation test,
-2026-12-13).
+2026-12-13; 2 lone-endpoint corroboration tests and 1
+preflight lone-source test, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

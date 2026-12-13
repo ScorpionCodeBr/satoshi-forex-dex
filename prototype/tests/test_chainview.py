@@ -76,7 +76,12 @@ class ChainViewTest(unittest.TestCase):
 
         view = chainview.address_status(ADDR, fetch=fetch)
         self.assertEqual(view["source"], "mempool.space")
-        self.assertTrue(view["ready"])
+        # The lone answer still reports its balance, but one
+        # endpoint alone never reads ready (see the lone-endpoint
+        # gate test below).
+        self.assertEqual(view["confirmed_sats"], 241_111)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
         self.assertEqual(len(calls), 2)
 
     def test_all_endpoints_down_raises_never_fabricates_zero(self):
@@ -225,26 +230,60 @@ class ChainViewTest(unittest.TestCase):
             self.assertEqual(view["sources"][view["source"]], 0)
 
     def test_agreeing_endpoints_still_read_ready(self):
-        # Corroboration is not a new blocker: both endpoints at
-        # the need read ready, both figures recorded; a lone
-        # answering endpoint still works (fallback), with its
-        # single-source corroboration visible in "sources".
+        # Corroboration is not a new blocker when both endpoints
+        # answer: both at the need read ready, both figures
+        # recorded.
         need = chainview.FUNDING_NEED_SATS
         view = chainview.address_status(
             ADDR, fetch=lambda url: payload(chain=(need, 0, 1)))
+        self.assertTrue(view["corroborated"])
         self.assertTrue(view["ready"])
+        self.assertEqual(view["endpoint_errors"], [])
         self.assertEqual(view["sources"],
                          {"blockstream.info": need,
                           "mempool.space": need})
 
-        def fetch(url):
-            if "mempool" in url:
-                raise OSError("timed out")
-            return payload(chain=(need, 0, 1))
+    def test_lone_endpoint_cannot_green_light_wp5(self):
+        # Disagreement blocked, but silence did not: one endpoint
+        # claiming the full 241,111 while the other errored read
+        # ready for both wallets, against the plan's "never
+        # depend on one" mitigation. The lone figure is still
+        # reported (balance, zero shortfall); readiness waits for
+        # every endpoint to answer.
+        need = chainview.FUNDING_NEED_SATS
+        for down_host in ("blockstream", "mempool"):
+            def fetch(url, down_host=down_host):
+                if down_host in url:
+                    raise OSError("timed out")
+                return payload(address=url.rsplit("/", 1)[-1],
+                               chain=(need, 0, 1))
 
-        view = chainview.address_status(ADDR, fetch=fetch)
-        self.assertTrue(view["ready"])
-        self.assertEqual(view["sources"], {"blockstream.info": need})
+            status = chainview.funding_status(fetch=fetch)
+            self.assertFalse(status["ready"])
+            for wallet in status["wallets"].values():
+                self.assertEqual(wallet["confirmed_sats"], need)
+                self.assertEqual(wallet["shortfall_sats"], 0)
+                self.assertFalse(wallet["corroborated"])
+                self.assertFalse(wallet["ready"])
+                self.assertEqual(len(wallet["sources"]), 1)
+                self.assertEqual(len(wallet["endpoint_errors"]), 1)
+
+    def test_duplicate_endpoints_are_not_corroboration(self):
+        # The same endpoint listed twice (same label, or same
+        # base under two labels) would fake two answering
+        # endpoints from one claim; refused before any fetch.
+        need = chainview.FUNDING_NEED_SATS
+        base = "https://blockstream.info/signet/api"
+        for endpoints in ((("blockstream.info", base),
+                           ("blockstream.info", base)),
+                          (("blockstream.info", base),
+                           ("mirror", base))):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "duplicate endpoint"):
+                chainview.address_status(
+                    ADDR,
+                    fetch=lambda url: payload(chain=(need, 0, 1)),
+                    endpoints=endpoints)
 
 
 if __name__ == "__main__":

@@ -187,8 +187,14 @@ prototype/
   -- never asked -- reported an empty wallet; every endpoint is
   asked now, the lowest confirmed figure decides, per-endpoint
   figures travel in `sources`, and the preflight re-derives that
-  minimum. A lone answering endpoint is still trusted, with its
-  corroboration count visible. Dry-run only:
+  minimum. Full-corroboration gate 2026-12-13 (67 WP4 tests):
+  silence did not block -- one endpoint claiming the full need
+  while the other errored still read ready, against the plan's
+  "never depend on one" mitigation; a lone answer now reports
+  balance and shortfall but never reads ready, duplicate
+  endpoint labels/bases are refused, and the preflight
+  re-derives that `sources` covers every known endpoint.
+  Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

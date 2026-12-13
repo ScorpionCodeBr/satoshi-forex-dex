@@ -39,9 +39,15 @@
 # is now asked and the verdict is the lowest confirmed balance any
 # of them reports: disagreement can only block, never fund. The
 # per-endpoint figures travel in "sources" so the preflight can
-# re-derive that minimum instead of trusting it. Honest limit: if
-# only one endpoint answers at all, that lone answer is still
-# trusted -- "sources" makes the corroboration count visible.
+# re-derive that minimum instead of trusting it. A lone answering
+# endpoint still reports its balance and shortfall (useful while
+# waiting for faucet coins), but it cannot read ready: with the
+# other endpoint erroring instead of disagreeing, one claim of
+# 241,111 still green-lit WP5 (reproduced 2026-12-13), against
+# the plan's "never depend on one" mitigation. Readiness requires
+# every configured endpoint to answer validly; duplicate labels or
+# bases are refused, so one endpoint listed twice is not
+# corroboration either.
 
 import json
 import urllib.request
@@ -232,10 +238,21 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     endpoint claiming funds the others do not see cannot green-light
     WP5 on its own. "source" names that conservative endpoint and
     "sources" carries every answering endpoint's confirmed figure
-    for re-derivation. Raises ChainViewError listing every failure
-    when none answers validly (never fabricates a zero).
+    for re-derivation. "ready" additionally requires every
+    configured endpoint to have answered validly ("corroborated"):
+    a lone answer reports balance and shortfall but never reads
+    ready, and "endpoint_errors" names who did not answer. Raises
+    ChainViewError listing every failure when none answers validly
+    (never fabricates a zero), and when the endpoint list itself
+    repeats a label or a base (one endpoint twice is not two).
     """
     validate_signet_address(address)
+    labels = [label for label, _ in endpoints]
+    bases = [base for _, base in endpoints]
+    if len(set(labels)) != len(labels) \
+            or len(set(bases)) != len(bases):
+        raise ChainViewError(
+            f"duplicate endpoint label or base: {endpoints!r}")
     errors, views = [], []
     for label, base in endpoints:
         try:
@@ -253,6 +270,10 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     conservative = min(views, key=lambda v: v["confirmed_sats"])
     conservative["sources"] = {v["source"]: v["confirmed_sats"]
                                for v in views}
+    conservative["corroborated"] = len(views) == len(endpoints)
+    conservative["endpoint_errors"] = errors
+    conservative["ready"] = conservative["corroborated"] \
+        and conservative["confirmed_sats"] >= FUNDING_NEED_SATS
     return conservative
 
 

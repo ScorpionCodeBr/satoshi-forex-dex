@@ -552,9 +552,18 @@ preflight re-deriva esse mínimo (só endpoints conhecidos,
 `source` nomeando um endpoint que o reportou), então um endpoint
 divergente não pode mais ficar escondido atrás de um número
 declarado maior. Divergência só pode bloquear, nunca financiar.
-Limite honesto: se só um endpoint responder, essa resposta única
-ainda é confiável — `sources` torna visível a contagem de
-corroboração.
+Portão de corroboração completa em 2026-12-13 (mais 3 testes,
+67 no total): o silêncio não bloqueava — um endpoint declarando
+a necessidade completa enquanto o outro errava ainda lia pronto
+para as duas carteiras, contra a mitigação "nunca depender de
+um só" da tabela de riscos, reproduzido antes da correção. Uma
+resposta única ainda reporta saldo e falta, mas a prontidão
+agora exige que todos os endpoints configurados respondam
+validamente (`corroborated`, com `endpoint_errors` nomeando
+quem não respondeu), rótulos ou bases de endpoint duplicados
+são recusados para que um endpoint listado duas vezes não seja
+corroboração, e o preflight re-deriva que `sources` cobre
+todos os endpoints conhecidos.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -944,7 +953,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 64 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 67 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 14 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -964,7 +973,8 @@ financiamento, 2026-12-13; 2 testes de consistência do payload
 de financiamento e 1 teste de identidade do financiamento no
 preflight, 2026-12-13; 2 testes de corroboração entre endpoints e
 1 teste de re-derivação entre endpoints no preflight,
-2026-12-13). O que a Fase 1
+2026-12-13; 2 testes de corroboração de endpoint único e 1
+teste de fonte única no preflight, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

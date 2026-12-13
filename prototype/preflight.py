@@ -16,10 +16,15 @@
 #                 per-endpoint "sources" figures with "source"
 #                 naming an endpoint that reported that minimum --
 #                 never from the claimed "ready" flag alone.
-#                 (Figures for the same address in both roles, from
-#                 an invented source, or hiding a lower endpoint
-#                 figure behind a higher confirmed, passed before
-#                 the identity / cross-endpoint re-derivations.)
+#                 Readiness also re-derives full corroboration:
+#                 "sources" must cover every known endpoint, so
+#                 lone-endpoint figures at the full need report
+#                 their balance but do not pass. (Figures for the
+#                 same address in both roles, from an invented
+#                 source, hiding a lower endpoint figure behind a
+#                 higher confirmed, or standing on one endpoint
+#                 while the other errored, passed before the
+#                 identity / cross-endpoint re-derivations.)
 #   3. ledger     the local ledger, if it exists, replays cleanly
 #                 (hash chain intact) AND re-derives: every
 #                 status() flag empty. The chain alone does not
@@ -129,6 +134,7 @@ def check_funding(funding_status=chainview.funding_status):
     except Exception as exc:  # API down / malformed: fail closed
         return _check("funding", False, f"chain view failed: {exc}")
     ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS
+                and set(w["sources"]) == known_sources
                 for w in detail.values())
     return _check("funding", ready, detail)
 
