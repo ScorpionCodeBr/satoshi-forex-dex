@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, conclusão de CET (construído, 51 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET (construído, 53 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
@@ -510,6 +510,28 @@ com taxa de 200 sats: 154 vB, usuário 101.010 sats (a linha exata
 da seção 3.3), HP 121.212 − 200. Não transmite nada; o WP5
 on-chain continua esperando moedas da faucet.
 
+O portão de verificação da parte que recebe também está
+construído, 2026-12-13 (`tx.rs::verify_presigned_cets`, 2 testes
+— 53 testes Rust no total): a pré-assinatura verifica cada
+assinatura adaptadora no processo que detém os segredos das duas
+partes, mas a parte que recebe o conjunto detém só a própria
+chave, e depois do financiamento uma CET faltante ou errada não
+pode ser corrigida. Sem nenhum segredo, o verificador re-deriva
+tudo das entradas públicas — exatamente os 301 passos da grade em
+ordem, cada payout igual à linha da grade, cada taxa igual à taxa
+acordada limitada à parte do HP, cada ponto adaptador igual ao
+ponto de resultado do oráculo daquele passo sob as chaves
+anunciadas, cada transação igual à CET reconstruída gastando o
+outpoint de financiamento acordado, a saída de financiamento a
+saída Taproot do próprio cofre por exatamente `2 * C` sats, e
+cada assinatura adaptadora verificada contra a chave agregada com
+tweak. Recusados em teste: um conjunto de 300 CETs, vizinhos
+trocados, um movimento de um satoshi no payout, uma taxa inflada
+ou mal reportada, uma saída de transação adulterada, o ponto ou a
+assinatura adaptadora do passo vizinho, uma saída de
+financiamento a um satoshi de distância, e uma chave de oráculo
+anunciada com y ímpar.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -675,7 +697,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2 (51 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2 (53 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

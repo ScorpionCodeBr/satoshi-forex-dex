@@ -681,27 +681,7 @@ pub fn presign_all_cets(
     user_seed: [u8; 32],
     hp_seed: [u8; 32],
 ) -> Result<Vec<PresignedCet>, TxError> {
-    // Parity guard: the WP3 oracle service is x-only (BIP 340), so
-    // its announcement carries even-y compressed oracle/nonce keys
-    // and its reveal is computed from parity-normalized secrets
-    // (`prototype/oracle/dlc.py`). Pre-signing under an odd-y
-    // compressed key here would encrypt every CET under a point
-    // the reveal does not complete -- discovered only at
-    // settlement, with the refund timelock as the only exit.
-    // Refuse at setup instead.
-    for (name, pk) in [("oracle", oracle_pk), ("oracle nonce", oracle_nonce_pk)] {
-        if pk.serialize()[0] != 0x02 {
-            return Err(TxError::InvalidKeys(format!(
-                "{name} key is odd-y compressed; the oracle announcement \
-                 must carry the even-y (0x02) form"
-            )));
-        }
-    }
-    if oracle_pk == oracle_nonce_pk {
-        return Err(TxError::InvalidKeys(
-            "oracle nonce key equals the oracle key; use a fresh nonce".to_string(),
-        ));
-    }
+    check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
     let secp = Secp256k1::new();
     let user_pk = PublicKey::from_secret_key(&secp, user_sk);
     let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
@@ -759,6 +739,146 @@ pub fn presign_all_cets(
         });
     }
     Ok(presigned)
+}
+
+/// Parity guard shared by pre-signing and verification: the WP3
+/// oracle service is x-only (BIP 340), so its announcement carries
+/// even-y compressed oracle/nonce keys and its reveal is computed
+/// from parity-normalized secrets (`prototype/oracle/dlc.py`).
+/// Encrypting CETs under an odd-y compressed key would bind them
+/// to points the reveal does not complete -- discovered only at
+/// settlement, with the refund timelock as the only exit. Refuse
+/// at setup instead. A nonce key equal to the oracle key is
+/// refused too: the attestation secret would expose the key.
+fn check_oracle_announcement_keys(
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+) -> Result<(), TxError> {
+    for (name, pk) in [("oracle", oracle_pk), ("oracle nonce", oracle_nonce_pk)] {
+        if pk.serialize()[0] != 0x02 {
+            return Err(TxError::InvalidKeys(format!(
+                "{name} key is odd-y compressed; the oracle announcement \
+                 must carry the even-y (0x02) form"
+            )));
+        }
+    }
+    if oracle_pk == oracle_nonce_pk {
+        return Err(TxError::InvalidKeys(
+            "oracle nonce key equals the oracle key; use a fresh nonce".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Verify a received set of pre-signed CETs with no secrets at all.
+///
+/// `presign_all_cets` verifies each adaptor signature as it signs,
+/// but that runs in the process holding both party secrets. The
+/// party receiving the set -- in the real setup each side holds
+/// only its own key -- needs its own gate before funding is
+/// broadcast: after funding, a missing or wrong CET cannot be
+/// fixed, and the only exit left for that outcome is the refund
+/// timelock. This re-derives everything from public inputs: the
+/// set must hold exactly the 301 grid steps in order, each payout
+/// must equal the grid row, each fee must equal `fee_sats` capped
+/// at the HP share, each adaptor point must equal that step's
+/// oracle outcome point under the announced keys, each transaction
+/// must equal the rebuilt CET spending the agreed funding
+/// outpoint, the funding output must be this vault's Taproot
+/// output for exactly `2 * C` sats, and every adaptor signature
+/// must verify against the tweaked aggregate key. Any mismatch is
+/// refused by step; nothing is partially accepted.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_presigned_cets(
+    presigned: &[PresignedCet],
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_output: &TxOut,
+    fee_sats: u64,
+) -> Result<(), TxError> {
+    check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
+    if presigned.len() != crate::cet::CET_COUNT {
+        return Err(TxError::InvalidTransaction(format!(
+            "pre-signed set holds {} CETs, the grid needs {}",
+            presigned.len(),
+            crate::cet::CET_COUNT
+        )));
+    }
+    let user_pk = PublicKey::from_slice(&terms.user_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
+    let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad HP key in terms: {e}")))?;
+    // The funding output the CETs spend must be this vault's own:
+    // a set signed against a different script or amount settles a
+    // vault nobody agreed to fund.
+    let internal = aggregate_internal_key(&user_pk, &hp_pk)?;
+    let expected_funding = funding_txout(terms, &internal)?;
+    if *funding_output != expected_funding {
+        return Err(TxError::InvalidTransaction(
+            "funding output is not this vault's Taproot output for 2 * C sats".to_string(),
+        ));
+    }
+    let tweaked_pk = PublicKey::from_slice(&tweaked_aggregate_pubkey(&user_pk, &hp_pk)?)
+        .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
+
+    for (index, cet) in presigned.iter().enumerate() {
+        let step = index as u32;
+        let expected_payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
+            TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
+        })?;
+        if cet.payout != expected_payout {
+            return Err(TxError::InvalidTransaction(format!(
+                "CET at position {index} carries payout step {} \
+                 ({} / {} sats), the grid row is {} / {} sats",
+                cet.payout.step,
+                cet.payout.user_sats,
+                cet.payout.hp_sats,
+                expected_payout.user_sats,
+                expected_payout.hp_sats
+            )));
+        }
+        let expected_fee = fee_sats.min(expected_payout.hp_sats);
+        if cet.fee_sats != expected_fee {
+            return Err(TxError::InvalidTransaction(format!(
+                "CET at step {step} records fee {} sats, expected {expected_fee} \
+                 (agreed fee capped at the HP share)",
+                cet.fee_sats
+            )));
+        }
+        let expected_point =
+            oracle_outcome_adaptor_point(oracle_pk, oracle_nonce_pk, terms, &expected_payout)
+                .ok_or_else(|| {
+                    TxError::InvalidKeys(format!("outcome point is infinity at step {step}"))
+                })?;
+        if cet.adaptor_point != expected_point {
+            return Err(TxError::InvalidTransaction(format!(
+                "CET at step {step} is encrypted under the wrong oracle outcome point"
+            )));
+        }
+        let expected_tx = cet_tx(
+            funding_outpoint,
+            funding_output,
+            &expected_payout,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            expected_fee,
+        )?;
+        if cet.tx != expected_tx {
+            return Err(TxError::InvalidTransaction(format!(
+                "CET transaction at step {step} differs from the rebuilt CET"
+            )));
+        }
+        let sighash = cet_sighash(&cet.tx, funding_output)?;
+        verify_cet_adaptor_point(&tweaked_pk, &cet.adaptor_sig, &sighash, &cet.adaptor_point)
+            .map_err(|e| {
+                TxError::SigningFailed(format!(
+                    "pre-signed CET at step {step} failed verification: {e}"
+                ))
+            })?;
+    }
+    Ok(())
 }
 
 /// Relay dust threshold for the P2TR payout outputs, satoshis (the
@@ -1975,6 +2095,117 @@ mod tests {
             0,
             [0x71; 32],
             [0x72; 32],
+        )
+        .is_err());
+    }
+
+    fn presigned_set(terms: &VaultTerms) -> (Vec<PresignedCet>, TxOut) {
+        let funding = funding_for(terms);
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x91; 32],
+            [0x92; 32],
+        )
+        .expect("whole grid pre-signs");
+        (presigned, funding)
+    }
+
+    #[test]
+    fn verify_presigned_cets_accepts_the_grid_with_no_secrets() {
+        // The receiving party's gate: public inputs only (terms,
+        // announced oracle keys, funding outpoint/output, agreed
+        // fee) re-derive and verify all 301 CETs, both vaults.
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let (presigned, funding) = presigned_set(&terms);
+            verify_presigned_cets(
+                &presigned,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                200,
+            )
+            .expect("received set verifies");
+        }
+    }
+
+    #[test]
+    fn verify_presigned_cets_refuses_tampered_sets() {
+        let terms = satusd_prototype();
+        let (presigned, funding) = presigned_set(&terms);
+        let verify = |set: &[PresignedCet], fee: u64| {
+            verify_presigned_cets(
+                set,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                fee,
+            )
+        };
+
+        // A missing CET is the refusal-after-funding hole: the set
+        // must be the whole grid, not 300 of 301.
+        assert!(verify(&presigned[..300], 200).is_err());
+        // Reordered neighbours: position is the step.
+        let mut swapped = presigned.clone();
+        swapped.swap(119, 120);
+        assert!(verify(&swapped, 200).is_err());
+        // One satoshi moved in the recorded payout.
+        let mut payout = presigned.clone();
+        payout[120].payout.user_sats += 1;
+        payout[120].payout.hp_sats -= 1;
+        assert!(verify(&payout, 200).is_err());
+        // Fee inflated beyond the agreed cap.
+        let mut fee = presigned.clone();
+        fee[120].fee_sats = 201;
+        assert!(verify(&fee, 200).is_err());
+        // Agreed fee itself misreported to the verifier.
+        assert!(verify(&presigned, 201).is_err());
+        // Transaction output pays the HP one satoshi more.
+        let mut tx = presigned.clone();
+        let hp_value = tx[120].tx.output[1].value.to_sat();
+        tx[120].tx.output[1].value = Amount::from_sat(hp_value + 1);
+        assert!(verify(&tx, 200).is_err());
+        // Adaptor point of the neighbouring step.
+        let mut point = presigned.clone();
+        point[120].adaptor_point = presigned[121].adaptor_point;
+        assert!(verify(&point, 200).is_err());
+        // Adaptor signature of the neighbouring step.
+        let mut sig = presigned.clone();
+        sig[120].adaptor_sig = presigned[121].adaptor_sig;
+        assert!(verify(&sig, 200).is_err());
+        // Funding output that is not this vault's (one satoshi up).
+        let mut wrong_funding = funding.clone();
+        wrong_funding.value = Amount::from_sat(wrong_funding.value.to_sat() + 1);
+        assert!(verify_presigned_cets(
+            &presigned,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &wrong_funding,
+            200,
+        )
+        .is_err());
+        // Odd-y announced oracle key: same parity guard as signing.
+        assert!(verify_presigned_cets(
+            &presigned,
+            &pubkey_of(&secret(6)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
         )
         .is_err());
     }

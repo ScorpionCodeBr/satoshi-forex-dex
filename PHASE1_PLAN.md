@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, CET completion (built, 51 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion (built, 53 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
@@ -468,6 +468,25 @@ decided. Measured on the +10% SATUSD CET with a 200-sat fee:
 121,212 − 200. It broadcasts nothing; WP5 on chain still waits
 for faucet coins.
 
+The receiving party's verification gate is built too, 2026-12-13
+(`tx.rs::verify_presigned_cets`, 2 tests — 53 Rust total):
+pre-signing verifies each adaptor signature in the process
+holding both party secrets, but the party receiving the set
+holds only its own key, and after funding a missing or wrong CET
+cannot be fixed. With no secrets at all, the verifier re-derives
+everything from public inputs — exactly the 301 grid steps in
+order, each payout equal to the grid row, each fee equal to the
+agreed fee capped at the HP share, each adaptor point equal to
+that step's oracle outcome point under the announced keys, each
+transaction equal to the rebuilt CET spending the agreed funding
+outpoint, the funding output this vault's own Taproot output for
+exactly `2 * C` sats, and every adaptor signature verified
+against the tweaked aggregate key. Refused by test: a 300-CET
+set, swapped neighbours, a one-satoshi payout move, an inflated
+or misreported fee, a tampered transaction output, a
+neighbouring step's adaptor point or signature, a funding output
+one satoshi off, and an odd-y announced oracle key.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -616,7 +635,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2 (51 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2 (53 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

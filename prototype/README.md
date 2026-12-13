@@ -162,6 +162,18 @@ prototype/
   a non-vault funding script, an already-signed CET, and
   zero-fee/below-dust CETs (the floor) are refused fail-closed.
   Broadcasts nothing; WP5 on chain still waits for faucet coins.
+- **Received-set verification built 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_presigned_cets`, 2 tests — 53 Rust
+  total): the party receiving the pre-signed CET set verifies it
+  with no secrets before funding — exactly 301 steps in order,
+  payouts equal to the grid rows, fees equal to the agreed fee
+  capped at the HP share, adaptor points equal to each step's
+  oracle outcome point, transactions equal to the rebuilt CETs,
+  funding output this vault's own for exactly `2 * C` sats, every
+  adaptor signature verified. A 300-CET set, swapped neighbours,
+  one-satoshi payout/fee/output tampering, a neighbouring step's
+  point or signature, and an odd-y announced oracle key are all
+  refused.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222
@@ -193,7 +205,7 @@ prototype/
 
 ```bash
 cd prototype
-cargo test --offline   # 51 tests; dependencies are in the local cargo cache
+cargo test --offline   # 53 tests; dependencies are in the local cargo cache
 cargo clippy --offline --all-targets
 cargo fmt --check
 ```
