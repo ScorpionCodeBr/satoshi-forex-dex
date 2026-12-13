@@ -1106,6 +1106,68 @@ pub fn sign_refund_tx(
     Ok((tx, sig))
 }
 
+/// Verify a received co-signed refund with no secrets — the
+/// receiving party's gate before funding, mirroring
+/// `verify_presigned_cets` for the CET set.
+///
+/// `sign_refund_tx` signs in a process holding both party secrets;
+/// the party receiving the signed refund holds only its own key, and
+/// after the funding broadcast a missing or wrong refund cannot be
+/// fixed (a refusing counterparty plus a silent oracle locks both
+/// collaterals). This re-derives everything from public inputs: the
+/// funding output must be this vault's own Taproot output for
+/// exactly `2 * C` sats (not merely any output of that value), the
+/// transaction must equal the rebuilt refund for the agreed
+/// locktime and per-side fee shares — same outpoint, sequence
+/// `0xFFFFFFFE`, outputs `C - fee` to each party's payout script,
+/// empty witness — and the signature must verify against the
+/// tweaked aggregate key over the rebuilt transaction's BIP-341
+/// sighash. A refund signed for a different locktime, fee split,
+/// outpoint, or vault is refused, as is a signature over any other
+/// message.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_signed_refund(
+    tx: &Transaction,
+    sig: &LiftedSignature,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_output: &TxOut,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+) -> Result<(), TxError> {
+    let user_pk = PublicKey::from_slice(&terms.user_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
+    let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad HP key in terms: {e}")))?;
+    let internal = aggregate_internal_key(&user_pk, &hp_pk)?;
+    if *funding_output != funding_txout(terms, &internal)? {
+        return Err(TxError::InvalidTransaction(
+            "funding output is not this vault's Taproot output for 2 * C sats".to_string(),
+        ));
+    }
+    let expected = refund_tx(
+        terms,
+        funding_outpoint,
+        funding_output,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    if *tx != expected {
+        return Err(TxError::InvalidTransaction(
+            "refund transaction differs from the rebuilt refund for the agreed              locktime, fee shares, and funding outpoint"
+                .to_string(),
+        ));
+    }
+    let sighash = cet_sighash(tx, funding_output)?;
+    let agg_pk = PublicKey::from_slice(&tweaked_aggregate_pubkey(&user_pk, &hp_pk)?)
+        .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
+    verify_cet_signature(&agg_pk, sig, &sighash).map_err(|e| {
+        TxError::SigningFailed(format!("received refund signature does not verify: {e}"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2013,6 +2075,128 @@ mod tests {
             signed.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
             assert_eq!(signed.vsize(), 154);
         }
+    }
+
+    #[test]
+    fn verify_signed_refund_accepts_received_refund_no_secrets() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let funding = funding_for(&terms);
+            let locktime = (terms.maturity + 86_400) as u32;
+            let (tx, sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+                [0x33; 32],
+                [0x44; 32],
+            )
+            .expect("refund co-signing works");
+            verify_signed_refund(
+                &tx,
+                &sig,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+            )
+            .expect("received refund verifies from public inputs only");
+        }
+    }
+
+    #[test]
+    fn verify_signed_refund_refuses_tampered_terms() {
+        let terms = sateur_prototype();
+        let funding = funding_for(&terms);
+        let locktime = (terms.maturity + 86_400) as u32;
+        let (tx, sig) = sign_refund_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
+            [0x33; 32],
+            [0x44; 32],
+        )
+        .expect("refund co-signing works");
+        let check = |tx: &Transaction, funding: &TxOut, lock: u32, uf: u64, hf: u64| {
+            verify_signed_refund(tx, &sig, &terms, funding_outpoint(), funding, lock, uf, hf)
+        };
+        // Agreed terms differ from what was signed: earlier locktime,
+        // a fee split moved onto the other side, zero fees.
+        assert!(check(&tx, &funding, locktime - 86_400, 100, 100).is_err());
+        assert!(check(&tx, &funding, locktime, 200, 0).is_err());
+        assert!(check(&tx, &funding, locktime, 0, 0).is_err());
+        // Tampered transaction: one satoshi moved user -> HP, final
+        // sequence (timelock disabled), witness already attached.
+        let mut moved = tx.clone();
+        moved.output[0].value = Amount::from_sat(moved.output[0].value.to_sat() - 1);
+        moved.output[1].value = Amount::from_sat(moved.output[1].value.to_sat() + 1);
+        assert!(check(&moved, &funding, locktime, 100, 100).is_err());
+        let mut final_seq = tx.clone();
+        final_seq.input[0].sequence = Sequence::MAX;
+        assert!(check(&final_seq, &funding, locktime, 100, 100).is_err());
+        let mut witnessed = tx.clone();
+        witnessed.input[0].witness = bitcoin::Witness::from_slice(&[[7u8; 64]]);
+        assert!(check(&witnessed, &funding, locktime, 100, 100).is_err());
+        // Funding output of the right value but another vault's script.
+        // (Both prototype vaults share party keys, so another vault's
+        // funding differs only in value; use other keys for the script.)
+        let other_internal = aggregate_internal_key(&pubkey_of(&secret(3)), &pubkey_of(&secret(4)))
+            .expect("aggregate works");
+        let mut wrong_script = funding.clone();
+        wrong_script.script_pubkey = funding_txout(&terms, &other_internal)
+            .expect("funding works")
+            .script_pubkey;
+        assert!(check(&tx, &wrong_script, locktime, 100, 100).is_err());
+        // Wrong funding outpoint.
+        let other_outpoint = OutPoint::new(funding_outpoint().txid, 1);
+        assert!(verify_signed_refund(
+            &tx,
+            &sig,
+            &terms,
+            other_outpoint,
+            &funding,
+            locktime,
+            100,
+            100,
+        )
+        .is_err());
+        // Signature over a different message (the other vault's refund).
+        let usd = satusd_prototype();
+        let usd_funding = funding_for(&usd);
+        let (_, other_sig) = sign_refund_tx(
+            &secret(1),
+            &secret(2),
+            &usd,
+            funding_outpoint(),
+            &usd_funding,
+            locktime,
+            100,
+            100,
+            [0x55; 32],
+            [0x66; 32],
+        )
+        .expect("other refund co-signing works");
+        assert!(verify_signed_refund(
+            &tx,
+            &other_sig,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            locktime,
+            100,
+            100,
+        )
+        .is_err());
     }
 
     #[test]

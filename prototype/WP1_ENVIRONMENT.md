@@ -262,3 +262,18 @@ without a human is not expected to work. WP1 acceptance still NOT met.
 - WP4/WP2 work in this run (party-key validation: real, distinct
   compressed secp256k1 points in the ledger and `VaultTerms::new`)
   does not need coins; see `prototype/README.md`.
+
+## Faucet retry — 2026-12-13 ~06:35-06:40 -03 (SFD loop, 0 sats)
+
+Balances re-checked via blockstream.info Signet API: both wallets
+still 0 funded/spent, 0 txs. A new faucet found by search,
+`bitcoinsignetfaucet.com` (1,000-10,000 sats, max 5 requests per
+address/IP per rolling 24h, batched broadcast), was tried once for
+the `sfd-user` address at 10,000 sats: the form rejected with
+"CAPTCHA validation failed" and its Cloudflare Turnstile never
+confirmed in the cloud browser, so no request was queued and the
+`sfd-hp` request was not attempted. `signetfaucet.com` was still
+down (Cloudflare Error 522, 2026-12-13 09:39:58 UTC). No account
+created, no personal data entered. The faucet step still needs a
+human completing Turnstile in his own browser; WP1 acceptance
+still NOT met.

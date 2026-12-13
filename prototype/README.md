@@ -174,6 +174,15 @@ prototype/
   one-satoshi payout/fee/output tampering, a neighbouring step's
   point or signature, and an odd-y announced oracle key are all
   refused.
+- **Received-refund verification built 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_signed_refund`, 2 tests — 55 Rust
+  total): the party receiving the co-signed refund verifies it
+  with no secrets before funding — funding output this vault's own
+  for exactly `2 * C` sats, transaction byte-equal to the rebuilt
+  refund for the agreed locktime/fee shares, signature verified
+  against the tweaked aggregate key. Earlier locktime, moved fees,
+  final sequence, another script's funding, wrong outpoint, and
+  the other vault's signature are refused.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222
@@ -205,7 +214,7 @@ prototype/
 
 ```bash
 cd prototype
-cargo test --offline   # 53 tests; dependencies are in the local cargo cache
+cargo test --offline   # 55 tests; dependencies are in the local cargo cache
 cargo clippy --offline --all-targets
 cargo fmt --check
 ```
