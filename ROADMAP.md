@@ -25,7 +25,7 @@
   Faucet coins are the immediate blocker (needs a browser). WP2 vault
   crate done (`prototype/sfd-vault`, 45 Rust tests incl. the WP5 funding PSBT builder and the timelocked refund transaction, 2026-12-13): CET tables for
   both vaults reproduce the §3.3 rows within 1 satoshi of
-  `simulate.py`, manual-roll top-up 102,858 sats on the SATEUR vault;
+  `simulate.py`, manual-roll top-up 102,857 sats on the SATEUR vault;
   rust-dlc 0.8 evaluated (shared with SATD) — not a go — and the
   Schnorr adaptor-signature prototype is done 2026-12-10 (7 tests:
   both parties adaptor-sign the +10% CET of each vault, adapt with

@@ -153,8 +153,11 @@ cap; SATEUR: 133,333 / 106,667, 109,091 / 130,909, 240,000 / 0,
 60,000 / 180,000). MuSig2 key aggregation is order-independent and
 rejects empty key sets (same two findings as the Satoshi Mirror
 prototype). The manual-roll top-up is computed in the crate:
-102,858 sats on the SATEUR vault at −30% (0.00102858 BTC, within 1
-sat of the `simulate.py` float 0.00102857 BTC) and 95,238 sats on the
+102,857 sats on the SATEUR vault at −30% (exactly the `simulate.py`
+float 0.00102857 BTC — the new side is the floor collateral
+171,428 sats, not the user's round-half-up share 171,429; an
+earlier crate version used the share and returned 102,858, funding
+the reopened vault 1 sat over its terms) and 95,238 sats on the
 SATUSD vault. The nearest-CET grid error reproduces the whitepaper
 §5.5 worst case (0.50% at the floor) from the Rust side for both
 vaults. One cent-rounding note: the integer SATEUR P0 is 8,333,333
@@ -467,7 +470,8 @@ for faucet coins.
 
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
-13 checks): a throwaway regtest bitcoind funds the SATUSD vault
+25 checks with the WP6 roll leg): a throwaway regtest bitcoind
+funds the SATUSD vault
 (222,222 sats), consensus itself rejects the step-120 (+10%) CET
 adapted with the neighbouring step-121 attestation secret
 (`mempool-script-verify-flag-failed`, invalid Schnorr signature),
@@ -475,7 +479,8 @@ and the correctly attested CET confirms paying user 101,010 /
 HP 121,012 sats. The SATEUR vault (240,000 sats) then exercises
 the refund path: non-final before its locktime, accepted at it,
 confirmed returning 119,900 sats to each side with no oracle
-attestation. Both vaults share the test party keys, so both
+attestation. A third leg rehearses the WP6 roll (see WP6 status
+below). Both vaults share the test party keys, so both
 funding outputs pay the same Taproot address — the Phase 1
 shape; fresh keys per vault are a Phase 2 privacy question.
 Regtest proves the shapes and witnesses under real consensus
@@ -499,7 +504,18 @@ WHITEPAPER.md §3.3 and §4.2 reproduces on Signet.
 
 ### WP6 — Cross-rate and roll demonstration
 
-**Status: not run.**
+**Status: not run on Signet (blocked on WP1 faucet coins); the roll
+leg is rehearsed on regtest 2026-12-13** (`prototype/regtest/
+rehearse_wp5.py` leg 3, 25 checks total): SATEUR settles at grid
+step 40 (−30%, P1 = €58,333.33) paying user 171,429 / HP 68,371
+sats net of the 200-sat CET fee, and the roll transaction spends
+both payout outputs plus an HP top-up UTXO into the reopened
+vault's funding output (2 × 171,428 = 342,856 sats, confirmed).
+Gross top-up is exactly 102,857 sats; the HP wallet outlay is
+103,256 = 102,857 + 200 CET fee + 200 roll fee − the user's 1-sat
+rounding excess (share 171,429 vs floor collateral 171,428, below
+dust as change, so it rides into the roll fee). The cross-rate leg
+still needs both vaults settled from one oracle round on Signet.
 
 1. Settle SATEUR and SATUSD on attestations from the same oracle
    round; compute the implied cross (BTC/USD) / (BTC/EUR) and compare

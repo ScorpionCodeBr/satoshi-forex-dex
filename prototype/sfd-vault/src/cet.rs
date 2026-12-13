@@ -109,15 +109,24 @@ pub fn cet_for_price(terms: &VaultTerms, p1_cents: u64) -> Option<CetPayout> {
 /// WP6): the new vault needs `M / P1` BTC per side; the HP keeps its
 /// share of the old vault, so it tops up `new_side - hp_share`.
 ///
+/// The new side is the new vault's collateral, `floor(M * 1e8 / P1)`
+/// — the same floor `VaultTerms::new` applies — not the user's CET
+/// share, which rounds half-up. The two differ by 1 sat on the WP6
+/// roll (user share 171,429, new collateral 171,428), and using the
+/// share here would fund the new vault 1 sat over its terms. The
+/// user's 1-sat excess is real money back to the user (or fee fodder
+/// in the roll transaction, where it is below dust as change).
+///
 /// Returns 0 when the HP's kept share already covers the new side —
 /// that is a roll at a price where the user lost value, where the HP
 /// withdraws the excess instead of topping up. The WP6 roll is at
-/// −30%, where the top-up is positive (102,858 sats on the prototype
-/// SATEUR vault).
+/// −30%, where the top-up is positive (102,857 sats on the prototype
+/// SATEUR vault, exactly the `simulate.py` float 0.00102857 BTC).
 pub fn roll_top_up_sats(terms: &VaultTerms, p1_cents: u64) -> u64 {
-    let (user_sats, hp_sats) = settle_sats(terms, p1_cents);
-    // The new side equals the user's share at P1 (both are M / P1).
-    user_sats.saturating_sub(hp_sats)
+    let (_, hp_sats) = settle_sats(terms, p1_cents);
+    let new_side =
+        (terms.mint_cents as u128 * crate::terms::SATS_PER_BTC as u128 / p1_cents as u128) as u64;
+    new_side.saturating_sub(hp_sats)
 }
 
 #[cfg(test)]
@@ -209,19 +218,41 @@ mod tests {
     #[test]
     fn manual_roll_top_up_matches_the_plan() {
         // WP6 roll at -30%: SATEUR P1 = 58,333.33 EUR -> 5,833,333 cents.
-        // User 171,429 sats (0.00171429 BTC), HP 68,571 (0.00068571 BTC);
-        // new side 171,429, so the HP tops up 102,858 sats (0.00102858
-        // BTC) — within 1 sat of the simulate.py float 0.00102857 BTC.
+        // User 171,429 sats (0.00171429 BTC), HP 68,571 (0.00068571 BTC).
+        // The new vault's collateral is floor(M / P1) = 171,428, one sat
+        // under the user's round-half-up share, so the HP tops up
+        // 171,428 - 68,571 = 102,857 sats — exactly the simulate.py
+        // float 0.00102857 BTC and the Python lifecycle figure. (This
+        // crate previously returned 102,858 by using the user share as
+        // the new side, funding the new vault 1 sat over its terms.)
         let t = sateur_prototype();
         let (u, h) = settle_sats(&t, 5_833_333);
         assert_eq!((u, h), (171_429, 68_571));
-        assert_eq!(roll_top_up_sats(&t, 5_833_333), 102_858);
+        assert_eq!(roll_top_up_sats(&t, 5_833_333), 102_857);
+        // The top-up plus the HP share lands exactly on the collateral
+        // a fresh vault at P1 would demand; the user share exceeds it
+        // by the 1-sat rounding excess.
+        let reopened = VaultTerms::new(
+            t.user_pubkey,
+            t.hp_pubkey,
+            t.currency,
+            5_833_333,
+            t.mint_cents,
+            t.created_at + crate::terms::MATURITY_SECONDS,
+        )
+        .expect("reopened terms valid");
+        assert_eq!(reopened.collateral_sats, 171_428);
+        assert_eq!(
+            h + roll_top_up_sats(&t, 5_833_333),
+            reopened.collateral_sats
+        );
+        assert_eq!(u - reopened.collateral_sats, 1);
         let float_top_up = 100.0 / (90_000.0 / 1.08 * 0.70) * 1e8
             - (240_000.0 - 100.0 / (90_000.0 / 1.08 * 0.70) * 1e8);
         assert!(
-            (102_858f64 - float_top_up).abs() < 1.0,
+            (102_857f64 - float_top_up).abs() < 1.0,
             "top-up diff: {} vs {float_top_up}",
-            102_858f64 - float_top_up
+            102_857f64 - float_top_up
         );
         // Same roll on SATUSD: P1 = 63,000 USD -> 6,300,000 cents;
         // user 158,730, HP 63,492, top-up 95,238 sats (0.00095238 BTC).

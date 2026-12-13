@@ -16,6 +16,16 @@ bitcoind in a temp datadir.
    path: the co-signed timelocked refund is non-final before its
    locktime (rejected), and after mining past it returns
    120,000 - 100 sats to each side with no oracle attestation.
+3. WP6 manual roll: a fresh SATEUR vault settles at grid step 40
+   (-30%, P1 = EUR 58,333.33): user 171,429 sats, HP 68,571 minus
+   the 200-sat CET fee. The roll transaction spends both payout
+   outputs plus an HP top-up UTXO into the reopened vault's
+   funding output (2 x 171,428 = 342,856 sats). The gross top-up
+   is the plan's exact 102,857 sats (0.00102857 BTC); the HP's
+   wallet outlay is 103,256 = 102,857 + 200 CET fee + 200 roll fee
+   - the user's 1-sat rounding excess (user share 171,429 vs new
+   collateral floor 171,428; below dust as change, so it rides
+   into the roll fee instead of vanishing silently).
 
 Both vaults share the test party keys, so both funding outputs
 pay the same Taproot address (the MuSig2 aggregate is a pure
@@ -186,8 +196,61 @@ def main():
               outs == [119_900, 119_900] and raw.get("confirmations", 0) >= 1,
               str(outs))
 
+        # --- Leg 3: WP6 manual roll at -30% (step 40) ---
+        txid, vout = fund("eur", 240_000)
+        settle = cargo_example("cet", "eur", txid, vout, 40, 200)
+        check("roll CET user payout is 171,429",
+              int(settle["user_sats"]) == 171_429, settle["user_sats"])
+        check("roll CET HP payout is 68,571 - 200 fee",
+              int(settle["hp_sats"]) == 68_371, settle["hp_sats"])
+        check("roll CET price is EUR 58,333.33",
+              int(settle["price_cents"]) == 5_833_333, settle["price_cents"])
+        cet_txid = node.cli("sendrawtransaction", settle["tx_hex"])
+        node.mine(1, miner_addr)
+
+        hp_addr = cargo_example("payout-address", "hp")["address"]
+        topup_outlay = 103_256
+        topup_txid = node.cli("sendtoaddress", hp_addr,
+                              f"{topup_outlay / 1e8:.8f}", wallet="miner")
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", topup_txid, "true")
+        topup_vout = next(i for i, o in enumerate(raw["vout"])
+                          if o["scriptPubKey"].get("address") == hp_addr)
+
+        roll = cargo_example("roll", cet_txid, 200, topup_txid,
+                             topup_vout, topup_outlay)
+        check("gross HP top-up is the plan's exact 102,857 sats",
+              int(roll["gross_top_up_sats"]) == 102_857,
+              roll["gross_top_up_sats"])
+        check("reopened collateral is 171,428 sats per side",
+              int(roll["new_collateral_sats"]) == 171_428,
+              roll["new_collateral_sats"])
+        check("user rounding excess is exactly 1 sat",
+              int(roll["user_excess_sats"]) == 1, roll["user_excess_sats"])
+        check("roll fee is 200 sats (outlay = top-up + CET fee + roll "
+              "fee - user excess)",
+              int(roll["fee_sats"]) == 200
+              and topup_outlay == 102_857 + 200 + 200 - 1,
+              roll["fee_sats"])
+        verdict = node.rpc("testmempoolaccept",
+                           json.dumps([roll["tx_hex"]]))[0]
+        check("roll transaction accepted by mempool", verdict["allowed"],
+              verdict.get("reject-reason", ""))
+        roll_txid = node.cli("sendrawtransaction", roll["tx_hex"])
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", roll_txid, "true")
+        outs = [round(o["value"] * 1e8) for o in raw["vout"]]
+        check("reopened vault funded with 342,856 sats on chain",
+              outs == [342_856] and raw.get("confirmations", 0) >= 1,
+              str(outs))
+        spent = {(i["txid"], i["vout"]) for i in raw["vin"]}
+        check("roll spends both CET payouts and the top-up UTXO",
+              spent == {(cet_txid, 0), (cet_txid, 1),
+                        (topup_txid, topup_vout)},
+              str(spent))
+
         print(f"\nAll {len(CHECKS)} checks passed. "
-              "Regtest only — WP5 on Signet still needs faucet coins.")
+              "Regtest only — WP5/WP6 on Signet still need faucet coins.")
     finally:
         try:
             node.cli("stop")

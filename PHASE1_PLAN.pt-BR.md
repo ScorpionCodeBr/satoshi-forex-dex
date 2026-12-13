@@ -163,8 +163,11 @@ de 1 satoshi do `simulate.py` (SATUSD: 123.457 / 98.765 a −10%,
 130.909, 240.000 / 0, 60.000 / 180.000). A agregação de chaves MuSig2
 é independente da ordem e rejeita conjuntos vazios (os mesmos dois
 achados do protótipo do Satoshi Mirror). O aporte da rolagem manual é
-calculado na crate: 102.858 sats no cofre SATEUR a −30% (0,00102858
-BTC, dentro de 1 sat do valor 0,00102857 BTC do `simulate.py`) e
+calculado na crate: 102.857 sats no cofre SATEUR a −30% (exatamente
+o valor 0,00102857 BTC do `simulate.py` — o novo lado é o colateral
+floor de 171.428 sats, não a parcela arredondada do usuário, 171.429;
+uma versão anterior da crate usava a parcela e retornava 102.858,
+financiando o cofre reaberto 1 sat acima dos seus termos) e
 95.238 sats no cofre SATUSD. O erro de grade da CET mais próxima
 reproduz o pior caso da §5.5 do whitepaper (0,50% no piso) pelo lado
 Rust para os dois cofres. Uma nota de arredondamento em centavos: o
@@ -509,7 +512,8 @@ on-chain continua esperando moedas da faucet.
 
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
-13 verificações): um bitcoind regtest descartável financia o
+25 verificações com a perna de rolagem do WP6): um bitcoind
+regtest descartável financia o
 cofre SATUSD (222.222 sats), o próprio consenso rejeita o CET do
 passo 120 (+10%) adaptado com o segredo de atestação do passo
 vizinho 121 (`mempool-script-verify-flag-failed`, assinatura
@@ -517,7 +521,8 @@ Schnorr inválida), e o CET atestado corretamente confirma
 pagando usuário 101.010 / HP 121.012 sats. O cofre SATEUR
 (240.000 sats) então exercita o caminho de reembolso: não-final
 antes do locktime, aceito nele, confirmado devolvendo 119.900
-sats a cada lado sem atestação do oráculo. Os dois cofres
+sats a cada lado sem atestação do oráculo. Uma terceira perna
+ensaia a rolagem do WP6 (ver o estado do WP6 abaixo). Os dois cofres
 compartilham as chaves de teste das partes, então as duas saídas
 de financiamento pagam o mesmo endereço Taproot — o formato da
 Fase 1; chaves novas por cofre são uma questão de privacidade da
@@ -544,7 +549,21 @@ da WHITEPAPER.md §3.3 e §4.2 se reproduz na Signet.
 
 ### WP6 — Demonstração de taxa cruzada e rolagem
 
-**Estado: não executado.**
+**Estado: não executado na Signet (travado nas moedas da faucet do
+WP1); a perna da rolagem foi ensaiada em regtest em 2026-12-13**
+(`prototype/regtest/rehearse_wp5.py`, perna 3, 25 verificações no
+total): o SATEUR liquida no passo 40 da grade (−30%, P1 =
+€58.333,33) pagando 171.429 sats ao usuário e 68.371 ao HP,
+líquidos da taxa de 200 sats da CET, e a transação de rolagem gasta
+as duas saídas de pagamento mais um UTXO de aporte do HP na saída
+de financiamento do cofre reaberto (2 × 171.428 = 342.856 sats,
+confirmada). O aporte bruto é exatamente 102.857 sats; o desembolso
+da carteira do HP é 103.256 = 102.857 + 200 de taxa da CET + 200 de
+taxa da rolagem − o excesso de arredondamento de 1 sat do usuário
+(parcela 171.429 contra colateral floor 171.428, abaixo do dust como
+troco, então ele entra na taxa da rolagem). A perna da taxa cruzada
+ainda precisa dos dois cofres liquidados a partir de uma única
+rodada do oráculo na Signet.
 
 1. Liquidar o SATEUR e o SATUSD sobre atestados da mesma rodada do
    oráculo; calcular o cruzamento implícito (BTC/USD) / (BTC/EUR) e

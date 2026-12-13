@@ -46,8 +46,9 @@ prototype/
   both prototype vaults reproduce the section 3.3 settlement rows
   within 1 satoshi of `simulate.py`; MuSig2 aggregation is
   order-independent and rejects empty key sets; the manual-roll
-  top-up is computed (102,858 sats on the SATEUR vault at −30%,
-  within 1 sat of the `simulate.py` float 0.00102857 BTC).
+  top-up is computed (102,857 sats on the SATEUR vault at −30%,
+  exactly the `simulate.py` float 0.00102857 BTC; the new side is
+  the floor collateral 171,428, not the user's 171,429 share).
   **Adaptor signatures prototyped 2026-12-10** in
   `sfd-vault/src/adaptor.rs` (7 tests, 36 Rust tests total — same
   code shape as the sibling SATD prototype): both parties
@@ -163,15 +164,21 @@ prototype/
   Broadcasts nothing; WP5 on chain still waits for faucet coins.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
-  13 checks): throwaway regtest bitcoind funds SATUSD (222,222
+  25 checks): throwaway regtest bitcoind funds SATUSD (222,222
   sats); consensus rejects the +10% CET adapted with the
   neighbouring step's attestation secret; the attested CET
   confirms at user 101,010 / HP 121,012 sats. SATEUR (240,000
   sats) refund is non-final before its locktime and confirms
-  after it at 119,900 sats per side, no attestation. Same test
-  keys, same funding address for both vaults (Phase 1 shape).
-  Proves shapes/witnesses under real consensus; Signet WP5
-  still waits for faucet coins.
+  after it at 119,900 sats per side, no attestation. The WP6
+  manual roll is rehearsed too: SATEUR settles at step 40
+  (−30%) paying user 171,429 / HP 68,371 sats net of the CET
+  fee, and the roll transaction spends both payouts plus the HP
+  top-up UTXO into the reopened vault (342,856 sats) — gross
+  top-up exactly 102,857 sats, HP wallet outlay 103,256 =
+  top-up + 200 CET fee + 200 roll fee − the user's 1-sat
+  rounding excess. Same test keys, same funding address for
+  both vaults (Phase 1 shape). Proves shapes/witnesses under
+  real consensus; Signet WP5/WP6 still wait for faucet coins.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +
   `preflight.py`, 8 offline tests): every command that exists
   today, on-chain WP5/WP6 steps marked PENDING with their exact
@@ -224,7 +231,7 @@ SATEUR — EUR 100 at BTC/EUR 83,333.33 (P0 8,333,333 euro-cents, C
 | €91,666.67 (+10%) | 109,091 | 130,909 |
 | €41,666.67 (−50%, floor) | 240,000 | 0 |
 | €166,666.67 (+100%, cap) | 60,000 | 180,000 |
-| €58,333.33 (−30%, roll) | 171,429 | 68,571 (top-up 102,858) |
+| €58,333.33 (−30%, roll) | 171,429 | 68,571 (top-up 102,857) |
 
 The CET grid is 301 steps at 0.5% across [0.5x, 2.0x]; the nearest
 CET is within half a step of the price — 0.25% at the peg, 0.50% at
