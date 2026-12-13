@@ -99,6 +99,18 @@
 # its writer emits (legacy fee fields may be absent, never
 # extra ones, settlement sub-record included); anything else
 # flags unaudited_field_entries and every transition refuses.
+# Why a vault may roll was the remaining unchecked premise: the
+# whitepaper rolls every 7 days with an early roll at +-30% from
+# P0 (sections 3.2/9), but roll() accepted any attested price at
+# any time -- a +1% roll one day after minting reopened the vault
+# at a fresh P0 with a fresh 7-day maturity, fee legs recorded
+# but (the open Phase 2 question) uncharged, and its successor
+# could even be backdated before the attestation that priced it,
+# all replaying with no flag. A roll is now due only at the
+# +-30% trigger or at/after maturity, the successor cannot
+# predate the attestation, and close re-derivation judges both.
+# Settle stays anytime: it is the redeem exit, always available
+# (section 4.1), and charges the recorded redeem fee.
 #
 # Signet only. No mainnet, no token, no real funds.
 
@@ -116,6 +128,7 @@ CET_COUNT = 301
 CET_STEP_BPS = 50
 RANGE_MIN_BPS = 5_000
 MATURITY_SECONDS = 604_800
+ROLL_TRIGGER_BPS = 3_000  # +-30% early roll, whitepaper sections 3.2/9
 MINT_FEE_BPS = 10    # 0.10%, whitepaper section 4.1 / simulate.py
 REDEEM_FEE_BPS = 10  # 0.10%, taken on the BTC leg (simulate.py)
 CROSS_TOLERANCE_BPS = 50  # 0.5%, whitepaper section 5 / WP6 pass bar
@@ -195,6 +208,18 @@ def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents):
     bps = (p1_cents * 10_000 + p0_cents // 2) // p0_cents
     step = ((bps - RANGE_MIN_BPS) + CET_STEP_BPS // 2) // CET_STEP_BPS
     return cet_payout(p0_cents, mint_cents, total_sats, step)
+
+
+def roll_due(p0_cents, p1_cents, signed_at, maturity):
+    """True iff a roll may happen: +-30% trigger or maturity.
+
+    Integer comparison, no float: p1 >= 1.30 * p0 or
+    p1 <= 0.70 * p0, or the attestation is signed at/after the
+    vault's 7-day maturity (whitepaper sections 3.2/9).
+    """
+    return (p1_cents * 10_000 >= p0_cents * (10_000 + ROLL_TRIGGER_BPS)
+            or p1_cents * 10_000 <= p0_cents * (10_000 - ROLL_TRIGGER_BPS)
+            or signed_at >= maturity)
 
 
 def fee_sats(amount_sats, fee_bps):
@@ -561,7 +586,10 @@ class Ledger:
         attested price), the reopened collateral and both sides'
         top-up/excess exactly, and be followed by a successor
         mint matching them (same parties/currency/mint, P0 the
-        attested price, rolled_from this vault); a roll whose
+        attested price, rolled_from this vault, created no earlier
+        than the attestation), and the roll must have been due --
+        attested price at the +-30% trigger or signed at/after
+        maturity; a roll whose
         successor mint is missing is an incomplete roll, not an
         open vault. What this cannot check: that the attested
         price really came from the pinned oracle -- the round
@@ -644,6 +672,10 @@ class Ledger:
                     successor = mints.get(entry.get("new_vault_id"))
                     ok = (
                         new_coll > 0
+                        and type(mint.get("p0_cents")) is int
+                        and type(mint.get("maturity")) is int
+                        and roll_due(mint["p0_cents"], p1, signed_at,
+                                     mint["maturity"])
                         and entry.get("new_vault_id") != vid
                         and entry.get("new_p0_cents") == p1
                         and entry.get("new_collateral_sats_per_side")
@@ -669,7 +701,9 @@ class Ledger:
                         and successor.get("hp_pubkey")
                         == mint.get("hp_pubkey")
                         and successor.get("collateral_sats_per_side")
-                        == new_coll)
+                        == new_coll
+                        and type(successor.get("created_at")) is int
+                        and successor["created_at"] >= signed_at)
             except (KeyError, TypeError, ValueError):
                 ok = False
             if isinstance(vid, str):
@@ -949,11 +983,26 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
     vault = _open_vault(ledger, vault_id)
     settlement = _settlement(ledger, vault, attestation, oracle_pubkey, now)
     p1 = settlement["attested_price_cents"]
+    if not roll_due(vault["p0_cents"], p1, attestation["signed_at"],
+                    vault["maturity"]):
+        raise LifecycleError(
+            f"roll not due: attested price {p1} cents is within "
+            f"+-30% of P0 {vault['p0_cents']} and the vault matures "
+            f"at {vault['maturity']} (attested "
+            f"{attestation['signed_at']}); rolling early would "
+            "reset P0 and maturity outside the whitepaper cycle "
+            "-- settle (redeem) stays available anytime")
     new_coll = collateral_sats(p1, vault["mint_cents"])
     if new_coll == 0:
         raise LifecycleError("new collateral rounds to 0 sats")
-    created = int(attestation["signed_at"] if created_at is None
-                  else created_at)
+    if created_at is not None and type(created_at) is not int:
+        raise LifecycleError("roll created_at must be an integer")
+    created = attestation["signed_at"] if created_at is None \
+        else created_at
+    if created < attestation["signed_at"]:
+        raise LifecycleError(
+            "successor created_at predates the attestation; a "
+            "vault cannot be created at a price attested later")
     new_id = vault_id_hex(bytes.fromhex(vault["user_pubkey"]),
                           bytes.fromhex(vault["hp_pubkey"]),
                           vault["currency"], p1, vault["mint_cents"],

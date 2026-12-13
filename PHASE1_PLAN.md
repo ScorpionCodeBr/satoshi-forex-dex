@@ -441,6 +441,21 @@ absent, never extra ones, settlement sub-record included) or it
 flags `unaudited_field_entries`; every transition refuses while
 either exists, and malformed shapes flag instead of crashing
 `status`.
+Roll-trigger gate landed 2026-12-13 (2 more WP4 tests, 52
+total): why a vault may roll was unchecked -- the whitepaper
+rolls every 7 days with an early roll at +-30% from P0
+(sections 3.2/9), but `roll()` accepted any attested price at
+any time, so a +1% roll one day after minting reopened at a
+fresh P0 with a fresh maturity (fee legs recorded, uncharged
+while that Phase 2 question is open) and its successor could
+be backdated before the attestation, all replaying unflagged,
+reproduced before the fix. A roll is now due only at the +-30%
+trigger or at/after maturity, the successor cannot predate
+the attestation, close re-derivation judges both (a
+hand-appended early roll flags
+`close_record_mismatch_vaults` and its successor cannot
+close), and settle stays anytime as the section 4.1 redeem
+exit.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -807,7 +822,7 @@ mint-record re-derivation tests, 2026-12-13; 2 close-record
 re-derivation tests, 2026-12-13; 2 pin-record/mint-provenance
 re-derivation tests, 2026-12-13; 2 unknown-record/malformed-
 shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
-2026-12-13).
+2026-12-13; 2 roll-trigger/maturity-gate tests, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

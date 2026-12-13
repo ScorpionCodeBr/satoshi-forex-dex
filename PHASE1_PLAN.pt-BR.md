@@ -482,6 +482,22 @@ nunca sobrar, inclusive no sub-registro de liquidação) ou
 sinaliza `unaudited_field_entries`; toda transição recusa
 enquanto qualquer um existir, e formatos malformados sinalizam
 em vez de derrubar o `status`.
+Gate de gatilho de rolagem em 2026-12-13 (mais 2 testes no
+WP4, 52 no total): o motivo pelo qual um cofre pode rolar não
+era verificado — o whitepaper rola a cada 7 dias com rolagem
+antecipada a ±30% do P0 (seções 3.2/9), mas `roll()` aceitava
+qualquer preço atestado a qualquer momento, então uma rolagem
+a +1% um dia após o mint reabria com P0 novo e vencimento
+novo (taxas registradas, não cobradas enquanto essa questão
+da Fase 2 está aberta) e o sucessor podia ser datado antes da
+atestação, tudo repetindo sem sinalização, reproduzido antes
+da correção. Agora a rolagem só é devida no gatilho de ±30%
+ou no vencimento/após ele, o sucessor não pode anteceder a
+atestação, a re-derivação de fechamento julga os dois (uma
+rolagem antecipada acrescentada à mão sinaliza
+`close_record_mismatch_vaults` e o sucessor não pode fechar),
+e o settle continua a qualquer momento como a saída de resgate
+da seção 4.1.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -884,7 +900,8 @@ preflight do WP7; 2 testes de re-derivação do registro de mint,
 2026-12-13; 2 testes de re-derivação do pin/proveniência do mint,
 2026-12-13; 2 testes de registro desconhecido/formato
 malformado, 2026-12-13; 2 testes de formato exato/campo não
-auditado, 2026-12-13). O que a Fase 1
+auditado, 2026-12-13; 2 testes de gate de gatilho/vencimento
+da rolagem, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

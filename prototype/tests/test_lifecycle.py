@@ -837,6 +837,80 @@ class OraclePinningTest(unittest.TestCase):
         self.assertEqual(ledger.status()["unaudited_field_entries"],
                          [2])
 
+    def test_roll_only_at_trigger_or_maturity(self):
+        # Whitepaper sections 3.2/9: roll every 7 days, early
+        # roll at +-30%. Before the gate a +1% roll one day after
+        # minting reopened at a fresh P0/maturity (fee legs
+        # recorded, uncharged) and its successor could be
+        # backdated before the attestation (reproduced).
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()  # created NOW-1d, matures NOW+6d
+        before = len(self.ledger.entries)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.roll(self.ledger, vault_id=vault["vault_id"],
+                           attestation=signed_round(90_900.0),
+                           oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(len(self.ledger.entries), before)
+        # Settle (redeem) stays available anytime, section 4.1.
+        lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                         attestation=signed_round(90_900.0),
+                         oracle_pubkey=PUBKEY, now=NOW)
+        # At maturity the same +1% price rolls fine; a successor
+        # backdated before the attestation does not.
+        mature = lifecycle.mint(
+            self.ledger, currency="USD", p0_cents=9_000_000,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - lifecycle.MATURITY_SECONDS)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.roll(self.ledger, vault_id=mature["vault_id"],
+                           attestation=signed_round(90_900.0),
+                           oracle_pubkey=PUBKEY, now=NOW,
+                           created_at=NOW - 1)
+        entry = lifecycle.roll(
+            self.ledger, vault_id=mature["vault_id"],
+            attestation=signed_round(90_900.0),
+            oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(entry["new_p0_cents"], 9_090_000)
+        self.assertEqual(
+            self.ledger.status()["close_record_mismatch_vaults"], [])
+
+    def test_hand_appended_early_roll_flagged(self):
+        # A pre-gate/hand-appended early roll (chain recomputed)
+        # must flag on replay, and its successor cannot close.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        state = self.ledger.vaults()[vault["vault_id"]]
+        settlement = lifecycle._settlement(
+            self.ledger, state, signed_round(90_900.0), PUBKEY, NOW)
+        p1 = settlement["attested_price_cents"]
+        new_coll = lifecycle.collateral_sats(p1, state["mint_cents"])
+        new_id = lifecycle.vault_id_hex(USER_PK, HP_PK, "USD", p1,
+                                        state["mint_cents"], NOW)
+        self.ledger.append({
+            "kind": "roll", "mode": "dry-run",
+            "vault_id": vault["vault_id"], "currency": "USD",
+            "settlement": settlement, "new_vault_id": new_id,
+            "new_p0_cents": p1,
+            "new_collateral_sats_per_side": new_coll,
+            "hp_top_up_sats": max(0, new_coll - settlement["hp_sats"]),
+            "hp_excess_sats": max(0, settlement["hp_sats"] - new_coll),
+            "user_top_up_sats":
+                max(0, new_coll - settlement["user_sats"]),
+            "user_excess_sats":
+                max(0, settlement["user_sats"] - new_coll)})
+        lifecycle.mint(self.ledger, currency="USD", p0_cents=p1,
+                       mint_cents=state["mint_cents"],
+                       user_pubkey=USER_PK, hp_pubkey=HP_PK,
+                       created_at=NOW, rolled_from=vault["vault_id"],
+                       p0_source="oracle-attestation (roll)")
+        self.assertEqual(
+            self.ledger.status()["close_record_mismatch_vaults"],
+            [vault["vault_id"]])
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(self.ledger, vault_id=new_id,
+                             attestation=signed_round(99_000.0),
+                             oracle_pubkey=PUBKEY, now=NOW)
+
 
 if __name__ == "__main__":
     unittest.main()

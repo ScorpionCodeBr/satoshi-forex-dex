@@ -150,7 +150,14 @@ prototype/
   their writer's fields (legacy fee fields may be absent, never
   extra, settlement sub-record included) or flag
   `unaudited_field_entries`, and every transition refuses while
-  either exists. Dry-run only:
+  either exists. Roll-trigger gate 2026-12-13 (52 WP4 tests):
+  `roll()` accepted any attested price anytime, so a +1% roll
+  one day after minting reset P0/maturity outside the
+  whitepaper cycle (7 days, early roll at +-30%) with a
+  backdatable successor; now a roll is due only at the trigger
+  or at/after maturity, the successor cannot predate the
+  attestation, close re-derivation flags a hand-appended early
+  roll, and settle stays anytime (section 4.1 redeem). Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.
