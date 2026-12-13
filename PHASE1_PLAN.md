@@ -813,6 +813,21 @@ example runs the secret-free `verify_signed_roll_withdraw`
 gate before emitting the hex, as a receiving party would
 before broadcast. Both roll shapes are now consensus-proven
 on regtest; Signet still waits for faucet coins.
+Each party can now sign only its own roll inputs, 2026-12-13
+(`tx.rs::sign_roll_as_party` / `sign_roll_withdraw_as_party`,
+2 tests — 70 Rust total): the roll signers held both secrets,
+so the real two-party exchange had no code path — a party
+handed a half-signed roll could only trust it or refuse it.
+The received transaction is re-derived from the agreed terms
+and shape before anything is signed (a shaved or redirected
+reopened/withdrawal output is refused, mirroring the funding
+PSBT gate), the secret must match the terms' key for the
+claimed role, own inputs must arrive unsigned (never signed
+over), and a counterparty witness already present must verify
+before this party adds its own next to it. Either order works
+in both shapes, and the completed transaction passes the
+secret-free `verify_signed_roll` /
+`verify_signed_roll_withdraw` gate.
 
 1. Settle SATEUR and SATUSD on attestations from the same oracle
    round; compute the implied cross (BTC/USD) / (BTC/EUR) and compare
@@ -913,7 +928,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1 (68 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2 (70 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

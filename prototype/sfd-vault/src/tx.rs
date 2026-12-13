@@ -1931,35 +1931,14 @@ fn verify_signed_roll_inputs(
                 .to_string(),
         ));
     }
-    let secp = Secp256k1::new();
-    let mut cache = SighashCache::new(expected);
     for (i, party_pubkey) in input_party_pubkeys.iter().enumerate() {
-        let witness = &signed.input[i].witness;
-        if witness.len() != 1 || witness[0].len() != 64 {
-            return Err(TxError::InvalidTransaction(format!(
-                "roll input {i} witness is not exactly one 64-byte \
-                 SIGHASH_DEFAULT signature"
-            )));
-        }
-        let sig_bytes: [u8; 64] = witness[0]
-            .try_into()
-            .expect("witness item length checked above");
-        let sig = secp256k1::schnorr::Signature::from_byte_array(sig_bytes);
-        let xonly: [u8; 32] = party_pubkey[1..]
-            .try_into()
-            .expect("33-byte key minus prefix");
-        let internal = XOnlyPublicKey::from_byte_array(xonly)
-            .map_err(|e| TxError::InvalidKeys(format!("party key is not x-only: {e}")))?;
-        let output_key = taproot_output_key(&internal)?;
-        let sighash = cache
-            .taproot_key_spend_signature_hash(i, &Prevouts::All(prevouts), TapSighashType::Default)
-            .map_err(|e| TxError::InvalidTransaction(format!("roll sighash failed: {e}")))?;
-        secp.verify_schnorr(&sig, sighash.as_ref(), &output_key)
-            .map_err(|e| {
-                TxError::SigningFailed(format!(
-                    "received roll input {i} signature does not verify: {e}"
-                ))
-            })?;
+        verify_roll_input_witness(
+            expected,
+            prevouts,
+            i,
+            party_pubkey,
+            &signed.input[i].witness,
+        )?;
     }
     Ok(())
 }
@@ -2027,6 +2006,213 @@ pub fn verify_signed_roll_withdraw(
         &[terms.user_pubkey, terms.hp_pubkey],
     )?;
     Ok(reopened)
+}
+
+/// Which party is signing its own inputs of a roll. The user owns
+/// input 0 (its CET payout); the HP owns input 1 (its CET payout)
+/// and, in the top-up shape, input 2 (the top-up UTXO).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RollParty {
+    User,
+    Hp,
+}
+
+/// Verify one roll input witness: exactly one 64-byte
+/// `SIGHASH_DEFAULT` Schnorr signature by the input owner's payout
+/// key over the BIP-341 sighash with the re-derived prevouts.
+fn verify_roll_input_witness(
+    expected: &Transaction,
+    prevouts: &[TxOut],
+    i: usize,
+    party_pubkey: &[u8; 33],
+    witness: &bitcoin::Witness,
+) -> Result<(), TxError> {
+    if witness.len() != 1 || witness[0].len() != 64 {
+        return Err(TxError::InvalidTransaction(format!(
+            "roll input {i} witness is not exactly one 64-byte \
+             SIGHASH_DEFAULT signature"
+        )));
+    }
+    let sig_bytes: [u8; 64] = witness[0]
+        .try_into()
+        .expect("witness item length checked above");
+    let sig = secp256k1::schnorr::Signature::from_byte_array(sig_bytes);
+    let xonly: [u8; 32] = party_pubkey[1..]
+        .try_into()
+        .expect("33-byte key minus prefix");
+    let internal = XOnlyPublicKey::from_byte_array(xonly)
+        .map_err(|e| TxError::InvalidKeys(format!("party key is not x-only: {e}")))?;
+    let output_key = taproot_output_key(&internal)?;
+    let mut cache = SighashCache::new(expected);
+    let sighash = cache
+        .taproot_key_spend_signature_hash(i, &Prevouts::All(prevouts), TapSighashType::Default)
+        .map_err(|e| TxError::InvalidTransaction(format!("roll sighash failed: {e}")))?;
+    Secp256k1::new()
+        .verify_schnorr(&sig, sighash.as_ref(), &output_key)
+        .map_err(|e| {
+            TxError::SigningFailed(format!(
+                "received roll input {i} signature does not verify: {e}"
+            ))
+        })
+}
+
+/// Sign only `party`'s own inputs of a received roll — the real
+/// two-party flow `sign_roll_tx` / `sign_roll_withdraw_tx` shortcut
+/// by holding both secrets. The received transaction (unsigned, or
+/// already carrying the counterparty's signatures) is re-derived
+/// from the agreed terms and shape first: a redirected or shrunken
+/// reopened output, a different CET's payouts, or an enlarged fee
+/// is refused before anything is signed, exactly as
+/// `verify_funding_psbt` gates the funding PSBT. The signer's
+/// secret must be the terms' key for its claimed role; its own
+/// inputs must arrive unsigned (a pre-filled witness on an own
+/// input is refused, never signed over); a counterparty witness
+/// already present must verify, so a party never adds its
+/// signature next to a forged one and hands back something that
+/// looks complete. Returns the transaction with this party's
+/// inputs signed; the counterparty then does the same and
+/// `verify_signed_roll` / `verify_signed_roll_withdraw` gate the
+/// result before broadcast. Broadcasts nothing.
+fn sign_roll_party_inputs(
+    received: &Transaction,
+    expected: &Transaction,
+    prevouts: &[TxOut],
+    owners: &[RollParty],
+    party: RollParty,
+    sk: &SecretKey,
+    terms: &VaultTerms,
+) -> Result<Transaction, TxError> {
+    let secp = Secp256k1::new();
+    let (role_name, role_pubkey) = match party {
+        RollParty::User => ("user", terms.user_pubkey),
+        RollParty::Hp => ("HP", terms.hp_pubkey),
+    };
+    if PublicKey::from_secret_key(&secp, sk).serialize() != role_pubkey {
+        return Err(TxError::InvalidKeys(format!(
+            "{role_name} secret does not match the {role_name} key in the terms"
+        )));
+    }
+    let mut stripped = received.clone();
+    for input in &mut stripped.input {
+        input.witness = Default::default();
+    }
+    if stripped != *expected {
+        return Err(TxError::InvalidTransaction(
+            "received roll differs from the rebuilt roll for the agreed \
+             terms, step, CET txid, fees, and reopened vault; refusing \
+             to sign it"
+                .to_string(),
+        ));
+    }
+    for (i, owner) in owners.iter().enumerate() {
+        let witness = &received.input[i].witness;
+        if *owner == party {
+            if !witness.is_empty() {
+                return Err(TxError::InvalidTransaction(format!(
+                    "roll input {i} is the {role_name}'s own input but \
+                     already carries a witness; refusing to sign over it"
+                )));
+            }
+        } else if !witness.is_empty() {
+            let counterparty_pubkey = match owner {
+                RollParty::User => terms.user_pubkey,
+                RollParty::Hp => terms.hp_pubkey,
+            };
+            verify_roll_input_witness(expected, prevouts, i, &counterparty_pubkey, witness)?;
+        }
+    }
+    let mut tx = received.clone();
+    let payout_sk = payout_secret(sk)?;
+    let keypair = Keypair::from_secret_key(&secp, &payout_sk);
+    let mut cache = SighashCache::new(expected);
+    for (i, owner) in owners.iter().enumerate() {
+        if *owner != party {
+            continue;
+        }
+        let sighash = cache
+            .taproot_key_spend_signature_hash(i, &Prevouts::All(prevouts), TapSighashType::Default)
+            .map_err(|e| TxError::InvalidTransaction(format!("roll sighash failed: {e}")))?;
+        let sig = secp.sign_schnorr(sighash.as_ref(), &keypair);
+        secp.verify_schnorr(&sig, sighash.as_ref(), &keypair.x_only_public_key().0)
+            .map_err(|e| {
+                TxError::SigningFailed(format!("roll input {i} signature does not verify: {e}"))
+            })?;
+        tx.input[i].witness = bitcoin::Witness::from_slice(&[sig.to_byte_array()]);
+    }
+    Ok(tx)
+}
+
+/// Sign one party's own inputs of the top-up roll (see
+/// `sign_roll_party_inputs`): the user signs input 0, the HP signs
+/// inputs 1 and 2, in either order, each holding only its own
+/// secret.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_roll_as_party(
+    received: &Transaction,
+    party: RollParty,
+    sk: &SecretKey,
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    topup: &FundingInput,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<(Transaction, VaultTerms), TxError> {
+    let (expected, reopened, prevouts) = roll_tx(
+        terms,
+        step,
+        cet_txid,
+        cet_fee_sats,
+        topup,
+        reopened_created_at,
+        roll_fee_sats,
+    )?;
+    let tx = sign_roll_party_inputs(
+        received,
+        &expected,
+        &prevouts,
+        &[RollParty::User, RollParty::Hp, RollParty::Hp],
+        party,
+        sk,
+        terms,
+    )?;
+    Ok((tx, reopened))
+}
+
+/// Sign one party's own input of the withdrawal-shape roll (see
+/// `sign_roll_party_inputs`): the user signs input 0, the HP signs
+/// input 1, in either order, each holding only its own secret.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_roll_withdraw_as_party(
+    received: &Transaction,
+    party: RollParty,
+    sk: &SecretKey,
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<(Transaction, VaultTerms), TxError> {
+    let (expected, reopened, prevouts) = roll_withdraw_tx(
+        terms,
+        step,
+        cet_txid,
+        cet_fee_sats,
+        reopened_created_at,
+        roll_fee_sats,
+    )?;
+    let tx = sign_roll_party_inputs(
+        received,
+        &expected,
+        &prevouts,
+        &[RollParty::User, RollParty::Hp],
+        party,
+        sk,
+        terms,
+    )?;
+    Ok((tx, reopened))
 }
 
 #[cfg(test)]
@@ -4417,5 +4603,270 @@ mod tests {
             verify_signed_roll_withdraw(&signed, &terms, 40, cet_txid(), 200, created, 200)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn sign_roll_as_party_two_party_flow_and_refusals() {
+        let terms = sateur_prototype();
+        let created = terms.created_at + 604_800;
+        let topup = wp6_roll_topup(&terms, 103_256);
+        let (unsigned, _, _) =
+            roll_tx(&terms, 40, cet_txid(), 200, &topup, created, 200).expect("WP6 roll builds");
+        // User first, holding only its own secret: input 0 signed,
+        // the HP's inputs untouched.
+        let (half, _) = sign_roll_as_party(
+            &unsigned,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .expect("user signs its own input");
+        assert_eq!(half.input[0].witness.len(), 1);
+        assert!(half.input[1].witness.is_empty());
+        assert!(half.input[2].witness.is_empty());
+        // HP completes from the received half-signed transaction;
+        // the secret-free gate accepts the result.
+        let (full, reopened) = sign_roll_as_party(
+            &half,
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .expect("HP signs its own inputs");
+        let verified = verify_signed_roll(&full, &terms, 40, cet_txid(), 200, &topup, created, 200)
+            .expect("two-party roll verifies");
+        assert_eq!(verified.vault_id, reopened.vault_id);
+        // Reverse order works too.
+        let (half_hp, _) = sign_roll_as_party(
+            &unsigned,
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .expect("HP signs first");
+        assert!(half_hp.input[0].witness.is_empty());
+        let (full2, _) = sign_roll_as_party(
+            &half_hp,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .expect("user completes");
+        assert!(
+            verify_signed_roll(&full2, &terms, 40, cet_txid(), 200, &topup, created, 200).is_ok()
+        );
+
+        // Wrong secret for the claimed role, and the counterparty's
+        // secret claimed as one's own.
+        assert!(sign_roll_as_party(
+            &unsigned,
+            RollParty::User,
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        assert!(sign_roll_as_party(
+            &unsigned,
+            RollParty::Hp,
+            &secret(1),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        // Tampered shape refused before signing: one satoshi shaved
+        // off the reopened output, reopened output redirected.
+        let mut shaved = unsigned.clone();
+        shaved.output[0].value = Amount::from_sat(342_855);
+        assert!(sign_roll_as_party(
+            &shaved,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        let mut redirected = unsigned.clone();
+        redirected.output[0].script_pubkey =
+            payout_script_pubkey(&terms.hp_pubkey).expect("hp script");
+        assert!(sign_roll_as_party(
+            &redirected,
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        // Own input arriving pre-signed: refused, never signed over
+        // (here the full transaction handed back to the user).
+        assert!(sign_roll_as_party(
+            &full,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        // Forged counterparty witness: the HP's signature copied
+        // onto the user's input does not verify there, so the HP
+        // refuses to add its own next to it.
+        let mut forged = unsigned.clone();
+        forged.input[0].witness = full.input[1].witness.clone();
+        assert!(sign_roll_as_party(
+            &forged,
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn sign_roll_withdraw_as_party_two_party_flow_and_refusals() {
+        let terms = sateur_prototype();
+        let created = terms.created_at + 604_800;
+        let (unsigned, _, _) =
+            roll_withdraw_tx(&terms, 160, cet_txid(), 200, created, 200).expect("roll builds");
+        let (half, _) = sign_roll_withdraw_as_party(
+            &unsigned,
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200,
+        )
+        .expect("HP signs its own input");
+        assert!(half.input[0].witness.is_empty());
+        assert_eq!(half.input[1].witness.len(), 1);
+        let (full, reopened) = sign_roll_withdraw_as_party(
+            &half,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200,
+        )
+        .expect("user completes");
+        let verified =
+            verify_signed_roll_withdraw(&full, &terms, 160, cet_txid(), 200, created, 200)
+                .expect("two-party withdrawal roll verifies");
+        assert_eq!(verified.vault_id, reopened.vault_id);
+        // Wrong role secret, tampered withdrawal output, own input
+        // pre-signed, forged counterparty witness.
+        assert!(sign_roll_withdraw_as_party(
+            &unsigned,
+            RollParty::User,
+            &secret(2),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200
+        )
+        .is_err());
+        let mut shaved = unsigned.clone();
+        let last = shaved.output.len() - 1;
+        let value = shaved.output[last].value.to_sat();
+        shaved.output[last].value = Amount::from_sat(value - 1);
+        assert!(sign_roll_withdraw_as_party(
+            &shaved,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200
+        )
+        .is_err());
+        assert!(sign_roll_withdraw_as_party(
+            &full,
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200
+        )
+        .is_err());
+        let mut forged = unsigned.clone();
+        forged.input[1].witness = full.input[0].witness.clone();
+        assert!(sign_roll_withdraw_as_party(
+            &forged,
+            RollParty::User,
+            &secret(1),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200
+        )
+        .is_err());
     }
 }

@@ -241,6 +241,18 @@ prototype/
   outpoint/output before attaching the witness, mirroring
   `complete_signed_refund`. The regtest example completes through
   the bound signature.
+- **Per-party roll signing done 2026-12-13**
+  (`sfd-vault/src/tx.rs::sign_roll_as_party` /
+  `sign_roll_withdraw_as_party`, 2 tests — 70 Rust total): the
+  roll signers held both secrets, so the real two-party exchange
+  had no code path. Each party now signs only its own inputs of
+  a received roll (either order, both shapes), after the
+  transaction is re-derived from the agreed terms and shape —
+  a shaved or redirected reopened/withdrawal output is refused
+  before signing, the secret must match the claimed role's key
+  in the terms, own inputs must arrive unsigned, and a
+  counterparty witness already present must verify first. The
+  completed roll passes the secret-free verification gate.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

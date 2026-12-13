@@ -890,6 +890,23 @@ pagamento do HP. O exemplo roda o portão sem segredos
 recebe faria antes do broadcast. Os dois formatos de rolagem
 agora estão provados sob consenso em regtest; a Signet continua
 esperando moedas do faucet.
+Cada parte agora pode assinar só as suas próprias entradas da
+rolagem, 2026-12-13 (`tx.rs::sign_roll_as_party` /
+`sign_roll_withdraw_as_party`, 2 testes — 70 testes Rust no
+total): os assinadores da rolagem seguravam os dois segredos,
+então a troca real entre duas partes não tinha caminho no
+código — quem recebesse uma rolagem meio assinada só podia
+confiar ou recusar. A transação recebida é re-derivada dos
+termos e do formato acordados antes de qualquer assinatura
+(uma saída reaberta/de saque raspada ou redirecionada é
+recusada, espelhando o portão do PSBT de financiamento), o
+segredo precisa ser a chave dos termos para o papel
+declarado, as entradas próprias precisam chegar sem
+assinatura (nunca assinadas por cima), e uma testemunha da
+contraparte já presente precisa verificar antes de esta parte
+adicionar a sua ao lado dela. As duas ordens funcionam nos
+dois formatos, e a transação completa passa pelo portão sem
+segredos `verify_signed_roll` / `verify_signed_roll_withdraw`.
 
 1. Liquidar o SATEUR e o SATUSD sobre atestados da mesma rodada do
    oráculo; calcular o cruzamento implícito (BTC/USD) / (BTC/EUR) e
@@ -1001,7 +1018,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1 (68 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2 (70 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
