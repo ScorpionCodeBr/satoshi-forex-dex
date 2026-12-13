@@ -465,6 +465,23 @@ decided. Measured on the +10% SATUSD CET with a 200-sat fee:
 121,212 − 200. It broadcasts nothing; WP5 on chain still waits
 for faucet coins.
 
+The whole on-chain leg is now rehearsed on regtest, 2026-12-13
+(`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
+13 checks): a throwaway regtest bitcoind funds the SATUSD vault
+(222,222 sats), consensus itself rejects the step-120 (+10%) CET
+adapted with the neighbouring step-121 attestation secret
+(`mempool-script-verify-flag-failed`, invalid Schnorr signature),
+and the correctly attested CET confirms paying user 101,010 /
+HP 121,012 sats. The SATEUR vault (240,000 sats) then exercises
+the refund path: non-final before its locktime, accepted at it,
+confirmed returning 119,900 sats to each side with no oracle
+attestation. Both vaults share the test party keys, so both
+funding outputs pay the same Taproot address — the Phase 1
+shape; fresh keys per vault are a Phase 2 privacy question.
+Regtest proves the shapes and witnesses under real consensus
+rules; it proves nothing about Signet, which still waits for
+faucet coins.
+
 1. Fund both vaults from the two wallets (0.00231111 BTC per wallet
    collateral + fees) by signing the funding PSBTs above.
 2. Let the oracle attest a settlement price; settle both vaults.

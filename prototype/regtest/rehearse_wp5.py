@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""WP5/WP6 rehearsal on a local regtest node (PHASE1_PLAN.md).
+
+Signet acceptance is blocked on faucet coins, so this rehearses
+the exact on-chain legs where coins are free: a throwaway regtest
+bitcoind in a temp datadir.
+
+1. SATUSD vault funded with 222,222 sats (2 x 111,111). Negative
+   control first: the step-120 (+10%) CET adapted with the
+   neighbouring step-121 attestation secret must be rejected by
+   testmempoolaccept — consensus, not our guard, refuses it.
+   Then the correctly attested CET settles: user 101,010 sats
+   (the WHITEPAPER section 3.3 +10% row exactly), HP 121,212
+   minus the 200-sat fee taken from the HP share.
+2. SATEUR vault funded with 240,000 sats (2 x 120,000), refund
+   path: the co-signed timelocked refund is non-final before its
+   locktime (rejected), and after mining past it returns
+   120,000 - 100 sats to each side with no oracle attestation.
+
+Both vaults share the test party keys, so both funding outputs
+pay the same Taproot address (the MuSig2 aggregate is a pure
+function of the two party keys) — the Phase 1 shape, recorded in
+PHASE1_PLAN.md. This proves the transaction shapes and witnesses
+validate and confirm under real consensus rules. It does NOT
+prove anything about Signet: different chain, test keys, no
+faucet, no public broadcast. WP5 itself still needs Signet coins.
+
+Usage: python3 prototype/regtest/rehearse_wp5.py [--keep-datadir]
+Exit code 0 only if every check passes.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROTOTYPE = os.path.dirname(HERE)
+
+CHECKS = []
+
+
+def check(name, ok, detail=""):
+    CHECKS.append((name, ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail else ""))
+    if not ok:
+        raise SystemExit(f"rehearsal failed: {name} {detail}")
+
+
+def find_tool(name, extra_dirs):
+    path = shutil.which(name)
+    if path:
+        return path
+    for d in extra_dirs:
+        candidate = os.path.join(os.path.expanduser(d), name)
+        if os.path.exists(candidate):
+            return candidate
+    raise SystemExit(f"error: {name} not found (run scripts/check_signet_env.py)")
+
+
+BITCOIND = find_tool("bitcoind", ["~/.local/bin", "~/workspace/.toolchain/bin"])
+BITCOIN_CLI = find_tool("bitcoin-cli", ["~/.local/bin", "~/workspace/.toolchain/bin"])
+CARGO = find_tool("cargo", ["~/.cargo/bin", "~/workspace/.toolchain/bin"])
+
+
+def run(cmd, **kw):
+    proc = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if proc.returncode != 0:
+        raise SystemExit(
+            f"error: {' '.join(cmd)} failed ({proc.returncode})\n"
+            f"{proc.stdout}\n{proc.stderr}"
+        )
+    return proc.stdout.strip()
+
+
+def cargo_example(*args):
+    out = run(
+        [CARGO, "run", "--quiet", "--example", "regtest_cet", "--",
+         *[str(a) for a in args]],
+        cwd=PROTOTYPE,
+    )
+    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+
+class Node:
+    def __init__(self, datadir):
+        self.datadir = datadir
+
+    def cli(self, *args, wallet=None):
+        cmd = [BITCOIN_CLI, f"-datadir={self.datadir}", "-regtest"]
+        if wallet:
+            cmd.append(f"-rpcwallet={wallet}")
+        cmd += [str(a) for a in args]
+        return run(cmd)
+
+    def rpc(self, *args, wallet=None):
+        return json.loads(self.cli(*args, wallet=wallet))
+
+    def mine(self, n, address):
+        self.rpc("generatetoaddress", n, address)
+
+
+def main():
+    keep = "--keep-datadir" in sys.argv
+    datadir = tempfile.mkdtemp(prefix="sfd-regtest-")
+    proc = subprocess.Popen(
+        [BITCOIND, f"-datadir={datadir}", "-regtest", "-server=1",
+         "-listen=0", "-txindex=1", "-fallbackfee=0.0001"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    node = Node(datadir)
+    try:
+        for _ in range(100):
+            try:
+                node.rpc("getblockchaininfo")
+                break
+            except SystemExit:
+                time.sleep(0.2)
+        else:
+            raise SystemExit("regtest bitcoind did not come up")
+
+        node.cli("createwallet", "miner")
+        miner_addr = node.cli("getnewaddress", wallet="miner")
+        node.mine(101, miner_addr)
+
+        def fund(currency, total_sats):
+            info = cargo_example("address", currency)
+            check(f"{currency} total is {total_sats} sats",
+                  int(info["total_sats"]) == total_sats, info["total_sats"])
+            txid = node.cli("sendtoaddress", info["address"],
+                            f"{total_sats / 1e8:.8f}", wallet="miner")
+            node.mine(1, miner_addr)
+            raw = node.rpc("getrawtransaction", txid, "true")
+            vout = next(i for i, o in enumerate(raw["vout"])
+                        if o["scriptPubKey"].get("address") == info["address"])
+            got = round(raw["vout"][vout]["value"] * 1e8)
+            check(f"{currency} funding output holds {total_sats} sats",
+                  got == total_sats, f"{got} at {txid}:{vout}")
+            return txid, vout
+
+        # --- Leg 1: SATUSD settlement at the +10% CET (step 120) ---
+        txid, vout = fund("usd", 222_222)
+        bad = cargo_example("cet", "usd", txid, vout, 120, 200, 121)
+        verdict = node.rpc("testmempoolaccept", json.dumps([bad["tx_hex"]]))[0]
+        check("neighbouring-step attestation rejected by consensus",
+              not verdict["allowed"], verdict.get("reject-reason", ""))
+
+        good = cargo_example("cet", "usd", txid, vout, 120, 200)
+        check("CET user payout is the section 3.3 row (101,010)",
+              int(good["user_sats"]) == 101_010, good["user_sats"])
+        check("CET HP payout is 121,212 - 200 fee",
+              int(good["hp_sats"]) == 121_012, good["hp_sats"])
+        verdict = node.rpc("testmempoolaccept", json.dumps([good["tx_hex"]]))[0]
+        check("attested CET accepted by mempool", verdict["allowed"],
+              verdict.get("reject-reason", ""))
+        cet_txid = node.cli("sendrawtransaction", good["tx_hex"])
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", cet_txid, "true")
+        outs = [round(o["value"] * 1e8) for o in raw["vout"]]
+        check("CET confirmed with payouts 101,010 / 121,012",
+              outs == [101_010, 121_012] and raw.get("confirmations", 0) >= 1,
+              str(outs))
+
+        # --- Leg 2: SATEUR refund after locktime, no attestation ---
+        txid, vout = fund("eur", 240_000)
+        height = node.rpc("getblockcount")
+        locktime = height + 5
+        refund = cargo_example("refund", "eur", txid, vout, locktime, 100)
+        check("refund returns 120,000 - 100 to each side",
+              int(refund["each_sats"]) == 119_900, refund["each_sats"])
+        verdict = node.rpc("testmempoolaccept", json.dumps([refund["tx_hex"]]))[0]
+        check("refund before locktime is non-final (rejected)",
+              not verdict["allowed"], verdict.get("reject-reason", ""))
+        node.mine(5, miner_addr)
+        verdict = node.rpc("testmempoolaccept", json.dumps([refund["tx_hex"]]))[0]
+        check("refund at locktime accepted", verdict["allowed"],
+              verdict.get("reject-reason", ""))
+        refund_txid = node.cli("sendrawtransaction", refund["tx_hex"])
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", refund_txid, "true")
+        outs = [round(o["value"] * 1e8) for o in raw["vout"]]
+        check("refund confirmed with 119,900 / 119,900",
+              outs == [119_900, 119_900] and raw.get("confirmations", 0) >= 1,
+              str(outs))
+
+        print(f"\nAll {len(CHECKS)} checks passed. "
+              "Regtest only — WP5 on Signet still needs faucet coins.")
+    finally:
+        try:
+            node.cli("stop")
+            proc.wait(timeout=30)
+        except Exception:
+            proc.kill()
+        if keep:
+            print(f"datadir kept at {datadir}")
+        else:
+            shutil.rmtree(datadir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

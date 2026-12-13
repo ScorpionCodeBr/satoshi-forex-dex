@@ -507,6 +507,24 @@ com taxa de 200 sats: 154 vB, usuário 101.010 sats (a linha exata
 da seção 3.3), HP 121.212 − 200. Não transmite nada; o WP5
 on-chain continua esperando moedas da faucet.
 
+Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
+(`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
+13 verificações): um bitcoind regtest descartável financia o
+cofre SATUSD (222.222 sats), o próprio consenso rejeita o CET do
+passo 120 (+10%) adaptado com o segredo de atestação do passo
+vizinho 121 (`mempool-script-verify-flag-failed`, assinatura
+Schnorr inválida), e o CET atestado corretamente confirma
+pagando usuário 101.010 / HP 121.012 sats. O cofre SATEUR
+(240.000 sats) então exercita o caminho de reembolso: não-final
+antes do locktime, aceito nele, confirmado devolvendo 119.900
+sats a cada lado sem atestação do oráculo. Os dois cofres
+compartilham as chaves de teste das partes, então as duas saídas
+de financiamento pagam o mesmo endereço Taproot — o formato da
+Fase 1; chaves novas por cofre são uma questão de privacidade da
+Fase 2. O regtest prova os formatos e testemunhas sob regras
+reais de consenso; não prova nada sobre a Signet, que continua
+aguardando moedas da faucet.
+
 1. Financiar os dois cofres a partir das duas carteiras (0,00231111
    BTC por carteira de colateral + taxas).
 2. Deixar o oráculo atestar um preço de liquidação; liquidar os dois

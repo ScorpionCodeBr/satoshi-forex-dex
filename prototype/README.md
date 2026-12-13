@@ -161,6 +161,17 @@ prototype/
   a non-vault funding script, an already-signed CET, and
   zero-fee/below-dust CETs (the floor) are refused fail-closed.
   Broadcasts nothing; WP5 on chain still waits for faucet coins.
+- **Regtest rehearsal done 2026-12-13**
+  (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
+  13 checks): throwaway regtest bitcoind funds SATUSD (222,222
+  sats); consensus rejects the +10% CET adapted with the
+  neighbouring step's attestation secret; the attested CET
+  confirms at user 101,010 / HP 121,012 sats. SATEUR (240,000
+  sats) refund is non-final before its locktime and confirms
+  after it at 119,900 sats per side, no attestation. Same test
+  keys, same funding address for both vaults (Phase 1 shape).
+  Proves shapes/witnesses under real consensus; Signet WP5
+  still waits for faucet coins.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +
   `preflight.py`, 8 offline tests): every command that exists
   today, on-chain WP5/WP6 steps marked PENDING with their exact
