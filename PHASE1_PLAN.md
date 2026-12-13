@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing (built, 49 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, CET completion (built, 51 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
@@ -447,6 +447,24 @@ stays an open WP5 question. Per-CET MuSig2 nonce seeds are derived
 from per-signer secret seeds bound to vault and step, never reused
 across CETs.
 
+Settlement completion is built too, 2026-12-13
+(`tx.rs::complete_cet`, 2 tests — 51 Rust total): given a
+pre-signed CET and the oracle's revealed attestation secret, it
+returns the broadcast-ready transaction — key-path witness
+attached and verified against the tweaked aggregate key and the
+real BIP-341 sighash, no party cooperation needed. Fail-closed:
+a secret whose point is not this CET's outcome point is refused
+by name (neighbouring step, garbage), a funding output that is
+not this vault's Taproot script or does not cover outputs + the
+recorded fee exactly is refused, an already-signed CET is
+refused, and a zero-fee or below-dust CET is refused rather than
+handed back as broadcast-ready — which keeps the floor CET
+uncompletable until the open who-pays-at-the-floor question is
+decided. Measured on the +10% SATUSD CET with a 200-sat fee:
+154 vB, user 101,010 sats (the exact section 3.3 row), HP
+121,212 − 200. It broadcasts nothing; WP5 on chain still waits
+for faucet coins.
+
 1. Fund both vaults from the two wallets (0.00231111 BTC per wallet
    collateral + fees) by signing the funding PSBTs above.
 2. Let the oracle attest a settlement price; settle both vaults.
@@ -565,7 +583,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2 (49 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2 (51 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

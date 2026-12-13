@@ -47,8 +47,8 @@ use secp256k1::{PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
 use sha2::{Digest, Sha256};
 
 use crate::adaptor::{
-    oracle_outcome_adaptor_point, sign_adaptor_with_context, sign_plain_with_context,
-    verify_cet_adaptor_point, AdaptorError,
+    adapt_cet_signature_bytes, oracle_outcome_adaptor_point, sign_adaptor_with_context,
+    sign_plain_with_context, verify_cet_adaptor_point, verify_cet_signature, AdaptorError,
 };
 use crate::cet::CetPayout;
 use crate::terms::VaultTerms;
@@ -764,6 +764,97 @@ pub fn presign_all_cets(
 /// Relay dust threshold for the P2TR payout outputs, satoshis (the
 /// same 330 the funding PSBT builder refuses change below).
 pub const P2TR_DUST_SATS: u64 = 330;
+
+/// Complete one pre-signed CET with the oracle's attestation secret,
+/// returning the broadcast-ready transaction (key-path witness
+/// attached and verified against the tweaked aggregate key and the
+/// CET's real BIP-341 sighash). This is the settlement step WP5
+/// runs once the oracle attests: no party cooperation is needed,
+/// because the attestation secret is public once revealed.
+///
+/// Fail-closed guards, each refused before any witness is attached:
+/// the secret's point must equal this CET's own outcome adaptor
+/// point (a neighbouring step's reveal, or any other secret, is
+/// refused by name instead of producing an invalid witness); the
+/// funding output must be this vault's Taproot script and cover
+/// outputs + the recorded fee exactly; the CET must still be
+/// unsigned (one input, two outputs, empty witness); and the result
+/// must actually relay — a zero recorded fee or a payout below the
+/// P2TR dust threshold is refused rather than handed back as
+/// "broadcast-ready". That last guard is what keeps the floor CET
+/// (HP share 0, fee capped to 0) from being silently completed:
+/// who pays at the floor stays the recorded open WP5 question.
+/// This function broadcasts nothing.
+pub fn complete_cet(
+    presigned: &PresignedCet,
+    funding_txout: &TxOut,
+    user_pk: &PublicKey,
+    hp_pk: &PublicKey,
+    attestation_secret: &[u8; 32],
+) -> Result<Transaction, TxError> {
+    let tx = &presigned.tx;
+    if tx.input.len() != 1 || tx.output.len() != 2 || !tx.input[0].witness.is_empty() {
+        return Err(TxError::InvalidTransaction(
+            "CET must be unsigned with one input and two outputs".to_string(),
+        ));
+    }
+    if presigned.fee_sats == 0 {
+        return Err(TxError::InvalidTransaction(format!(
+            "CET at step {} carries no fee and would not relay; \
+             who pays at the floor is an open WP5 question",
+            presigned.payout.step
+        )));
+    }
+    for (i, out) in tx.output.iter().enumerate() {
+        if out.value.to_sat() < P2TR_DUST_SATS {
+            return Err(TxError::InvalidTransaction(format!(
+                "CET output {i} is {} sats, below the {P2TR_DUST_SATS}-sat \
+                 P2TR dust threshold; it would not relay",
+                out.value.to_sat()
+            )));
+        }
+    }
+    let outputs: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+    if outputs + presigned.fee_sats != funding_txout.value.to_sat() {
+        return Err(TxError::InvalidTransaction(format!(
+            "CET outputs {outputs} + fee {} != funding value {}",
+            presigned.fee_sats,
+            funding_txout.value.to_sat()
+        )));
+    }
+    let internal = aggregate_internal_key(user_pk, hp_pk)?;
+    if funding_txout.script_pubkey != p2tr_script_pubkey(&internal)? {
+        return Err(TxError::InvalidTransaction(
+            "funding output is not this vault's Taproot script".to_string(),
+        ));
+    }
+    let secret = SecretKey::from_byte_array(*attestation_secret).map_err(|e| {
+        TxError::InvalidKeys(format!("attestation secret is not a valid secret: {e}"))
+    })?;
+    let secp = Secp256k1::new();
+    if PublicKey::from_secret_key(&secp, &secret).serialize() != presigned.adaptor_point {
+        return Err(TxError::InvalidKeys(format!(
+            "attestation secret does not match the outcome point of \
+             step {}; it attests a different outcome (or none)",
+            presigned.payout.step
+        )));
+    }
+    let sighash = cet_sighash(tx, funding_txout)?;
+    let adapted = adapt_cet_signature_bytes(&presigned.adaptor_sig, attestation_secret)
+        .ok_or_else(|| {
+            TxError::SigningFailed("attestation secret did not adapt the CET".to_string())
+        })?;
+    let agg_pk = PublicKey::from_slice(&tweaked_aggregate_pubkey(user_pk, hp_pk)?)
+        .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
+    verify_cet_signature(&agg_pk, &adapted, &sighash).map_err(|e| {
+        TxError::SigningFailed(format!("completed CET signature does not verify: {e}"))
+    })?;
+    let sig_bytes: [u8; 64] =
+        secp256k1::schnorr::Signature::from(adapted.compact()).to_byte_array();
+    let mut completed = tx.clone();
+    completed.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
+    Ok(completed)
+}
 
 /// Build the DLC refund transaction: spends the funding output and
 /// returns each side's collateral `C`, minus that side's explicit fee
@@ -1954,5 +2045,140 @@ mod tests {
                 "step {step} must not complete with step 120's secret"
             );
         }
+    }
+
+    #[test]
+    fn complete_cet_returns_broadcast_ready_tx_and_refuses_wrong_outcome() {
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        // 200-sat fee out of the HP share: above relay minimum for
+        // the 154-vB signed CET.
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x81; 32],
+            [0x82; 32],
+        )
+        .expect("whole grid pre-signs");
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[120].payout,
+        )
+        .expect("attestation secret exists");
+
+        let completed = complete_cet(
+            &presigned[120],
+            &funding,
+            &pubkey_of(&secret(1)),
+            &pubkey_of(&secret(2)),
+            &revealed,
+        )
+        .expect("attested CET completes");
+        // Broadcast-ready shape: 154 vB, one 64-byte key-path
+        // witness, user paid the exact section 3.3 +10% row, HP
+        // paid its row minus the recorded 200-sat fee.
+        assert_eq!(completed.vsize(), 154);
+        assert_eq!(completed.input[0].witness.len(), 1);
+        assert_eq!(completed.input[0].witness[0].len(), 64);
+        assert_eq!(completed.output[0].value.to_sat(), 101_010);
+        assert_eq!(completed.output[1].value.to_sat(), 121_212 - 200);
+        assert_eq!(
+            completed
+                .output
+                .iter()
+                .map(|o| o.value.to_sat())
+                .sum::<u64>()
+                + 200,
+            funding.value.to_sat()
+        );
+
+        // The same reveal refuses the neighbouring step by name,
+        // and a garbage secret is refused too.
+        assert!(complete_cet(
+            &presigned[121],
+            &funding,
+            &pubkey_of(&secret(1)),
+            &pubkey_of(&secret(2)),
+            &revealed,
+        )
+        .is_err());
+        assert!(complete_cet(
+            &presigned[120],
+            &funding,
+            &pubkey_of(&secret(1)),
+            &pubkey_of(&secret(2)),
+            &[0u8; 32],
+        )
+        .is_err());
+        // A funding output that is not this vault's script refuses.
+        let mut wrong_funding = funding.clone();
+        wrong_funding.script_pubkey =
+            payout_script_pubkey(&pubkey_of(&secret(1)).serialize()).expect("payout script works");
+        assert!(complete_cet(
+            &presigned[120],
+            &wrong_funding,
+            &pubkey_of(&secret(1)),
+            &pubkey_of(&secret(2)),
+            &revealed,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn complete_cet_refuses_zero_fee_and_dust_floor() {
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x91; 32],
+            [0x92; 32],
+        )
+        .expect("whole grid pre-signs");
+        // Floor step: HP share 0, fee capped to 0 — completion
+        // refuses instead of returning a non-relaying tx, even
+        // with the correct attestation secret for that step.
+        let floor_secret = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[0].payout,
+        )
+        .expect("floor attestation secret exists");
+        assert_eq!(presigned[0].fee_sats, 0);
+        assert!(complete_cet(
+            &presigned[0],
+            &funding,
+            &pubkey_of(&secret(1)),
+            &pubkey_of(&secret(2)),
+            &floor_secret,
+        )
+        .is_err());
+        // Hand-edited fee record cannot smuggle the dust output
+        // past the guard either.
+        let mut smuggled = presigned[0].clone();
+        smuggled.fee_sats = 200;
+        assert!(complete_cet(
+            &smuggled,
+            &funding,
+            &pubkey_of(&secret(1)),
+            &pubkey_of(&secret(2)),
+            &floor_secret,
+        )
+        .is_err());
     }
 }

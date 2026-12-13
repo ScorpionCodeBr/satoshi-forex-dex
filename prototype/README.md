@@ -151,6 +151,16 @@ prototype/
   locktime earlier invalidates it, signed size 154 vB like a CET.
   Both parties must hold the signed refund before funding is
   broadcast.
+- **CET completion built 2026-12-13**
+  (`sfd-vault/src/tx.rs::complete_cet`, 2 tests — 51 Rust total):
+  a pre-signed CET plus the oracle's revealed attestation secret
+  becomes the broadcast-ready transaction (key-path witness
+  attached, verified against the tweaked aggregate key and the
+  BIP-341 sighash; +10% SATUSD CET at a 200-sat fee measures
+  154 vB, user 101,010 / HP 121,012 sats). Wrong-outcome secrets,
+  a non-vault funding script, an already-signed CET, and
+  zero-fee/below-dust CETs (the floor) are refused fail-closed.
+  Broadcasts nothing; WP5 on chain still waits for faucet coins.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +
   `preflight.py`, 8 offline tests): every command that exists
   today, on-chain WP5/WP6 steps marked PENDING with their exact
@@ -165,7 +175,7 @@ prototype/
 
 ```bash
 cd prototype
-cargo test --offline   # 45 tests; dependencies are in the local cargo cache
+cargo test --offline   # 51 tests; dependencies are in the local cargo cache
 cargo clippy --offline --all-targets
 cargo fmt --check
 ```

@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs (construído, 49 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, conclusão de CET (construído, 51 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
@@ -489,6 +489,24 @@ questão aberta do WP5. As sementes de nonce MuSig2 por CET derivam
 de sementes secretas por assinante ligadas ao cofre e ao passo,
 nunca reusadas entre CETs.
 
+A conclusão da liquidação também está construída, 2026-12-13
+(`tx.rs::complete_cet`, 2 testes — 51 testes Rust no total): dada
+uma CET pré-assinada e o segredo de atestação revelado pelo
+oráculo, ela devolve a transação pronta para broadcast — witness
+de key-path anexada e verificada contra a chave agregada com
+tweak e o sighash BIP-341 real, sem precisar de cooperação das
+partes. Fail-closed: um segredo cujo ponto não é o ponto de
+resultado desta CET é recusado pelo nome (passo vizinho, lixo),
+uma saída de financiamento que não é o script Taproot deste cofre
+ou não cobre saídas + a taxa registrada exatamente é recusada,
+uma CET já assinada é recusada, e uma CET sem taxa ou abaixo do
+dust é recusada em vez de devolvida como pronta para broadcast —
+o que mantém a CET do piso inconcluível até a questão aberta de
+quem paga no piso ser decidida. Medido na CET de +10% do SATUSD
+com taxa de 200 sats: 154 vB, usuário 101.010 sats (a linha exata
+da seção 3.3), HP 121.212 − 200. Não transmite nada; o WP5
+on-chain continua esperando moedas da faucet.
+
 1. Financiar os dois cofres a partir das duas carteiras (0,00231111
    BTC por carteira de colateral + taxas).
 2. Deixar o oráculo atestar um preço de liquidação; liquidar os dois
@@ -620,7 +638,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2 (49 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2 (51 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
