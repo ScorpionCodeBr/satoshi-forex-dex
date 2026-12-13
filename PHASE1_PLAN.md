@@ -378,6 +378,17 @@ state-unchanged (`lifecycle.py` checks prefix, x < p, and x^3+7 a
 quadratic residue, plus user != HP; `VaultTerms::new` parses both
 keys with `secp256k1` and refuses identical keys), and `status`
 flags pre-guard/hand-edited mints as `invalid_party_key_vaults`.
+Mint-record re-derivation landed 2026-12-13 (2 more WP4 tests, 42
+total incl. the 8 preflight tests): the hash chain does not make a
+mint record true -- inflating collateral/total 10x and recomputing
+the chain replayed cleanly and settlement paid the HP 2,121,210
+sats out of a 222,222-sat vault, reproduced before the fix. Every
+mint record now re-derives on replay (vault id, collateral, total,
+maturity, recorded mint fee; duplicate mints and a `rolled_from`
+naming no earlier mint mismatch; legacy entries judged on the
+fields they carry), `status` flags `mint_record_mismatch_vaults`,
+settle/roll/cross-check refuse a mismatched vault, and replay no
+longer crashes on a hand-edited record.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -733,11 +744,14 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 32 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 42 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
-withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1 party-key validation test, 2026-12-12).
+withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning
+tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1
+party-key validation test, 2026-12-12; 8 WP7 preflight tests; 2
+mint-record re-derivation tests, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

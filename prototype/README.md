@@ -119,7 +119,12 @@ prototype/
   identical keys would collapse the 2-of-2 to one party, garbage
   keys have no MuSig2 aggregate (32 WP4 tests,
   2026-12-12); `status` flags legacy mints that break the rule.
-  Dry-run only:
+  Mint records re-derive on replay 2026-12-13 (42 WP4 tests): the
+  hash chain alone let a 10x-inflated collateral/total (chain
+  recomputed) settle 2,121,210 sats to the HP out of a 222,222-sat
+  vault; vault id/collateral/total/maturity/fee now recompute from
+  the terms, `status` flags `mint_record_mismatch_vaults`, and
+  settle/roll/cross-check refuse a mismatched vault. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

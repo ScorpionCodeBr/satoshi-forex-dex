@@ -48,7 +48,16 @@
 # carry secret material. Each entry is hash-chained to its
 # predecessor, so tampering with history is detectable on load, and
 # vault states are reconstructed purely by replaying the ledger
-# (the WP4 acceptance criterion for the ledger half).
+# (the WP4 acceptance criterion for the ledger half). The hash
+# chain alone does not make a mint record true, though: an edit
+# that recomputes the chain (collateral/total inflated 10x, say)
+# replays cleanly and settlement would pay out of the inflated
+# total. Every mint record is therefore re-derived on replay --
+# vault id, collateral, total, maturity, and the recorded mint
+# fee must recompute exactly from currency/P0/mint/keys/created_at
+# (legacy entries are judged on the fields they carry) -- and
+# status() flags mismatches as mint_record_mismatch_vaults while
+# settle/roll/cross-check refuse a mismatched vault.
 #
 # Signet only. No mainnet, no token, no real funds.
 
@@ -252,6 +261,59 @@ class Ledger:
         return self.append({"kind": "pin-oracle", "mode": "dry-run",
                             "oracle_pubkey": oracle_pubkey.hex()})
 
+    def mint_record_mismatches(self):
+        """Vault ids whose mint record does not re-derive.
+
+        The hash chain proves an entry was not edited after the
+        fact only if nobody recomputed the chain; it does not prove
+        the recorded collateral/total/vault id are the ones the
+        terms imply. Recompute them: currency known, P0/mint/
+        created_at plain ints in u64 range, party keys real and
+        distinct, vault_id the terms hash, collateral
+        floor(mint*1e8/P0) and nonzero, total exactly 2x, maturity
+        created_at + 7 days, and -- on entries that carry them --
+        the mint fee fields. A duplicate mint for one vault id
+        (replay would silently overwrite the first) and a
+        rolled_from naming no earlier mint also mismatch.
+        """
+        bad, seen = [], set()
+        for entry in self.entries:
+            if entry.get("kind") != "mint":
+                continue
+            vid = entry.get("vault_id")
+            label = vid if isinstance(vid, str) else repr(vid)
+            try:
+                p0 = entry["p0_cents"]
+                mint_cents = entry["mint_cents"]
+                created = entry["created_at"]
+                user = bytes.fromhex(entry["user_pubkey"])
+                hp = bytes.fromhex(entry["hp_pubkey"])
+                ints_ok = all(type(v) is int and 0 <= v < 2 ** 64
+                              for v in (p0, mint_cents, created))
+                coll = collateral_sats(p0, mint_cents) if ints_ok else 0
+                ok = (
+                    ints_ok and coll > 0
+                    and entry.get("currency") in CURRENCIES
+                    and vid == vault_id_hex(user, hp, entry["currency"],
+                                            p0, mint_cents, created)
+                    and entry.get("collateral_sats_per_side") == coll
+                    and entry.get("total_sats") == 2 * coll
+                    and entry.get("maturity") == created + MATURITY_SECONDS
+                    and entry.get("mint_fee_bps", MINT_FEE_BPS)
+                    == MINT_FEE_BPS
+                    and entry.get("mint_fee_sats",
+                                  fee_sats(coll, MINT_FEE_BPS))
+                    == fee_sats(coll, MINT_FEE_BPS)
+                    and vid not in seen
+                    and entry.get("rolled_from") in (None, *seen))
+            except (KeyError, TypeError, ValueError):
+                ok = False
+            if isinstance(vid, str):
+                seen.add(vid)
+            if not ok:
+                bad.append(label)
+        return sorted(set(bad))
+
     def status(self):
         """Vaults plus oracle-pinning flags for legacy state."""
         pin = self.pinned_oracle_pubkey()
@@ -286,28 +348,37 @@ class Ledger:
         return {"entries": len(self.entries),
                 "pinned_oracle_pubkey": pin,
                 "invalid_party_key_vaults": sorted(set(invalid_party)),
+                "mint_record_mismatch_vaults":
+                    self.mint_record_mismatches(),
                 "oracle_unpinned_vaults": sorted(set(unpinned)),
                 "oracle_key_mismatch_vaults": sorted(set(mismatch)),
                 "vaults": self.vaults()}
 
     def vaults(self):
-        """Reconstruct every vault state by replaying the ledger."""
+        """Reconstruct every vault state by replaying the ledger.
+
+        Replay must not crash on a hand-edited record -- status()
+        flags it (mint_record_mismatches / invalid party keys)
+        instead. Missing mint fields replay as None and a
+        settle/roll naming no minted vault is skipped; the guards
+        in _open_vault/cross_check refuse to act on either.
+        """
         vaults = {}
         for entry in self.entries:
-            kind = entry["kind"]
-            if kind == "mint":
+            kind = entry.get("kind")
+            if kind == "mint" and isinstance(entry.get("vault_id"), str):
                 vaults[entry["vault_id"]] = {
                     "vault_id": entry["vault_id"],
-                    "currency": entry["currency"],
-                    "p0_cents": entry["p0_cents"],
-                    "mint_cents": entry["mint_cents"],
+                    "currency": entry.get("currency"),
+                    "p0_cents": entry.get("p0_cents"),
+                    "mint_cents": entry.get("mint_cents"),
                     "collateral_sats_per_side":
-                        entry["collateral_sats_per_side"],
-                    "total_sats": entry["total_sats"],
-                    "user_pubkey": entry["user_pubkey"],
-                    "hp_pubkey": entry["hp_pubkey"],
-                    "created_at": entry["created_at"],
-                    "maturity": entry["maturity"],
+                        entry.get("collateral_sats_per_side"),
+                    "total_sats": entry.get("total_sats"),
+                    "user_pubkey": entry.get("user_pubkey"),
+                    "hp_pubkey": entry.get("hp_pubkey"),
+                    "created_at": entry.get("created_at"),
+                    "maturity": entry.get("maturity"),
                     "status": "open",
                     "p0_source": entry.get("p0_source"),
                     "mint_fee_sats": entry.get("mint_fee_sats"),
@@ -315,11 +386,13 @@ class Ledger:
                     "settlement": None,
                 }
             elif kind in ("settle", "roll"):
-                vault = vaults[entry["vault_id"]]
+                vault = vaults.get(entry.get("vault_id"))
+                if vault is None:
+                    continue
                 vault["status"] = "settled" if kind == "settle" else "rolled"
-                vault["settlement"] = entry["settlement"]
+                vault["settlement"] = entry.get("settlement")
                 if kind == "roll":
-                    vault["rolled_into"] = entry["new_vault_id"]
+                    vault["rolled_into"] = entry.get("new_vault_id")
         return vaults
 
 
@@ -443,6 +516,11 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now):
 
 
 def _open_vault(ledger, vault_id):
+    if vault_id in ledger.mint_record_mismatches():
+        raise LifecycleError(
+            f"vault {vault_id} mint record does not re-derive from "
+            "its terms (vault id/collateral/total/maturity/fee); "
+            "refusing to close against an unverified record")
     vault = ledger.vaults().get(vault_id)
     if vault is None:
         raise LifecycleError(f"unknown vault {vault_id}")
@@ -529,6 +607,12 @@ def cross_check(ledger):
         raise LifecycleError(
             "cross-check needs one closed SATUSD and one closed "
             f"SATEUR vault; ledger has {sorted(closed) or 'none'}")
+    mismatched = [e["vault_id"] for e in closed.values()
+                  if e["vault_id"] in ledger.mint_record_mismatches()]
+    if mismatched:
+        raise LifecycleError(
+            f"cross-check vault(s) {mismatched} have mint records "
+            "that do not re-derive; refusing the comparison")
     usd, eur = closed["USD"]["settlement"], closed["EUR"]["settlement"]
     if usd["oracle_signed_at"] != eur["oracle_signed_at"]:
         raise LifecycleError(

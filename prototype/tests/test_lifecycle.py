@@ -3,6 +3,7 @@
 # code and a fixed test key, and every payout is checked against
 # the section 3.3 rows / PHASE1_PLAN.md WP6 numbers.
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -159,7 +160,11 @@ class LifecycleTest(unittest.TestCase):
                              oracle_pubkey=PUBKEY, now=NOW)
 
     def test_ledger_replay_and_tamper_detection(self):
-        vault = self.mint_eur()
+        self.ledger.pin_oracle(PUBKEY)
+        vault = lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
         lifecycle.roll(self.ledger, vault_id=vault["vault_id"],
                        attestation=signed_round(63_000.0),
                        oracle_pubkey=PUBKEY, now=NOW)
@@ -442,6 +447,96 @@ class OraclePinningTest(unittest.TestCase):
             ["ab" * 32])
         self.assertNotIn(vault["vault_id"],
                          self.ledger.status()["invalid_party_key_vaults"])
+
+    def rewrite_ledger(self, mutate):
+        """Edit entries and recompute the hash chain, as a hand
+        edit that knows the format would; returns a fresh Ledger."""
+        entries = [json.loads(line)
+                   for line in self.path.read_text().splitlines()]
+        mutate(entries)
+        prev = None
+        for entry in entries:
+            entry["prev_hash"] = prev
+            body = {k: v for k, v in entry.items() if k != "entry_hash"}
+            entry["entry_hash"] = hashlib.sha256(
+                lifecycle._canonical(body)).hexdigest()
+            prev = entry["entry_hash"]
+        self.path.write_text(
+            "\n".join(json.dumps(e, sort_keys=True) for e in entries)
+            + "\n")
+        return lifecycle.Ledger(self.path)
+
+    def test_inflated_mint_total_flagged_and_never_settles(self):
+        # The hash chain does not make a mint record true: inflate
+        # collateral/total 10x and recompute the chain, and before
+        # this guard settlement paid the HP 2,121,210 sats out of a
+        # 222,222-sat vault with no status flag. Now the record is
+        # re-derived, flagged, and settle/roll refuse unchanged.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        self.assertEqual(
+            self.ledger.status()["mint_record_mismatch_vaults"], [])
+
+        def inflate(entries):
+            mint = next(e for e in entries if e["kind"] == "mint")
+            mint["collateral_sats_per_side"] *= 10
+            mint["total_sats"] *= 10
+
+        ledger = self.rewrite_ledger(inflate)
+        self.assertEqual(ledger.status()["mint_record_mismatch_vaults"],
+                         [vault["vault_id"]])
+        before = len(ledger.entries)
+        for close in (lifecycle.settle, lifecycle.roll):
+            with self.assertRaises(lifecycle.LifecycleError):
+                close(ledger, vault_id=vault["vault_id"],
+                      attestation=signed_round(99_000.0),
+                      oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(len(ledger.entries), before)
+        self.assertEqual(ledger.vaults()[vault["vault_id"]]["status"],
+                         "open")
+
+    def test_mint_record_fields_rederive(self):
+        # Each recorded field must recompute from the terms: a
+        # swapped vault id, a moved maturity, a shaved mint fee, a
+        # bool P0, and a rolled_from naming no earlier mint all
+        # mismatch; the honest ledger (incl. a roll's second mint)
+        # stays clean, and a duplicate mint (replay would silently
+        # overwrite the first vault) is flagged too.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+        lifecycle.roll(self.ledger, vault_id=vault["vault_id"],
+                       attestation=signed_round(63_000.0),
+                       oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(
+            self.ledger.status()["mint_record_mismatch_vaults"], [])
+        honest = self.path.read_text()
+        edits = [
+            lambda m: m.update(vault_id="cd" * 32),
+            lambda m: m.update(maturity=m["maturity"] + 86_400),
+            lambda m: m.update(mint_fee_sats=0),
+            lambda m: m.update(p0_cents=True),
+            lambda m: m.update(rolled_from="ef" * 32),
+        ]
+        for edit in edits:
+            def mutate(entries, edit=edit):
+                edit(next(e for e in entries if e["kind"] == "mint"))
+
+            ledger = self.rewrite_ledger(mutate)
+            self.assertTrue(
+                ledger.status()["mint_record_mismatch_vaults"],
+                "mint edit not flagged")
+            self.path.write_text(honest)
+        ledger = lifecycle.Ledger(self.path)
+        duplicate = dict(next(e for e in ledger.entries
+                              if e["kind"] == "mint"))
+        for key in ("seq", "prev_hash", "entry_hash"):
+            duplicate.pop(key)
+        ledger.append(duplicate)
+        self.assertIn(vault["vault_id"],
+                      ledger.status()["mint_record_mismatch_vaults"])
 
 
 if __name__ == "__main__":

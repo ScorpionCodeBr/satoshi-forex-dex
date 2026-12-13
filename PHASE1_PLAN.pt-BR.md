@@ -412,6 +412,18 @@ confere prefixo, x < p e x^3+7 resíduo quadrático, além de usuário
 != HP; `VaultTerms::new` analisa as duas chaves com `secp256k1` e
 recusa chaves idênticas), e `status` sinaliza mints anteriores à
 proteção ou editados à mão como `invalid_party_key_vaults`.
+Re-derivação do registro de mint em 2026-12-13 (mais 2 testes no
+WP4, 42 no total incluindo os 8 do preflight): a cadeia de hashes
+não torna um registro de mint verdadeiro — inflar colateral/total
+10x e recalcular a cadeia repetia limpo e a liquidação pagava ao HP
+2.121.210 sats de um cofre de 222.222 sats, reproduzido antes da
+correção. Cada registro de mint agora se re-deriva no replay (id do
+cofre, colateral, total, maturidade, taxa de mint registrada; mints
+duplicados e `rolled_from` sem mint anterior divergem; registros
+legados julgados pelos campos que carregam), `status` sinaliza
+`mint_record_mismatch_vaults`, settle/roll/cross-check recusam um
+cofre divergente, e o replay não quebra mais com registro editado
+à mão.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -801,12 +813,16 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 32 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 42 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
 mint atestado, contabilidade de taxas, retirada na rolagem para
-cima e cross-check do WP6, 2026-12-12; 4 testes de fixação do oráculo, 2026-12-12; 1 recusa de rodada com janela spot, 2026-12-12; 1 teste de validação das chaves das partes, 2026-12-12). O que a Fase 1
+cima e cross-check do WP6, 2026-12-12; 4 testes de fixação do
+oráculo, 2026-12-12; 1 recusa de rodada com janela spot, 2026-12-12;
+1 teste de validação das chaves das partes, 2026-12-12; 8 testes de
+preflight do WP7; 2 testes de re-derivação do registro de mint,
+2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.
