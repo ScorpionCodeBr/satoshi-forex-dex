@@ -803,6 +803,46 @@ agregado (154 vB cada). A semente continua precisando ser
 aleatoriedade secreta nova por sessão, como em
 `presign_all_cets`.
 
+A troca da montagem agora tem codificação de fio/armazenamento,
+2026-12-13 (`tx.rs::encode_vault_pubnonces` /
+`decode_vault_pubnonces`, `encode_vault_partial_signatures` /
+`decode_vault_partial_signatures`, `encode_presigned_setup` /
+`decode_presigned_setup`, 3 testes — 76 testes Rust no total):
+os nonces, as parciais e o conjunto pré-assinado agregado
+existiam só como valores dentro do processo, então o fluxo
+bipartido não podia realmente atravessar entre máquinas, e a
+grade pré-assinada não podia ser persistida antes do broadcast
+do financiamento — um reinício depois do financiamento perderia
+todos os CETs e deixaria só o timelock do reembolso. Mesmo
+formato das mensagens de contrato da especificação DLC (uma
+assinatura adaptadora por CET mais a assinatura do reembolso, o
+recebedor reconstrói o conjunto de transações a partir dos
+termos combinados, o financiamento não é transmitido antes de
+segurar uma mensagem de assinatura válida), adaptado às
+assinaturas adaptadoras MuSig2/Schnorr e sem compatibilidade de
+fio com a especificação baseada em ECDSA. Binário de comprimento
+exato, magic `SFD1`, um byte de tipo e um cabeçalho vinculando
+os bytes a um cofre (e, para nonces/parciais, a um papel de
+parte): bytes de outro cofre ou da outra parte, confusão de
+tipo, truncamento, bytes sobrando, nonces inválidos ou repetidos
+e escalares parciais fora do intervalo são recusados pelo nome.
+Tamanhos medidos: nonces 19.970 bytes, parciais 9.702 bytes,
+montagem pré-assinada 19.796 bytes. A montagem armazenada
+carrega só o que não pode ser re-derivado (301 assinaturas
+adaptadoras + a assinatura do reembolso) mais os parâmetros
+públicos de reconstrução (chaves do anúncio do oráculo, outpoint
+do financiamento, taxa do CET, locktime e cotas de taxa do
+reembolso); a decodificação reconstrói pagamentos, transações e
+pontos adaptadores a partir dos termos e só devolve o conjunto
+depois que `verify_presigned_cets` + `verify_signed_refund` o
+aceitam, então assinaturas vizinhas trocadas, um byte corrompido
+e adulteração do cabeçalho (taxa, locktime, outpoint) são
+recusados na leitura, enquanto o financiamento ainda pode ser
+retido. Os testes executam a troca inteira só como bytes e
+concluem o CET atestado de +10% e o reembolso a partir do
+conjunto recarregado (154 vB cada). Nenhum material secreto na
+codificação.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1048,7 +1088,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3 (73 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3 (76 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

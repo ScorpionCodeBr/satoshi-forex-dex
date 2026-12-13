@@ -269,6 +269,26 @@ prototype/
   `verify_signed_refund` before return. `sign` consumes the
   session, so secret nonces sign exactly once; the seed must be
   fresh secret randomness per session.
+- **Setup wire/storage encoding done 2026-12-13**
+  (`sfd-vault/src/tx.rs::encode_vault_pubnonces` /
+  `decode_vault_pubnonces`, `encode_vault_partial_signatures` /
+  `decode_vault_partial_signatures`, `encode_presigned_setup` /
+  `decode_presigned_setup`, 3 tests — 76 Rust total): the
+  nonces, partials, and aggregated pre-signed set existed only
+  in-process, so the exchange could not cross machines and the
+  grid could not be persisted before funding (a restart after
+  funding would lose every CET, leaving only the refund
+  timelock). Exact-length `SFD1` binary bound to vault and party
+  role (nonces 19,970 bytes, partials 9,702, pre-signed setup
+  19,796); wrong vault/role, kind confusion, truncation,
+  trailing bytes, invalid/repeated nonces, and out-of-range
+  partials refused. The stored setup keeps only the 301 adaptor
+  signatures + refund signature and public rebuild parameters;
+  decoding rebuilds from the terms and returns only after
+  `verify_presigned_cets` + `verify_signed_refund` accept, so
+  swapped/corrupted signatures and header tampering refuse at
+  load. Whole exchange tested as bytes only; attested CET and
+  refund complete from the reloaded set. No secret material.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

@@ -734,6 +734,42 @@ tests, and the attested +10% CET and the refund complete from
 the aggregated set (154 vB each). The seed must still be fresh
 secret randomness per session, as with `presign_all_cets`.
 
+The setup exchange now has a wire/storage encoding, 2026-12-13
+(`tx.rs::encode_vault_pubnonces` / `decode_vault_pubnonces`,
+`encode_vault_partial_signatures` /
+`decode_vault_partial_signatures`, `encode_presigned_setup` /
+`decode_presigned_setup`, 3 tests — 76 Rust total): the nonces,
+partials, and aggregated pre-signed set existed only as
+in-process values, so the two-party flow could not actually
+cross between machines, and the pre-signed grid could not be
+persisted before the funding broadcast — a restart after
+funding would lose every CET and leave only the refund
+timelock. Same shape as the DLC specification's contract
+messages (one adaptor signature per CET plus the refund
+signature, the receiver rebuilds the transaction set from the
+agreed terms, funding does not broadcast before a valid sign
+message is held), adapted to MuSig2/Schnorr adaptor signatures
+and not wire-compatible with the ECDSA-based specification.
+Exact-length binary, magic `SFD1`, a kind byte, and a header
+binding the bytes to one vault (and, for nonces/partials, one
+party role): another vault's or the other party's bytes, kind
+confusion, truncation, trailing bytes, invalid or repeated
+nonces, and out-of-range partial scalars are refused by name.
+Measured sizes: nonces 19,970 bytes, partials 9,702 bytes,
+pre-signed setup 19,796 bytes. The stored setup carries only
+what cannot be re-derived (301 adaptor signatures + the refund
+signature) plus the public rebuild parameters (oracle
+announcement keys, funding outpoint, CET fee, refund locktime
+and fee shares); decoding rebuilds payouts, transactions, and
+adaptor points from the terms and returns the set only after
+`verify_presigned_cets` + `verify_signed_refund` accept it, so
+swapped neighbouring signatures, a corrupted byte, and header
+tampering (fee, locktime, outpoint) are refused at load, while
+funding can still be withheld. Tests run the whole exchange as
+bytes only and complete the attested +10% CET and the refund
+from the reloaded set (154 vB each). No secret material in the
+encoding.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -954,7 +990,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3 (73 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3 (76 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

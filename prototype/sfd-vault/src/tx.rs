@@ -48,8 +48,8 @@ use musig2::adaptor::{
 use musig2::secp::{MaybeScalar, Point, Scalar};
 use musig2::{
     aggregate_partial_signatures as aggregate_plain_partials, sign_partial as sign_partial_plain,
-    verify_partial as verify_partial_plain, AdaptorSignature, AggNonce, KeyAggContext,
-    LiftedSignature, PartialSignature, PubNonce, SecNonce,
+    verify_partial as verify_partial_plain, AdaptorSignature, AggNonce, BinaryEncoding,
+    KeyAggContext, LiftedSignature, PartialSignature, PubNonce, SecNonce,
 };
 use secp256k1::{Keypair, PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
 use sha2::{Digest, Sha256};
@@ -2735,6 +2735,455 @@ pub fn aggregate_vault_signatures(
         hp_fee_sats,
     )?;
     Ok((presigned, refund, refund_sig))
+}
+
+/// Wire/storage encoding for the vault-setup exchange, 2026-12-13:
+/// until now `VaultPubNonces`, `VaultPartialSignatures`, and the
+/// aggregated pre-signed set existed only as in-process values, so
+/// the two-party flow could not actually cross between machines,
+/// and the pre-signed CET grid could not be persisted before the
+/// funding broadcast — a process restart after funding would lose
+/// every CET and leave only the refund timelock. This is the same
+/// shape the DLC specification's contract messages use (the
+/// accept/sign messages carry one adaptor signature per CET plus
+/// the refund signature, the receiver rebuilds the transaction set
+/// from the agreed terms, and funding must not broadcast before a
+/// valid sign message is held), adapted to this prototype's
+/// MuSig2/Schnorr adaptor signatures; it is not wire-compatible
+/// with the ECDSA-based DLC specification.
+///
+/// Format (all integers big-endian, exact length, no optional or
+/// trailing fields): magic `SFD1`, one kind byte (1 = public
+/// nonces, 2 = partial signatures, 3 = pre-signed setup), then a
+/// header binding the bytes to one vault (and, for kinds 1-2, one
+/// party role), then fixed-size records in grid order. Decoding
+/// is fail-closed: wrong magic/kind, another vault's id, the other
+/// party's role byte, a truncated or over-long buffer, an invalid
+/// or repeated public nonce, and an out-of-range partial scalar
+/// are all refused by name. Kind 3 stores only what cannot be
+/// re-derived — the 301 adaptor signatures (65 bytes each) and the
+/// refund signature (64 bytes) — plus the public parameters needed
+/// to rebuild (oracle announcement keys, funding outpoint, CET fee,
+/// refund locktime and fee shares); payouts, transactions, and
+/// adaptor points are rebuilt from the terms, and the decoded set
+/// is returned only after `verify_presigned_cets` and
+/// `verify_signed_refund` accept it, so a corrupted or swapped
+/// stored signature is refused at load, not at settlement. The
+/// encoding carries no secret material.
+const SETUP_MAGIC: &[u8; 4] = b"SFD1";
+const SETUP_KIND_PUBNONCES: u8 = 1;
+const SETUP_KIND_PARTIALS: u8 = 2;
+const SETUP_KIND_PRESIGNED: u8 = 3;
+
+fn party_tag(party: RollParty) -> u8 {
+    match party {
+        RollParty::User => 0,
+        RollParty::Hp => 1,
+    }
+}
+
+fn party_name(party: RollParty) -> &'static str {
+    match party {
+        RollParty::User => "user",
+        RollParty::Hp => "HP",
+    }
+}
+
+/// The shared header of a kind-1/2 setup message: magic, kind,
+/// vault id, party role. 38 bytes.
+fn setup_party_header(kind: u8, party: RollParty, terms: &VaultTerms) -> Vec<u8> {
+    let mut out = Vec::with_capacity(38);
+    out.extend_from_slice(SETUP_MAGIC);
+    out.push(kind);
+    out.extend_from_slice(&terms.vault_id);
+    out.push(party_tag(party));
+    out
+}
+
+fn check_setup_party_header(
+    bytes: &[u8],
+    kind: u8,
+    what: &str,
+    party: RollParty,
+    terms: &VaultTerms,
+    expected_len: usize,
+) -> Result<(), TxError> {
+    if bytes.len() != expected_len {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is {} bytes, the exact encoding is {expected_len}",
+            bytes.len()
+        )));
+    }
+    if &bytes[..4] != SETUP_MAGIC {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message does not start with the SFD1 magic"
+        )));
+    }
+    if bytes[4] != kind {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message carries kind byte {}, expected {kind}",
+            bytes[4]
+        )));
+    }
+    if bytes[5..37] != terms.vault_id {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is bound to a different vault id"
+        )));
+    }
+    if bytes[37] != party_tag(party) {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is bound to the other party's role, not the {}",
+            party_name(party)
+        )));
+    }
+    Ok(())
+}
+
+/// Encode one party's public nonces (the round-1 setup message)
+/// for transport or storage, bound to this vault and party role.
+/// Refuses a nonce set `sign`/`aggregate_vault_signatures` would
+/// refuse (wrong count, invalid or repeated nonce) rather than
+/// encoding garbage for the counterparty to reject.
+pub fn encode_vault_pubnonces(
+    party: RollParty,
+    terms: &VaultTerms,
+    nonces: &VaultPubNonces,
+) -> Result<Vec<u8>, TxError> {
+    parse_pubnonces(nonces, party_name(party))?;
+    let mut out = setup_party_header(SETUP_KIND_PUBNONCES, party, terms);
+    for nonce in nonces.cet.iter().chain([&nonces.refund]) {
+        out.extend_from_slice(nonce);
+    }
+    Ok(out)
+}
+
+/// Decode a received round-1 message. The caller states which
+/// vault and which party it expects; bytes bound to another vault
+/// or role, or carrying an invalid/repeated nonce, are refused
+/// before they can reach `VaultSigningSession::sign`.
+pub fn decode_vault_pubnonces(
+    bytes: &[u8],
+    party: RollParty,
+    terms: &VaultTerms,
+) -> Result<VaultPubNonces, TxError> {
+    let expected_len = 38 + (crate::cet::CET_COUNT + 1) * 66;
+    check_setup_party_header(
+        bytes,
+        SETUP_KIND_PUBNONCES,
+        "public-nonce",
+        party,
+        terms,
+        expected_len,
+    )?;
+    let mut cet = Vec::with_capacity(crate::cet::CET_COUNT);
+    for i in 0..crate::cet::CET_COUNT {
+        let start = 38 + i * 66;
+        cet.push(
+            bytes[start..start + 66]
+                .try_into()
+                .expect("66-byte nonce slice"),
+        );
+    }
+    let refund_start = 38 + crate::cet::CET_COUNT * 66;
+    let nonces = VaultPubNonces {
+        cet,
+        refund: bytes[refund_start..refund_start + 66]
+            .try_into()
+            .expect("66-byte nonce slice"),
+    };
+    parse_pubnonces(&nonces, party_name(party))?;
+    Ok(nonces)
+}
+
+fn check_partial_scalars(
+    party: RollParty,
+    partials: &VaultPartialSignatures,
+) -> Result<(), TxError> {
+    if partials.cet.len() != crate::cet::CET_COUNT {
+        return Err(TxError::InvalidTransaction(format!(
+            "{} partial signatures hold {} CET partials, the grid needs {}",
+            party_name(party),
+            partials.cet.len(),
+            crate::cet::CET_COUNT
+        )));
+    }
+    for (i, bytes) in partials.cet.iter().chain([&partials.refund]).enumerate() {
+        MaybeScalar::from_slice(bytes).map_err(|e| {
+            let what = if i < crate::cet::CET_COUNT {
+                format!("step {i}")
+            } else {
+                "refund".to_string()
+            };
+            TxError::InvalidKeys(format!(
+                "{} {what} partial signature is invalid: {e}",
+                party_name(party)
+            ))
+        })?;
+    }
+    Ok(())
+}
+
+/// Encode one party's partial signatures (the round-2 setup
+/// message), bound to this vault and party role.
+pub fn encode_vault_partial_signatures(
+    party: RollParty,
+    terms: &VaultTerms,
+    partials: &VaultPartialSignatures,
+) -> Result<Vec<u8>, TxError> {
+    check_partial_scalars(party, partials)?;
+    let mut out = setup_party_header(SETUP_KIND_PARTIALS, party, terms);
+    for partial in partials.cet.iter().chain([&partials.refund]) {
+        out.extend_from_slice(partial);
+    }
+    Ok(out)
+}
+
+/// Decode a received round-2 message, with the same binding and
+/// fail-closed checks as `decode_vault_pubnonces`. A decoded
+/// partial is only a well-formed scalar; that it is this party's
+/// signature over the agreed CETs is still proven by
+/// `aggregate_vault_signatures` before anything is accepted.
+pub fn decode_vault_partial_signatures(
+    bytes: &[u8],
+    party: RollParty,
+    terms: &VaultTerms,
+) -> Result<VaultPartialSignatures, TxError> {
+    let expected_len = 38 + (crate::cet::CET_COUNT + 1) * 32;
+    check_setup_party_header(
+        bytes,
+        SETUP_KIND_PARTIALS,
+        "partial-signature",
+        party,
+        terms,
+        expected_len,
+    )?;
+    let mut cet = Vec::with_capacity(crate::cet::CET_COUNT);
+    for i in 0..crate::cet::CET_COUNT {
+        let start = 38 + i * 32;
+        cet.push(
+            bytes[start..start + 32]
+                .try_into()
+                .expect("32-byte partial slice"),
+        );
+    }
+    let refund_start = 38 + crate::cet::CET_COUNT * 32;
+    let partials = VaultPartialSignatures {
+        cet,
+        refund: bytes[refund_start..refund_start + 32]
+            .try_into()
+            .expect("32-byte partial slice"),
+    };
+    check_partial_scalars(party, &partials)?;
+    Ok(partials)
+}
+
+/// A decoded pre-signed setup (kind 3): the verified CET grid and
+/// co-signed refund, plus the public parameters they were rebuilt
+/// from, ready for `complete_cet` / `complete_signed_refund` at
+/// settlement.
+#[derive(Debug, Clone)]
+pub struct PresignedSetup {
+    pub presigned: Vec<PresignedCet>,
+    pub refund: Transaction,
+    pub refund_sig: LiftedSignature,
+    pub oracle_pk: PublicKey,
+    pub oracle_nonce_pk: PublicKey,
+    pub funding_outpoint: OutPoint,
+    pub fee_sats: u64,
+    pub refund_locktime: u32,
+    pub user_fee_sats: u64,
+    pub hp_fee_sats: u64,
+}
+
+/// Encode the aggregated pre-signed setup for storage (or for
+/// handing the whole set to the counterparty) before the funding
+/// transaction is broadcast. The set is verified first: an
+/// unverified grid or refund signature is refused rather than
+/// persisted as if it were the agreed exit.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_presigned_setup(
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    presigned: &[PresignedCet],
+    refund_sig: &LiftedSignature,
+) -> Result<Vec<u8>, TxError> {
+    let funding_txout = expected_funding_txout(terms)?;
+    verify_presigned_cets(
+        presigned,
+        oracle_pk,
+        oracle_nonce_pk,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        fee_sats,
+    )?;
+    let refund = refund_tx(
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    verify_signed_refund(
+        &refund,
+        refund_sig,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    let mut out = Vec::new();
+    out.extend_from_slice(SETUP_MAGIC);
+    out.push(SETUP_KIND_PRESIGNED);
+    out.extend_from_slice(&terms.vault_id);
+    out.extend_from_slice(&oracle_pk.serialize());
+    out.extend_from_slice(&oracle_nonce_pk.serialize());
+    out.extend_from_slice(&funding_outpoint.txid.to_byte_array());
+    out.extend_from_slice(&funding_outpoint.vout.to_be_bytes());
+    out.extend_from_slice(&fee_sats.to_be_bytes());
+    out.extend_from_slice(&refund_locktime.to_be_bytes());
+    out.extend_from_slice(&user_fee_sats.to_be_bytes());
+    out.extend_from_slice(&hp_fee_sats.to_be_bytes());
+    for cet in presigned {
+        out.extend_from_slice(&cet.adaptor_sig.to_bytes());
+    }
+    out.extend_from_slice(&refund_sig.to_bytes());
+    Ok(out)
+}
+
+/// Decode a stored pre-signed setup for this vault. Everything
+/// re-derivable is rebuilt from the terms and the header
+/// parameters, and the result is returned only after the
+/// secret-free receiving gates accept the whole grid and the
+/// refund: a swapped, corrupted, or foreign signature, a tampered
+/// fee/locktime/outpoint/oracle key in the header, and a truncated
+/// or over-long buffer are all refused here, while the funding
+/// transaction can still be withheld — not at settlement, when
+/// the CET is the only exit.
+pub fn decode_presigned_setup(bytes: &[u8], terms: &VaultTerms) -> Result<PresignedSetup, TxError> {
+    // Header: magic 4 + kind 1 + vault id 32 + oracle keys 33+33
+    // + funding txid 32 + vout 4 + fee 8 + locktime 4 + fees 8+8.
+    const HEADER_LEN: usize = 4 + 1 + 32 + 33 + 33 + 32 + 4 + 8 + 4 + 8 + 8;
+    let expected_len = HEADER_LEN + crate::cet::CET_COUNT * 65 + 64;
+    if bytes.len() != expected_len {
+        return Err(TxError::InvalidTransaction(format!(
+            "pre-signed setup is {} bytes, the exact encoding is {expected_len}",
+            bytes.len()
+        )));
+    }
+    if &bytes[..4] != SETUP_MAGIC {
+        return Err(TxError::InvalidTransaction(
+            "pre-signed setup does not start with the SFD1 magic".to_string(),
+        ));
+    }
+    if bytes[4] != SETUP_KIND_PRESIGNED {
+        return Err(TxError::InvalidTransaction(format!(
+            "pre-signed setup carries kind byte {}, expected {SETUP_KIND_PRESIGNED}",
+            bytes[4]
+        )));
+    }
+    if bytes[5..37] != terms.vault_id {
+        return Err(TxError::InvalidTransaction(
+            "pre-signed setup is bound to a different vault id".to_string(),
+        ));
+    }
+    let oracle_pk = PublicKey::from_slice(&bytes[37..70]).map_err(|e| {
+        TxError::InvalidKeys(format!("stored oracle key is not a curve point: {e}"))
+    })?;
+    let oracle_nonce_pk = PublicKey::from_slice(&bytes[70..103]).map_err(|e| {
+        TxError::InvalidKeys(format!("stored oracle nonce key is not a curve point: {e}"))
+    })?;
+    check_oracle_announcement_keys(&oracle_pk, &oracle_nonce_pk)?;
+    let txid_bytes: [u8; 32] = bytes[103..135].try_into().expect("32-byte txid slice");
+    let funding_outpoint = OutPoint {
+        txid: bitcoin::Txid::from_byte_array(txid_bytes),
+        vout: u32::from_be_bytes(bytes[135..139].try_into().expect("4-byte vout slice")),
+    };
+    let fee_sats = u64::from_be_bytes(bytes[139..147].try_into().expect("8-byte fee slice"));
+    let refund_locktime =
+        u32::from_be_bytes(bytes[147..151].try_into().expect("4-byte locktime slice"));
+    let user_fee_sats = u64::from_be_bytes(bytes[151..159].try_into().expect("8-byte fee slice"));
+    let hp_fee_sats = u64::from_be_bytes(bytes[159..167].try_into().expect("8-byte fee slice"));
+    debug_assert_eq!(HEADER_LEN, 167);
+
+    let funding_txout = expected_funding_txout(terms)?;
+    let inputs = cet_signing_inputs(
+        terms,
+        &oracle_pk,
+        &oracle_nonce_pk,
+        funding_outpoint,
+        &funding_txout,
+        fee_sats,
+    )?;
+    let mut presigned = Vec::with_capacity(inputs.len());
+    for (i, (payout, tx, _sighash, adaptor_point, fee)) in inputs.into_iter().enumerate() {
+        let start = HEADER_LEN + i * 65;
+        let adaptor_sig = AdaptorSignature::from_bytes(&bytes[start..start + 65]).map_err(|e| {
+            TxError::InvalidKeys(format!(
+                "stored adaptor signature at step {} is malformed: {e:?}",
+                payout.step
+            ))
+        })?;
+        presigned.push(PresignedCet {
+            payout,
+            tx,
+            adaptor_sig,
+            adaptor_point,
+            fee_sats: fee,
+        });
+    }
+    let refund_sig_start = HEADER_LEN + crate::cet::CET_COUNT * 65;
+    let refund_sig = LiftedSignature::from_bytes(&bytes[refund_sig_start..]).map_err(|e| {
+        TxError::InvalidKeys(format!("stored refund signature is malformed: {e:?}"))
+    })?;
+    let refund = refund_tx(
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    verify_presigned_cets(
+        &presigned,
+        &oracle_pk,
+        &oracle_nonce_pk,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        fee_sats,
+    )?;
+    verify_signed_refund(
+        &refund,
+        &refund_sig,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    Ok(PresignedSetup {
+        presigned,
+        refund,
+        refund_sig,
+        oracle_pk,
+        oracle_nonce_pk,
+        funding_outpoint,
+        fee_sats,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    })
 }
 
 #[cfg(test)]
@@ -5643,5 +6092,279 @@ mod tests {
         let mut garbage = hp_partials.clone();
         garbage.cet[120] = [0xff; 32];
         assert!(aggregate(&user_nonces, &hp_nonces, &user_partials, &garbage).is_err());
+    }
+
+    #[test]
+    fn setup_exchange_and_persistence_round_trip_through_bytes() {
+        // The whole two-party setup crosses as bytes only, as it
+        // would between two machines: round-1 nonces, round-2
+        // partials, then the aggregated set is stored and reloaded
+        // (as after a restart) before the attested CET and the
+        // refund are completed from the reloaded bytes.
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let (user_session, user_nonces) = begin_vault_signing(
+            RollParty::User,
+            &secret(1),
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            [0xb1; 32],
+        )
+        .expect("user session begins");
+        let (hp_session, hp_nonces) = begin_vault_signing(
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            [0xb2; 32],
+        )
+        .expect("HP session begins");
+        let user_nonce_bytes =
+            encode_vault_pubnonces(RollParty::User, &terms, &user_nonces).expect("encode nonces");
+        let hp_nonce_bytes =
+            encode_vault_pubnonces(RollParty::Hp, &terms, &hp_nonces).expect("encode nonces");
+        assert_eq!(user_nonce_bytes.len(), 38 + 302 * 66);
+        let user_nonces_rx =
+            decode_vault_pubnonces(&user_nonce_bytes, RollParty::User, &terms).expect("decode");
+        let hp_nonces_rx =
+            decode_vault_pubnonces(&hp_nonce_bytes, RollParty::Hp, &terms).expect("decode");
+        assert_eq!(user_nonces_rx, user_nonces);
+        assert_eq!(hp_nonces_rx, hp_nonces);
+
+        let user_partials = user_session.sign(&hp_nonces_rx).expect("user partials");
+        let hp_partials = hp_session.sign(&user_nonces_rx).expect("HP partials");
+        let user_partial_bytes =
+            encode_vault_partial_signatures(RollParty::User, &terms, &user_partials)
+                .expect("encode partials");
+        let hp_partial_bytes = encode_vault_partial_signatures(RollParty::Hp, &terms, &hp_partials)
+            .expect("encode partials");
+        assert_eq!(user_partial_bytes.len(), 38 + 302 * 32);
+        let user_partials_rx =
+            decode_vault_partial_signatures(&user_partial_bytes, RollParty::User, &terms)
+                .expect("decode partials");
+        let hp_partials_rx =
+            decode_vault_partial_signatures(&hp_partial_bytes, RollParty::Hp, &terms)
+                .expect("decode partials");
+        assert_eq!(user_partials_rx, user_partials);
+        assert_eq!(hp_partials_rx, hp_partials);
+
+        let (presigned, _refund, refund_sig) = aggregate_vault_signatures(
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            &user_nonces_rx,
+            &hp_nonces_rx,
+            &user_partials_rx,
+            &hp_partials_rx,
+        )
+        .expect("aggregation from decoded bytes");
+        let stored = encode_presigned_setup(
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            200,
+            1_800_000_000,
+            100,
+            100,
+            &presigned,
+            &refund_sig,
+        )
+        .expect("encode pre-signed setup");
+        assert_eq!(stored.len(), 167 + 301 * 65 + 64);
+        let loaded = decode_presigned_setup(&stored, &terms).expect("reload stored setup");
+        assert_eq!(loaded.presigned.len(), 301);
+        assert_eq!(loaded.funding_outpoint, funding_outpoint());
+        assert_eq!(loaded.fee_sats, 200);
+        assert_eq!(loaded.refund_locktime, 1_800_000_000);
+        for (reloaded, original) in loaded.presigned.iter().zip(presigned.iter()) {
+            assert_eq!(reloaded.payout, original.payout);
+            assert_eq!(reloaded.tx, original.tx);
+            assert_eq!(reloaded.adaptor_point, original.adaptor_point);
+            assert_eq!(reloaded.fee_sats, original.fee_sats);
+            assert_eq!(
+                reloaded.adaptor_sig.to_bytes(),
+                original.adaptor_sig.to_bytes()
+            );
+        }
+        // Settlement and the refund complete from the reloaded set.
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &loaded.presigned[120].payout,
+        )
+        .expect("attestation secret exists");
+        let completed = complete_cet(
+            &loaded.presigned[120],
+            &terms,
+            &loaded.oracle_pk,
+            &loaded.oracle_nonce_pk,
+            loaded.funding_outpoint,
+            &funding,
+            loaded.fee_sats,
+            &revealed,
+        )
+        .expect("attested CET completes from stored bytes");
+        assert_eq!(completed.vsize(), 154);
+        assert_eq!(
+            completed.output[0].value.to_sat(),
+            loaded.presigned[120].payout.user_sats
+        );
+        let completed_refund = complete_signed_refund(
+            &loaded.refund,
+            &loaded.refund_sig,
+            &terms,
+            loaded.funding_outpoint,
+            &funding,
+            loaded.refund_locktime,
+            loaded.user_fee_sats,
+            loaded.hp_fee_sats,
+        )
+        .expect("refund completes from stored bytes");
+        assert_eq!(completed_refund.vsize(), 154);
+    }
+
+    #[test]
+    fn setup_message_decode_refuses_tampering_and_confusion() {
+        let terms = satusd_prototype();
+        let other = sateur_prototype();
+        let (_p, _r, _s, _f, user_nonces, hp_nonces, user_partials, _hp_partials) =
+            two_party_setup(&terms);
+        let nonce_bytes =
+            encode_vault_pubnonces(RollParty::User, &terms, &user_nonces).expect("encode");
+        let partial_bytes =
+            encode_vault_partial_signatures(RollParty::User, &terms, &user_partials)
+                .expect("encode");
+        // Bound to the other party's role.
+        assert!(decode_vault_pubnonces(&nonce_bytes, RollParty::Hp, &terms).is_err());
+        assert!(decode_vault_partial_signatures(&partial_bytes, RollParty::Hp, &terms).is_err());
+        // Bound to another vault.
+        assert!(decode_vault_pubnonces(&nonce_bytes, RollParty::User, &other).is_err());
+        // Kind confusion: nonces fed to the partial decoder and back.
+        assert!(decode_vault_partial_signatures(&nonce_bytes, RollParty::User, &terms).is_err());
+        assert!(decode_vault_pubnonces(&partial_bytes, RollParty::User, &terms).is_err());
+        // Truncated and over-long buffers.
+        assert!(decode_vault_pubnonces(
+            &nonce_bytes[..nonce_bytes.len() - 1],
+            RollParty::User,
+            &terms
+        )
+        .is_err());
+        let mut over_long = nonce_bytes.clone();
+        over_long.push(0);
+        assert!(decode_vault_pubnonces(&over_long, RollParty::User, &terms).is_err());
+        // Garbage nonce point and a repeated nonce inside the bytes.
+        let mut garbage = nonce_bytes.clone();
+        garbage[38..38 + 66].copy_from_slice(&[0xff; 66]);
+        assert!(decode_vault_pubnonces(&garbage, RollParty::User, &terms).is_err());
+        let mut repeated = nonce_bytes.clone();
+        let first: Vec<u8> = repeated[38..38 + 66].to_vec();
+        repeated[38 + 66..38 + 132].copy_from_slice(&first);
+        assert!(decode_vault_pubnonces(&repeated, RollParty::User, &terms).is_err());
+        // Out-of-range partial scalar.
+        let mut bad_scalar = partial_bytes.clone();
+        bad_scalar[38..38 + 32].copy_from_slice(&[0xff; 32]);
+        assert!(decode_vault_partial_signatures(&bad_scalar, RollParty::User, &terms).is_err());
+        // Encoding refuses what decoding would: truncated sets and
+        // the HP's nonces under the user's role are still encodable
+        // only as their own role, and a short set never encodes.
+        let mut truncated = hp_nonces.clone();
+        truncated.cet.pop();
+        assert!(encode_vault_pubnonces(RollParty::Hp, &terms, &truncated).is_err());
+        let mut truncated_partials = user_partials.clone();
+        truncated_partials.cet.pop();
+        assert!(
+            encode_vault_partial_signatures(RollParty::User, &terms, &truncated_partials).is_err()
+        );
+    }
+
+    #[test]
+    fn presigned_setup_storage_refuses_tampering() {
+        let terms = sateur_prototype();
+        let (presigned, _refund, refund_sig, _funding, ..) = two_party_setup(&terms);
+        let stored = encode_presigned_setup(
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            200,
+            1_800_000_000,
+            100,
+            100,
+            &presigned,
+            &refund_sig,
+        )
+        .expect("encode pre-signed setup");
+        assert!(decode_presigned_setup(&stored, &terms).is_ok());
+        // Another vault's terms.
+        assert!(decode_presigned_setup(&stored, &satusd_prototype()).is_err());
+        // Truncated / over-long.
+        assert!(decode_presigned_setup(&stored[..stored.len() - 1], &terms).is_err());
+        let mut over_long = stored.clone();
+        over_long.push(0);
+        assert!(decode_presigned_setup(&over_long, &terms).is_err());
+        // Neighbouring steps' adaptor signatures swapped in storage.
+        let mut swapped = stored.clone();
+        let step120: Vec<u8> = swapped[167 + 120 * 65..167 + 121 * 65].to_vec();
+        let step121: Vec<u8> = swapped[167 + 121 * 65..167 + 122 * 65].to_vec();
+        swapped[167 + 120 * 65..167 + 121 * 65].copy_from_slice(&step121);
+        swapped[167 + 121 * 65..167 + 122 * 65].copy_from_slice(&step120);
+        assert!(decode_presigned_setup(&swapped, &terms).is_err());
+        // One corrupted byte inside an adaptor signature.
+        let mut corrupted = stored.clone();
+        corrupted[167 + 120 * 65 + 40] ^= 1;
+        assert!(decode_presigned_setup(&corrupted, &terms).is_err());
+        // Header tampering: CET fee 200 -> 201, refund locktime
+        // moved earlier, funding vout changed. Each rebuilds a
+        // different transaction than the signatures cover.
+        let mut fee_tampered = stored.clone();
+        fee_tampered[146] = 201;
+        assert!(decode_presigned_setup(&fee_tampered, &terms).is_err());
+        let mut locktime_tampered = stored.clone();
+        locktime_tampered[147] ^= 1;
+        assert!(decode_presigned_setup(&locktime_tampered, &terms).is_err());
+        let mut outpoint_tampered = stored.clone();
+        outpoint_tampered[138] ^= 1;
+        assert!(decode_presigned_setup(&outpoint_tampered, &terms).is_err());
+        // Encoding an unverified set is refused: the refund
+        // signature of a different locktime never gets persisted.
+        let (_p2, _r2, other_refund_sig, ..) = two_party_setup(&terms);
+        let mut wrong_sig = other_refund_sig.to_bytes();
+        wrong_sig[40] ^= 1;
+        let wrong_sig = LiftedSignature::from_bytes(&wrong_sig).expect("still a scalar");
+        assert!(encode_presigned_setup(
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            200,
+            1_800_000_000,
+            100,
+            100,
+            &presigned,
+            &wrong_sig,
+        )
+        .is_err());
     }
 }
