@@ -773,6 +773,36 @@ chama; não prova que eles existem ou estão não gastos, então cada
 lado deve tirar as próprias entradas da própria carteira ou da
 visão da cadeia corroborada, nunca copiá-las do PSBT recebido.
 
+A própria co-assinatura da montagem agora é bipartida, 2026-12-13
+(`tx.rs::begin_vault_signing` / `VaultSigningSession::sign` /
+`aggregate_vault_signatures`, 3 testes — 73 testes Rust no total):
+`presign_all_cets` e `sign_refund_tx` seguravam os segredos das
+duas partes num processo só, então a troca real da montagem —
+nenhum lado segura o segredo do outro — não tinha caminho de
+código, só portões de recebimento para um conjunto assinado de
+algum jeito. Cada parte agora começa uma sessão só com o próprio
+segredo (papel conferido contra os termos; saída de
+financiamento, paridade do anúncio do oráculo e parâmetros do
+reembolso validados antes de qualquer nonce existir), envia 302
+nonces públicos (301 passos de CET + reembolso, 66 bytes cada) e
+assina parcialmente contra os nonces públicos da contraparte; a
+sessão é vinculada aos termos/taxa/reembolso combinados e
+re-deriva cada sighash e ponto de resultado, então a única
+entrada da contraparte são nonces — um conjunto copiado,
+repetido, truncado ou lixo é recusado, e `sign` consome a sessão,
+de modo que seus nonces secretos assinam exatamente uma vez. A
+agregação não precisa de segredo nenhum: cada parcial é
+verificada contra a chave e o nonce da sua parte (a parcial do
+passo vizinho, as parciais do usuário apresentadas como do HP,
+conjuntos de nonces trocados e uma parcial de CET no lugar do
+reembolso são recusados por parte e passo), e o resultado passa
+por `verify_presigned_cets` + `verify_signed_refund` antes de ser
+devolvido. Os dois cofres executam a troca completa nos testes, e
+o CET atestado de +10% e o reembolso concluem a partir do conjunto
+agregado (154 vB cada). A semente continua precisando ser
+aleatoriedade secreta nova por sessão, como em
+`presign_all_cets`.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1018,7 +1048,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2 (70 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3 (73 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

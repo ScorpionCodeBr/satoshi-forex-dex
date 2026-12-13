@@ -41,8 +41,16 @@ use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
 use bitcoin::taproot::TaprootSpendInfo;
 use bitcoin::{absolute::LockTime, transaction::Version};
 use bitcoin::{Address, Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut};
-use musig2::secp::{Point, Scalar};
-use musig2::{AdaptorSignature, KeyAggContext, LiftedSignature};
+use musig2::adaptor::{
+    aggregate_partial_signatures as aggregate_adaptor_partials,
+    sign_partial as sign_partial_adaptor, verify_partial as verify_partial_adaptor,
+};
+use musig2::secp::{MaybeScalar, Point, Scalar};
+use musig2::{
+    aggregate_partial_signatures as aggregate_plain_partials, sign_partial as sign_partial_plain,
+    verify_partial as verify_partial_plain, AdaptorSignature, AggNonce, KeyAggContext,
+    LiftedSignature, PartialSignature, PubNonce, SecNonce,
+};
 use secp256k1::{Keypair, PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
 use sha2::{Digest, Sha256};
 
@@ -2213,6 +2221,520 @@ pub fn sign_roll_withdraw_as_party(
         terms,
     )?;
     Ok((tx, reopened))
+}
+
+/// One party's public MuSig2 nonces for the whole vault setup: one
+/// per CET step (301, in grid order) plus one for the refund. This
+/// is the round-1 message each party sends the other; it carries no
+/// secret material. 66 bytes each (the two compressed nonce points).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultPubNonces {
+    pub cet: Vec<[u8; 66]>,
+    pub refund: [u8; 66],
+}
+
+/// One party's partial signatures for the whole vault setup: one
+/// adaptor partial per CET step (301, in grid order) plus one plain
+/// partial for the refund. The round-2 message; 32 bytes each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VaultPartialSignatures {
+    pub cet: Vec<[u8; 32]>,
+    pub refund: [u8; 32],
+}
+
+/// The rebuilt signing inputs for the CET grid: payout row,
+/// transaction, BIP-341 sighash, oracle outcome point, and the fee
+/// actually taken from the HP share, per step. Shared by the
+/// per-party session and the secret-free aggregation so both sides
+/// sign and check exactly the same bytes.
+#[allow(clippy::type_complexity)]
+fn cet_signing_inputs(
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+) -> Result<Vec<(CetPayout, Transaction, [u8; 32], [u8; 33], u64)>, TxError> {
+    let mut inputs = Vec::with_capacity(crate::cet::CET_COUNT);
+    for payout in crate::cet::all_cets(terms) {
+        let adaptor_point = oracle_outcome_adaptor_point(
+            oracle_pk,
+            oracle_nonce_pk,
+            terms,
+            &payout,
+        )
+        .ok_or_else(|| {
+            TxError::InvalidKeys(format!("outcome point is infinity at step {}", payout.step))
+        })?;
+        let fee = fee_sats.min(payout.hp_sats);
+        let tx = cet_tx(
+            funding_outpoint,
+            funding_txout,
+            &payout,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            fee,
+        )?;
+        let sighash = cet_sighash(&tx, funding_txout)?;
+        inputs.push((payout, tx, sighash, adaptor_point, fee));
+    }
+    Ok(inputs)
+}
+
+/// Parse and sanity-check a received set of public nonces: exactly
+/// the 301 CET steps, every nonce a valid pair of points, and no
+/// nonce repeated inside the set (a repeated public nonce across
+/// two messages is the classic MuSig2 key-leak shape; refuse to
+/// sign or aggregate next to it rather than help complete it).
+fn parse_pubnonces(
+    nonces: &VaultPubNonces,
+    whose: &str,
+) -> Result<(Vec<PubNonce>, PubNonce), TxError> {
+    if nonces.cet.len() != crate::cet::CET_COUNT {
+        return Err(TxError::InvalidTransaction(format!(
+            "{whose} public nonces hold {} CET nonces, the grid needs {}",
+            nonces.cet.len(),
+            crate::cet::CET_COUNT
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut cet = Vec::with_capacity(nonces.cet.len());
+    for (step, bytes) in nonces.cet.iter().enumerate() {
+        if !seen.insert(*bytes) {
+            return Err(TxError::InvalidKeys(format!(
+                "{whose} public nonce at step {step} repeats an earlier nonce"
+            )));
+        }
+        cet.push(PubNonce::from_bytes(bytes).map_err(|e| {
+            TxError::InvalidKeys(format!(
+                "{whose} public nonce at step {step} is invalid: {e}"
+            ))
+        })?);
+    }
+    if !seen.insert(nonces.refund) {
+        return Err(TxError::InvalidKeys(format!(
+            "{whose} refund public nonce repeats a CET nonce"
+        )));
+    }
+    let refund = PubNonce::from_bytes(&nonces.refund).map_err(|e| {
+        TxError::InvalidKeys(format!("{whose} refund public nonce is invalid: {e}"))
+    })?;
+    Ok((cet, refund))
+}
+
+/// One party's half of the vault-setup co-signing: the real
+/// two-party flow `presign_all_cets` + `sign_refund_tx` shortcut by
+/// holding both party secrets in one process. In the real setup
+/// neither side ever holds the other's secret, so until now the
+/// setup exchange had no code path at all -- only the receiving
+/// gates (`verify_presigned_cets`, `verify_signed_refund`) assumed
+/// a set signed somehow.
+///
+/// Flow: each party calls `begin_vault_signing` with only its own
+/// secret and sends the returned `VaultPubNonces` to the other;
+/// each then calls `sign` with the counterparty's public nonces
+/// and sends back its `VaultPartialSignatures`; either side (or a
+/// third party) calls `aggregate_vault_signatures` with both
+/// public-nonce sets and both partial sets to obtain the
+/// pre-signed CET grid and the co-signed refund, already passed
+/// through the secret-free receiving gates.
+///
+/// The session is bound at creation to the agreed terms, oracle
+/// announcement, funding outpoint/output, CET fee, and refund
+/// locktime/fee shares: `sign` re-derives every sighash and outcome
+/// point from those, so a counterparty cannot get this party to
+/// partial-sign a different split, fee, or refund by handing it
+/// different bytes -- the only counterparty input is public
+/// nonces, and a copied or repeated nonce is refused. `sign`
+/// consumes the session, so its secret nonces can never sign
+/// twice. The seed must still be fresh secret randomness per
+/// vault/session (as in `presign_all_cets`): restarting a session
+/// with the same seed against a different counterparty nonce set
+/// would reuse secret nonces across different aggregate nonces.
+pub struct VaultSigningSession {
+    party: RollParty,
+    sk: SecretKey,
+    terms: VaultTerms,
+    oracle_pk: PublicKey,
+    oracle_nonce_pk: PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    cet_secnonces: Vec<SecNonce>,
+    refund_secnonce: SecNonce,
+    own_pubnonces: VaultPubNonces,
+}
+
+/// Begin one party's vault-setup signing session (see
+/// `VaultSigningSession`). Returns the session and the public
+/// nonces to send to the counterparty. The secret must be the
+/// terms' key for the claimed role, the funding output must be
+/// this vault's own `2 * C` Taproot output, the oracle
+/// announcement keys must pass the same parity guard as
+/// pre-signing, and the refund parameters must build a valid
+/// refund -- all checked before any nonce is generated, so a
+/// session that exists is bound to an agreed, signable setup.
+#[allow(clippy::too_many_arguments)]
+pub fn begin_vault_signing(
+    party: RollParty,
+    sk: &SecretKey,
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    seed: [u8; 32],
+) -> Result<(VaultSigningSession, VaultPubNonces), TxError> {
+    check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
+    check_funding_txout_is_vaults(terms, funding_txout)?;
+    // The refund must be buildable under the agreed parameters
+    // before nonces exist for it.
+    refund_tx(
+        terms,
+        funding_outpoint,
+        funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    let secp = Secp256k1::new();
+    let (role_name, role_pubkey) = match party {
+        RollParty::User => ("user", terms.user_pubkey),
+        RollParty::Hp => ("HP", terms.hp_pubkey),
+    };
+    let own_pk = PublicKey::from_secret_key(&secp, sk);
+    if own_pk.serialize() != role_pubkey {
+        return Err(TxError::InvalidKeys(format!(
+            "{role_name} secret does not match the {role_name} key in the terms"
+        )));
+    }
+    let derive_seed = |domain: &[u8], step: u32| -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(domain);
+        hasher.update(seed);
+        hasher.update(terms.vault_id);
+        hasher.update(step.to_be_bytes());
+        hasher.finalize().into()
+    };
+    let mut cet_secnonces = Vec::with_capacity(crate::cet::CET_COUNT);
+    let mut cet_pubnonces = Vec::with_capacity(crate::cet::CET_COUNT);
+    for payout in crate::cet::all_cets(terms) {
+        let secnonce =
+            SecNonce::build_with_pubkey(derive_seed(b"sfd-cet-nonce-seed-v1", payout.step), own_pk)
+                .build();
+        cet_pubnonces.push(secnonce.public_nonce().serialize());
+        cet_secnonces.push(secnonce);
+    }
+    let refund_secnonce =
+        SecNonce::build_with_pubkey(derive_seed(b"sfd-refund-nonce-seed-v1", 0), own_pk).build();
+    let own_pubnonces = VaultPubNonces {
+        cet: cet_pubnonces,
+        refund: refund_secnonce.public_nonce().serialize(),
+    };
+    let session = VaultSigningSession {
+        party,
+        sk: *sk,
+        terms: terms.clone(),
+        oracle_pk: *oracle_pk,
+        oracle_nonce_pk: *oracle_nonce_pk,
+        funding_outpoint,
+        funding_txout: funding_txout.clone(),
+        fee_sats,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+        cet_secnonces,
+        refund_secnonce,
+        own_pubnonces: own_pubnonces.clone(),
+    };
+    Ok((session, own_pubnonces))
+}
+
+impl VaultSigningSession {
+    /// This party's public nonces, as sent to the counterparty.
+    pub fn pubnonces(&self) -> VaultPubNonces {
+        self.own_pubnonces.clone()
+    }
+
+    /// Produce this party's partial signatures against the
+    /// counterparty's public nonces, consuming the session (its
+    /// secret nonces sign exactly once). Every sighash and oracle
+    /// outcome point is re-derived from the terms the session was
+    /// bound to at creation; the counterparty's nonces must be
+    /// the full 301-step set, valid, unrepeated, and not a copy
+    /// of this party's own. Each partial is verified before it is
+    /// returned, so a bad partial fails here, named by step.
+    pub fn sign(self, counterparty: &VaultPubNonces) -> Result<VaultPartialSignatures, TxError> {
+        let (counter_cet, counter_refund) = parse_pubnonces(counterparty, "counterparty")?;
+        let own_set: std::collections::HashSet<[u8; 66]> = self
+            .own_pubnonces
+            .cet
+            .iter()
+            .copied()
+            .chain([self.own_pubnonces.refund])
+            .collect();
+        for (step, bytes) in counterparty.cet.iter().enumerate() {
+            if own_set.contains(bytes) {
+                return Err(TxError::InvalidKeys(format!(
+                    "counterparty public nonce at step {step} copies this party's own nonce"
+                )));
+            }
+        }
+        if own_set.contains(&counterparty.refund) {
+            return Err(TxError::InvalidKeys(
+                "counterparty refund public nonce copies this party's own nonce".to_string(),
+            ));
+        }
+        let (user_pk, hp_pk) = terms_party_keys(&self.terms)?;
+        let own_pk = match self.party {
+            RollParty::User => user_pk,
+            RollParty::Hp => hp_pk,
+        };
+        let ctx = tweaked_key_agg_context(&user_pk, &hp_pk)?;
+        let scalar: Scalar = self.sk.into();
+        let inputs = cet_signing_inputs(
+            &self.terms,
+            &self.oracle_pk,
+            &self.oracle_nonce_pk,
+            self.funding_outpoint,
+            &self.funding_txout,
+            self.fee_sats,
+        )?;
+        let mut cet_partials = Vec::with_capacity(inputs.len());
+        for ((payout, _tx, sighash, adaptor_point_bytes, _fee), (secnonce, counter_nonce)) in inputs
+            .into_iter()
+            .zip(self.cet_secnonces.into_iter().zip(counter_cet.iter()))
+        {
+            let own_nonce = secnonce.public_nonce();
+            let aggnonce = AggNonce::sum([&own_nonce, counter_nonce]);
+            let adaptor_pk = PublicKey::from_slice(&adaptor_point_bytes).map_err(|e| {
+                TxError::InvalidKeys(format!("bad adaptor point at step {}: {e}", payout.step))
+            })?;
+            let adaptor_point: Point = adaptor_pk.into();
+            let partial: PartialSignature =
+                sign_partial_adaptor(&ctx, scalar, secnonce, &aggnonce, adaptor_point, sighash)
+                    .map_err(|e| {
+                        TxError::SigningFailed(format!(
+                            "partial signing failed at step {}: {e:?}",
+                            payout.step
+                        ))
+                    })?;
+            verify_partial_adaptor(
+                &ctx,
+                partial,
+                &aggnonce,
+                adaptor_point,
+                own_pk,
+                &own_nonce,
+                sighash,
+            )
+            .map_err(|e| {
+                TxError::SigningFailed(format!(
+                    "own partial rejected at step {}: {e:?}",
+                    payout.step
+                ))
+            })?;
+            cet_partials.push(partial.serialize());
+        }
+        let refund = refund_tx(
+            &self.terms,
+            self.funding_outpoint,
+            &self.funding_txout,
+            self.refund_locktime,
+            self.user_fee_sats,
+            self.hp_fee_sats,
+        )?;
+        let refund_sighash = cet_sighash(&refund, &self.funding_txout)?;
+        let own_refund_nonce = self.refund_secnonce.public_nonce();
+        let refund_aggnonce = AggNonce::sum([&own_refund_nonce, &counter_refund]);
+        let refund_partial: PartialSignature = sign_partial_plain(
+            &ctx,
+            scalar,
+            self.refund_secnonce,
+            &refund_aggnonce,
+            refund_sighash,
+        )
+        .map_err(|e| TxError::SigningFailed(format!("refund partial signing failed: {e:?}")))?;
+        verify_partial_plain(
+            &ctx,
+            refund_partial,
+            &refund_aggnonce,
+            own_pk,
+            &own_refund_nonce,
+            refund_sighash,
+        )
+        .map_err(|e| TxError::SigningFailed(format!("own refund partial rejected: {e:?}")))?;
+        Ok(VaultPartialSignatures {
+            cet: cet_partials,
+            refund: refund_partial.serialize(),
+        })
+    }
+}
+
+/// Aggregate both parties' partial signatures into the pre-signed
+/// CET grid and the co-signed refund -- with no secrets at all, so
+/// either party (or a coordinator holding neither key) can run it.
+/// Every partial is verified against its party's key and public
+/// nonce before aggregation, so a forged or misattributed partial
+/// is refused by party and step instead of surfacing as a bad
+/// aggregate; the two nonce sets must be complete, unrepeated, and
+/// disjoint. The result is passed through `verify_presigned_cets`
+/// and `verify_signed_refund` before it is returned: what comes
+/// back is exactly the set the receiving gates accept, ready to
+/// hold before the funding transaction is broadcast.
+#[allow(clippy::too_many_arguments)]
+pub fn aggregate_vault_signatures(
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    user_pubnonces: &VaultPubNonces,
+    hp_pubnonces: &VaultPubNonces,
+    user_partials: &VaultPartialSignatures,
+    hp_partials: &VaultPartialSignatures,
+) -> Result<(Vec<PresignedCet>, Transaction, LiftedSignature), TxError> {
+    check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
+    check_funding_txout_is_vaults(terms, funding_txout)?;
+    let (user_cet_nonces, user_refund_nonce) = parse_pubnonces(user_pubnonces, "user")?;
+    let (hp_cet_nonces, hp_refund_nonce) = parse_pubnonces(hp_pubnonces, "HP")?;
+    let user_set: std::collections::HashSet<[u8; 66]> = user_pubnonces
+        .cet
+        .iter()
+        .copied()
+        .chain([user_pubnonces.refund])
+        .collect();
+    for bytes in hp_pubnonces.cet.iter().chain([&hp_pubnonces.refund]) {
+        if user_set.contains(bytes) {
+            return Err(TxError::InvalidKeys(
+                "HP public nonce copies a user public nonce".to_string(),
+            ));
+        }
+    }
+    for (whose, partials) in [("user", user_partials), ("HP", hp_partials)] {
+        if partials.cet.len() != crate::cet::CET_COUNT {
+            return Err(TxError::InvalidTransaction(format!(
+                "{whose} partial signatures hold {} CET partials, the grid needs {}",
+                partials.cet.len(),
+                crate::cet::CET_COUNT
+            )));
+        }
+    }
+    let parse_partial =
+        |bytes: &[u8; 32], whose: &str, what: &str| -> Result<PartialSignature, TxError> {
+            MaybeScalar::from_slice(bytes).map_err(|e| {
+                TxError::InvalidKeys(format!("{whose} {what} partial signature is invalid: {e}"))
+            })
+        };
+    let (user_pk, hp_pk) = terms_party_keys(terms)?;
+    let ctx = tweaked_key_agg_context(&user_pk, &hp_pk)?;
+    let inputs = cet_signing_inputs(
+        terms,
+        oracle_pk,
+        oracle_nonce_pk,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+    )?;
+    let mut presigned = Vec::with_capacity(inputs.len());
+    for (i, (payout, tx, sighash, adaptor_point_bytes, fee)) in inputs.into_iter().enumerate() {
+        let aggnonce = AggNonce::sum([&user_cet_nonces[i], &hp_cet_nonces[i]]);
+        let adaptor_pk = PublicKey::from_slice(&adaptor_point_bytes).map_err(|e| {
+            TxError::InvalidKeys(format!("bad adaptor point at step {}: {e}", payout.step))
+        })?;
+        let adaptor_point: Point = adaptor_pk.into();
+        let mut partials = Vec::with_capacity(2);
+        for (whose, pk, nonce, bytes) in [
+            ("user", user_pk, &user_cet_nonces[i], &user_partials.cet[i]),
+            ("HP", hp_pk, &hp_cet_nonces[i], &hp_partials.cet[i]),
+        ] {
+            let partial = parse_partial(bytes, whose, &format!("step {}", payout.step))?;
+            verify_partial_adaptor(&ctx, partial, &aggnonce, adaptor_point, pk, nonce, sighash)
+                .map_err(|e| {
+                    TxError::SigningFailed(format!(
+                        "{whose} partial rejected at step {}: {e:?}",
+                        payout.step
+                    ))
+                })?;
+            partials.push(partial);
+        }
+        let adaptor_sig =
+            aggregate_adaptor_partials(&ctx, &aggnonce, adaptor_point, partials, sighash).map_err(
+                |e| {
+                    TxError::SigningFailed(format!(
+                        "aggregation failed at step {}: {e:?}",
+                        payout.step
+                    ))
+                },
+            )?;
+        presigned.push(PresignedCet {
+            payout,
+            tx,
+            adaptor_sig,
+            adaptor_point: adaptor_point_bytes,
+            fee_sats: fee,
+        });
+    }
+    let refund = refund_tx(
+        terms,
+        funding_outpoint,
+        funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    let refund_sighash = cet_sighash(&refund, funding_txout)?;
+    let refund_aggnonce = AggNonce::sum([&user_refund_nonce, &hp_refund_nonce]);
+    let mut refund_partials = Vec::with_capacity(2);
+    for (whose, pk, nonce, bytes) in [
+        ("user", user_pk, &user_refund_nonce, &user_partials.refund),
+        ("HP", hp_pk, &hp_refund_nonce, &hp_partials.refund),
+    ] {
+        let partial = parse_partial(bytes, whose, "refund")?;
+        verify_partial_plain(&ctx, partial, &refund_aggnonce, pk, nonce, refund_sighash).map_err(
+            |e| TxError::SigningFailed(format!("{whose} refund partial rejected: {e:?}")),
+        )?;
+        refund_partials.push(partial);
+    }
+    let refund_sig = aggregate_plain_partials::<_, LiftedSignature>(
+        &ctx,
+        &refund_aggnonce,
+        refund_partials,
+        refund_sighash,
+    )
+    .map_err(|e| TxError::SigningFailed(format!("refund aggregation failed: {e:?}")))?;
+    verify_presigned_cets(
+        &presigned,
+        oracle_pk,
+        oracle_nonce_pk,
+        terms,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+    )?;
+    verify_signed_refund(
+        &refund,
+        &refund_sig,
+        terms,
+        funding_outpoint,
+        funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    Ok((presigned, refund, refund_sig))
 }
 
 #[cfg(test)]
@@ -4868,5 +5390,258 @@ mod tests {
             200
         )
         .is_err());
+    }
+    /// Run the two-party setup exchange for one vault: each session
+    /// holds only its own secret; only public nonces and partial
+    /// signatures cross between them.
+    fn two_party_setup(
+        terms: &VaultTerms,
+    ) -> (
+        Vec<PresignedCet>,
+        Transaction,
+        LiftedSignature,
+        TxOut,
+        VaultPubNonces,
+        VaultPubNonces,
+        VaultPartialSignatures,
+        VaultPartialSignatures,
+    ) {
+        let funding = funding_for(terms);
+        let (user_session, user_nonces) = begin_vault_signing(
+            RollParty::User,
+            &secret(1),
+            terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            [0x91; 32],
+        )
+        .expect("user session begins");
+        let (hp_session, hp_nonces) = begin_vault_signing(
+            RollParty::Hp,
+            &secret(2),
+            terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            [0x92; 32],
+        )
+        .expect("HP session begins");
+        assert_eq!(user_session.pubnonces(), user_nonces);
+        let user_partials = user_session.sign(&hp_nonces).expect("user partials");
+        let hp_partials = hp_session.sign(&user_nonces).expect("HP partials");
+        let (presigned, refund, refund_sig) = aggregate_vault_signatures(
+            terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            &user_nonces,
+            &hp_nonces,
+            &user_partials,
+            &hp_partials,
+        )
+        .expect("aggregation passes the receiving gates");
+        (
+            presigned,
+            refund,
+            refund_sig,
+            funding,
+            user_nonces,
+            hp_nonces,
+            user_partials,
+            hp_partials,
+        )
+    }
+
+    #[test]
+    fn two_party_session_presigns_grid_and_refund_both_vaults() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let (presigned, refund, refund_sig, funding, ..) = two_party_setup(&terms);
+            assert_eq!(presigned.len(), 301);
+            // The aggregated set is the one the secret-free gates
+            // accept, and the attested +10% CET completes from it.
+            verify_presigned_cets(
+                &presigned,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                200,
+            )
+            .expect("grid verifies with no secrets");
+            verify_signed_refund(
+                &refund,
+                &refund_sig,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                1_800_000_000,
+                100,
+                100,
+            )
+            .expect("refund verifies with no secrets");
+            let revealed = crate::adaptor::oracle_attestation_secret(
+                &secret(3),
+                &secret(4),
+                &terms,
+                &presigned[120].payout,
+            )
+            .expect("attestation secret exists");
+            let completed = complete_cet(
+                &presigned[120],
+                &terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                funding_outpoint(),
+                &funding,
+                200,
+                &revealed,
+            )
+            .expect("attested CET completes");
+            assert_eq!(completed.vsize(), 154);
+            assert_eq!(
+                completed.output[0].value.to_sat(),
+                presigned[120].payout.user_sats
+            );
+            let completed_refund = complete_signed_refund(
+                &refund,
+                &refund_sig,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                1_800_000_000,
+                100,
+                100,
+            )
+            .expect("refund completes");
+            assert_eq!(completed_refund.vsize(), 154);
+            assert_eq!(completed_refund.lock_time.to_consensus_u32(), 1_800_000_000);
+        }
+    }
+
+    #[test]
+    fn two_party_session_refuses_wrong_role_and_bad_counterparty_nonces() {
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let begin = |party: RollParty, sk: &SecretKey| {
+            begin_vault_signing(
+                party,
+                sk,
+                &terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                funding_outpoint(),
+                &funding,
+                200,
+                1_800_000_000,
+                100,
+                100,
+                [0xa1; 32],
+            )
+        };
+        // Swapped secrets: each role must present its own key.
+        assert!(begin(RollParty::User, &secret(2)).is_err());
+        assert!(begin(RollParty::Hp, &secret(1)).is_err());
+        assert!(begin(RollParty::User, &secret(9)).is_err());
+
+        let (session, own) = begin(RollParty::User, &secret(1)).expect("session begins");
+        // A counterparty set copied from this party's own nonces.
+        assert!(session.sign(&own).is_err());
+
+        let (session, _own) = begin(RollParty::User, &secret(1)).expect("session begins");
+        let (_hp, hp_nonces) = begin_vault_signing(
+            RollParty::Hp,
+            &secret(2),
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            1_800_000_000,
+            100,
+            100,
+            [0xa2; 32],
+        )
+        .expect("HP session begins");
+        // Truncated set: 300 of 301 steps.
+        let mut truncated = hp_nonces.clone();
+        truncated.cet.pop();
+        assert!(session.sign(&truncated).is_err());
+
+        let (session, _own) = begin(RollParty::User, &secret(1)).expect("session begins");
+        // Repeated nonce inside the counterparty set.
+        let mut repeated = hp_nonces.clone();
+        repeated.cet[121] = repeated.cet[120];
+        assert!(session.sign(&repeated).is_err());
+
+        let (session, _own) = begin(RollParty::User, &secret(1)).expect("session begins");
+        // Garbage nonce bytes.
+        let mut garbage = hp_nonces.clone();
+        garbage.cet[120] = [0xff; 66];
+        assert!(session.sign(&garbage).is_err());
+    }
+
+    #[test]
+    fn aggregate_vault_signatures_refuses_forged_or_misattributed_partials() {
+        let terms = satusd_prototype();
+        let (_p, _r, _s, funding, user_nonces, hp_nonces, user_partials, hp_partials) =
+            two_party_setup(&terms);
+        let aggregate = |un: &VaultPubNonces,
+                         hn: &VaultPubNonces,
+                         up: &VaultPartialSignatures,
+                         hp: &VaultPartialSignatures| {
+            aggregate_vault_signatures(
+                &terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                funding_outpoint(),
+                &funding,
+                200,
+                1_800_000_000,
+                100,
+                100,
+                un,
+                hn,
+                up,
+                hp,
+            )
+        };
+        // Neighbouring step's partial in this step's slot.
+        let mut swapped = hp_partials.clone();
+        swapped.cet.swap(120, 121);
+        assert!(aggregate(&user_nonces, &hp_nonces, &user_partials, &swapped).is_err());
+        // The user's partials presented as the HP's.
+        assert!(aggregate(&user_nonces, &hp_nonces, &user_partials, &user_partials).is_err());
+        // Nonce sets swapped between the parties.
+        assert!(aggregate(&hp_nonces, &user_nonces, &user_partials, &hp_partials).is_err());
+        // Refund partial replaced by a CET partial.
+        let mut bad_refund = user_partials.clone();
+        bad_refund.refund = bad_refund.cet[120];
+        assert!(aggregate(&user_nonces, &hp_nonces, &bad_refund, &hp_partials).is_err());
+        // Truncated partial set.
+        let mut truncated = hp_partials.clone();
+        truncated.cet.pop();
+        assert!(aggregate(&user_nonces, &hp_nonces, &user_partials, &truncated).is_err());
+        // Out-of-range scalar bytes.
+        let mut garbage = hp_partials.clone();
+        garbage.cet[120] = [0xff; 32];
+        assert!(aggregate(&user_nonces, &hp_nonces, &user_partials, &garbage).is_err());
     }
 }

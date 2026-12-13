@@ -708,6 +708,32 @@ prove they exist or are unspent, so each side must take its own
 inputs from its own wallet or the corroborated chain view, never
 copy them out of the received PSBT.
 
+The setup co-signing itself is now two-party, 2026-12-13
+(`tx.rs::begin_vault_signing` / `VaultSigningSession::sign` /
+`aggregate_vault_signatures`, 3 tests — 73 Rust total):
+`presign_all_cets` and `sign_refund_tx` held both party secrets in
+one process, so the real setup exchange — neither side ever holds
+the other's secret — had no code path, only receiving gates for a
+set signed somehow. Each party now begins a session with only its
+own secret (role-checked against the terms; funding output,
+oracle announcement parity, and refund parameters all validated
+before any nonce exists), sends 302 public nonces (301 CET steps
++ refund, 66 bytes each), and partial-signs against the
+counterparty's public nonces; the session is bound to the agreed
+terms/fee/refund and re-derives every sighash and outcome point,
+so the only counterparty input is nonces — a copied, repeated,
+truncated, or garbage nonce set is refused, and `sign` consumes
+the session so its secret nonces sign exactly once. Aggregation
+needs no secrets: every partial is verified against its party's
+key and nonce (a neighbouring step's partial, the user's partials
+presented as the HP's, swapped nonce sets, and a CET partial in
+the refund slot are all refused by party and step), and the
+result passes `verify_presigned_cets` + `verify_signed_refund`
+before it is returned. Both vaults run the full exchange in
+tests, and the attested +10% CET and the refund complete from
+the aggregated set (154 vB each). The seed must still be fresh
+secret randomness per session, as with `presign_all_cets`.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -928,7 +954,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2 (70 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3 (73 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

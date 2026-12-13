@@ -253,6 +253,22 @@ prototype/
   in the terms, own inputs must arrive unsigned, and a
   counterparty witness already present must verify first. The
   completed roll passes the secret-free verification gate.
+- **Two-party setup co-signing done 2026-12-13**
+  (`sfd-vault/src/tx.rs::begin_vault_signing` /
+  `VaultSigningSession::sign` / `aggregate_vault_signatures`,
+  3 tests — 73 Rust total): `presign_all_cets` + `sign_refund_tx`
+  held both party secrets in one process, so the real setup
+  exchange had no code path. Each party now sessions with only
+  its own secret (role-checked; funding output, oracle parity,
+  refund parameters validated first), exchanges 302 public
+  nonces (301 CET steps + refund) and partial signatures, and
+  either side aggregates with no secrets — every partial
+  verified by party and step, copied/repeated/truncated nonce
+  sets and forged or misattributed partials refused, result
+  passed through `verify_presigned_cets` +
+  `verify_signed_refund` before return. `sign` consumes the
+  session, so secret nonces sign exactly once; the seed must be
+  fresh secret randomness per session.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If
