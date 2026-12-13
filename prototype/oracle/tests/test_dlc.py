@@ -107,6 +107,66 @@ class AnnouncementTest(unittest.TestCase):
                 other, oracle_xonly=pubkey_from_secret(secret(3))), [])
 
 
+    def test_exact_shape_and_canonical_form_judged(self):
+        # Extra fields, a missing/non-string event_id, an
+        # announced_at at/after maturity, and uppercase hex all
+        # verified clean when the oracle had signed that shape:
+        # nothing judged them. Uppercase keys are worse than
+        # cosmetic -- attest() compares against lowercase hex and
+        # the used-nonce registry keys on the string.
+        import hashlib
+
+        from bip340 import schnorr_sign
+
+        def resigned(mutated):
+            mutated["signature"] = schnorr_sign(
+                secret(3),
+                hashlib.sha256(dlc._canonical(mutated)).digest()).hex()
+            return mutated
+
+        ann = announcement()
+        for mutate in (
+                lambda a: a.update(beneficiary="attacker"),
+                lambda a: a.pop("event_id"),
+                lambda a: a.update(event_id={"x": 1}),
+                lambda a: a.update(event_id=""),
+                lambda a: a.update(announced_at=a["maturity"]),
+                lambda a: a.update(vault_id=a["vault_id"].upper()),
+                lambda a: a.update(nonce_pubkey=a["nonce_pubkey"].upper())):
+            forged = dict(ann)
+            mutate(forged)
+            self.assertNotEqual(
+                dlc.verify_announcement(resigned(forged)), [], mutate)
+        # A non-canonical signature string is refused even before
+        # the signature check proper.
+        forged = dict(ann, signature="AB" * 64)
+        self.assertTrue(any("canonical" in f
+                            for f in dlc.verify_announcement(forged)))
+        self.assertNotEqual(dlc.verify_announcement([]), [])
+        # The producer refuses the same shapes up front.
+        with self.assertRaises(ValueError):
+            announcement(event_id="")
+        with self.assertRaises(ValueError):
+            announcement(maturity=1_700_000_000)
+        # attest() refuses non-integer outcomes instead of
+        # truncating them into a different CET (nonce unburned).
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = f"{tmp}/used.json"
+            for kwargs in (dict(step=120.9), dict(step=True),
+                           dict(user_sats=101_010.5),
+                           dict(hp_sats=-1)):
+                call = dict(step=120, price_bps=11_000,
+                            user_sats=101_010, hp_sats=121_212,
+                            registry_path=registry)
+                call.update(kwargs)
+                with self.assertRaises(ValueError, msg=kwargs):
+                    dlc.attest(ann, secret(3), secret(4), **call)
+            att = dlc.attest(ann, secret(3), secret(4), step=120,
+                             price_bps=11_000, user_sats=101_010,
+                             hp_sats=121_212, registry_path=registry)
+            self.assertIn("secret", att)
+
+
 class AttestationTest(unittest.TestCase):
     def test_secret_completes_only_the_attested_step(self):
         ann = announcement()

@@ -135,6 +135,13 @@ def _canonical(obj):
                       separators=(",", ":"), allow_nan=False).encode()
 
 
+ANNOUNCEMENT_FIELDS = {
+    "version", "kind", "event_id", "vault_id", "currency",
+    "maturity", "announced_at", "oracle_pubkey", "nonce_pubkey",
+    "grid", "signature",
+}
+
+
 def make_announcement(oracle_secret, nonce_secret, *, event_id,
                       vault_id_hex, currency, maturity, now=None):
     """Signed announcement for ONE vault settlement event.
@@ -144,7 +151,22 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
     the whole grid. A fresh nonce per vault -- see module docs."""
     if currency not in ("USD", "EUR"):
         raise ValueError(f"unknown currency {currency!r}")
-    if len(bytes.fromhex(vault_id_hex)) != 32:
+    if not isinstance(event_id, str) or not event_id:
+        raise ValueError("event_id must be a non-empty string")
+    announced_at = int(time.time()) if now is None else now
+    if not isinstance(announced_at, int) \
+            or isinstance(announced_at, bool) or announced_at <= 0:
+        raise ValueError("announced_at must be a positive integer")
+    if not isinstance(maturity, int) or isinstance(maturity, bool) \
+            or maturity <= announced_at:
+        raise ValueError("maturity must be an integer after announced_at; "
+                         "an announcement that matures before it is "
+                         "announced can never settle a funded vault")
+    try:
+        vault_id_bytes = bytes.fromhex(vault_id_hex)
+    except (ValueError, TypeError):
+        vault_id_bytes = b""
+    if len(vault_id_bytes) != 32:
         raise ValueError("vault_id_hex must be 32 bytes hex")
     _, oracle_pk = _even_secret(oracle_secret)
     _, nonce_pk = _even_secret(nonce_secret)
@@ -153,11 +175,15 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
     ann = {
         "version": ANNOUNCEMENT_VERSION,
         "kind": "sfd_oracle_announcement",
-        "event_id": str(event_id),
-        "vault_id": vault_id_hex.lower(),
+        "event_id": event_id,
+        # Canonical lowercase hex, re-encoded from the bytes:
+        # bytes.fromhex tolerates spaces and uppercase, and the
+        # string form is what attest() and the used-nonce
+        # registry compare against.
+        "vault_id": vault_id_bytes.hex(),
         "currency": currency,
-        "maturity": int(maturity),
-        "announced_at": int(time.time()) if now is None else int(now),
+        "maturity": maturity,
+        "announced_at": announced_at,
         "oracle_pubkey": oracle_pk.hex(),
         "nonce_pubkey": nonce_pk.hex(),
         "grid": {
@@ -173,10 +199,19 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
 
 
 def _parse_even_pubkey(hex_str):
-    """Point for an even-y compressed pubkey hex, or None."""
+    """Point for a canonical even-y compressed pubkey hex, or None.
+
+    Canonical means lowercase, no spaces: bytes.fromhex tolerates
+    both, but attest() compares the announcement string against
+    the secret's lowercase hex and the used-nonce registry keys
+    on it, so a non-canonical announcement verified clean and
+    then either refused at attest time or burned a registry key
+    no later load would accept."""
     try:
         raw = bytes.fromhex(hex_str)
     except (ValueError, TypeError):
+        return None
+    if not isinstance(hex_str, str) or raw.hex() != hex_str:
         return None
     if len(raw) != 33 or raw[0] != 0x02:
         return None
@@ -190,10 +225,24 @@ def verify_announcement(ann, oracle_xonly=None):
     Checks the oracle signature over the announcement, that both
     keys are valid even-y compressed points (the parity the Rust
     pre-signing requires), the grid descriptor, and -- when the
-    caller pins it -- that the oracle key is the pinned one."""
+    caller pins it -- that the oracle key is the pinned one. The
+    announcement must also carry exactly the writer's fields in
+    canonical form: extra fields, a missing or non-string
+    event_id, an announced_at at/after maturity, and uppercase
+    hex all verified clean before, signature notwithstanding,
+    because nothing judged them."""
     failures = []
-    if ann.get("version") != ANNOUNCEMENT_VERSION:
+    if not isinstance(ann, dict):
+        return [f"announcement is not an object ({type(ann).__name__})"]
+    if set(ann) != ANNOUNCEMENT_FIELDS:
+        failures.append(
+            f"announcement fields {sorted(ann)} are not the writer's "
+            f"{sorted(ANNOUNCEMENT_FIELDS)}")
+    if ann.get("version") != ANNOUNCEMENT_VERSION \
+            or isinstance(ann.get("version"), bool):
         failures.append(f"version {ann.get('version')!r} is not 1")
+    if not isinstance(ann.get("event_id"), str) or not ann.get("event_id"):
+        failures.append("event_id is not a non-empty string")
     if ann.get("kind") != "sfd_oracle_announcement":
         failures.append(f"kind {ann.get('kind')!r} is not "
                         "sfd_oracle_announcement")
@@ -208,30 +257,50 @@ def verify_announcement(ann, oracle_xonly=None):
     if oracle_xonly is not None and oracle_point is not None:
         if oracle_point[0].to_bytes(32, "big") != oracle_xonly:
             failures.append("oracle_pubkey is not the pinned oracle key")
+    vault_id_hex = ann.get("vault_id")
     try:
-        if len(bytes.fromhex(ann.get("vault_id", ""))) != 32:
-            failures.append("vault_id is not 32 bytes hex")
+        vault_id_bytes = bytes.fromhex(vault_id_hex) \
+            if isinstance(vault_id_hex, str) else b""
     except ValueError:
-        failures.append("vault_id is not hex")
+        vault_id_bytes = b""
+    if len(vault_id_bytes) != 32 or vault_id_bytes.hex() != vault_id_hex:
+        failures.append("vault_id is not canonical lowercase 32-byte hex")
     if ann.get("currency") not in ("USD", "EUR"):
         failures.append(f"currency {ann.get('currency')!r} is not USD/EUR")
     maturity = ann.get("maturity")
+    announced_at = ann.get("announced_at")
     if not isinstance(maturity, int) or isinstance(maturity, bool) \
             or maturity <= 0:
         failures.append("maturity is not a positive integer")
+    if not isinstance(announced_at, int) \
+            or isinstance(announced_at, bool) or announced_at <= 0:
+        failures.append("announced_at is not a positive integer")
+    elif isinstance(maturity, int) and not isinstance(maturity, bool) \
+            and announced_at >= maturity:
+        failures.append("announced_at is not before maturity")
     grid = ann.get("grid", {})
     if grid != {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
                 "range_min_bps": RANGE_MIN_BPS,
                 "range_max_bps": RANGE_MAX_BPS}:
         failures.append(f"grid descriptor {grid!r} is not the WP2 grid")
     if oracle_point is not None:
+        sig_hex = ann.get("signature")
         try:
-            sig = bytes.fromhex(ann.get("signature", ""))
+            sig = bytes.fromhex(sig_hex) if isinstance(sig_hex, str) else b""
         except ValueError:
             sig = b""
-        msg_hash = hashlib.sha256(_canonical(ann)).digest()
+        if len(sig) != 64 or sig.hex() != sig_hex:
+            failures.append(
+                "signature is not canonical lowercase 64-byte hex")
+            sig = b""
+        try:
+            msg_hash = hashlib.sha256(_canonical(ann)).digest()
+        except (TypeError, ValueError):
+            failures.append(
+                "announcement does not canonicalize as strict JSON")
+            msg_hash = None
         xonly = oracle_point[0].to_bytes(32, "big")
-        if not schnorr_verify(xonly, msg_hash, sig):
+        if msg_hash is None or not schnorr_verify(xonly, msg_hash, sig):
             failures.append("announcement signature does not verify")
     return failures
 
@@ -366,9 +435,19 @@ def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,
     failures = verify_announcement(ann)
     if failures:
         raise ValueError(f"unusable announcement: {failures}")
-    if not 0 <= int(step) < GRID_STEPS:
+    # Strict integers: int() truncation let step=120.9 attest
+    # step 120 and a float payout attest its floor, silently --
+    # the revealed secret binds the truncated outcome, not the
+    # one the operator named.
+    for name, value in (("step", step), ("price_bps", price_bps),
+                        ("user_sats", user_sats), ("hp_sats", hp_sats)):
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"{name} {value!r} is not an integer")
+    if user_sats < 0 or hp_sats < 0:
+        raise ValueError("payout satoshis cannot be negative")
+    if not 0 <= step < GRID_STEPS:
         raise ValueError(f"step {step} outside the {GRID_STEPS}-step grid")
-    if int(price_bps) != RANGE_MIN_BPS + GRID_STEP_BPS * int(step):
+    if price_bps != RANGE_MIN_BPS + GRID_STEP_BPS * step:
         raise ValueError(f"price_bps {price_bps} does not match step "
                          f"{step} on the WP2 grid")
     x, oracle_pk = _even_secret(oracle_secret)

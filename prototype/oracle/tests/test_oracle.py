@@ -236,6 +236,52 @@ class RoundTest(unittest.TestCase):
         failures = oracle.verify_round(signed, PUBKEY, now=NOW)
         self.assertTrue(any("divergence" in f for f in failures))
 
+    def test_ecb_reference_date_and_exact_shape_judged(self):
+        # ecb_reference_date was carried but never judged: a
+        # validly signed round anchored to a 2015 reference (or
+        # null, or garbage) verified clean, and so did extra
+        # fields and invented/overlapping discarded venues. The
+        # ECB publishes on TARGET working days only, so the
+        # freshest reference can be the Easter gap old (5 days)
+        # but never weeks old.
+        rnd, _ = design_round()
+        signed = oracle.sign_round(rnd, SECRET)
+        self.assertEqual(oracle.verify_round(signed, PUBKEY, now=NOW), [])
+        for ecb_date in ("2015-01-15", None, "not-a-date",
+                         "2026-12-03",   # 8 days before NOW
+                         "2026-12-13"):  # 2 days in the future
+            bad, _ = design_round()
+            bad["ecb_reference_date"] = ecb_date
+            failures = oracle.verify_round(
+                oracle.sign_round(bad, SECRET), PUBKEY, now=NOW)
+            self.assertTrue(
+                any("ecb_reference_date" in f for f in failures),
+                ecb_date)
+        # Easter-gap age (5 days) still verifies.
+        ok, _ = design_round()
+        ok["ecb_reference_date"] = "2026-12-06"
+        self.assertEqual(
+            oracle.verify_round(
+                oracle.sign_round(ok, SECRET), PUBKEY, now=NOW), [])
+        # The producer halts on a stale reference instead of
+        # signing it.
+        stale, halts = design_round(ecb_date="2026-11-01")
+        self.assertIsNone(stale)
+        self.assertTrue(any("ecb_reference_date" in h for h in halts))
+        # Exact writer shape and consistent source books.
+        for mutate in (
+                lambda r: r.update(beneficiary="attacker"),
+                lambda r: r.pop("discarded"),
+                lambda r: r["sources"].update(evil=["x"]),
+                lambda r: r["discarded"].update(eur_usd=["ecb", "evil"]),
+                lambda r: r["discarded"].update(
+                    btc_usd_spot=["coinbase", "coinbase"])):
+            bad, _ = design_round()
+            mutate(bad)
+            failures = oracle.verify_round(
+                oracle.sign_round(bad, SECRET), PUBKEY, now=NOW)
+            self.assertNotEqual(failures, [], mutate)
+
     def test_feed_payloads_parse_strictly(self):
         # Duplicate names read last-wins and {"last": NaN} gave
         # a NaN price that poisoned the median into a NaN

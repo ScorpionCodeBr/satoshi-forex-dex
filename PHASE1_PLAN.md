@@ -100,7 +100,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion, roll builder/signer + received-roll verification, received funding-PSBT verification (built, 67 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
-    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 33 tests)
+    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 35 tests)
     cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
     runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 10 tests)
 ```
@@ -554,6 +554,26 @@ parser requires exactly one dated cube and one USD cube; and
 the canonical signers and attestation writers refuse to emit
 NaN. An ambiguous payload is a failed endpoint/source, never
 a balance or a price.
+Oracle-artifact exact shape and ECB freshness landed
+2026-12-13 (2 more oracle tests, 35 total): the round carried
+`ecb_reference_date` but nothing judged it, so a validly signed
+round anchored to a 2015 reference (or null, or garbage)
+verified clean, and so did extra fields, invented discarded
+venues, and a venue both kept and discarded; the announcement
+likewise accepted extra fields, a missing/non-string
+`event_id`, `announced_at` at/after maturity, and uppercase
+hex (which `attest` and the used-nonce registry compare
+against lowercase, so it verified clean and then broke at use
+time) -- all reproduced. Rounds and announcements must now
+carry exactly their writer's fields in canonical form, source
+books must be consistent (known venues, no duplicates, no
+kept/discarded overlap), and the ECB reference date must be a
+real date within 7 days of signing (the ECB publishes around
+16:00 CET on TARGET working days only; the longest ordinary
+gap is Easter, Thursday's rate in force Tuesday morning, 5
+days) -- the producer halts on a stale reference instead of
+signing it. `attest` also refuses non-integer outcomes instead
+of truncating step 120.9 into step 120's reveal.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a

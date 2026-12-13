@@ -33,6 +33,7 @@
 # replaced by 5-of-7 FROST in Phase 2; the attestation format is
 # threshold-ready (only the signer changes).
 
+import datetime
 import hashlib
 import json
 import re
@@ -54,6 +55,31 @@ CROSS_TOL_BPS = 50        # 0.5% halt threshold (WP3/WP6)
 TWAP_WINDOW_SECONDS = 3600
 FRESHNESS_SECONDS = 600
 ATTESTATION_VERSION = 1
+# The ECB publishes reference rates around 16:00 CET on TARGET
+# working days only (closed weekends, 1 Jan, Good Friday, Easter
+# Monday, 1 May, 25-26 Dec), so the freshest reference can
+# legitimately be several days old: the longest ordinary gap is
+# Easter (Thursday's rate still in force Tuesday morning, 5
+# calendar days). Seven days covers that with slack; anything
+# older means the ECB leg is a stuck or replayed feed, not the
+# reference anchor section 5 requires.
+ECB_MAX_AGE_DAYS = 7
+# Exact writer shape of a signed round (build_round + signature).
+# A round carrying extra fields -- a "beneficiary", a second
+# price under another name -- is not the artifact the verifier
+# was written for, however valid its signature.
+ROUND_FIELDS = {
+    "version", "kind", "signed_at", "btc_usd_twap_cents",
+    "twap_window_seconds", "twap_start", "twap_end",
+    "eur_usd_micro", "btc_eur_derived_cents",
+    "ecb_reference_date", "cross_divergence_bps", "sources",
+    "discarded", "signature",
+}
+LEG_SOURCES = {
+    "btc_usd_spot": BTC_SOURCES,
+    "eur_usd": EUR_SOURCES,
+    "btc_eur_spot": BTC_EUR_SOURCES,
+}
 
 _URLS = {
     "btc_usd_binance": "https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT",
@@ -320,6 +346,35 @@ def cross_divergence_bps(eur_usd, btc_usd_spot, btc_eur_spot):
 
 # --- Round building, signing, verification ----------------------------
 
+def ecb_reference_failure(ecb_date, at_epoch):
+    """Failure string if `ecb_date` is not a plausible fresh ECB
+    reference date at `at_epoch`, else None. The date was carried
+    in the round but never judged: a validly signed round anchored
+    to a 2015 reference (or to null, or to "not-a-date") verified
+    clean, so a stuck ECB feed would have kept signing rounds on
+    an anchor nobody checked. One day of future slack covers the
+    CET/UTC date line; ECB_MAX_AGE_DAYS covers TARGET closures."""
+    if not isinstance(ecb_date, str):
+        return f"ecb_reference_date {ecb_date!r} is not a date string"
+    try:
+        parsed = datetime.date.fromisoformat(ecb_date)
+    except ValueError:
+        return f"ecb_reference_date {ecb_date!r} is not a YYYY-MM-DD date"
+    if parsed.isoformat() != ecb_date:
+        return f"ecb_reference_date {ecb_date!r} is not canonical YYYY-MM-DD"
+    at_date = datetime.datetime.fromtimestamp(
+        at_epoch, datetime.timezone.utc).date()
+    age_days = (at_date - parsed).days
+    if age_days < -1:
+        return (f"ecb_reference_date {ecb_date} is {-age_days} days "
+                "in the future")
+    if age_days > ECB_MAX_AGE_DAYS:
+        return (f"ecb_reference_date {ecb_date} is {age_days} days old, "
+                f"over the {ECB_MAX_AGE_DAYS}-day ECB freshness bound "
+                "(TARGET closures explain at most the Easter gap)")
+    return None
+
+
 def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
                 btc_eur_spot_prices, eur_usd_prices, ecb_date, now=None):
     """Build one unsigned oracle round; returns (round, halt_reasons).
@@ -343,6 +398,12 @@ def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
                      f"need {MIN_BTC_SOURCES}")
     if "ecb" not in eur_usd_prices:
         halts.append("eur_usd: ECB reference leg missing")
+    else:
+        ecb_failure = ecb_reference_failure(ecb_date, now)
+        if ecb_failure:
+            # A stale or undated reference is not the section 5
+            # anchor, however fresh the live feeds beside it are.
+            halts.append(f"eur_usd: {ecb_failure}")
     if len(eur_usd_prices) < MIN_EUR_SOURCES:
         halts.append(f"eur_usd: {len(eur_usd_prices)} sources, "
                      f"need {MIN_EUR_SOURCES}")
@@ -423,21 +484,39 @@ def verify_round(rnd, oracle_pubkey32, now=None):
     venue listed three times is one source, not three), divergence
     within [0, halt threshold], and that the derived BTC/EUR
     recomputes exactly from the two attested legs (the cross is
-    arithmetic, section 3.4).
+    arithmetic, section 3.4). The round must also carry exactly
+    the writer's fields -- extra fields, invented discarded
+    venues, a venue both kept and discarded, and a stale or
+    undated ECB reference all verified clean before, signature
+    notwithstanding, because nothing judged them.
     """
     failures = []
     now = int(time.time()) if now is None else int(now)
-    if rnd.get("version") != ATTESTATION_VERSION:
+    if not isinstance(rnd, dict):
+        return [f"round is not an object ({type(rnd).__name__})"]
+    if set(rnd) != ROUND_FIELDS:
+        failures.append(
+            f"round fields {sorted(rnd)} are not the writer's "
+            f"{sorted(ROUND_FIELDS)}")
+    if rnd.get("version") != ATTESTATION_VERSION \
+            or isinstance(rnd.get("version"), bool):
         failures.append(f"version {rnd.get('version')!r} is not 1")
     if rnd.get("kind") != "sfd_oracle_round":
         failures.append(f"kind {rnd.get('kind')!r} is not sfd_oracle_round")
+    sig_hex = rnd.get("signature")
     try:
-        sig = bytes.fromhex(rnd.get("signature", ""))
+        sig = bytes.fromhex(sig_hex) if isinstance(sig_hex, str) else b""
     except ValueError:
-        failures.append("signature is not hex")
         sig = b""
-    msg_hash = hashlib.sha256(canonical_message(rnd)).digest()
-    if not schnorr_verify(oracle_pubkey32, msg_hash, sig):
+    if len(sig) != 64 or sig.hex() != sig_hex:
+        failures.append("signature is not canonical lowercase 64-byte hex")
+        sig = b""
+    try:
+        msg_hash = hashlib.sha256(canonical_message(rnd)).digest()
+    except (TypeError, ValueError):
+        failures.append("round does not canonicalize as strict JSON")
+        msg_hash = None
+    if msg_hash is None or not schnorr_verify(oracle_pubkey32, msg_hash, sig):
         failures.append("signature does not verify against the oracle public key")
     start, end = rnd.get("twap_start"), rnd.get("twap_end")
     window = rnd.get("twap_window_seconds")
@@ -466,36 +545,55 @@ def verify_round(rnd, oracle_pubkey32, now=None):
                             "(signed before the window closed)")
         if signed_at > now:
             failures.append("signed_at is in the future")
-    sources = rnd.get("sources", {})
+        ecb_failure = ecb_reference_failure(
+            rnd.get("ecb_reference_date"), signed_at)
+        if ecb_failure:
+            failures.append(ecb_failure)
+    sources = rnd.get("sources")
+    discarded = rnd.get("discarded")
+    for label, book in (("sources", sources), ("discarded", discarded)):
+        if not isinstance(book, dict) or set(book) != set(LEG_SOURCES):
+            failures.append(
+                f"{label} legs are not exactly {sorted(LEG_SOURCES)}")
 
-    def distinct_known(leg, known):
-        names = sources.get(leg, [])
+    def venue_list(book, leg):
+        names = book.get(leg) if isinstance(book, dict) else None
         if not isinstance(names, list) or \
                 not all(isinstance(n, str) for n in names):
             return None
-        return set(names) & set(known), set(names) - set(known)
+        return names
 
     for leg, known, minimum in (
             ("btc_usd_spot", BTC_SOURCES, MIN_BTC_SOURCES),
             ("eur_usd", EUR_SOURCES, MIN_EUR_SOURCES),
             ("btc_eur_spot", BTC_EUR_SOURCES, MIN_BTC_EUR_SOURCES)):
-        checked = distinct_known(leg, known)
-        if checked is None:
-            failures.append(f"{leg} sources are not a list of names")
+        kept = venue_list(sources, leg)
+        dropped = venue_list(discarded, leg)
+        if kept is None or dropped is None:
+            failures.append(f"{leg} sources/discarded are not lists of names")
             continue
-        present, unknown = checked
-        if unknown:
-            failures.append(f"{leg} sources include unknown venues "
-                            f"{sorted(unknown)}")
-        if len(present) < minimum:
+        for label, names in (("sources", kept), ("discarded", dropped)):
+            if len(names) != len(set(names)):
+                failures.append(f"{leg} {label} lists a venue twice")
+            unknown = set(names) - set(known)
+            if unknown:
+                failures.append(f"{leg} {label} include unknown venues "
+                                f"{sorted(unknown)}")
+        overlap = set(kept) & set(dropped)
+        if overlap:
+            failures.append(f"{leg} venues both kept and discarded: "
+                            f"{sorted(overlap)}")
+        if len(set(kept) & set(known)) < minimum:
             failures.append(f"{leg} sources below minimum "
-                            f"({len(present)} distinct known venues)")
-    if "ecb" not in sources.get("eur_usd", []):
+                            f"({len(set(kept) & set(known))} distinct "
+                            "known venues)")
+    eur_kept = venue_list(sources, "eur_usd") or []
+    eur_dropped = venue_list(discarded, "eur_usd") or []
+    if "ecb" not in eur_kept and "ecb" not in eur_dropped:
         # The ECB leg may be discarded as an outlier only if it was
         # present; presence is proven by kept+discarded. A round with
         # no ECB anywhere never had its reference anchor.
-        if "ecb" not in rnd.get("discarded", {}).get("eur_usd", []):
-            failures.append("ECB leg absent from eur_usd sources")
+        failures.append("ECB leg absent from eur_usd sources")
     divergence = rnd.get("cross_divergence_bps")
     if isinstance(divergence, bool) or \
             not isinstance(divergence, (int, float)) or \

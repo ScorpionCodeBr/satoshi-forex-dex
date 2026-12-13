@@ -212,6 +212,21 @@ prototype/
   under the last secret (all reproduced); all now parse
   strictly, the ECB parser requires exactly one dated and one
   USD cube, and the canonical signers refuse to emit NaN.
+  Oracle-artifact exact shape + ECB freshness 2026-12-13
+  (69 WP4 + 35 oracle tests): `ecb_reference_date` was carried
+  but never judged, so a signed round anchored to a 2015 (or
+  null, or garbage) ECB reference verified clean, as did extra
+  fields and invented/overlapping discarded venues; the DLC
+  announcement likewise accepted extra fields, a missing
+  `event_id`, `announced_at` at/after maturity, and uppercase
+  hex that `attest`/the nonce registry compare against
+  lowercase (all reproduced). Rounds and announcements must
+  now match their writer's exact canonical shape, source books
+  must be consistent, and the ECB date must be real and within
+  7 days of signing (TARGET working-day publication; longest
+  ordinary gap is Easter at 5 days) -- the producer halts on a
+  stale reference. `attest` refuses non-integer outcomes
+  instead of truncating them.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

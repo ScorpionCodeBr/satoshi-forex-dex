@@ -104,7 +104,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida, verificação do PSBT de financiamento recebido (construído, 67 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 33 testes)
+    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 35 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
     runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 10 testes)
 ```
@@ -608,6 +608,28 @@ parser do BCE exige exatamente um cubo datado e um cubo USD; e
 os assinantes canônicos e escritores de atestação recusam
 emitir NaN. Um payload ambíguo é um endpoint/fonte que falhou,
 nunca um saldo ou um preço.
+Formato exato dos artefatos do oráculo e frescor do BCE em
+2026-12-13 (mais 2 testes no oráculo, 35 no total): a rodada
+carregava `ecb_reference_date`, mas nada julgava o campo, então
+uma rodada validamente assinada ancorada numa referência de
+2015 (ou nula, ou lixo) verificava limpa, e o mesmo valia para
+campos extras, venues descartados inventados e um venue ao
+mesmo tempo mantido e descartado; o anúncio também aceitava
+campos extras, `event_id` ausente/não-string, `announced_at`
+no/após o vencimento e hex em maiúsculas (que `attest` e o
+registro de nonces usados comparam com minúsculas, então
+verificava limpo e quebrava na hora do uso) — tudo
+reproduzido. Rodadas e anúncios agora precisam carregar
+exatamente os campos do escritor em forma canônica, os livros
+de fontes precisam ser consistentes (venues conhecidos, sem
+duplicatas, sem sobreposição mantido/descartado), e a data de
+referência do BCE precisa ser uma data real dentro de 7 dias
+da assinatura (o BCE publica por volta das 16:00 CET só em
+dias úteis TARGET; o maior hiato ordinário é a Páscoa, a taxa
+de quinta em vigor na manhã de terça, 5 dias) — o produtor
+para numa referência velha em vez de assiná-la. O `attest`
+também recusa resultados não inteiros em vez de truncar o
+passo 120.9 na revelação do passo 120.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
