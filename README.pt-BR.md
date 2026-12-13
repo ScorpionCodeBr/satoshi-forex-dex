@@ -126,7 +126,7 @@ de taxas de € 44,66 — tudo igual ao paper.
 | [simulate.py](simulate.py) | Simulação multi-moeda (verificada) |
 | [PHASE1_PLAN.pt-BR.md](PHASE1_PLAN.pt-BR.md) | Plano da Fase 1: protótipo DLC na Signet (SATUSD + SATEUR, oráculo único, rolagem manual) |
 | [prototype/WP1_ENVIRONMENT.md](prototype/WP1_ENVIRONMENT.md) | Estado do ambiente do WP1 (nó Signet, carteiras, faucet) |
-| [prototype/sfd-vault/](prototype/sfd-vault/) | Crate de cofres do WP2: termos, grade de CETs de 301, chaves MuSig2, assinaturas adaptadoras, construtor de CETs (35 testes Rust) |
+| [prototype/sfd-vault/](prototype/sfd-vault/) | Crate de cofres do WP2/WP5: termos, grade de CETs de 301, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, construtor do PSBT de financiamento (41 testes Rust, 2026-12-13) |
 | [prototype/oracle/](prototype/oracle/) | Atestação de oráculo único do WP3: TWAP de 1 hora BTC/USD + EUR/USD (BCE + feeds ao vivo), BTC/EUR derivado, parada por divergência de 0,5% (23 testes, primeira rodada ao vivo 2026-12-11) |
 | [prototype/cli.py](prototype/cli.py) | Driver do ciclo de vida + livro-razão encadeado por hash + visão da cadeia somente-leitura do WP4: pin-oracle/mint/status/chain-status/settle/roll/cross-check, mint atestado + contabilidade de taxas, só dry-run até as moedas da faucet financiarem o WP5 (32 testes, 2026-12-12) |
 | [prototype/README.md](prototype/README.md) | Estado do protótipo e números |

@@ -107,12 +107,26 @@ prototype/
   2026-12-12). Party keys must be real, distinct compressed
   secp256k1 points in both the ledger and `VaultTerms::new` --
   identical keys would collapse the 2-of-2 to one party, garbage
-  keys have no MuSig2 aggregate (32 WP4 tests, 36 Rust tests,
+  keys have no MuSig2 aggregate (32 WP4 tests, 41 Rust tests,
   2026-12-12); `status` flags legacy mints that break the rule.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.
+- **WP5 funding PSBT builder done 2026-12-13**
+  (`sfd-vault/src/tx.rs::funding_psbt`, 5 tests — 41 Rust total):
+  the unsigned funding transaction as a BIP 174 PSBT, built
+  offline so WP5 starts at signing once faucet coins arrive. User
+  inputs first, then HP; output 0 fixed as the funding output
+  (`2 * C` to the vault Taproot key, the CET outpoint); each side
+  covers its own collateral plus its own explicit fee share (a
+  short side is refused even if the other overfunds), the same
+  UTXO offered twice is refused, dust change (P2WPKH 294 /
+  P2WSH/P2TR 330 sats) and change into the vault key are refused,
+  every input carries its `witness_utxo` for the two wallets to
+  sign their own inputs, final sequence (no RBF — a replacement
+  would invalidate the pre-signed CETs). Signs and broadcasts
+  nothing; WP5 on chain still waits for faucet coins.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +
   `preflight.py`, 8 offline tests): every command that exists
   today, on-chain WP5/WP6 steps marked PENDING with their exact
@@ -127,7 +141,7 @@ prototype/
 
 ```bash
 cd prototype
-cargo test --offline   # 36 tests; dependencies are in the local cargo cache
+cargo test --offline   # 41 tests; dependencies are in the local cargo cache
 cargo clippy --offline --all-targets
 cargo fmt --check
 ```

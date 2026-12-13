@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder (built, 36 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT (built, 41 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service (built 2026-12-11, 23 tests)
@@ -366,10 +366,28 @@ its own records.
 
 ### WP5 — End-to-end acceptance run on Signet
 
-**Status: not run (blocked on WP1 faucet coins).**
+**Status: not run (blocked on WP1 faucet coins); funding PSBT
+builder done 2026-12-13 (`sfd-vault/src/tx.rs::funding_psbt`, 5
+tests — 41 Rust total, clippy + fmt clean).** The unsigned funding
+transaction is built offline as a BIP 174 PSBT: user inputs first,
+then HP inputs, output 0 fixed as the funding output (`2 * C` sats
+to the vault Taproot key — the outpoint every CET spends), then each
+side's change. Each side must cover its own collateral plus its own
+explicit fee share (a short side is refused even if the other
+overfunds — the vault is `C + C`), the same UTXO offered twice is
+refused (counted twice it would "fund" the vault while spending
+once), dust change below the script's relay threshold (P2WPKH 294,
+P2WSH/P2TR 330 sats) is refused rather than built non-relayable,
+change back into the vault key is refused, and every PSBT input
+carries its `witness_utxo` so `sfd-user` and `sfd-hp` can each sign
+their own inputs (`walletprocesspsbt`), combine, and finalize. Final
+sequence, no RBF: a replacement funding tx would change the txid
+and invalidate every CET adaptor-signed against it. Who pays the
+funding fee stays the caller's explicit per-side shares, not a
+default. Signing, broadcast, and settlement still wait for coins.
 
 1. Fund both vaults from the two wallets (0.00231111 BTC per wallet
-   collateral + fees).
+   collateral + fees) by signing the funding PSBTs above.
 2. Let the oracle attest a settlement price; settle both vaults.
 3. Compare on-chain payouts with `simulate.py` rows: user receives
    exactly the mint value in BTC at the attested price; HP receives
@@ -409,8 +427,8 @@ tests); acceptance not claimed.** The runbook covers every command
 that exists today (environment, funding gate, oracle round,
 dry-run mint/settle/roll/cross-check, test suite) and marks the
 on-chain WP5/WP6 steps PENDING with their exact blocker (faucet
-coins; the broadcast path is the first code to write once they
-arrive). `preflight.py` answers "can WP5 start?" in one command —
+coins; the funding PSBT builder is done 2026-12-13; signing and
+broadcast are the first steps once coins arrive). `preflight.py` answers "can WP5 start?" in one command —
 tools, funding gate, ledger replay, oracle-key presence (mode
 0600, secret never read) — fail-closed, exit 0 only when ready,
 3 when not. First live run 2026-12-12: not ready for exactly one
@@ -485,6 +503,9 @@ CET builder signing the real BIP-341 sighash — sighash verified two
 ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 23 offline tests with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
+the WP5 funding PSBT builder passes 5 offline tests (41 Rust
+total: per-side collateral + explicit fee shares, duplicate-UTXO
+and dust-change refusals, output 0 fixed as the funding outpoint),
 and the WP4 lifecycle driver passes 32 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view

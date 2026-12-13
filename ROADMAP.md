@@ -23,7 +23,7 @@
   block 0 (P2P egress blocked on this VM; public Signet API is the
   chain view), wallets `sfd-user` / `sfd-hp` created and unfunded.
   Faucet coins are the immediate blocker (needs a browser). WP2 vault
-  crate done (`prototype/sfd-vault`, 36 Rust tests): CET tables for
+  crate done (`prototype/sfd-vault`, 41 Rust tests incl. the WP5 funding PSBT builder, 2026-12-13): CET tables for
   both vaults reproduce the §3.3 rows within 1 satoshi of
   `simulate.py`, manual-roll top-up 102,858 sats on the SATEUR vault;
   rust-dlc 0.8 evaluated (shared with SATD) — not a go — and the

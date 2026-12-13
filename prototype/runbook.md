@@ -117,18 +117,23 @@ vaults from the two wallets, settle both on one oracle round,
 compare on-chain payouts with `simulate.py` (tolerance 1 satoshi
 plus documented fees), verify every txid through the public API,
 then the WP6 cross check (implied EUR/USD within 0.5%) and one
-manual SATEUR roll with the exact top-up. The broadcast path
-(funding tx construction from wallet UTXOs + CET broadcast via the
-public API) does not exist yet and is the first code to write once
-coins arrive; the CET builder it will use is `sfd-vault/src/tx.rs`
-(137 vB unsigned / 154 vB signed, BIP-341 sighash verified two
-ways). Record every txid in the ledger and in this file.
+manual SATEUR roll with the exact top-up. The funding transaction
+construction exists since 2026-12-13 (`funding_psbt` in
+`sfd-vault/src/tx.rs`: BIP 174 PSBT from wallet UTXOs, output 0
+fixed as the funding output, per-side collateral + explicit fee
+shares, duplicate-UTXO and dust-change refusals); what remains
+once coins arrive is signing it in both wallets
+(`walletprocesspsbt`), combining, finalizing, broadcasting via
+the public API, and the CET broadcast. The CET builder is the
+same file (137 vB unsigned / 154 vB signed, BIP-341 sighash
+verified two ways). Record every txid in the ledger and in this
+file.
 
 ## 6. Test suite (run before trusting any change)
 
 ```bash
 python3 simulate.py                                   # exit 0
-cd prototype && cargo test --offline                  # 35 Rust tests
+cd prototype && cargo test --offline                  # 41 Rust tests
 python3 -m unittest discover -s tests                 # WP4 + preflight
 python3 -m unittest discover -s oracle/tests          # WP3 oracle
 ```

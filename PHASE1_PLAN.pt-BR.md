@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs (construído, 35 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento (construído, 41 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação (construído 2026-12-11, 23 testes)
@@ -399,7 +399,29 @@ partir dos próprios registros.
 
 ### WP5 — Execução de aceite de ponta a ponta na Signet
 
-**Estado: não executado (bloqueado nas moedas da faucet do WP1).**
+**Estado: não executado (bloqueado nas moedas da faucet do WP1);
+construtor do PSBT de financiamento concluído em 2026-12-13
+(`sfd-vault/src/tx.rs::funding_psbt`, 5 testes — 41 testes Rust no
+total, clippy + fmt limpos).** A transação de financiamento não
+assinada é construída offline como um PSBT BIP 174: entradas do
+usuário primeiro, depois as do HP, saída 0 fixa como a saída de
+financiamento (`2 * C` sats para a chave Taproot do cofre — o
+outpoint que cada CET gasta), depois o troco de cada lado. Cada
+lado precisa cobrir o próprio colateral mais a própria parcela
+explícita da taxa (um lado curto é recusado mesmo se o outro
+superfinanciar — o cofre é `C + C`), o mesmo UTXO oferecido duas
+vezes é recusado (contado duas vezes, ele "financiaria" o cofre
+gastando uma só), troco dust abaixo do limiar de relay do script
+(P2WPKH 294, P2WSH/P2TR 330 sats) é recusado em vez de construído
+não retransmissível, troco de volta para a chave do cofre é
+recusado, e cada entrada do PSBT carrega seu `witness_utxo` para
+`sfd-user` e `sfd-hp` assinarem cada um as próprias entradas
+(`walletprocesspsbt`), combinarem e finalizarem. Sequence final,
+sem RBF: uma transação de financiamento substituta mudaria o txid
+e invalidaria cada CET assinado por adaptador contra ela. Quem
+paga a taxa de financiamento continua sendo a parcela explícita
+por lado de quem chama, não um padrão. Assinatura, transmissão e
+liquidação ainda esperam pelas moedas.
 
 1. Financiar os dois cofres a partir das duas carteiras (0,00231111
    BTC por carteira de colateral + taxas).
@@ -445,8 +467,9 @@ offline); aceite não reivindicado.** O runbook cobre cada comando
 que existe hoje (ambiente, portão de financiamento, rodada do
 oráculo, mint/settle/roll/cross-check em dry-run, suíte de testes)
 e marca os passos on-chain do WP5/WP6 como PENDENTES com o bloqueio
-exato (moedas da faucet; o caminho de transmissão é o primeiro
-código a escrever quando elas chegarem). O `preflight.py` responde
+exato (moedas da faucet; o construtor do PSBT de financiamento
+foi concluído em 2026-12-13, assinatura e transmissão são os
+primeiros passos quando as moedas chegarem). O `preflight.py` responde
 "o WP5 pode começar?" num comando só — ferramentas, portão de
 financiamento, replay do livro-razão, presença da chave do oráculo
 (modo 0600, segredo nunca lido) — fail-closed, exit 0 só quando

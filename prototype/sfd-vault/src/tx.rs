@@ -36,6 +36,7 @@
 use bitcoin::address::KnownHrp;
 use bitcoin::hashes::Hash;
 use bitcoin::key::UntweakedPublicKey;
+use bitcoin::psbt::Psbt;
 use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
 use bitcoin::taproot::TaprootSpendInfo;
 use bitcoin::{absolute::LockTime, transaction::Version};
@@ -189,6 +190,230 @@ pub fn funding_txout(terms: &VaultTerms, internal: &XOnlyPublicKey) -> Result<Tx
         value: Amount::from_sat(terms.total_sats()),
         script_pubkey: p2tr_script_pubkey(internal)?,
     })
+}
+
+/// One wallet UTXO offered as a party's funding input: the outpoint
+/// it spends and the output being spent (value + scriptPubKey). The
+/// pair is what a BIP 174 PSBT carries as `witness_utxo`, so each
+/// wallet can verify what it is signing without chain access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FundingInput {
+    /// The UTXO being spent.
+    pub outpoint: OutPoint,
+    /// The spent output (value + scriptPubKey).
+    pub txout: TxOut,
+}
+
+/// Bitcoin Core's default dust threshold for a change output, in
+/// satoshis (relay policy at the 3 sat/vB dust relay fee, not a
+/// consensus rule): P2WPKH 294, P2WSH/P2TR 330, P2PKH 546, P2SH 540.
+/// `None` for a non-standard script — change must go to a standard
+/// wallet output whose relayability this builder can judge.
+fn dust_threshold_sats(script: &ScriptBuf) -> Option<u64> {
+    if script.is_p2wpkh() {
+        Some(294)
+    } else if script.is_p2wsh() || script.is_p2tr() {
+        Some(330)
+    } else if script.is_p2pkh() {
+        Some(546)
+    } else if script.is_p2sh() {
+        Some(540)
+    } else {
+        None
+    }
+}
+
+/// One side's funding arithmetic: the side must cover its own
+/// collateral plus its own explicit fee share, and whatever is left
+/// is its change. Returns the change in satoshis. A side that is
+/// short is refused even if the other side overfunds — the vault is
+/// `C + C`, and one party silently covering the other's collateral
+/// would change who is hedged. Dust change is refused rather than
+/// built: a change output below the relay dust threshold makes the
+/// whole funding transaction non-relayable, and folding it into the
+/// fee silently would change the fee the parties agreed; the caller
+/// adjusts the input selection or the fee share instead.
+fn side_change_sats(
+    side: &str,
+    inputs: &[FundingInput],
+    collateral_sats: u64,
+    fee_share_sats: u64,
+    change_script: &ScriptBuf,
+    funding_script: &ScriptBuf,
+) -> Result<u64, TxError> {
+    if inputs.is_empty() {
+        return Err(TxError::InvalidTransaction(format!(
+            "{side} side offers no funding inputs"
+        )));
+    }
+    let mut total: u64 = 0;
+    for input in inputs {
+        if !input.txout.script_pubkey.is_witness_program() {
+            return Err(TxError::InvalidTransaction(format!(
+                "{side} input {} is not a SegWit output; the funding \
+                 PSBT carries witness UTXOs only",
+                input.outpoint
+            )));
+        }
+        total = total
+            .checked_add(input.txout.value.to_sat())
+            .ok_or_else(|| TxError::InvalidTransaction(format!("{side} inputs overflow")))?;
+    }
+    let needed = collateral_sats
+        .checked_add(fee_share_sats)
+        .ok_or_else(|| TxError::InvalidTransaction(format!("{side} collateral + fee overflow")))?;
+    if total < needed {
+        return Err(TxError::InvalidTransaction(format!(
+            "{side} inputs total {total} sats, below its collateral \
+             {collateral_sats} + fee share {fee_share_sats} = {needed}"
+        )));
+    }
+    let change = total - needed;
+    if change > 0 {
+        if change_script == funding_script {
+            return Err(TxError::InvalidTransaction(format!(
+                "{side} change script is the vault funding script; \
+                 change would lock into the vault key as a second, \
+                 unaccounted output"
+            )));
+        }
+        match dust_threshold_sats(change_script) {
+            None => {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{side} change script is not a standard wallet output"
+                )))
+            }
+            Some(dust) if change < dust => {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{side} change {change} sats is below the {dust}-sat \
+                     dust threshold for its script; adjust the inputs \
+                     or the fee share"
+                )))
+            }
+            _ => {}
+        }
+    }
+    Ok(change)
+}
+
+/// Build the unsigned funding transaction for one vault as a BIP 174
+/// PSBT (PHASE1_PLAN.md WP5, first slice — built offline, before any
+/// faucet coins exist, so WP5 starts at signing, not at construction).
+///
+/// Shape: the user's inputs first, then the HP's; output 0 is the
+/// funding output (`2 * C` sats to the vault's Taproot key — the
+/// outpoint every CET spends, so its index is fixed), then each
+/// side's change output when that side has change. Each side covers
+/// exactly its own collateral plus its own explicit fee share; who
+/// pays the funding fee is the caller's stated choice, never a
+/// default buried here. Inputs carry final sequence (no RBF): a
+/// replacement funding transaction would have a different txid and
+/// invalidate every CET adaptor-signed against this one.
+///
+/// Every PSBT input carries its `witness_utxo`, so the two wallets
+/// (`sfd-user`, `sfd-hp`) can each sign their own inputs with
+/// `walletprocesspsbt`, combine, finalize, and broadcast through the
+/// public API. This builder signs nothing and broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn funding_psbt(
+    terms: &VaultTerms,
+    internal: &XOnlyPublicKey,
+    user_inputs: &[FundingInput],
+    hp_inputs: &[FundingInput],
+    user_change_script: &ScriptBuf,
+    hp_change_script: &ScriptBuf,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+) -> Result<Psbt, TxError> {
+    if terms.collateral_sats == 0 {
+        return Err(TxError::InvalidTransaction(
+            "collateral is 0 sats; mint too small to fund".to_string(),
+        ));
+    }
+    // The same UTXO offered by both sides (or twice by one side)
+    // would be counted twice toward the collateral and produce a
+    // transaction that spends it twice — invalid on chain, and the
+    // vault would look funded in the arithmetic while one side
+    // contributed nothing.
+    let mut seen: Vec<OutPoint> = Vec::new();
+    for input in user_inputs.iter().chain(hp_inputs.iter()) {
+        if seen.contains(&input.outpoint) {
+            return Err(TxError::InvalidTransaction(format!(
+                "funding input {} is offered more than once",
+                input.outpoint
+            )));
+        }
+        seen.push(input.outpoint);
+    }
+    let funding = funding_txout(terms, internal)?;
+    let user_change = side_change_sats(
+        "user",
+        user_inputs,
+        terms.collateral_sats,
+        user_fee_sats,
+        user_change_script,
+        &funding.script_pubkey,
+    )?;
+    let hp_change = side_change_sats(
+        "hp",
+        hp_inputs,
+        terms.collateral_sats,
+        hp_fee_sats,
+        hp_change_script,
+        &funding.script_pubkey,
+    )?;
+
+    let mut output = vec![funding];
+    if user_change > 0 {
+        output.push(TxOut {
+            value: Amount::from_sat(user_change),
+            script_pubkey: user_change_script.clone(),
+        });
+    }
+    if hp_change > 0 {
+        output.push(TxOut {
+            value: Amount::from_sat(hp_change),
+            script_pubkey: hp_change_script.clone(),
+        });
+    }
+    let tx = Transaction {
+        version: Version(2),
+        lock_time: LockTime::ZERO,
+        input: user_inputs
+            .iter()
+            .chain(hp_inputs.iter())
+            .map(|input| TxIn {
+                previous_output: input.outpoint,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::MAX,
+                witness: Default::default(),
+            })
+            .collect(),
+        output,
+    };
+    let mut psbt = Psbt::from_unsigned_tx(tx)
+        .map_err(|e| TxError::InvalidTransaction(format!("funding PSBT failed: {e}")))?;
+    for (psbt_input, input) in psbt
+        .inputs
+        .iter_mut()
+        .zip(user_inputs.iter().chain(hp_inputs.iter()))
+    {
+        psbt_input.witness_utxo = Some(input.txout.clone());
+    }
+    // Conservation, checked the way a signer checks it: the PSBT's
+    // own fee (inputs minus outputs, from the witness UTXOs) must
+    // equal the two stated fee shares exactly.
+    let fee = psbt
+        .fee()
+        .map_err(|e| TxError::InvalidTransaction(format!("funding PSBT fee failed: {e}")))?
+        .to_sat();
+    if fee != user_fee_sats + hp_fee_sats {
+        return Err(TxError::InvalidTransaction(format!(
+            "funding PSBT fee {fee} != stated fee shares {} + {}",
+            user_fee_sats, hp_fee_sats
+        )));
+    }
+    Ok(psbt)
 }
 
 /// P2TR scriptPubKey paying one party's share to that party alone:
@@ -876,6 +1101,216 @@ mod tests {
         let wrong = crate::adaptor::adapt_cet_signature(&sig, &secret(4))
             .expect("adapt returns a signature");
         assert!(crate::adaptor::verify_cet_signature(&tweaked_pk, &wrong, &sighash).is_err());
+    }
+
+    /// A P2WPKH wallet output (the `tb1q…` shape of the WP1 wallets)
+    /// holding `sats`, as a funding input from a fixed fake txid.
+    fn wallet_input(tag: u8, vout: u32, sats: u64) -> FundingInput {
+        let hash = bitcoin::WPubkeyHash::from_byte_array([tag; 20]);
+        FundingInput {
+            outpoint: OutPoint::new(
+                Txid::from_raw_hash(sha256d::Hash::from_byte_array([tag; 32])),
+                vout,
+            ),
+            txout: TxOut {
+                value: Amount::from_sat(sats),
+                script_pubkey: ScriptBuf::new_p2wpkh(&hash),
+            },
+        }
+    }
+
+    fn change_script(tag: u8) -> ScriptBuf {
+        ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([tag; 20]))
+    }
+
+    #[test]
+    fn funding_psbt_both_vaults_conserves_and_fixes_output_zero() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+                .expect("aggregate works");
+            // Each side offers one UTXO above collateral + its 500-sat
+            // fee share; the excess returns as that side's change.
+            let user_in = wallet_input(0x11, 0, terms.collateral_sats + 10_500);
+            let hp_in = wallet_input(0x22, 1, terms.collateral_sats + 20_500);
+            let psbt = funding_psbt(
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_in),
+                std::slice::from_ref(&hp_in),
+                &change_script(0x33),
+                &change_script(0x44),
+                500,
+                500,
+            )
+            .expect("funding PSBT builds");
+
+            let tx = &psbt.unsigned_tx;
+            assert_eq!(tx.version, Version(2));
+            assert_eq!(tx.lock_time, LockTime::ZERO);
+            // User inputs first, then HP; final sequence (no RBF — a
+            // replacement would invalidate the pre-signed CETs).
+            assert_eq!(tx.input.len(), 2);
+            assert_eq!(tx.input[0].previous_output, user_in.outpoint);
+            assert_eq!(tx.input[1].previous_output, hp_in.outpoint);
+            assert!(tx.input.iter().all(|i| i.sequence == Sequence::MAX));
+            assert!(tx.input.iter().all(|i| i.witness.is_empty()));
+            // Output 0 is the funding output the CETs spend: 2*C to
+            // the vault key. Then user change, then HP change.
+            assert_eq!(tx.output.len(), 3);
+            assert_eq!(tx.output[0].value.to_sat(), terms.total_sats());
+            assert_eq!(
+                tx.output[0],
+                funding_txout(&terms, &internal).expect("funding output works")
+            );
+            assert_eq!(tx.output[1].value.to_sat(), 10_000);
+            assert_eq!(tx.output[1].script_pubkey, change_script(0x33));
+            assert_eq!(tx.output[2].value.to_sat(), 20_000);
+            assert_eq!(tx.output[2].script_pubkey, change_script(0x44));
+            // Each PSBT input carries its witness UTXO (BIP 174), and
+            // the PSBT fee is exactly the two stated shares.
+            assert_eq!(psbt.inputs[0].witness_utxo.as_ref(), Some(&user_in.txout));
+            assert_eq!(psbt.inputs[1].witness_utxo.as_ref(), Some(&hp_in.txout));
+            assert_eq!(psbt.fee().expect("fee computes").to_sat(), 1_000);
+            // Serializes as a PSBT (magic `psbt\xff`) for the wallets.
+            assert_eq!(&psbt.serialize()[..5], b"psbt\xff");
+        }
+    }
+
+    #[test]
+    fn funding_psbt_exact_inputs_omit_change_and_accept_many_inputs() {
+        let terms = sateur_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        // User: two faucet-sized UTXOs summing to collateral + fee
+        // exactly (120,000 + 500) — no change output. HP: one exact.
+        let psbt = funding_psbt(
+            &terms,
+            &internal,
+            &[wallet_input(0x11, 0, 60_250), wallet_input(0x12, 0, 60_250)],
+            &[wallet_input(0x22, 0, 120_500)],
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect("exact funding builds");
+        assert_eq!(psbt.unsigned_tx.input.len(), 3);
+        assert_eq!(psbt.unsigned_tx.output.len(), 1);
+        assert_eq!(psbt.unsigned_tx.output[0].value.to_sat(), 240_000);
+        assert_eq!(psbt.fee().expect("fee computes").to_sat(), 1_000);
+    }
+
+    #[test]
+    fn funding_psbt_refuses_a_short_side_even_if_the_other_overfunds() {
+        let terms = satusd_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        // User is 1 sat short of collateral + fee; HP offers double.
+        // The vault is C + C: HP overfunding must not cover the user.
+        let err = funding_psbt(
+            &terms,
+            &internal,
+            &[wallet_input(0x11, 0, 111_111 + 499)],
+            &[wallet_input(0x22, 0, 500_000)],
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect_err("short side refused");
+        assert!(err.to_string().contains("user inputs total"), "{err}");
+        // An empty side is refused too.
+        assert!(funding_psbt(
+            &terms,
+            &internal,
+            &[],
+            &[wallet_input(0x22, 0, 500_000)],
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn funding_psbt_refuses_the_same_utxo_offered_twice() {
+        let terms = satusd_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        // One UTXO big enough for both sides, offered by both: counted
+        // twice it would "fund" the vault while spending once.
+        let shared = wallet_input(0x11, 0, 500_000);
+        let err = funding_psbt(
+            &terms,
+            &internal,
+            std::slice::from_ref(&shared),
+            std::slice::from_ref(&shared),
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect_err("duplicate UTXO refused");
+        assert!(err.to_string().contains("more than once"), "{err}");
+    }
+
+    #[test]
+    fn funding_psbt_refuses_dust_change_and_non_segwit_inputs() {
+        let terms = satusd_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        // Change of 100 sats to a P2WPKH script is below the 294-sat
+        // dust threshold: the funding tx would not relay.
+        let err = funding_psbt(
+            &terms,
+            &internal,
+            &[wallet_input(0x11, 0, 111_111 + 500 + 100)],
+            &[wallet_input(0x22, 0, 111_111 + 500)],
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect_err("dust change refused");
+        assert!(err.to_string().contains("dust"), "{err}");
+        // A legacy P2PKH input cannot ride in a witness-UTXO PSBT.
+        let legacy = FundingInput {
+            outpoint: wallet_input(0x11, 0, 200_000).outpoint,
+            txout: TxOut {
+                value: Amount::from_sat(200_000),
+                script_pubkey: ScriptBuf::new_p2pkh(&bitcoin::PubkeyHash::from_byte_array(
+                    [0x11; 20],
+                )),
+            },
+        };
+        assert!(funding_psbt(
+            &terms,
+            &internal,
+            &[legacy],
+            &[wallet_input(0x22, 0, 111_111 + 500)],
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .is_err());
+        // Change back into the vault key itself is refused: it would
+        // lock as a second, unaccounted output to the aggregate.
+        let funding_script = funding_txout(&terms, &internal)
+            .expect("funding output works")
+            .script_pubkey;
+        assert!(funding_psbt(
+            &terms,
+            &internal,
+            &[wallet_input(0x11, 0, 200_000)],
+            &[wallet_input(0x22, 0, 111_111 + 500)],
+            &funding_script,
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .is_err());
     }
 
     #[test]
