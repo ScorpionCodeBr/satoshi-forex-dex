@@ -210,8 +210,25 @@ prototype/
   P2WSH/P2TR 330 sats) and change into the vault key are refused,
   every input carries its `witness_utxo` for the two wallets to
   sign their own inputs, final sequence (no RBF — a replacement
-  would invalidate the pre-signed CETs). Signs and broadcasts
-  nothing; WP5 on chain still waits for faucet coins.
+  would invalidate the pre-signed CETs). A zero total fee is
+  refused (one side may pay zero if the other covers). Signs and
+  broadcasts nothing; WP5 on chain still waits for faucet coins.
+- **Received funding-PSBT verification done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_funding_psbt`, 2 tests — 67 Rust
+  total): the CET set, refund, and roll had secret-free receiving
+  gates, but the funding PSBT — the first thing either wallet
+  signs — had none. The expected PSBT is re-derived from the
+  agreed terms, inputs, change scripts, and fee shares and the
+  received PSBT must equal it exactly (unsigned transaction, each
+  input map only the agreed `witness_utxo`, empty output maps, no
+  extra global fields); redirected or shaved change, an extra
+  output, RBF sequence, swapped inputs, an inflated witness UTXO,
+  a `SIGHASH_SINGLE` type, and unknown key-values are refused.
+  Pre-signing gate: both parties verify the same unsigned PSBT,
+  then each signs its own copy. Limit: it proves the PSBT spends
+  the supplied UTXOs exactly, not that they exist or are unspent —
+  take your own inputs from your own wallet or the corroborated
+  chain view, never from the received PSBT.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

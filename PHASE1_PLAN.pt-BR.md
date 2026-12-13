@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida (construído, 65 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida, verificação do PSBT de financiamento recebido (construído, 67 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
@@ -735,6 +735,36 @@ mais são recusados antes de construir ou assinar qualquer coisa.
 `verify_presigned_cets` também passou a ser exportado da raiz do
 crate, para a parte receptora conseguir chamar o portão.
 
+O portão de quem recebe agora cobre também o PSBT de
+financiamento, 2026-12-13 (`tx.rs::verify_funding_psbt`, 2 testes
+— 67 testes Rust no total): o conjunto de CETs, o reembolso e a
+rolagem tinham portão de verificação sem segredos, mas o PSBT de
+financiamento — a primeira coisa que qualquer carteira assina —
+não tinha nenhum, então um PSBT entregue com troco redirecionado,
+um satoshi raspado do troco para a taxa, uma saída extra, uma
+sequência sinalizando RBF ou um tipo `SIGHASH_SINGLE` pedindo à
+carteira que assine menos que a transação inteira chegaria ao
+`walletprocesspsbt` sem contestação (a BIP 174 exige que quem
+assina confira o que assina contra o que espera). Sem segredos, o
+PSBT esperado é re-derivado dos termos, entradas, scripts de
+troco e parcelas de taxa combinados, pelo mesmo construtor —
+então toda recusa do construtor vale aqui, incluindo a nova
+recusa de taxa total zero (um lado pode pagar zero se o outro
+cobrir; uma transação de financiamento com taxa zero não
+retransmitiria) — e o PSBT recebido precisa ser exatamente igual
+a ele: mesma transação não assinada, cada mapa de entrada
+carregando só o `witness_utxo` combinado, mapas de saída vazios,
+nenhum campo global além da transação não assinada. Qualquer
+campo extra (assinatura parcial, tipo de sighash, scripts,
+derivações, pares proprietário ou desconhecidos) é recusado em
+vez de ignorado, o que faz deste um portão pré-assinatura: os
+dois lados verificam o mesmo PSBT não assinado e depois cada um
+assina a própria cópia. Limite honesto: o portão prova que o PSBT
+gasta exatamente os UTXOs, valores e scripts fornecidos por quem
+chama; não prova que eles existem ou estão não gastos, então cada
+lado deve tirar as próprias entradas da própria carteira ou da
+visão da cadeia corroborada, nunca copiá-las do PSBT recebido.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -963,7 +993,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2 (65 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2 (67 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

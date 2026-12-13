@@ -403,6 +403,14 @@ pub fn funding_psbt(
             "collateral is 0 sats; mint too small to fund".to_string(),
         ));
     }
+    if user_fee_sats + hp_fee_sats == 0 {
+        return Err(TxError::InvalidTransaction(
+            "funding fee is 0 sats in total; a zero-fee funding \
+             transaction would not relay (one side may pay zero if \
+             the other covers the fee)"
+                .to_string(),
+        ));
+    }
     // The same UTXO offered by both sides (or twice by one side)
     // would be counted twice toward the collateral and produce a
     // transaction that spends it twice — invalid on chain, and the
@@ -487,6 +495,124 @@ pub fn funding_psbt(
         )));
     }
     Ok(psbt)
+}
+
+/// The receiving party's gate for a funding PSBT, mirroring
+/// `verify_presigned_cets` for the CET set, `verify_signed_refund`
+/// for the refund, and `verify_signed_roll` for the roll: the PSBT
+/// is built by one side and handed to the other to sign, and until
+/// now nothing checked the handed-over copy — a redirected change
+/// output, a one-satoshi change shave folded into the fee, an extra
+/// output, an RBF-signalling sequence (a replacement funding tx
+/// would invalidate every pre-signed CET), or a `SIGHASH_SINGLE`
+/// type asking the wallet to sign something weaker than the whole
+/// transaction would all reach `walletprocesspsbt` unchallenged.
+/// BIP 174 is explicit that a signer must check what it signs
+/// against what it expects; this is that check for the funding leg.
+///
+/// With no secrets, the expected PSBT is re-derived from the agreed
+/// terms, inputs, change scripts, and fee shares (the same builder
+/// the sender used, so every builder refusal — short side, duplicate
+/// UTXO, dust change, zero total fee — applies here too) and the
+/// received PSBT must equal it exactly: same unsigned transaction
+/// (inputs in order, final sequence, output 0 the funding output,
+/// change exact), each input map carrying only the agreed
+/// `witness_utxo`, output maps empty, and no global fields beyond
+/// the unsigned transaction. Exactness is the point, as with the
+/// ledger's exact-shape records: a field this gate does not
+/// understand (partial signature, sighash type, redeem/witness
+/// script, derivation path, proprietary or unknown key-value) is a
+/// claim the receiving party never agreed to, so it is refused
+/// rather than ignored. That makes this a pre-signing gate: both
+/// parties verify the same unsigned PSBT, then each signs its own
+/// copy; a PSBT that already carries a wallet's partial signatures
+/// or derivations is refused by design, not verified.
+///
+/// Honest limit: the agreed inputs are public claims too. The gate
+/// proves the PSBT spends exactly the UTXOs, amounts, and scripts
+/// the caller supplied — it cannot prove those UTXOs exist or are
+/// unspent. The caller must take its own side's inputs from its own
+/// wallet (or the corroborated chain view), never copy them out of
+/// the received PSBT, or the check is vacuous for amounts.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_funding_psbt(
+    psbt: &Psbt,
+    terms: &VaultTerms,
+    internal: &XOnlyPublicKey,
+    user_inputs: &[FundingInput],
+    hp_inputs: &[FundingInput],
+    user_change_script: &ScriptBuf,
+    hp_change_script: &ScriptBuf,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+) -> Result<(), TxError> {
+    let expected = funding_psbt(
+        terms,
+        internal,
+        user_inputs,
+        hp_inputs,
+        user_change_script,
+        hp_change_script,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    if psbt.version != expected.version
+        || !psbt.xpub.is_empty()
+        || !psbt.proprietary.is_empty()
+        || !psbt.unknown.is_empty()
+    {
+        return Err(TxError::InvalidTransaction(
+            "funding PSBT carries global fields beyond the unsigned \
+             transaction (version, xpubs, proprietary or unknown \
+             key-values)"
+                .to_string(),
+        ));
+    }
+    if psbt.unsigned_tx != expected.unsigned_tx {
+        return Err(TxError::InvalidTransaction(
+            "funding PSBT unsigned transaction is not the agreed \
+             funding transaction (inputs, sequences, funding output, \
+             change, or fee differ)"
+                .to_string(),
+        ));
+    }
+    if psbt.inputs.len() != expected.inputs.len() {
+        return Err(TxError::InvalidTransaction(format!(
+            "funding PSBT carries {} input maps for {} agreed inputs",
+            psbt.inputs.len(),
+            expected.inputs.len()
+        )));
+    }
+    for (index, (received, agreed)) in psbt.inputs.iter().zip(expected.inputs.iter()).enumerate() {
+        if received.witness_utxo != agreed.witness_utxo {
+            return Err(TxError::InvalidTransaction(format!(
+                "funding PSBT input {index} witness UTXO is not the \
+                 agreed spent output"
+            )));
+        }
+        if received != agreed {
+            return Err(TxError::InvalidTransaction(format!(
+                "funding PSBT input {index} carries fields beyond \
+                 its witness UTXO (partial signature, sighash type, \
+                 scripts, derivations, or unknown key-values); \
+                 verify the unsigned PSBT before any wallet signs"
+            )));
+        }
+    }
+    if psbt.outputs.len() != expected.outputs.len()
+        || psbt
+            .outputs
+            .iter()
+            .any(|output| *output != Default::default())
+    {
+        return Err(TxError::InvalidTransaction(
+            "funding PSBT output maps are not empty (scripts, \
+             derivations, or unknown key-values the parties never \
+             agreed)"
+                .to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// P2TR scriptPubKey paying one party's share to that party alone:
@@ -2562,6 +2688,155 @@ mod tests {
             &funding_script,
             &change_script(0x44),
             500,
+            500,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn verify_funding_psbt_accepts_received_psbt_no_secrets() {
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+                .expect("aggregate works");
+            let user_in = wallet_input(0x11, 0, terms.collateral_sats + 10_500);
+            let hp_in = wallet_input(0x22, 1, terms.collateral_sats + 20_500);
+            let psbt = funding_psbt(
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_in),
+                std::slice::from_ref(&hp_in),
+                &change_script(0x33),
+                &change_script(0x44),
+                500,
+                500,
+            )
+            .expect("funding PSBT builds");
+            // The receiving party holds no secrets: terms, the agreed
+            // inputs, change scripts, and fee shares are all public.
+            // A serialize/deserialize round trip (the bytes actually
+            // handed over) verifies too.
+            let received = Psbt::deserialize(&psbt.serialize()).expect("PSBT round-trips");
+            verify_funding_psbt(
+                &received,
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_in),
+                std::slice::from_ref(&hp_in),
+                &change_script(0x33),
+                &change_script(0x44),
+                500,
+                500,
+            )
+            .expect("received funding PSBT verifies");
+            // One side may pay the whole fee; zero in total may not
+            // be built (or verified) at all.
+            assert!(funding_psbt(
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_in),
+                std::slice::from_ref(&hp_in),
+                &change_script(0x33),
+                &change_script(0x44),
+                0,
+                0,
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn verify_funding_psbt_refuses_tampered_psbts() {
+        let terms = sateur_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let user_in = wallet_input(0x11, 0, terms.collateral_sats + 10_500);
+        let hp_in = wallet_input(0x22, 1, terms.collateral_sats + 20_500);
+        let agreed = funding_psbt(
+            &terms,
+            &internal,
+            std::slice::from_ref(&user_in),
+            std::slice::from_ref(&hp_in),
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect("funding PSBT builds");
+        let verify = |psbt: &Psbt| {
+            verify_funding_psbt(
+                psbt,
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_in),
+                std::slice::from_ref(&hp_in),
+                &change_script(0x33),
+                &change_script(0x44),
+                500,
+                500,
+            )
+        };
+        assert!(verify(&agreed).is_ok());
+        // Change redirected to another script.
+        let mut tampered = agreed.clone();
+        tampered.unsigned_tx.output[1].script_pubkey = change_script(0x55);
+        assert!(verify(&tampered).is_err());
+        // One satoshi shaved off the change into the fee.
+        let mut tampered = agreed.clone();
+        tampered.unsigned_tx.output[1].value = Amount::from_sat(9_999);
+        assert!(verify(&tampered).is_err());
+        // An extra output appended.
+        let mut tampered = agreed.clone();
+        tampered.unsigned_tx.output.push(TxOut {
+            value: Amount::from_sat(1_000),
+            script_pubkey: change_script(0x55),
+        });
+        tampered.outputs.push(Default::default());
+        assert!(verify(&tampered).is_err());
+        // RBF signalling: a replacement funding tx would change the
+        // txid and invalidate every pre-signed CET.
+        let mut tampered = agreed.clone();
+        tampered.unsigned_tx.input[0].sequence = Sequence(0xFFFFFFFD);
+        assert!(verify(&tampered).is_err());
+        // Inputs swapped (HP first).
+        let mut tampered = agreed.clone();
+        tampered.unsigned_tx.input.swap(0, 1);
+        tampered.inputs.swap(0, 1);
+        assert!(verify(&tampered).is_err());
+        // Witness UTXO amount inflated: the fee a signer computes
+        // from the PSBT would lie about what is being spent.
+        let mut tampered = agreed.clone();
+        tampered.inputs[0]
+            .witness_utxo
+            .as_mut()
+            .expect("witness UTXO")
+            .value = Amount::from_sat(terms.collateral_sats + 110_500);
+        assert!(verify(&tampered).is_err());
+        // A sighash type asking the wallet to sign less than the
+        // whole transaction.
+        let mut tampered = agreed.clone();
+        tampered.inputs[0].sighash_type =
+            Some(bitcoin::sighash::EcdsaSighashType::SinglePlusAnyoneCanPay.into());
+        assert!(verify(&tampered).is_err());
+        // An unknown global key-value riding along.
+        let mut tampered = agreed.clone();
+        tampered.unknown.insert(
+            bitcoin::psbt::raw::Key {
+                type_value: 0x99,
+                key: vec![0x01],
+            },
+            vec![0x02],
+        );
+        assert!(verify(&tampered).is_err());
+        // Agreed fee shares the PSBT does not match.
+        assert!(verify_funding_psbt(
+            &agreed,
+            &terms,
+            &internal,
+            std::slice::from_ref(&user_in),
+            std::slice::from_ref(&hp_in),
+            &change_script(0x33),
+            &change_script(0x44),
+            501,
             500,
         )
         .is_err());
