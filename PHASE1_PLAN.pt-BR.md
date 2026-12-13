@@ -446,6 +446,27 @@ no livro-razão, então isso prova que o registro é internamente a
 liquidação que os termos implicam ao preço registrado, não que o
 oráculo fixado atestou aquele preço — isso continua sendo o
 portão `verify_round` no momento do fechamento.
+Re-derivação do registro de pin e da proveniência do mint em
+2026-12-13 (mais 2 testes no WP4, 46 no total): o registro de pin
+em si ainda era confiado como gravado — `pinned_oracle_pubkey`
+retornava o ÚLTIMO registro de pin, então um segundo
+`pin-oracle` acrescentado à mão substituía silenciosamente a
+raiz de confiança e um mint e um settle atestados por um
+atacante eram aceitos (o settle sinalizado só depois, porque a
+checagem de fechamento lia o primeiro pin), e um mint fixture
+re-rotulado `oracle-attestation` com um txid de financiamento
+inventado repetia limpo, tudo reproduzido antes da correção.
+Agora o primeiro pin é o pin, um segundo pin ou um pin malformado
+(não-ponto) sinaliza `oracle_pin_mismatch_entries` e toda
+transição recusa enquanto um existir, fixar uma chave não-ponto é
+recusado na escrita, e a proveniência do mint se re-deriva nos
+formatos exatos que `mint()` grava (dry-run, sem txid de
+financiamento, formatos fixture/atestado/sucessor-de-rolagem com
+assinante igual ao pin vigente antes do mint e `signed_at` não
+posterior à criação). Mesmo limite honesto dos fechamentos: a
+rodada não fica gravada, então um re-rótulo nomeando o pin com
+`signed_at` anterior à criação é, internamente ao registro, um
+mint atestado.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -835,7 +856,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 44 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 46 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -845,6 +866,7 @@ oráculo, 2026-12-12; 1 recusa de rodada com janela spot, 2026-12-12;
 1 teste de validação das chaves das partes, 2026-12-12; 8 testes de
 preflight do WP7; 2 testes de re-derivação do registro de mint,
 2026-12-13; 2 testes de re-derivação do registro de fechamento,
+2026-12-13; 2 testes de re-derivação do pin/proveniência do mint,
 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste

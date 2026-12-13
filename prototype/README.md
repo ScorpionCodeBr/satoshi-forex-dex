@@ -133,7 +133,15 @@ prototype/
   top-up/excess figures and successor mint now recompute from
   the mint terms and attested price, `status` flags
   `close_record_mismatch_vaults`, and cross-check / a mismatched
-  roll's successor refuse. Dry-run only:
+  roll's successor refuse. Pin record and mint provenance
+  re-derive too 2026-12-13 (46 WP4 tests): a hand-appended second
+  `pin-oracle` replaced the trust root (the last pin won) and an
+  attacker's attested mint/settle were accepted, and a fixture
+  relabelled attested with an invented funding txid replayed
+  clean; now the first pin is the pin, a second/malformed pin
+  flags `oracle_pin_mismatch_entries` and every transition
+  refuses, and provenance must match the exact shapes `mint()`
+  writes. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

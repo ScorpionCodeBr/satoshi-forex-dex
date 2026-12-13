@@ -70,7 +70,20 @@
 # for a roll the new P0/collateral/top-up/excess figures plus a
 # successor mint that matches them. status() flags mismatches as
 # close_record_mismatch_vaults; cross-check refuses them and a
-# successor vault of a mismatched roll cannot close.
+# successor vault of a mismatched roll cannot close. The pin
+# record itself was the remaining trusted record: pinned_oracle_
+# pubkey returned the LAST pin entry, so a hand-appended second
+# pin-oracle (chain recomputed) silently replaced the trust root
+# and an attacker's attested mint and settle were accepted, the
+# settle flagged only afterwards because the close check read the
+# first pin. A mint's provenance was likewise trusted: relabelling
+# an operator fixture "oracle-attestation" and inventing a funding
+# txid replayed clean. Now the first pin is the pin, any second or
+# malformed pin record flags oracle_pin_mismatch_entries and every
+# transition refuses while one exists, and mint provenance
+# re-derives (exact p0_source shape, signer the pin in force
+# before the mint, a roll successor named by the roll that opened
+# it, dry-run mode, no funding txid claimed).
 #
 # Signet only. No mainnet, no token, no real funds.
 
@@ -149,16 +162,24 @@ def fee_sats(amount_sats, fee_bps):
     return amount_sats * fee_bps // 10_000
 
 
-def valid_compressed_pubkey(pk):
-    """True iff pk is a compressed secp256k1 point (not just 33 bytes)."""
-    if len(pk) != 33 or pk[0] not in (0x02, 0x03):
-        return False
-    x = int.from_bytes(pk[1:], "big")
+def _x_is_curve_point(x):
     if x >= _SECP256K1_P:
         return False
     y_sq = (pow(x, 3, _SECP256K1_P) + 7) % _SECP256K1_P
     y = pow(y_sq, (_SECP256K1_P + 1) // 4, _SECP256K1_P)
     return pow(y, 2, _SECP256K1_P) == y_sq
+
+
+def valid_compressed_pubkey(pk):
+    """True iff pk is a compressed secp256k1 point (not just 33 bytes)."""
+    return len(pk) == 33 and pk[0] in (0x02, 0x03) and \
+        _x_is_curve_point(int.from_bytes(pk[1:], "big"))
+
+
+def valid_xonly_pubkey(pk):
+    """True iff pk is a 32-byte x-only secp256k1 point (BIP 340)."""
+    return len(pk) == 32 and \
+        _x_is_curve_point(int.from_bytes(pk, "big"))
 
 
 def _check_party_keys(user_pubkey, hp_pubkey):
@@ -207,6 +228,30 @@ def _check_no_secrets(obj):
             _check_no_secrets(value)
 
 
+def _provenance_ok(entry, pin, rolls):
+    source = entry.get("p0_source")
+    if source == "operator-asserted-fixture":
+        return (entry.get("oracle_pubkey") is None
+                and entry.get("oracle_signed_at") is None
+                and entry.get("rolled_from") is None)
+    if source == "oracle-attestation":
+        return (pin is not None
+                and entry.get("oracle_pubkey") == pin
+                and type(entry.get("oracle_signed_at")) is int
+                and 0 < entry["oracle_signed_at"]
+                <= entry.get("created_at", -1)
+                and entry.get("rolled_from") is None)
+    if source == "oracle-attestation (roll)":
+        roll = rolls.get(entry.get("vault_id"))
+        return (pin is not None
+                and entry.get("oracle_pubkey") == pin
+                and entry.get("oracle_signed_at") is None
+                and roll is not None
+                and entry.get("rolled_from") == roll.get("vault_id")
+                and entry.get("p0_cents") == roll.get("new_p0_cents"))
+    return False
+
+
 class Ledger:
     """Append-only JSONL ledger with a SHA-256 hash chain."""
 
@@ -247,12 +292,51 @@ class Ledger:
         return entry
 
     def pinned_oracle_pubkey(self):
-        """The pinned oracle x-only pubkey (hex), or None."""
-        pin = None
+        """The pinned oracle x-only pubkey (hex), or None.
+
+        The FIRST pin entry is the pin: pin_oracle appends at most
+        one, so a second pin record is a hand edit, never a
+        rotation -- returning the last one let such an edit replace
+        the trust root for every later attested transition.
+        """
         for entry in self.entries:
             if entry.get("kind") == "pin-oracle":
-                pin = entry["oracle_pubkey"]
-        return pin
+                pin = entry.get("oracle_pubkey")
+                return pin if isinstance(pin, str) else None
+        return None
+
+    def oracle_pin_mismatches(self):
+        """Seqs of pin-oracle records that do not re-derive.
+
+        Exactly one pin may exist (pin_oracle is idempotent for
+        the same key and refuses a different one, so it never
+        appends a second), in dry-run mode, carrying a real
+        32-byte x-only point. A second pin, a garbage key, or a
+        non-dry-run pin is a hand edit of the trust root.
+        """
+        bad, seen = [], False
+        for entry in self.entries:
+            if entry.get("kind") != "pin-oracle":
+                continue
+            try:
+                key = bytes.fromhex(entry["oracle_pubkey"])
+                ok = (not seen and entry.get("mode") == "dry-run"
+                      and valid_xonly_pubkey(key)
+                      and entry["oracle_pubkey"] == key.hex())
+            except (KeyError, TypeError, ValueError):
+                ok = False
+            seen = True
+            if not ok:
+                bad.append(entry.get("seq"))
+        return bad
+
+    def _require_sound_pin(self):
+        bad = self.oracle_pin_mismatches()
+        if bad:
+            raise LifecycleError(
+                f"oracle pin record(s) at seq {bad} do not "
+                "re-derive (second/malformed pin); the trust root "
+                "is ambiguous, refusing to act on this ledger")
 
     def pin_oracle(self, oracle_pubkey):
         """Pin the single Phase 1 oracle key in the ledger.
@@ -261,8 +345,12 @@ class Ledger:
         silently rotating the trust root mid-ledger would make every
         earlier attestation ambiguous.
         """
-        if len(oracle_pubkey) != 32:
-            raise LifecycleError("oracle pubkey must be 32-byte x-only")
+        if not valid_xonly_pubkey(oracle_pubkey):
+            raise LifecycleError(
+                "oracle pubkey must be a 32-byte x-only secp256k1 "
+                "point; pinning a non-point would brick every "
+                "attested transition")
+        self._require_sound_pin()
         pin = self.pinned_oracle_pubkey()
         if pin is not None:
             if pin == oracle_pubkey.hex():
@@ -288,9 +376,35 @@ class Ledger:
         the mint fee fields. A duplicate mint for one vault id
         (replay would silently overwrite the first) and a
         rolled_from naming no earlier mint also mismatch.
+        Provenance re-derives too, in the exact shapes mint()
+        writes: dry-run mode, no funding txid claimed, and
+        p0_source one of operator-asserted-fixture (no oracle
+        fields, no rolled_from), oracle-attestation (signer the
+        pin in force before the mint, signed_at recorded, no
+        rolled_from), or oracle-attestation (roll) (signer that
+        pin, no signed_at of its own, and an earlier roll entry
+        naming this vault as its successor at this P0).
+        Relabelling a fixture as attested at a signed_at after
+        its creation, or inventing a funding txid, therefore
+        mismatches instead of replaying clean. Honest limit, as
+        with closes: the round is not stored, so a relabel whose
+        signed_at predates creation and names the pin is
+        record-internally an attested mint -- verify_round at
+        mint time is the gate that keeps it from being written.
         """
         bad, seen = [], set()
+        pin, pin_seen, rolls = None, False, {}
         for entry in self.entries:
+            if entry.get("kind") == "pin-oracle":
+                if not pin_seen:
+                    pin_seen = True
+                    if isinstance(entry.get("oracle_pubkey"), str):
+                        pin = entry["oracle_pubkey"]
+                continue
+            if entry.get("kind") == "roll" and isinstance(
+                    entry.get("new_vault_id"), str):
+                rolls.setdefault(entry["new_vault_id"], entry)
+                continue
             if entry.get("kind") != "mint":
                 continue
             vid = entry.get("vault_id")
@@ -318,7 +432,10 @@ class Ledger:
                                   fee_sats(coll, MINT_FEE_BPS))
                     == fee_sats(coll, MINT_FEE_BPS)
                     and vid not in seen
-                    and entry.get("rolled_from") in (None, *seen))
+                    and entry.get("rolled_from") in (None, *seen)
+                    and entry.get("mode") == "dry-run"
+                    and entry.get("funding_txid") is None
+                    and _provenance_ok(entry, pin, rolls))
             except (KeyError, TypeError, ValueError):
                 ok = False
             if isinstance(vid, str):
@@ -501,6 +618,8 @@ class Ledger:
                     self.mint_record_mismatches(),
                 "close_record_mismatch_vaults":
                     self.close_record_mismatches(),
+                "oracle_pin_mismatch_entries":
+                    self.oracle_pin_mismatches(),
                 "oracle_unpinned_vaults": sorted(set(unpinned)),
                 "oracle_key_mismatch_vaults": sorted(set(mismatch)),
                 "vaults": self.vaults()}
@@ -561,6 +680,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     labelled so; `p0_source` is only for the roll path, whose P0
     was already verified inside _settlement.
     """
+    ledger._require_sound_pin()
     if (attestation is None) != (oracle_pubkey is None):
         raise LifecycleError(
             "attestation and oracle_pubkey must be given together")
@@ -578,6 +698,10 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
                 f"P0 {p0_cents} cents does not equal the attested "
                 f"BTC/{currency} price {attested} cents; refusing "
                 "to mint at an unattested entry price")
+        if int(created_at) < attestation["signed_at"]:
+            raise LifecycleError(
+                "created_at predates the attestation; a vault "
+                "cannot be created at a price attested later")
         p0_source = "oracle-attestation"
         oracle_signed_at = attestation["signed_at"]
     elif p0_source is None:
@@ -612,6 +736,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
 
 
 def _require_pinned_oracle(ledger, oracle_pubkey):
+    ledger._require_sound_pin()
     pin = ledger.pinned_oracle_pubkey()
     if pin is None:
         raise LifecycleError(
@@ -758,6 +883,7 @@ def cross_check(ledger):
     leg, or rounding drift, not a dishonest oracle. The WP6
     acceptance itself still needs both payouts on Signet.
     """
+    ledger._require_sound_pin()
     closed = {}
     for entry in ledger.entries:
         if entry["kind"] in ("settle", "roll"):

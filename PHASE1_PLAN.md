@@ -410,6 +410,24 @@ ledger, so this proves the record is internally the settlement
 the terms imply at the recorded price, not that the pinned
 oracle attested that price -- that remains the `verify_round`
 gate at close time.
+Pin-record and mint-provenance re-derivation landed 2026-12-13
+(2 more WP4 tests, 46 total): the pin record itself was still
+trusted -- `pinned_oracle_pubkey` returned the LAST pin entry, so
+a hand-appended second `pin-oracle` silently replaced the trust
+root and an attacker's attested mint and settle were accepted
+(the settle flagged only afterwards, because the close check read
+the first pin), and a fixture mint relabelled
+`oracle-attestation` with an invented funding txid replayed
+clean, all reproduced before the fix. Now the first pin is the
+pin, a second or malformed (non-point) pin flags
+`oracle_pin_mismatch_entries` and every transition refuses while
+one exists, pinning a non-point key is refused at write time, and
+mint provenance re-derives in the exact shapes `mint()` writes
+(dry-run, no funding txid, fixture/attested/roll-successor shapes
+with signer the pin in force before the mint and `signed_at` not
+after creation). Same honest limit as closes: the round is not
+stored, so a relabel naming the pin with a pre-creation
+`signed_at` is record-internally an attested mint.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -765,7 +783,7 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 44 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 46 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
@@ -773,6 +791,7 @@ withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning
 tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1
 party-key validation test, 2026-12-12; 8 WP7 preflight tests; 2
 mint-record re-derivation tests, 2026-12-13; 2 close-record
+re-derivation tests, 2026-12-13; 2 pin-record/mint-provenance
 re-derivation tests, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in

@@ -639,6 +639,89 @@ class OraclePinningTest(unittest.TestCase):
             ledger.status()["close_record_mismatch_vaults"],
             sorted([vault["vault_id"], "12" * 32]))
 
+    def test_second_pin_cannot_replace_trust_root(self):
+        # pinned_oracle_pubkey returned the LAST pin entry, so a
+        # hand-appended second pin-oracle (chain recomputed by
+        # append, as a hand edit would) silently replaced the
+        # trust root: an attacker's attested mint and settle were
+        # accepted with no status flag on the mint. Now the first
+        # pin is the pin, the second flags
+        # oracle_pin_mismatch_entries, and every transition
+        # refuses state-unchanged while it exists. A garbage
+        # (non-point) key cannot be pinned either.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        atk_secret = (10).to_bytes(32, "big")
+        atk_pub = pubkey_from_secret(atk_secret)
+        self.ledger.append({"kind": "pin-oracle", "mode": "dry-run",
+                            "oracle_pubkey": atk_pub.hex()})
+        self.assertEqual(self.ledger.pinned_oracle_pubkey(),
+                         PUBKEY.hex())
+        self.assertEqual(
+            self.ledger.status()["oracle_pin_mismatch_entries"], [2])
+        before = len(self.ledger.entries)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.mint(
+                self.ledger, currency="USD", p0_cents=9_900_000,
+                mint_cents=10_000, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=NOW,
+                attestation=signed_round_as(atk_secret, 99_000.0),
+                oracle_pubkey=atk_pub, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(
+                self.ledger, vault_id=vault["vault_id"],
+                attestation=signed_round_as(atk_secret, 99_000.0),
+                oracle_pubkey=atk_pub, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.ledger.pin_oracle(PUBKEY)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(self.ledger)
+        self.assertEqual(len(self.ledger.entries), before)
+        fresh = lifecycle.Ledger(Path(self.tmp.name) / "fresh.jsonl")
+        with self.assertRaises(lifecycle.LifecycleError):
+            fresh.pin_oracle(b"\xff" * 32)  # x >= p, not a point
+        self.assertEqual(fresh.entries, [])
+
+    def test_mint_provenance_rederives(self):
+        # A fixture mint relabelled "oracle-attestation" (signed
+        # after its creation) with an invented funding txid
+        # replayed clean: provenance was trusted. Each forged
+        # shape now mismatches; the honest
+        # fixture/attested/roll-successor shapes stay clean.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        eur = lifecycle.mint(
+            self.ledger, currency="EUR", p0_cents=8_333_333,
+            mint_cents=10_000, user_pubkey=USER_PK, hp_pubkey=HP_PK,
+            created_at=NOW - 86_400)
+        lifecycle.roll(self.ledger, vault_id=eur["vault_id"],
+                       attestation=signed_round(63_000.0),
+                       oracle_pubkey=PUBKEY, now=NOW)
+        self.assertEqual(
+            self.ledger.status()["mint_record_mismatch_vaults"], [])
+        honest = self.path.read_text()
+        edits = [
+            lambda m: m.update(p0_source="oracle-attestation",
+                               oracle_pubkey=PUBKEY.hex(),
+                               oracle_signed_at=NOW),
+            lambda m: m.update(funding_txid="ab" * 32),
+            lambda m: m.update(mode="signet"),
+            lambda m: m.update(p0_source="oracle-attestation (roll)",
+                               oracle_pubkey=PUBKEY.hex()),
+            lambda m: m.update(oracle_pubkey=PUBKEY.hex()),
+        ]
+        for edit in edits:
+            def mutate(entries, edit=edit):
+                edit(next(e for e in entries
+                          if e["kind"] == "mint"
+                          and e["vault_id"] == vault["vault_id"]))
+
+            ledger = self.rewrite_ledger(mutate)
+            self.assertEqual(
+                ledger.status()["mint_record_mismatch_vaults"],
+                [vault["vault_id"]], "provenance edit not flagged")
+            self.path.write_text(honest)
+
 
 if __name__ == "__main__":
     unittest.main()
