@@ -26,6 +26,16 @@ bitcoind in a temp datadir.
    - the user's 1-sat rounding excess (user share 171,429 vs new
    collateral floor 171,428; below dust as change, so it rides
    into the roll fee instead of vanishing silently).
+4. WP6 withdrawal-shape roll: a fresh SATEUR vault settles at grid
+   step 160 (+30%, P1 = EUR 108,333.33): user 92,308 sats, HP
+   147,692 minus the 200-sat CET fee. The two payout outputs alone
+   fund the reopened vault (2 x 92,307 = 184,614 sats) and the HP
+   excess leaves as a withdrawal output of exactly 54,986 sats =
+   gross HP excess 55,385 + the user's 1-sat rounding excess
+   - 200 CET fee - 200 roll fee. Until this leg, the withdrawal
+   shape was library-tested only; consensus had never seen it.
+   The example also runs the secret-free
+   verify_signed_roll_withdraw gate before emitting the hex.
 
 Both vaults share the test party keys, so both funding outputs
 pay the same Taproot address (the MuSig2 aggregate is a pure
@@ -248,6 +258,50 @@ def main():
               spent == {(cet_txid, 0), (cet_txid, 1),
                         (topup_txid, topup_vout)},
               str(spent))
+
+        # --- Leg 4: WP6 withdrawal-shape roll at +30% (step 160) ---
+        txid, vout = fund("eur", 240_000)
+        settle = cargo_example("cet", "eur", txid, vout, 160, 200)
+        check("withdrawal-roll CET user payout is 92,308",
+              int(settle["user_sats"]) == 92_308, settle["user_sats"])
+        check("withdrawal-roll CET HP payout is 147,692 - 200 fee",
+              int(settle["hp_sats"]) == 147_492, settle["hp_sats"])
+        check("withdrawal-roll CET price is EUR 108,333.33",
+              int(settle["price_cents"]) == 10_833_333,
+              settle["price_cents"])
+        cet_txid = node.cli("sendrawtransaction", settle["tx_hex"])
+        node.mine(1, miner_addr)
+
+        roll = cargo_example("roll-withdraw", cet_txid, 200)
+        check("reopened collateral is 92,307 sats per side",
+              int(roll["new_collateral_sats"]) == 92_307,
+              roll["new_collateral_sats"])
+        check("HP withdrawal is exactly 54,986 sats (gross excess "
+              "55,385 + user excess 1 - CET fee 200 - roll fee 200)",
+              int(roll["withdrawal_sats"]) == 54_986
+              and int(roll["user_excess_sats"]) == 1
+              and int(roll["fee_sats"]) == 200,
+              roll["withdrawal_sats"])
+        verdict = node.rpc("testmempoolaccept",
+                           json.dumps([roll["tx_hex"]]))[0]
+        check("withdrawal-roll transaction accepted by mempool",
+              verdict["allowed"], verdict.get("reject-reason", ""))
+        roll_txid = node.cli("sendrawtransaction", roll["tx_hex"])
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", roll_txid, "true")
+        outs = [round(o["value"] * 1e8) for o in raw["vout"]]
+        check("reopened vault 184,614 + HP withdrawal 54,986 "
+              "confirmed on chain",
+              outs == [184_614, 54_986]
+              and raw.get("confirmations", 0) >= 1,
+              str(outs))
+        spent = {(i["txid"], i["vout"]) for i in raw["vin"]}
+        check("withdrawal roll spends exactly the two CET payouts",
+              spent == {(cet_txid, 0), (cet_txid, 1)}, str(spent))
+        hp_addr = cargo_example("payout-address", "hp")["address"]
+        check("withdrawal output pays the HP payout address",
+              raw["vout"][1]["scriptPubKey"].get("address") == hp_addr,
+              str(raw["vout"][1]["scriptPubKey"].get("address")))
 
         print(f"\nAll {len(CHECKS)} checks passed. "
               "Regtest only — WP5/WP6 on Signet still need faucet coins.")

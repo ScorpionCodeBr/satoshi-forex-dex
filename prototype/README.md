@@ -311,7 +311,7 @@ prototype/
   the transaction — agreed out of band, pinned by test.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
-  25 checks): throwaway regtest bitcoind funds SATUSD (222,222
+  36 checks): throwaway regtest bitcoind funds SATUSD (222,222
   sats); consensus rejects the +10% CET adapted with the
   neighbouring step's attestation secret; the attested CET
   confirms at user 101,010 / HP 121,012 sats. SATEUR (240,000
@@ -323,7 +323,15 @@ prototype/
   top-up UTXO into the reopened vault (342,856 sats) — gross
   top-up exactly 102,857 sats, HP wallet outlay 103,256 =
   top-up + 200 CET fee + 200 roll fee − the user's 1-sat
-  rounding excess. Same test keys, same funding address for
+  rounding excess. The withdrawal-shape roll is rehearsed too
+  (leg 4, 2026-12-13): SATEUR settles at step 160 (+30%) paying
+  user 92,308 / HP 147,492 sats net of the CET fee, and the two
+  payouts alone fund the reopened vault (184,614 sats) with the
+  HP excess leaving as a 54,986-sat withdrawal to the HP payout
+  address — gross excess 55,385 + user excess 1 − 200 CET fee
+  − 200 roll fee; the example runs the secret-free
+  `verify_signed_roll_withdraw` gate before emitting the hex.
+  Same test keys, same funding address for
   both vaults (Phase 1 shape). Proves shapes/witnesses under
   real consensus; Signet WP5/WP6 still wait for faucet coins.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +

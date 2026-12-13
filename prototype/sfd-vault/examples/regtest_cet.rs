@@ -11,12 +11,19 @@
 //!   regtest_cet refund <usd|eur> <funding_txid> <vout> <locktime> <fee_each>
 //!   regtest_cet payout-address <user|hp>
 //!   regtest_cet roll <cet_txid> <cet_fee_sats> <topup_txid> <topup_vout> <topup_sats>
+//!   regtest_cet roll-withdraw <cet_txid> <cet_fee_sats>
 //!
 //! `roll` is the WP6 manual roll of the SATEUR vault at the -30%
 //! early-roll trigger (grid step 40): it spends both CET payout
 //! outputs plus one HP top-up UTXO (paid to the HP payout address)
 //! into the reopened vault's funding output at the attested price,
 //! signing each party's key-path inputs with that party's test key.
+//! `roll-withdraw` is the mirror shape at the +30% trigger (grid
+//! step 160): the two CET payout outputs alone fund the reopened
+//! vault, and the HP excess leaves as a withdrawal output. The
+//! signed roll passes the secret-free `verify_signed_roll_withdraw`
+//! gate before its hex is emitted, as a receiving party would run
+//! it before broadcast.
 
 use bitcoin::consensus::encode::serialize_hex;
 use bitcoin::{Address, Amount, Network, OutPoint, TxOut, Txid};
@@ -26,7 +33,7 @@ use sfd_vault::{
     adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet,
     complete_signed_refund, funding_address, funding_txout, oracle_attestation_secret,
     payout_script_pubkey, presign_all_cets, roll_top_up_sats, sign_refund_tx, sign_roll_tx,
-    Currency, FundingInput, VaultTerms,
+    sign_roll_withdraw_tx, verify_signed_roll_withdraw, Currency, FundingInput, VaultTerms,
 };
 use std::str::FromStr;
 
@@ -227,6 +234,55 @@ fn main() {
             println!("new_collateral_sats={}", reopened.collateral_sats);
             println!("new_total_sats={new_total}");
             println!("user_excess_sats={}", user_in - reopened.collateral_sats);
+            println!("fee_sats={fee}");
+        }
+        "roll-withdraw" => {
+            // WP6 mirror shape: SATEUR settled at step 160 (+30%,
+            // P1 = 10,833,333 cents); reopen at P1. Inputs: the two
+            // CET payout outputs only. Outputs: the reopened
+            // vault's funding output, then the exact HP withdrawal.
+            let t = terms("eur");
+            let cet_txid = Txid::from_str(&args[1]).expect("cet txid");
+            let cet_fee: u64 = args[2].parse().expect("cet fee");
+            let payout = cet_payout(&t, 160).expect("step 160 payout");
+            let user_in = payout.user_sats;
+            let hp_in = payout.hp_sats - cet_fee;
+            let reopened_created_at = t.created_at + 604_800;
+            let (tx, reopened) = sign_roll_withdraw_tx(
+                &user_sk,
+                &hp_sk,
+                &t,
+                160,
+                cet_txid,
+                cet_fee,
+                reopened_created_at,
+                200,
+            )
+            .expect("library withdrawal-roll builder/sign");
+            // Receiving-party gate, no secrets: re-derive the
+            // agreed shape and verify every witness before the
+            // driver broadcasts anything.
+            let verified = verify_signed_roll_withdraw(
+                &tx,
+                &t,
+                160,
+                cet_txid,
+                cet_fee,
+                reopened_created_at,
+                200,
+            )
+            .expect("secret-free withdrawal-roll verification");
+            assert_eq!(verified, reopened);
+            let withdrawal_sats = tx.output[1].value.to_sat();
+            let fee = user_in + hp_in - reopened.total_sats() - withdrawal_sats;
+            println!("tx_hex={}", serialize_hex(&tx));
+            println!("price_cents={}", payout.price_cents);
+            println!("user_in_sats={user_in}");
+            println!("hp_in_sats={hp_in}");
+            println!("new_collateral_sats={}", reopened.collateral_sats);
+            println!("new_total_sats={}", reopened.total_sats());
+            println!("user_excess_sats={}", user_in - reopened.collateral_sats);
+            println!("withdrawal_sats={withdrawal_sats}");
             println!("fee_sats={fee}");
         }
         other => panic!("unknown command {other}"),

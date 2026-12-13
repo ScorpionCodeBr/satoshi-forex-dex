@@ -18,6 +18,14 @@ throwaway regtest bitcoind where coins are free:
    the reopened vault (342,856 sats). Gross top-up exactly
    102,857 sats; HP outlay 103,256 = top-up + 200 CET fee +
    200 roll fee - the user's 1-sat rounding excess.
+4. WP6 withdrawal-shape roll: SATEUR settles at step 160 (+30%)
+   paying user 92,308 / HP 147,492 sats net of the CET fee; the
+   two payouts alone fund the reopened vault (184,614 sats) and
+   the HP excess leaves as a withdrawal output of exactly 54,986
+   sats = gross HP excess 55,385 + the user's 1-sat rounding
+   excess - 200 CET fee - 200 roll fee, paid to the HP payout
+   address. The example runs the secret-free
+   `verify_signed_roll_withdraw` gate before emitting the hex.
 
 The Rust side is `sfd-vault/examples/regtest_cet.rs` (test keys
 only). Run:
@@ -26,7 +34,7 @@ only). Run:
 python3 prototype/regtest/rehearse_wp5.py
 ```
 
-Exit code 0 only if all 25 checks pass. This proves the
+Exit code 0 only if all 36 checks pass. This proves the
 transaction shapes and witnesses under real consensus rules; it
 proves nothing about Signet — WP5/WP6 there still need faucet
 coins. No mainnet, no real funds, no token.

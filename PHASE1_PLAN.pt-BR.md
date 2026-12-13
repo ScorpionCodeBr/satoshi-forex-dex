@@ -836,6 +836,22 @@ assinatura, item extra de testemunha e assinatura de 65 bytes com
 tipo de sighash são recusados. Um limite honesto, fixado por teste:
 o `reopened_created_at` não é comprometido na transação, então as
 partes precisam combiná-lo fora da banda, como o livro-razão faz.
+O formato de saque agora também está ensaiado em regtest,
+2026-12-13 (`rehearse_wp5.py`, perna 4, 36 verificações no
+total): até então ele era testado só na biblioteca e o consenso
+nunca o tinha visto. O SATEUR liquida no passo 160 da grade
+(+30%, P1 = €108.333,33) pagando usuário 92.308 / HP 147.492
+sats líquidos da taxa de 200 sats da CET; as duas saídas de
+pagamento sozinhas financiam o cofre reaberto (2 × 92.307 =
+184.614 sats) e o excesso do HP sai como uma saída de saque de
+exatamente 54.986 sats = excesso bruto do HP 55.385 + o excesso
+de arredondamento de 1 sat do usuário − 200 de taxa da CET
+− 200 de taxa da rolagem, confirmado pagando o endereço de
+pagamento do HP. O exemplo roda o portão sem segredos
+`verify_signed_roll_withdraw` antes de emitir o hex, como quem
+recebe faria antes do broadcast. Os dois formatos de rolagem
+agora estão provados sob consenso em regtest; a Signet continua
+esperando moedas do faucet.
 
 1. Liquidar o SATEUR e o SATUSD sobre atestados da mesma rodada do
    oráculo; calcular o cruzamento implícito (BTC/USD) / (BTC/EUR) e

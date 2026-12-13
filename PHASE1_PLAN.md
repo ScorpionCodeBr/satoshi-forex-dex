@@ -764,6 +764,20 @@ input, an extra witness item, and a 65-byte sighash-typed
 signature are refused. One honest limit, pinned by test:
 `reopened_created_at` is not committed in the transaction, so the
 parties must agree it out of band, as the ledger does.
+The withdrawal shape is now rehearsed on regtest too,
+2026-12-13 (`rehearse_wp5.py` leg 4, 36 checks total): until
+then it was library-tested only and consensus had never seen
+it. SATEUR settles at grid step 160 (+30%, P1 = €108,333.33)
+paying user 92,308 / HP 147,492 sats net of the 200-sat CET
+fee; the two payout outputs alone fund the reopened vault
+(2 × 92,307 = 184,614 sats) and the HP excess leaves as a
+withdrawal output of exactly 54,986 sats = gross HP excess
+55,385 + the user's 1-sat rounding excess − 200 CET fee
+− 200 roll fee, confirmed paying the HP payout address. The
+example runs the secret-free `verify_signed_roll_withdraw`
+gate before emitting the hex, as a receiving party would
+before broadcast. Both roll shapes are now consensus-proven
+on regtest; Signet still waits for faucet coins.
 
 1. Settle SATEUR and SATUSD on attestations from the same oracle
    round; compute the implied cross (BTC/USD) / (BTC/EUR) and compare
