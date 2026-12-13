@@ -102,7 +102,7 @@ satoshi-forex/
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
     cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
-    runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 8 tests)
+    runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 10 tests)
 ```
 
 ## 5. Work packages
@@ -456,6 +456,14 @@ hand-appended early roll flags
 `close_record_mismatch_vaults` and its successor cannot
 close), and settle stays anytime as the section 4.1 redeem
 exit.
+Preflight ledger soundness landed 2026-12-13 (2 more tests, 54
+total): `preflight.py` judged the ledger on its hash chain alone,
+so a hand-appended live-mode "transfer" (chain recomputed)
+replayed cleanly and the WP5 gate called the ledger ok while
+every lifecycle transition refused it, reproduced before the
+fix. The ledger check now also requires every `status()` flag
+empty (mint/close/pin re-derivation, unknown/unaudited records,
+party keys, signer-vs-pin) and names the flags when it blocks.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -723,7 +731,7 @@ satoshi per leg.
 ### WP7 — Runbook, handover, and Phase 2 notes
 
 **Status: runbook drafted 2026-12-12 (`prototype/runbook.md`) with
-an executable preflight (`prototype/preflight.py`, 8 offline
+an executable preflight (`prototype/preflight.py`, 10 offline
 tests); acceptance not claimed.** The runbook covers every command
 that exists today (environment, funding gate, oracle round,
 dry-run mint/settle/roll/cross-check, test suite) and marks the
@@ -811,7 +819,7 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 50 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 54 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
@@ -822,7 +830,8 @@ mint-record re-derivation tests, 2026-12-13; 2 close-record
 re-derivation tests, 2026-12-13; 2 pin-record/mint-provenance
 re-derivation tests, 2026-12-13; 2 unknown-record/malformed-
 shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
-2026-12-13; 2 roll-trigger/maturity-gate tests, 2026-12-13).
+2026-12-13; 2 roll-trigger/maturity-gate tests, 2026-12-13;
+2 preflight ledger-soundness tests, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

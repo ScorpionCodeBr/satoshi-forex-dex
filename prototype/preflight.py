@@ -9,8 +9,15 @@
 #   2. funding    both Signet wallets hold >= 241,111 confirmed sats
 #                 (chainview.funding_status; mempool never counts).
 #   3. ledger     the local ledger, if it exists, replays cleanly
-#                 (hash chain intact). Absent is fine before the
-#                 first mint and is reported as absent, not as ok.
+#                 (hash chain intact) AND re-derives: every
+#                 status() flag empty. The chain alone does not
+#                 make a record true -- a hand-appended live-mode
+#                 "transfer" (chain recomputed) replayed cleanly
+#                 while every lifecycle transition refused the
+#                 ledger, so a chain-only check could call WP5
+#                 ready on a ledger nothing may act on. Absent is
+#                 fine before the first mint and is reported as
+#                 absent, not as ok.
 #   4. oracle-key the oracle test key file exists outside the repo
 #                 with mode 0600. Existence and mode only: this
 #                 script never reads the secret.
@@ -84,6 +91,20 @@ def check_funding(funding_status=chainview.funding_status):
     return _check("funding", result["ready"], detail)
 
 
+# Every list-valued flag lifecycle.status() reports. Any of them
+# non-empty means a record does not re-derive (or a signer does
+# not match the pin), and the lifecycle transitions refuse the
+# ledger -- so WP5 cannot start on it either.
+_LEDGER_FLAGS = ("invalid_party_key_vaults",
+                 "mint_record_mismatch_vaults",
+                 "close_record_mismatch_vaults",
+                 "oracle_pin_mismatch_entries",
+                 "unknown_record_entries",
+                 "unaudited_field_entries",
+                 "oracle_unpinned_vaults",
+                 "oracle_key_mismatch_vaults")
+
+
 def check_ledger(ledger_path):
     path = Path(ledger_path)
     if not path.exists():
@@ -91,12 +112,19 @@ def check_ledger(ledger_path):
                       f"absent ({ledger_path}); fine before first mint")
     try:
         ledger = lifecycle.Ledger(path)
-        vaults = ledger.vaults()
+        status = ledger.status()
     except Exception as exc:  # tampered / corrupt: fail closed
         return _check("ledger", False, f"replay failed: {exc}")
+    flags = {name: status[name] for name in _LEDGER_FLAGS
+             if status[name]}
+    if flags:
+        return _check("ledger", False,
+                      {"entries": len(ledger.entries),
+                       "vaults": len(status["vaults"]),
+                       "flags": flags})
     return _check("ledger", True,
                   {"entries": len(ledger.entries),
-                   "vaults": len(vaults)})
+                   "vaults": len(status["vaults"])})
 
 
 def check_oracle_key(key_path=ORACLE_KEY_PATH):

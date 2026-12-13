@@ -106,7 +106,7 @@ satoshi-forex/
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
-    runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 8 testes)
+    runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 10 testes)
 ```
 
 ## 5. Pacotes de trabalho
@@ -498,6 +498,16 @@ rolagem antecipada acrescentada à mão sinaliza
 `close_record_mismatch_vaults` e o sucessor não pode fechar),
 e o settle continua a qualquer momento como a saída de resgate
 da seção 4.1.
+Solidez do livro-razão no preflight em 2026-12-13 (mais 2 testes,
+54 no total): o `preflight.py` julgava o livro-razão só pela
+cadeia de hashes, então um "transfer" em modo live acrescentado
+à mão (cadeia recalculada) repetia limpo e o portão do WP5
+considerava o livro-razão ok enquanto toda transição do ciclo
+de vida o recusava, reproduzido antes da correção. A checagem
+do livro-razão agora exige também todos os flags de `status()`
+vazios (re-derivação de mint/fechamento/pin, registros
+desconhecidos/não auditados, chaves das partes,
+assinante-versus-pin) e nomeia os flags quando bloqueia.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -789,7 +799,7 @@ exato que a simulação prevê; nenhuma perda por arredondamento além de
 ### WP7 — Runbook, entrega e notas da Fase 2
 
 **Estado: runbook rascunhado em 2026-12-12 (`prototype/runbook.md`)
-com um preflight executável (`prototype/preflight.py`, 8 testes
+com um preflight executável (`prototype/preflight.py`, 10 testes
 offline); aceite não reivindicado.** O runbook cobre cada comando
 que existe hoje (ambiente, portão de financiamento, rodada do
 oráculo, mint/settle/roll/cross-check em dry-run, suíte de testes)
@@ -887,7 +897,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 50 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 54 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -901,7 +911,8 @@ preflight do WP7; 2 testes de re-derivação do registro de mint,
 2026-12-13; 2 testes de registro desconhecido/formato
 malformado, 2026-12-13; 2 testes de formato exato/campo não
 auditado, 2026-12-13; 2 testes de gate de gatilho/vencimento
-da rolagem, 2026-12-13). O que a Fase 1
+da rolagem, 2026-12-13; 2 testes de solidez do livro-razão no
+preflight, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

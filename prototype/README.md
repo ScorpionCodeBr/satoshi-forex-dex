@@ -157,7 +157,13 @@ prototype/
   backdatable successor; now a roll is due only at the trigger
   or at/after maturity, the successor cannot predate the
   attestation, close re-derivation flags a hand-appended early
-  roll, and settle stays anytime (section 4.1 redeem). Dry-run only:
+  roll, and settle stays anytime (section 4.1 redeem).
+  Preflight ledger soundness 2026-12-13 (54 WP4 tests):
+  `preflight.py` judged the ledger on its hash chain alone, so a
+  hand-appended live-mode "transfer" (chain recomputed) passed
+  the WP5 gate while every transition refused the ledger; the
+  ledger check now requires every `status()` flag empty and
+  names the flags when it blocks. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.
@@ -290,7 +296,7 @@ prototype/
   both vaults (Phase 1 shape). Proves shapes/witnesses under
   real consensus; Signet WP5/WP6 still wait for faucet coins.
 - **WP7 runbook drafted 2026-12-12** (`runbook.md` +
-  `preflight.py`, 8 offline tests): every command that exists
+  `preflight.py`, 10 offline tests): every command that exists
   today, on-chain WP5/WP6 steps marked PENDING with their exact
   blocker, Phase 2 notes as notes. `preflight.py` is the one-
   command WP5 gate (tools, funding, ledger replay, oracle-key

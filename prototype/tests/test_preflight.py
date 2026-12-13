@@ -9,7 +9,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import chainview  # noqa: E402
+import lifecycle  # noqa: E402
 import preflight  # noqa: E402
+
+# Generator points 1G / 2G, compressed -- real curve points.
+USER_PK = bytes.fromhex(
+    "0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+HP_PK = bytes.fromhex(
+    "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
 
 
 def funding(ready, confirmed=0):
@@ -75,6 +82,33 @@ class PreflightTest(unittest.TestCase):
         Path(self.ledger).write_text('{"seq": 0, "hash": "00"}\n')
         check = preflight.check_ledger(self.ledger)
         self.assertFalse(check["ok"])
+
+    def _mint_fixture(self):
+        ledger = lifecycle.Ledger(self.ledger)
+        lifecycle.mint(ledger, currency="USD", p0_cents=4_500_000,
+                       mint_cents=10_000, user_pubkey=USER_PK,
+                       hp_pubkey=HP_PK, created_at=1_700_000_000)
+        return ledger
+
+    def test_sound_ledger_passes(self):
+        self._mint_fixture()
+        check = preflight.check_ledger(self.ledger)
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["detail"]["vaults"], 1)
+
+    def test_unsound_ledger_is_not_ready(self):
+        # The hash chain alone does not make a record true: a
+        # hand-appended live-mode record (chain recomputed by
+        # append itself) replayed cleanly and preflight called
+        # the ledger ok while every lifecycle transition refused
+        # it. Any status() flag must block WP5 readiness.
+        ledger = self._mint_fixture()
+        ledger.append({"kind": "transfer", "mode": "live",
+                       "vault_id": "x", "amount_sats": 222_222})
+        check = preflight.check_ledger(self.ledger)
+        self.assertFalse(check["ok"])
+        self.assertEqual(check["detail"]["flags"]
+                         ["unknown_record_entries"], [1])
 
     def test_oracle_key_missing_or_loose_mode_fails(self):
         missing = preflight.check_oracle_key(
