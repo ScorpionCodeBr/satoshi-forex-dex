@@ -211,6 +211,16 @@ prototype/
   refused. The regtest example now rolls through the library
   (25 checks pass). `funding_psbt`/`FundingInput` exported from
   the crate root too.
+- **Withdrawal-roll builder/signer built 2026-12-13**
+  (`sfd-vault/src/tx.rs::roll_withdraw_tx`/`sign_roll_withdraw_tx`,
+  2 tests — 63 Rust total): the shape `roll_tx` refused. At the
+  +30% trigger (step 160) the payout outputs (user 92,308, HP
+  147,492 net of the 200-sat CET fee) fund the reopened vault
+  (184,614) plus one HP withdrawal of exactly 54,986 sats (gross
+  excess 55,385 + user rounding excess 1 - 200 CET fee - 200 roll
+  fee), derived never caller-supplied. Top-up shape, zero roll
+  fee, dust withdrawal, CET fee above the HP share, off-grid step,
+  and swapped/foreign signers refused.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222

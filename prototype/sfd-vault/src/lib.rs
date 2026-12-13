@@ -31,8 +31,8 @@ pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 pub use tx::{
     aggregate_internal_key, cet_sighash, cet_tx, complete_cet, complete_signed_refund,
     funding_address, funding_psbt, funding_txout, p2tr_script_pubkey, payout_script_pubkey,
-    presign_all_cets, refund_tx, roll_tx, sign_cet_tx_adaptor, sign_cet_tx_adaptor_point,
-    sign_refund_tx, sign_roll_tx, tap_tweak, taproot_output_key, taproot_output_key_manual,
-    tweaked_aggregate_pubkey, verify_presigned_cets, verify_signed_refund, FundingInput,
-    PresignedCet, TxError, P2TR_DUST_SATS,
+    presign_all_cets, refund_tx, roll_tx, roll_withdraw_tx, sign_cet_tx_adaptor,
+    sign_cet_tx_adaptor_point, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, tap_tweak,
+    taproot_output_key, taproot_output_key_manual, tweaked_aggregate_pubkey, verify_presigned_cets,
+    verify_signed_refund, FundingInput, PresignedCet, TxError, P2TR_DUST_SATS,
 };

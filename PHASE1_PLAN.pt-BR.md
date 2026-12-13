@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET (construído, 61 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET (construído, 63 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
@@ -653,7 +653,21 @@ verifica a testemunha de cada entrada contra seu sighash e recusa
 segredos trocados/estranhos. O exemplo regtest agora rola pela
 biblioteca (25 verificações continuam passando).
 `funding_psbt`/`FundingInput` também são exportados da raiz da
-crate, como os portões de verificação antes deles.
+crate, como os portões de verificação antes deles. O formato de
+saque que esse construtor recusava agora também é código de
+biblioteca, 2026-12-13
+(`tx.rs::roll_withdraw_tx`/`sign_roll_withdraw_tx`, 2 testes — 63
+testes Rust no total): no gatilho de +30% (passo 160) as duas
+saídas de pagamento (usuário 92.308, HP 147.492 líquidos da taxa
+de 200 sats da CET) financiam o cofre reaberto (2 x 92.307 =
+184.614) mais uma saída de saque do HP de exatamente 54.986 sats =
+excesso bruto do HP 55.385 + o excesso de arredondamento de 1 sat
+do usuário - 200 de taxa da CET - 200 de taxa da rolagem, o mesmo
+tratamento de arredondamento do formato de aporte. O saque é
+derivado, nunca fornecido por quem chama; o formato de aporte,
+taxa de rolagem zero, saque abaixo do dust, taxa da CET acima da
+parcela do HP, passo fora da grade e segredos de assinatura
+trocados/estranhos são recusados pelo nome.
 
 1. Liquidar o SATEUR e o SATUSD sobre atestados da mesma rodada do
    oráculo; calcular o cruzamento implícito (BTC/USD) / (BTC/EUR) e
@@ -765,7 +779,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2 (61 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2 (63 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

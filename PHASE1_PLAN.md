@@ -600,7 +600,18 @@ by name; signing verifies each input's witness against its
 sighash and refuses swapped/foreign secrets. The regtest example
 now rolls through the library (25 checks still pass).
 `funding_psbt`/`FundingInput` are also exported from the crate
-root, like the verification gates before them.
+root, like the verification gates before them. The withdrawal
+shape that builder refused is now library code too, 2026-12-13
+(`tx.rs::roll_withdraw_tx`/`sign_roll_withdraw_tx`, 2 tests — 63
+Rust total): at the +30% trigger (step 160) the two payout outputs
+(user 92,308, HP 147,492 net of the 200-sat CET fee) fund the
+reopened vault (2 x 92,307 = 184,614) plus one HP withdrawal
+output of exactly 54,986 sats = gross HP excess 55,385 + the
+user's 1-sat rounding excess - 200 CET fee - 200 roll fee, the
+same rounding treatment as the top-up shape. The withdrawal is
+derived, never caller-supplied; the top-up shape, a zero roll
+fee, a dust withdrawal, a CET fee above the HP share, an off-grid
+step, and swapped/foreign signer secrets are refused by name.
 
 1. Settle SATEUR and SATUSD on attestations from the same oracle
    round; compute the implied cross (BTC/USD) / (BTC/EUR) and compare
@@ -701,7 +712,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2 (61 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2 (63 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

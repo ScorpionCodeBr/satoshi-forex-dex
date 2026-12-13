@@ -1532,6 +1532,169 @@ pub fn sign_roll_tx(
     Ok((tx, reopened))
 }
 
+/// Build the unsigned withdrawal-shape roll: the price rose, so the
+/// two CET payout outputs already cover the reopened vault and the
+/// HP withdraws the excess instead of topping up (`roll_tx` refuses
+/// this shape; the lifecycle driver records it as `hp_excess_sats`,
+/// 55,385 sats gross on the prototype SATEUR vault at the +30%
+/// trigger). Spends exactly the two CET payout outputs (vouts 0 and
+/// 1 of `cet_txid`, CET fee off the HP share as `cet_tx` built it)
+/// into the reopened vault's funding output plus one withdrawal
+/// output paying the HP payout script. The withdrawal is derived,
+/// never caller-supplied: payout inputs minus reopened total minus
+/// the explicit roll fee, so no satoshi is folded silently into the
+/// fee — at +30% with 200-sat CET and roll fees it is
+/// 55,385 + 1 (the user's rounding excess, below dust as its own
+/// output, exactly as it reduces the top-up in `roll_tx`) - 400 =
+/// 54,986 sats. Refused by name: a zero roll fee, a step whose
+/// payouts do not cover the reopened vault and fee (that is the
+/// top-up shape, `roll_tx`), a withdrawal below the P2TR dust
+/// threshold (it could not relay; raise the stated fee or settle
+/// instead of rolling), dust payout inputs, and a reopened vault id
+/// equal to the settled one. Returns the transaction, the reopened
+/// terms, and the two prevouts in input order (user payout, HP
+/// payout) for sighash computation. Signs and broadcasts nothing.
+pub fn roll_withdraw_tx(
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<(Transaction, VaultTerms, [TxOut; 2]), TxError> {
+    if roll_fee_sats == 0 {
+        return Err(TxError::InvalidTransaction(
+            "roll fee is 0; the roll would not relay".to_string(),
+        ));
+    }
+    let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
+        TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
+    })?;
+    if cet_fee_sats > payout.hp_sats {
+        return Err(TxError::InvalidTransaction(format!(
+            "CET fee {cet_fee_sats} exceeds the HP share {}",
+            payout.hp_sats
+        )));
+    }
+    let user_in = payout.user_sats;
+    let hp_in = payout.hp_sats - cet_fee_sats;
+    for (side, amount) in [("user", user_in), ("HP", hp_in)] {
+        if amount < P2TR_DUST_SATS {
+            return Err(TxError::InvalidTransaction(format!(
+                "{side} CET payout {amount} sats is below the \
+                 {P2TR_DUST_SATS}-sat P2TR dust threshold; that CET \
+                 could not have relayed, so there is nothing to roll"
+            )));
+        }
+    }
+    let reopened = reopened_terms(terms, &payout, reopened_created_at)?;
+    // Exact withdrawal: what the payout inputs bring beyond the
+    // reopened total and the stated fee. Signed arithmetic so a
+    // roll that needs a top-up is a named refusal, not an underflow.
+    let withdrawal =
+        user_in as i128 + hp_in as i128 - reopened.total_sats() as i128 - roll_fee_sats as i128;
+    if withdrawal <= 0 {
+        return Err(TxError::InvalidTransaction(format!(
+            "roll at step {step} leaves no HP withdrawal (the payout \
+             inputs fall {} sats short of the reopened vault and \
+             fee); that is the top-up shape, not this builder",
+            -withdrawal
+        )));
+    }
+    let withdrawal = withdrawal as u64;
+    if withdrawal < P2TR_DUST_SATS {
+        return Err(TxError::InvalidTransaction(format!(
+            "HP withdrawal {withdrawal} sats is below the \
+             {P2TR_DUST_SATS}-sat P2TR dust threshold and could not \
+             relay; raise the stated roll fee to absorb it \
+             explicitly or settle instead of rolling"
+        )));
+    }
+    let hp_script = payout_script_pubkey(&terms.hp_pubkey)?;
+    let prevouts = [
+        TxOut {
+            value: Amount::from_sat(user_in),
+            script_pubkey: payout_script_pubkey(&terms.user_pubkey)?,
+        },
+        TxOut {
+            value: Amount::from_sat(hp_in),
+            script_pubkey: hp_script.clone(),
+        },
+    ];
+    let input = |vout: u32| TxIn {
+        previous_output: OutPoint {
+            txid: cet_txid,
+            vout,
+        },
+        script_sig: ScriptBuf::new(),
+        sequence: Sequence::MAX,
+        witness: Default::default(),
+    };
+    let tx = Transaction {
+        version: Version(2),
+        lock_time: LockTime::ZERO,
+        input: vec![input(0), input(1)],
+        output: vec![
+            expected_funding_txout(&reopened)?,
+            TxOut {
+                value: Amount::from_sat(withdrawal),
+                script_pubkey: hp_script,
+            },
+        ],
+    };
+    Ok((tx, reopened, prevouts))
+}
+
+/// Build and sign the withdrawal-shape roll (see `roll_withdraw_tx`
+/// for the arithmetic guards). Each input is a key-path spend of a
+/// party's own payout output, signed with the tweaked payout secret
+/// and verified against its own sighash before returning. The
+/// signer secrets must be the terms' party keys in their named
+/// roles. In the real two-party flow each side signs only its own
+/// input; this prototype form holds both secrets, like
+/// `sign_roll_tx`. Broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_roll_withdraw_tx(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<(Transaction, VaultTerms), TxError> {
+    check_signers_match_terms(user_sk, hp_sk, terms)?;
+    let (mut tx, reopened, prevouts) = roll_withdraw_tx(
+        terms,
+        step,
+        cet_txid,
+        cet_fee_sats,
+        reopened_created_at,
+        roll_fee_sats,
+    )?;
+    let secp = Secp256k1::new();
+    let signers = [payout_secret(user_sk)?, payout_secret(hp_sk)?];
+    let mut cache = SighashCache::new(&tx);
+    let mut witnesses = Vec::with_capacity(2);
+    for (i, sk) in signers.iter().enumerate() {
+        let sighash = cache
+            .taproot_key_spend_signature_hash(i, &Prevouts::All(&prevouts), TapSighashType::Default)
+            .map_err(|e| TxError::InvalidTransaction(format!("roll sighash failed: {e}")))?;
+        let keypair = Keypair::from_secret_key(&secp, sk);
+        let sig = secp.sign_schnorr(sighash.as_ref(), &keypair);
+        secp.verify_schnorr(&sig, sighash.as_ref(), &keypair.x_only_public_key().0)
+            .map_err(|e| {
+                TxError::SigningFailed(format!("roll input {i} signature does not verify: {e}"))
+            })?;
+        witnesses.push(bitcoin::Witness::from_slice(&[sig.to_byte_array()]));
+    }
+    for (input, witness) in tx.input.iter_mut().zip(witnesses) {
+        input.witness = witness;
+    }
+    Ok((tx, reopened))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3394,6 +3557,103 @@ mod tests {
             cet_txid(),
             200,
             &topup,
+            created,
+            200,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn roll_withdraw_tx_reproduces_the_plus30_numbers_and_signs() {
+        let terms = sateur_prototype();
+        // Step 160 = +30% trigger: user 92,308, HP 147,692 (the
+        // lifecycle driver's roll-up row); reopened collateral
+        // floor 92,307 per side, total 184,614.
+        let (tx, reopened, prevouts) = roll_withdraw_tx(
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            terms.created_at + 604_800,
+            200,
+        )
+        .expect("+30% withdrawal roll builds");
+        assert_eq!(prevouts[0].value.to_sat(), 92_308);
+        assert_eq!(prevouts[1].value.to_sat(), 147_492);
+        assert_eq!(reopened.collateral_sats, 92_307);
+        assert_eq!(reopened.p0_cents, 10_833_333);
+        assert_eq!(tx.input.len(), 2);
+        assert_eq!(tx.output.len(), 2);
+        assert_eq!(tx.output[0].value.to_sat(), 184_614);
+        assert_eq!(tx.output[0], expected_funding_txout(&reopened).unwrap());
+        // Withdrawal: gross HP excess 55,385 + user rounding excess
+        // 1 - CET fee 200 - roll fee 200, paying the HP script.
+        assert_eq!(tx.output[1].value.to_sat(), 54_986);
+        assert_eq!(
+            tx.output[1].script_pubkey,
+            payout_script_pubkey(&terms.hp_pubkey).unwrap()
+        );
+        // Conservation: inputs - outputs = the stated roll fee.
+        let inputs: u64 = prevouts.iter().map(|o| o.value.to_sat()).sum();
+        let outputs: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
+        assert_eq!(inputs - outputs, 200);
+
+        let (signed, _) = sign_roll_withdraw_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            terms.created_at + 604_800,
+            200,
+        )
+        .expect("+30% withdrawal roll signs");
+        for input in &signed.input {
+            assert_eq!(input.witness.len(), 1);
+            assert_eq!(input.witness[0].len(), 64);
+        }
+        let mut unsigned = signed.clone();
+        for input in &mut unsigned.input {
+            input.witness = Default::default();
+        }
+        assert_eq!(unsigned, tx);
+    }
+
+    #[test]
+    fn roll_withdraw_tx_refuses_topup_shape_dust_and_bad_signers() {
+        let terms = sateur_prototype();
+        let created = terms.created_at + 604_800;
+        // Step 40 (-30%): payouts fall short — the top-up shape.
+        assert!(roll_withdraw_tx(&terms, 40, cet_txid(), 200, created, 200).is_err());
+        // Zero roll fee would not relay.
+        assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 200, created, 0).is_err());
+        // A roll fee that leaves a dust withdrawal (54,986 + 200 -
+        // fee = 329) is refused, not built unrelayable.
+        assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 200, created, 54_857).is_err());
+        // CET fee above the HP share.
+        assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 147_693, created, 200).is_err());
+        // Off-grid step.
+        assert!(roll_withdraw_tx(&terms, 301, cet_txid(), 200, created, 200).is_err());
+        // Foreign / swapped signer secrets.
+        assert!(sign_roll_withdraw_tx(
+            &secret(2),
+            &secret(1),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200,
+        )
+        .is_err());
+        assert!(sign_roll_withdraw_tx(
+            &secret(1),
+            &secret(9),
+            &terms,
+            160,
+            cet_txid(),
+            200,
             created,
             200,
         )
