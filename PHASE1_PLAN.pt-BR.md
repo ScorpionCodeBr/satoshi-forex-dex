@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET (construído, 53 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET (construído, 59 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
@@ -566,6 +566,23 @@ taxa), assim como locktime acordado mais cedo e redirecionamento
 de um satoshi. O exemplo regtest agora conclui seu reembolso por
 essa função em vez de anexar a testemunha à mão.
 
+Construtores e assinadores agora estão vinculados aos termos,
+2026-12-13 (2 testes — 59 Rust no total): `funding_txout`/
+`funding_psbt` confiavam numa chave interna fornecida pelo
+chamador, então uma chave estranha (ou de uma só parte) travaria
+`2 * C` para outra pessoa com todos os valores parecendo certos, e
+`presign_all_cets`, `sign_cet_tx_adaptor_point` e
+`sign_refund_tx` assinavam sob quaisquer chaves secretas e saída
+de financiamento recebidas — assinaturas que não gastam a saída
+deste cofre, descobertas só na liquidação (ou quando o oráculo
+ficasse em silêncio) se o portão da parte receptora fosse pulado.
+A saída de financiamento agora é derivada só dos termos e
+comparada em tudo: chave interna que não é o agregado, segredos
+trocados ou estranhos e saída com outro script ou um satoshi a
+mais são recusados antes de construir ou assinar qualquer coisa.
+`verify_presigned_cets` também passou a ser exportado da raiz do
+crate, para a parte receptora conseguir chamar o portão.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -731,7 +748,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2 (57 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2 (59 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

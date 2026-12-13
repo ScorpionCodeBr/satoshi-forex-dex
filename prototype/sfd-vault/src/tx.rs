@@ -186,13 +186,83 @@ pub fn p2tr_script_pubkey(internal: &XOnlyPublicKey) -> Result<ScriptBuf, TxErro
     Ok(funding_address(internal, Network::Signet)?.script_pubkey())
 }
 
-/// The funding output: the whole vault total (`2 * C` sats) locked
-/// to the Taproot output key of the vault's aggregate internal key.
-pub fn funding_txout(terms: &VaultTerms, internal: &XOnlyPublicKey) -> Result<TxOut, TxError> {
+/// The two party keys named in the terms, parsed.
+fn terms_party_keys(terms: &VaultTerms) -> Result<(PublicKey, PublicKey), TxError> {
+    let user_pk = PublicKey::from_slice(&terms.user_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
+    let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad HP key in terms: {e}")))?;
+    Ok((user_pk, hp_pk))
+}
+
+/// This vault's funding output, derived from the terms alone: the
+/// MuSig2 aggregate of the terms' party keys, `2 * C` sats. Every
+/// builder, signer, and verifier compares against this instead of
+/// trusting a caller-supplied key or output.
+fn expected_funding_txout(terms: &VaultTerms) -> Result<TxOut, TxError> {
+    let (user_pk, hp_pk) = terms_party_keys(terms)?;
+    let internal = aggregate_internal_key(&user_pk, &hp_pk)?;
     Ok(TxOut {
         value: Amount::from_sat(terms.total_sats()),
-        script_pubkey: p2tr_script_pubkey(internal)?,
+        script_pubkey: p2tr_script_pubkey(&internal)?,
     })
+}
+
+/// Refuse a funding output that is not this vault's own. Signing a
+/// CET or refund against another script (or another amount) makes
+/// signatures that cannot spend the output the wallets actually
+/// fund — a failure that would otherwise surface only at
+/// settlement, or when the oracle went silent and the refund was
+/// the only exit.
+fn check_funding_txout_is_vaults(terms: &VaultTerms, funding: &TxOut) -> Result<(), TxError> {
+    if *funding != expected_funding_txout(terms)? {
+        return Err(TxError::InvalidTransaction(
+            "funding output is not this vault's Taproot output for 2 * C sats".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse signer secrets that are not the terms' party keys, in
+/// their named roles. The aggregate is order-independent, so swapped
+/// secrets would still sign — but the payouts, the vault id, and the
+/// nonce-seed derivation all name the parties by role, and a foreign
+/// secret signs under an aggregate that cannot spend this vault.
+fn check_signers_match_terms(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    terms: &VaultTerms,
+) -> Result<(PublicKey, PublicKey), TxError> {
+    let secp = Secp256k1::new();
+    let user_pk = PublicKey::from_secret_key(&secp, user_sk);
+    let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
+    if user_pk.serialize() != terms.user_pubkey {
+        return Err(TxError::InvalidKeys(
+            "user secret does not match the user key in the terms".to_string(),
+        ));
+    }
+    if hp_pk.serialize() != terms.hp_pubkey {
+        return Err(TxError::InvalidKeys(
+            "HP secret does not match the HP key in the terms".to_string(),
+        ));
+    }
+    Ok((user_pk, hp_pk))
+}
+
+/// The funding output: the whole vault total (`2 * C` sats) locked
+/// to the Taproot output key of the vault's aggregate internal key.
+/// The internal key must be the aggregate of the terms' party keys:
+/// it is the one output both wallets pay into, and a foreign (or
+/// single-party) internal key would lock `2 * C` to somebody else
+/// while every amount still looked right.
+pub fn funding_txout(terms: &VaultTerms, internal: &XOnlyPublicKey) -> Result<TxOut, TxError> {
+    let (user_pk, hp_pk) = terms_party_keys(terms)?;
+    if *internal != aggregate_internal_key(&user_pk, &hp_pk)? {
+        return Err(TxError::InvalidKeys(
+            "internal key is not the MuSig2 aggregate of the terms' party keys".to_string(),
+        ));
+    }
+    expected_funding_txout(terms)
 }
 
 /// One wallet UTXO offered as a party's funding input: the outpoint
@@ -593,6 +663,8 @@ pub fn sign_cet_tx_adaptor_point(
     user_nonce_seed: [u8; 32],
     hp_nonce_seed: [u8; 32],
 ) -> Result<(Transaction, AdaptorSignature), TxError> {
+    let (user_pk, hp_pk) = check_signers_match_terms(user_sk, hp_sk, terms)?;
+    check_funding_txout_is_vaults(terms, funding_txout)?;
     let tx = cet_tx(
         funding_outpoint,
         funding_txout,
@@ -602,10 +674,6 @@ pub fn sign_cet_tx_adaptor_point(
         fee_sats,
     )?;
     let sighash = cet_sighash(&tx, funding_txout)?;
-
-    let secp = Secp256k1::new();
-    let user_pk = PublicKey::from_secret_key(&secp, user_sk);
-    let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
     let adaptor_pk = PublicKey::from_slice(adaptor_point_bytes)
         .map_err(|e| TxError::InvalidKeys(format!("bad adaptor point: {e}")))?;
     let adaptor_point: Point = adaptor_pk.into();
@@ -682,9 +750,8 @@ pub fn presign_all_cets(
     hp_seed: [u8; 32],
 ) -> Result<Vec<PresignedCet>, TxError> {
     check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
-    let secp = Secp256k1::new();
-    let user_pk = PublicKey::from_secret_key(&secp, user_sk);
-    let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
+    let (user_pk, hp_pk) = check_signers_match_terms(user_sk, hp_sk, terms)?;
+    check_funding_txout_is_vaults(terms, funding_txout)?;
     let tweaked_pk = PublicKey::from_slice(&tweaked_aggregate_pubkey(&user_pk, &hp_pk)?)
         .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
 
@@ -1082,6 +1149,8 @@ pub fn sign_refund_tx(
     user_nonce_seed: [u8; 32],
     hp_nonce_seed: [u8; 32],
 ) -> Result<(Transaction, LiftedSignature), TxError> {
+    let (user_pk, hp_pk) = check_signers_match_terms(user_sk, hp_sk, terms)?;
+    check_funding_txout_is_vaults(terms, funding_txout)?;
     let tx = refund_tx(
         terms,
         funding_outpoint,
@@ -1091,10 +1160,6 @@ pub fn sign_refund_tx(
         hp_fee_sats,
     )?;
     let sighash = cet_sighash(&tx, funding_txout)?;
-
-    let secp = Secp256k1::new();
-    let user_pk = PublicKey::from_secret_key(&secp, user_sk);
-    let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
     let mut signers = [
         (*user_sk, user_pk, user_nonce_seed),
         (*hp_sk, hp_pk, hp_nonce_seed),
@@ -2205,9 +2270,8 @@ mod tests {
         let other_internal = aggregate_internal_key(&pubkey_of(&secret(3)), &pubkey_of(&secret(4)))
             .expect("aggregate works");
         let mut wrong_script = funding.clone();
-        wrong_script.script_pubkey = funding_txout(&terms, &other_internal)
-            .expect("funding works")
-            .script_pubkey;
+        wrong_script.script_pubkey =
+            p2tr_script_pubkey(&other_internal).expect("foreign script works");
         assert!(check(&tx, &wrong_script, locktime, 100, 100).is_err());
         // Wrong funding outpoint.
         let other_outpoint = OutPoint::new(funding_outpoint().txid, 1);
@@ -2782,6 +2846,145 @@ mod tests {
             &pubkey_of(&secret(1)),
             &pubkey_of(&secret(2)),
             &floor_secret,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn funding_builders_refuse_an_internal_key_that_is_not_the_terms_aggregate() {
+        // The funding output is the one output both wallets pay into.
+        // A caller-supplied internal key that is not the MuSig2
+        // aggregate of the terms' party keys would lock 2 * C to
+        // somebody else's key (a single party's, in the worst case)
+        // while every amount still looked right.
+        let terms = satusd_prototype();
+        let foreign = aggregate_internal_key(&pubkey_of(&secret(3)), &pubkey_of(&secret(4)))
+            .expect("aggregate works");
+        assert!(funding_txout(&terms, &foreign).is_err());
+        // One party's own x-only key as "internal" is refused too.
+        let solo = XOnlyPublicKey::from_byte_array(
+            pubkey_of(&secret(1)).serialize()[1..]
+                .try_into()
+                .expect("x-only half"),
+        )
+        .expect("x-only key");
+        assert!(funding_txout(&terms, &solo).is_err());
+        let err = funding_psbt(
+            &terms,
+            &foreign,
+            &[wallet_input(0x11, 0, 200_000)],
+            &[wallet_input(0x22, 0, 200_000)],
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect_err("foreign internal key refused");
+        assert!(err.to_string().contains("terms"), "{err}");
+    }
+
+    #[test]
+    fn signing_refuses_keys_and_funding_that_do_not_match_the_terms() {
+        // Pre-signing and refund co-signing ran under whatever secret
+        // keys the caller passed, against whatever funding output it
+        // passed: a swapped or foreign key produced signatures under
+        // an aggregate that cannot spend this vault's funding output,
+        // discovered only at settlement (or when the oracle went
+        // silent) if the receiving-party gate was skipped.
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let locktime = (terms.maturity + 86_400) as u32;
+        // Swapped party secrets, and one foreign secret.
+        for (user_sk, hp_sk) in [(secret(2), secret(1)), (secret(1), secret(9))] {
+            assert!(presign_all_cets(
+                &user_sk,
+                &hp_sk,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                200,
+                [0xa1; 32],
+                [0xa2; 32],
+            )
+            .is_err());
+            assert!(sign_refund_tx(
+                &user_sk,
+                &hp_sk,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                locktime,
+                100,
+                100,
+                [0xa3; 32],
+                [0xa4; 32],
+            )
+            .is_err());
+        }
+        // Right keys, but the funding output is another script's
+        // (right value) or one satoshi off.
+        let foreign = aggregate_internal_key(&pubkey_of(&secret(3)), &pubkey_of(&secret(4)))
+            .expect("aggregate works");
+        let mut wrong_script = funding.clone();
+        wrong_script.script_pubkey = p2tr_script_pubkey(&foreign).expect("foreign script works");
+        let mut wrong_value = funding.clone();
+        wrong_value.value = Amount::from_sat(wrong_value.value.to_sat() + 1);
+        for bad_funding in [&wrong_script, &wrong_value] {
+            assert!(presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                &terms,
+                funding_outpoint(),
+                bad_funding,
+                200,
+                [0xa5; 32],
+                [0xa6; 32],
+            )
+            .is_err());
+            assert!(sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                bad_funding,
+                locktime,
+                100,
+                100,
+                [0xa7; 32],
+                [0xa8; 32],
+            )
+            .is_err());
+            // The single-CET adaptor signer is bound the same way.
+            let payout = cet_payout(&terms, 120).expect("grid row");
+            assert!(sign_cet_tx_adaptor_point(
+                &secret(1),
+                &secret(2),
+                &pubkey_of(&secret(3)).serialize(),
+                &terms,
+                &payout,
+                funding_outpoint(),
+                bad_funding,
+                200,
+                [0xa9; 32],
+                [0xaa; 32],
+            )
+            .is_err());
+        }
+        assert!(sign_cet_tx_adaptor_point(
+            &secret(2),
+            &secret(1),
+            &pubkey_of(&secret(3)).serialize(),
+            &terms,
+            &cet_payout(&terms, 120).expect("grid row"),
+            funding_outpoint(),
+            &funding,
+            200,
+            [0xab; 32],
+            [0xac; 32],
         )
         .is_err());
     }

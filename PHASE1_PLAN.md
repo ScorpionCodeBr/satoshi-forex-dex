@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion (built, 53 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion (built, 59 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
@@ -520,6 +520,22 @@ a one-satoshi redirect. The regtest example now completes its
 refund through this function instead of hand-attaching the
 witness.
 
+Builders and signers are now bound to the terms, 2026-12-13
+(2 tests — 59 Rust total): `funding_txout`/`funding_psbt` trusted a
+caller-supplied internal key, so a foreign (or single-party) key
+would lock `2 * C` to somebody else while every amount looked
+right, and `presign_all_cets`, `sign_cet_tx_adaptor_point`, and
+`sign_refund_tx` signed under whatever secret keys and funding
+output they were handed — signatures that cannot spend this
+vault's funding output, discovered only at settlement (or when the
+oracle went silent) if the receiving-party gate was skipped. The
+funding output is now derived from the terms alone and compared
+everywhere: a non-aggregate internal key, swapped or foreign
+signer secrets, and a funding output with another script or one
+satoshi off are all refused before anything is built or signed.
+`verify_presigned_cets` is also exported from the crate root, so
+the receiving party can actually call the gate.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -668,7 +684,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2 (57 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2 (59 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

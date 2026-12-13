@@ -191,6 +191,13 @@ prototype/
   earlier agreed locktime, and one-satoshi redirects are refused;
   locktime/sequence/outputs are preserved (154 vB signed). The
   regtest example now completes through this function.
+- **Terms binding built 2026-12-13** (`sfd-vault/src/tx.rs`,
+  2 tests — 59 Rust total): funding builders refuse an internal
+  key that is not the MuSig2 aggregate of the terms' party keys,
+  and CET/refund signing refuses swapped or foreign signer secrets
+  and a funding output that is not this vault's `2 * C` Taproot
+  output — previously both trusted caller-supplied keys/outputs.
+  `verify_presigned_cets` is exported from the crate root.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222
