@@ -23,8 +23,22 @@ RUNS_DIR = Path(__file__).resolve().parent / "runs"
 
 
 def load_secret():
-    data = json.loads(KEY_PATH.read_text())
-    return bytes.fromhex(data["secret_hex"])
+    # Strict load + exact writer shape: a key file carrying
+    # "secret_hex" twice used to sign under whichever secret
+    # came last, silently (reproduced 2026-12-13) -- the
+    # attestation then fails the pin downstream, or worse,
+    # matches a pin taken from the wrong key. Anything but the
+    # one field keygen writes refuses.
+    data = oracle.strict_json_loads(KEY_PATH.read_text(),
+                                    "oracle key file")
+    if not isinstance(data, dict) or set(data) != {"secret_hex"} \
+            or not isinstance(data["secret_hex"], str):
+        raise ValueError(
+            "oracle key file is malformed; refusing to sign")
+    secret = bytes.fromhex(data["secret_hex"])
+    if len(secret) != 32:
+        raise ValueError("oracle secret must be 32 bytes; refusing")
+    return secret
 
 
 def cmd_keygen(_args):
@@ -67,23 +81,31 @@ def cmd_attest(_args):
     if halts:
         record = {"halted": True, "halt_reasons": halts, "round": rnd}
         path = RUNS_DIR / f"halt-{stamp}.json"
-        path.write_text(json.dumps(record, indent=2, sort_keys=True))
+        path.write_text(json.dumps(record, indent=2, sort_keys=True, allow_nan=False))
         print(f"HALT (no signature issued): {halts}")
         print(f"halt record: {path}")
         return 2
     signed = oracle.sign_round(rnd, secret)
     failures = oracle.verify_round(signed, pubkey)
     path = RUNS_DIR / f"attestation-{stamp}.json"
-    path.write_text(json.dumps(signed, indent=2, sort_keys=True))
+    path.write_text(json.dumps(signed, indent=2, sort_keys=True, allow_nan=False))
     print(f"attestation: {path}")
-    print(json.dumps(signed, indent=2, sort_keys=True))
+    print(json.dumps(signed, indent=2, sort_keys=True, allow_nan=False))
     print(f"oracle public key: {pubkey.hex()}")
     print(f"self-verify failures: {failures}")
     return 0 if not failures else 3
 
 
 def cmd_verify(args):
-    signed = json.loads(Path(args.file).read_text())
+    try:
+        signed = oracle.strict_json_loads(
+            Path(args.file).read_text(), "attestation file")
+    except (OSError, ValueError) as exc:
+        # Same strict load as the lifecycle CLI: a file with a
+        # duplicated field must not verify OK here while the
+        # ledger refuses it there.
+        print(f"FAIL: {exc}")
+        return 1
     pubkey = bytes.fromhex(args.pubkey) if args.pubkey else pubkey_from_secret(load_secret())
     failures = oracle.verify_round(signed, pubkey)
     if failures:

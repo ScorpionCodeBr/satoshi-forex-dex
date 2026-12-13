@@ -80,8 +80,45 @@ def _http_get(url, timeout=15):
         return resp.read().decode("utf-8")
 
 
+def strict_json_loads(text, what="feed payload"):
+    """Parse JSON refusing duplicate names and non-JSON constants.
+
+    Python's default parser is last-wins on duplicate object
+    names and accepts NaN/Infinity (RFC 8259 section 4 leaves
+    duplicate behaviour unpredictable). At the feed boundary
+    that is not cosmetic: a ticker carrying "last" twice read
+    whichever price came second, and {"last": NaN} parsed to a
+    NaN price that poisoned the median into a NaN fallback
+    (both reproduced 2026-12-13). An ambiguous or non-JSON
+    payload is a failed source, never a price. The same strict
+    load guards the oracle key file and `attest verify`, so a
+    file the lifecycle CLI refuses cannot verify OK here.
+    """
+    def no_duplicates(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(
+                    f"{what} carries duplicate key {key!r}; "
+                    "refusing an ambiguous record")
+            obj[key] = value
+        return obj
+
+    def no_constants(name):
+        raise ValueError(
+            f"{what} carries non-JSON constant {name}; refusing")
+
+    try:
+        return json.loads(text, object_pairs_hook=no_duplicates,
+                          parse_constant=no_constants)
+    except ValueError as exc:
+        if "duplicate key" in str(exc) or "non-JSON" in str(exc):
+            raise
+        raise ValueError(f"{what} is not valid JSON: {exc}") from exc
+
+
 def _http_get_json(url, timeout=15):
-    return json.loads(_http_get(url, timeout))
+    return strict_json_loads(_http_get(url, timeout))
 
 
 # --- Pure parsers (fixture-tested offline) ---------------------------
@@ -93,11 +130,19 @@ def parse_ecb_daily(xml_text):
     here. Raises ValueError if the USD cube or its date is absent --
     never guess a reference rate.
     """
-    date_m = re.search(r"<Cube time='(\d{4}-\d{2}-\d{2})'>", xml_text)
-    usd_m = re.search(r"<Cube currency='USD' rate='([0-9.]+)'/>", xml_text)
-    if not date_m or not usd_m:
-        raise ValueError("ECB daily XML has no dated USD cube")
-    return date_m.group(1), float(usd_m.group(1))
+    dates = re.findall(r"<Cube time='(\d{4}-\d{2}-\d{2})'>", xml_text)
+    rates = re.findall(r"<Cube currency='USD' rate='([0-9.]+)'/>",
+                       xml_text)
+    if len(dates) != 1 or len(rates) != 1:
+        # Zero cubes is a missing reference rate; two is an
+        # ambiguous one (the regex used to keep the first USD
+        # cube silently, the XML twin of a duplicate JSON key).
+        # Either way: never guess a reference rate.
+        raise ValueError(
+            f"ECB daily XML carries {len(dates)} dated cubes and "
+            f"{len(rates)} USD cubes; refusing an ambiguous "
+            "reference rate")
+    return dates[0], float(rates[0])
 
 
 def parse_kraken_ticker(data, pair_key):
@@ -351,7 +396,11 @@ def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
 
 def canonical_message(rnd):
     unsigned = {k: v for k, v in rnd.items() if k != "signature"}
-    return json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode()
+    # allow_nan=False: a NaN divergence or price must refuse to
+    # sign, not serialize as the non-JSON constant the strict
+    # loaders refuse on the way back in.
+    return json.dumps(unsigned, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False).encode()
 
 
 def sign_round(rnd, oracle_secret):

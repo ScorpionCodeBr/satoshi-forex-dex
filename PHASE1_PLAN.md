@@ -100,7 +100,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion, roll builder/signer + received-roll verification, received funding-PSBT verification (built, 67 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
-    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 31 tests)
+    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 33 tests)
     cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
     runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 10 tests)
 ```
@@ -533,6 +533,27 @@ exactly its writer's shape with canonical lowercase even-y nonce
 keys -- an uppercase key would never match the announcement key
 `attest` looks up -- and object records; anything else refuses
 before any reveal, file untouched.
+Strict parsing at every remaining boundary landed 2026-12-13
+(1 more WP4 test, 69 total; 2 more oracle tests, 33 total):
+the strict load above covered the ledger, CLI attestation
+files, and the registry, but the other bytes a verdict is
+judged from still parsed last-wins -- an endpoint payload
+carrying an empty `"chain_stats"` first and a funded one
+second read ready at exactly 241,111 sats (both endpoints
+serving the same ambiguous bytes would corroborate it), a
+ticker carrying `"last"` twice read whichever price came
+second, `{"last": NaN}` parsed to a NaN price that poisoned
+the median into a NaN fallback, the ECB parser kept the first
+of two USD cubes silently, a key file carrying `"secret_hex"`
+twice signed under whichever secret came last, and
+`attest verify` verified a duplicated-field file the lifecycle
+CLI refuses (all reproduced). Endpoint payloads, exchange
+feeds, the oracle key file (exact writer shape, 32-byte
+secret), and `attest verify` now parse strictly; the ECB
+parser requires exactly one dated cube and one USD cube; and
+the canonical signers and attestation writers refuse to emit
+NaN. An ambiguous payload is a failed endpoint/source, never
+a balance or a price.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a

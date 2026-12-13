@@ -132,7 +132,7 @@ def generate_nonce_secret():
 def _canonical(obj):
     unsigned = {k: v for k, v in obj.items() if k != "signature"}
     return json.dumps(unsigned, sort_keys=True,
-                      separators=(",", ":")).encode()
+                      separators=(",", ":"), allow_nan=False).encode()
 
 
 def make_announcement(oracle_secret, nonce_secret, *, event_id,

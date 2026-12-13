@@ -203,6 +203,15 @@ prototype/
   attestation files, and the registry now refuse duplicate
   names at any depth and NaN/Infinity, and the registry must
   match its writer's exact shape with canonical nonce keys.
+  Strict parsing at every remaining boundary 2026-12-13
+  (69 WP4 + 33 oracle tests): endpoint payloads, exchange
+  feeds, the oracle key file, and `attest verify` still parsed
+  last-wins -- a funded second `"chain_stats"` read ready at
+  exactly 241,111 sats, `{"last": NaN}` poisoned the median
+  into a NaN fallback, a duplicated `"secret_hex"` signed
+  under the last secret (all reproduced); all now parse
+  strictly, the ECB parser requires exactly one dated and one
+  USD cube, and the canonical signers refuse to emit NaN.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

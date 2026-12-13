@@ -104,7 +104,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida, verificação do PSBT de financiamento recebido (construído, 67 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 31 testes)
+    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 33 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
     runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 10 testes)
 ```
@@ -585,6 +585,29 @@ chaves de nonce canônicas em minúsculas e y par — uma chave em
 maiúsculas nunca casaria com a chave do anúncio que `attest`
 procura — e registros-objeto; qualquer outra coisa recusa antes
 de qualquer revelação, arquivo intacto.
+Interpretação estrita em todas as fronteiras restantes em
+2026-12-13 (mais 1 teste no WP4, 69 no total; mais 2 testes no
+oráculo, 33 no total): a leitura estrita acima cobria o
+livro-razão, os arquivos de atestação do CLI e o registro, mas
+os outros bytes a partir dos quais um veredito é julgado ainda
+ficavam com o último valor — um payload de endpoint carregando
+um `"chain_stats"` vazio primeiro e um financiado depois lia
+pronto com exatamente 241.111 sats (os dois endpoints servindo
+os mesmos bytes ambíguos corroborariam isso), um ticker
+carregando `"last"` duas vezes lia o preço que viesse depois,
+`{"last": NaN}` virava um preço NaN que envenenava a mediana
+até um fallback NaN, o parser do BCE ficava com o primeiro de
+dois cubos USD em silêncio, um arquivo de chave carregando
+`"secret_hex"` duas vezes assinava com o segredo que viesse
+depois, e o `attest verify` verificava um arquivo com campo
+duplicado que o CLI do ciclo de vida recusa (tudo reproduzido).
+Payloads de endpoint, feeds de exchanges, o arquivo de chave
+do oráculo (formato exato do escritor, segredo de 32 bytes) e
+o `attest verify` agora são interpretados de forma estrita; o
+parser do BCE exige exatamente um cubo datado e um cubo USD; e
+os assinantes canônicos e escritores de atestação recusam
+emitir NaN. Um payload ambíguo é um endpoint/fonte que falhou,
+nunca um saldo ou um preço.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API

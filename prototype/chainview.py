@@ -48,6 +48,17 @@
 # every configured endpoint to answer validly; duplicate labels or
 # bases are refused, so one endpoint listed twice is not
 # corroboration either.
+#
+# The payload bytes must also determine one balance: the endpoint
+# JSON was parsed last-wins on duplicate names, so a payload
+# carrying an empty "chain_stats" first and a funded one second
+# read ready at exactly 241,111 sats (reproduced 2026-12-13)
+# while a first-wins reader audits an empty wallet -- and both
+# endpoints serving the same ambiguous bytes would corroborate
+# the funded reading. Duplicate names at any depth and the
+# non-JSON constants NaN/Infinity now refuse at fetch time, the
+# same strict load the ledger and the oracle registry already
+# use; the endpoint counts as not answering, never as funded.
 
 import json
 import urllib.request
@@ -150,9 +161,42 @@ def validate_signet_address(address):
         f"not a v0/v1 Signet witness address: {address!r}")
 
 
+def strict_json_loads(text, what="endpoint payload"):
+    """Parse endpoint JSON refusing duplicate names and constants.
+
+    Python's default parser is last-wins on duplicate object
+    names and accepts NaN/Infinity (RFC 8259 section 4 leaves
+    duplicate behaviour unpredictable). A funding verdict must
+    be a function of the bytes both endpoints served, not of
+    which pair a parser kept, so ambiguity is a ChainViewError
+    -- the endpoint did not answer validly.
+    """
+    def no_duplicates(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ChainViewError(
+                    f"{what} carries duplicate key {key!r}; "
+                    "refusing an ambiguous payload")
+            obj[key] = value
+        return obj
+
+    def no_constants(name):
+        raise ChainViewError(
+            f"{what} carries non-JSON constant {name}; refusing")
+
+    try:
+        return json.loads(text, object_pairs_hook=no_duplicates,
+                          parse_constant=no_constants)
+    except ChainViewError:
+        raise
+    except (ValueError, TypeError) as exc:
+        raise ChainViewError(f"{what} is not valid JSON: {exc}") from exc
+
+
 def _fetch_json(url, timeout=15):
     with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return json.loads(resp.read().decode())
+        return strict_json_loads(resp.read().decode())
 
 
 def _balance(stats):

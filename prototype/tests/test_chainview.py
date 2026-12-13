@@ -1,5 +1,7 @@
 # Offline tests for the read-only Signet chain view (WP4/WP5).
 # No network: fetchers are injected fixtures in the Esplora shape.
+import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -284,6 +286,53 @@ class ChainViewTest(unittest.TestCase):
                     ADDR,
                     fetch=lambda url: payload(chain=(need, 0, 1)),
                     endpoints=endpoints)
+
+    def test_ambiguous_endpoint_bytes_never_read_funded(self):
+        # Duplicate names parse last-wins by default: an empty
+        # chain_stats first and a funded one second read ready
+        # at exactly the need (reproduced), while a first-wins
+        # reader audits an empty wallet -- and both endpoints
+        # serving the same bytes would corroborate it. The
+        # strict fetch refuses; the endpoint counts as not
+        # answering, and NaN/Infinity constants refuse too.
+        need = chainview.FUNDING_NEED_SATS
+        empty = payload()["chain_stats"]
+        full = payload(chain=(need, 0, 1))["chain_stats"]
+        ambiguous = (
+            '{"address": "%s", "mempool_stats": %s, '
+            '"chain_stats": %s, "chain_stats": %s}'
+            % (ADDR, json.dumps(empty), json.dumps(empty),
+               json.dumps(full)))
+        for bad in (ambiguous,
+                    '{"address": "%s", "chain_stats": '
+                    '{"funded_txo_sum": NaN}}' % ADDR,
+                    '{"a": {"b": 1, "b": 2}}',
+                    "{not json"):
+            with self.assertRaises(chainview.ChainViewError, msg=bad):
+                chainview.strict_json_loads(bad)
+        # Through the real fetch path (urlopen stubbed): the
+        # ambiguous payload is an endpoint error, never a view.
+        real_urlopen = chainview.urllib.request.urlopen
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        chainview.urllib.request.urlopen = \
+            lambda url, timeout=15: Resp(ambiguous.encode())
+        try:
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API answered"):
+                chainview.address_status(ADDR)
+        finally:
+            chainview.urllib.request.urlopen = real_urlopen
+        # A clean payload still parses through the strict load.
+        view = chainview.parse_address_stats(
+            chainview.strict_json_loads(json.dumps(payload())), ADDR)
+        self.assertEqual(view["confirmed_sats"], 0)
 
 
 if __name__ == "__main__":

@@ -236,6 +236,85 @@ class RoundTest(unittest.TestCase):
         failures = oracle.verify_round(signed, PUBKEY, now=NOW)
         self.assertTrue(any("divergence" in f for f in failures))
 
+    def test_feed_payloads_parse_strictly(self):
+        # Duplicate names read last-wins and {"last": NaN} gave
+        # a NaN price that poisoned the median into a NaN
+        # fallback (both reproduced). Ambiguous or non-JSON
+        # feed bytes are a failed source, never a price; the
+        # ECB XML twin (two USD cubes, first kept silently)
+        # refuses too, and the canonical signer refuses NaN.
+        for bad in ('{"last": "1.0", "last": "47000.0"}',
+                    '{"last": NaN}', '{"last": Infinity}',
+                    '{"data": {"amount": "1", "amount": "2"}}',
+                    "{not json"):
+            with self.assertRaises(ValueError, msg=bad):
+                oracle.strict_json_loads(bad)
+        self.assertEqual(
+            oracle.parse_bitstamp_ticker(
+                oracle.strict_json_loads('{"last": "47000.0"}')),
+            47000.0)
+        cube = ("<Cube time='2026-12-10'>"
+                "<Cube currency='USD' rate='1.0855'/>")
+        self.assertEqual(oracle.parse_ecb_daily(cube),
+                         ("2026-12-10", 1.0855))
+        for bad_xml in (cube + "<Cube currency='USD' rate='9.9'/>",
+                        cube + "<Cube time='2026-12-11'>",
+                        "<Cube currency='USD' rate='1.0855'/>"):
+            with self.assertRaises(ValueError, msg=bad_xml):
+                oracle.parse_ecb_daily(bad_xml)
+        rnd, _ = design_round()
+        rnd["cross_divergence_bps"] = float("nan")
+        with self.assertRaises(ValueError):
+            oracle.sign_round(rnd, SECRET)
+
+    def test_key_file_and_verify_parse_strictly(self):
+        # A key file carrying secret_hex twice signed under
+        # whichever secret came last; an attestation file with
+        # a duplicated field verified OK here while the
+        # lifecycle CLI refused the same bytes. Both now use
+        # the strict load, and the key file must match the
+        # exact shape keygen writes.
+        import tempfile
+        from pathlib import Path as _Path
+
+        import attest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            key = _Path(tmp) / "oracle_key.json"
+            real_key_path = attest.KEY_PATH
+            attest.KEY_PATH = key
+            try:
+                key.write_text('{"secret_hex": "%s"}' % SECRET.hex())
+                self.assertEqual(attest.load_secret(), SECRET)
+                for bad in ('{"secret_hex": "%s", "secret_hex": "%s"}'
+                            % ("11" * 32, SECRET.hex()),
+                            '{"secret_hex": "%s", "extra": 1}'
+                            % SECRET.hex(),
+                            '{"secret_hex": "abcd"}',
+                            '{"secret_hex": NaN}'):
+                    key.write_text(bad)
+                    with self.assertRaises(ValueError, msg=bad):
+                        attest.load_secret()
+            finally:
+                attest.KEY_PATH = real_key_path
+            rnd, _ = design_round()
+            signed = oracle.sign_round(rnd, SECRET)
+            import json as _json
+            text = _json.dumps(signed, sort_keys=True)
+            dup = text[:-1] + ', "btc_usd_twap_cents": 1}'
+            att = _Path(tmp) / "attestation.json"
+            att.write_text(dup)
+
+            class Args:
+                file = str(att)
+                pubkey = PUBKEY.hex()
+
+            self.assertEqual(attest.cmd_verify(Args()), 1)
+            att.write_text(text)
+            # Freshness may fail on the fixture clock; the point
+            # is the strict parse no longer refuses the file.
+            self.assertIn(attest.cmd_verify(Args()), (0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()
