@@ -97,10 +97,10 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing (built, 47 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing (built, 49 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
-    oracle/                              # WP3: attestation service (built 2026-12-11, 23 tests)
+    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
     cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
     runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 8 tests)
 ```
@@ -262,6 +262,31 @@ the window to exactly 3,600 s, requires `twap_end <= signed_at
 <= now`, counts distinct known venues per leg, and requires
 divergence in [0, 50] bps; the producer halts on a non-hour
 window instead of signing it. Next is WP4 (CLI + ledger).
+The DLC announcement/attestation half landed 2026-12-13
+(`prototype/oracle/dlc.py`, 7 offline tests): a signed announcement
+per vault settlement event (oracle key + fresh nonce point, even-y
+compressed form, grid descriptor) and the per-outcome reveal
+`s_m = k + e_m*x` that completes exactly the attested CET. Two
+constraints are enforced, not just documented: one reveal per nonce
+ever, via a used-nonce registry that burns the nonce before the
+reveal (two reveals under one nonce recover the oracle key --
+measured in the tests -- and because the outcome message binds the
+vault id, SATUSD and SATEUR must be announced under different
+nonces or settling both leaks the key); and even-y keys, because
+the x-only Python oracle parity-normalizes its secrets while the
+Rust pre-signing uses compressed-key parity, so `presign_all_cets`
+now refuses odd-y oracle/nonce keys at setup. The cross-language
+pinned vector (prototype SATUSD, step 120) caught a real bug: the
+Rust challenge used `Scalar::reduce_from`, which in the `secp`
+crate is `(hash mod (n-1)) + 1`, not the BIP 340 `hash mod n` --
+every outcome point was shifted by exactly `P` versus a standard
+DLC oracle's reveal, internally consistent and silently
+incompatible. Fixed to `MaybeScalar::reduce_from`; Python and Rust
+now agree byte-for-byte on message, outcome point and revealed
+secret. Recorded prototype limit: the vault-specific outcome
+message means the oracle learns which vault it attests for; a
+discreet price-outcome attestation (digit decomposition) is Phase
+2 design work.
 
 - The oracle publishes two prices per round: BTC/USD (direct — median
   of the exchange set in §5: Binance, Coinbase, Kraken, Bitstamp) and
@@ -414,9 +439,9 @@ single-secret prototype this replaces would have completed every
 CET in the grid once revealed, letting either party broadcast the
 split that pays it most. Recorded limits: the oracle must announce
 a fresh nonce per settlement event and attest at most once under it
-(two reveals recover the oracle key), the WP3 service still
-publishes a BIP 340 round signature rather than an announcement
-plus per-outcome reveal, and the floor CET (HP share 0) carries no
+(two reveals recover the oracle key; enforced since 2026-12-13 by
+the WP3 used-nonce registry in `prototype/oracle/dlc.py`, with a
+separate nonce per vault), and the floor CET (HP share 0) carries no
 fee and a zero-value HP output, so who pays for relay at the floor
 stays an open WP5 question. Per-CET MuSig2 nonce seeds are derived
 from per-signer secret seeds bound to vault and step, never reused
@@ -537,10 +562,10 @@ Rust tests (CET tables for both vaults within 1 satoshi of
 round-tripping on the +10% CET of both vaults, and the hand-rolled
 CET builder signing the real BIP-341 sighash — sighash verified two
 ways and pinned to the BIP 341 test vector, CET size measured 137 /
-154 vB), `prototype/oracle` passes 23 offline tests with a first
+154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4 and whole-grid CET pre-signing passes 2 (47 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2 (49 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

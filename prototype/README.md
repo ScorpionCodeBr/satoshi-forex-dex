@@ -22,7 +22,7 @@ prototype/
       keys.rs                # MuSig2 aggregation (WHITEPAPER.md section 4.1)
       adaptor.rs             # Schnorr adaptor signatures (WHITEPAPER.md section 4.2)
   oracle/                    # WP3: single-oracle attestation (built 2026-12-11)
-    oracle.py attest.py bip340.py tests/ runs/ README.md RUNBOOK.md
+    oracle.py dlc.py attest.py bip340.py tests/ runs/ README.md RUNBOOK.md
   cli.py lifecycle.py chainview.py tests/ # WP4: lifecycle driver + ledger + read-only chain view (built 2026-12-11, dry-run only)
   runbook.md preflight.py            # WP7: operator runbook + WP5 preflight (drafted 2026-12-12)
   WP1_ENVIRONMENT.md         # Signet environment record (WP1)
@@ -71,7 +71,7 @@ prototype/
   by a regression test.
 
 - **WP3 oracle service done 2026-12-11** (`prototype/oracle/`,
-  Python stdlib only, 23 offline tests): BTC/USD 1-hour TWAP of
+  Python stdlib only, 30 offline tests): BTC/USD 1-hour TWAP of
   per-minute medians, EUR/USD median of the ECB daily reference +
   Kraken + Bitstamp live feeds (0.5% discard), BTC/EUR derived, and
   the direct BTC/EUR spot median as the independent cross-check —
@@ -83,7 +83,16 @@ prototype/
   before), `signed_at` must satisfy `twap_end <= signed_at <= now`,
   source minimums count distinct known venues, and divergence must
   lie in [0, 50] bps; the producer halts on a non-hour window.
-  See `oracle/README.md` / `oracle/RUNBOOK.md`.
+  DLC announcement/attestation landed 2026-12-13 (`oracle/dlc.py`,
+  7 tests): signed per-vault announcement (fresh nonce, even-y
+  keys) plus the per-outcome reveal `s_m = k + e_m*x`, one reveal
+  per nonce ever via a used-nonce registry (two reveals recover
+  the oracle key; SATUSD and SATEUR need separate nonces). The
+  cross-language pinned vector caught the Rust challenge using
+  `Scalar::reduce_from` (`(hash mod (n-1)) + 1`, not BIP 340
+  `hash mod n`), shifting every outcome point by exactly `P`
+  versus a standard oracle reveal; fixed, Python and Rust now
+  agree byte-for-byte. See `oracle/README.md` / `oracle/RUNBOOK.md`.
 - **WP4 lifecycle driver, first slice done 2026-12-11**
   (`cli.py` + `lifecycle.py` + `chainview.py`, 19 offline tests):
   `mint` / `status` / `chain-status` /

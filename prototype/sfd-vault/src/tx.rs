@@ -681,6 +681,27 @@ pub fn presign_all_cets(
     user_seed: [u8; 32],
     hp_seed: [u8; 32],
 ) -> Result<Vec<PresignedCet>, TxError> {
+    // Parity guard: the WP3 oracle service is x-only (BIP 340), so
+    // its announcement carries even-y compressed oracle/nonce keys
+    // and its reveal is computed from parity-normalized secrets
+    // (`prototype/oracle/dlc.py`). Pre-signing under an odd-y
+    // compressed key here would encrypt every CET under a point
+    // the reveal does not complete -- discovered only at
+    // settlement, with the refund timelock as the only exit.
+    // Refuse at setup instead.
+    for (name, pk) in [("oracle", oracle_pk), ("oracle nonce", oracle_nonce_pk)] {
+        if pk.serialize()[0] != 0x02 {
+            return Err(TxError::InvalidKeys(format!(
+                "{name} key is odd-y compressed; the oracle announcement \
+                 must carry the even-y (0x02) form"
+            )));
+        }
+    }
+    if oracle_pk == oracle_nonce_pk {
+        return Err(TxError::InvalidKeys(
+            "oracle nonce key equals the oracle key; use a fresh nonce".to_string(),
+        ));
+    }
     let secp = Secp256k1::new();
     let user_pk = PublicKey::from_secret_key(&secp, user_sk);
     let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
@@ -1823,6 +1844,48 @@ mod tests {
                 presigned[120].payout.hp_sats - 1_000
             );
         }
+    }
+
+    #[test]
+    fn presign_refuses_odd_y_oracle_or_nonce_keys() {
+        // Secret 6's point has odd y (0x03 compressed). The WP3
+        // oracle announces even-y keys and reveals from
+        // parity-normalized secrets, so pre-signing under the
+        // odd-y form would encrypt the grid under points the
+        // reveal never completes. Refused at setup, both roles.
+        assert_eq!(pubkey_of(&secret(6)).serialize()[0], 0x03);
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        for (oracle, nonce) in [(secret(6), secret(4)), (secret(3), secret(6))] {
+            let err = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &pubkey_of(&oracle),
+                &pubkey_of(&nonce),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                0,
+                [0x71; 32],
+                [0x72; 32],
+            )
+            .expect_err("odd-y oracle/nonce key refused");
+            assert!(err.to_string().contains("even-y"), "{err}");
+        }
+        // Nonce key equal to the oracle key is refused too.
+        assert!(presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(3)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            0,
+            [0x71; 32],
+            [0x72; 32],
+        )
+        .is_err());
     }
 
     #[test]

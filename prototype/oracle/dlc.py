@@ -1,0 +1,367 @@
+# DLC oracle announcement + per-outcome attestation (PHASE1_PLAN.md
+# WP3/WP5), matching the Rust crate's per-outcome adaptor points
+# (`prototype/sfd-vault/src/adaptor.rs`).
+#
+# The round service in oracle.py publishes a BIP 340 signature over a
+# price round. That signature cannot complete a pre-signed CET: the
+# CETs are adaptor-signed under per-outcome points
+# `T_m = R + e_m*P`, where `R` is the oracle's announced nonce point
+# for the settlement event, `P` the oracle key, and
+# `e_m = H("BIP0340/challenge", R_x || P_x || m)` over the outcome
+# message `m` (the Rust `cet_message`). The oracle attests by
+# revealing only `s_m = k + e_m*x` for the settled outcome; `s_m*G`
+# is exactly `T_m`, so that one CET adapts and no other does. This
+# module is that announcement/attestation half of WP3.
+#
+# Two constraints are enforced here, not just documented:
+#
+# 1. ONE REVEAL PER NONCE, EVER. Two revealed secrets under one
+#    nonce give `s_1 - s_2 = (e_1 - e_2)*x` and recover the oracle
+#    key (measured in tests/test_dlc.py). `attest` therefore
+#    requires a used-nonce registry file and burns the nonce in it
+#    *before* computing the reveal; a second attestation under the
+#    same nonce is refused, even for the same outcome. The outcome
+#    message binds the vault id, so the SATUSD and SATEUR vaults
+#    settle on different messages: they must be announced under
+#    *different* nonces, or settling both would leak the key. One
+#    announcement per vault settlement event is the rule here.
+#    (Prototype limit, recorded: because the message is
+#    vault-specific, the oracle learns which vault it is attesting
+#    for. A discreet production oracle attests a price outcome that
+#    any contract can consume -- digit decomposition in dlcspecs --
+#    which is Phase 2 design work, not claimed here.)
+#
+# 2. EVEN-Y KEYS. The Python oracle key is x-only (BIP 340): the
+#    effective secret is negated when the point has odd y. The Rust
+#    crate takes compressed public keys and uses their actual
+#    parity. If the parties pre-sign under an odd-y compressed
+#    oracle/nonce key, the reveal computed here (even-y) completes
+#    nothing. Announcements therefore carry the even-y (0x02)
+#    compressed keys, secrets are parity-normalized before use,
+#    and the Rust `presign_all_cets` refuses odd-y oracle/nonce
+#    keys so the mismatch fails at setup, not at settlement.
+#
+# Signet only. No mainnet keys, no real funds. The nonce secret and
+# the oracle secret never enter the repo, the announcement, or the
+# registry (the registry records only public nonce points).
+
+import hashlib
+import json
+import os
+import time
+
+import bip340
+from bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
+
+ANNOUNCEMENT_VERSION = 1
+GRID_STEPS = 301          # 0.5% steps over [0.5x, 2.0x] P0 (WP2)
+GRID_STEP_BPS = 50
+RANGE_MIN_BPS = 5_000
+RANGE_MAX_BPS = 20_000
+
+
+class NonceReuseError(RuntimeError):
+    """A second attestation under one announced nonce was attempted."""
+
+
+# --- CET outcome message (mirror of Rust adaptor::cet_message) ------
+
+def cet_message(vault_id, step, price_bps, user_sats, hp_sats):
+    """SHA-256(vault_id || step_be32 || price_bps_be32 ||
+    user_sats_be64 || hp_sats_be64) -- byte-identical to the Rust
+    crate, pinned by a shared test vector in tests/test_dlc.py and
+    sfd-vault/src/adaptor.rs."""
+    if len(vault_id) != 32:
+        raise ValueError("vault_id must be 32 bytes")
+    hasher = hashlib.sha256()
+    hasher.update(vault_id)
+    hasher.update(int(step).to_bytes(4, "big"))
+    hasher.update(int(price_bps).to_bytes(4, "big"))
+    hasher.update(int(user_sats).to_bytes(8, "big"))
+    hasher.update(int(hp_sats).to_bytes(8, "big"))
+    return hasher.digest()
+
+
+def vault_id(user_pubkey33, hp_pubkey33, currency, p0_cents,
+             mint_cents, created_at):
+    """Mirror of Rust VaultTerms::new's vault id hash."""
+    tag = {"USD": 0x55, "EUR": 0x45}.get(currency)
+    if tag is None:
+        raise ValueError(f"unknown currency {currency!r}")
+    hasher = hashlib.sha256()
+    hasher.update(user_pubkey33)
+    hasher.update(hp_pubkey33)
+    hasher.update(bytes([tag]))
+    hasher.update(int(p0_cents).to_bytes(8, "big"))
+    hasher.update(int(mint_cents).to_bytes(8, "big"))
+    hasher.update(int(created_at).to_bytes(8, "big"))
+    return hasher.digest()
+
+
+# --- Key parity -------------------------------------------------------
+
+def _even_secret(secret):
+    """(effective_secret_int, even-y compressed pubkey) for a secret.
+
+    BIP 340 x-only convention: if secret*G has odd y, the effective
+    secret is n - secret and the point is its negation (same x)."""
+    if len(secret) != 32:
+        raise ValueError("secret key must be 32 bytes")
+    d = int.from_bytes(secret, "big")
+    if not 1 <= d <= bip340._N - 1:
+        raise ValueError("secret key out of range")
+    point = bip340._point_mul(d)
+    if point[1] % 2 != 0:
+        d = bip340._N - d
+        point = (point[0], bip340._P - point[1])
+    return d, b"\x02" + point[0].to_bytes(32, "big")
+
+
+def generate_nonce_secret():
+    """Fresh nonce secret for one settlement event. The caller
+    stores it with the oracle key (outside the repo, mode 0600)
+    and destroys it after the single attestation."""
+    while True:
+        secret = os.urandom(32)
+        if 1 <= int.from_bytes(secret, "big") <= bip340._N - 1:
+            return secret
+
+
+# --- Announcement -----------------------------------------------------
+
+def _canonical(obj):
+    unsigned = {k: v for k, v in obj.items() if k != "signature"}
+    return json.dumps(unsigned, sort_keys=True,
+                      separators=(",", ":")).encode()
+
+
+def make_announcement(oracle_secret, nonce_secret, *, event_id,
+                      vault_id_hex, currency, maturity, now=None):
+    """Signed announcement for ONE vault settlement event.
+
+    Published before funding: the parties derive every CET's
+    adaptor point from it (`outcome_adaptor_point`) and pre-sign
+    the whole grid. A fresh nonce per vault -- see module docs."""
+    if currency not in ("USD", "EUR"):
+        raise ValueError(f"unknown currency {currency!r}")
+    if len(bytes.fromhex(vault_id_hex)) != 32:
+        raise ValueError("vault_id_hex must be 32 bytes hex")
+    _, oracle_pk = _even_secret(oracle_secret)
+    _, nonce_pk = _even_secret(nonce_secret)
+    if oracle_pk == nonce_pk:
+        raise ValueError("nonce key equals oracle key; use a fresh nonce")
+    ann = {
+        "version": ANNOUNCEMENT_VERSION,
+        "kind": "sfd_oracle_announcement",
+        "event_id": str(event_id),
+        "vault_id": vault_id_hex.lower(),
+        "currency": currency,
+        "maturity": int(maturity),
+        "announced_at": int(time.time()) if now is None else int(now),
+        "oracle_pubkey": oracle_pk.hex(),
+        "nonce_pubkey": nonce_pk.hex(),
+        "grid": {
+            "steps": GRID_STEPS,
+            "step_bps": GRID_STEP_BPS,
+            "range_min_bps": RANGE_MIN_BPS,
+            "range_max_bps": RANGE_MAX_BPS,
+        },
+    }
+    msg_hash = hashlib.sha256(_canonical(ann)).digest()
+    ann["signature"] = schnorr_sign(oracle_secret, msg_hash).hex()
+    return ann
+
+
+def _parse_even_pubkey(hex_str):
+    """Point for an even-y compressed pubkey hex, or None."""
+    try:
+        raw = bytes.fromhex(hex_str)
+    except (ValueError, TypeError):
+        return None
+    if len(raw) != 33 or raw[0] != 0x02:
+        return None
+    point = bip340._lift_x(int.from_bytes(raw[1:], "big"))
+    return point  # _lift_x returns the even-y point, or None
+
+
+def verify_announcement(ann, oracle_xonly=None):
+    """Failure strings; empty = the announcement is usable.
+
+    Checks the oracle signature over the announcement, that both
+    keys are valid even-y compressed points (the parity the Rust
+    pre-signing requires), the grid descriptor, and -- when the
+    caller pins it -- that the oracle key is the pinned one."""
+    failures = []
+    if ann.get("version") != ANNOUNCEMENT_VERSION:
+        failures.append(f"version {ann.get('version')!r} is not 1")
+    if ann.get("kind") != "sfd_oracle_announcement":
+        failures.append(f"kind {ann.get('kind')!r} is not "
+                        "sfd_oracle_announcement")
+    oracle_point = _parse_even_pubkey(ann.get("oracle_pubkey", ""))
+    if oracle_point is None:
+        failures.append("oracle_pubkey is not an even-y compressed point")
+    nonce_point = _parse_even_pubkey(ann.get("nonce_pubkey", ""))
+    if nonce_point is None:
+        failures.append("nonce_pubkey is not an even-y compressed point")
+    if oracle_point is not None and oracle_point == nonce_point:
+        failures.append("nonce key equals oracle key")
+    if oracle_xonly is not None and oracle_point is not None:
+        if oracle_point[0].to_bytes(32, "big") != oracle_xonly:
+            failures.append("oracle_pubkey is not the pinned oracle key")
+    try:
+        if len(bytes.fromhex(ann.get("vault_id", ""))) != 32:
+            failures.append("vault_id is not 32 bytes hex")
+    except ValueError:
+        failures.append("vault_id is not hex")
+    if ann.get("currency") not in ("USD", "EUR"):
+        failures.append(f"currency {ann.get('currency')!r} is not USD/EUR")
+    maturity = ann.get("maturity")
+    if not isinstance(maturity, int) or isinstance(maturity, bool) \
+            or maturity <= 0:
+        failures.append("maturity is not a positive integer")
+    grid = ann.get("grid", {})
+    if grid != {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
+                "range_min_bps": RANGE_MIN_BPS,
+                "range_max_bps": RANGE_MAX_BPS}:
+        failures.append(f"grid descriptor {grid!r} is not the WP2 grid")
+    if oracle_point is not None:
+        try:
+            sig = bytes.fromhex(ann.get("signature", ""))
+        except ValueError:
+            sig = b""
+        msg_hash = hashlib.sha256(_canonical(ann)).digest()
+        xonly = oracle_point[0].to_bytes(32, "big")
+        if not schnorr_verify(xonly, msg_hash, sig):
+            failures.append("announcement signature does not verify")
+    return failures
+
+
+# --- Outcome points and attestation -----------------------------------
+
+def outcome_challenge(ann, message):
+    """e_m = H("BIP0340/challenge", R_x || P_x || m) mod n."""
+    nonce_x = bytes.fromhex(ann["nonce_pubkey"])[1:]
+    oracle_x = bytes.fromhex(ann["oracle_pubkey"])[1:]
+    digest = bip340._tagged_hash("BIP0340/challenge",
+                                 nonce_x + oracle_x + message)
+    return int.from_bytes(digest, "big") % bip340._N
+
+
+def outcome_adaptor_point(ann, message):
+    """T_m = R + e_m*P as compressed hex -- the point the Rust
+    crate encrypts that CET's adaptor signature under."""
+    failures = verify_announcement(ann)
+    if failures:
+        raise ValueError(f"unusable announcement: {failures}")
+    nonce_point = _parse_even_pubkey(ann["nonce_pubkey"])
+    oracle_point = _parse_even_pubkey(ann["oracle_pubkey"])
+    e = outcome_challenge(ann, message)
+    point = bip340._point_add(nonce_point,
+                              bip340._point_mul(e, oracle_point))
+    if point is None:
+        raise ValueError("outcome point is infinity")
+    prefix = b"\x02" if point[1] % 2 == 0 else b"\x03"
+    return (prefix + point[0].to_bytes(32, "big")).hex()
+
+
+def _load_registry(registry_path):
+    if not os.path.exists(registry_path):
+        return {"used_nonce_pubkeys": {}}
+    with open(registry_path, encoding="utf-8") as fh:
+        registry = json.load(fh)
+    if not isinstance(registry.get("used_nonce_pubkeys"), dict):
+        raise ValueError("used-nonce registry is malformed; refusing "
+                         "to attest rather than risk a second reveal")
+    return registry
+
+
+def _burn_nonce(registry_path, ann, message):
+    """Record the nonce as used BEFORE revealing. If the process
+    dies after this write, the nonce is burned and the vault falls
+    back to its refund timelock -- the safe direction. A second
+    attestation under the nonce raises NonceReuseError."""
+    registry = _load_registry(registry_path)
+    used = registry["used_nonce_pubkeys"]
+    nonce_hex = ann["nonce_pubkey"]
+    if nonce_hex in used:
+        raise NonceReuseError(
+            f"nonce {nonce_hex[:16]}... already attested "
+            f"(event {used[nonce_hex].get('event_id')!r}); a second "
+            "reveal under one nonce recovers the oracle key")
+    used[nonce_hex] = {
+        "event_id": ann["event_id"],
+        "vault_id": ann["vault_id"],
+        "message": message.hex(),
+        "attested_at": int(time.time()),
+    }
+    tmp_path = registry_path + ".tmp"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(registry, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp_path, registry_path)
+
+
+def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,
+           user_sats, hp_sats, registry_path):
+    """Reveal s_m for the settled CET outcome -- once per nonce.
+
+    `registry_path` is required (fail closed): it is the oracle
+    operator's used-nonce record, kept outside the repo. The
+    returned attestation carries the revealed secret; publishing
+    it completes exactly the attested CET."""
+    failures = verify_announcement(ann)
+    if failures:
+        raise ValueError(f"unusable announcement: {failures}")
+    if not 0 <= int(step) < GRID_STEPS:
+        raise ValueError(f"step {step} outside the {GRID_STEPS}-step grid")
+    if int(price_bps) != RANGE_MIN_BPS + GRID_STEP_BPS * int(step):
+        raise ValueError(f"price_bps {price_bps} does not match step "
+                         f"{step} on the WP2 grid")
+    x, oracle_pk = _even_secret(oracle_secret)
+    k, nonce_pk = _even_secret(nonce_secret)
+    if oracle_pk.hex() != ann["oracle_pubkey"]:
+        raise ValueError("oracle secret does not match the announcement")
+    if nonce_pk.hex() != ann["nonce_pubkey"]:
+        raise ValueError("nonce secret does not match the announcement")
+    message = cet_message(bytes.fromhex(ann["vault_id"]), step,
+                          price_bps, user_sats, hp_sats)
+    _burn_nonce(registry_path, ann, message)
+    e = outcome_challenge(ann, message)
+    s = (k + e * x) % bip340._N
+    if s == 0:
+        raise RuntimeError("attestation secret is zero (nonce burned; "
+                           "vault falls back to the refund)")
+    secret_hex = s.to_bytes(32, "big").hex()
+    # Self-check before publishing: s*G must be the outcome point
+    # the parties pre-signed under.
+    if not verify_attestation(ann, message, secret_hex):
+        raise RuntimeError("attestation self-check failed (nonce burned)")
+    return {
+        "version": ANNOUNCEMENT_VERSION,
+        "kind": "sfd_oracle_attestation",
+        "event_id": ann["event_id"],
+        "vault_id": ann["vault_id"],
+        "step": int(step),
+        "price_bps": int(price_bps),
+        "user_sats": int(user_sats),
+        "hp_sats": int(hp_sats),
+        "message": message.hex(),
+        "adaptor_point": outcome_adaptor_point(ann, message),
+        "secret": secret_hex,
+    }
+
+
+def verify_attestation(ann, message, secret_hex):
+    """True iff secret*G is the outcome adaptor point for `message`
+    under this announcement -- i.e. the secret completes that CET
+    and (by the challenge binding) no other step's."""
+    try:
+        s = int.from_bytes(bytes.fromhex(secret_hex), "big")
+    except ValueError:
+        return False
+    if not 1 <= s <= bip340._N - 1:
+        return False
+    point = bip340._point_mul(s)
+    prefix = b"\x02" if point[1] % 2 == 0 else b"\x03"
+    compressed = (prefix + point[0].to_bytes(32, "big")).hex()
+    return compressed == outcome_adaptor_point(ann, message)

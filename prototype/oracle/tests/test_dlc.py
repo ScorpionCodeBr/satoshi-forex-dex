@@ -1,0 +1,193 @@
+# Offline tests for the DLC announcement/attestation half of WP3
+# (dlc.py). The pinned vector below is shared with the Rust crate
+# (sfd-vault/src/adaptor.rs, test
+# `python_oracle_vector_matches_rust_outcome_point`): the Python
+# oracle's outcome point and revealed secret must be byte-identical
+# to the Rust `oracle_outcome_adaptor_point` /
+# `oracle_attestation_secret` for the same vault, step and keys, or
+# the reveal completes nothing on chain.
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import bip340  # noqa: E402
+import dlc  # noqa: E402
+from bip340 import compressed_pubkey, pubkey_from_secret  # noqa: E402
+
+
+def secret(i):
+    return i.to_bytes(32, "big")
+
+
+# Prototype SATUSD vault (secrets 1/2, US$ 100 at 90,000, created
+# 1_700_000_000) -- the Rust terms::tests fixture.
+VAULT_ID = dlc.vault_id(compressed_pubkey(secret(1)),
+                        compressed_pubkey(secret(2)),
+                        "USD", 9_000_000, 10_000, 1_700_000_000)
+
+
+def announcement(oracle=3, nonce=4, **overrides):
+    kwargs = dict(event_id="satusd-prototype-settle",
+                  vault_id_hex=VAULT_ID.hex(), currency="USD",
+                  maturity=1_700_604_800, now=1_700_000_000)
+    kwargs.update(overrides)
+    return dlc.make_announcement(secret(oracle), secret(nonce), **kwargs)
+
+
+class AnnouncementTest(unittest.TestCase):
+    def test_pinned_vector_matches_rust_crate(self):
+        self.assertEqual(
+            VAULT_ID.hex(),
+            "7cf6424a526ddd91dde3df85f61046fcc2a19d59be3bbfd7c70c54444db327e1")
+        ann = announcement()
+        self.assertEqual(dlc.verify_announcement(ann), [])
+        # Step 120 (+10%): user 101,010 / HP 121,212 sats.
+        message = dlc.cet_message(VAULT_ID, 120, 11_000, 101_010, 121_212)
+        self.assertEqual(
+            message.hex(),
+            "1af0833ff6076471d9db1e7436d541d2c5c32bfabe134cd3d5b3ff7f2276da18")
+        self.assertEqual(
+            dlc.outcome_adaptor_point(ann, message),
+            "02b5e7040e5313128126ef5a5b51b59be74cf15e5d3fb4457e303c79e2cc94877b")
+        with tempfile.TemporaryDirectory() as tmp:
+            att = dlc.attest(ann, secret(3), secret(4), step=120,
+                             price_bps=11_000, user_sats=101_010,
+                             hp_sats=121_212,
+                             registry_path=f"{tmp}/used.json")
+        self.assertEqual(
+            att["secret"],
+            "0722ec5e5b8b7f5701c99b47dff1461555bb0fee4469fb520d1583243b3bdfa4")
+        self.assertTrue(dlc.verify_attestation(ann, message, att["secret"]))
+
+    def test_odd_y_secrets_are_parity_normalized(self):
+        # Secrets 6 and 11 have odd-y points (0x03 compressed). The
+        # announcement must carry the even-y forms the Rust
+        # pre-signing accepts, and the reveal must still land on
+        # the announced outcome point.
+        self.assertEqual(compressed_pubkey(secret(6))[0], 0x03)
+        self.assertEqual(compressed_pubkey(secret(11))[0], 0x03)
+        ann = announcement(oracle=6, nonce=11)
+        self.assertTrue(ann["oracle_pubkey"].startswith("02"))
+        self.assertTrue(ann["nonce_pubkey"].startswith("02"))
+        self.assertEqual(
+            ann["oracle_pubkey"][2:], pubkey_from_secret(secret(6)).hex())
+        self.assertEqual(dlc.verify_announcement(ann), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            att = dlc.attest(ann, secret(6), secret(11), step=120,
+                             price_bps=11_000, user_sats=101_010,
+                             hp_sats=121_212,
+                             registry_path=f"{tmp}/used.json")
+        message = dlc.cet_message(VAULT_ID, 120, 11_000, 101_010, 121_212)
+        self.assertTrue(dlc.verify_attestation(ann, message, att["secret"]))
+
+    def test_tampered_announcement_is_refused(self):
+        ann = announcement()
+        for field, value in (("maturity", 1_700_604_801),
+                             ("currency", "EUR"),
+                             ("nonce_pubkey",
+                              compressed_pubkey(secret(5)).hex())):
+            forged = dict(ann, **{field: value})
+            self.assertNotEqual(dlc.verify_announcement(forged), [],
+                                f"tampered {field} must fail")
+        # An odd-y key in the announcement is refused outright: the
+        # Rust pre-signing would encrypt under a different point
+        # than the reveal completes.
+        odd = dict(ann, nonce_pubkey=compressed_pubkey(secret(6)).hex())
+        failures = dlc.verify_announcement(odd)
+        self.assertTrue(any("even-y" in f for f in failures))
+        # Pinned-key check: a different oracle's announcement does
+        # not pass as the pinned oracle.
+        other = announcement(oracle=5, nonce=7)
+        self.assertNotEqual(
+            dlc.verify_announcement(
+                other, oracle_xonly=pubkey_from_secret(secret(3))), [])
+
+
+class AttestationTest(unittest.TestCase):
+    def test_secret_completes_only_the_attested_step(self):
+        ann = announcement()
+        with tempfile.TemporaryDirectory() as tmp:
+            att = dlc.attest(ann, secret(3), secret(4), step=120,
+                             price_bps=11_000, user_sats=101_010,
+                             hp_sats=121_212,
+                             registry_path=f"{tmp}/used.json")
+        for step, bps, user, hp in ((0, 5_000, 222_222, 0),
+                                    (119, 10_950, 101_471, 120_751),
+                                    (121, 11_050, 100_553, 121_669),
+                                    (300, 20_000, 55_556, 166_666)):
+            message = dlc.cet_message(VAULT_ID, step, bps, user, hp)
+            self.assertFalse(
+                dlc.verify_attestation(ann, message, att["secret"]),
+                f"step {step} must not complete with step 120's secret")
+
+    def test_second_reveal_under_one_nonce_is_refused(self):
+        ann = announcement()
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = f"{tmp}/used.json"
+            dlc.attest(ann, secret(3), secret(4), step=120,
+                       price_bps=11_000, user_sats=101_010,
+                       hp_sats=121_212, registry_path=registry)
+            # Same outcome again, and a different outcome: both
+            # refused. The registry survives across calls (it is a
+            # file, not process state).
+            for step, bps, user, hp in ((120, 11_000, 101_010, 121_212),
+                                        (121, 11_050, 100_553, 121_669)):
+                with self.assertRaises(dlc.NonceReuseError):
+                    dlc.attest(ann, secret(3), secret(4), step=step,
+                               price_bps=bps, user_sats=user, hp_sats=hp,
+                               registry_path=registry)
+
+    def test_two_reveals_would_recover_the_oracle_key(self):
+        # Why the registry exists, measured: bypassing it (two
+        # registries, as two careless operators would) and solving
+        # s_1 - s_2 = (e_1 - e_2)*x recovers the oracle secret.
+        ann = announcement()
+        reveals = []
+        for step, bps, user, hp in ((120, 11_000, 101_010, 121_212),
+                                    (121, 11_050, 100_553, 121_669)):
+            with tempfile.TemporaryDirectory() as tmp:
+                att = dlc.attest(ann, secret(3), secret(4), step=step,
+                                 price_bps=bps, user_sats=user, hp_sats=hp,
+                                 registry_path=f"{tmp}/used.json")
+            message = dlc.cet_message(VAULT_ID, step, bps, user, hp)
+            reveals.append((int(att["secret"], 16),
+                            dlc.outcome_challenge(ann, message)))
+        (s1, e1), (s2, e2) = reveals
+        n = bip340._N
+        recovered = (s1 - s2) * pow(e1 - e2, -1, n) % n
+        self.assertEqual(recovered, 3)
+
+    def test_wrong_secrets_and_off_grid_outcomes_refused(self):
+        ann = announcement()
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = f"{tmp}/used.json"
+            with self.assertRaises(ValueError):  # wrong oracle secret
+                dlc.attest(ann, secret(5), secret(4), step=120,
+                           price_bps=11_000, user_sats=101_010,
+                           hp_sats=121_212, registry_path=registry)
+            with self.assertRaises(ValueError):  # wrong nonce secret
+                dlc.attest(ann, secret(3), secret(5), step=120,
+                           price_bps=11_000, user_sats=101_010,
+                           hp_sats=121_212, registry_path=registry)
+            with self.assertRaises(ValueError):  # bps off the grid step
+                dlc.attest(ann, secret(3), secret(4), step=120,
+                           price_bps=11_001, user_sats=101_010,
+                           hp_sats=121_212, registry_path=registry)
+            with self.assertRaises(ValueError):  # step outside grid
+                dlc.attest(ann, secret(3), secret(4), step=301,
+                           price_bps=20_050, user_sats=55_000,
+                           hp_sats=167_222, registry_path=registry)
+            # Refusals happen before the burn: the nonce is still
+            # usable for the real attestation.
+            att = dlc.attest(ann, secret(3), secret(4), step=120,
+                             price_bps=11_000, user_sats=101_010,
+                             hp_sats=121_212, registry_path=registry)
+            self.assertIn("secret", att)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,6 +80,20 @@ Verify promptly: a round older than the 600 s freshness window
 correctly fails. A halt file (`runs/halt-*.json`, exit 2) means no
 signature was issued and nothing may settle on that round.
 
+DLC announcement (WP3/WP5, `oracle/dlc.py`): before funding, the
+oracle publishes one signed announcement **per vault** — fresh nonce
+secret per vault, stored with the oracle key outside the repo
+(mode 0600), even-y compressed keys in the announcement. The
+parties pre-sign the whole CET grid under that announcement's
+per-outcome points and hold the signed refund before broadcasting
+funding. At settlement the oracle reveals `s_m` for the attested
+step only, through `dlc.attest` with the used-nonce registry file
+(outside the repo): the registry burns the nonce before the reveal
+and refuses any second attestation under it — two reveals under one
+nonce recover the oracle key, which is also why SATUSD and SATEUR
+never share a nonce. Destroy each nonce secret after its single
+attestation.
+
 ## 4. Mint, settle, roll — dry-run ledger (WP4, works today)
 
 Pin the oracle key in the ledger first — attested mint/settle/roll

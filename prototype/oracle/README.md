@@ -30,6 +30,32 @@ cents, EUR/USD in micro-units (1.08 = 1,080,000), divergence in bps.
 The signature is BIP 340 Schnorr over the SHA-256 of the canonical
 JSON (sorted keys, no whitespace, signature field removed).
 
+## DLC announcement and attestation (dlc.py, 2026-12-13)
+
+A signed price round cannot complete a pre-signed CET. The CETs are
+adaptor-signed under per-outcome points `T_m = R + e_m*P` (`R` the
+announced nonce point, `e_m` the BIP 340 challenge over the CET
+outcome message), and the oracle attests by revealing only
+`s_m = k + e_m*x` for the settled step. `dlc.py` is that half:
+`make_announcement` / `verify_announcement` (signed, per vault
+settlement event, even-y compressed keys), `outcome_adaptor_point`,
+and `attest` / `verify_attestation`. Enforced rules: **one reveal
+per nonce ever** — `attest` requires a used-nonce registry file
+(outside the repo) and burns the nonce before revealing, because
+two reveals under one nonce recover the oracle key (measured in
+`tests/test_dlc.py`); the outcome message binds the vault id, so
+SATUSD and SATEUR are announced under **different nonces**. Even-y
+keys are required because this service is x-only (parity-normalized
+secrets) while the Rust pre-signing uses compressed-key parity;
+`presign_all_cets` refuses odd-y oracle/nonce keys. A pinned
+cross-language vector (prototype SATUSD, step 120) keeps Python and
+Rust byte-identical — it caught the Rust challenge using
+`Scalar::reduce_from` (`(hash mod (n-1)) + 1`) instead of the BIP
+340 `hash mod n`, shifting every outcome point by exactly `P`.
+Prototype limit: the vault-specific outcome message means the
+oracle learns which vault it attests for; discreet price-outcome
+attestation (digit decomposition) is Phase 2 design work.
+
 ## Honest limitation
 
 The ECB leg is a **daily** reference rate (business days, ~16:00 CET,
@@ -46,7 +72,7 @@ independent of the ECB leg, so counting them would fake diversity.
 
 ```bash
 cd prototype/oracle
-python3 -m unittest discover -s tests   # 23 offline tests
+python3 -m unittest discover -s tests   # 30 offline tests
 python3 attest.py keygen                # once; key outside the repo
 python3 attest.py attest                # live round -> runs/
 python3 attest.py verify runs/attestation-<stamp>.json --pubkey <hex>

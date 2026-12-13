@@ -112,7 +112,7 @@ fn outcome_challenge(
     oracle_pk: &PublicKey,
     oracle_nonce_pk: &PublicKey,
     message: &[u8; 32],
-) -> Scalar {
+) -> MaybeScalar {
     let tag_hash = Sha256::digest(b"BIP0340/challenge");
     let mut hasher = Sha256::new();
     hasher.update(tag_hash);
@@ -120,7 +120,14 @@ fn outcome_challenge(
     hasher.update(&oracle_nonce_pk.serialize()[1..]);
     hasher.update(&oracle_pk.serialize()[1..]);
     hasher.update(message);
-    Scalar::reduce_from(&hasher.finalize().into())
+    // `MaybeScalar::reduce_from` is hash mod n, the BIP 340
+    // challenge. `Scalar::reduce_from` is NOT: in the `secp` crate
+    // it computes (hash mod (n-1)) + 1 to force a nonzero scalar,
+    // which shifted every outcome point by exactly P versus the
+    // WP3 oracle service's reveal — internally consistent here,
+    // silently incompatible with any standard DLC oracle. Caught
+    // 2026-12-13 by the cross-language pinned vector below.
+    MaybeScalar::reduce_from(&hasher.finalize().into())
 }
 
 /// The adaptor point for ONE grid outcome, from the oracle's public
@@ -141,10 +148,13 @@ fn outcome_challenge(
 /// oracle must announce a fresh nonce per settlement event and
 /// attest at most once under it — two revealed secrets under one
 /// nonce give `s_1 - s_2 = (e_1 - e_2)*x`, recovering the oracle
-/// key; and the WP3 oracle service currently publishes a BIP 340
-/// signature over the round JSON, not an announcement plus a
-/// per-outcome secret reveal, so wiring this into WP5 means
-/// extending that service, not just calling this function.
+/// key (the WP3 service now enforces this with a used-nonce
+/// registry, `prototype/oracle/dlc.py`, and because the outcome
+/// message binds the vault id, the SATUSD and SATEUR vaults need
+/// separate nonces or settling both leaks the key); and the
+/// vault-specific message means the oracle learns which vault it
+/// attests for — a discreet price-outcome attestation (digit
+/// decomposition) is Phase 2 design work.
 pub fn oracle_outcome_adaptor_point(
     oracle_pk: &PublicKey,
     oracle_nonce_pk: &PublicKey,
@@ -154,7 +164,12 @@ pub fn oracle_outcome_adaptor_point(
     let e = outcome_challenge(oracle_pk, oracle_nonce_pk, &cet_message(terms, payout));
     let nonce_point: Point = (*oracle_nonce_pk).into();
     let oracle_point: Point = (*oracle_pk).into();
-    match nonce_point + oracle_point * e {
+    // e == 0 (negligible) leaves T_m = R.
+    let point = match e {
+        MaybeScalar::Valid(e) => nonce_point + oracle_point * e,
+        MaybeScalar::Zero => MaybePoint::Valid(nonce_point),
+    };
+    match point {
         MaybePoint::Valid(point) => Some(point.serialize()),
         MaybePoint::Infinity => None,
     }
@@ -179,7 +194,12 @@ pub fn oracle_attestation_secret(
     let e = outcome_challenge(&oracle_pk, &oracle_nonce_pk, &cet_message(terms, payout));
     let k: Scalar = (*oracle_nonce_sk).into();
     let x: Scalar = (*oracle_sk).into();
-    match k + e * x {
+    // e == 0 (negligible) leaves s_m = k.
+    let s = match e {
+        MaybeScalar::Valid(e) => k + e * x,
+        MaybeScalar::Zero => MaybeScalar::Valid(k),
+    };
+    match s {
         MaybeScalar::Valid(s) => Some(s.serialize()),
         MaybeScalar::Zero => None,
     }
@@ -687,5 +707,49 @@ mod tests {
         assert_ne!(a, b);
         verify_cet_adaptor(&agg_pk, &a, &message, &oracle_pk).expect("A verifies");
         verify_cet_adaptor(&agg_pk, &b, &message, &oracle_pk).expect("B verifies");
+    }
+    #[test]
+    fn python_oracle_vector_matches_rust_outcome_point() {
+        // Shared cross-language vector with the WP3 oracle service
+        // (prototype/oracle/tests/test_dlc.py): prototype SATUSD
+        // vault, step 120 (+10%, user 101,010 / HP 121,212), oracle
+        // secret 3, announced nonce secret 4. The Python
+        // announcement/attestation must produce byte-identical
+        // message, outcome point and revealed secret, or the
+        // oracle's reveal completes nothing pre-signed here.
+        let terms = satusd_prototype();
+        assert_eq!(
+            terms.vault_id_hex(),
+            "7cf6424a526ddd91dde3df85f61046fcc2a19d59be3bbfd7c70c54444db327e1"
+        );
+        let payout = cet_payout(&terms, 120).expect("step 120 exists");
+        let message = cet_message(&terms, &payout);
+        assert_eq!(
+            message
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            "1af0833ff6076471d9db1e7436d541d2c5c32bfabe134cd3d5b3ff7f2276da18"
+        );
+        let point = oracle_outcome_adaptor_point(
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            &payout,
+        )
+        .expect("outcome point exists");
+        assert_eq!(
+            point.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            "02b5e7040e5313128126ef5a5b51b59be74cf15e5d3fb4457e303c79e2cc94877b"
+        );
+        let revealed = oracle_attestation_secret(&secret(3), &secret(4), &terms, &payout)
+            .expect("attestation secret exists");
+        assert_eq!(
+            revealed
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            "0722ec5e5b8b7f5701c99b47dff1461555bb0fee4469fb520d1583243b3bdfa4"
+        );
     }
 }

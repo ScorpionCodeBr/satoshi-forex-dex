@@ -101,10 +101,10 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs (construído, 47 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs (construído, 49 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação (construído 2026-12-11, 23 testes)
+    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
     runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 8 testes)
 ```
@@ -284,6 +284,33 @@ verificador fixa a janela em exatamente 3.600 s, exige `twap_end
 perna e exige divergência em [0, 50] bps; o produtor para diante
 de janela fora de 1 hora em vez de assiná-la. Depois vem o WP4
 (CLI + ledger).
+A metade de anúncio/atestação DLC chegou em 2026-12-13
+(`prototype/oracle/dlc.py`, 7 testes offline): um anúncio assinado
+por evento de liquidação de cofre (chave do oráculo + ponto de nonce
+novo, forma comprimida com y par, descritor da grade) e a revelação
+por resultado `s_m = k + e_m*x`, que completa exatamente a CET
+atestada. Duas restrições são impostas, não só documentadas: uma
+revelação por nonce, para sempre, via um registro de nonces usados
+que queima o nonce antes da revelação (duas revelações sob um nonce
+recuperam a chave do oráculo — medido nos testes — e, como a
+mensagem do resultado liga o id do cofre, SATUSD e SATEUR precisam
+ser anunciados sob nonces diferentes, ou liquidar os dois vaza a
+chave); e chaves com y par, porque o oráculo Python x-only
+normaliza a paridade dos segredos enquanto a pré-assinatura Rust usa
+a paridade da chave comprimida, então `presign_all_cets` agora recusa
+chaves de oráculo/nonce com y ímpar na montagem. O vetor fixado
+entre linguagens (SATUSD do protótipo, passo 120) pegou um bug real:
+o desafio Rust usava `Scalar::reduce_from`, que no crate `secp` é
+`(hash mod (n-1)) + 1`, não o `hash mod n` do BIP 340 — cada ponto
+de resultado estava deslocado de exatamente `P` em relação à
+revelação de um oráculo DLC padrão, internamente consistente e
+silenciosamente incompatível. Corrigido para
+`MaybeScalar::reduce_from`; Python e Rust agora concordam byte a
+byte em mensagem, ponto de resultado e segredo revelado. Limite do
+protótipo registrado: a mensagem de resultado específica do cofre
+significa que o oráculo sabe qual cofre está atestando; uma
+atestação discreta de resultado-preço (decomposição em dígitos) é
+trabalho de desenho da Fase 2.
 
 - O oráculo publica dois preços por rodada: BTC/USD (direto — mediana
   do conjunto de exchanges da §5: Binance, Coinbase, Kraken,
@@ -454,9 +481,9 @@ completaria todas as CETs da grade ao ser revelado, deixando
 qualquer parte transmitir a divisão que mais lhe paga. Limites
 registrados: o oráculo precisa anunciar um nonce novo por evento de
 liquidação e atestar no máximo uma vez sob ele (duas revelações
-recuperam a chave do oráculo), o serviço do WP3 ainda publica uma
-assinatura BIP 340 da rodada em vez de anúncio mais revelação por
-resultado, e a CET do piso (parte do HP 0) não carrega taxa e tem
+recuperam a chave do oráculo; imposto desde 2026-12-13 pelo
+registro de nonces usados do WP3 em `prototype/oracle/dlc.py`, com
+um nonce separado por cofre), e a CET do piso (parte do HP 0) não carrega taxa e tem
 saída do HP de valor zero, então quem paga pelo relay no piso segue
 questão aberta do WP5. As sementes de nonce MuSig2 por CET derivam
 de sementes secretas por assinante ligadas ao cofre e ao passo,
@@ -593,11 +620,11 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4 e a pré-assinatura da grade inteira de CETs passa 2 (47 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2 (49 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
-`prototype/oracle` passa 23
-testes offline com a primeira rodada assinada ao vivo verificada em
+`prototype/oracle` passa 30
+testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
 vida do WP4 passa 32 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
