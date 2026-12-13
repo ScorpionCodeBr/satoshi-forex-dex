@@ -856,7 +856,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 46 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 48 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -867,7 +867,8 @@ oráculo, 2026-12-12; 1 recusa de rodada com janela spot, 2026-12-12;
 preflight do WP7; 2 testes de re-derivação do registro de mint,
 2026-12-13; 2 testes de re-derivação do registro de fechamento,
 2026-12-13; 2 testes de re-derivação do pin/proveniência do mint,
-2026-12-13). O que a Fase 1
+2026-12-13; 2 testes de registro desconhecido/formato
+malformado, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

@@ -783,7 +783,7 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 46 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 48 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 9 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
@@ -792,7 +792,8 @@ tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1
 party-key validation test, 2026-12-12; 8 WP7 preflight tests; 2
 mint-record re-derivation tests, 2026-12-13; 2 close-record
 re-derivation tests, 2026-12-13; 2 pin-record/mint-provenance
-re-derivation tests, 2026-12-13).
+re-derivation tests, 2026-12-13; 2 unknown-record/malformed-
+shape tests, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

@@ -83,7 +83,14 @@
 # transition refuses while one exists, and mint provenance
 # re-derives (exact p0_source shape, signer the pin in force
 # before the mint, a roll successor named by the roll that opened
-# it, dry-run mode, no funding txid claimed).
+# it, dry-run mode, no funding txid claimed). Records of a kind
+# no writer emits were the last invisible shape: a hand-appended
+# {"kind": "transfer", "mode": "live", ...} replayed with no
+# status flag at all, and a settle whose settlement was a string
+# crashed status() instead of flagging. Unknown kinds now flag
+# unknown_record_entries, every transition refuses while one
+# exists, and status() flags malformed shapes instead of
+# crashing on them.
 #
 # Signet only. No mainnet, no token, no real funds.
 
@@ -105,6 +112,7 @@ MINT_FEE_BPS = 10    # 0.10%, whitepaper section 4.1 / simulate.py
 REDEEM_FEE_BPS = 10  # 0.10%, taken on the BTC leg (simulate.py)
 CROSS_TOLERANCE_BPS = 50  # 0.5%, whitepaper section 5 / WP6 pass bar
 CURRENCIES = {"USD": 0x55, "EUR": 0x45}  # tag bytes, terms.rs Currency
+KNOWN_KINDS = {"pin-oracle", "mint", "settle", "roll"}
 _FORBIDDEN_KEYS = {"secret", "secret_hex", "private_key", "privkey", "seed"}
 _SECP256K1_P = \
     0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
@@ -267,6 +275,8 @@ class Ledger:
     def _verify_chain(self):
         prev = None
         for i, entry in enumerate(self.entries):
+            if not isinstance(entry, dict):
+                raise LifecycleError(f"ledger entry {i} is not an object")
             if entry.get("seq") != i:
                 raise LifecycleError(f"ledger seq gap at entry {i}")
             if entry.get("prev_hash") != prev:
@@ -330,6 +340,18 @@ class Ledger:
                 bad.append(entry.get("seq"))
         return bad
 
+    def unknown_record_entries(self):
+        """Seqs of records whose kind no writer emits.
+
+        pin_oracle/mint/settle/roll are the only kinds this
+        ledger writes; anything else (a hand-appended
+        "transfer"/"withdraw" in "live" mode, say) is a record
+        no re-derivation above judges, so it must not replay
+        invisibly next to the audited ones.
+        """
+        return [entry.get("seq") for entry in self.entries
+                if entry.get("kind") not in KNOWN_KINDS]
+
     def _require_sound_pin(self):
         bad = self.oracle_pin_mismatches()
         if bad:
@@ -337,6 +359,12 @@ class Ledger:
                 f"oracle pin record(s) at seq {bad} do not "
                 "re-derive (second/malformed pin); the trust root "
                 "is ambiguous, refusing to act on this ledger")
+        unknown = self.unknown_record_entries()
+        if unknown:
+            raise LifecycleError(
+                f"unknown record(s) at seq {unknown} (kind no "
+                "writer emits); refusing to act on a ledger "
+                "carrying unaudited records")
 
     def pin_oracle(self, oracle_pubkey):
         """Pin the single Phase 1 oracle key in the ledger.
@@ -591,13 +619,17 @@ class Ledger:
                         "oracle-attestation"):
                 signer = entry.get("oracle_pubkey")
             elif entry.get("kind") in ("settle", "roll"):
-                signer = entry.get("settlement", {}).get("oracle_pubkey")
+                settlement = entry.get("settlement")
+                signer = settlement.get("oracle_pubkey") \
+                    if isinstance(settlement, dict) else None
             else:
                 continue
+            label = entry.get("vault_id")
+            label = label if isinstance(label, str) else repr(label)
             if signer is None:
-                unpinned.append(entry["vault_id"])
+                unpinned.append(label)
             elif pin is None or signer != pin:
-                mismatch.append(entry["vault_id"])
+                mismatch.append(label)
         invalid_party = []
         for entry in self.entries:
             if entry.get("kind") != "mint":
@@ -605,12 +637,16 @@ class Ledger:
             try:
                 user = bytes.fromhex(entry.get("user_pubkey", ""))
                 hp = bytes.fromhex(entry.get("hp_pubkey", ""))
-            except ValueError:
-                invalid_party.append(entry["vault_id"])
+            except (TypeError, ValueError):
+                label = entry.get("vault_id")
+                invalid_party.append(
+                    label if isinstance(label, str) else repr(label))
                 continue
             if user == hp or not valid_compressed_pubkey(user) \
                     or not valid_compressed_pubkey(hp):
-                invalid_party.append(entry["vault_id"])
+                label = entry.get("vault_id")
+                invalid_party.append(
+                    label if isinstance(label, str) else repr(label))
         return {"entries": len(self.entries),
                 "pinned_oracle_pubkey": pin,
                 "invalid_party_key_vaults": sorted(set(invalid_party)),
@@ -620,6 +656,8 @@ class Ledger:
                     self.close_record_mismatches(),
                 "oracle_pin_mismatch_entries":
                     self.oracle_pin_mismatches(),
+                "unknown_record_entries":
+                    self.unknown_record_entries(),
                 "oracle_unpinned_vaults": sorted(set(unpinned)),
                 "oracle_key_mismatch_vaults": sorted(set(mismatch)),
                 "vaults": self.vaults()}
@@ -886,8 +924,8 @@ def cross_check(ledger):
     ledger._require_sound_pin()
     closed = {}
     for entry in ledger.entries:
-        if entry["kind"] in ("settle", "roll"):
-            closed[entry["currency"]] = entry  # latest wins
+        if entry.get("kind") in ("settle", "roll"):
+            closed[entry.get("currency")] = entry  # latest wins
     if set(closed) != {"USD", "EUR"}:
         raise LifecycleError(
             "cross-check needs one closed SATUSD and one closed "

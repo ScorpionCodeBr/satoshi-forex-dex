@@ -722,6 +722,58 @@ class OraclePinningTest(unittest.TestCase):
                 [vault["vault_id"]], "provenance edit not flagged")
             self.path.write_text(honest)
 
+    def test_unknown_record_kind_flagged_and_refused(self):
+        # A hand-appended record of a kind no writer emits (a
+        # "transfer" in "live" mode) replayed with no status
+        # flag at all: no re-derivation judges it, so it sat
+        # invisibly next to the audited records. It now flags
+        # unknown_record_entries and every transition refuses
+        # state-unchanged while it exists.
+        vault = self.mint_usd()
+        self.assertEqual(
+            self.ledger.status()["unknown_record_entries"], [])
+        self.ledger.append({"kind": "transfer", "mode": "live",
+                            "vault_id": vault["vault_id"],
+                            "amount_sats": 222_222})
+        self.assertEqual(
+            self.ledger.status()["unknown_record_entries"],
+            [len(self.ledger.entries) - 1])
+        before = len(self.ledger.entries)
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.mint_usd()
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.settle(
+                self.ledger, vault_id=vault["vault_id"],
+                attestation=signed_round(99_000.0),
+                oracle_pubkey=PUBKEY, now=NOW)
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.cross_check(self.ledger)
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.ledger.pin_oracle(PUBKEY)
+        self.assertEqual(len(self.ledger.entries), before)
+
+    def test_malformed_record_shapes_flag_not_crash(self):
+        # status() crashed with AttributeError on a settle whose
+        # settlement was a string, and KeyError on records
+        # missing vault_id: a hand-edited ledger must flag, not
+        # crash the audit. A non-object entry refuses at load.
+        vault = self.mint_usd()
+        self.ledger.append({"kind": "settle", "mode": "dry-run",
+                            "currency": "USD",
+                            "settlement": "forged"})
+        self.ledger.append({"kind": "mint", "mode": "dry-run",
+                            "user_pubkey": "zz"})
+        status = self.ledger.status()
+        self.assertEqual(status["oracle_unpinned_vaults"], ["None"])
+        self.assertIn("None", status["invalid_party_key_vaults"])
+        self.assertIn("None", status["close_record_mismatch_vaults"])
+        self.assertEqual(status["vaults"][vault["vault_id"]]["status"],
+                         "open")
+        bad = Path(self.tmp.name) / "bad.jsonl"
+        bad.write_text('["not", "an", "object"]\n')
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.Ledger(bad)
+
 
 if __name__ == "__main__":
     unittest.main()
