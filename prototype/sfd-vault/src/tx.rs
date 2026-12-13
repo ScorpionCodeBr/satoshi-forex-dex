@@ -46,7 +46,10 @@ use musig2::{AdaptorSignature, KeyAggContext, LiftedSignature};
 use secp256k1::{PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
 use sha2::{Digest, Sha256};
 
-use crate::adaptor::{sign_adaptor_with_context, sign_plain_with_context, AdaptorError};
+use crate::adaptor::{
+    oracle_outcome_adaptor_point, sign_adaptor_with_context, sign_plain_with_context,
+    verify_cet_adaptor_point, AdaptorError,
+};
 use crate::cet::CetPayout;
 use crate::terms::VaultTerms;
 
@@ -554,6 +557,42 @@ pub fn sign_cet_tx_adaptor(
     user_nonce_seed: [u8; 32],
     hp_nonce_seed: [u8; 32],
 ) -> Result<(Transaction, AdaptorSignature), TxError> {
+    let adaptor_point: Point = {
+        let t: Scalar = (*oracle_sk).into();
+        t.base_point_mul()
+    };
+    sign_cet_tx_adaptor_point(
+        user_sk,
+        hp_sk,
+        &adaptor_point.serialize(),
+        terms,
+        payout,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        user_nonce_seed,
+        hp_nonce_seed,
+    )
+}
+
+/// Adaptor-sign one CET transaction under an explicit adaptor
+/// point — the per-outcome point from
+/// `crate::adaptor::oracle_outcome_adaptor_point`, which is what
+/// `presign_all_cets` uses. Neither signer needs any oracle secret:
+/// the point comes from the oracle's public announcement.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_cet_tx_adaptor_point(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    adaptor_point_bytes: &[u8; 33],
+    terms: &VaultTerms,
+    payout: &CetPayout,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    user_nonce_seed: [u8; 32],
+    hp_nonce_seed: [u8; 32],
+) -> Result<(Transaction, AdaptorSignature), TxError> {
     let tx = cet_tx(
         funding_outpoint,
         funding_txout,
@@ -567,10 +606,9 @@ pub fn sign_cet_tx_adaptor(
     let secp = Secp256k1::new();
     let user_pk = PublicKey::from_secret_key(&secp, user_sk);
     let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
-    let adaptor_point: Point = {
-        let t: Scalar = (*oracle_sk).into();
-        t.base_point_mul()
-    };
+    let adaptor_pk = PublicKey::from_slice(adaptor_point_bytes)
+        .map_err(|e| TxError::InvalidKeys(format!("bad adaptor point: {e}")))?;
+    let adaptor_point: Point = adaptor_pk.into();
 
     // Sort the parties by compressed pubkey, as `aggregate_keys` does,
     // and keep each secret and nonce seed with its own pubkey.
@@ -583,6 +621,123 @@ pub fn sign_cet_tx_adaptor(
     let ctx = tweaked_key_agg_context(&user_pk, &hp_pk)?;
     let sig = sign_adaptor_with_context(&ctx, &signers, adaptor_point, sighash)?;
     Ok((tx, sig))
+}
+
+/// One pre-signed CET: the unsigned transaction, its adaptor
+/// signature under that step's own oracle outcome point, and the
+/// fee actually taken from the HP share (see `presign_all_cets`).
+#[derive(Debug, Clone)]
+pub struct PresignedCet {
+    pub payout: CetPayout,
+    pub tx: Transaction,
+    pub adaptor_sig: AdaptorSignature,
+    pub adaptor_point: [u8; 33],
+    pub fee_sats: u64,
+}
+
+/// Pre-sign the whole CET grid — all 301 steps — before funding.
+///
+/// This is the setup step WP5 cannot skip: once the funding
+/// transaction is broadcast, a party that has not yet co-signed a
+/// CET can refuse, and the other side's only exit is the refund
+/// timelock. Both parties must hold (and verify) every CET's
+/// adaptor signature first; this function verifies each one
+/// against the tweaked aggregate key, its sighash and its own
+/// outcome point before returning, so a bad signature fails here,
+/// not at settlement.
+///
+/// Each step is encrypted under its own oracle outcome point
+/// (`oracle_outcome_adaptor_point` from the oracle key and its
+/// announced nonce point), so the attestation secret for the
+/// settled step completes that CET only.
+///
+/// Nonce seeds: the caller supplies one secret seed per signer;
+/// the per-CET seed is `SHA-256(domain || seed || vault_id ||
+/// step)`, so no MuSig2 secret nonce is ever reused across CETs
+/// (reuse across messages leaks the signer's key). The master
+/// seeds must be fresh secret randomness per vault — reusing one
+/// across vaults with the same parties would repeat nonces only
+/// if the vault id also repeated, but fresh seeds are the rule
+/// regardless.
+///
+/// Fee: `fee_sats` is taken from the HP share per CET, capped at
+/// that share — at the floor step the HP share is 0, so that CET
+/// carries no fee and, as built, a zero-value HP output. A
+/// zero-fee, dust-output settlement will not relay as-is; who
+/// pays at the floor (user share, CPFP from the user's output,
+/// or a fee-bump reserve) is a recorded open question for WP5,
+/// not silently decided here. The fee actually taken is recorded
+/// per CET in `PresignedCet::fee_sats`.
+#[allow(clippy::too_many_arguments)]
+pub fn presign_all_cets(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    user_seed: [u8; 32],
+    hp_seed: [u8; 32],
+) -> Result<Vec<PresignedCet>, TxError> {
+    let secp = Secp256k1::new();
+    let user_pk = PublicKey::from_secret_key(&secp, user_sk);
+    let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
+    let tweaked_pk = PublicKey::from_slice(&tweaked_aggregate_pubkey(&user_pk, &hp_pk)?)
+        .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
+
+    let derive_seed = |seed: &[u8; 32], step: u32| -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(b"sfd-cet-nonce-seed-v1");
+        hasher.update(seed);
+        hasher.update(terms.vault_id);
+        hasher.update(step.to_be_bytes());
+        hasher.finalize().into()
+    };
+
+    let mut presigned = Vec::with_capacity(crate::cet::CET_COUNT);
+    for payout in crate::cet::all_cets(terms) {
+        let adaptor_point = oracle_outcome_adaptor_point(
+            oracle_pk,
+            oracle_nonce_pk,
+            terms,
+            &payout,
+        )
+        .ok_or_else(|| {
+            TxError::InvalidKeys(format!("outcome point is infinity at step {}", payout.step))
+        })?;
+        let fee = fee_sats.min(payout.hp_sats);
+        let (tx, adaptor_sig) = sign_cet_tx_adaptor_point(
+            user_sk,
+            hp_sk,
+            &adaptor_point,
+            terms,
+            &payout,
+            funding_outpoint,
+            funding_txout,
+            fee,
+            derive_seed(&user_seed, payout.step),
+            derive_seed(&hp_seed, payout.step),
+        )?;
+        let sighash = cet_sighash(&tx, funding_txout)?;
+        verify_cet_adaptor_point(&tweaked_pk, &adaptor_sig, &sighash, &adaptor_point).map_err(
+            |e| {
+                TxError::SigningFailed(format!(
+                    "pre-signed CET at step {} failed verification: {e}",
+                    payout.step
+                ))
+            },
+        )?;
+        presigned.push(PresignedCet {
+            payout,
+            tx,
+            adaptor_sig,
+            adaptor_point,
+            fee_sats: fee,
+        });
+    }
+    Ok(presigned)
 }
 
 /// Relay dust threshold for the P2TR payout outputs, satoshis (the
@@ -1625,6 +1780,116 @@ mod tests {
                 secp256k1::schnorr::Signature::from(sig.compact()).to_byte_array();
             signed.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
             assert_eq!(signed.vsize(), 154);
+        }
+    }
+
+    #[test]
+    fn presign_all_cets_covers_the_grid_with_distinct_outcome_points() {
+        // Oracle key secret(3), announced nonce secret(4) — test
+        // values only; production nonce is fresh per settlement
+        // event and its secret never leaves the oracle until the
+        // attestation reveal.
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+                .expect("aggregate works");
+            let funding = funding_txout(&terms, &internal).expect("funding works");
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                1_000,
+                [0x51; 32],
+                [0x52; 32],
+            )
+            .expect("whole grid pre-signs and verifies");
+            assert_eq!(presigned.len(), crate::cet::CET_COUNT);
+            // Every step has its own adaptor point: no shared secret
+            // can complete two CETs.
+            let mut points: Vec<[u8; 33]> = presigned.iter().map(|c| c.adaptor_point).collect();
+            points.sort();
+            points.dedup();
+            assert_eq!(points.len(), crate::cet::CET_COUNT);
+            // Fee is capped at the HP share: the floor CET (HP 0)
+            // carries no fee, the +10% CET carries the full 1,000.
+            assert_eq!(presigned[0].payout.hp_sats, 0);
+            assert_eq!(presigned[0].fee_sats, 0);
+            assert_eq!(presigned[120].fee_sats, 1_000);
+            assert_eq!(
+                presigned[120].tx.output[1].value.to_sat(),
+                presigned[120].payout.hp_sats - 1_000
+            );
+        }
+    }
+
+    #[test]
+    fn attestation_secret_completes_only_the_attested_step() {
+        let terms = satusd_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let funding = funding_txout(&terms, &internal).expect("funding works");
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            0,
+            [0x61; 32],
+            [0x62; 32],
+        )
+        .expect("whole grid pre-signs");
+        let agg = tweaked_aggregate_pubkey(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("tweak works");
+        let agg_pk = PublicKey::from_slice(&agg).expect("aggregate parses");
+
+        // The oracle attests the +10% step (120): only that secret
+        // is revealed.
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[120].payout,
+        )
+        .expect("attestation secret exists");
+        // It is not the oracle key, and its point is step 120's
+        // adaptor point.
+        assert_ne!(revealed, {
+            let mut b = [0u8; 32];
+            b[31] = 3;
+            b
+        });
+        let revealed_pk =
+            pubkey_of(&SecretKey::from_byte_array(revealed).expect("revealed secret is valid"));
+        assert_eq!(revealed_pk.serialize(), presigned[120].adaptor_point);
+
+        // Step 120 adapts into a valid witness signature...
+        let sighash120 = cet_sighash(&presigned[120].tx, &funding).expect("sighash works");
+        let adapted =
+            crate::adaptor::adapt_cet_signature_bytes(&presigned[120].adaptor_sig, &revealed)
+                .expect("attested step adapts");
+        crate::adaptor::verify_cet_signature(&agg_pk, &adapted, &sighash120)
+            .expect("adapted signature verifies");
+
+        // ...but the same revealed secret does not complete the
+        // neighbouring steps (the single-secret prototype would
+        // have completed every CET in the grid).
+        for step in [0usize, 119, 121, 300] {
+            let sighash = cet_sighash(&presigned[step].tx, &funding).expect("sighash works");
+            let wrong =
+                crate::adaptor::adapt_cet_signature_bytes(&presigned[step].adaptor_sig, &revealed);
+            let verifies = wrong
+                .map(|sig| crate::adaptor::verify_cet_signature(&agg_pk, &sig, &sighash).is_ok())
+                .unwrap_or(false);
+            assert!(
+                !verifies,
+                "step {step} must not complete with step 120's secret"
+            );
         }
     }
 }

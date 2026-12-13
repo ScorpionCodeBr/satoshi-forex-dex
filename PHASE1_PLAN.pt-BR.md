@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso (construído, 45 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs (construído, 47 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação (construído 2026-12-11, 23 testes)
@@ -438,6 +438,30 @@ os mesmos 154 vB de uma CET. As duas partes precisam ter o
 reembolso assinado antes de a transação de financiamento ser
 transmitida.
 
+A grade inteira de CETs agora também é pré-assinada na montagem,
+2026-12-13 (`tx.rs::presign_all_cets`, 2 testes — 47 testes Rust no
+total): as 301 CETs assinadas por adaptador e cada uma verificada
+antes do financiamento, porque depois da transmissão do
+financiamento uma parte que ainda não co-assinou pode recusar e a
+única saída restante é o timelock do reembolso. Cada passo é
+criptografado sob seu próprio ponto de resultado do oráculo
+`T_m = R + e_m*P` (ponto de nonce anunciado `R`, desafio BIP 340
+`e_m` sobre a mensagem do resultado), e o oráculo atesta revelando
+só `s_m = k + e_m*x` do passo liquidado — medido: o segredo revelado
+do passo 120 completa a CET do passo 120 e não verifica nos passos
+0, 119, 121 nem 300. O protótipo de segredo único que isso substitui
+completaria todas as CETs da grade ao ser revelado, deixando
+qualquer parte transmitir a divisão que mais lhe paga. Limites
+registrados: o oráculo precisa anunciar um nonce novo por evento de
+liquidação e atestar no máximo uma vez sob ele (duas revelações
+recuperam a chave do oráculo), o serviço do WP3 ainda publica uma
+assinatura BIP 340 da rodada em vez de anúncio mais revelação por
+resultado, e a CET do piso (parte do HP 0) não carrega taxa e tem
+saída do HP de valor zero, então quem paga pelo relay no piso segue
+questão aberta do WP5. As sementes de nonce MuSig2 por CET derivam
+de sementes secretas por assinante ligadas ao cofre e ao passo,
+nunca reusadas entre CETs.
+
 1. Financiar os dois cofres a partir das duas carteiras (0,00231111
    BTC por carteira de colateral + taxas).
 2. Deixar o oráculo atestar um preço de liquidação; liquidar os dois
@@ -569,7 +593,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4 (45 testes Rust no total: reembolso devolve
+montagem passam 4 e a pré-assinatura da grade inteira de CETs passa 2 (47 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 23

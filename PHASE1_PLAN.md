@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx (built, 45 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing (built, 47 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service (built 2026-12-11, 23 tests)
@@ -400,6 +400,28 @@ locktime earlier invalidates it, and the signed size is the same
 154 vB as a CET. Both parties must hold the signed refund before
 the funding transaction is broadcast.
 
+The whole CET grid is now pre-signed at setup too, 2026-12-13
+(`tx.rs::presign_all_cets`, 2 tests — 47 Rust total): all 301 CETs
+adaptor-signed and each verified before funding, because after the
+funding broadcast a party that has not co-signed can refuse and the
+only exit left is the refund timelock. Each step is encrypted under
+its own oracle outcome point `T_m = R + e_m*P` (announced nonce
+point `R`, BIP 340 challenge `e_m` over the outcome message), and
+the oracle attests by revealing only `s_m = k + e_m*x` for the
+settled step — measured: step 120's revealed secret completes step
+120's CET and does not verify on steps 0, 119, 121 or 300. The
+single-secret prototype this replaces would have completed every
+CET in the grid once revealed, letting either party broadcast the
+split that pays it most. Recorded limits: the oracle must announce
+a fresh nonce per settlement event and attest at most once under it
+(two reveals recover the oracle key), the WP3 service still
+publishes a BIP 340 round signature rather than an announcement
+plus per-outcome reveal, and the floor CET (HP share 0) carries no
+fee and a zero-value HP output, so who pays for relay at the floor
+stays an open WP5 question. Per-CET MuSig2 nonce seeds are derived
+from per-signer secret seeds bound to vault and step, never reused
+across CETs.
+
 1. Fund both vaults from the two wallets (0.00231111 BTC per wallet
    collateral + fees) by signing the funding PSBTs above.
 2. Let the oracle attest a settlement price; settle both vaults.
@@ -518,7 +540,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 23 offline tests with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4 (45 Rust
+refund transaction builder + setup co-signing pass 4 and whole-grid CET pre-signing passes 2 (47 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

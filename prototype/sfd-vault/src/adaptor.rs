@@ -41,11 +41,11 @@ use musig2::{
         verify_single as verify_adaptor,
     },
     aggregate_partial_signatures as aggregate_plain,
-    secp::{MaybeScalar, Point, Scalar},
+    secp::{MaybePoint, MaybeScalar, Point, Scalar},
     sign_partial as sign_partial_plain, verify_partial as verify_partial_plain, AdaptorSignature,
     AggNonce, KeyAggContext, LiftedSignature, PartialSignature, SecNonce,
 };
-use secp256k1::{PublicKey, SecretKey};
+use secp256k1::{PublicKey, Secp256k1, SecretKey};
 use sha2::{Digest, Sha256};
 
 use crate::cet::CetPayout;
@@ -101,6 +101,88 @@ pub fn cet_message(terms: &VaultTerms, payout: &CetPayout) -> [u8; 32] {
 pub fn oracle_adaptor_point(oracle_sk: &SecretKey) -> [u8; 33] {
     let t: Scalar = (*oracle_sk).into();
     t.base_point_mul().serialize()
+}
+
+/// The oracle challenge for one outcome: the BIP 340 tagged hash
+/// `H("BIP0340/challenge", R_x || P_x || m)`, reduced mod the curve
+/// order, where `R` is the oracle's announced nonce point for this
+/// settlement event, `P` the oracle key, and `m` the outcome message
+/// (`cet_message`, which binds vault, step, price and payouts).
+fn outcome_challenge(
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    message: &[u8; 32],
+) -> Scalar {
+    let tag_hash = Sha256::digest(b"BIP0340/challenge");
+    let mut hasher = Sha256::new();
+    hasher.update(tag_hash);
+    hasher.update(tag_hash);
+    hasher.update(&oracle_nonce_pk.serialize()[1..]);
+    hasher.update(&oracle_pk.serialize()[1..]);
+    hasher.update(message);
+    Scalar::reduce_from(&hasher.finalize().into())
+}
+
+/// The adaptor point for ONE grid outcome, from the oracle's public
+/// announcement — no oracle secret involved.
+///
+/// This is the DLC binding the single-secret prototype above does
+/// not have: encrypting every CET under the same point `T = t*G`
+/// means revealing `t` for the attested price completes *every*
+/// pre-signed CET, so either party could then broadcast whichever
+/// split pays it most. Here each step gets its own point
+/// `T_m = R + e_m*P` (oracle nonce point `R` announced before
+/// funding, challenge `e_m` over the outcome message), and the
+/// oracle attests by revealing only `s_m = k + e_m*x` for the
+/// settled step (see `oracle_attestation_secret`). That secret
+/// completes that step's CET and no other.
+///
+/// Two limits are inherent and recorded, not solved here: the
+/// oracle must announce a fresh nonce per settlement event and
+/// attest at most once under it — two revealed secrets under one
+/// nonce give `s_1 - s_2 = (e_1 - e_2)*x`, recovering the oracle
+/// key; and the WP3 oracle service currently publishes a BIP 340
+/// signature over the round JSON, not an announcement plus a
+/// per-outcome secret reveal, so wiring this into WP5 means
+/// extending that service, not just calling this function.
+pub fn oracle_outcome_adaptor_point(
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    terms: &VaultTerms,
+    payout: &CetPayout,
+) -> Option<[u8; 33]> {
+    let e = outcome_challenge(oracle_pk, oracle_nonce_pk, &cet_message(terms, payout));
+    let nonce_point: Point = (*oracle_nonce_pk).into();
+    let oracle_point: Point = (*oracle_pk).into();
+    match nonce_point + oracle_point * e {
+        MaybePoint::Valid(point) => Some(point.serialize()),
+        MaybePoint::Infinity => None,
+    }
+}
+
+/// The secret the oracle reveals to attest one outcome:
+/// `s_m = k + e_m*x`, where `k` is the announced nonce's secret and
+/// `x` the oracle key. `s_m*G` is exactly
+/// `oracle_outcome_adaptor_point` for the same step, so adapting
+/// that step's CET with `s_m` yields its spendable signature —
+/// and adapting any other step's CET with it does not verify.
+/// Returns `None` only in the negligible case `s_m == 0`.
+pub fn oracle_attestation_secret(
+    oracle_sk: &SecretKey,
+    oracle_nonce_sk: &SecretKey,
+    terms: &VaultTerms,
+    payout: &CetPayout,
+) -> Option<[u8; 32]> {
+    let secp = Secp256k1::new();
+    let oracle_pk = PublicKey::from_secret_key(&secp, oracle_sk);
+    let oracle_nonce_pk = PublicKey::from_secret_key(&secp, oracle_nonce_sk);
+    let e = outcome_challenge(&oracle_pk, &oracle_nonce_pk, &cet_message(terms, payout));
+    let k: Scalar = (*oracle_nonce_sk).into();
+    let x: Scalar = (*oracle_sk).into();
+    match k + e * x {
+        MaybeScalar::Valid(s) => Some(s.serialize()),
+        MaybeScalar::Zero => None,
+    }
 }
 
 /// Adaptor-sign one CET with both vault parties.
@@ -246,8 +328,23 @@ pub fn verify_cet_adaptor(
     message: &[u8; 32],
     oracle_pk: &PublicKey,
 ) -> Result<(), AdaptorError> {
+    verify_cet_adaptor_point(agg_pubkey, sig, message, &oracle_pk.serialize())
+}
+
+/// Verify an aggregate adaptor signature against an explicit
+/// adaptor point (the per-outcome point from
+/// `oracle_outcome_adaptor_point`, rather than the oracle key
+/// itself).
+pub fn verify_cet_adaptor_point(
+    agg_pubkey: &PublicKey,
+    sig: &AdaptorSignature,
+    message: &[u8; 32],
+    adaptor_point_bytes: &[u8; 33],
+) -> Result<(), AdaptorError> {
     let agg_point: Point = (*agg_pubkey).into();
-    let adaptor_point: Point = (*oracle_pk).into();
+    let adaptor_pk = PublicKey::from_slice(adaptor_point_bytes)
+        .map_err(|e| AdaptorError::VerificationFailed(format!("bad adaptor point: {e}")))?;
+    let adaptor_point: Point = adaptor_pk.into();
     verify_adaptor(agg_point, sig, message, adaptor_point)
         .map_err(|e| AdaptorError::VerificationFailed(format!("{e:?}")))
 }
@@ -265,6 +362,17 @@ pub fn adapt_cet_signature(
 ) -> Option<LiftedSignature> {
     let t: Scalar = (*oracle_sk).into();
     sig.adapt::<LiftedSignature>(t)
+}
+
+/// Adapt with a raw 32-byte attestation secret (the form
+/// `oracle_attestation_secret` reveals). `None` if the bytes are
+/// not a valid non-zero secret or do not match the adaptor point.
+pub fn adapt_cet_signature_bytes(
+    sig: &AdaptorSignature,
+    secret_bytes: &[u8; 32],
+) -> Option<LiftedSignature> {
+    let sk = SecretKey::from_byte_array(*secret_bytes).ok()?;
+    adapt_cet_signature(sig, &sk)
 }
 
 /// Verify a fully adapted CET signature: a plain BIP-340 Schnorr

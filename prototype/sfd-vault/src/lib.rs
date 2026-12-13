@@ -17,8 +17,10 @@ pub mod terms;
 pub mod tx;
 
 pub use adaptor::{
-    adapt_cet_signature, cet_message, oracle_adaptor_point, reveal_oracle_secret, sign_cet_adaptor,
-    verify_cet_adaptor, verify_cet_signature, AdaptorError,
+    adapt_cet_signature, adapt_cet_signature_bytes, cet_message, oracle_adaptor_point,
+    oracle_attestation_secret, oracle_outcome_adaptor_point, reveal_oracle_secret,
+    sign_cet_adaptor, verify_cet_adaptor, verify_cet_adaptor_point, verify_cet_signature,
+    AdaptorError,
 };
 pub use cet::{
     all_cets, cet_for_price, cet_payout, roll_top_up_sats, settle_sats, CetPayout, CET_COUNT,
@@ -28,6 +30,7 @@ pub use keys::{aggregate_keys, KeyAggError};
 pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 pub use tx::{
     aggregate_internal_key, cet_sighash, cet_tx, funding_address, funding_txout,
-    p2tr_script_pubkey, payout_script_pubkey, sign_cet_tx_adaptor, tap_tweak, taproot_output_key,
-    taproot_output_key_manual, tweaked_aggregate_pubkey, TxError,
+    p2tr_script_pubkey, payout_script_pubkey, presign_all_cets, refund_tx, sign_cet_tx_adaptor,
+    sign_cet_tx_adaptor_point, sign_refund_tx, tap_tweak, taproot_output_key,
+    taproot_output_key_manual, tweaked_aggregate_pubkey, PresignedCet, TxError, P2TR_DUST_SATS,
 };
