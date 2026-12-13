@@ -31,6 +31,17 @@
 # all read "ready" before the consistency checks in
 # parse_address_stats (reproduced 2026-12-13). Sums without the
 # outputs and transactions that carry them are not a balance.
+#
+# And no single endpoint decides: address_status used to return the
+# first valid answer, so one endpoint claiming 241,111 confirmed
+# sats green-lit WP5 while the other endpoint -- never asked --
+# reported an empty wallet (reproduced 2026-12-13). Every endpoint
+# is now asked and the verdict is the lowest confirmed balance any
+# of them reports: disagreement can only block, never fund. The
+# per-endpoint figures travel in "sources" so the preflight can
+# re-derive that minimum instead of trusting it. Honest limit: if
+# only one endpoint answers at all, that lone answer is still
+# trusted -- "sources" makes the corroboration count visible.
 
 import json
 import urllib.request
@@ -214,13 +225,18 @@ def parse_address_stats(payload, address):
 
 
 def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
-    """Balance view from the first endpoint that answers validly.
+    """Conservative balance view across every endpoint that answers.
 
-    Records which endpoint verified the answer; raises ChainViewError
-    listing every failure when none does (never fabricates a zero).
+    All endpoints are asked; the returned view is the one with the
+    lowest confirmed balance (ties keep endpoint order), so an
+    endpoint claiming funds the others do not see cannot green-light
+    WP5 on its own. "source" names that conservative endpoint and
+    "sources" carries every answering endpoint's confirmed figure
+    for re-derivation. Raises ChainViewError listing every failure
+    when none answers validly (never fabricates a zero).
     """
     validate_signet_address(address)
-    errors = []
+    errors, views = [], []
     for label, base in endpoints:
         try:
             view = parse_address_stats(fetch(f"{base}/address/{address}"),
@@ -229,9 +245,15 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
             errors.append(f"{label}: {exc}")
             continue
         view["source"] = label
-        return view
-    raise ChainViewError(
-        f"no Signet API answered for {address} ({'; '.join(errors)})")
+        views.append(view)
+    if not views:
+        raise ChainViewError(
+            f"no Signet API answered for {address} "
+            f"({'; '.join(errors)})")
+    conservative = min(views, key=lambda v: v["confirmed_sats"])
+    conservative["sources"] = {v["source"]: v["confirmed_sats"]
+                               for v in views}
+    return conservative
 
 
 def funding_status(addresses=None, fetch=_fetch_json, endpoints=ENDPOINTS):

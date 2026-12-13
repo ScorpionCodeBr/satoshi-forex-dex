@@ -181,7 +181,14 @@ prototype/
   pay for them (confirmed, and with mempool together), the
   balance cannot exceed total supply, and the preflight
   re-derives each role's WP1 address, exact need, and known
-  endpoint. Dry-run only:
+  endpoint. Cross-endpoint corroboration 2026-12-13 (64 WP4
+  tests): the first valid endpoint answer used to decide, so one
+  endpoint claiming the full need green-lit WP5 while the other
+  -- never asked -- reported an empty wallet; every endpoint is
+  asked now, the lowest confirmed figure decides, per-endpoint
+  figures travel in `sources`, and the preflight re-derives that
+  minimum. A lone answering endpoint is still trusted, with its
+  corroboration count visible. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

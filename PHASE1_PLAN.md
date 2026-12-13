@@ -493,6 +493,19 @@ above the funding that could pay for them, and refuses a
 confirmed balance above the total supply; the preflight also
 re-derives each role's own WP1 address, the exact funding need,
 and a known endpoint source.
+Cross-endpoint funding corroboration landed 2026-12-13 (3 more
+tests, 64 total): `address_status` returned the first valid
+answer, so one endpoint claiming the full 241,111 confirmed sats
+green-lit WP5 while the other endpoint -- never asked -- reported
+an empty wallet, reproduced before the fix. Every endpoint is now
+asked and the verdict is the lowest confirmed balance any of them
+reports, with the per-endpoint figures carried in `sources`; the
+preflight re-derives that minimum (known endpoints only, `source`
+naming an endpoint that reported it), so a disagreeing endpoint
+can no longer be hidden behind a higher claimed figure.
+Disagreement can only block, never fund. Honest limit: if only
+one endpoint answers at all, that lone answer is still trusted --
+`sources` makes the corroboration count visible.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -848,9 +861,9 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 61 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 64 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
-and tamper detection, WP6 top-up exact; 12 read-only chain-view
+and tamper detection, WP6 top-up exact; 14 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
 withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning
 tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1
@@ -863,7 +876,9 @@ shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
 2 preflight ledger-soundness tests, 2026-12-13;
 1 funding-gate identity test, 2026-12-13;
 2 funding-payload consistency tests and 1 preflight
-funding-identity test, 2026-12-13).
+funding-identity test, 2026-12-13; 2 cross-endpoint corroboration
+tests and 1 preflight cross-endpoint re-derivation test,
+2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

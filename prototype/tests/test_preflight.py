@@ -28,6 +28,8 @@ def funding(ready, confirmed=0):
                          "shortfall_sats": max(0, need - confirmed),
                          "funding_need_sats": need,
                          "source": "blockstream.info",
+                         "sources": {"blockstream.info": confirmed,
+                                     "mempool.space": confirmed},
                          "ready": ready}
     return {"wallets": wallets, "ready": ready}
 
@@ -116,6 +118,38 @@ class PreflightTest(unittest.TestCase):
         check = preflight.check_funding(lambda: funding(True, 241_111))
         self.assertTrue(check["ok"])
         self.assertEqual(check["detail"]["sfd-user"]["address"], user)
+
+    def test_cross_endpoint_minimum_is_rederived_not_trusted(self):
+        # A claimed confirmed above the lowest per-endpoint
+        # figure hid a disagreeing endpoint behind a ready
+        # verdict. Confirmed must be the minimum of "sources",
+        # from known endpoints only, with "source" naming an
+        # endpoint that reported that minimum.
+        def variant(mutate):
+            result = funding(True, 241_111)
+            mutate(result["wallets"]["sfd-user"])
+            return result
+
+        for bad in (
+                variant(lambda w: w["sources"].update(
+                    {"mempool.space": 0})),
+                variant(lambda w: w.update(sources={})),
+                variant(lambda w: w.pop("sources")),
+                variant(lambda w: w["sources"].update(
+                    {"fixture": 241_111})),
+                variant(lambda w: w["sources"].update(
+                    {"blockstream.info": True})),
+                variant(lambda w: (
+                    w["sources"].update({"blockstream.info": 300_000}),
+                    w.update(source="blockstream.info",
+                             confirmed_sats=241_111)))):
+            check = preflight.check_funding(lambda bad=bad: bad)
+            self.assertFalse(check["ok"], bad)
+        check = preflight.check_funding(lambda: funding(True, 241_111))
+        self.assertTrue(check["ok"])
+        self.assertEqual(
+            check["detail"]["sfd-user"]["sources"],
+            {"blockstream.info": 241_111, "mempool.space": 241_111})
 
     def test_offline_is_never_ready(self):
         result = preflight.run(ledger_path=self.ledger, offline=True,

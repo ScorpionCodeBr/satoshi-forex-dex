@@ -12,10 +12,14 @@
 #                 figures -- exactly the two roles, each at its
 #                 own WP1 address, from a known endpoint, against
 #                 the exact funding need, shortfall the arithmetic
-#                 of confirmed -- never from the claimed "ready"
-#                 flag alone. (Figures for the same address in
-#                 both roles, or from an invented source, passed
-#                 before the identity re-derivation.)
+#                 of confirmed, and confirmed the minimum of the
+#                 per-endpoint "sources" figures with "source"
+#                 naming an endpoint that reported that minimum --
+#                 never from the claimed "ready" flag alone.
+#                 (Figures for the same address in both roles, from
+#                 an invented source, or hiding a lower endpoint
+#                 figure behind a higher confirmed, passed before
+#                 the identity / cross-endpoint re-derivations.)
 #   3. ledger     the local ledger, if it exists, replays cleanly
 #                 (hash chain intact) AND re-derives: every
 #                 status() flag empty. The chain alone does not
@@ -97,6 +101,7 @@ def check_funding(funding_status=chainview.funding_status):
         for name, w in wallets.items():
             confirmed = w["confirmed_sats"]
             shortfall = w["shortfall_sats"]
+            sources = w.get("sources")
             if not isinstance(confirmed, int) \
                     or isinstance(confirmed, bool) or confirmed < 0 \
                     or confirmed > chainview.MAX_MONEY_SATS \
@@ -106,12 +111,21 @@ def check_funding(funding_status=chainview.funding_status):
                     != chainview.DEFAULT_ADDRESSES[name] \
                     or w.get("funding_need_sats") \
                     != chainview.FUNDING_NEED_SATS \
-                    or w.get("source") not in known_sources:
+                    or w.get("source") not in known_sources \
+                    or not isinstance(sources, dict) or not sources \
+                    or not set(sources) <= known_sources \
+                    or any(not isinstance(v, int)
+                           or isinstance(v, bool) or v < 0
+                           or v > chainview.MAX_MONEY_SATS
+                           for v in sources.values()) \
+                    or confirmed != min(sources.values()) \
+                    or sources.get(w.get("source")) != confirmed:
                 raise ValueError(f"inconsistent figures for {name}")
             detail[name] = {"address": w["address"],
                             "confirmed_sats": confirmed,
                             "shortfall_sats": shortfall,
-                            "source": w["source"]}
+                            "source": w["source"],
+                            "sources": dict(sources)}
     except Exception as exc:  # API down / malformed: fail closed
         return _check("funding", False, f"chain view failed: {exc}")
     ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS

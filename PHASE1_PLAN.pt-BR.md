@@ -540,6 +540,21 @@ poderia pagá-los, e recusa um saldo confirmado acima da oferta
 total; o preflight também re-deriva o endereço WP1 de cada
 papel, a necessidade exata de financiamento e uma fonte de
 endpoint conhecida.
+Corroboração de financiamento entre endpoints em 2026-12-13 (mais
+3 testes, 64 no total): `address_status` devolvia a primeira
+resposta válida, então um endpoint declarando os 241.111 sats
+confirmados completos liberava o WP5 enquanto o outro endpoint —
+nunca consultado — reportava uma carteira vazia, reproduzido
+antes da correção. Agora todos os endpoints são consultados e o
+veredito é o menor saldo confirmado que qualquer um deles
+reportar, com os números por endpoint carregados em `sources`; o
+preflight re-deriva esse mínimo (só endpoints conhecidos,
+`source` nomeando um endpoint que o reportou), então um endpoint
+divergente não pode mais ficar escondido atrás de um número
+declarado maior. Divergência só pode bloquear, nunca financiar.
+Limite honesto: se só um endpoint responder, essa resposta única
+ainda é confiável — `sources` torna visível a contagem de
+corroboração.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -929,9 +944,9 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 61 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 64 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
-e detecção de adulteração, aporte do WP6 exato; 12 checagens do portão
+e detecção de adulteração, aporte do WP6 exato; 14 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
 mint atestado, contabilidade de taxas, retirada na rolagem para
 cima e cross-check do WP6, 2026-12-12; 4 testes de fixação do
@@ -947,7 +962,9 @@ da rolagem, 2026-12-13; 2 testes de solidez do livro-razão no
 preflight, 2026-12-13; 1 teste de identidade do portão de
 financiamento, 2026-12-13; 2 testes de consistência do payload
 de financiamento e 1 teste de identidade do financiamento no
-preflight, 2026-12-13). O que a Fase 1
+preflight, 2026-12-13; 2 testes de corroboração entre endpoints e
+1 teste de re-derivação entre endpoints no preflight,
+2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

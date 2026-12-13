@@ -199,6 +199,53 @@ class ChainViewTest(unittest.TestCase):
             payload(chain=(need, 0, 1), mempool=(0, need, 1)), ADDR)
         self.assertEqual(view["mempool_sats"], -need)
 
+    def test_disagreeing_endpoints_cannot_green_light_wp5(self):
+        # The first valid answer used to decide: one endpoint
+        # claiming the full 241,111 read ready while the other --
+        # never asked -- reported an empty wallet. Every endpoint
+        # is asked now and the lowest confirmed figure decides,
+        # whichever endpoint reports it.
+        need = chainview.FUNDING_NEED_SATS
+        for funded_host in ("blockstream", "mempool"):
+            calls = []
+
+            def fetch(url, funded_host=funded_host):
+                calls.append(url)
+                funded = funded_host in url
+                return payload(chain=(need, 0, 1) if funded
+                               else (0, 0, 0))
+
+            view = chainview.address_status(ADDR, fetch=fetch)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(view["confirmed_sats"], 0)
+            self.assertEqual(view["shortfall_sats"], need)
+            self.assertFalse(view["ready"])
+            self.assertEqual(
+                sorted(view["sources"].values()), [0, need])
+            self.assertEqual(view["sources"][view["source"]], 0)
+
+    def test_agreeing_endpoints_still_read_ready(self):
+        # Corroboration is not a new blocker: both endpoints at
+        # the need read ready, both figures recorded; a lone
+        # answering endpoint still works (fallback), with its
+        # single-source corroboration visible in "sources".
+        need = chainview.FUNDING_NEED_SATS
+        view = chainview.address_status(
+            ADDR, fetch=lambda url: payload(chain=(need, 0, 1)))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["sources"],
+                         {"blockstream.info": need,
+                          "mempool.space": need})
+
+        def fetch(url):
+            if "mempool" in url:
+                raise OSError("timed out")
+            return payload(chain=(need, 0, 1))
+
+        view = chainview.address_status(ADDR, fetch=fetch)
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["sources"], {"blockstream.info": need})
+
 
 if __name__ == "__main__":
     unittest.main()
