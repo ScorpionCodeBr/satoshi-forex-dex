@@ -14,6 +14,15 @@
 # SATEUR) + 10,000 sats fee budget = 241,111 sats. Readiness is judged
 # on the confirmed balance only; mempool funds are reported but never
 # counted, so an unconfirmed faucet drip cannot green-light WP5.
+#
+# The gate is about two distinct wallets, not any funded address:
+# funding_status requires exactly the sfd-user and sfd-hp roles at
+# two different, checksum-valid Signet (tb1) addresses. The same
+# address in both roles would count one 241,111-sat balance twice
+# and green-light WP5 with half the coins; an empty or single-wallet
+# mapping was vacuously "ready" the same way (all() of nothing).
+# Both reproduced before the guard. Address validation also keeps a
+# mainnet (bc1) address or a path-shaped string out of the API URL.
 
 import json
 import urllib.request
@@ -39,6 +48,80 @@ class ChainViewError(Exception):
     pass
 
 
+# Bech32/bech32m (BIP 173/350) decoding, just enough to prove an
+# address is a checksum-valid Signet witness address before it is
+# put in an API URL or counted toward the funding gate.
+_BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+_BECH32_CONST = 1
+_BECH32M_CONST = 0x2BC830A3
+
+
+def _bech32_polymod(values):
+    chk = 1
+    for value in values:
+        top = chk >> 25
+        chk = ((chk & 0x1FFFFFF) << 5) ^ value
+        for i, gen in enumerate((0x3B6A57B2, 0x26508E6D, 0x1EA119FA,
+                                 0x3D4233DD, 0x2A1462B3)):
+            if (top >> i) & 1:
+                chk ^= gen
+    return chk
+
+
+def _convertbits(data, frombits, tobits):
+    acc = bits = 0
+    out = []
+    maxv = (1 << tobits) - 1
+    for value in data:
+        acc = (acc << frombits) | value
+        bits += frombits
+        while bits >= tobits:
+            bits -= tobits
+            out.append((acc >> bits) & maxv)
+    if bits >= frombits or ((acc << (tobits - bits)) & maxv):
+        return None
+    return out
+
+
+def validate_signet_address(address):
+    """Return `address` if it is a canonical Signet witness address.
+
+    Lowercase tb1 only (the WP1 wallets are P2WPKH; P2WSH and P2TR
+    shapes are accepted, nothing else): witness v0 must carry the
+    bech32 checksum and a 20- or 32-byte program, v1 the bech32m
+    checksum and a 32-byte program. Raises ChainViewError otherwise
+    -- a mainnet address, a typo'd checksum, or a string shaped
+    like a URL path must never reach the API or the gate.
+    """
+    if not isinstance(address, str) or address != address.lower() \
+            or not address.startswith("tb1") or len(address) > 90:
+        raise ChainViewError(f"not a Signet tb1 address: {address!r}")
+    data = []
+    for char in address[3:]:
+        value = _BECH32_CHARSET.find(char)
+        if value < 0:
+            raise ChainViewError(
+                f"bad bech32 character in address: {address!r}")
+        data.append(value)
+    if len(data) < 6:
+        raise ChainViewError(f"address too short: {address!r}")
+    hrp_expand = [ord(c) >> 5 for c in "tb"] + [0] \
+        + [ord(c) & 31 for c in "tb"]
+    checksum = _bech32_polymod(hrp_expand + data)
+    version = data[0]
+    program = _convertbits(data[1:-6], 5, 8)
+    if program is None:
+        raise ChainViewError(f"bad witness program: {address!r}")
+    if version == 0 and checksum == _BECH32_CONST \
+            and len(program) in (20, 32):
+        return address
+    if version == 1 and checksum == _BECH32M_CONST \
+            and len(program) == 32:
+        return address
+    raise ChainViewError(
+        f"not a v0/v1 Signet witness address: {address!r}")
+
+
 def _fetch_json(url, timeout=15):
     with urllib.request.urlopen(url, timeout=timeout) as resp:
         return json.loads(resp.read().decode())
@@ -54,6 +137,7 @@ def parse_address_stats(payload, address):
     Fail closed on any shape surprise: a malformed or mismatched
     payload must never read as a zero (or funded) balance.
     """
+    validate_signet_address(address)
     if not isinstance(payload, dict) or payload.get("address") != address:
         raise ChainViewError(f"address payload mismatch for {address}")
     view = {}
@@ -68,6 +152,14 @@ def parse_address_stats(payload, address):
                 raise ChainViewError(
                     f"bad {key}.{field}={value!r} for {address}")
         view[key] = stats
+    # Confirmed spends cannot exceed confirmed funding; a payload
+    # claiming otherwise is not a balance, it is a broken endpoint.
+    # (Mempool spends may exceed mempool funding -- they spend
+    # confirmed coins -- so only the chain side is held to this.)
+    if view["chain_stats"]["spent_txo_sum"] \
+            > view["chain_stats"]["funded_txo_sum"]:
+        raise ChainViewError(
+            f"chain spent exceeds funded for {address}")
     confirmed = _balance(view["chain_stats"])
     mempool = _balance(view["mempool_stats"])
     return {
@@ -88,6 +180,7 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     Records which endpoint verified the answer; raises ChainViewError
     listing every failure when none does (never fabricates a zero).
     """
+    validate_signet_address(address)
     errors = []
     for label, base in endpoints:
         try:
@@ -103,8 +196,25 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
 
 
 def funding_status(addresses=None, fetch=_fetch_json, endpoints=ENDPOINTS):
-    """WP5 funding gate: every wallet ready on confirmed funds."""
+    """WP5 funding gate: both wallets ready on confirmed funds.
+
+    Exactly the sfd-user and sfd-hp roles, at two distinct Signet
+    addresses, checked before any network call: one address in
+    both roles counts its balance twice, and an empty or
+    single-wallet mapping is vacuously ready under all().
+    """
     addresses = DEFAULT_ADDRESSES if addresses is None else addresses
+    if not isinstance(addresses, dict) \
+            or set(addresses) != set(DEFAULT_ADDRESSES):
+        raise ChainViewError(
+            "funding gate needs exactly the sfd-user and sfd-hp "
+            f"wallets, got {sorted(addresses) if isinstance(addresses, dict) else addresses!r}")
+    for addr in addresses.values():
+        validate_signet_address(addr)
+    if addresses["sfd-user"] == addresses["sfd-hp"]:
+        raise ChainViewError(
+            "sfd-user and sfd-hp are the same address; one balance "
+            "cannot fund both sides of the vaults")
     wallets = {name: address_status(addr, fetch=fetch, endpoints=endpoints)
                for name, addr in addresses.items()}
     return {"wallets": wallets,

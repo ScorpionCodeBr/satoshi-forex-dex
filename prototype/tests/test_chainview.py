@@ -99,6 +99,56 @@ class ChainViewTest(unittest.TestCase):
         self.assertFalse(status["wallets"]["sfd-hp"]["ready"])
         self.assertFalse(status["ready"])
 
+    def test_gate_needs_both_roles_at_distinct_addresses(self):
+        # One funded address in both roles counted its balance
+        # twice and read ready with half the coins; an empty or
+        # single-wallet mapping was vacuously ready under all().
+        # All refused before any network call.
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return payload(chain=(241_111, 0, 1))
+
+        hp = chainview.DEFAULT_ADDRESSES["sfd-hp"]
+        for bad in ({"sfd-user": ADDR, "sfd-hp": ADDR},
+                    {},
+                    {"sfd-user": ADDR},
+                    {"user": ADDR, "hp": hp},
+                    {"sfd-user": ADDR, "sfd-hp": hp, "extra": hp}):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.funding_status(bad, fetch=fetch)
+        self.assertEqual(calls, [])
+
+    def test_only_checksum_valid_signet_addresses_reach_the_api(self):
+        for addr in chainview.DEFAULT_ADDRESSES.values():
+            self.assertEqual(chainview.validate_signet_address(addr),
+                             addr)
+        typo = ADDR[:-1] + ("q" if ADDR[-1] != "q" else "p")
+        for bad in ("bc1" + ADDR[3:],          # mainnet hrp
+                    typo,                      # broken checksum
+                    "tb1qsomeoneelse",         # not a witness shape
+                    "../../tx/deadbeef",       # path-shaped
+                    ADDR.upper(),              # non-canonical case
+                    None, 241_111):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.validate_signet_address(bad)
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.address_status(
+                    bad, fetch=lambda url: self.fail("fetch called"))
+
+    def test_chain_spent_above_funded_is_a_broken_payload(self):
+        with self.assertRaises(chainview.ChainViewError):
+            chainview.parse_address_stats(
+                payload(chain=(0, 999_999, 0)), ADDR)
+        # Mempool spends may exceed mempool funding (they spend
+        # confirmed coins); that shape stays readable.
+        view = chainview.parse_address_stats(
+            payload(chain=(241_111, 0, 1), mempool=(0, 100_000, 1)),
+            ADDR)
+        self.assertEqual(view["mempool_sats"], -100_000)
+        self.assertTrue(view["ready"])
+
 
 if __name__ == "__main__":
     unittest.main()

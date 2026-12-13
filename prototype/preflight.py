@@ -8,6 +8,10 @@
 #                 lookup as scripts/check_signet_env.py).
 #   2. funding    both Signet wallets hold >= 241,111 confirmed sats
 #                 (chainview.funding_status; mempool never counts).
+#                 The verdict re-derives from the per-wallet
+#                 figures -- exactly the two roles, shortfall the
+#                 arithmetic of confirmed -- never from the
+#                 claimed "ready" flag alone.
 #   3. ledger     the local ledger, if it exists, replays cleanly
 #                 (hash chain intact) AND re-derives: every
 #                 status() flag empty. The chain alone does not
@@ -80,15 +84,29 @@ def check_tools(which=shutil.which, extra_dirs=EXTRA_DIRS):
 def check_funding(funding_status=chainview.funding_status):
     try:
         result = funding_status()
+        wallets = result["wallets"]
+        if set(wallets) != set(chainview.DEFAULT_ADDRESSES):
+            raise ValueError(
+                f"wallets {sorted(wallets)} != sfd-user/sfd-hp")
+        detail = {}
+        for name, w in wallets.items():
+            confirmed = w["confirmed_sats"]
+            shortfall = w["shortfall_sats"]
+            if not isinstance(confirmed, int) \
+                    or isinstance(confirmed, bool) or confirmed < 0 \
+                    or shortfall != max(
+                        0, chainview.FUNDING_NEED_SATS - confirmed) \
+                    or not isinstance(w["source"], str) \
+                    or not w["source"]:
+                raise ValueError(f"inconsistent figures for {name}")
+            detail[name] = {"confirmed_sats": confirmed,
+                            "shortfall_sats": shortfall,
+                            "source": w["source"]}
     except Exception as exc:  # API down / malformed: fail closed
         return _check("funding", False, f"chain view failed: {exc}")
-    detail = {
-        name: {"confirmed_sats": w["confirmed_sats"],
-               "shortfall_sats": w["shortfall_sats"],
-               "source": w["source"]}
-        for name, w in result["wallets"].items()
-    }
-    return _check("funding", result["ready"], detail)
+    ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS
+                for w in detail.values())
+    return _check("funding", ready, detail)
 
 
 # Every list-valued flag lifecycle.status() reports. Any of them

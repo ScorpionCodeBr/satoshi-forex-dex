@@ -464,6 +464,20 @@ every lifecycle transition refused it, reproduced before the
 fix. The ledger check now also requires every `status()` flag
 empty (mint/close/pin re-derivation, unknown/unaudited records,
 party keys, signer-vs-pin) and names the flags when it blocks.
+Funding-gate identity landed 2026-12-13 (4 more tests, 58
+total): the gate counted addresses, not wallets -- the same
+funded address in both roles read ready with half the coins
+(one 241,111-sat balance counted twice), an empty or
+single-wallet mapping was vacuously ready, and the preflight
+trusted the claimed `ready` flag over the figures, all
+reproduced before the fix. `funding_status` now requires
+exactly the `sfd-user` and `sfd-hp` roles at two distinct,
+checksum-valid Signet `tb1` addresses (v0 bech32 / v1 bech32m;
+a mainnet address, a typo'd checksum, or a path-shaped string
+never reaches the API), a payload whose confirmed spends
+exceed confirmed funding is refused as a broken endpoint, and
+the preflight re-derives readiness from the per-wallet
+confirmed/shortfall figures instead of the flag.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -819,9 +833,9 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 54 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 58 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
-and tamper detection, WP6 top-up exact; 9 read-only chain-view
+and tamper detection, WP6 top-up exact; 12 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
 withdraw and WP6 cross-check tests, 2026-12-12; 4 oracle-pinning
 tests, 2026-12-12; 1 spot-window-round refusal, 2026-12-12; 1
@@ -831,7 +845,8 @@ re-derivation tests, 2026-12-13; 2 pin-record/mint-provenance
 re-derivation tests, 2026-12-13; 2 unknown-record/malformed-
 shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
 2026-12-13; 2 roll-trigger/maturity-gate tests, 2026-12-13;
-2 preflight ledger-soundness tests, 2026-12-13).
+2 preflight ledger-soundness tests, 2026-12-13;
+1 funding-gate identity test, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

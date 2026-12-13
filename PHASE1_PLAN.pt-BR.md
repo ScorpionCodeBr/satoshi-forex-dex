@@ -508,6 +508,22 @@ do livro-razão agora exige também todos os flags de `status()`
 vazios (re-derivação de mint/fechamento/pin, registros
 desconhecidos/não auditados, chaves das partes,
 assinante-versus-pin) e nomeia os flags quando bloqueia.
+Identidade do portão de financiamento em 2026-12-13 (mais 4
+testes, 58 no total): o portão contava endereços, não
+carteiras — o mesmo endereço financiado nos dois papéis lia
+pronto com metade das moedas (um saldo de 241.111 sats contado
+duas vezes), um mapa vazio ou de uma carteira só era
+vacuamente pronto, e o preflight confiava no flag `ready`
+declarado em vez dos números, tudo reproduzido antes da
+correção. `funding_status` agora exige exatamente os papéis
+`sfd-user` e `sfd-hp` em dois endereços Signet `tb1`
+distintos e com checksum válido (v0 bech32 / v1 bech32m; um
+endereço de mainnet, um checksum com erro de digitação ou uma
+string em forma de caminho nunca chega à API), um payload
+cujos gastos confirmados excedem o financiamento confirmado é
+recusado como endpoint quebrado, e o preflight re-deriva a
+prontidão dos números confirmado/falta por carteira em vez do
+flag.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -897,9 +913,9 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 54 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 58 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
-e detecção de adulteração, aporte do WP6 exato; 9 checagens do portão
+e detecção de adulteração, aporte do WP6 exato; 12 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
 mint atestado, contabilidade de taxas, retirada na rolagem para
 cima e cross-check do WP6, 2026-12-12; 4 testes de fixação do
@@ -912,7 +928,8 @@ preflight do WP7; 2 testes de re-derivação do registro de mint,
 malformado, 2026-12-13; 2 testes de formato exato/campo não
 auditado, 2026-12-13; 2 testes de gate de gatilho/vencimento
 da rolagem, 2026-12-13; 2 testes de solidez do livro-razão no
-preflight, 2026-12-13). O que a Fase 1
+preflight, 2026-12-13; 1 teste de identidade do portão de
+financiamento, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

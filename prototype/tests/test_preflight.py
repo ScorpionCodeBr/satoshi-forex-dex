@@ -67,6 +67,26 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse(check["ok"])
         self.assertIn("no Signet API answered", check["detail"])
 
+    def test_claimed_ready_flag_is_rederived_not_trusted(self):
+        # The gate judged funding on the claimed "ready" alone:
+        # empty wallets, or ready=True over zero balances, passed
+        # (and a malformed shape crashed instead of failing
+        # closed). The verdict now re-derives from the figures.
+        for bad in ({"wallets": {}, "ready": True},
+                    funding(True, 0),
+                    {"wallets": {"sfd-user": {
+                        "confirmed_sats": 241_111,
+                        "shortfall_sats": 0, "source": "fixture"}},
+                     "ready": True},
+                    {"ready": True},
+                    None):
+            check = preflight.check_funding(lambda bad=bad: bad)
+            self.assertFalse(check["ok"], bad)
+        # Honest figures still pass even if the flag disagrees.
+        check = preflight.check_funding(
+            lambda: funding(False, 241_111))
+        self.assertTrue(check["ok"])
+
     def test_offline_is_never_ready(self):
         result = preflight.run(ledger_path=self.ledger, offline=True,
                                oracle_key_path=self.key)

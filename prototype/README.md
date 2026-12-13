@@ -163,7 +163,15 @@ prototype/
   hand-appended live-mode "transfer" (chain recomputed) passed
   the WP5 gate while every transition refused the ledger; the
   ledger check now requires every `status()` flag empty and
-  names the flags when it blocks. Dry-run only:
+  names the flags when it blocks. Funding-gate identity
+  2026-12-13 (58 WP4 tests): the same funded address in both
+  wallet roles read ready with half the coins, an empty or
+  single-wallet mapping was vacuously ready, and the preflight
+  trusted the claimed `ready` flag; the gate now requires
+  exactly `sfd-user` + `sfd-hp` at two distinct checksum-valid
+  Signet `tb1` addresses, refuses confirmed-spent-above-funded
+  payloads, and re-derives readiness from the figures.
+  Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.
