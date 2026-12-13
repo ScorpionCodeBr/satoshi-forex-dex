@@ -43,7 +43,7 @@ use bitcoin::{absolute::LockTime, transaction::Version};
 use bitcoin::{Address, Amount, Network, OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut};
 use musig2::secp::{Point, Scalar};
 use musig2::{AdaptorSignature, KeyAggContext, LiftedSignature};
-use secp256k1::{PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
+use secp256k1::{Keypair, PublicKey, Secp256k1, SecretKey, XOnlyPublicKey};
 use sha2::{Digest, Sha256};
 
 use crate::adaptor::{
@@ -1283,6 +1283,253 @@ pub fn complete_signed_refund(
     let mut completed = tx.clone();
     completed.input[0].witness = bitcoin::Witness::from_slice(&[sig_bytes]);
     Ok(completed)
+}
+
+/// The reopened vault's terms for a roll: same parties, currency,
+/// and mint, entry price the settled CET's grid price. Derived, not
+/// caller-supplied — a reopened vault naming other parties, another
+/// mint, or a price the oracle never attested would silently change
+/// who is hedged and for how much.
+fn reopened_terms(
+    terms: &VaultTerms,
+    payout: &CetPayout,
+    created_at: u64,
+) -> Result<VaultTerms, TxError> {
+    let reopened = VaultTerms::new(
+        terms.user_pubkey,
+        terms.hp_pubkey,
+        terms.currency,
+        payout.price_cents,
+        terms.mint_cents,
+        created_at,
+    )
+    .map_err(|e| TxError::InvalidTransaction(format!("reopened terms invalid: {e}")))?;
+    if reopened.vault_id == terms.vault_id {
+        return Err(TxError::InvalidTransaction(
+            "reopened vault id equals the settled vault's; the roll \
+             needs a fresh created_at (or it reopens the same vault)"
+                .to_string(),
+        ));
+    }
+    Ok(reopened)
+}
+
+/// Build the unsigned WP6 manual-roll transaction: spend both CET
+/// payout outputs plus one HP top-up UTXO into the reopened vault's
+/// funding output (PHASE1_PLAN.md WP6).
+///
+/// Until now this transaction existed only hand-built in the regtest
+/// example, with the fee left implicit in whatever top-up amount the
+/// driver happened to fund and an `assert!` (a panic) when the
+/// top-up came up short. Manual-roll operator error — wrong P1,
+/// wrong top-up — is a named plan risk, so the arithmetic lives
+/// here, fail-closed: the payout row is re-derived from the grid
+/// step, the reopened terms from the settled terms and that row's
+/// price, the CET fee comes off the HP share (as `cet_tx` built
+/// it), and the top-up UTXO must carry exactly the satoshis the
+/// reopened vault still needs after both payout inputs and the
+/// explicit roll fee — one satoshi short or over is refused, never
+/// folded silently into the fee. The top-up must pay the HP payout
+/// script (the script `sign_roll_tx` can spend), the CET outpoints
+/// must be vouts 0 and 1 of one transaction, and no input may be
+/// offered twice. This is the top-up shape (price fell, HP tops
+/// up); a roll where the HP share already covers the new side
+/// needs a withdrawal/change shape and is refused here rather than
+/// built wrong. Returns the transaction, the reopened terms, and
+/// the three prevouts in input order (user payout, HP payout,
+/// top-up) for sighash computation. Signs and broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn roll_tx(
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    topup: &FundingInput,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<(Transaction, VaultTerms, [TxOut; 3]), TxError> {
+    if roll_fee_sats == 0 {
+        return Err(TxError::InvalidTransaction(
+            "roll fee is 0; the roll would not relay".to_string(),
+        ));
+    }
+    let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
+        TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
+    })?;
+    if cet_fee_sats > payout.hp_sats {
+        return Err(TxError::InvalidTransaction(format!(
+            "CET fee {cet_fee_sats} exceeds the HP share {}",
+            payout.hp_sats
+        )));
+    }
+    let user_in = payout.user_sats;
+    let hp_in = payout.hp_sats - cet_fee_sats;
+    for (side, amount) in [("user", user_in), ("HP", hp_in)] {
+        if amount < P2TR_DUST_SATS {
+            return Err(TxError::InvalidTransaction(format!(
+                "{side} CET payout {amount} sats is below the \
+                 {P2TR_DUST_SATS}-sat P2TR dust threshold; that CET \
+                 could not have relayed, so there is nothing to roll"
+            )));
+        }
+    }
+    let reopened = reopened_terms(terms, &payout, reopened_created_at)?;
+    // Exact top-up: reopened total + roll fee, minus what the two
+    // payout inputs already bring. Signed arithmetic so a roll that
+    // needs no top-up is a named refusal, not an underflow.
+    let required =
+        reopened.total_sats() as i128 + roll_fee_sats as i128 - user_in as i128 - hp_in as i128;
+    if required <= 0 {
+        return Err(TxError::InvalidTransaction(format!(
+            "roll at step {step} needs no HP top-up (the payout \
+             inputs already cover the reopened vault and fee by {} \
+             sats); that is the withdrawal shape, not this builder",
+            -required
+        )));
+    }
+    let required = required as u64;
+    if topup.txout.value.to_sat() != required {
+        return Err(TxError::InvalidTransaction(format!(
+            "top-up UTXO carries {} sats, the roll needs exactly \
+             {required} (reopened total {} + roll fee {roll_fee_sats} \
+             - user payout {user_in} - HP payout {hp_in}); adjust \
+             the UTXO or the stated fee, the difference is not \
+             folded into the fee silently",
+            topup.txout.value.to_sat(),
+            reopened.total_sats()
+        )));
+    }
+    let hp_script = payout_script_pubkey(&terms.hp_pubkey)?;
+    if topup.txout.script_pubkey != hp_script {
+        return Err(TxError::InvalidTransaction(
+            "top-up UTXO does not pay the HP payout script; the roll \
+             signer could not spend it"
+                .to_string(),
+        ));
+    }
+    let cet_outpoints = [
+        OutPoint {
+            txid: cet_txid,
+            vout: 0,
+        },
+        OutPoint {
+            txid: cet_txid,
+            vout: 1,
+        },
+    ];
+    if cet_outpoints.contains(&topup.outpoint) {
+        return Err(TxError::InvalidTransaction(
+            "top-up UTXO is one of the CET payout outputs; it cannot \
+             be spent twice in the roll"
+                .to_string(),
+        ));
+    }
+    let prevouts = [
+        TxOut {
+            value: Amount::from_sat(user_in),
+            script_pubkey: payout_script_pubkey(&terms.user_pubkey)?,
+        },
+        TxOut {
+            value: Amount::from_sat(hp_in),
+            script_pubkey: hp_script,
+        },
+        topup.txout.clone(),
+    ];
+    let input = |outpoint: OutPoint| TxIn {
+        previous_output: outpoint,
+        script_sig: ScriptBuf::new(),
+        sequence: Sequence::MAX,
+        witness: Default::default(),
+    };
+    let tx = Transaction {
+        version: Version(2),
+        lock_time: LockTime::ZERO,
+        input: vec![
+            input(cet_outpoints[0]),
+            input(cet_outpoints[1]),
+            input(topup.outpoint),
+        ],
+        output: vec![expected_funding_txout(&reopened)?],
+    };
+    Ok((tx, reopened, prevouts))
+}
+
+/// The secret that spends one party's P2TR payout output: the payout
+/// script tweaks the party's x-only key, so an odd-y party key is
+/// negated first, then the TapTweak scalar is added.
+fn payout_secret(sk: &SecretKey) -> Result<SecretKey, TxError> {
+    let secp = Secp256k1::new();
+    let pk = PublicKey::from_secret_key(&secp, sk);
+    let base = if pk.serialize()[0] == 0x02 {
+        *sk
+    } else {
+        sk.negate()
+    };
+    let xonly: [u8; 32] = pk.serialize()[1..]
+        .try_into()
+        .expect("33-byte key minus prefix");
+    let tweak = secp256k1::Scalar::from_be_bytes(tap_tweak(&xonly))
+        .map_err(|e| TxError::InvalidKeys(format!("payout tweak is not a scalar: {e}")))?;
+    base.add_tweak(&tweak)
+        .map_err(|e| TxError::InvalidKeys(format!("payout tweak failed: {e}")))
+}
+
+/// Build and sign the WP6 roll transaction (see `roll_tx` for the
+/// arithmetic guards). Each input is a key-path spend of a party's
+/// own payout output — user input under the user's key, HP payout
+/// and top-up under the HP's — signed with the tweaked payout
+/// secret and verified against its own sighash before returning,
+/// so a wrong secret or prevout fails here, not at broadcast. The
+/// signer secrets must be the terms' party keys in their named
+/// roles, as everywhere else. In the real two-party flow each side
+/// signs only its own inputs; this prototype form holds both
+/// secrets, like `presign_all_cets`. Broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn sign_roll_tx(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    topup: &FundingInput,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<(Transaction, VaultTerms), TxError> {
+    check_signers_match_terms(user_sk, hp_sk, terms)?;
+    let (mut tx, reopened, prevouts) = roll_tx(
+        terms,
+        step,
+        cet_txid,
+        cet_fee_sats,
+        topup,
+        reopened_created_at,
+        roll_fee_sats,
+    )?;
+    let secp = Secp256k1::new();
+    let signers = [
+        payout_secret(user_sk)?,
+        payout_secret(hp_sk)?,
+        payout_secret(hp_sk)?,
+    ];
+    let mut cache = SighashCache::new(&tx);
+    let mut witnesses = Vec::with_capacity(3);
+    for (i, sk) in signers.iter().enumerate() {
+        let sighash = cache
+            .taproot_key_spend_signature_hash(i, &Prevouts::All(&prevouts), TapSighashType::Default)
+            .map_err(|e| TxError::InvalidTransaction(format!("roll sighash failed: {e}")))?;
+        let keypair = Keypair::from_secret_key(&secp, sk);
+        let sig = secp.sign_schnorr(sighash.as_ref(), &keypair);
+        secp.verify_schnorr(&sig, sighash.as_ref(), &keypair.x_only_public_key().0)
+            .map_err(|e| {
+                TxError::SigningFailed(format!("roll input {i} signature does not verify: {e}"))
+            })?;
+        witnesses.push(bitcoin::Witness::from_slice(&[sig.to_byte_array()]));
+    }
+    for (input, witness) in tx.input.iter_mut().zip(witnesses) {
+        input.witness = witness;
+    }
+    Ok((tx, reopened))
 }
 
 #[cfg(test)]
@@ -2985,6 +3232,170 @@ mod tests {
             200,
             [0xab; 32],
             [0xac; 32],
+        )
+        .is_err());
+    }
+
+    /// WP6 roll fixture: SATEUR settled at step 40 (-30%), CET fee
+    /// 200, roll fee 200, top-up UTXO of exactly the required
+    /// 103,256 sats paying the HP payout script.
+    fn wp6_roll_topup(terms: &VaultTerms, sats: u64) -> FundingInput {
+        FundingInput {
+            outpoint: OutPoint::new(
+                Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xcd; 32])),
+                1,
+            ),
+            txout: TxOut {
+                value: Amount::from_sat(sats),
+                script_pubkey: payout_script_pubkey(&terms.hp_pubkey).expect("hp script"),
+            },
+        }
+    }
+
+    fn cet_txid() -> Txid {
+        Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xef; 32]))
+    }
+
+    #[test]
+    fn roll_tx_reproduces_the_wp6_numbers_and_signs() {
+        let terms = sateur_prototype();
+        let topup = wp6_roll_topup(&terms, 103_256);
+        let (tx, reopened, prevouts) = roll_tx(
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            terms.created_at + 604_800,
+            200,
+        )
+        .expect("WP6 roll builds");
+        // Step 40: user 171,429, HP 68,571 - 200 CET fee; reopened
+        // collateral floor 171,428 per side, total 342,856.
+        assert_eq!(prevouts[0].value.to_sat(), 171_429);
+        assert_eq!(prevouts[1].value.to_sat(), 68_371);
+        assert_eq!(prevouts[2].value.to_sat(), 103_256);
+        assert_eq!(reopened.collateral_sats, 171_428);
+        assert_eq!(reopened.p0_cents, 5_833_333);
+        assert_eq!(tx.output.len(), 1);
+        assert_eq!(tx.output[0].value.to_sat(), 342_856);
+        assert_eq!(tx.output[0], expected_funding_txout(&reopened).unwrap());
+        assert_eq!(tx.input.len(), 3);
+        assert_eq!(tx.input[0].previous_output.vout, 0);
+        assert_eq!(tx.input[1].previous_output.vout, 1);
+        // Conservation: inputs - output = the stated roll fee.
+        let inputs: u64 = prevouts.iter().map(|o| o.value.to_sat()).sum();
+        assert_eq!(inputs - tx.output[0].value.to_sat(), 200);
+
+        let (signed, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            terms.created_at + 604_800,
+            200,
+        )
+        .expect("WP6 roll signs");
+        for input in &signed.input {
+            assert_eq!(input.witness.len(), 1);
+            assert_eq!(input.witness[0].len(), 64);
+        }
+        // Same unsigned shape as the builder's output.
+        let mut unsigned = signed.clone();
+        for input in &mut unsigned.input {
+            input.witness = Default::default();
+        }
+        assert_eq!(unsigned, tx);
+    }
+
+    #[test]
+    fn roll_tx_refuses_wrong_topup_script_reuse_and_shape() {
+        let terms = sateur_prototype();
+        let created = terms.created_at + 604_800;
+        // One satoshi short or over: refused, not folded into the fee.
+        for sats in [103_255, 103_257] {
+            assert!(roll_tx(
+                &terms,
+                40,
+                cet_txid(),
+                200,
+                &wp6_roll_topup(&terms, sats),
+                created,
+                200,
+            )
+            .is_err());
+        }
+        // Top-up paying the user script: the HP signer cannot spend it.
+        let mut wrong_script = wp6_roll_topup(&terms, 103_256);
+        wrong_script.txout.script_pubkey =
+            payout_script_pubkey(&terms.user_pubkey).expect("user script");
+        assert!(roll_tx(&terms, 40, cet_txid(), 200, &wrong_script, created, 200).is_err());
+        // Top-up reusing a CET payout outpoint.
+        let mut reused = wp6_roll_topup(&terms, 103_256);
+        reused.outpoint = OutPoint::new(cet_txid(), 1);
+        assert!(roll_tx(&terms, 40, cet_txid(), 200, &reused, created, 200).is_err());
+        // Zero roll fee would not relay.
+        assert!(roll_tx(
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 103_056),
+            created,
+            0,
+        )
+        .is_err());
+        // Step 200 (+50%): payout inputs already cover the reopened
+        // vault — the withdrawal shape, refused by name.
+        assert!(roll_tx(
+            &terms,
+            200,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 1_000),
+            created,
+            200,
+        )
+        .is_err());
+        // Reopening with the settled vault's own id (same price step
+        // 100, same created_at) is refused.
+        assert!(roll_tx(
+            &terms,
+            100,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 400),
+            terms.created_at,
+            200,
+        )
+        .is_err());
+        // Foreign / swapped signer secrets.
+        let topup = wp6_roll_topup(&terms, 103_256);
+        assert!(sign_roll_tx(
+            &secret(2),
+            &secret(1),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .is_err());
+        assert!(sign_roll_tx(
+            &secret(9),
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
         )
         .is_err());
     }

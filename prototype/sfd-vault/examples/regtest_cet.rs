@@ -19,17 +19,14 @@
 //! signing each party's key-path inputs with that party's test key.
 
 use bitcoin::consensus::encode::serialize_hex;
-use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
-use bitcoin::{
-    absolute::LockTime, transaction::Version, Address, Amount, Network, OutPoint, ScriptBuf,
-    Sequence, Transaction, TxIn, TxOut, Txid, Witness,
-};
-use secp256k1::{Keypair, PublicKey, Secp256k1, SecretKey};
+use bitcoin::{Address, Amount, Network, OutPoint, TxOut, Txid};
+use secp256k1::{PublicKey, Secp256k1, SecretKey};
+
 use sfd_vault::{
     adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet,
     complete_signed_refund, funding_address, funding_txout, oracle_attestation_secret,
-    payout_script_pubkey, presign_all_cets, roll_top_up_sats, sign_refund_tx, tap_tweak, Currency,
-    VaultTerms,
+    payout_script_pubkey, presign_all_cets, roll_top_up_sats, sign_refund_tx, sign_roll_tx,
+    Currency, FundingInput, VaultTerms,
 };
 use std::str::FromStr;
 
@@ -53,21 +50,6 @@ fn even_y_secret(byte: u8) -> SecretKey {
 
 fn pubkey(sk: &SecretKey) -> PublicKey {
     PublicKey::from_secret_key(&Secp256k1::new(), sk)
-}
-
-/// The secret that spends a party's P2TR payout output: the payout
-/// script tweaks the party's x-only key, so an odd-y party key is
-/// negated first, then the TapTweak scalar is added.
-fn payout_secret(sk: &SecretKey) -> SecretKey {
-    let pk = pubkey(sk);
-    let base = if pk.serialize()[0] == 0x02 {
-        *sk
-    } else {
-        sk.negate()
-    };
-    let xonly: [u8; 32] = pk.serialize()[1..].try_into().expect("x-only half");
-    let tweak = secp256k1::Scalar::from_be_bytes(tap_tweak(&xonly)).expect("tweak scalar");
-    base.add_tweak(&tweak).expect("tweaked secret")
 }
 
 fn payout_address(pk: &PublicKey) -> Address {
@@ -208,83 +190,32 @@ fn main() {
             let payout = cet_payout(&t, 40).expect("step 40 payout");
             let user_in = payout.user_sats;
             let hp_in = payout.hp_sats - cet_fee;
-            let reopened = VaultTerms::new(
-                user_pk.serialize(),
-                hp_pk.serialize(),
-                Currency::Eur,
-                payout.price_cents,
-                t.mint_cents,
+            // The library builder derives the reopened terms, checks
+            // the top-up UTXO carries exactly the required satoshis
+            // (roll fee 200), and signs each payout input; this
+            // example no longer hand-builds or hand-signs the roll.
+            let topup = FundingInput {
+                outpoint: topup_outpoint,
+                txout: TxOut {
+                    value: Amount::from_sat(topup_sats),
+                    script_pubkey: payout_script_pubkey(&hp_pk.serialize())
+                        .expect("hp payout script"),
+                },
+            };
+            let (tx, reopened) = sign_roll_tx(
+                &user_sk,
+                &hp_sk,
+                &t,
+                40,
+                cet_txid,
+                cet_fee,
+                &topup,
                 t.created_at + 604_800,
+                200,
             )
-            .expect("reopened terms valid");
-            let internal = aggregate_internal_key(&user_pk, &hp_pk).expect("aggregate");
-            let funding = funding_txout(&reopened, &internal).expect("funding txout");
+            .expect("library roll builder/sign");
             let new_total = reopened.total_sats();
             let fee = user_in + hp_in + topup_sats - new_total;
-            assert!(fee > 0, "roll fee must be positive, got {fee}");
-            let user_script: ScriptBuf =
-                payout_script_pubkey(&user_pk.serialize()).expect("user payout script");
-            let hp_script: ScriptBuf =
-                payout_script_pubkey(&hp_pk.serialize()).expect("hp payout script");
-            let prevouts = vec![
-                TxOut {
-                    value: Amount::from_sat(user_in),
-                    script_pubkey: user_script,
-                },
-                TxOut {
-                    value: Amount::from_sat(hp_in),
-                    script_pubkey: hp_script.clone(),
-                },
-                TxOut {
-                    value: Amount::from_sat(topup_sats),
-                    script_pubkey: hp_script,
-                },
-            ];
-            let input = |outpoint: OutPoint| TxIn {
-                previous_output: outpoint,
-                script_sig: ScriptBuf::new(),
-                sequence: Sequence::MAX,
-                witness: Witness::new(),
-            };
-            let mut tx = Transaction {
-                version: Version::TWO,
-                lock_time: LockTime::ZERO,
-                input: vec![
-                    input(OutPoint {
-                        txid: cet_txid,
-                        vout: 0,
-                    }),
-                    input(OutPoint {
-                        txid: cet_txid,
-                        vout: 1,
-                    }),
-                    input(topup_outpoint),
-                ],
-                output: vec![funding],
-            };
-            let secp = Secp256k1::new();
-            let signers = [
-                payout_secret(&user_sk),
-                payout_secret(&hp_sk),
-                payout_secret(&hp_sk),
-            ];
-            let mut cache = SighashCache::new(&tx);
-            let mut witnesses = Vec::new();
-            for (i, sk) in signers.iter().enumerate() {
-                let sighash = cache
-                    .taproot_key_spend_signature_hash(
-                        i,
-                        &Prevouts::All(&prevouts),
-                        TapSighashType::Default,
-                    )
-                    .expect("roll sighash");
-                let keypair = Keypair::from_secret_key(&secp, sk);
-                let sig = secp.sign_schnorr(sighash.as_ref(), &keypair);
-                witnesses.push(Witness::from_slice(&[sig.to_byte_array()]));
-            }
-            for (input, witness) in tx.input.iter_mut().zip(witnesses) {
-                input.witness = witness;
-            }
             println!("tx_hex={}", serialize_hex(&tx));
             println!("price_cents={}", payout.price_cents);
             println!("user_in_sats={user_in}");

@@ -198,6 +198,19 @@ prototype/
   and a funding output that is not this vault's `2 * C` Taproot
   output — previously both trusted caller-supplied keys/outputs.
   `verify_presigned_cets` is exported from the crate root.
+- **Roll builder/signer built 2026-12-13**
+  (`sfd-vault/src/tx.rs::roll_tx`/`sign_roll_tx`, 2 tests — 61 Rust
+  total): the WP6 roll transaction was previously hand-built and
+  hand-signed in the regtest example, fee implicit in the funded
+  top-up amount, panic on a short top-up. The library builder
+  re-derives the payout row and reopened terms and requires the
+  top-up UTXO to carry exactly the satoshis still needed after
+  both payout inputs and the explicit roll fee (WP6: 103,256);
+  one satoshi off, wrong top-up script, reused CET outpoint, zero
+  roll fee, same vault id, and the no-top-up withdrawal shape are
+  refused. The regtest example now rolls through the library
+  (25 checks pass). `funding_psbt`/`FundingInput` exported from
+  the crate root too.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222
