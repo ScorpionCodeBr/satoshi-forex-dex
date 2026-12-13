@@ -478,6 +478,21 @@ never reaches the API), a payload whose confirmed spends
 exceed confirmed funding is refused as a broken endpoint, and
 the preflight re-derives readiness from the per-wallet
 confirmed/shortfall figures instead of the flag.
+Funding-payload consistency landed 2026-12-13 (3 more tests, 61
+total): the figures themselves were not held to being possible --
+a payload claiming 241,111 funded sats in zero transactions and
+zero funded outputs read ready, the Esplora txo counts could be
+missing entirely, the mempool could spend more outputs and sats
+than ever funded the address, and the preflight accepted figures
+for the same address in both roles or from an invented source,
+all reproduced before the fix. `parse_address_stats` now
+requires both txo counts, refuses sums without the outputs (or
+outputs without the transactions) that carry them, refuses
+spends -- confirmed, and confirmed-plus-mempool together --
+above the funding that could pay for them, and refuses a
+confirmed balance above the total supply; the preflight also
+re-derives each role's own WP1 address, the exact funding need,
+and a known endpoint source.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
@@ -833,7 +848,7 @@ and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,
 zero-locktime and dust refusals, locktime committed by the
 signature),
-and the WP4 lifecycle driver passes 58 offline tests (10 dry-run
+and the WP4 lifecycle driver passes 61 offline tests (10 dry-run
 mint/settle/roll, forged and stale rounds refused, ledger replay
 and tamper detection, WP6 top-up exact; 12 read-only chain-view
 funding-gate checks; 7 attested-mint, fee-accounting, roll-up
@@ -846,7 +861,9 @@ re-derivation tests, 2026-12-13; 2 unknown-record/malformed-
 shape tests, 2026-12-13; 2 exact-shape/unaudited-field tests,
 2026-12-13; 2 roll-trigger/maturity-gate tests, 2026-12-13;
 2 preflight ledger-soundness tests, 2026-12-13;
-1 funding-gate identity test, 2026-12-13).
+1 funding-gate identity test, 2026-12-13;
+2 funding-payload consistency tests and 1 preflight
+funding-identity test, 2026-12-13).
 What Phase 1 has not done — funding, settlement, roll on
 Signet — is listed as open in every work package above. Nothing in
 this plan upgrades a target to a result.

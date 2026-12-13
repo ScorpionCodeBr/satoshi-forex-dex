@@ -23,6 +23,14 @@
 # mapping was vacuously "ready" the same way (all() of nothing).
 # Both reproduced before the guard. Address validation also keeps a
 # mainnet (bc1) address or a path-shaped string out of the API URL.
+#
+# The figures must also be internally possible: an Esplora payload
+# claiming 241,111 funded sats in zero transactions / zero funded
+# outputs, one with the txo counts missing entirely, and one whose
+# mempool spends more outputs and sats than ever funded the address
+# all read "ready" before the consistency checks in
+# parse_address_stats (reproduced 2026-12-13). Sums without the
+# outputs and transactions that carry them are not a balance.
 
 import json
 import urllib.request
@@ -42,6 +50,9 @@ DEFAULT_ADDRESSES = {
 COLLATERAL_SATS_PER_WALLET = 111_111 + 120_000  # SATUSD + SATEUR
 FEE_BUDGET_SATS = 10_000
 FUNDING_NEED_SATS = COLLATERAL_SATS_PER_WALLET + FEE_BUDGET_SATS  # 241,111
+
+# No address can hold more than the whole supply, on Signet either.
+MAX_MONEY_SATS = 21_000_000 * 100_000_000
 
 
 class ChainViewError(Exception):
@@ -145,29 +156,57 @@ def parse_address_stats(payload, address):
         stats = payload.get(key)
         if not isinstance(stats, dict):
             raise ChainViewError(f"missing {key} for {address}")
-        for field in ("funded_txo_sum", "spent_txo_sum", "tx_count"):
+        for field in ("funded_txo_count", "funded_txo_sum",
+                      "spent_txo_count", "spent_txo_sum", "tx_count"):
             value = stats.get(field)
             if not isinstance(value, int) or isinstance(value, bool) \
                     or value < 0:
                 raise ChainViewError(
                     f"bad {key}.{field}={value!r} for {address}")
+        # Sums travel in outputs inside transactions: a positive
+        # sum with zero outputs, or outputs with zero transactions,
+        # is a shape no chain produces.
+        for side in ("funded", "spent"):
+            if stats[f"{side}_txo_sum"] > 0 \
+                    and stats[f"{side}_txo_count"] == 0:
+                raise ChainViewError(
+                    f"{key}.{side}_txo_sum without outputs "
+                    f"for {address}")
+            if stats[f"{side}_txo_count"] > 0 \
+                    and stats["tx_count"] == 0:
+                raise ChainViewError(
+                    f"{key}.{side}_txo_count without transactions "
+                    f"for {address}")
         view[key] = stats
+    chain, mempool_stats = view["chain_stats"], view["mempool_stats"]
     # Confirmed spends cannot exceed confirmed funding; a payload
     # claiming otherwise is not a balance, it is a broken endpoint.
     # (Mempool spends may exceed mempool funding -- they spend
     # confirmed coins -- so only the chain side is held to this.)
-    if view["chain_stats"]["spent_txo_sum"] \
-            > view["chain_stats"]["funded_txo_sum"]:
+    if chain["spent_txo_sum"] > chain["funded_txo_sum"] \
+            or chain["spent_txo_count"] > chain["funded_txo_count"]:
         raise ChainViewError(
             f"chain spent exceeds funded for {address}")
-    confirmed = _balance(view["chain_stats"])
-    mempool = _balance(view["mempool_stats"])
+    # Across both views nothing can be spent that never funded the
+    # address: mempool spends draw on confirmed coins plus mempool
+    # funding, never on more than the two together.
+    for field in ("txo_count", "txo_sum"):
+        if chain[f"spent_{field}"] + mempool_stats[f"spent_{field}"] \
+                > chain[f"funded_{field}"] \
+                + mempool_stats[f"funded_{field}"]:
+            raise ChainViewError(
+                f"total spent {field} exceeds funded for {address}")
+    confirmed = _balance(chain)
+    if confirmed > MAX_MONEY_SATS:
+        raise ChainViewError(
+            f"confirmed balance above total supply for {address}")
+    mempool = _balance(mempool_stats)
     return {
         "address": address,
         "confirmed_sats": confirmed,
         "mempool_sats": mempool,
-        "tx_count": view["chain_stats"]["tx_count"],
-        "mempool_tx_count": view["mempool_stats"]["tx_count"],
+        "tx_count": chain["tx_count"],
+        "mempool_tx_count": mempool_stats["tx_count"],
         "funding_need_sats": FUNDING_NEED_SATS,
         "shortfall_sats": max(0, FUNDING_NEED_SATS - confirmed),
         "ready": confirmed >= FUNDING_NEED_SATS,

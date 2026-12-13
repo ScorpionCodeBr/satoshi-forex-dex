@@ -9,9 +9,13 @@
 #   2. funding    both Signet wallets hold >= 241,111 confirmed sats
 #                 (chainview.funding_status; mempool never counts).
 #                 The verdict re-derives from the per-wallet
-#                 figures -- exactly the two roles, shortfall the
-#                 arithmetic of confirmed -- never from the
-#                 claimed "ready" flag alone.
+#                 figures -- exactly the two roles, each at its
+#                 own WP1 address, from a known endpoint, against
+#                 the exact funding need, shortfall the arithmetic
+#                 of confirmed -- never from the claimed "ready"
+#                 flag alone. (Figures for the same address in
+#                 both roles, or from an invented source, passed
+#                 before the identity re-derivation.)
 #   3. ledger     the local ledger, if it exists, replays cleanly
 #                 (hash chain intact) AND re-derives: every
 #                 status() flag empty. The chain alone does not
@@ -89,17 +93,23 @@ def check_funding(funding_status=chainview.funding_status):
             raise ValueError(
                 f"wallets {sorted(wallets)} != sfd-user/sfd-hp")
         detail = {}
+        known_sources = {label for label, _ in chainview.ENDPOINTS}
         for name, w in wallets.items():
             confirmed = w["confirmed_sats"]
             shortfall = w["shortfall_sats"]
             if not isinstance(confirmed, int) \
                     or isinstance(confirmed, bool) or confirmed < 0 \
+                    or confirmed > chainview.MAX_MONEY_SATS \
                     or shortfall != max(
                         0, chainview.FUNDING_NEED_SATS - confirmed) \
-                    or not isinstance(w["source"], str) \
-                    or not w["source"]:
+                    or w.get("address") \
+                    != chainview.DEFAULT_ADDRESSES[name] \
+                    or w.get("funding_need_sats") \
+                    != chainview.FUNDING_NEED_SATS \
+                    or w.get("source") not in known_sources:
                 raise ValueError(f"inconsistent figures for {name}")
-            detail[name] = {"confirmed_sats": confirmed,
+            detail[name] = {"address": w["address"],
+                            "confirmed_sats": confirmed,
                             "shortfall_sats": shortfall,
                             "source": w["source"]}
     except Exception as exc:  # API down / malformed: fail closed

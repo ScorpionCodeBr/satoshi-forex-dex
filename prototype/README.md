@@ -171,7 +171,17 @@ prototype/
   exactly `sfd-user` + `sfd-hp` at two distinct checksum-valid
   Signet `tb1` addresses, refuses confirmed-spent-above-funded
   payloads, and re-derives readiness from the figures.
-  Dry-run only:
+  Funding-payload consistency 2026-12-13 (61 WP4 tests): a
+  payload claiming the full need in zero transactions / zero
+  funded outputs read ready, txo counts could be missing, the
+  mempool could spend more than ever funded the address, and
+  the preflight accepted the same address in both roles or an
+  invented source; sums now need their outputs and
+  transactions, spends cannot exceed the funding that could
+  pay for them (confirmed, and with mempool together), the
+  balance cannot exceed total supply, and the preflight
+  re-derives each role's WP1 address, exact need, and known
+  endpoint. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

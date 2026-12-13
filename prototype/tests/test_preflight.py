@@ -21,11 +21,15 @@ HP_PK = bytes.fromhex(
 
 def funding(ready, confirmed=0):
     need = chainview.FUNDING_NEED_SATS
-    wallet = {"confirmed_sats": confirmed,
-              "shortfall_sats": max(0, need - confirmed),
-              "source": "fixture", "ready": ready}
-    return {"wallets": {"sfd-user": dict(wallet), "sfd-hp": dict(wallet)},
-            "ready": ready}
+    wallets = {}
+    for name, address in chainview.DEFAULT_ADDRESSES.items():
+        wallets[name] = {"address": address,
+                         "confirmed_sats": confirmed,
+                         "shortfall_sats": max(0, need - confirmed),
+                         "funding_need_sats": need,
+                         "source": "blockstream.info",
+                         "ready": ready}
+    return {"wallets": wallets, "ready": ready}
 
 
 class PreflightTest(unittest.TestCase):
@@ -86,6 +90,32 @@ class PreflightTest(unittest.TestCase):
         check = preflight.check_funding(
             lambda: funding(False, 241_111))
         self.assertTrue(check["ok"])
+
+    def test_funding_identity_is_rederived_not_trusted(self):
+        # Figures alone passed for the same address in both roles
+        # (one balance counted twice), for a stranger's address,
+        # and from an invented source. Each role must report its
+        # own WP1 address, the exact need, and a known endpoint.
+        def variant(mutate):
+            result = funding(True, 241_111)
+            mutate(result["wallets"])
+            return result
+
+        user = chainview.DEFAULT_ADDRESSES["sfd-user"]
+        for bad in (
+                variant(lambda w: w["sfd-hp"].update(address=user)),
+                variant(lambda w: w["sfd-user"].update(
+                    address=chainview.DEFAULT_ADDRESSES["sfd-hp"])),
+                variant(lambda w: w["sfd-user"].update(
+                    source="fixture")),
+                variant(lambda w: w["sfd-hp"].update(
+                    funding_need_sats=1)),
+                variant(lambda w: w["sfd-user"].pop("address"))):
+            check = preflight.check_funding(lambda bad=bad: bad)
+            self.assertFalse(check["ok"], bad)
+        check = preflight.check_funding(lambda: funding(True, 241_111))
+        self.assertTrue(check["ok"])
+        self.assertEqual(check["detail"]["sfd-user"]["address"], user)
 
     def test_offline_is_never_ready(self):
         result = preflight.run(ledger_path=self.ledger, offline=True,

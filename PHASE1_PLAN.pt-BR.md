@@ -524,6 +524,22 @@ cujos gastos confirmados excedem o financiamento confirmado é
 recusado como endpoint quebrado, e o preflight re-deriva a
 prontidão dos números confirmado/falta por carteira em vez do
 flag.
+Consistência do payload de financiamento em 2026-12-13 (mais 3
+testes, 61 no total): os próprios números não precisavam ser
+possíveis — um payload declarando 241.111 sats financiados em
+zero transações e zero saídas financiadas lia pronto, as
+contagens de txo da Esplora podiam faltar por completo, a
+mempool podia gastar mais saídas e sats do que jamais financiou
+o endereço, e o preflight aceitava números do mesmo endereço
+nos dois papéis ou de uma fonte inventada, tudo reproduzido
+antes da correção. `parse_address_stats` agora exige as duas
+contagens de txo, recusa somas sem as saídas (ou saídas sem as
+transações) que as carregam, recusa gastos — confirmados, e
+confirmados-mais-mempool juntos — acima do financiamento que
+poderia pagá-los, e recusa um saldo confirmado acima da oferta
+total; o preflight também re-deriva o endereço WP1 de cada
+papel, a necessidade exata de financiamento e uma fonte de
+endpoint conhecida.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
@@ -913,7 +929,7 @@ zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
 testes offline (23 do serviço de rodadas + 7 de anúncio/atestação DLC) com a primeira rodada assinada ao vivo verificada em
 2026-12-11 (divergência do cross de 0,11 bps), e o driver do ciclo de
-vida do WP4 passa 58 testes offline (10 de mint/settle/roll em
+vida do WP4 passa 61 testes offline (10 de mint/settle/roll em
 dry-run, rodadas forjadas e vencidas recusadas, replay do livro-razão
 e detecção de adulteração, aporte do WP6 exato; 12 checagens do portão
 de financiamento da visão da cadeia somente-leitura; 7 testes de
@@ -929,7 +945,9 @@ malformado, 2026-12-13; 2 testes de formato exato/campo não
 auditado, 2026-12-13; 2 testes de gate de gatilho/vencimento
 da rolagem, 2026-12-13; 2 testes de solidez do livro-razão no
 preflight, 2026-12-13; 1 teste de identidade do portão de
-financiamento, 2026-12-13). O que a Fase 1
+financiamento, 2026-12-13; 2 testes de consistência do payload
+de financiamento e 1 teste de identidade do financiamento no
+preflight, 2026-12-13). O que a Fase 1
 ainda não fez — financiamento, liquidação e rolagem na Signet — está
 listado como aberto em cada pacote de trabalho acima. Nada neste
 plano promove uma meta a resultado.

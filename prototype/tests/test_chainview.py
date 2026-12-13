@@ -13,8 +13,10 @@ ADDR = chainview.DEFAULT_ADDRESSES["sfd-user"]
 
 def payload(address=ADDR, chain=(0, 0, 0), mempool=(0, 0, 0)):
     def stats(t):
-        return {"funded_txo_count": 0, "funded_txo_sum": t[0],
-                "spent_txo_count": 0, "spent_txo_sum": t[1],
+        return {"funded_txo_count": 1 if t[0] else 0,
+                "funded_txo_sum": t[0],
+                "spent_txo_count": 1 if t[1] else 0,
+                "spent_txo_sum": t[1],
                 "tx_count": t[2]}
     return {"address": address, "chain_stats": stats(chain),
             "mempool_stats": stats(mempool)}
@@ -148,6 +150,54 @@ class ChainViewTest(unittest.TestCase):
             ADDR)
         self.assertEqual(view["mempool_sats"], -100_000)
         self.assertTrue(view["ready"])
+
+    def test_sums_without_outputs_or_transactions_are_impossible(self):
+        # 241,111 funded sats in zero transactions / zero funded
+        # outputs read ready, as did a payload with the txo counts
+        # missing entirely: sums travel in outputs inside
+        # transactions, and the counts are part of the Esplora
+        # shape, not decoration.
+        need = chainview.FUNDING_NEED_SATS
+        zero = {"funded_txo_count": 0, "funded_txo_sum": 0,
+                "spent_txo_count": 0, "spent_txo_sum": 0, "tx_count": 0}
+        for chain in (dict(zero, funded_txo_sum=need),
+                      dict(zero, funded_txo_count=1,
+                           funded_txo_sum=need),
+                      dict(zero, funded_txo_count=1,
+                           funded_txo_sum=need, tx_count=0),
+                      {"funded_txo_sum": need, "spent_txo_sum": 0,
+                       "tx_count": 1},
+                      dict(zero, funded_txo_count=1,
+                           funded_txo_sum=need, tx_count=1,
+                           spent_txo_count=2, spent_txo_sum=1),
+                      dict(zero, funded_txo_count=1,
+                           funded_txo_sum=chainview.MAX_MONEY_SATS + 1,
+                           tx_count=1)):
+            bad = {"address": ADDR, "chain_stats": chain,
+                   "mempool_stats": dict(zero)}
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_address_stats(bad, ADDR)
+
+    def test_mempool_cannot_spend_what_never_funded_the_address(self):
+        # Mempool spends draw on confirmed coins plus mempool
+        # funding; spending more outputs or sats than the two
+        # together is a broken endpoint, not a balance. The
+        # honest shape (spend part of the confirmed balance)
+        # stays readable.
+        need = chainview.FUNDING_NEED_SATS
+        for mempool in ({"funded_txo_count": 0, "funded_txo_sum": 0,
+                         "spent_txo_count": 5,
+                         "spent_txo_sum": 999_999, "tx_count": 5},
+                        {"funded_txo_count": 0, "funded_txo_sum": 0,
+                         "spent_txo_count": 1,
+                         "spent_txo_sum": need + 1, "tx_count": 1}):
+            bad = payload(chain=(need, 0, 1))
+            bad["mempool_stats"] = mempool
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_address_stats(bad, ADDR)
+        view = chainview.parse_address_stats(
+            payload(chain=(need, 0, 1), mempool=(0, need, 1)), ADDR)
+        self.assertEqual(view["mempool_sats"], -need)
 
 
 if __name__ == "__main__":
