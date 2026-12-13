@@ -97,7 +97,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # WP1 state record
     Cargo.toml                           # Rust workspace (WP2)
-    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion (built, 59 tests)
+    sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion, roll builder/signer + received-roll verification (built, 65 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
     oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
@@ -612,6 +612,21 @@ same rounding treatment as the top-up shape. The withdrawal is
 derived, never caller-supplied; the top-up shape, a zero roll
 fee, a dust withdrawal, a CET fee above the HP share, an off-grid
 step, and swapped/foreign signer secrets are refused by name.
+Received-roll verification is library code too, 2026-12-13
+(`tx.rs::verify_signed_roll`/`verify_signed_roll_withdraw`, 2
+tests — 65 Rust total): the signers hold both secrets, so a party
+handed a signed roll had no secret-free gate before broadcast,
+unlike the CET set and the refund. The verifier re-derives the
+agreed shape (terms, step, CET txid, fees, top-up or withdrawal)
+and requires the witness-stripped transaction to equal the rebuilt
+roll and every witness to be exactly one 64-byte
+`SIGHASH_DEFAULT` signature verifying against that input's party
+payout key; a one-satoshi shave folded into the fee, a redirected
+reopened/withdrawal output, swapped user/HP witnesses, an unsigned
+input, an extra witness item, and a 65-byte sighash-typed
+signature are refused. One honest limit, pinned by test:
+`reopened_created_at` is not committed in the transaction, so the
+parties must agree it out of band, as the ledger does.
 
 1. Settle SATEUR and SATUSD on attestations from the same oracle
    round; compute the implied cross (BTC/USD) / (BTC/EUR) and compare
@@ -712,7 +727,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2 (63 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2 (65 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

@@ -221,6 +221,19 @@ prototype/
   fee), derived never caller-supplied. Top-up shape, zero roll
   fee, dust withdrawal, CET fee above the HP share, off-grid step,
   and swapped/foreign signers refused.
+- **Received-roll verification built 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_signed_roll`/
+  `verify_signed_roll_withdraw`, 2 tests — 65 Rust total): the
+  secret-free gate before broadcast that the CET set and the
+  refund already had. The witness-stripped transaction must equal
+  the rebuilt roll for the agreed terms/step/CET txid/fees/top-up
+  or withdrawal, and every witness must be exactly one 64-byte
+  `SIGHASH_DEFAULT` signature verifying against that input's party
+  payout key. One-satoshi shaves folded into the fee, redirected
+  reopened/withdrawal outputs, swapped user/HP witnesses, unsigned
+  inputs, extra witness items, and 65-byte sighash-typed
+  signatures refused. `reopened_created_at` is not committed in
+  the transaction — agreed out of band, pinned by test.
 - **Regtest rehearsal done 2026-12-13**
   (`regtest/rehearse_wp5.py` + `sfd-vault/examples/regtest_cet.rs`,
   25 checks): throwaway regtest bitcoind funds SATUSD (222,222

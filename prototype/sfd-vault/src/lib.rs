@@ -34,5 +34,6 @@ pub use tx::{
     presign_all_cets, refund_tx, roll_tx, roll_withdraw_tx, sign_cet_tx_adaptor,
     sign_cet_tx_adaptor_point, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, tap_tweak,
     taproot_output_key, taproot_output_key_manual, tweaked_aggregate_pubkey, verify_presigned_cets,
-    verify_signed_refund, FundingInput, PresignedCet, TxError, P2TR_DUST_SATS,
+    verify_signed_refund, verify_signed_roll, verify_signed_roll_withdraw, FundingInput,
+    PresignedCet, TxError, P2TR_DUST_SATS,
 };

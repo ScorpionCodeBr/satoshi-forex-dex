@@ -101,7 +101,7 @@ satoshi-forex/
   prototype/
     WP1_ENVIRONMENT.md                   # registro de estado do WP1
     Cargo.toml                           # workspace Rust (WP2)
-    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET (construído, 63 testes)
+    sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida (construído, 65 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
     oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
@@ -668,6 +668,22 @@ derivado, nunca fornecido por quem chama; o formato de aporte,
 taxa de rolagem zero, saque abaixo do dust, taxa da CET acima da
 parcela do HP, passo fora da grade e segredos de assinatura
 trocados/estranhos são recusados pelo nome.
+A verificação da rolagem recebida também é código de biblioteca,
+2026-12-13 (`tx.rs::verify_signed_roll`/`verify_signed_roll_withdraw`,
+2 testes — 65 testes Rust no total): os assinadores seguram os dois
+segredos, então quem recebia uma rolagem assinada não tinha portão
+sem segredos antes do broadcast, diferente do conjunto de CETs e do
+reembolso. O verificador re-deriva o formato combinado (termos,
+passo, txid da CET, taxas, aporte ou saque) e exige que a transação
+sem testemunhas seja igual à rolagem reconstruída e que cada
+testemunha seja exatamente uma assinatura de 64 bytes
+`SIGHASH_DEFAULT` verificando contra a chave de pagamento da parte
+daquela entrada; um satoshi raspado dobrado na taxa, saída reaberta/
+de saque redirecionada, testemunhas usuário/HP trocadas, entrada sem
+assinatura, item extra de testemunha e assinatura de 65 bytes com
+tipo de sighash são recusados. Um limite honesto, fixado por teste:
+o `reopened_created_at` não é comprometido na transação, então as
+partes precisam combiná-lo fora da banda, como o livro-razão faz.
 
 1. Liquidar o SATEUR e o SATUSD sobre atestados da mesma rodada do
    oráculo; calcular o cruzamento implícito (BTC/USD) / (BTC/EUR) e
@@ -779,7 +795,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2 (63 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2 (65 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

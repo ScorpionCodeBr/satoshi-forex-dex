@@ -1695,6 +1695,150 @@ pub fn sign_roll_withdraw_tx(
     Ok((tx, reopened))
 }
 
+/// Verify a received fully-signed roll transaction with no secrets —
+/// the receiving party's gate before broadcast, mirroring
+/// `verify_signed_refund` for the refund and `verify_presigned_cets`
+/// for the CET set.
+///
+/// `sign_roll_tx` / `sign_roll_withdraw_tx` sign in a process
+/// holding both party secrets; a party handed a signed roll holds
+/// only its own key, and consensus rejecting a bad signature is
+/// not the risk — the risk is a well-formed roll whose shape was
+/// changed before signing (reopened output redirected or shrunk,
+/// withdrawal paying the wrong script, a different CET's payouts
+/// spent, the fee quietly enlarged), which consensus would happily
+/// confirm. This re-derives everything from public inputs: the
+/// transaction stripped of witnesses must equal the rebuilt roll
+/// for the agreed terms, grid step, CET txid, CET fee, top-up (or
+/// withdrawal shape), reopened `created_at`, and roll fee, and
+/// every input witness must be exactly one 64-byte Schnorr
+/// signature verifying against that input's party payout key over
+/// the BIP-341 sighash with the re-derived prevouts. An unsigned
+/// input, a swapped user/HP witness, an extra witness item, or a
+/// 65-byte sighash-typed signature is refused — the prototype
+/// shape is `SIGHASH_DEFAULT` only. Returns the reopened terms so
+/// the caller records the vault that was actually verified, not
+/// one it assumed — with one honest limit: `reopened_created_at`
+/// is not committed in the transaction (same parties, price, and
+/// mint reopen to the same funding output whatever it is), so the
+/// returned terms carry the caller-supplied value and the parties
+/// must agree it out of band, as the ledger does. Broadcasts
+/// nothing.
+fn verify_signed_roll_inputs(
+    signed: &Transaction,
+    expected: &Transaction,
+    prevouts: &[TxOut],
+    input_party_pubkeys: &[[u8; 33]],
+) -> Result<(), TxError> {
+    let mut stripped = signed.clone();
+    for input in &mut stripped.input {
+        input.witness = Default::default();
+    }
+    if stripped != *expected {
+        return Err(TxError::InvalidTransaction(
+            "signed roll differs from the rebuilt roll for the agreed \
+             terms, step, CET txid, fees, and reopened vault"
+                .to_string(),
+        ));
+    }
+    let secp = Secp256k1::new();
+    let mut cache = SighashCache::new(expected);
+    for (i, party_pubkey) in input_party_pubkeys.iter().enumerate() {
+        let witness = &signed.input[i].witness;
+        if witness.len() != 1 || witness[0].len() != 64 {
+            return Err(TxError::InvalidTransaction(format!(
+                "roll input {i} witness is not exactly one 64-byte \
+                 SIGHASH_DEFAULT signature"
+            )));
+        }
+        let sig_bytes: [u8; 64] = witness[0]
+            .try_into()
+            .expect("witness item length checked above");
+        let sig = secp256k1::schnorr::Signature::from_byte_array(sig_bytes);
+        let xonly: [u8; 32] = party_pubkey[1..]
+            .try_into()
+            .expect("33-byte key minus prefix");
+        let internal = XOnlyPublicKey::from_byte_array(xonly)
+            .map_err(|e| TxError::InvalidKeys(format!("party key is not x-only: {e}")))?;
+        let output_key = taproot_output_key(&internal)?;
+        let sighash = cache
+            .taproot_key_spend_signature_hash(i, &Prevouts::All(prevouts), TapSighashType::Default)
+            .map_err(|e| TxError::InvalidTransaction(format!("roll sighash failed: {e}")))?;
+        secp.verify_schnorr(&sig, sighash.as_ref(), &output_key)
+            .map_err(|e| {
+                TxError::SigningFailed(format!(
+                    "received roll input {i} signature does not verify: {e}"
+                ))
+            })?;
+    }
+    Ok(())
+}
+
+/// Verify a received fully-signed top-up roll (see
+/// `verify_signed_roll_inputs`). The top-up UTXO is a public input:
+/// its outpoint and exact amount are part of the agreed shape, so a
+/// roll spending a different top-up is refused even if its
+/// signatures are valid for that other spend.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_signed_roll(
+    signed: &Transaction,
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    topup: &FundingInput,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<VaultTerms, TxError> {
+    let (expected, reopened, prevouts) = roll_tx(
+        terms,
+        step,
+        cet_txid,
+        cet_fee_sats,
+        topup,
+        reopened_created_at,
+        roll_fee_sats,
+    )?;
+    verify_signed_roll_inputs(
+        signed,
+        &expected,
+        &prevouts,
+        &[terms.user_pubkey, terms.hp_pubkey, terms.hp_pubkey],
+    )?;
+    Ok(reopened)
+}
+
+/// Verify a received fully-signed withdrawal-shape roll (see
+/// `verify_signed_roll_inputs`). The withdrawal output — exact
+/// amount, HP payout script — is re-derived, so a roll paying the
+/// excess anywhere else, or folding part of it into a larger fee,
+/// is refused even with valid signatures.
+pub fn verify_signed_roll_withdraw(
+    signed: &Transaction,
+    terms: &VaultTerms,
+    step: u32,
+    cet_txid: bitcoin::Txid,
+    cet_fee_sats: u64,
+    reopened_created_at: u64,
+    roll_fee_sats: u64,
+) -> Result<VaultTerms, TxError> {
+    let (expected, reopened, prevouts) = roll_withdraw_tx(
+        terms,
+        step,
+        cet_txid,
+        cet_fee_sats,
+        reopened_created_at,
+        roll_fee_sats,
+    )?;
+    verify_signed_roll_inputs(
+        signed,
+        &expected,
+        &prevouts,
+        &[terms.user_pubkey, terms.hp_pubkey],
+    )?;
+    Ok(reopened)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3658,5 +3802,202 @@ mod tests {
             200,
         )
         .is_err());
+    }
+
+    #[test]
+    fn verify_signed_roll_accepts_wp6_and_refuses_tampering() {
+        let terms = sateur_prototype();
+        let created = terms.created_at + 604_800;
+        let topup = wp6_roll_topup(&terms, 103_256);
+        let (signed, reopened) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .expect("WP6 roll signs");
+        // No secrets: the verified reopened terms are the signer's.
+        let verified =
+            verify_signed_roll(&signed, &terms, 40, cet_txid(), 200, &topup, created, 200)
+                .expect("received WP6 roll verifies");
+        assert_eq!(verified.vault_id, reopened.vault_id);
+        assert_eq!(verified.collateral_sats, 171_428);
+
+        // One satoshi shaved off the reopened output (folded into
+        // the fee): shape mismatch, refused before any broadcast.
+        let mut shaved = signed.clone();
+        shaved.output[0].value = Amount::from_sat(342_855);
+        assert!(
+            verify_signed_roll(&shaved, &terms, 40, cet_txid(), 200, &topup, created, 200).is_err()
+        );
+        // Reopened output redirected to the HP payout script.
+        let mut redirected = signed.clone();
+        redirected.output[0].script_pubkey =
+            payout_script_pubkey(&terms.hp_pubkey).expect("hp script");
+        assert!(verify_signed_roll(
+            &redirected,
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        // User and HP witnesses swapped: each signature is real,
+        // neither verifies for the other's input.
+        let mut swapped = signed.clone();
+        swapped.input.swap(0, 1);
+        // (swap also swaps outpoints, so restore those: witnesses only)
+        let mut swapped_witnesses = signed.clone();
+        swapped_witnesses.input[0].witness = signed.input[1].witness.clone();
+        swapped_witnesses.input[1].witness = signed.input[0].witness.clone();
+        assert!(verify_signed_roll(
+            &swapped_witnesses,
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        assert!(
+            verify_signed_roll(&swapped, &terms, 40, cet_txid(), 200, &topup, created, 200)
+                .is_err()
+        );
+        // Unsigned top-up input: not broadcast-ready, refused.
+        let mut unsigned_input = signed.clone();
+        unsigned_input.input[2].witness = Default::default();
+        assert!(verify_signed_roll(
+            &unsigned_input,
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200
+        )
+        .is_err());
+        // Extra witness item and 65-byte sighash-typed signature:
+        // not the prototype shape.
+        let mut extra = signed.clone();
+        extra.input[0].witness =
+            bitcoin::Witness::from_slice(&[signed.input[0].witness[0].to_vec(), vec![0x01]]);
+        assert!(
+            verify_signed_roll(&extra, &terms, 40, cet_txid(), 200, &topup, created, 200).is_err()
+        );
+        let mut typed = signed.clone();
+        let mut sig65 = signed.input[0].witness[0].to_vec();
+        sig65.push(0x01);
+        typed.input[0].witness = bitcoin::Witness::from_slice(&[sig65]);
+        assert!(
+            verify_signed_roll(&typed, &terms, 40, cet_txid(), 200, &topup, created, 200).is_err()
+        );
+        // Agreed shape differs: other CET txid, other roll fee,
+        // other reopened created_at — the same signed transaction
+        // is refused against each.
+        let other_txid = Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xee; 32]));
+        assert!(
+            verify_signed_roll(&signed, &terms, 40, other_txid, 200, &topup, created, 200).is_err()
+        );
+        assert!(
+            verify_signed_roll(&signed, &terms, 40, cet_txid(), 200, &topup, created, 201).is_err()
+        );
+        // `created_at` is NOT committed in the transaction (same
+        // parties, price, and mint reopen to the same funding
+        // output), so the verifier cannot distinguish it: the
+        // returned terms carry the caller-supplied value and the
+        // parties must agree it out of band, as the ledger does.
+        let other_created = verify_signed_roll(
+            &signed,
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            created + 1,
+            200,
+        )
+        .expect("created_at is not in the transaction");
+        assert_ne!(other_created.vault_id, reopened.vault_id);
+    }
+
+    #[test]
+    fn verify_signed_roll_withdraw_accepts_plus30_and_refuses_tampering() {
+        let terms = sateur_prototype();
+        let created = terms.created_at + 604_800;
+        let (signed, reopened) = sign_roll_withdraw_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200,
+        )
+        .expect("+30% withdrawal roll signs");
+        let verified =
+            verify_signed_roll_withdraw(&signed, &terms, 160, cet_txid(), 200, created, 200)
+                .expect("received withdrawal roll verifies");
+        assert_eq!(verified.vault_id, reopened.vault_id);
+        assert_eq!(verified.collateral_sats, 92_307);
+
+        // Withdrawal redirected to the user script, and withdrawal
+        // shaved by one satoshi into the fee.
+        let mut redirected = signed.clone();
+        redirected.output[1].script_pubkey =
+            payout_script_pubkey(&terms.user_pubkey).expect("user script");
+        assert!(verify_signed_roll_withdraw(
+            &redirected,
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200
+        )
+        .is_err());
+        let mut shaved = signed.clone();
+        shaved.output[1].value = Amount::from_sat(54_985);
+        assert!(
+            verify_signed_roll_withdraw(&shaved, &terms, 160, cet_txid(), 200, created, 200)
+                .is_err()
+        );
+        // Swapped witnesses and an unsigned HP input.
+        let mut swapped = signed.clone();
+        swapped.input[0].witness = signed.input[1].witness.clone();
+        swapped.input[1].witness = signed.input[0].witness.clone();
+        assert!(
+            verify_signed_roll_withdraw(&swapped, &terms, 160, cet_txid(), 200, created, 200)
+                .is_err()
+        );
+        let mut unsigned_input = signed.clone();
+        unsigned_input.input[1].witness = Default::default();
+        assert!(verify_signed_roll_withdraw(
+            &unsigned_input,
+            &terms,
+            160,
+            cet_txid(),
+            200,
+            created,
+            200
+        )
+        .is_err());
+        // The top-up shape's verifier refuses this transaction and
+        // vice versa: step 40 rebuilds a different roll entirely.
+        assert!(
+            verify_signed_roll_withdraw(&signed, &terms, 40, cet_txid(), 200, created, 200)
+                .is_err()
+        );
     }
 }
