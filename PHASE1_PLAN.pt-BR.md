@@ -872,6 +872,32 @@ estranha, byte de sighash `0x83`, entrada P2WSH. Mesmo limite
 honesto do portão do PSBT: prova-se que os UTXOs acordados são
 gastos como acordado, não que existam ou estejam não gastos.
 
+O CET finalizado agora tem o mesmo portão pré-broadcast,
+2026-12-13 (`tx.rs::verify_completed_cet`, 1 teste — 79 testes
+Rust no total): `complete_cet` confere o CET que ele mesmo
+conclui, mas a transação de liquidação pode chegar como hex cru
+da contraparte ou de outra máquina, e nada conferia esse caminho
+de volta — o CET de um passo vizinho, um satoshi raspado para a
+taxa, um pagamento redirecionado ou um witness de 65 bytes com
+byte de sighash explícito apareceria só como rejeição de
+consenso, ou como liquidação a um preço que o oráculo nunca
+atestou. Sem segredos, o CET acordado é re-derivado dos termos,
+do passo atestado da grade, do outpoint de financiamento e da
+taxa acordada (limitada à parte do HP; taxa efetiva zero recusada
+como não retransmissível, espelhando a guarda de piso do
+`complete_cet`); a transação recebida, sem o witness, tem de ser
+exatamente igual a ele, e o witness tem de ser exatamente uma
+assinatura de 64 bytes `SIGHASH_DEFAULT` verificando sobre o
+sighash BIP-341 sob a chave agregada com tweak. Recusados por
+teste: alegação de passo vizinho, taxa acordada errada ou zero,
+termos de outro cofre, outpoint de financiamento errado, raspa
+na taxa, pagamento redirecionado, retorno não assinado, assinatura
+corrompida, witness com sighash explícito. Mesmo limite honesto
+dos outros portões de transação recebida: prova-se que a
+transação é o CET acordado para o passo alegado, não que o
+oráculo atestou esse passo nem que a saída de financiamento ainda
+esteja não gasta.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1117,7 +1143,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2 (78 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1 (79 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

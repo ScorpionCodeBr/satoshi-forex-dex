@@ -141,7 +141,11 @@ once coins arrive is signing it in both wallets
 finalized transaction with `verify_final_funding_tx` (agreed tx
 re-derived, every witness checked — never broadcast a finalizer
 return that has not passed it), broadcasting via
-the public API, and the CET broadcast. The CET builder is the
+the public API, and the CET broadcast — a finalized CET received
+from the counterparty (or another machine) must first pass
+`verify_completed_cet` for the attested step (agreed CET
+re-derived, witness checked — never broadcast a settlement hex
+that has not passed it). The CET builder is the
 same file (137 vB unsigned / 154 vB signed, BIP-341 sighash
 verified two ways). Record every txid in the ledger and in this
 file.

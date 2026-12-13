@@ -1451,6 +1451,109 @@ pub fn complete_cet(
     Ok(completed)
 }
 
+/// The pre-broadcast gate for a finalized CET received from the
+/// counterparty (or from another machine of one's own), closing the
+/// settlement return path the way `verify_final_funding_tx` closes
+/// the funding one. `complete_cet` gates the CET it completes
+/// itself, but the transaction that actually settles the vault may
+/// arrive as raw hex: whoever completed it could have attached the
+/// witness to a neighbouring step's CET, shaved a satoshi into a
+/// larger fee, redirected a payout, or used a sighash byte that
+/// does not commit to the whole transaction — and the receiving
+/// party would learn it only from consensus rejection, or worse,
+/// from a settlement at a price the oracle never attested.
+///
+/// With no secrets, the agreed CET is re-derived from the terms,
+/// the attested grid `step`, the funding outpoint, and the agreed
+/// fee (capped at the HP share, exactly as `complete_cet` caps it;
+/// a zero effective fee is refused as non-relaying, mirroring its
+/// floor guard). The received transaction, witness stripped, must
+/// equal that re-derivation exactly — inputs, sequence, locktime,
+/// payout scripts, and amounts — and its witness must be exactly
+/// one 64-byte `SIGHASH_DEFAULT` signature verifying over the
+/// BIP-341 sighash under the tweaked aggregate key. A 65-byte
+/// witness carrying an explicit sighash byte is refused by name
+/// even when the signature verifies, because the pre-signed grid
+/// commits to `SIGHASH_DEFAULT` only.
+///
+/// Honest limit, same as the other received-transaction gates: this
+/// proves the transaction is the agreed CET for `step` with a valid
+/// witness; it cannot prove the oracle actually attested `step`
+/// (that stays with the attestation check) or that the funding
+/// output is still unspent (that stays with the corroborated chain
+/// view). Broadcasts nothing.
+pub fn verify_completed_cet(
+    tx: &Transaction,
+    terms: &VaultTerms,
+    step: u32,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+) -> Result<(), TxError> {
+    let user_pk = PublicKey::from_slice(&terms.user_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
+    let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad HP key in terms: {e}")))?;
+    check_funding_txout_is_vaults(terms, funding_txout)?;
+    let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
+        TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
+    })?;
+    let expected_fee = fee_sats.min(payout.hp_sats);
+    if expected_fee == 0 {
+        return Err(TxError::InvalidTransaction(format!(
+            "CET at step {step} carries no fee and would not relay; \
+             who pays at the floor is an open WP5 question"
+        )));
+    }
+    let expected = cet_tx(
+        funding_outpoint,
+        funding_txout,
+        &payout,
+        &terms.user_pubkey,
+        &terms.hp_pubkey,
+        expected_fee,
+    )?;
+    let mut stripped = tx.clone();
+    for input in &mut stripped.input {
+        input.witness = Default::default();
+    }
+    if stripped != expected {
+        return Err(TxError::InvalidTransaction(format!(
+            "completed CET is not the agreed CET for step {step} \
+             (outpoint, sequence, locktime, payout scripts, amounts, \
+             or fee differ); it does not settle at the attested price"
+        )));
+    }
+    let witness = &tx.input[0].witness;
+    if witness.len() != 1 || witness[0].len() != 64 {
+        return Err(TxError::InvalidTransaction(
+            "completed CET witness is not exactly one 64-byte \
+             SIGHASH_DEFAULT signature"
+                .to_string(),
+        ));
+    }
+    let sig_bytes: [u8; 64] = witness[0][..]
+        .try_into()
+        .expect("witness item length checked above");
+    let agg = tweaked_aggregate_pubkey(&user_pk, &hp_pk)?;
+    let output_key =
+        XOnlyPublicKey::from_byte_array(agg[1..].try_into().expect("33-byte key minus prefix"))
+            .map_err(|e| TxError::InvalidKeys(format!("bad tweaked aggregate key: {e}")))?;
+    let sighash = cet_sighash(tx, funding_txout)?;
+    Secp256k1::new()
+        .verify_schnorr(
+            &secp256k1::schnorr::Signature::from_byte_array(sig_bytes),
+            &sighash,
+            &output_key,
+        )
+        .map_err(|e| {
+            TxError::SigningFailed(format!(
+                "completed CET signature does not verify under the \
+                 tweaked aggregate key: {e}"
+            ))
+        })
+}
+
 /// Build the DLC refund transaction: spends the funding output and
 /// returns each side's collateral `C`, minus that side's explicit fee
 /// share, once `refund_locktime` passes.
@@ -6790,6 +6893,125 @@ mod tests {
             100,
             &presigned,
             &wrong_sig,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn verify_completed_cet_gates_the_received_settlement() {
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0xa1; 32],
+            [0xa2; 32],
+        )
+        .expect("whole grid pre-signs");
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[120].payout,
+        )
+        .expect("attestation secret exists");
+        let completed = complete_cet(
+            &presigned[120],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .expect("attested CET completes");
+
+        // The genuine finalized CET passes with no secrets.
+        assert!(
+            verify_completed_cet(&completed, &terms, 120, funding_outpoint(), &funding, 200,)
+                .is_ok()
+        );
+
+        // Claimed as the neighbouring step: refused even though the
+        // witness is valid for step 120.
+        assert!(
+            verify_completed_cet(&completed, &terms, 121, funding_outpoint(), &funding, 200,)
+                .is_err()
+        );
+        // A different agreed fee than the one baked in: refused.
+        assert!(
+            verify_completed_cet(&completed, &terms, 120, funding_outpoint(), &funding, 201,)
+                .is_err()
+        );
+        // Zero agreed fee: refused as non-relaying.
+        assert!(
+            verify_completed_cet(&completed, &terms, 120, funding_outpoint(), &funding, 0,)
+                .is_err()
+        );
+        // Another vault's terms / wrong funding outpoint: refused.
+        assert!(verify_completed_cet(
+            &completed,
+            &sateur_prototype(),
+            120,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .is_err());
+        let mut wrong_outpoint = funding_outpoint();
+        wrong_outpoint.vout += 1;
+        assert!(
+            verify_completed_cet(&completed, &terms, 120, wrong_outpoint, &funding, 200,).is_err()
+        );
+
+        // One satoshi shaved from the user into the fee.
+        let mut shaved = completed.clone();
+        shaved.output[0].value = Amount::from_sat(shaved.output[0].value.to_sat() - 1);
+        assert!(
+            verify_completed_cet(&shaved, &terms, 120, funding_outpoint(), &funding, 200,).is_err()
+        );
+        // Payout redirected to another script.
+        let mut redirected = completed.clone();
+        redirected.output[0].script_pubkey =
+            payout_script_pubkey(&pubkey_of(&secret(9)).serialize()).expect("payout script works");
+        assert!(
+            verify_completed_cet(&redirected, &terms, 120, funding_outpoint(), &funding, 200,)
+                .is_err()
+        );
+        // Unsigned, corrupted signature, and a 65-byte witness
+        // carrying an explicit sighash byte: all refused.
+        let mut unsigned = completed.clone();
+        unsigned.input[0].witness = Default::default();
+        assert!(
+            verify_completed_cet(&unsigned, &terms, 120, funding_outpoint(), &funding, 200,)
+                .is_err()
+        );
+        let mut corrupted = completed.clone();
+        let mut sig = corrupted.input[0].witness[0].to_vec();
+        sig[40] ^= 1;
+        corrupted.input[0].witness = bitcoin::Witness::from_slice(&[sig]);
+        assert!(
+            verify_completed_cet(&corrupted, &terms, 120, funding_outpoint(), &funding, 200,)
+                .is_err()
+        );
+        let mut explicit_sighash = completed.clone();
+        let mut sig65 = explicit_sighash.input[0].witness[0].to_vec();
+        sig65.push(0x01);
+        explicit_sighash.input[0].witness = bitcoin::Witness::from_slice(&[sig65]);
+        assert!(verify_completed_cet(
+            &explicit_sighash,
+            &terms,
+            120,
+            funding_outpoint(),
+            &funding,
+            200,
         )
         .is_err());
     }

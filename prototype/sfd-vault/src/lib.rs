@@ -36,7 +36,7 @@ pub use tx::{
     payout_script_pubkey, presign_all_cets, refund_tx, roll_tx, roll_withdraw_tx,
     sign_cet_tx_adaptor, sign_cet_tx_adaptor_point, sign_refund_tx, sign_roll_as_party,
     sign_roll_tx, sign_roll_withdraw_as_party, sign_roll_withdraw_tx, tap_tweak,
-    taproot_output_key, taproot_output_key_manual, tweaked_aggregate_pubkey,
+    taproot_output_key, taproot_output_key_manual, tweaked_aggregate_pubkey, verify_completed_cet,
     verify_final_funding_tx, verify_funding_psbt, verify_presigned_cets, verify_signed_refund,
     verify_signed_roll, verify_signed_roll_withdraw, FundingInput, PresignedCet, PresignedSetup,
     RollParty, TxError, VaultPartialSignatures, VaultPubNonces, VaultSigningSession,

@@ -303,6 +303,18 @@ prototype/
   `SIGHASH_DEFAULT` over BIP 341). Weaker sighash bytes and other
   witness programs (P2WSH) refused by name; unsigned/half-signed,
   RBF sequence, swapped witnesses, foreign pubkey refused.
+- **Completed-CET verification done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_completed_cet`, 1 test — 79 Rust
+  total): `complete_cet` gated the CET it completes itself, but a
+  finalized settlement arriving as raw hex from the counterparty
+  had no gate — neighbouring step, 1-sat fee shave, redirected
+  payout, or a 65-byte explicit-sighash witness would surface only
+  at consensus, or settle at a price the oracle never attested.
+  Secret-free: agreed CET re-derived from terms, attested step,
+  funding outpoint, and agreed fee (capped at the HP share, zero
+  refused); witness-stripped received tx must equal it exactly;
+  witness exactly one 64-byte `SIGHASH_DEFAULT` signature verifying
+  under the tweaked aggregate key.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If
