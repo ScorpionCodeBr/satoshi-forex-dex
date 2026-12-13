@@ -170,6 +170,44 @@ class LifecycleError(ValueError):
     """A lifecycle transition the ledger must refuse."""
 
 
+def strict_json_loads(text, what="JSON"):
+    """Parse JSON the way an audit trail needs it parsed.
+
+    Python's default parser is last-wins on duplicate object names
+    and accepts the non-JSON constants NaN/Infinity/-Infinity.
+    RFC 8259 section 4 says names SHOULD be unique and behaviour
+    with duplicates is unpredictable -- other readers keep the
+    first pair or all of them. For a hash-chained ledger that
+    means the file bytes do not determine one record: a line
+    carrying ``"kind": "transfer"`` before ``"kind": "mint"``
+    loaded here as a mint with no flag (reproduced), while a
+    first-wins reader audits a transfer. Duplicate names at any
+    depth and non-JSON constants are therefore refused, and a
+    malformed text is a LifecycleError, not a raw decode error.
+    """
+    def no_duplicates(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise LifecycleError(
+                    f"{what} carries duplicate key {key!r}; refusing "
+                    "an ambiguous record")
+            obj[key] = value
+        return obj
+
+    def no_constants(name):
+        raise LifecycleError(
+            f"{what} carries non-JSON constant {name}; refusing")
+
+    try:
+        return json.loads(text, object_pairs_hook=no_duplicates,
+                          parse_constant=no_constants)
+    except LifecycleError:
+        raise
+    except (ValueError, TypeError) as exc:
+        raise LifecycleError(f"{what} is not valid JSON: {exc}") from exc
+
+
 # --- Integer vault math (mirror of sfd-vault terms.rs / cet.rs) -----
 
 def collateral_sats(p0_cents, mint_cents):
@@ -282,7 +320,14 @@ def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
 # --- Ledger ----------------------------------------------------------
 
 def _canonical(entry):
-    return json.dumps(entry, sort_keys=True, separators=(",", ":")).encode()
+    # allow_nan=False: the writer must never emit the non-JSON
+    # constants strict_json_loads refuses on the way back in.
+    try:
+        return json.dumps(entry, sort_keys=True, separators=(",", ":"),
+                          allow_nan=False).encode()
+    except ValueError as exc:
+        raise LifecycleError(
+            f"ledger entry is not strict JSON: {exc}") from exc
 
 
 def _check_no_secrets(obj):
@@ -327,9 +372,11 @@ class Ledger:
         self.path = Path(path)
         self.entries = []
         if self.path.exists():
-            for line in self.path.read_text().splitlines():
+            for lineno, line in enumerate(
+                    self.path.read_text().splitlines(), start=1):
                 if line.strip():
-                    self.entries.append(json.loads(line))
+                    self.entries.append(strict_json_loads(
+                        line, f"ledger line {lineno}"))
             self._verify_chain()
 
     def _verify_chain(self):
@@ -357,7 +404,8 @@ class Ledger:
         entry["entry_hash"] = hashlib.sha256(_canonical(entry)).hexdigest()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a") as fh:
-            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+            fh.write(json.dumps(entry, sort_keys=True,
+                                allow_nan=False) + "\n")
         self.entries.append(entry)
         return entry
 

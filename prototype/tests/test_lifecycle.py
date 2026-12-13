@@ -182,6 +182,43 @@ class LifecycleTest(unittest.TestCase):
         with self.assertRaises(lifecycle.LifecycleError):
             self.ledger.append({"kind": "mint", "secret_hex": "00"})
 
+    def test_ledger_load_refuses_ambiguous_json(self):
+        # The hash chain judges the parsed record, but Python's
+        # parser is last-wins on duplicate names: a line carrying
+        # "kind": "transfer" before the real pin loaded as the pin
+        # with no flag (reproduced), while a first-wins reader
+        # audits a transfer -- the file bytes did not determine
+        # one record. Duplicate names at any depth, the non-JSON
+        # constants Python accepts (NaN/Infinity), and malformed
+        # lines now refuse at load as LifecycleError; the writer
+        # refuses to emit a NaN entry in the first place.
+        line = self.path.read_text().strip()
+        cases = [
+            '{"kind": "transfer", ' + line[1:],
+            line[:-1] + ', "settlement": {"user_sats": 1, '
+                        '"user_sats": 2}}',
+            line[:-1] + ', "oracle_signed_at": NaN}',
+            line[:-1] + ', "oracle_signed_at": Infinity}',
+            "{not json",
+        ]
+        for i, text in enumerate(cases):
+            bad = Path(self.tmp.name) / f"ambiguous-{i}.jsonl"
+            bad.write_text(text + "\n")
+            with self.assertRaises(lifecycle.LifecycleError,
+                                   msg=text):
+                lifecycle.Ledger(bad)
+        before = self.path.read_text()
+        with self.assertRaises(lifecycle.LifecycleError):
+            self.ledger.append({"kind": "mint",
+                                "p0_cents": float("nan")})
+        self.assertEqual(self.path.read_text(), before)
+        # The attestation-file reader the CLI uses is the same
+        # strict parser.
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.strict_json_loads(
+                '{"signed_at": 1, "signed_at": 2}',
+                "attestation file")
+
     def test_cet_grid_deviation_is_recorded(self):
         vault = self.mint_usd()
         # 91,000 is between CET steps; payout is the nearest CET's,

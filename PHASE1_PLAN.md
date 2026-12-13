@@ -100,7 +100,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion, roll builder/signer + received-roll verification, received funding-PSBT verification (built, 67 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
-    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 30 tests)
+    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 31 tests)
     cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
     runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 10 tests)
 ```
@@ -515,6 +515,24 @@ endpoint to answer validly (`corroborated`, with
 labels or bases are refused so one endpoint listed twice is
 not corroboration, and the preflight re-derives that `sources`
 covers every known endpoint.
+Strict JSON load landed 2026-12-13 (1 more WP4 test, 68 total;
+1 more oracle test, 31 total): every re-derivation above judges
+the parsed record, but Python's parser is last-wins on duplicate
+object names (RFC 8259 section 4 leaves that behaviour
+unpredictable), so a ledger line carrying `"kind": "transfer"`
+before the real pin loaded as the pin with no flag, and the
+oracle's used-nonce registry carrying the burned book first and
+an empty `"used_nonce_pubkeys": {}` second loaded as an empty
+registry -- un-burning a nonce, after which a second reveal
+recovers the oracle key, both reproduced before the fix. Ledger
+lines, CLI attestation files, and the registry now parse
+strictly (duplicate names at any depth and the non-JSON
+NaN/Infinity constants refused, malformed text a named error,
+the writer refuses to emit NaN), and the registry must carry
+exactly its writer's shape with canonical lowercase even-y nonce
+keys -- an uppercase key would never match the announcement key
+`attest` looks up -- and object records; anything else refuses
+before any reveal, file untouched.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a

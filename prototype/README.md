@@ -194,6 +194,15 @@ prototype/
   balance and shortfall but never reads ready, duplicate
   endpoint labels/bases are refused, and the preflight
   re-derives that `sources` covers every known endpoint.
+  Strict JSON load 2026-12-13 (68 WP4 + 31 oracle tests): the
+  parser was last-wins on duplicate names, so a ledger line
+  hiding `"kind": "transfer"` before the real pin loaded as the
+  pin, and a used-nonce registry with an empty book written
+  second loaded empty -- un-burning a nonce toward a second,
+  key-recovering reveal (both reproduced); ledger lines, CLI
+  attestation files, and the registry now refuse duplicate
+  names at any depth and NaN/Infinity, and the registry must
+  match its writer's exact shape with canonical nonce keys.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

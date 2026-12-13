@@ -104,7 +104,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida, verificação do PSBT de financiamento recebido (construído, 67 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 30 testes)
+    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 31 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
     runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 10 testes)
 ```
@@ -564,6 +564,27 @@ quem não respondeu), rótulos ou bases de endpoint duplicados
 são recusados para que um endpoint listado duas vezes não seja
 corroboração, e o preflight re-deriva que `sources` cobre
 todos os endpoints conhecidos.
+Leitura JSON estrita em 2026-12-13 (mais 1 teste no WP4, 68 no
+total; mais 1 teste no oráculo, 31 no total): cada re-derivação
+acima julga o registro já interpretado, mas o parser do Python
+fica com o último valor em nomes de objeto duplicados (a seção
+4 do RFC 8259 deixa esse comportamento imprevisível), então uma
+linha do livro-razão carregando `"kind": "transfer"` antes do
+pin real carregava como o pin sem nenhuma marcação, e o
+registro de nonces usados do oráculo carregando o livro
+queimado primeiro e um `"used_nonce_pubkeys": {}` vazio depois
+carregava como registro vazio — desqueimando um nonce, após o
+que uma segunda revelação recupera a chave do oráculo, ambos
+reproduzidos antes da correção. Linhas do livro-razão, arquivos
+de atestação do CLI e o registro agora são interpretados de
+forma estrita (nomes duplicados em qualquer profundidade e as
+constantes não-JSON NaN/Infinity recusados, texto malformado
+como erro nomeado, o escritor recusa emitir NaN), e o registro
+precisa carregar exatamente o formato do seu escritor, com
+chaves de nonce canônicas em minúsculas e y par — uma chave em
+maiúsculas nunca casaria com a chave do anúncio que `attest`
+procura — e registros-objeto; qualquer outra coisa recusa antes
+de qualquer revelação, arquivo intacto.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API

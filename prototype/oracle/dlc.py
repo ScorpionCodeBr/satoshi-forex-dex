@@ -264,14 +264,67 @@ def outcome_adaptor_point(ann, message):
     return (prefix + point[0].to_bytes(32, "big")).hex()
 
 
+def _strict_json_loads(text, what):
+    """Parse JSON refusing duplicate names and non-JSON constants.
+
+    Python's default parser is last-wins on duplicate object
+    names (RFC 8259 section 4 leaves that behaviour
+    unpredictable). In the used-nonce registry that is not a
+    cosmetic ambiguity: a file carrying the burned-nonce book
+    first and an empty ``"used_nonce_pubkeys": {}`` second loaded
+    as an empty registry (reproduced), so the next attestation
+    under a burned nonce would reveal a second secret and
+    recover the oracle key. Duplicate names at any depth and
+    NaN/Infinity constants refuse instead.
+    """
+    def no_duplicates(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(
+                    f"{what} carries duplicate key {key!r}; refusing "
+                    "an ambiguous record")
+            obj[key] = value
+        return obj
+
+    def no_constants(name):
+        raise ValueError(f"{what} carries non-JSON constant {name}; "
+                         "refusing")
+
+    try:
+        return json.loads(text, object_pairs_hook=no_duplicates,
+                          parse_constant=no_constants)
+    except ValueError as exc:
+        if "duplicate key" in str(exc) or "non-JSON" in str(exc):
+            raise
+        raise ValueError(f"{what} is not valid JSON: {exc}") from exc
+
+
 def _load_registry(registry_path):
     if not os.path.exists(registry_path):
         return {"used_nonce_pubkeys": {}}
     with open(registry_path, encoding="utf-8") as fh:
-        registry = json.load(fh)
-    if not isinstance(registry.get("used_nonce_pubkeys"), dict):
-        raise ValueError("used-nonce registry is malformed; refusing "
-                         "to attest rather than risk a second reveal")
+        registry = _strict_json_loads(fh.read(), "used-nonce registry")
+    # Exact writer shape, judged strictly: anything else is a
+    # hand edit or corruption of the one record standing between
+    # a burned nonce and a second reveal, so it refuses rather
+    # than being read leniently. A non-object file used to crash
+    # with AttributeError; an uppercase or otherwise
+    # non-canonical nonce key would never match the lowercase
+    # announcement key `attest` looks up, silently un-burning
+    # that nonce; a non-object entry crashed the reuse message.
+    malformed = ValueError(
+        "used-nonce registry is malformed; refusing to attest "
+        "rather than risk a second reveal")
+    if not isinstance(registry, dict) \
+            or set(registry) != {"used_nonce_pubkeys"} \
+            or not isinstance(registry["used_nonce_pubkeys"], dict):
+        raise malformed
+    for nonce_hex, record in registry["used_nonce_pubkeys"].items():
+        if _parse_even_pubkey(nonce_hex) is None \
+                or nonce_hex != bytes.fromhex(nonce_hex).hex() \
+                or not isinstance(record, dict):
+            raise malformed
     return registry
 
 
@@ -296,7 +349,8 @@ def _burn_nonce(registry_path, ann, message):
     }
     tmp_path = registry_path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(registry, fh, indent=2, sort_keys=True)
+        json.dump(registry, fh, indent=2, sort_keys=True,
+                  allow_nan=False)
         fh.write("\n")
     os.replace(tmp_path, registry_path)
 

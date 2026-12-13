@@ -141,6 +141,46 @@ class AttestationTest(unittest.TestCase):
                                price_bps=bps, user_sats=user, hp_sats=hp,
                                registry_path=registry)
 
+    def test_registry_refuses_ambiguous_or_malformed_files(self):
+        # The registry is the only record standing between a
+        # burned nonce and a second reveal, but it was parsed
+        # last-wins: a file carrying the burned book first and an
+        # empty "used_nonce_pubkeys": {} second loaded as an
+        # empty registry (reproduced), un-burning the nonce. A
+        # non-object file crashed with AttributeError, and an
+        # uppercase nonce key would never match the lowercase
+        # announcement key attest looks up. All refuse as
+        # ValueError before any reveal; the honest registry the
+        # writer emits still loads and still refuses reuse.
+        ann = announcement()
+        nonce = ann["nonce_pubkey"]
+        cases = [
+            '{"used_nonce_pubkeys": {"%s": {"event_id": "e1"}}, '
+            '"used_nonce_pubkeys": {}}' % nonce,
+            '{"used_nonce_pubkeys": {"%s": {"event_id": "e1"}, '
+            '"%s": {}}}' % (nonce, nonce),
+            "[]",
+            "null",
+            '{"used_nonce_pubkeys": {}, "extra": {}}',
+            '{"used_nonce_pubkeys": {"%s": {"event_id": "e1"}}}' % (
+                nonce.upper()),
+            '{"used_nonce_pubkeys": {"%s": "burned"}}' % nonce,
+            '{"used_nonce_pubkeys": {"zz": {}}}',
+            '{"used_nonce_pubkeys": {"%s": {"attested_at": NaN}}}'
+            % nonce,
+        ]
+        for text in cases:
+            with tempfile.TemporaryDirectory() as tmp:
+                registry = Path(tmp) / "used.json"
+                registry.write_text(text)
+                with self.assertRaises(ValueError, msg=text):
+                    dlc.attest(ann, secret(3), secret(4), step=120,
+                               price_bps=11_000, user_sats=101_010,
+                               hp_sats=121_212,
+                               registry_path=str(registry))
+                # Refused before the burn/reveal: file untouched.
+                self.assertEqual(registry.read_text(), text)
+
     def test_two_reveals_would_recover_the_oracle_key(self):
         # Why the registry exists, measured: bypassing it (two
         # registries, as two careless operators would) and solving

@@ -142,8 +142,9 @@ def main(argv=None):
                 hp_pubkey=bytes.fromhex(args.hp_pubkey),
                 created_at=int(time.time()) if args.created_at is None
                 else args.created_at,
-                attestation=(json.loads(
-                    Path(args.attestation).read_text())
+                attestation=(lifecycle.strict_json_loads(
+                    Path(args.attestation).read_text(),
+                    "attestation file")
                     if args.attestation else None),
                 oracle_pubkey=(bytes.fromhex(args.oracle_pubkey)
                                if args.oracle_pubkey else None),
@@ -156,7 +157,8 @@ def main(argv=None):
         elif args.cmd == "status":
             _print(ledger.status())
         else:
-            attestation = json.loads(Path(args.attestation).read_text())
+            attestation = lifecycle.strict_json_loads(
+                Path(args.attestation).read_text(), "attestation file")
             fn = lifecycle.settle if args.cmd == "settle" else lifecycle.roll
             entry = fn(ledger, vault_id=args.vault_id,
                        attestation=attestation,
