@@ -20,7 +20,9 @@
 #                 every confirmed UTXO counted in the contents
 #                 and inclusion bindings, every listed UTXO
 #                 counted spendable at the tip (no immature
-#                 coinbase), no outpoint in both
+#                 coinbase) and final in its claimed block (no
+#                 locktime at or above that block), no outpoint
+#                 in both
 #                 wallets, one block identity across both, and
 #                 no confirmed UTXO above any answering tip --
 #                 never from the claimed "ready" flag alone.
@@ -238,7 +240,9 @@ def check_funding(utxo_status=chainview.utxo_status):
                     or not _is_int(w.get("utxos_mature_bound"), 0,
                                    chainview.MAX_UTXOS) \
                     or w["utxos_mature_bound"] \
-                    < len(confirmed_utxos) + len(mempool_utxos):
+                    < len(confirmed_utxos) + len(mempool_utxos) \
+                    or w.get("utxos_final_bound") \
+                    != len(confirmed_utxos):
                 raise ValueError(f"inconsistent figures for {name}")
             detail[name] = {"address": w["address"],
                             "confirmed_sats": confirmed,
@@ -251,6 +255,8 @@ def check_funding(utxo_status=chainview.utxo_status):
                                 w["utxos_unspent_bound"],
                             "utxos_mature_bound":
                                 w["utxos_mature_bound"],
+                            "utxos_final_bound":
+                                w["utxos_final_bound"],
                             "shortfall_sats": shortfall,
                             "source": w["source"],
                             "sources": dict(sources),

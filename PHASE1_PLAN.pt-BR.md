@@ -1014,6 +1014,29 @@ carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
 mempool.space deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
+Amarração de finalidade do locktime concluída em 2026-12-14
+(mais 1 teste WP4, 93 no total): a amarração de cabeçalho
+fixava o locktime acordado, mas ninguém julgava o bloco
+alegado contra ele — uma transação em forma de reembolso
+(locktime de vencimento, sequence `0xfffffffe`, expectativas
+de cabeçalho exatas) "confirmada" cem blocos antes da altura
+do seu locktime lia pronta, uma confirmação que o consenso
+nunca produz (`IsFinalTx` não minera transação não final, e um
+locktime de altura é a última altura inválida). Cada transação
+confirmada que a visão da cadeia amarra — a própria transação,
+um gastador alegado, a transação de um UTXO listado — agora
+precisa ser final no bloco alegado: locktime de altura abaixo
+da altura do bloco, locktime de carimbo de tempo abaixo do
+tempo do bloco alegado (o tempo mediano passado abaixo do qual
+ele precisa ficar fica abaixo do carimbo do cabeçalho).
+Locktime 0 e entradas todas `SEQUENCE_FINAL` não são afetados,
+uma transação de mempool não é julgada, e `utxos_final_bound`
+conta o lado dos UTXOs para o preflight do WP5 re-derivar.
+Checagem ao vivo em 2026-12-14: o blockstream.info na ponta
+335169 reporta as duas carteiras do SFD com 0 sats e 0 UTXOs
+amarrados, o mempool.space deu timeout, exit 3 — o bloqueio do
+faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

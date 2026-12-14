@@ -30,7 +30,8 @@ def _dsha256(data):
 
 
 def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
-                  confirmed=True, coinbase=False):
+                  confirmed=True, coinbase=False, locktime=0,
+                  sequence=0xFFFFFFFF):
     """Real transactions (and one real block) behind UTXO entries.
 
     specs is a list of transactions, each a list of (address,
@@ -52,14 +53,14 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
                                  + bytes([index]))
                    + (0).to_bytes(4, "little"))
         raw = (2).to_bytes(4, "little") + b"\x01" + prevout \
-            + b"\x00\xff\xff\xff\xff" \
+            + b"\x00" + sequence.to_bytes(4, "little") \
             + bytes([len(outputs)])
         for address, value in outputs:
             script = bytes.fromhex(
                 chainview.script_pubkey_hex(address))
             raw += value.to_bytes(8, "little") \
                 + bytes([len(script)]) + script
-        raw += (0).to_bytes(4, "little")
+        raw += locktime.to_bytes(4, "little")
         txs.append((_dsha256(raw)[::-1].hex(), raw.hex()))
     # Merkle tree (duplicate-last pairing), proof per transaction.
     leaves = [bytes.fromhex(txid)[::-1] for txid, _ in txs]
@@ -1871,6 +1872,114 @@ class TxStatusTest(unittest.TestCase):
                                    require_unspent_vout=0)
         self.assertFalse(view["corroborated"])
         self.assertFalse(view["ready"])
+
+    def test_confirmed_before_its_locktime_never_reads_ready(self):
+        # Header binding pinned the agreed locktime, but nobody
+        # judged the claimed block against it: a refund-shaped
+        # transaction (locktime 200, sequence 0xfffffffe, exact
+        # header expectations) "confirmed" at height 100 read
+        # ready (reproduced 2026-12-14), a confirmation
+        # consensus never produces -- IsFinalTx mines no
+        # non-final transaction, and a height locktime is the
+        # last invalid height. The transaction itself, a claimed
+        # spender, and a listed UTXO's transaction must all be
+        # final in their claimed block.
+        def refund(locktime, sequence=0xFFFFFFFE, confirmed=True):
+            tx = tx_payload(confirmed=confirmed, block_height=100)
+            tx["locktime"] = locktime
+            tx["vin"][0]["sequence"] = sequence
+            return tx
+
+        for locktime in (100, 200):
+            tx = refund(locktime)
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "locktime"):
+                chainview.tx_status(
+                    txid_of(tx), fetch=tx_fetch(tx=tx, tip=105),
+                    expected_locktime=locktime,
+                    expected_sequences=[0xFFFFFFFE])
+        # Timestamp locktime at the claimed block time: the
+        # median time past sits below the header timestamp, so
+        # it was not final there either.
+        tx = refund(1_700_000_000)
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "locktime"):
+            chainview.tx_status(txid_of(tx),
+                                fetch=tx_fetch(tx=tx, tip=105))
+        # One height past the locktime it is final and ready;
+        # SEQUENCE_FINAL disables the locktime entirely; a
+        # mempool refund is not judged, only not ready.
+        tx = refund(99)
+        view = chainview.tx_status(
+            txid_of(tx), fetch=tx_fetch(tx=tx, tip=105),
+            expected_locktime=99,
+            expected_sequences=[0xFFFFFFFE])
+        self.assertTrue(view["ready"])
+        tx = refund(200, sequence=0xFFFFFFFF)
+        view = chainview.tx_status(
+            txid_of(tx), fetch=tx_fetch(tx=tx, tip=105))
+        self.assertTrue(view["ready"])
+        tx = refund(200, confirmed=False)
+        view = chainview.tx_status(
+            txid_of(tx), fetch=tx_fetch(tx=tx, tip=105))
+        self.assertTrue(view["corroborated"])
+        self.assertFalse(view["ready"])
+
+        # A claimed spender confirmed before its own locktime
+        # fails every endpoint the same way.
+        spender = spender_payload(TXID, 0, locktime=200)
+        spender["vin"][0]["sequence"] = 0xFFFFFFFE
+        spender_txid = txid_of(spender)
+        status = {"confirmed": True, "block_height": 101,
+                  "block_hash": block_header(
+                      spender_txid, 1_700_000_600)[1],
+                  "block_time": 1_700_000_600}
+        outspends = [{"spent": True, "txid": spender_txid,
+                      "vin": 0, "status": status},
+                     {"spent": False}]
+        base_fetch = tx_fetch(outspends=outspends)
+
+        def fetch(url):
+            if url.endswith(f"/tx/{spender_txid}/hex"):
+                return serialize_tx(spender)[0].hex()
+            return base_fetch(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "locktime"):
+            chainview.tx_status(TXID, fetch=fetch,
+                                require_unspent_vout=0)
+
+        # And a listed UTXO whose transaction confirmed before
+        # its locktime fails that endpoint; final in its block,
+        # it reads ready with the finality count bound.
+        need = chainview.FUNDING_NEED_SATS
+
+        def utxo_view(locktime, sequence=0xFFFFFFFE):
+            (entries,), serve = make_utxo_txs(
+                [[(ADDR, need)]], height=335_000,
+                locktime=locktime, sequence=sequence)
+            claimed = entries[0]["status"]["block_hash"]
+
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_000
+                if "/block-height/" in url:
+                    return claimed
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return chainview.address_utxos(ADDR, fetch=fetch)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "locktime"):
+            utxo_view(335_000)
+        view = utxo_view(334_999)
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["utxos_final_bound"], 1)
+        view = utxo_view(335_100, sequence=0xFFFFFFFF)
+        self.assertTrue(view["ready"])
 
 
 if __name__ == "__main__":

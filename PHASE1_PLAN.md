@@ -908,6 +908,27 @@ at tip 335165/335166 reports both SFD wallets at 0 sats with 0
 bound UTXOs, mempool.space timed out, exit 3 -- the faucet
 blocker is unchanged.
 
+Locktime finality binding landed 2026-12-14 (1 more WP4 test,
+93 total): header binding pinned the agreed locktime, but
+nobody judged the claimed block against it -- a refund-shaped
+transaction (maturity locktime, sequence `0xfffffffe`, exact
+header expectations) "confirmed" a hundred blocks before its
+locktime height read ready, a confirmation consensus never
+produces (`IsFinalTx` mines no non-final transaction, and a
+height locktime is the last invalid height). Every confirmed
+transaction the chain view binds -- the transaction itself, a
+claimed spender, a listed UTXO's transaction -- must now be
+final in its claimed block: a height locktime below the block
+height, a timestamp locktime below the claimed block time
+(the median time past it must sit below sits below the header
+timestamp). Locktime 0 and all-`SEQUENCE_FINAL` inputs are
+unaffected, a mempool transaction is not judged, and
+`utxos_final_bound` counts the UTXO side for the WP5 preflight
+to re-derive. Live check 2026-12-14: blockstream.info at tip
+335169 reports both SFD wallets at 0 sats with 0 bound UTXOs,
+mempool.space timed out, exit 3 -- the faucet blocker is
+unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

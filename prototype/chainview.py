@@ -252,6 +252,26 @@
 # unaffected: maturity is a coinbase rule, not a confirmation
 # rule for every payment.
 #
+# Header binding still did not say the locktime had been
+# reached: a refund-shaped transaction -- agreed maturity
+# locktime, sequence 0xfffffffe, exact inputs and outputs --
+# "confirmed" a hundred blocks BEFORE its locktime height read
+# ready, because nobody judged the claimed block against the
+# locktime the header binding had just pinned (reproduced
+# 2026-12-14). Consensus never mines a non-final transaction:
+# with any sequence below SEQUENCE_FINAL, a height-type
+# locktime (below 500,000,000) must sit below the block height
+# (it is the last invalid height), and a timestamp-type
+# locktime must sit below the block's median time past, which
+# the header timestamp itself must exceed -- so a timestamp
+# locktime at or above the claimed block time is non-final in
+# that block too. Every confirmed transaction this view binds
+# (the transaction itself, a claimed spender, a listed UTXO's
+# transaction) must now be final in its claimed block; a
+# locktime-0 or all-final-sequence transaction is unaffected,
+# and a mempool transaction is not judged -- not yet final is
+# exactly what mempool means.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -292,6 +312,11 @@ MAX_MONEY_SATS = 21_000_000 * 100_000_000
 # block, i.e. once it carries this many confirmations the next
 # block may spend it.
 COINBASE_MATURITY = 100
+
+# nLockTime below this is a block height, at or above it a Unix
+# timestamp; SEQUENCE_FINAL on every input disables it entirely.
+LOCKTIME_THRESHOLD = 500_000_000
+SEQUENCE_FINAL = 0xFFFFFFFF
 
 
 class ChainViewError(Exception):
@@ -685,6 +710,38 @@ def _verify_block_ancestry(fetch, base, label, records):
                 "confirmed block is not in its best chain")
 
 
+def _check_final_in_block(locktime, sequences, status, txid, what):
+    """A confirmed transaction must be final in its claimed block.
+
+    Consensus (IsFinalTx) never mines a non-final transaction:
+    locktime 0, or SEQUENCE_FINAL on every input, is always
+    final; otherwise a height-type locktime is the last invalid
+    height and must sit below the block height, and a
+    timestamp-type locktime must sit below the median time past
+    the header timestamp must exceed, so at or above the claimed
+    block time it is non-final in that block. A confirmed status
+    violating this is a block no chain produces. Raises
+    ChainViewError; mempool statuses are the caller's to skip.
+    """
+    if locktime == 0 or all(s == SEQUENCE_FINAL for s in sequences):
+        return
+    if locktime < LOCKTIME_THRESHOLD:
+        if locktime >= status["block_height"]:
+            raise ChainViewError(
+                f"{what} {txid} carries height locktime "
+                f"{locktime} but is claimed confirmed at height "
+                f"{status['block_height']}; consensus never "
+                "mines a transaction before its locktime, so "
+                "the claimed block cannot contain it")
+    elif locktime >= status["block_time"]:
+        raise ChainViewError(
+            f"{what} {txid} carries timestamp locktime "
+            f"{locktime} but is claimed confirmed in a block "
+            f"timestamped {status['block_time']}; the median "
+            "time past that block must exceed sits below its "
+            "timestamp, so the transaction was not final there")
+
+
 def parse_utxos(payload, address):
     """Validate an Esplora /address/<addr>/utxo payload.
 
@@ -794,7 +851,9 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     must be spendable at that endpoint's tip -- an immature
     coinbase output (under COINBASE_MATURITY confirmations)
     fails that endpoint instead of funding from a coin
-    consensus will not let move yet. Readiness requires
+    consensus will not let move yet, and a confirmed coin's
+    transaction must be final in its claimed block (no locktime
+    at or above that block). Readiness requires
     every endpoint to answer and all to agree on the confirmed
     set exactly -- a lone
     or disagreeing answer still reports the conservative
@@ -890,6 +949,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
             conservative["utxos_unspent_bound"],
         "utxos_mature_bound":
             conservative["utxos_mature_bound"],
+        "utxos_final_bound":
+            conservative["utxos_final_bound"],
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
@@ -1392,7 +1453,10 @@ def _bind_utxos(utxos, address, fetch, base, tip):
     must be spendable at `tip`: a coinbase output needs
     COINBASE_MATURITY confirmations before the next block may
     spend it, and a coinbase-shaped mempool UTXO is a shape no
-    chain produces. Raw transactions,
+    chain produces; and a confirmed UTXO's transaction must be
+    final in its claimed block -- a locktime at or above that
+    block's height (or timestamp) is a confirmation consensus
+    never produces. Raw transactions,
     proofs, headers, and outspends are fetched once per
     distinct txid/block however many outputs of it the wallet
     holds. Returns the bound counts: UTXOs bound to contents,
@@ -1402,7 +1466,7 @@ def _bind_utxos(utxos, address, fetch, base, tip):
     script = script_pubkey_hex(address)
     raw_cache, proof_cache, header_cache = {}, {}, {}
     outspends_cache = {}
-    bound = inclusions = unspent = mature = 0
+    bound = inclusions = unspent = mature = final = 0
     for entry in utxos["confirmed"] + utxos["mempool"]:
         txid = entry["txid"]
         if txid not in raw_cache:
@@ -1472,10 +1536,17 @@ def _bind_utxos(utxos, address, fetch, base, tip):
              "block_time": entry["block_time"]},
             proof_cache[txid], header_cache[block_hash])
         inclusions += 1
+        raw = raw_cache[txid]
+        _check_final_in_block(
+            raw["locktime"],
+            [i["sequence"] for i in raw["inputs"]],
+            entry, txid, "listed utxo transaction")
+        final += 1
     return {"utxos_bound": bound,
             "utxo_inclusions_bound": inclusions,
             "utxos_unspent_bound": unspent,
-            "utxos_mature_bound": mature}
+            "utxos_mature_bound": mature,
+            "utxos_final_bound": final}
 
 
 def _bind_spenders(view, fetch, base, txid):
@@ -1513,6 +1584,11 @@ def _bind_spenders(view, fetch, base, txid):
                 "the transaction named")
         status = entry["status"]
         if status["confirmed"]:
+            raw = raw_cache[spender]
+            _check_final_in_block(
+                raw["locktime"],
+                [i["sequence"] for i in raw["inputs"]],
+                status, spender, "claimed spender")
             if spender not in proof_cache:
                 proof_cache[spender] = fetch(
                     f"{base}/tx/{spender}/merkle-proof")
@@ -1614,7 +1690,10 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     re-derive from coins an endpoint invented, and every
     claimed spender must spend exactly the outpoint it is
     claimed against (raw contents, plus inclusion when
-    confirmed), so "spent by this txid" is never pure claim.
+    confirmed), so "spent by this txid" is never pure claim,
+    and a confirmed transaction (or spender) must be final in
+    its claimed block, so a refund "confirmed" before its
+    maturity locktime is never ready either.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -1755,6 +1834,11 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             view = parse_tx(fetch(f"{base}/tx/{txid}"), txid)
             _bind_raw_tx(view, fetch(f"{base}/tx/{txid}/hex"),
                          txid)
+            if view["status"]["confirmed"]:
+                _check_final_in_block(
+                    view["locktime"],
+                    [i["sequence"] for i in view["inputs"]],
+                    view["status"], txid, "transaction")
             view["prevouts_bound"] = _bind_prevouts(
                 view, fetch, base, txid)
             view["inclusion"] = (
