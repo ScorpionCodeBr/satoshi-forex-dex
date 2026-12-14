@@ -1037,6 +1037,29 @@ Checagem ao vivo em 2026-12-14: o blockstream.info na ponta
 amarrados, o mempool.space deu timeout, exit 3 — o bloqueio do
 faucet continua o mesmo.
 
+Amarração de validade da transação bruta concluída em
+2026-12-14 (mais 1 teste WP4, 94 no total): a finalidade julgava
+o bloco alegado, mas os caminhos só-brutos nunca julgavam a
+própria transação — a transação de um UTXO listado gastando um
+prevout duas vezes, uma entrada coinbase ao lado de uma comum,
+uma coinbase com scriptSig vazio e saídas somando mais que
+toda a oferta (os 241.111 sats da carteira ao lado de uma
+segunda saída de `MAX_MONEY`) liam prontos exatamente na
+necessidade de financiamento. O `parse_raw_tx` agora aplica as
+regras de consenso sem contexto (`CheckTransaction`) a cada
+transação bruta que a visão da cadeia amarra — a de um UTXO, a
+de um gastador alegado, a de um prevout e a própria transação:
+sem entradas duplicadas (`bad-txns-inputs-duplicate`), prevout
+nulo só como a única entrada coinbase
+(`bad-txns-prevout-null`) com scriptSig de 2..100 bytes
+(`bad-cb-length`), e saídas somando no máximo `MAX_MONEY`
+(`bad-txns-txouttotal-toolarge`). Os fixtures coinbase de teste
+agora carregam um scriptSig real com a altura, em vez do vazio
+que o consenso rejeitaria. Checagem ao vivo em 2026-12-14: o
+blockstream.info na ponta 335170 reporta as duas carteiras do
+SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
+timeout, exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

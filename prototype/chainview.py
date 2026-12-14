@@ -272,6 +272,24 @@
 # and a mempool transaction is not judged -- not yet final is
 # exactly what mempool means.
 #
+# Finality still did not say the raw transaction is one
+# consensus accepts at all: a listed UTXO's transaction spending
+# the same prevout twice, a coinbase-shaped input beside an
+# ordinary one, a coinbase with an empty scriptSig, and a
+# transaction whose outputs total more than the whole supply
+# (the wallet's 241,111 sats beside a second output of
+# MAX_MONEY) all read ready (reproduced 2026-12-14) -- the JSON
+# payload path already refused some of these shapes, but the
+# raw-only paths (a UTXO's, a spender's, a prevout's
+# transaction) never judged them. parse_raw_tx now applies the
+# context-free CheckTransaction rules to every raw transaction
+# this view binds: no duplicate inputs
+# (bad-txns-inputs-duplicate, CVE-2018-17144), a null prevout
+# only as the sole coinbase input (bad-txns-prevout-null), a
+# coinbase scriptSig of 2..100 bytes
+# (bad-cb-length), and outputs totalling at most MAX_MONEY
+# (bad-txns-txouttotal-toolarge).
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -1295,6 +1313,12 @@ def parse_raw_tx(raw_hex, txid):
     original varint encodings preserved) must double-SHA256 to
     exactly `txid`; anything else is a different transaction
     than the one named, however exact its JSON payload reads.
+    The context-free consensus rules (CheckTransaction) hold
+    too: no duplicate inputs, a null prevout only as the sole
+    coinbase input with a 2..100-byte scriptSig, and outputs
+    totalling at most MAX_MONEY -- a transaction consensus
+    rejects cannot have created the coin, spent the output, or
+    be the settlement, however exact its claimed place reads.
     Returns the canonical fields the payload must agree with:
     version, locktime, inputs (outpoint + sequence, or coinbase),
     outputs (script + value), size, and weight.
@@ -1314,13 +1338,34 @@ def parse_raw_tx(raw_hex, txid):
     if not 1 <= input_count <= MAX_TX_IO:
         raise ChainViewError(
             f"raw transaction for {txid} has {input_count} inputs")
-    inputs = []
+    inputs, seen_outpoints = [], set()
     for _ in range(input_count):
         prev_hash = reader.take(32)
         prev_vout = reader.u32()
-        reader.varbytes()  # scriptSig: committed by the txid
+        script_sig = reader.varbytes()
         sequence = reader.u32()
+        if (prev_hash, prev_vout) in seen_outpoints:
+            raise ChainViewError(
+                f"raw transaction for {txid} spends "
+                f"{prev_hash[::-1].hex()}:{prev_vout} twice; "
+                "consensus rejects duplicate inputs "
+                "(bad-txns-inputs-duplicate), so this "
+                "transaction is in no block")
+        seen_outpoints.add((prev_hash, prev_vout))
         if prev_hash == b"\x00" * 32 and prev_vout == 0xFFFFFFFF:
+            if input_count != 1:
+                raise ChainViewError(
+                    f"raw transaction for {txid} carries a null "
+                    "prevout beside other inputs; consensus "
+                    "rejects it (bad-txns-prevout-null) -- a "
+                    "coinbase is the sole input or it is "
+                    "nothing")
+            if not 2 <= len(script_sig) <= 100:
+                raise ChainViewError(
+                    f"coinbase transaction for {txid} carries a "
+                    f"{len(script_sig)}-byte scriptSig; consensus "
+                    "requires 2..100 bytes (bad-cb-length), so "
+                    "this coinbase is in no block")
             inputs.append({"coinbase": True, "sequence": sequence})
         else:
             inputs.append({"txid": prev_hash[::-1].hex(),
@@ -1330,7 +1375,7 @@ def parse_raw_tx(raw_hex, txid):
     if not 1 <= output_count <= MAX_TX_IO:
         raise ChainViewError(
             f"raw transaction for {txid} has {output_count} outputs")
-    outputs = []
+    outputs, total_out = [], 0
     for _ in range(output_count):
         value = int.from_bytes(reader.take(8), "little",
                                signed=True)
@@ -1340,6 +1385,14 @@ def parse_raw_tx(raw_hex, txid):
             raise ChainViewError(
                 f"bad raw output for {txid}: value {value}, "
                 f"script {len(script)} bytes")
+        total_out += value
+        if total_out > MAX_MONEY_SATS:
+            raise ChainViewError(
+                f"raw transaction for {txid} pays out "
+                f"{total_out} sats in total, above the whole "
+                "supply; consensus rejects it "
+                "(bad-txns-txouttotal-toolarge), so this "
+                "transaction is in no block")
         outputs.append({"scriptpubkey": script.hex(),
                         "value_sats": value})
     vin_vout_end = reader.pos

@@ -18,7 +18,11 @@
 #                 per-endpoint "sources" figures with "source"
 #                 naming an endpoint that reported that minimum,
 #                 every confirmed UTXO counted in the contents
-#                 and inclusion bindings, every listed UTXO
+#                 (consensus-valid raw transaction: no duplicate
+#                 inputs, no null prevout beside other inputs,
+#                 coinbase scriptSig 2..100 bytes, outputs at
+#                 most MAX_MONEY in total) and inclusion
+#                 bindings, every listed UTXO
 #                 counted spendable at the tip (no immature
 #                 coinbase) and final in its claimed block (no
 #                 locktime at or above that block), no outpoint

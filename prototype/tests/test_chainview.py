@@ -52,8 +52,17 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
                    else _dsha256(b"sfd-fixture-prevout"
                                  + bytes([index]))
                    + (0).to_bytes(4, "little"))
+        # A coinbase scriptSig is 2..100 bytes by consensus and
+        # carries the block height (BIP 34); an ordinary input's
+        # is empty here. The fixture coinbase must be one a
+        # block could actually contain.
+        height_bytes = height.to_bytes(
+            max(1, (height.bit_length() + 8) // 8), "little")
+        script_sig = (bytes([len(height_bytes)]) + height_bytes
+                      if coinbase else b"")
         raw = (2).to_bytes(4, "little") + b"\x01" + prevout \
-            + b"\x00" + sequence.to_bytes(4, "little") \
+            + bytes([len(script_sig)]) + script_sig \
+            + sequence.to_bytes(4, "little") \
             + bytes([len(outputs)])
         for address, value in outputs:
             script = bytes.fromhex(
@@ -1118,10 +1127,15 @@ def serialize_tx(payload):
     for entry in payload["vin"]:
         if entry["is_coinbase"]:
             vin += b"\x00" * 32 + b"\xff\xff\xff\xff"
+            # Coinbase scriptSig: 2..100 bytes by consensus,
+            # carrying the height (BIP 34 push of 100 here).
+            script_sig = b"\x01\x64"
         else:
             vin += bytes.fromhex(entry["txid"])[::-1] \
                 + entry["vout"].to_bytes(4, "little")
-        vin += b"\x00" + entry["sequence"].to_bytes(4, "little")
+            script_sig = b""
+        vin += _varint(len(script_sig)) + script_sig \
+            + entry["sequence"].to_bytes(4, "little")
     vout = _varint(len(payload["vout"]))
     for entry in payload["vout"]:
         script = bytes.fromhex(entry["scriptpubkey"])
@@ -1980,6 +1994,137 @@ class TxStatusTest(unittest.TestCase):
         self.assertEqual(view["utxos_final_bound"], 1)
         view = utxo_view(335_100, sequence=0xFFFFFFFF)
         self.assertTrue(view["ready"])
+
+    def test_raw_tx_consensus_validity_never_reads_ready(self):
+        # Finality judged the claimed block, but the raw-only
+        # paths never judged the transaction itself: a listed
+        # UTXO's transaction spending one prevout twice, a
+        # coinbase input beside an ordinary one, a coinbase
+        # with an empty scriptSig, and outputs totalling more
+        # than the whole supply all read ready at exactly the
+        # funding need (reproduced 2026-12-14). Consensus
+        # (CheckTransaction) rejects every one of those shapes,
+        # so none of them created a coin a funding PSBT may
+        # spend. The same refusal must meet a claimed spender.
+        need = chainview.FUNDING_NEED_SATS
+        script = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
+        prev = _dsha(b"sfd-validity-prevout")
+        coinbase_in = (b"\x00" * 32, 0xFFFFFFFF, b"\x03\xa0\x1b\x05")
+
+        def build(inputs, outputs):
+            raw = (2).to_bytes(4, "little") + bytes([len(inputs)])
+            for prev_hash, prev_vout, script_sig in inputs:
+                raw += prev_hash \
+                    + prev_vout.to_bytes(4, "little") \
+                    + bytes([len(script_sig)]) + script_sig \
+                    + (0xFFFFFFFF).to_bytes(4, "little")
+            raw += bytes([len(outputs)])
+            for value, out_script in outputs:
+                raw += value.to_bytes(8, "little") \
+                    + bytes([len(out_script)]) + out_script
+            return raw + (0).to_bytes(4, "little")
+
+        def utxo_view(raw, tip=335_099, output_count=1):
+            txid = _dsha(raw)[::-1].hex()
+            height, block_time = 335_000, 1_766_000_000
+            header = (2).to_bytes(4, "little") + b"\x00" * 32 \
+                + bytes.fromhex(txid)[::-1] \
+                + block_time.to_bytes(4, "little") \
+                + (0x1D00FFFF).to_bytes(4, "little") \
+                + (0).to_bytes(4, "little")
+            block_hash = _dsha(header)[::-1].hex()
+            entries = [{"txid": txid, "vout": 0,
+                        "status": {"confirmed": True,
+                                   "block_height": height,
+                                   "block_hash": block_hash,
+                                   "block_time": block_time},
+                        "value": need}]
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return tip
+                if "/block-height/" in url:
+                    return block_hash
+                if url.endswith(f"/tx/{txid}/hex"):
+                    return raw.hex()
+                if url.endswith(f"/tx/{txid}/outspends"):
+                    return [{"spent": False}] * output_count
+                if url.endswith(f"/tx/{txid}/merkle-proof"):
+                    return {"block_height": height, "merkle": [],
+                            "pos": 0}
+                if url.endswith(f"/block/{block_hash}/header"):
+                    return header.hex()
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return chainview.address_utxos(ADDR, fetch=fetch)
+
+        def refuses(raw, pattern):
+            txid = _dsha(raw)[::-1].hex()
+            with self.assertRaisesRegex(
+                    chainview.ChainViewError, pattern):
+                chainview.parse_raw_tx(raw.hex(), txid)
+
+        invalid = [
+            (build([(prev, 0, b""), (prev, 0, b"")],
+                   [(need, script)]), "duplicate inputs", 1),
+            (build([coinbase_in, (prev, 0, b"")],
+                   [(need, script)]), "null prevout", 1),
+            (build([(b"\x00" * 32, 0xFFFFFFFF, b"")],
+                   [(need, script)]), "scriptSig", 1),
+            (build([(b"\x00" * 32, 0xFFFFFFFF, b"\x64" * 101)],
+                   [(need, script)]), "scriptSig", 1),
+            (build([(prev, 0, b"")],
+                   [(need, script),
+                    (chainview.MAX_MONEY_SATS, script)]),
+             "above the whole supply", 2),
+        ]
+        for raw, pattern, output_count in invalid:
+            refuses(raw, pattern)
+            # And through the funding gate itself, not only the
+            # parser: both endpoints serving it can only block.
+            with self.assertRaisesRegex(
+                    chainview.ChainViewError, pattern):
+                utxo_view(raw, output_count=output_count)
+
+        # Boundaries consensus accepts stay accepted: a mature
+        # coinbase with a 2-byte and a 100-byte scriptSig, two
+        # distinct inputs, and outputs totalling exactly
+        # MAX_MONEY (parser level -- no wallet holds that).
+        for script_sig in (b"\x01\x64", b"\x64" * 100):
+            raw = build([(b"\x00" * 32, 0xFFFFFFFF, script_sig)],
+                        [(need, script)])
+            self.assertTrue(utxo_view(raw)["ready"])
+        raw = build([(prev, 0, b""), (prev, 1, b"")],
+                    [(need, script)])
+        self.assertTrue(utxo_view(raw)["ready"])
+        raw = build([(prev, 0, b"")],
+                    [(chainview.MAX_MONEY_SATS, script)])
+        parsed = chainview.parse_raw_tx(
+            raw.hex(), _dsha(raw)[::-1].hex())
+        self.assertEqual(parsed["outputs"][0]["value_sats"],
+                         chainview.MAX_MONEY_SATS)
+
+        # A claimed spender with duplicate inputs is the same
+        # impossible transaction in the other direction.
+        spender_raw = build(
+            [(bytes.fromhex(TXID)[::-1], 0, b""),
+             (bytes.fromhex(TXID)[::-1], 0, b"")],
+            [(221_222, script)])
+        spender_txid = _dsha(spender_raw)[::-1].hex()
+        outspends = [{"spent": True, "txid": spender_txid,
+                      "vin": 0, "status": {"confirmed": False}},
+                     {"spent": False}]
+        base_fetch = tx_fetch(outspends=outspends)
+
+        def fetch(url):
+            if url.endswith(f"/tx/{spender_txid}/hex"):
+                return spender_raw.hex()
+            return base_fetch(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "duplicate inputs"):
+            chainview.tx_status(TXID, fetch=fetch,
+                                require_unspent_vout=0)
 
 
 if __name__ == "__main__":

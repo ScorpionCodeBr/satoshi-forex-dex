@@ -929,6 +929,27 @@ to re-derive. Live check 2026-12-14: blockstream.info at tip
 mempool.space timed out, exit 3 -- the faucet blocker is
 unchanged.
 
+Raw-transaction validity binding landed 2026-12-14 (1 more WP4
+test, 94 total): finality judged the claimed block, but the
+raw-only paths never judged the transaction itself -- a listed
+UTXO's transaction spending one prevout twice, a coinbase input
+beside an ordinary one, a coinbase with an empty scriptSig, and
+outputs totalling more than the whole supply (the wallet's
+241,111 sats beside a second output of `MAX_MONEY`) all read
+ready at exactly the funding need. `parse_raw_tx` now applies
+the context-free consensus rules (`CheckTransaction`) to every
+raw transaction the chain view binds -- a UTXO's, a claimed
+spender's, a prevout's, and the transaction itself: no duplicate
+inputs (`bad-txns-inputs-duplicate`), a null prevout only as the
+sole coinbase input (`bad-txns-prevout-null`) with a 2..100-byte
+scriptSig (`bad-cb-length`), and outputs totalling at most
+`MAX_MONEY` (`bad-txns-txouttotal-toolarge`). The coinbase test
+fixtures now carry a real height-bearing scriptSig instead of
+the empty one consensus would reject. Live check 2026-12-14:
+blockstream.info at tip 335170 reports both SFD wallets at 0
+sats with 0 bound UTXOs, mempool.space timed out, exit 3 -- the
+faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
