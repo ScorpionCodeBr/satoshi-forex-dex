@@ -84,17 +84,28 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
                        else bytes([len(height_bytes)])
                        + height_bytes)
         script_sig = height_push if coinbase else b""
-        raw = (2).to_bytes(4, "little") + b"\x01" + prevout \
+        stripped = (2).to_bytes(4, "little") + b"\x01" + prevout \
             + bytes([len(script_sig)]) + script_sig \
             + sequence.to_bytes(4, "little") \
             + bytes([len(outputs)])
         for address, value in outputs:
             script = bytes.fromhex(
                 chainview.script_pubkey_hex(address))
-            raw += value.to_bytes(8, "little") \
+            stripped += value.to_bytes(8, "little") \
                 + bytes([len(script)]) + script
-        raw += locktime.to_bytes(4, "little")
-        txs.append((_dsha256(raw)[::-1].hex(), raw.hex()))
+        stripped += locktime.to_bytes(4, "little")
+        if coinbase:
+            raw = stripped
+        else:
+            # The prevout is P2WPKH: BIP 141 demands an empty
+            # scriptSig and a two-item witness, so the fixture
+            # spends it in segwit serialization (txid from the
+            # stripped form).
+            witness = b"\x02\x40" + b"\x11" * 64 \
+                + b"\x21" + b"\x02" + b"\x22" * 32
+            raw = stripped[:4] + b"\x00\x01" + stripped[4:-4] \
+                + witness + stripped[-4:]
+        txs.append((_dsha256(stripped)[::-1].hex(), raw.hex()))
     # Merkle tree (duplicate-last pairing), proof per transaction.
     leaves = [bytes.fromhex(txid)[::-1] for txid, _ in txs]
     proofs = []
@@ -1146,7 +1157,11 @@ def _varint(n):
 def serialize_tx(payload):
     """Raw (segwit) serialization of a tx_payload-shaped dict.
 
-    One 64-byte witness item per input, empty scriptSigs: the
+    Witness shape follows the prevout (BIP 141/341): coinbase
+    the single 32-byte reserved value, P2WPKH two items, other
+    witness programs one 64-byte item, legacy prevouts an
+    empty witness field (legacy serialization when no input
+    carries witness). Empty scriptSigs throughout: the
     fixture transaction is a real transaction whose stripped
     form hashes to its txid, so the raw-binding gate judges the
     same shapes the payload tests describe.
@@ -1169,12 +1184,26 @@ def serialize_tx(payload):
         script = bytes.fromhex(entry["scriptpubkey"])
         vout += entry["value"].to_bytes(8, "little") \
             + _varint(len(script)) + script
-    witness = b"".join(b"\x01\x40" + b"\x11" * 64
-                       for _ in payload["vin"])
+    fields = []
+    for entry in payload["vin"]:
+        if entry["is_coinbase"]:
+            fields.append(b"\x01\x20" + b"\x00" * 32)
+            continue
+        prev_script = bytes.fromhex(
+            entry["prevout"]["scriptpubkey"])
+        if len(prev_script) == 22 and prev_script[0] == 0x00:
+            fields.append(b"\x02\x40" + b"\x11" * 64
+                          + b"\x21\x02" + b"\x22" * 32)
+        elif chainview._witness_program(prev_script):
+            fields.append(b"\x01\x40" + b"\x11" * 64)
+        else:
+            fields.append(b"\x00")
     stripped = payload["version"].to_bytes(4, "little") + vin \
         + vout + payload["locktime"].to_bytes(4, "little")
+    if all(field == b"\x00" for field in fields):
+        return stripped, stripped
     raw = payload["version"].to_bytes(4, "little") + b"\x00\x01" \
-        + vin + vout + witness \
+        + vin + vout + b"".join(fields) \
         + payload["locktime"].to_bytes(4, "little")
     return raw, stripped
 
@@ -2136,9 +2165,13 @@ class TxStatusTest(unittest.TestCase):
         chainview.parse_raw_tx(raw.hex(), _dsha(raw)[::-1].hex())
         # Two distinct inputs of one real previous transaction,
         # together covering the output (value conservation).
+        # The prevouts are P2PKH, so the legacy serialization
+        # with empty scriptSigs is a shape consensus accepts
+        # (a P2WPKH prevout would demand a two-item witness).
+        p2pkh = bytes.fromhex("76a914" + "33" * 20 + "88ac")
         prev_raw = build(
             [(b"\x00" * 32, 0xFFFFFFFF, b"\x01\x64")],
-            [(need, script), (need, script)])
+            [(need, p2pkh), (need, p2pkh)])
         prev_txid = _dsha(prev_raw)[::-1].hex()
         prev_hash = bytes.fromhex(prev_txid)[::-1]
         raw = build([(prev_hash, 0, b""), (prev_hash, 1, b"")],
@@ -2442,11 +2475,14 @@ class TxStatusTest(unittest.TestCase):
                     + bytes([len(out_script)]) + out_script
             return raw + (0).to_bytes(4, "little")
 
+        # P2PKH prevouts: the legacy spend below is a shape
+        # consensus accepts, so value is what refuses it.
+        p2pkh = bytes.fromhex("76a914" + "33" * 20 + "88ac")
         prevs = []
         for pad in (b"\x01\x64", b"\x02\x64\x00"):
             prev_raw = build(
                 [(b"\x00" * 32, 0xFFFFFFFF, pad)],
-                [(chainview.MAX_MONEY_SATS, script)])
+                [(chainview.MAX_MONEY_SATS, p2pkh)])
             prevs.append((_dsha(prev_raw)[::-1].hex(), prev_raw))
         raw = build(
             [(bytes.fromhex(t)[::-1], 0, b"") for t, _ in prevs],
@@ -2525,6 +2561,214 @@ class TxStatusTest(unittest.TestCase):
                 self.assertTrue(view["corroborated"])
                 self.assertEqual(view["spenders_bound"], 1)
                 self.assertFalse(view["ready"])  # output spent
+
+    def test_spend_shape_must_match_the_prevout_script(self):
+        # Value conservation bound what a transaction spends,
+        # but not how: a listed UTXO's transaction spending a
+        # P2WPKH prevout in legacy serialization with no
+        # witness, and the transaction itself spending one
+        # under a one-item witness, both read ready
+        # (reproduced 2026-12-14). BIP 141/341 bind the shape:
+        # native witness program = empty scriptSig + its
+        # version's witness, P2SH-wrapped witness program =
+        # single-push scriptSig + the same witness, every
+        # other prevout = empty witness field, coinbase
+        # witness = the single 32-byte reserved value.
+        need = chainview.FUNDING_NEED_SATS
+        wallet = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
+        p2wpkh = wallet
+        p2wsh = bytes.fromhex("0020" + "44" * 32)
+        p2sh = bytes.fromhex("a914" + "55" * 20 + "87")
+        p2pkh = bytes.fromhex("76a914" + "33" * 20 + "88ac")
+        v0_short = bytes.fromhex("0010" + "66" * 16)
+        sig_item = b"\x11" * 64
+        key_item = b"\x02" + b"\x22" * 32
+
+        def build(prev_script, script_sig=b"", witness=None,
+                  value_in=None):
+            value_in = need + 1_000 if value_in is None \
+                else value_in
+            prev_raw = (2).to_bytes(4, "little") + b"\x01" \
+                + b"\x00" * 32 + b"\xff\xff\xff\xff" \
+                + b"\x03\x01\x64\x00" \
+                + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+                + value_in.to_bytes(8, "little") \
+                + bytes([len(prev_script)]) + prev_script \
+                + (0).to_bytes(4, "little")
+            prev_txid = _dsha(prev_raw)[::-1].hex()
+            stripped = (2).to_bytes(4, "little") + b"\x01" \
+                + bytes.fromhex(prev_txid)[::-1] \
+                + (0).to_bytes(4, "little") \
+                + _varint(len(script_sig)) + script_sig \
+                + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+                + need.to_bytes(8, "little") \
+                + bytes([len(wallet)]) + wallet \
+                + (0).to_bytes(4, "little")
+            if witness is None:
+                raw = stripped
+            else:
+                field = _varint(len(witness)) + b"".join(
+                    _varint(len(item)) + item for item in witness)
+                raw = stripped[:4] + b"\x00\x01" + stripped[4:-4] \
+                    + field + stripped[-4:]
+            return raw, _dsha(stripped)[::-1].hex(), \
+                prev_txid, prev_raw
+
+        def utxo_view(raw, txid, prev_txid, prev_raw):
+            height, block_time = 335_000, 1_766_000_000
+            header = (2).to_bytes(4, "little") + b"\x00" * 32 \
+                + bytes.fromhex(txid)[::-1] \
+                + block_time.to_bytes(4, "little") \
+                + (0x1D00FFFF).to_bytes(4, "little") \
+                + (0).to_bytes(4, "little")
+            block_hash = _dsha(header)[::-1].hex()
+            entries = [{"txid": txid, "vout": 0,
+                        "status": {"confirmed": True,
+                                   "block_height": height,
+                                   "block_hash": block_hash,
+                                   "block_time": block_time},
+                        "value": need}]
+
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                if "/block-height/" in url:
+                    return block_hash
+                if url.endswith(f"/tx/{txid}/hex"):
+                    return raw.hex()
+                if url.endswith(f"/tx/{prev_txid}/hex"):
+                    return prev_raw.hex()
+                if url.endswith(f"/tx/{txid}/outspends"):
+                    return [{"spent": False}]
+                if url.endswith(f"/tx/{txid}/merkle-proof"):
+                    return {"block_height": height, "merkle": [],
+                            "pos": 0}
+                if url.endswith(f"/block/{block_hash}/header"):
+                    return header.hex()
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return chainview.address_utxos(ADDR, fetch=fetch)
+
+        def refuses(prev_script, pattern, **kwargs):
+            with self.assertRaisesRegex(
+                    chainview.ChainViewError, pattern):
+                utxo_view(*build(prev_script, **kwargs))
+
+        # P2WPKH: no witness, one item, oversize item, and a
+        # non-empty scriptSig all refuse; exactly two items
+        # read ready, counted.
+        refuses(p2wpkh, "exactly two items")
+        refuses(p2wpkh, "exactly two items", witness=[sig_item])
+        refuses(p2wpkh, "exactly two items",
+                witness=[b"\x11" * 521, key_item])
+        refuses(p2wpkh, "exactly empty", script_sig=b"\x01\x00",
+                witness=[sig_item, key_item])
+        view = utxo_view(*build(p2wpkh,
+                                witness=[sig_item, key_item]))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["utxos_spend_shape_bound"], 1)
+
+        # P2WSH: witnessScript last, stack items bounded.
+        refuses(p2wsh, "no witness", witness=[])
+        refuses(p2wsh, "P2WSH",
+                witness=[b"\x11" * 521, b"\x51"])
+        view = utxo_view(*build(p2wsh, witness=[sig_item,
+                                                b"\x51"]))
+        self.assertTrue(view["ready"])
+
+        # Version-0 program of another length fails outright.
+        refuses(v0_short, "version-0",
+                witness=[sig_item, key_item])
+
+        # Legacy prevout: any witness refuses, none reads ready.
+        refuses(p2pkh, "empty witness field", witness=[sig_item])
+        view = utxo_view(*build(p2pkh, script_sig=b"\x01\x00"))
+        self.assertTrue(view["ready"])
+
+        # Nested P2SH-P2WPKH: single push of the redeem
+        # witness program plus the two-item witness.
+        redeem = bytes.fromhex("0014" + "77" * 20)
+        push = bytes([len(redeem)]) + redeem
+        refuses(p2sh, "exactly two items", script_sig=push,
+                witness=[sig_item])
+        view = utxo_view(*build(p2sh, script_sig=push,
+                                witness=[sig_item, key_item]))
+        self.assertTrue(view["ready"])
+
+        # The transaction itself: a one-item witness on its
+        # P2WPKH prevout refuses through tx_status.
+        served = tx_payload()
+        raw, stripped = serialize_tx(served)
+        variant = stripped[:4] + b"\x00\x01" + stripped[4:-4] \
+            + b"\x01\x40" + sig_item + stripped[-4:]
+        base_fetch = tx_fetch()
+
+        def tx_variant_fetch(url):
+            if url.endswith(f"/tx/{TXID}/hex"):
+                return variant.hex()
+            if url.endswith(f"/tx/{TXID}"):
+                return dict(served, txid=TXID,
+                            size=len(variant),
+                            weight=3 * len(stripped)
+                            + len(variant))
+            return base_fetch(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "exactly two items"):
+            chainview.tx_status(TXID, fetch=tx_variant_fetch,
+                                require_unspent_vout=0)
+
+        # A claimed spender of the Taproot funding output with
+        # no witness at all refuses; the one-item key-path
+        # shape corroborates (value-conservation test).
+        spender_stripped = (2).to_bytes(4, "little") + b"\x01" \
+            + bytes.fromhex(TXID)[::-1] \
+            + (0).to_bytes(4, "little") + b"\x00" \
+            + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+            + (221_222).to_bytes(8, "little") \
+            + bytes([len(wallet)]) + wallet \
+            + (0).to_bytes(4, "little")
+        spender_txid = _dsha(spender_stripped)[::-1].hex()
+        outspends = [{"spent": True, "txid": spender_txid,
+                      "vin": 0, "status": {"confirmed": False}},
+                     {"spent": False}]
+        spender_base = tx_fetch(outspends=outspends)
+
+        def spender_fetch(url):
+            if url.endswith(f"/tx/{spender_txid}/hex"):
+                return spender_stripped.hex()
+            return spender_base(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "Taproot"):
+            chainview.tx_status(TXID, fetch=spender_fetch,
+                                require_unspent_vout=0)
+
+        # Coinbase witness: exactly the 32-byte reserved value.
+        coinbase_stripped = (2).to_bytes(4, "little") + b"\x01" \
+            + b"\x00" * 32 + b"\xff\xff\xff\xff" \
+            + b"\x03\xa0\x1b\x05" \
+            + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+            + need.to_bytes(8, "little") \
+            + bytes([len(wallet)]) + wallet \
+            + (0).to_bytes(4, "little")
+        coinbase_txid = _dsha(coinbase_stripped)[::-1].hex()
+        for sizes, accepted in (([64], False), ([32], True),
+                                ([32, 32], False)):
+            field = _varint(len(sizes)) + b"".join(
+                _varint(size) + b"\x00" * size for size in sizes)
+            raw = coinbase_stripped[:4] + b"\x00\x01" \
+                + coinbase_stripped[4:-4] + field \
+                + coinbase_stripped[-4:]
+            if accepted:
+                chainview.parse_raw_tx(raw.hex(), coinbase_txid)
+            else:
+                with self.assertRaisesRegex(
+                        chainview.ChainViewError,
+                        "witness reserved"):
+                    chainview.parse_raw_tx(raw.hex(),
+                                           coinbase_txid)
 
 
 if __name__ == "__main__":

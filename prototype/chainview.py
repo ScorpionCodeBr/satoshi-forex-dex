@@ -320,6 +320,30 @@
 # its height is not fetched -- and a spender cannot be a
 # coinbase at all, since it spends an outpoint.
 #
+# Value conservation still did not say the spend itself is one
+# consensus accepts: a listed UTXO's transaction spending a
+# P2WPKH prevout in legacy serialization with no witness at
+# all, and the transaction itself spending one under a
+# one-item witness, both read ready (reproduced 2026-12-14) --
+# scriptSig and witness were never judged against the prevout
+# script they spend. BIP 141/341 bind that shape: a native
+# witness program requires an exactly empty scriptSig and its
+# version's witness (v0 20-byte: exactly two items of at most
+# 520 bytes; v0 32-byte: a witnessScript of at most 10,000
+# bytes under stack items of at most 520; v0 other lengths
+# fail outright; v1 32-byte Taproot: a non-empty witness), a
+# P2SH prevout whose scriptSig is a single push of a witness
+# program is the nested form of the same rules, and every
+# other prevout requires an empty witness field. A coinbase
+# carrying witness serialization must carry exactly the
+# single 32-byte witness reserved value. Every input whose
+# prevout script this view binds -- the transaction's own, a
+# listed UTXO transaction's, a claimed spender's -- is now
+# judged; a prevout transaction's own inputs are not, as their
+# prevouts are not fetched. Signature validity itself is not
+# judged here: shape is necessary, not sufficient, and the
+# inclusion proof is what places the transaction in a block.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -956,7 +980,9 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     transaction must be final in its claimed block (no locktime
     at or above that block), and a non-coinbase coin's
     transaction must conserve value (its inputs, bound to their
-    previous transactions' raw contents, cover its outputs).
+    previous transactions' raw contents, cover its outputs)
+    under the scriptSig/witness shape those prevout scripts
+    demand (BIP 141/341).
     Readiness requires
     every endpoint to answer and all to agree on the confirmed
     set exactly -- a lone
@@ -1057,6 +1083,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
             conservative["utxos_final_bound"],
         "utxos_value_bound":
             conservative["utxos_value_bound"],
+        "utxos_spend_shape_bound":
+            conservative["utxos_spend_shape_bound"],
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
@@ -1424,9 +1452,11 @@ def parse_raw_tx(raw_hex, txid):
     output, or be the settlement, however exact its claimed
     place reads.
     Returns the canonical fields the payload must agree with:
-    version, locktime, inputs (outpoint + sequence, or coinbase
-    with its scriptSig for the BIP 34 height check), outputs
-    (script + value), size, and weight.
+    version, locktime, inputs (outpoint + sequence + scriptSig
+    + witness item sizes, or coinbase with its scriptSig for
+    the BIP 34 height check; witness_sizes is None under
+    legacy serialization), outputs (script + value), size,
+    and weight.
     """
     if not isinstance(raw_hex, str) or not raw_hex \
             or len(raw_hex) % 2 or len(raw_hex) > 8_000_000 \
@@ -1472,11 +1502,14 @@ def parse_raw_tx(raw_hex, txid):
                     "requires 2..100 bytes (bad-cb-length), so "
                     "this coinbase is in no block")
             inputs.append({"coinbase": True, "sequence": sequence,
-                           "script_sig": script_sig.hex()})
+                           "script_sig": script_sig.hex(),
+                           "witness_sizes": None})
         else:
             inputs.append({"txid": prev_hash[::-1].hex(),
                            "vout": prev_vout,
-                           "sequence": sequence})
+                           "sequence": sequence,
+                           "script_sig": script_sig.hex(),
+                           "witness_sizes": None})
     output_count = reader.varint()
     if not 1 <= output_count <= MAX_TX_IO:
         raise ChainViewError(
@@ -1504,16 +1537,28 @@ def parse_raw_tx(raw_hex, txid):
     vin_vout_end = reader.pos
     if segwit:
         witness_items = 0
-        for _ in range(input_count):
-            for _ in range(reader.varint()):
-                reader.varbytes()
-                witness_items += 1
+        for entry in inputs:
+            sizes = [len(reader.varbytes())
+                     for _ in range(reader.varint())]
+            entry["witness_sizes"] = sizes
+            witness_items += len(sizes)
         if witness_items == 0:
             # Segwit serialization with no witness at all is not
             # a transaction consensus accepts.
             raise ChainViewError(
                 f"raw transaction for {txid} carries the segwit "
                 "marker but no witness")
+        if inputs[0].get("coinbase") \
+                and inputs[0]["witness_sizes"] != [32]:
+            # A coinbase witness is exactly the single 32-byte
+            # witness reserved value (BIP 141); anything else
+            # is in no block.
+            raise ChainViewError(
+                f"coinbase transaction for {txid} carries "
+                f"witness item sizes "
+                f"{inputs[0]['witness_sizes']}; consensus "
+                "requires exactly one 32-byte witness reserved "
+                "value, so this coinbase is in no block")
     locktime = reader.u32()
     if reader.pos != len(raw):
         raise ChainViewError(
@@ -1535,6 +1580,120 @@ def parse_raw_tx(raw_hex, txid):
     return {"version": version, "locktime": locktime,
             "inputs": inputs, "outputs": outputs,
             "size": len(raw), "weight": weight}
+
+
+def _witness_program(script):
+    """(version, program length) if script is a witness program.
+
+    BIP 141 form exactly: OP_0 or OP_1..OP_16, a direct push
+    of 2..40 bytes, and nothing else.
+    """
+    if 4 <= len(script) <= 42 \
+            and (script[0] == 0x00 or 0x51 <= script[0] <= 0x60) \
+            and 2 <= script[1] <= 40 \
+            and len(script) == script[1] + 2:
+        version = 0 if script[0] == 0x00 else script[0] - 0x50
+        return version, script[1]
+    return None
+
+
+def _single_push(data):
+    """The pushed bytes if data is exactly one push, else None."""
+    if not data:
+        return None
+    opcode = data[0]
+    if 1 <= opcode <= 0x4B:
+        return data[1:] if len(data) == opcode + 1 else None
+    if opcode == 0x4C and len(data) >= 2 \
+            and len(data) == data[1] + 2:
+        return data[2:]
+    if opcode == 0x4D and len(data) >= 3 and len(data) == \
+            int.from_bytes(data[1:3], "little") + 3:
+        return data[3:]
+    if opcode == 0x4E and len(data) >= 5 and len(data) == \
+            int.from_bytes(data[1:5], "little") + 5:
+        return data[5:]
+    return None
+
+
+def _check_spend_shape(entry, prev_script_hex, txid, what):
+    """scriptSig + witness must be the shape the prevout demands.
+
+    BIP 141/341, judged against the prevout script this view
+    has already bound to the previous transaction's raw
+    contents: a native witness program requires an exactly
+    empty scriptSig and its version's witness; a P2SH prevout
+    whose scriptSig is a single push of a witness program is
+    the nested form of the same rules; every other prevout
+    requires an empty witness field. Signature validity is
+    not judged -- shape is necessary, not sufficient.
+    Raises ChainViewError.
+    """
+    script = bytes.fromhex(prev_script_hex)
+    script_sig = bytes.fromhex(entry["script_sig"])
+    sizes = entry["witness_sizes"] or []
+    program = _witness_program(script)
+    nested = False
+    if program is None and len(script) == 23 \
+            and script[0] == 0xA9 and script[1] == 0x14 \
+            and script[22] == 0x87:
+        redeem = _single_push(script_sig)
+        if redeem is not None:
+            program = _witness_program(redeem)
+            nested = program is not None
+    if program is None:
+        if sizes:
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {len(sizes)}-item "
+                "witness; a non-witness-program input must "
+                "carry an empty witness field (BIP 141), so "
+                "this transaction is in no block")
+        return
+    version, program_len = program
+    if not nested and script_sig:
+        raise ChainViewError(
+            f"{what} {txid} spends witness program "
+            f"{prev_script_hex} under a {len(script_sig)}-byte "
+            "scriptSig; BIP 141 requires the scriptSig of a "
+            "native witness program to be exactly empty, so "
+            "this transaction is in no block")
+    if version == 0 and program_len == 20:
+        if len(sizes) != 2 or max(sizes) > 520:
+            raise ChainViewError(
+                f"{what} {txid} spends P2WPKH prevout "
+                f"{prev_script_hex} under witness item sizes "
+                f"{sizes}; BIP 141 requires exactly two items "
+                "of at most 520 bytes (signature, public key), "
+                "so this transaction is in no block")
+    elif version == 0 and program_len == 32:
+        if not sizes or sizes[-1] > 10_000 \
+                or any(s > 520 for s in sizes[:-1]):
+            raise ChainViewError(
+                f"{what} {txid} spends P2WSH prevout "
+                f"{prev_script_hex} under witness item sizes "
+                f"{sizes}; BIP 141 requires a witnessScript of "
+                "at most 10,000 bytes under stack items of at "
+                "most 520 bytes, so this transaction is in no "
+                "block")
+    elif version == 0:
+        raise ChainViewError(
+            f"{what} {txid} spends version-0 witness program "
+            f"{prev_script_hex} of {program_len} bytes; BIP 141 "
+            "defines only 20- and 32-byte version-0 programs "
+            "and every other length fails, so this "
+            "transaction is in no block")
+    elif version == 1 and program_len == 32:
+        if not sizes:
+            raise ChainViewError(
+                f"{what} {txid} spends Taproot prevout "
+                f"{prev_script_hex} under an empty witness; "
+                "BIP 341 key-path and script-path spends both "
+                "carry a witness, so this transaction is in "
+                "no block")
+    # Other versions/lengths are anyone-can-spend by design
+    # (future soft forks); only the empty-scriptSig rule above
+    # binds them today.
 
 
 def _bind_raw_tx(view, raw_hex, txid):
@@ -1573,18 +1732,20 @@ def _bind_raw_tx(view, raw_hex, txid):
     return raw
 
 
-def _bind_prevouts(view, fetch, base, txid):
+def _bind_prevouts(view, raw, fetch, base, txid):
     """Each claimed prevout must be the prev transaction's output.
 
     The prev raw transaction must hash to the prev txid the
     (already hash-bound) input spends, and its named output
     must carry exactly the claimed script and value -- the two
-    numbers the fee re-derivation and expected_inputs judge.
+    numbers the fee re-derivation and expected_inputs judge --
+    and the raw input's scriptSig/witness must be the shape
+    that prevout script demands (BIP 141/341).
     Returns how many prevouts were bound (0 for a coinbase).
     """
     cache = {}
     bound = 0
-    for entry in view["inputs"]:
+    for entry, raw_entry in zip(view["inputs"], raw["inputs"]):
         if entry.get("coinbase"):
             continue
         prev_txid = entry["txid"]
@@ -1606,6 +1767,8 @@ def _bind_prevouts(view, fetch, base, txid):
                 f"transaction output ({actual['scriptpubkey']}, "
                 f"{actual['value_sats']} sats) for {txid}; the "
                 "fee would re-derive from invented coins")
+        _check_spend_shape(raw_entry, actual["scriptpubkey"],
+                           txid, "transaction")
         bound += 1
     return bound
 
@@ -1622,7 +1785,9 @@ def _bind_value_conservation(raw, txid, fetch, base, cache, what):
     more than its inputs is in no block, however exact its
     contents, inclusion, and claimed place read. A coinbase is
     exempt: its inputs are the subsidy and the block's fees,
-    which this view does not fetch. Previous transactions are
+    which this view does not fetch. Each input's
+    scriptSig/witness must also be the shape its prevout
+    script demands (BIP 141/341). Previous transactions are
     fetched once per distinct txid through `cache`. Raises
     ChainViewError.
     """
@@ -1647,6 +1812,9 @@ def _bind_value_conservation(raw, txid, fetch, base, cache, what):
                 f"({len(prev_outputs)} outputs); consensus "
                 "rejects spending a coin that was never "
                 "created, so this transaction is in no block")
+        _check_spend_shape(
+            entry, prev_outputs[entry["vout"]]["scriptpubkey"],
+            txid, what)
         total_in += prev_outputs[entry["vout"]]["value_sats"]
         if total_in > MAX_MONEY_SATS:
             raise ChainViewError(
@@ -1688,7 +1856,10 @@ def _bind_utxos(utxos, address, fetch, base, tip):
     previous transaction's raw contents, input total at most
     MAX_MONEY and at least the output total -- so a coin
     created from inputs worth less than it pays (or naming
-    outputs that do not exist) fails that endpoint. Raw
+    outputs that do not exist) fails that endpoint; and each
+    input's scriptSig/witness must be the shape its prevout
+    script demands (BIP 141/341), so a coin created by a
+    witness-less spend of a witness program fails it too. Raw
     transactions, proofs, headers, and outspends are fetched
     once per distinct txid/block however many outputs of it
     the wallet holds. Returns the bound counts: UTXOs bound to
@@ -1699,6 +1870,7 @@ def _bind_utxos(utxos, address, fetch, base, tip):
     raw_cache, proof_cache, header_cache = {}, {}, {}
     outspends_cache, prev_cache = {}, {}
     bound = inclusions = unspent = mature = final = value = 0
+    spend_shape = 0
     for entry in utxos["confirmed"] + utxos["mempool"]:
         txid = entry["txid"]
         if txid not in raw_cache:
@@ -1723,6 +1895,10 @@ def _bind_utxos(utxos, address, fetch, base, tip):
             raw_cache[txid], txid, fetch, base, prev_cache,
             "listed utxo transaction")
         value += 1
+        # A coinbase's shape is its witness reserved value,
+        # judged in parse_raw_tx; a non-coinbase's inputs are
+        # judged against their prevouts just above.
+        spend_shape += 1
         if any(i.get("coinbase")
                for i in raw_cache[txid]["inputs"]):
             if "block_height" not in entry:
@@ -1786,7 +1962,8 @@ def _bind_utxos(utxos, address, fetch, base, tip):
             "utxos_unspent_bound": unspent,
             "utxos_mature_bound": mature,
             "utxos_final_bound": final,
-            "utxos_value_bound": value}
+            "utxos_value_bound": value,
+            "utxos_spend_shape_bound": spend_shape}
 
 
 def _bind_spenders(view, fetch, base, txid):
@@ -1795,8 +1972,10 @@ def _bind_spenders(view, fetch, base, txid):
     The spender's raw transaction must hash to the spender txid
     and its named input must be (txid, vout) -- not a coinbase,
     not another outpoint, not an input index it does not have --
-    and it must conserve value: its inputs, bound to their
-    previous transactions' raw contents, cover its outputs, so
+    and it must conserve value under the scriptSig/witness
+    shape its prevout scripts demand (BIP 141/341): its
+    inputs, bound to their previous transactions' raw
+    contents, cover its outputs, so
     a spender paying out more than the funding output (and any
     other input) is worth is in no block. A confirmed spender
     must also prove inclusion in its claimed block (merkle
@@ -1945,7 +2124,10 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     maturity locktime is never ready either, and a confirmed
     coinbase must commit its claimed height in its scriptSig
     (BIP 34), so a coinbase from another height is never ready
-    at this one.
+    at this one, and every input's scriptSig/witness must be
+    the shape its bound prevout script demands (BIP 141/341),
+    so a witness-less spend of a witness program is never
+    ready either.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -2096,7 +2278,7 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                     [i["sequence"] for i in view["inputs"]],
                     view["status"], txid, "transaction")
             view["prevouts_bound"] = _bind_prevouts(
-                view, fetch, base, txid)
+                view, raw, fetch, base, txid)
             view["inclusion"] = (
                 verify_inclusion(
                     txid, view["status"],

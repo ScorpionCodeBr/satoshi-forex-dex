@@ -1013,6 +1013,35 @@ blockstream.info at tip 335178 reports both SFD wallets at
 0 sats with 0 bound UTXOs, mempool.space timed out, exit 3
 -- the faucet blocker is unchanged.
 
+Spend-shape binding landed 2026-12-14 (1 more WP4 test, 98
+total): value conservation bound what a transaction spends,
+but not how -- a listed UTXO's transaction spending a
+P2WPKH prevout in legacy serialization with no witness at
+all, and the transaction itself spending one under a
+one-item witness, both read ready, although scriptSig and
+witness are judged against the prevout script by consensus.
+Every input whose prevout script the chain view binds --
+the transaction's own, a listed UTXO transaction's, a
+claimed spender's -- must now carry the BIP 141/341 shape
+that script demands: a native witness program an exactly
+empty scriptSig and its version's witness (v0 20-byte:
+exactly two items of at most 520 bytes; v0 32-byte: a
+witnessScript of at most 10,000 bytes under stack items of
+at most 520; v0 other lengths fail outright; v1 32-byte
+Taproot: a non-empty witness), a P2SH prevout whose
+scriptSig is a single push of a witness program the nested
+form of the same rules, and every other prevout an empty
+witness field; a coinbase carrying witness serialization
+must carry exactly the single 32-byte witness reserved
+value. Signature validity is not judged -- shape is
+necessary, not sufficient, and inclusion is what places the
+transaction in a block -- and `utxos_spend_shape_bound`
+counts the UTXO side for the WP5 preflight to re-derive.
+Live check 2026-12-14: blockstream.info at tip 335181
+reports both SFD wallets at 0 sats with 0 bound UTXOs,
+mempool.space timed out, exit 3 -- the faucet blocker is
+unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

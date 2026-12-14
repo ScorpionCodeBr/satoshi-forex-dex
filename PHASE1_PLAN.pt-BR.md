@@ -1129,6 +1129,37 @@ blockstream.info na ponta 335178 reporta as duas carteiras
 do SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
 timeout, exit 3 — o bloqueio do faucet continua o mesmo.
 
+Amarração da forma de gasto concluída em 2026-12-14 (mais 1
+teste WP4, 98 no total): a conservação de valor amarrava o
+que uma transação gasta, mas não como — a transação de um
+UTXO listado gastando um prevout P2WPKH em serialização
+legada sem witness algum, e a própria transação gastando
+um sob witness de um item, liam prontas, embora scriptSig
+e witness sejam julgados contra o script do prevout pelo
+consenso. Toda entrada cujo script de prevout a visão da
+cadeia amarra — a da própria transação, a da transação de
+um UTXO listado, a de um gastador reivindicado — agora
+precisa carregar a forma BIP 141/341 que esse script
+exige: um programa witness nativo, scriptSig exatamente
+vazio e o witness de sua versão (v0 de 20 bytes:
+exatamente dois itens de no máximo 520 bytes; v0 de 32
+bytes: um witnessScript de no máximo 10.000 bytes sob
+itens de pilha de no máximo 520; v0 de outros tamanhos
+falha de imediato; v1 Taproot de 32 bytes: witness não
+vazio), um prevout P2SH cujo scriptSig é um único push de
+um programa witness, a forma aninhada das mesmas regras, e
+todo outro prevout, campo witness vazio; um coinbase com
+serialização witness precisa carregar exatamente o único
+valor reservado witness de 32 bytes. A validade da
+assinatura não é julgada — a forma é necessária, não
+suficiente, e a inclusão é o que coloca a transação num
+bloco — e `utxos_spend_shape_bound` conta o lado UTXO para
+o preflight do WP5 re-derivar. Checagem ao vivo em
+2026-12-14: o blockstream.info na ponta 335181 reporta as
+duas carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
+mempool.space deu timeout, exit 3 — o bloqueio do faucet
+continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
