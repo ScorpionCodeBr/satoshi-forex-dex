@@ -4527,6 +4527,65 @@ pub fn verify_signed_roll_setup_pair(
     Ok((first_reopened, second_reopened))
 }
 
+/// Cross-generation oracle-nonce freshness gate for the WP6 roll:
+/// `verify_signed_roll_setup_pair` plus the rule that neither
+/// reopened setup may announce an oracle nonce point any earlier
+/// generation of this pair already used. The setup pair gate only
+/// compares the two reopened legs with each other, so a reopened
+/// vault re-announcing the settled vault's oracle nonce passed
+/// every gate. That is the same key-recovery hole the pair gate
+/// closes within one generation, one generation later: the
+/// settled vault's attestation revealed `s_1 = k + e_1*x` under
+/// nonce `k`, the reopened vault's outcome message binds a
+/// different vault id, so its attestation would reveal
+/// `s_2 = k + e_2*x` with `e_1 != e_2`, and
+/// `x = (s_1 - s_2) / (e_1 - e_2)` recovers the oracle key —
+/// anyone holding it can then attest any outcome for either
+/// reopened vault. The WP3 used-nonce registry would instead
+/// refuse the second reveal, stranding the reopened vault on its
+/// refund timelock; either way the roll must not be broadcast.
+/// `prior_oracle_nonce_pks` is every oracle nonce point announced
+/// for earlier generations of this pair (both legs, every roll so
+/// far); the check is deliberately conservative — a point is
+/// refused even if it was announced under a different oracle key,
+/// because a fresh nonce is always available and Phase 1 is one
+/// oracle. The freshness check runs before the roll/setup gate so
+/// a reused nonce is named as such, not masked by a later error.
+/// Run before either roll is broadcast. Returns both reopened
+/// terms, in the order the legs were handed in. Broadcasts
+/// nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_signed_roll_setup_pair_fresh(
+    first_roll_tx: &Transaction,
+    first_roll: &VaultRollPlan,
+    first_setup: &PresignedSetup,
+    second_roll_tx: &Transaction,
+    second_roll: &VaultRollPlan,
+    second_setup: &PresignedSetup,
+    prior_oracle_nonce_pks: &[PublicKey],
+) -> Result<(VaultTerms, VaultTerms), TxError> {
+    for (name, setup) in [("first", first_setup), ("second", second_setup)] {
+        if prior_oracle_nonce_pks.contains(&setup.oracle_nonce_pk) {
+            return Err(TxError::InvalidKeys(format!(
+                "{name} reopened setup re-announces an oracle nonce \
+                 point an earlier generation of this pair already \
+                 used; settling the reopened vault under it would \
+                 reveal a second attestation secret under one nonce \
+                 and recover the oracle key, so neither roll may be \
+                 broadcast"
+            )));
+        }
+    }
+    verify_signed_roll_setup_pair(
+        first_roll_tx,
+        first_roll,
+        first_setup,
+        second_roll_tx,
+        second_roll,
+        second_setup,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -9162,6 +9221,162 @@ mod tests {
             &eur_setup_withdrawal,
         )
         .is_err());
+    }
+
+    #[test]
+    fn signed_roll_setup_pair_fresh_refuses_oracle_nonce_reused_across_generations() {
+        // Premise: the setup pair gate compares only the two
+        // reopened legs, so a reopened vault re-announcing the
+        // settled generation's oracle nonce passed every gate.
+        // Settling it would reveal a second attestation secret
+        // under one nonce (the outcome message binds a different
+        // vault id, so the challenges differ) and recover the
+        // oracle key. The fresh gate takes every earlier
+        // generation's nonce points and refuses any repeat.
+        fn build_setup(
+            terms: &VaultTerms,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seed_byte: u8,
+        ) -> PresignedSetup {
+            let funding = funding_for(terms);
+            let oracle_pk = pubkey_of(&secret(3));
+            let oracle_nonce_pk = pubkey_of(&secret(nonce_byte));
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &oracle_pk,
+                &oracle_nonce_pk,
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seed_byte; 32],
+                [seed_byte.wrapping_add(1); 32],
+            )
+            .expect("reopened grid pre-signs");
+            let (refund, refund_sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                outpoint,
+                &funding,
+                1_800_604_800,
+                100,
+                100,
+                [seed_byte.wrapping_add(2); 32],
+                [seed_byte.wrapping_add(3); 32],
+            )
+            .expect("reopened refund co-signs");
+            PresignedSetup {
+                presigned,
+                refund,
+                refund_sig,
+                oracle_pk,
+                oracle_nonce_pk,
+                funding_outpoint: outpoint,
+                fee_sats: 200,
+                refund_locktime: 1_800_604_800,
+                user_fee_sats: 100,
+                hp_fee_sats: 100,
+            }
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let created = usd.created_at + 604_800;
+        let usd_cet_txid = Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xc1; 32]));
+        let eur_cet_txid = Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xc2; 32]));
+        let roll = |terms: &VaultTerms, cet_txid: Txid| {
+            sign_roll_withdraw_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                120,
+                cet_txid,
+                200,
+                created,
+                200,
+            )
+            .expect("withdrawal roll signs")
+        };
+        let (usd_roll, reopened_usd) = roll(&usd, usd_cet_txid);
+        let (eur_roll, reopened_eur) = roll(&eur, eur_cet_txid);
+        let usd_plan = VaultRollPlan {
+            terms: &usd,
+            step: 120,
+            cet_txid: usd_cet_txid,
+            cet_fee_sats: 200,
+            topup: None,
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let eur_plan = VaultRollPlan {
+            terms: &eur,
+            step: 120,
+            cet_txid: eur_cet_txid,
+            cet_fee_sats: 200,
+            topup: None,
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let usd_setup = build_setup(
+            &reopened_usd,
+            4,
+            OutPoint::new(usd_roll.compute_txid(), 0),
+            0xa5,
+        );
+        let eur_setup = build_setup(
+            &reopened_eur,
+            5,
+            OutPoint::new(eur_roll.compute_txid(), 0),
+            0xb5,
+        );
+
+        // Premise: without the prior-generation list, the pair
+        // verifies even though nonce points 4 and 5 are exactly
+        // what the settled generation announced.
+        verify_signed_roll_setup_pair(
+            &usd_roll, &usd_plan, &usd_setup, &eur_roll, &eur_plan, &eur_setup,
+        )
+        .expect("roll+setup pair alone passes (the premise)");
+
+        // Fresh prior points (an earlier generation that used
+        // other nonces) pass, in either leg order.
+        let prior_fresh = [pubkey_of(&secret(6)), pubkey_of(&secret(7))];
+        verify_signed_roll_setup_pair_fresh(
+            &usd_roll,
+            &usd_plan,
+            &usd_setup,
+            &eur_roll,
+            &eur_plan,
+            &eur_setup,
+            &prior_fresh,
+        )
+        .expect("fresh oracle nonces verify");
+        verify_signed_roll_setup_pair_fresh(
+            &eur_roll,
+            &eur_plan,
+            &eur_setup,
+            &usd_roll,
+            &usd_plan,
+            &usd_setup,
+            &[],
+        )
+        .expect("no prior generation verifies");
+
+        // Either leg re-announcing a prior point is refused and
+        // named, whichever leg carries the repeat.
+        for prior in [
+            [pubkey_of(&secret(4))].as_slice(),
+            [pubkey_of(&secret(6)), pubkey_of(&secret(5))].as_slice(),
+        ] {
+            let err = verify_signed_roll_setup_pair_fresh(
+                &usd_roll, &usd_plan, &usd_setup, &eur_roll, &eur_plan, &eur_setup, prior,
+            )
+            .expect_err("reused oracle nonce refused");
+            assert!(err.to_string().contains("re-announces"), "{err}");
+        }
     }
 
     #[test]

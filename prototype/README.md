@@ -488,6 +488,20 @@ prototype/
   output 0 of its own leg's roll, and runs the setup pair gate
   against the reopened terms the rolls re-derive, before
   either roll is broadcast.
+- **Cross-generation oracle-nonce freshness gate done
+  2026-12-14** (`sfd-vault/src/tx.rs::verify_signed_roll_setup_pair_fresh`,
+  1 test — 93 Rust total): the setup pair gate compares only
+  the two reopened legs, so a reopened vault re-announcing the
+  settled generation's oracle nonce point passed every gate
+  (reproduced). Settling it would reveal a second attestation
+  secret under one nonce — the outcome message binds a
+  different vault id, so the challenges differ — recovering
+  the oracle key; the WP3 used-nonce registry would instead
+  refuse the second reveal and strand the reopened vault on
+  its refund timelock. The fresh gate takes every earlier
+  generation's announced nonce points, refuses any repeat in
+  either reopened leg, then runs the roll+setup pair gate,
+  before either roll is broadcast.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects
