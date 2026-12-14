@@ -2128,6 +2128,186 @@ pub fn verify_completed_refund(
         })
 }
 
+/// One vault's agreed completed-CET plan: every public input
+/// `verify_completed_cet` re-derives from, bundled so the pair gate
+/// below takes plans instead of twelve loose arguments a caller
+/// could cross-wire between the SATUSD and SATEUR legs.
+#[derive(Debug, Clone, Copy)]
+pub struct VaultCetPlan<'a> {
+    /// The vault being settled.
+    pub terms: &'a VaultTerms,
+    /// The attested grid step the CET settles at.
+    pub step: u32,
+    /// The funding outpoint the CET spends.
+    pub funding_outpoint: OutPoint,
+    /// The funding output at that outpoint.
+    pub funding_txout: &'a TxOut,
+    /// The agreed CET fee, satoshis (capped at the HP share).
+    pub fee_sats: u64,
+}
+
+impl VaultCetPlan<'_> {
+    fn verify(&self, tx: &Transaction) -> Result<(), TxError> {
+        verify_completed_cet(
+            tx,
+            self.terms,
+            self.step,
+            self.funding_outpoint,
+            self.funding_txout,
+            self.fee_sats,
+        )
+    }
+}
+
+/// One vault's agreed completed-refund plan: every public input
+/// `verify_completed_refund` re-derives from, bundled the way
+/// `VaultCetPlan` bundles a settlement leg.
+#[derive(Debug, Clone, Copy)]
+pub struct VaultRefundPlan<'a> {
+    /// The vault being refunded.
+    pub terms: &'a VaultTerms,
+    /// The funding outpoint the refund spends.
+    pub funding_outpoint: OutPoint,
+    /// The funding output at that outpoint.
+    pub funding_output: &'a TxOut,
+    /// The agreed refund locktime.
+    pub refund_locktime: u32,
+    /// The user's explicit refund-fee share, satoshis.
+    pub user_fee_sats: u64,
+    /// The HP's explicit refund-fee share, satoshis.
+    pub hp_fee_sats: u64,
+}
+
+impl VaultRefundPlan<'_> {
+    fn verify(&self, tx: &Transaction) -> Result<(), TxError> {
+        verify_completed_refund(
+            tx,
+            self.terms,
+            self.funding_outpoint,
+            self.funding_output,
+            self.refund_locktime,
+            self.user_fee_sats,
+            self.hp_fee_sats,
+        )
+    }
+}
+
+/// The cross-vault half of the completed-transaction pair gates.
+/// The funding, setup, pubnonce, and roll pairs are judged
+/// together, but the two broadcast-ready exits — the completed
+/// CETs that settle the pair and the completed refunds that unwind
+/// it — were gated one leg at a time. Each single gate re-derives
+/// its leg from a claimed funding outpoint and output it cannot
+/// prove exist on chain, so the same outpoint offered to both
+/// vaults passed twice, once under each vault's own funding value
+/// (reproduced 2026-12-14: both +10% CETs and both refunds
+/// spending one shared outpoint verified clean). Only one leg of
+/// each pair could ever confirm; the other vault would stay
+/// unsettled — or, on the refund path, locked past its locktime —
+/// while both parties believed the pair had exited, and the WP6
+/// roll built on the phantom settlement would spend payout
+/// outpoints that never exist. The pair must be the WP5 pair
+/// itself (`check_wp5_pair`), the two transactions must be
+/// distinct, share no input outpoint, and neither may spend an
+/// output of the other. The same funding transaction at two
+/// different vouts stays legitimate, as in the setup-pair gate.
+fn check_completed_pair(
+    first_terms: &VaultTerms,
+    first_tx: &Transaction,
+    second_terms: &VaultTerms,
+    second_tx: &Transaction,
+    gate: &str,
+    verb: &str,
+) -> Result<(), TxError> {
+    check_wp5_pair(first_terms, second_terms, gate)?;
+    let first_txid = first_tx.compute_txid();
+    let second_txid = second_tx.compute_txid();
+    if first_txid == second_txid {
+        return Err(TxError::InvalidTransaction(format!(
+            "both {gate} legs are the same transaction; one \
+             transaction cannot {verb} two vaults"
+        )));
+    }
+    let mut seen: Vec<OutPoint> = Vec::new();
+    for input in first_tx.input.iter().chain(second_tx.input.iter()) {
+        if seen.contains(&input.previous_output) {
+            return Err(TxError::InvalidTransaction(format!(
+                "{gate} input {} is spent by both legs; only one \
+                 could ever confirm and the other vault would stay \
+                 locked while the pair looked exited",
+                input.previous_output
+            )));
+        }
+        seen.push(input.previous_output);
+    }
+    for (tx, sibling_txid, name) in [
+        (first_tx, second_txid, "first"),
+        (second_tx, first_txid, "second"),
+    ] {
+        for input in &tx.input {
+            if input.previous_output.txid == sibling_txid {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{name} {gate} leg spends {}, an output of its \
+                     sibling leg; a chained exit dies if the sibling \
+                     never confirms",
+                    input.previous_output
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pre-broadcast gate for the settlement pair: each completed CET
+/// must pass `verify_completed_cet` against its own plan, and the
+/// pair must pass `check_completed_pair` — the WP5 pair, distinct
+/// transactions, no funding outpoint spent by both legs, neither
+/// leg chained on the other's outputs. Run before either CET is
+/// broadcast (and before either roll is built on its payouts).
+/// Broadcasts nothing.
+pub fn verify_completed_cet_pair(
+    first_tx: &Transaction,
+    first: &VaultCetPlan,
+    second_tx: &Transaction,
+    second: &VaultCetPlan,
+) -> Result<(), TxError> {
+    first.verify(first_tx)?;
+    second.verify(second_tx)?;
+    check_completed_pair(
+        first.terms,
+        first_tx,
+        second.terms,
+        second_tx,
+        "completed-CET",
+        "settle",
+    )
+}
+
+/// Pre-broadcast gate for the refund pair: each completed refund
+/// must pass `verify_completed_refund` against its own plan, and
+/// the pair must pass `check_completed_pair`. The refunds are the
+/// stored exit for an oracle that never attests; a pair spending
+/// one shared outpoint would leave one vault locked past its
+/// locktime exactly when that exit is the only way out. Run
+/// before either refund is broadcast. Broadcasts nothing.
+pub fn verify_completed_refund_pair(
+    first_tx: &Transaction,
+    first: &VaultRefundPlan,
+    second_tx: &Transaction,
+    second: &VaultRefundPlan,
+) -> Result<(), TxError> {
+    first.verify(first_tx)?;
+    second.verify(second_tx)?;
+    check_completed_pair(
+        first.terms,
+        first_tx,
+        second.terms,
+        second_tx,
+        "completed-refund",
+        "refund",
+    )
+}
+
 /// The reopened vault's terms for a roll: same parties, currency,
 /// and mint, entry price the settled CET's grid price. Derived, not
 /// caller-supplied — a reopened vault naming other parties, another
@@ -8172,6 +8352,211 @@ mod tests {
             locktime,
             100,
             100,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn completed_pair_gates_refuse_a_funding_outpoint_spent_by_both_vaults() {
+        // One vault's completed +10% CET at a claimed funding
+        // outpoint, completed from its own oracle nonce.
+        fn completed_cet(
+            terms: &VaultTerms,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seeds: [u8; 2],
+        ) -> (Transaction, TxOut) {
+            let funding = funding_for(terms);
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(nonce_byte)),
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seeds[0]; 32],
+                [seeds[1]; 32],
+            )
+            .expect("whole grid pre-signs");
+            let revealed = crate::adaptor::oracle_attestation_secret(
+                &secret(3),
+                &secret(nonce_byte),
+                terms,
+                &presigned[120].payout,
+            )
+            .expect("attestation secret exists");
+            let completed = complete_cet(
+                &presigned[120],
+                terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(nonce_byte)),
+                outpoint,
+                &funding,
+                200,
+                &revealed,
+            )
+            .expect("attested CET completes");
+            (completed, funding)
+        }
+        fn completed_refund(
+            terms: &VaultTerms,
+            outpoint: OutPoint,
+            seeds: [u8; 2],
+        ) -> (Transaction, TxOut, u32) {
+            let funding = funding_for(terms);
+            let locktime = (terms.maturity + 86_400) as u32;
+            let (tx, sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                outpoint,
+                &funding,
+                locktime,
+                100,
+                100,
+                [seeds[0]; 32],
+                [seeds[1]; 32],
+            )
+            .expect("refund co-signing works");
+            let done =
+                complete_signed_refund(&tx, &sig, terms, outpoint, &funding, locktime, 100, 100)
+                    .expect("verified refund completes");
+            (done, funding, locktime)
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let usd_outpoint = funding_outpoint();
+        // Same funding transaction, second vout: legitimate.
+        let mut eur_outpoint = funding_outpoint();
+        eur_outpoint.vout = 1;
+
+        // The genuine settlement and refund pairs pass, either order.
+        let (usd_cet, usd_funding) = completed_cet(&usd, 4, usd_outpoint, [0xa1, 0xa2]);
+        let (eur_cet, eur_funding) = completed_cet(&eur, 5, eur_outpoint, [0xb1, 0xb2]);
+        let usd_cet_plan = VaultCetPlan {
+            terms: &usd,
+            step: 120,
+            funding_outpoint: usd_outpoint,
+            funding_txout: &usd_funding,
+            fee_sats: 200,
+        };
+        let eur_cet_plan = VaultCetPlan {
+            terms: &eur,
+            step: 120,
+            funding_outpoint: eur_outpoint,
+            funding_txout: &eur_funding,
+            fee_sats: 200,
+        };
+        assert!(
+            verify_completed_cet_pair(&usd_cet, &usd_cet_plan, &eur_cet, &eur_cet_plan).is_ok()
+        );
+        assert!(
+            verify_completed_cet_pair(&eur_cet, &eur_cet_plan, &usd_cet, &usd_cet_plan).is_ok()
+        );
+        let (usd_refund, _, usd_locktime) = completed_refund(&usd, usd_outpoint, [0x33, 0x44]);
+        let (eur_refund, _, eur_locktime) = completed_refund(&eur, eur_outpoint, [0x55, 0x66]);
+        let usd_refund_plan = VaultRefundPlan {
+            terms: &usd,
+            funding_outpoint: usd_outpoint,
+            funding_output: &usd_funding,
+            refund_locktime: usd_locktime,
+            user_fee_sats: 100,
+            hp_fee_sats: 100,
+        };
+        let eur_refund_plan = VaultRefundPlan {
+            terms: &eur,
+            funding_outpoint: eur_outpoint,
+            funding_output: &eur_funding,
+            refund_locktime: eur_locktime,
+            user_fee_sats: 100,
+            hp_fee_sats: 100,
+        };
+        assert!(verify_completed_refund_pair(
+            &usd_refund,
+            &usd_refund_plan,
+            &eur_refund,
+            &eur_refund_plan
+        )
+        .is_ok());
+
+        // One shared funding outpoint: each leg passes alone under
+        // its own vault's funding value, the pair is refused.
+        let (eur_cet_shared, _) = completed_cet(&eur, 5, usd_outpoint, [0xb1, 0xb2]);
+        let eur_shared_plan = VaultCetPlan {
+            funding_outpoint: usd_outpoint,
+            ..eur_cet_plan
+        };
+        assert!(
+            verify_completed_cet(&eur_cet_shared, &eur, 120, usd_outpoint, &eur_funding, 200)
+                .is_ok()
+        );
+        let err =
+            verify_completed_cet_pair(&usd_cet, &usd_cet_plan, &eur_cet_shared, &eur_shared_plan)
+                .expect_err("shared funding outpoint must be refused");
+        assert!(
+            err.to_string().contains("spent by both legs"),
+            "unexpected refusal: {err}"
+        );
+        let (eur_refund_shared, _, _) = completed_refund(&eur, usd_outpoint, [0x55, 0x66]);
+        let eur_refund_shared_plan = VaultRefundPlan {
+            funding_outpoint: usd_outpoint,
+            ..eur_refund_plan
+        };
+        assert!(verify_completed_refund(
+            &eur_refund_shared,
+            &eur,
+            usd_outpoint,
+            &eur_funding,
+            eur_locktime,
+            100,
+            100
+        )
+        .is_ok());
+        assert!(verify_completed_refund_pair(
+            &usd_refund,
+            &usd_refund_plan,
+            &eur_refund_shared,
+            &eur_refund_shared_plan
+        )
+        .is_err());
+
+        // A leg chained on its sibling's output: passes alone, the
+        // pair refuses it.
+        let chained_outpoint = OutPoint::new(usd_cet.compute_txid(), 0);
+        let (eur_cet_chained, _) = completed_cet(&eur, 5, chained_outpoint, [0xb1, 0xb2]);
+        let eur_chained_plan = VaultCetPlan {
+            funding_outpoint: chained_outpoint,
+            ..eur_cet_plan
+        };
+        assert!(verify_completed_cet(
+            &eur_cet_chained,
+            &eur,
+            120,
+            chained_outpoint,
+            &eur_funding,
+            200
+        )
+        .is_ok());
+        let err =
+            verify_completed_cet_pair(&usd_cet, &usd_cet_plan, &eur_cet_chained, &eur_chained_plan)
+                .expect_err("chained leg must be refused");
+        assert!(
+            err.to_string().contains("output of its sibling"),
+            "unexpected refusal: {err}"
+        );
+
+        // The same leg handed in twice is not a pair.
+        assert!(
+            verify_completed_cet_pair(&usd_cet, &usd_cet_plan, &usd_cet, &usd_cet_plan).is_err()
+        );
+        assert!(verify_completed_refund_pair(
+            &usd_refund,
+            &usd_refund_plan,
+            &usd_refund,
+            &usd_refund_plan
         )
         .is_err());
     }

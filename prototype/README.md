@@ -428,6 +428,20 @@ prototype/
   together: each passes its own gate (mixed top-up/withdrawal
   pairs included), the pair is the WP5 pair, no shared input
   outpoint, no chained leg.
+- **Completed-pair gates done 2026-12-14**
+  (`sfd-vault/src/tx.rs::verify_completed_cet_pair` over
+  `VaultCetPlan` and `verify_completed_refund_pair` over
+  `VaultRefundPlan`, 1 test — 89 Rust total): the completed-CET
+  and completed-refund gates judged each leg alone, each
+  re-deriving from a claimed funding outpoint and output it
+  cannot prove exist on chain, so one shared outpoint offered
+  to both vaults passed twice under each vault's own funding
+  value (reproduced — both +10% CETs and both refunds spending
+  it verified clean), yet only one leg of each pair could
+  confirm. Both exits are now judged together: each leg passes
+  its own gate, the pair is the WP5 pair, no shared input
+  outpoint, no chained leg; the same funding transaction at two
+  vouts stays legitimate.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If
