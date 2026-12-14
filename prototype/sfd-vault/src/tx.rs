@@ -833,6 +833,178 @@ pub fn verify_final_funding_tx(
     Ok(())
 }
 
+/// One vault's agreed funding plan: every public input the single-
+/// vault funding gates re-derive from, bundled so the two-vault
+/// pair gates below take plans instead of eighteen loose arguments
+/// a caller could cross-wire between the SATUSD and SATEUR legs.
+#[derive(Debug, Clone, Copy)]
+pub struct VaultFundingPlan<'a> {
+    /// The vault being funded.
+    pub terms: &'a VaultTerms,
+    /// The MuSig2 aggregate internal key of the terms' party keys.
+    pub internal: &'a XOnlyPublicKey,
+    /// The user side's wallet UTXOs.
+    pub user_inputs: &'a [FundingInput],
+    /// The HP side's wallet UTXOs.
+    pub hp_inputs: &'a [FundingInput],
+    /// Where the user's change goes.
+    pub user_change_script: &'a ScriptBuf,
+    /// Where the HP's change goes.
+    pub hp_change_script: &'a ScriptBuf,
+    /// The user's explicit funding-fee share, satoshis.
+    pub user_fee_sats: u64,
+    /// The HP's explicit funding-fee share, satoshis.
+    pub hp_fee_sats: u64,
+}
+
+impl VaultFundingPlan<'_> {
+    fn verify_psbt(&self, psbt: &Psbt) -> Result<(), TxError> {
+        verify_funding_psbt(
+            psbt,
+            self.terms,
+            self.internal,
+            self.user_inputs,
+            self.hp_inputs,
+            self.user_change_script,
+            self.hp_change_script,
+            self.user_fee_sats,
+            self.hp_fee_sats,
+        )
+    }
+
+    fn verify_final_tx(&self, tx: &Transaction) -> Result<(), TxError> {
+        verify_final_funding_tx(
+            tx,
+            self.terms,
+            self.internal,
+            self.user_inputs,
+            self.hp_inputs,
+            self.user_change_script,
+            self.hp_change_script,
+            self.user_fee_sats,
+            self.hp_fee_sats,
+        )
+    }
+
+    fn inputs(&self) -> impl Iterator<Item = &FundingInput> {
+        self.user_inputs.iter().chain(self.hp_inputs.iter())
+    }
+}
+
+/// The cross-vault half of the pair gates: WP5 funds the SATUSD and
+/// SATEUR vaults from the same two wallets, but each single-vault
+/// gate judges its leg in isolation — the duplicate-UTXO refusal in
+/// `funding_psbt` stops at one transaction's inputs. The same
+/// wallet UTXO offered to both vaults therefore passed every gate
+/// twice (different change, different fee, different txid), yet
+/// only one funding transaction can ever confirm: the other vault's
+/// whole pre-signed CET grid and refund spend an outpoint that will
+/// never exist, discovered only when the second broadcast fails as
+/// a double-spend — after both parties believed both vaults funded,
+/// with the stranded side's collateral locked in the confirmed
+/// vault until its refund locktime. The pair must also be two
+/// distinct vaults: the same terms handed in twice would "fund"
+/// one vault and leave the other leg of WP5 unbuilt while looking
+/// complete. An input spending the other leg's own outputs (its
+/// funding output or a change output, by txid) is refused too:
+/// that leg cannot broadcast until its sibling confirms, and if
+/// the sibling never confirms the chained leg is dead while its
+/// CETs were pre-signed against its txid.
+fn check_funding_pair(
+    first: &VaultFundingPlan,
+    first_txid: bitcoin::Txid,
+    second: &VaultFundingPlan,
+    second_txid: bitcoin::Txid,
+) -> Result<(), TxError> {
+    if first.terms.vault_id == second.terms.vault_id {
+        return Err(TxError::InvalidTransaction(
+            "funding pair names the same vault twice; WP5 funds two \
+             distinct vaults"
+                .to_string(),
+        ));
+    }
+    if first_txid == second_txid {
+        return Err(TxError::InvalidTransaction(
+            "both funding legs are the same transaction; one \
+             transaction cannot fund two vaults"
+                .to_string(),
+        ));
+    }
+    let mut seen: Vec<OutPoint> = Vec::new();
+    for input in first.inputs().chain(second.inputs()) {
+        if seen.contains(&input.outpoint) {
+            return Err(TxError::InvalidTransaction(format!(
+                "funding input {} is offered to both vaults; only one \
+                 funding transaction could ever confirm and the other \
+                 vault's CET grid would spend an outpoint that never \
+                 exists",
+                input.outpoint
+            )));
+        }
+        seen.push(input.outpoint);
+    }
+    for (plan, sibling_txid, name) in [
+        (first, second_txid, "first"),
+        (second, first_txid, "second"),
+    ] {
+        for input in plan.inputs() {
+            if input.outpoint.txid == sibling_txid {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{name} funding leg spends {}, an output of its \
+                     sibling leg; chained funding dies if the sibling \
+                     never confirms",
+                    input.outpoint
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Pre-signing gate for the WP5 funding pair: each leg must pass
+/// `verify_funding_psbt` against its own plan, and the pair must
+/// pass `check_funding_pair` — distinct vaults, distinct
+/// transactions, no wallet UTXO spent by both legs, neither leg
+/// chained on the other's outputs. Run before either wallet signs
+/// either PSBT. Broadcasts nothing.
+pub fn verify_funding_psbt_pair(
+    first_psbt: &Psbt,
+    first: &VaultFundingPlan,
+    second_psbt: &Psbt,
+    second: &VaultFundingPlan,
+) -> Result<(), TxError> {
+    first.verify_psbt(first_psbt)?;
+    second.verify_psbt(second_psbt)?;
+    check_funding_pair(
+        first,
+        first_psbt.unsigned_tx.compute_txid(),
+        second,
+        second_psbt.unsigned_tx.compute_txid(),
+    )
+}
+
+/// Pre-broadcast gate for the finalized WP5 funding pair: each leg
+/// must pass `verify_final_funding_tx` against its own plan, and
+/// the pair must pass `check_funding_pair`. A double-spent pair
+/// that slipped past signing (each wallet signed its leg on a
+/// different machine) is refused here, before either transaction
+/// is broadcast and one vault is stranded. Broadcasts nothing.
+pub fn verify_final_funding_tx_pair(
+    first_tx: &Transaction,
+    first: &VaultFundingPlan,
+    second_tx: &Transaction,
+    second: &VaultFundingPlan,
+) -> Result<(), TxError> {
+    first.verify_final_tx(first_tx)?;
+    second.verify_final_tx(second_tx)?;
+    check_funding_pair(
+        first,
+        first_tx.compute_txid(),
+        second,
+        second_tx.compute_txid(),
+    )
+}
+
 /// P2TR scriptPubKey paying one party's share to that party alone:
 /// a key-path-only output tweaked from the party's own compressed
 /// pubkey. The party spends it with its own key; the vault does not
@@ -4690,6 +4862,117 @@ mod tests {
         )
         .expect_err("P2WSH input refused");
         assert!(err.to_string().contains("cannot verify"), "{err}");
+    }
+
+    #[test]
+    fn funding_pair_gates_refuse_a_utxo_spent_by_both_vaults() {
+        // WP5 funds SATUSD and SATEUR from the same two wallets.
+        // Each leg below passes its single-vault gate on its own —
+        // the shared user UTXO is counted once per transaction —
+        // but both funding transactions spend it, so only one could
+        // ever confirm. The pair gates must refuse what the
+        // single-vault gates cannot see.
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let (user_sk, hp_sk) = (secret(11), secret(12));
+        let user_change = change_script(0x33);
+        let hp_change = change_script(0x44);
+        // One user UTXO big enough to fund either vault alone.
+        let shared_user = owned_p2wpkh_input(&user_sk, 0x61, 200_000);
+        let usd_hp = owned_p2tr_input(&hp_sk, 0x62, usd.collateral_sats + 20_500);
+        let eur_hp = owned_p2tr_input(&hp_sk, 0x63, eur.collateral_sats + 20_500);
+        let usd_plan = VaultFundingPlan {
+            terms: &usd,
+            internal: &internal,
+            user_inputs: std::slice::from_ref(&shared_user),
+            hp_inputs: std::slice::from_ref(&usd_hp),
+            user_change_script: &user_change,
+            hp_change_script: &hp_change,
+            user_fee_sats: 500,
+            hp_fee_sats: 500,
+        };
+        let eur_plan = VaultFundingPlan {
+            terms: &eur,
+            internal: &internal,
+            user_inputs: std::slice::from_ref(&shared_user),
+            hp_inputs: std::slice::from_ref(&eur_hp),
+            user_change_script: &user_change,
+            hp_change_script: &hp_change,
+            user_fee_sats: 500,
+            hp_fee_sats: 500,
+        };
+        let build = |plan: &VaultFundingPlan| {
+            funding_psbt(
+                plan.terms,
+                plan.internal,
+                plan.user_inputs,
+                plan.hp_inputs,
+                plan.user_change_script,
+                plan.hp_change_script,
+                plan.user_fee_sats,
+                plan.hp_fee_sats,
+            )
+            .expect("funding PSBT builds")
+        };
+        let usd_psbt = build(&usd_plan);
+        let eur_psbt = build(&eur_plan);
+        // Premise: each leg verifies alone, txids differ.
+        assert!(usd_plan.verify_psbt(&usd_psbt).is_ok());
+        assert!(eur_plan.verify_psbt(&eur_psbt).is_ok());
+        assert_ne!(
+            usd_psbt.unsigned_tx.compute_txid(),
+            eur_psbt.unsigned_tx.compute_txid()
+        );
+        let err = verify_funding_psbt_pair(&usd_psbt, &usd_plan, &eur_psbt, &eur_plan)
+            .expect_err("shared UTXO refused at the PSBT pair gate");
+        assert!(err.to_string().contains("both vaults"), "{err}");
+
+        // Same double-spend, finalized and wallet-signed: each leg
+        // passes the final gate alone, the pair gate refuses.
+        let mut usd_tx = usd_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut usd_tx, &shared_user, &usd_hp, &user_sk, &hp_sk);
+        let mut eur_tx = eur_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut eur_tx, &shared_user, &eur_hp, &user_sk, &hp_sk);
+        assert!(usd_plan.verify_final_tx(&usd_tx).is_ok());
+        assert!(eur_plan.verify_final_tx(&eur_tx).is_ok());
+        assert!(verify_final_funding_tx_pair(&usd_tx, &usd_plan, &eur_tx, &eur_plan).is_err());
+
+        // Clean pair: a distinct user UTXO for the EUR leg passes
+        // both pair gates, PSBT and finalized.
+        let eur_user = owned_p2wpkh_input(&user_sk, 0x64, 200_000);
+        let eur_clean_plan = VaultFundingPlan {
+            user_inputs: std::slice::from_ref(&eur_user),
+            ..eur_plan
+        };
+        let eur_clean_psbt = build(&eur_clean_plan);
+        verify_funding_psbt_pair(&usd_psbt, &usd_plan, &eur_clean_psbt, &eur_clean_plan)
+            .expect("clean funding pair verifies");
+        let mut eur_clean_tx = eur_clean_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut eur_clean_tx, &eur_user, &eur_hp, &user_sk, &hp_sk);
+        verify_final_funding_tx_pair(&usd_tx, &usd_plan, &eur_clean_tx, &eur_clean_plan)
+            .expect("clean finalized funding pair verifies");
+
+        // The same vault named twice is not a pair.
+        assert!(verify_funding_psbt_pair(&usd_psbt, &usd_plan, &usd_psbt, &usd_plan).is_err());
+
+        // Chained leg: the EUR leg spending the USD leg's change
+        // output (by txid) verifies alone but dies if the sibling
+        // never confirms; the pair gate refuses it.
+        let chained_user = FundingInput {
+            outpoint: OutPoint::new(usd_psbt.unsigned_tx.compute_txid(), 1),
+            txout: eur_user.txout.clone(),
+        };
+        let chained_plan = VaultFundingPlan {
+            user_inputs: std::slice::from_ref(&chained_user),
+            ..eur_plan
+        };
+        let chained_psbt = build(&chained_plan);
+        assert!(chained_plan.verify_psbt(&chained_psbt).is_ok());
+        let err = verify_funding_psbt_pair(&usd_psbt, &usd_plan, &chained_psbt, &chained_plan)
+            .expect_err("chained funding leg refused");
+        assert!(err.to_string().contains("sibling"), "{err}");
     }
 
     #[test]

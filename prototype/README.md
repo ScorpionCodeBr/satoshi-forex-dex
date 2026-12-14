@@ -362,6 +362,16 @@ prototype/
   `SIGHASH_DEFAULT` signature verifying under the tweaked aggregate
   key. Limit: proves the agreed refund, not unspent funding or a
   passed locktime.
+- **Funding-pair gates done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_funding_psbt_pair` +
+  `verify_final_funding_tx_pair` over `VaultFundingPlan`, 1 test —
+  81 Rust total): both vaults are funded from the same two
+  wallets, but each leg was gated in isolation, so one wallet UTXO
+  offered to both vaults passed every gate twice yet only one
+  funding tx could confirm — the other vault's CET grid would
+  spend an outpoint that never exists. Each leg still passes its
+  own gate; the pair must be distinct vaults/transactions, share
+  no input, and neither leg may chain on the other's outputs.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If
