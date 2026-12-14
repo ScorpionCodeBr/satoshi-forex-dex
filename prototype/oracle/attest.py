@@ -22,6 +22,58 @@ KEY_PATH = Path.home() / ".config" / "sfd-oracle" / "oracle_key.json"
 RUNS_DIR = Path(__file__).resolve().parent / "runs"
 
 
+def _write_exclusive(path, text, mode=0o600):
+    # Create-only durable write. keygen used to check exists()
+    # and then write_text: a dangling symlink at the key path
+    # read as "does not exist", so the secret was written
+    # through the link to its target; the file also sat at the
+    # umask default mode (group-readable here) until the chmod
+    # after the write, and two concurrent keygens both passed
+    # the check, the second silently replacing the key whose
+    # public half the first had just printed for pinning. The
+    # run evidence had the same shape: a second attest in the
+    # same second (or a planted symlink at that second's name)
+    # overwrote the first attestation/halt record. O_EXCL with
+    # O_NOFOLLOW makes creation itself the check -- an existing
+    # file or any symlink refuses -- the mode applies from the
+    # first byte, and file + directory are fsynced before the
+    # caller claims the record exists. Reproduced 2026-12-14.
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | os.O_NOFOLLOW, mode)
+    try:
+        data = text.encode("utf-8")
+        while data:
+            data = data[os.write(fd, data):]
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        os.unlink(path)
+        raise
+    os.close(fd)
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def _write_evidence(stem, record):
+    # Evidence names carry one-second resolution; a collision
+    # (same-second rerun, planted symlink) takes the next free
+    # suffix instead of overwriting or following the link.
+    text = json.dumps(record, indent=2, sort_keys=True,
+                      allow_nan=False)
+    for n in range(1, 101):
+        name = f"{stem}.json" if n == 1 else f"{stem}-{n}.json"
+        path = RUNS_DIR / name
+        try:
+            _write_exclusive(path, text, 0o644)
+            return path
+        except FileExistsError:
+            continue
+    raise FileExistsError(f"no free evidence name for {stem}")
+
+
 def load_secret():
     # Strict load + exact writer shape: a key file carrying
     # "secret_hex" twice used to sign under whichever secret
@@ -29,7 +81,24 @@ def load_secret():
     # attestation then fails the pin downstream, or worse,
     # matches a pin taken from the wrong key. Anything but the
     # one field keygen writes refuses.
-    data = oracle.strict_json_loads(KEY_PATH.read_text(),
+    # A symlinked key path or a group/other-readable key file
+    # refuses: the runbook's mode-0600 promise is checked, not
+    # assumed, before anything signs under the secret.
+    fd = os.open(KEY_PATH, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_mode & 0o077:
+            raise ValueError(
+                "oracle key file is group/other-accessible; "
+                "chmod 0600 it before signing")
+        chunks = []
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(fd)
+    data = oracle.strict_json_loads(b"".join(chunks).decode("utf-8"),
                                     "oracle key file")
     if not isinstance(data, dict) or set(data) != {"secret_hex"} \
             or not isinstance(data["secret_hex"], str):
@@ -42,13 +111,14 @@ def load_secret():
 
 
 def cmd_keygen(_args):
-    if KEY_PATH.exists():
+    secret = secrets.token_bytes(32)
+    KEY_PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        _write_exclusive(KEY_PATH,
+                         json.dumps({"secret_hex": secret.hex()}))
+    except FileExistsError:
         print(f"refusing to overwrite existing key at {KEY_PATH}")
         return 1
-    secret = secrets.token_bytes(32)
-    KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    KEY_PATH.write_text(json.dumps({"secret_hex": secret.hex()}))
-    os.chmod(KEY_PATH, 0o600)
     print(f"oracle key written to {KEY_PATH} (mode 0600, outside the repo)")
     print(f"oracle public key: {pubkey_from_secret(secret).hex()}")
     return 0
@@ -80,15 +150,13 @@ def cmd_attest(_args):
     stamp = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
     if halts:
         record = {"halted": True, "halt_reasons": halts, "round": rnd}
-        path = RUNS_DIR / f"halt-{stamp}.json"
-        path.write_text(json.dumps(record, indent=2, sort_keys=True, allow_nan=False))
+        path = _write_evidence(f"halt-{stamp}", record)
         print(f"HALT (no signature issued): {halts}")
         print(f"halt record: {path}")
         return 2
     signed = oracle.sign_round(rnd, secret)
     failures = oracle.verify_round(signed, pubkey)
-    path = RUNS_DIR / f"attestation-{stamp}.json"
-    path.write_text(json.dumps(signed, indent=2, sort_keys=True, allow_nan=False))
+    path = _write_evidence(f"attestation-{stamp}", signed)
     print(f"attestation: {path}")
     print(json.dumps(signed, indent=2, sort_keys=True, allow_nan=False))
     print(f"oracle public key: {pubkey.hex()}")

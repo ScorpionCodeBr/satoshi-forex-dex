@@ -332,6 +332,7 @@ class RoundTest(unittest.TestCase):
             attest.KEY_PATH = key
             try:
                 key.write_text('{"secret_hex": "%s"}' % SECRET.hex())
+                key.chmod(0o600)
                 self.assertEqual(attest.load_secret(), SECRET)
                 for bad in ('{"secret_hex": "%s", "secret_hex": "%s"}'
                             % ("11" * 32, SECRET.hex()),
@@ -361,6 +362,68 @@ class RoundTest(unittest.TestCase):
             # Freshness may fail on the fixture clock; the point
             # is the strict parse no longer refuses the file.
             self.assertIn(attest.cmd_verify(Args()), (0, 1))
+
+    def test_keygen_and_evidence_writes_are_exclusive(self):
+        # keygen checked exists() then write_text: a dangling
+        # symlink at the key path read as absent, so the secret
+        # was written through the link; the file sat at the
+        # umask mode until a later chmod; a second keygen could
+        # replace the key whose pubkey was just printed. Run
+        # evidence overwrote on a same-second rerun. Creation is
+        # now the check (O_EXCL|O_NOFOLLOW, mode from the first
+        # byte, fsynced), evidence takes the next free suffix,
+        # and load_secret refuses a symlinked or
+        # group/other-accessible key file. Reproduced 2026-12-14.
+        import os
+        import stat
+        import tempfile
+        from pathlib import Path as _Path
+
+        import attest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = _Path(tmp)
+            real_key, real_runs = attest.KEY_PATH, attest.RUNS_DIR
+            attest.RUNS_DIR = tmp / "runs"
+            attest.RUNS_DIR.mkdir()
+            try:
+                target = tmp / "victim.json"
+                attest.KEY_PATH = tmp / "cfg" / "oracle_key.json"
+                attest.KEY_PATH.parent.mkdir()
+                attest.KEY_PATH.symlink_to(target)
+                self.assertEqual(attest.cmd_keygen(None), 1)
+                self.assertFalse(target.exists())
+                attest.KEY_PATH.unlink()
+                self.assertEqual(attest.cmd_keygen(None), 0)
+                mode = stat.S_IMODE(attest.KEY_PATH.stat().st_mode)
+                self.assertEqual(mode, 0o600)
+                first = attest.load_secret()
+                self.assertEqual(attest.cmd_keygen(None), 1)
+                self.assertEqual(attest.load_secret(), first)
+                attest.KEY_PATH.chmod(0o640)
+                with self.assertRaisesRegex(ValueError, "0600"):
+                    attest.load_secret()
+                attest.KEY_PATH.chmod(0o600)
+                link = tmp / "link.json"
+                link.symlink_to(attest.KEY_PATH)
+                attest.KEY_PATH = link
+                with self.assertRaises(OSError):
+                    attest.load_secret()
+                planted = tmp / "planted.json"
+                (attest.RUNS_DIR / "attestation-X.json").symlink_to(
+                    planted)
+                p1 = attest._write_evidence("attestation-X",
+                                            {"n": 1})
+                p2 = attest._write_evidence("attestation-X",
+                                            {"n": 2})
+                self.assertFalse(planted.exists())
+                self.assertEqual(p1.name, "attestation-X-2.json")
+                self.assertEqual(p2.name, "attestation-X-3.json")
+                self.assertIn('"n": 1', p1.read_text())
+                self.assertIn('"n": 2', p2.read_text())
+                self.assertTrue(os.path.exists(p1))
+            finally:
+                attest.KEY_PATH, attest.RUNS_DIR = real_key, real_runs
 
 
 

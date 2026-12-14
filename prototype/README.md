@@ -115,6 +115,17 @@ prototype/
   re-verified against the announcement; a substituted recorded
   secret, an outcome whose message does not recompute, a legacy
   burn, and any different outcome all refuse.
+  Exclusive key/evidence writes 2026-12-14 (39 oracle tests):
+  `keygen` checked `exists()` then wrote the secret with
+  `write_text` -- a dangling symlink at the key path read as
+  absent and the secret was written through the link, the file
+  sat at the umask mode until a later chmod, and a second
+  keygen could replace the key just printed for pinning; run
+  evidence overwrote on a same-second rerun (all reproduced).
+  Creation is now the check (`O_EXCL|O_NOFOLLOW`, 0600 from the
+  first byte, fsynced file + directory), evidence takes the
+  next free suffix, and loading the secret refuses a symlinked
+  or group/other-accessible key file.
 - **WP4 lifecycle driver, first slice done 2026-12-11**
   (`cli.py` + `lifecycle.py` + `chainview.py`, 19 offline tests):
   `mint` / `status` / `chain-status` /
