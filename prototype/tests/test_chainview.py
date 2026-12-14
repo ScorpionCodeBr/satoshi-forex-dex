@@ -593,6 +593,106 @@ class ChainViewTest(unittest.TestCase):
                       "status": status}], ADDR)
 
 
+    def test_block_identity_one_height_one_block_one_txid_one_status(self):
+        # Chronology did not say the blocks were the same blocks:
+        # one faucet tx confirmed at two heights, and two UTXOs
+        # at one height under two hashes, summed exactly to the
+        # stats on both endpoints and read ready (reproduced
+        # 2026-12-14). One height is one block; one txid sits in
+        # at most one of them.
+        need = chainview.FUNDING_NEED_SATS
+        hp = chainview.DEFAULT_ADDRESSES["sfd-hp"]
+
+        def utxo(txid_char, vout, value, height=335_000,
+                 block_hash="ab" * 32, confirmed=True):
+            status = ({"confirmed": True, "block_height": height,
+                       "block_hash": block_hash,
+                       "block_time": 1_766_000_000}
+                      if confirmed else {"confirmed": False})
+            return {"txid": txid_char * 64, "vout": vout,
+                    "value": value, "status": status}
+
+        def stats(address, total, count):
+            return {"address": address,
+                    "chain_stats": {
+                        "funded_txo_count": count,
+                        "funded_txo_sum": total,
+                        "spent_txo_count": 0, "spent_txo_sum": 0,
+                        "tx_count": count},
+                    "mempool_stats": {
+                        "funded_txo_count": 0, "funded_txo_sum": 0,
+                        "spent_txo_count": 0, "spent_txo_sum": 0,
+                        "tx_count": 0}}
+
+        def make_fetch(user_set, hp_set=None):
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                address = ADDR if ADDR in url else hp
+                mine = user_set if address == ADDR else hp_set
+                if url.endswith("/utxo"):
+                    return mine
+                confirmed = [u for u in mine
+                             if u["status"]["confirmed"]]
+                return stats(address,
+                             sum(u["value"] for u in confirmed),
+                             len(confirmed))
+            return fetch
+
+        # Legitimate: one faucet tx paying two outputs in one
+        # block, and two txs in that same block, read ready.
+        view = chainview.address_utxos(ADDR, fetch=make_fetch(
+            [utxo("a", 0, need - 1_000), utxo("a", 1, 1_000)]))
+        self.assertTrue(view["ready"])
+
+        # The same txid confirmed in two blocks, or one height
+        # under two hashes: no endpoint answers validly.
+        for bad in ([utxo("a", 0, need - 1_000),
+                     utxo("a", 1, 1_000, height=335_001,
+                          block_hash="cd" * 32)],
+                    [utxo("a", 0, need - 1_000),
+                     utxo("b", 0, 1_000, block_hash="cd" * 32)]):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.address_utxos(ADDR, fetch=make_fetch(bad))
+
+        # Confirmed here and mempool there is the same refusal.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "two statuses"):
+            chainview.parse_utxos(
+                [utxo("a", 0, 1),
+                 utxo("a", 1, 1, confirmed=False)], ADDR)
+
+        # Across wallets: the tx that paid both sides sits in
+        # one block, so sfd-hp's copy at another height refuses
+        # even though each wallet alone is consistent.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "two statuses"):
+            chainview.utxo_status(fetch=make_fetch(
+                [utxo("a", 0, need)],
+                hp_set=[utxo("a", 1, need, height=335_001,
+                             block_hash="cd" * 32)]))
+
+        # A spender confirmed at the transaction's height under
+        # a different hash is a second block at that height.
+        spender = {"spent": True, "txid": "e" * 64, "vin": 0,
+                   "status": {"confirmed": True,
+                              "block_height": 100,
+                              "block_hash": "f" * 64,
+                              "block_time": 1_700_000_000}}
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.tx_status(
+                TXID, fetch=tx_fetch(
+                    outspends=[spender, {"spent": False}]))
+
+        # One spender input cannot spend two outputs.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "two outputs"):
+            chainview.parse_outspends([spender, dict(spender)],
+                                      TXID, 2)
+
+
 TXID = "c" * 64
 
 

@@ -341,7 +341,16 @@ prototype/
   its tip height and fails that endpoint when a confirmed UTXO
   sits above it, reporting per-endpoint `tip_heights`. Live:
   both endpoints at tip 335141, wallets corroborated at 0
-  sats, exit 3. Dry-run only:
+  sats, exit 3. Block identity binding 2026-12-14 (84 WP4
+  tests): chronology did not say the blocks were the same
+  blocks -- one faucet tx confirmed at two heights, and two
+  UTXOs at one height under two hashes, read ready on both
+  endpoints (reproduced); one height is now one (hash, time)
+  and one txid one status, bound within a UTXO set, across
+  both wallets, and between a tx and its spenders, and one
+  spender input claimed for two outputs refuses. Live: both
+  endpoints at tip 335144, wallets corroborated at 0 sats,
+  exit 3. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

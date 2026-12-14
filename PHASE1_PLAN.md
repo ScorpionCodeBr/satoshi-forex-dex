@@ -743,6 +743,23 @@ refuse at parse time. Live check 2026-12-14: both endpoints
 at tip 335141, both SFD wallets corroborated at 0 sats, exit
 3 -- the faucet blocker is unchanged.
 
+Block identity binding landed 2026-12-14 (1 more WP4 test, 84
+total): chronology still did not say the blocks were the same
+blocks -- one faucet transaction confirmed at two heights (its
+two outputs in two different blocks), and two UTXOs at one
+height under two different block hashes, both summed and
+counted exactly to both endpoints' stats and read ready (both
+reproduced). One height is one block and one txid sits in at
+most one of them, now bound wherever statuses meet: within a
+UTXO set (confirmed here and mempool there refuses too), across
+the two wallets (the transaction that paid both sides sits in
+one block), and between a transaction and its spenders (a
+spender at the transaction's height under a different hash
+fails that endpoint); one spender input claimed for two
+outputs refuses as well. Live check 2026-12-14: both endpoints
+at tip 335144, both SFD wallets corroborated at 0 sats, exit
+3 -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

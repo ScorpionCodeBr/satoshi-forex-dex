@@ -144,6 +144,18 @@
 # confirmed UTXO sits above it; the per-endpoint tips travel in
 # "tip_heights" so confirmations re-derive instead of trusting.
 #
+# Chronology still did not say the blocks were the same blocks:
+# one faucet transaction confirmed at two heights (its two
+# outputs in two different blocks), and two UTXOs at one height
+# under two different block hashes, both summed and counted
+# exactly to the stats on both endpoints and read ready -- a
+# chain has one block per height and a transaction sits in at
+# most one of them (both reproduced 2026-12-14). Block identity
+# is now bound wherever statuses meet: within a UTXO set, across
+# the two wallets, and between a transaction and its spenders,
+# one height names one (hash, time) and one txid names one
+# status; a spender input claimed for two outputs refuses too.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -502,14 +514,50 @@ def _is_hex64(value):
         c in "0123456789abcdef" for c in value)
 
 
+def _check_block_identity(records, what):
+    """One height, one block; one txid, one status.
+
+    `records` is a sequence of (txid, status) with status in the
+    canonical parsed shape. A chain has exactly one block per
+    height, so two confirmed records at one height must name the
+    same hash and time; a transaction sits in at most one block,
+    so every record naming one txid must carry the identical
+    status (never confirmed here and mempool there). Anything
+    else is a view no chain produces, however exactly its sums
+    corroborate. Raises ChainViewError.
+    """
+    by_height, by_txid = {}, {}
+    for txid, status in records:
+        signature = ((status["block_height"], status["block_hash"],
+                      status["block_time"])
+                     if status["confirmed"] else None)
+        if txid in by_txid and by_txid[txid] != signature:
+            raise ChainViewError(
+                f"{what}: txid {txid} carries two statuses "
+                f"({by_txid[txid]!r} and {signature!r}); one "
+                "transaction sits in at most one block")
+        by_txid[txid] = signature
+        if signature is None:
+            continue
+        height, block = signature[0], signature[1:]
+        if height in by_height and by_height[height] != block:
+            raise ChainViewError(
+                f"{what}: height {height} names two blocks "
+                f"({by_height[height]!r} and {block!r}); one "
+                "height is one block")
+        by_height[height] = block
+
+
 def parse_utxos(payload, address):
     """Validate an Esplora /address/<addr>/utxo payload.
 
     Exact writer shape only: a list of {txid, vout, status, value}
     with canonical lowercase txids, no duplicate outpoint, and a
     status that is either exactly {confirmed: false} or carries
-    block_height/block_hash/block_time. Anything else is a broken
-    endpoint, never a UTXO set a funding PSBT may spend from.
+    block_height/block_hash/block_time, and block identity
+    holds (one height, one block; one txid, one status).
+    Anything else is a broken endpoint, never a UTXO set a
+    funding PSBT may spend from.
     Returns {"confirmed": [...], "mempool": [...]}, each sorted by
     outpoint; mempool entries carry no block fields.
     """
@@ -565,6 +613,14 @@ def parse_utxos(payload, address):
         confirmed.append(dict(base, block_height=height,
                               block_hash=status["block_hash"],
                               block_time=block_time))
+    _check_block_identity(
+        [(u["txid"], {"confirmed": True,
+                      "block_height": u["block_height"],
+                      "block_hash": u["block_hash"],
+                      "block_time": u["block_time"]})
+         for u in confirmed]
+        + [(u["txid"], {"confirmed": False}) for u in mempool],
+        f"utxo set for {address}")
     key = lambda u: (u["txid"], u["vout"])  # noqa: E731
     return {"confirmed": sorted(confirmed, key=key),
             "mempool": sorted(mempool, key=key)}
@@ -690,9 +746,11 @@ def utxo_status(addresses=None, fetch=None, endpoints=ENDPOINTS):
     """WP5 funding-input gate: corroborated UTXOs for both wallets.
 
     Exactly the sfd-user/sfd-hp roles at distinct Signet addresses
-    (same gate as funding_status), and no confirmed outpoint may
+    (same gate as funding_status), no confirmed outpoint may
     appear in both wallets -- one UTXO cannot fund both sides,
-    whatever an endpoint claims.
+    whatever an endpoint claims -- and block identity holds
+    across both wallets: the faucet transaction that paid both
+    sides sits in one block, at one height under one hash.
     """
     addresses = _validate_wallet_roles(
         DEFAULT_ADDRESSES if addresses is None else addresses)
@@ -709,6 +767,14 @@ def utxo_status(addresses=None, fetch=None, endpoints=ENDPOINTS):
                     f"both {seen[outpoint]} and {name}; one utxo "
                     "cannot fund both sides")
             seen[outpoint] = name
+    _check_block_identity(
+        [(utxo["txid"], {"confirmed": True,
+                         "block_height": utxo["block_height"],
+                         "block_hash": utxo["block_hash"],
+                         "block_time": utxo["block_time"]})
+         for wallet in wallets.values()
+         for utxo in wallet["confirmed_utxos"]],
+        "both wallets' confirmed utxos")
     return {"wallets": wallets,
             "ready": all(w["ready"] for w in wallets.values())}
 
@@ -917,7 +983,9 @@ def parse_outspends(payload, txid, output_count):
     Exactly one entry per output: unspent is exactly
     {"spent": false}; spent names the spender txid/input and its
     status. A spender that is the transaction itself is a cycle
-    no chain produces. Mempool spends count as spent -- a funding
+    no chain produces, one spender input spends exactly one
+    outpoint (never two outputs), and block identity holds among
+    the spenders. Mempool spends count as spent -- a funding
     output with a mempool CET against it is not unspent.
     """
     if not isinstance(payload, list) \
@@ -945,6 +1013,15 @@ def parse_outspends(payload, txid, output_count):
                      "spender_vin": entry["vin"],
                      "status": _parse_tx_status(entry["status"],
                                                  txid)})
+    spender_inputs = [(e["spender_txid"], e["spender_vin"])
+                      for e in view if e["spent"]]
+    if len(set(spender_inputs)) != len(spender_inputs):
+        raise ChainViewError(
+            f"one spender input claimed for two outputs of {txid}")
+    _check_block_identity(
+        [(e["spender_txid"], e["status"])
+         for e in view if e["spent"]],
+        f"spenders of {txid}")
     return view
 
 
@@ -1113,6 +1190,15 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             view["outspends"] = parse_outspends(
                 fetch(f"{base}/tx/{txid}/outspends"), txid,
                 len(view["outputs"]))
+            # The transaction and its spenders share one chain:
+            # a spender confirmed at the transaction's height
+            # under a different hash is a second block at that
+            # height, which no chain produces.
+            _check_block_identity(
+                [(txid, view["status"])]
+                + [(e["spender_txid"], e["status"])
+                   for e in view["outspends"] if e["spent"]],
+                f"{label} view of {txid} and its spenders")
             tip = fetch(f"{base}/blocks/tip/height")
             if not _is_int(tip, 0, 10_000_000):
                 raise ChainViewError(

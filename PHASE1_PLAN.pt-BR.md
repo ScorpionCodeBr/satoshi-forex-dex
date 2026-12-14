@@ -831,6 +831,25 @@ os dois endpoints na ponta 335141, as duas carteiras do SFD
 corroboradas em 0 sats, exit 3 — o bloqueio do faucet continua
 o mesmo.
 
+Vínculo de identidade de bloco entrou em 2026-12-14 (1 teste
+WP4 a mais, 84 no total): a cronologia ainda não dizia que os
+blocos eram os mesmos blocos — uma transação de faucet
+confirmada em duas alturas (suas duas saídas em dois blocos
+diferentes), e dois UTXOs numa mesma altura sob dois hashes de
+bloco diferentes, somavam e contavam exatamente com as
+estatísticas dos dois endpoints e liam pronto (ambos
+reproduzidos). Uma altura é um bloco e um txid está em no
+máximo um deles, agora amarrado onde quer que status se
+encontrem: dentro de um conjunto de UTXOs (confirmado aqui e
+mempool ali também recusa), entre as duas carteiras (a
+transação que pagou os dois lados está num bloco só) e entre
+uma transação e seus gastadores (um gastador na altura da
+transação sob outro hash reprova esse endpoint); um input
+gastador reivindicado para duas saídas também recusa.
+Checagem ao vivo em 2026-12-14: os dois endpoints na ponta
+335144, as duas carteiras do SFD corroboradas em 0 sats, exit
+3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
