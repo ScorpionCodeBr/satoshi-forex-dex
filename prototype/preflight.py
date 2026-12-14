@@ -228,7 +228,11 @@ def check_funding(utxo_status=chainview.utxo_status):
                     or not _is_int(w.get("utxos_bound"), 0,
                                    chainview.MAX_UTXOS) \
                     or w["utxos_bound"] < len(confirmed_utxos) \
-                    + len(mempool_utxos):
+                    + len(mempool_utxos) \
+                    or not _is_int(w.get("utxos_unspent_bound"), 0,
+                                   chainview.MAX_UTXOS) \
+                    or w["utxos_unspent_bound"] \
+                    < len(confirmed_utxos) + len(mempool_utxos):
                 raise ValueError(f"inconsistent figures for {name}")
             detail[name] = {"address": w["address"],
                             "confirmed_sats": confirmed,
@@ -237,6 +241,8 @@ def check_funding(utxo_status=chainview.utxo_status):
                             "utxos_bound": w["utxos_bound"],
                             "utxo_inclusions_bound":
                                 w["utxo_inclusions_bound"],
+                            "utxos_unspent_bound":
+                                w["utxos_unspent_bound"],
                             "shortfall_sats": shortfall,
                             "source": w["source"],
                             "sources": dict(sources),

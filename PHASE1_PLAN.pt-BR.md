@@ -973,6 +973,26 @@ corroborada em vez de pronta — falha fechada com um endpoint só.
 As duas carteiras do SFD seguem reportando 0 sats — o bloqueio
 do faucet continua o mesmo.
 
+Amarração de UTXO não gasto concluída em 2026-12-14 (mais 1
+teste WP4, 91 no total): conteúdo e inclusão amarravam a moeda,
+mas nada perguntava se ela ainda está lá — um UTXO confirmado
+carregando exatamente a necessidade de financiamento lia pronto
+enquanto o próprio `/tx/<txid>/outspends` dos mesmos endpoints
+dizia que uma transação do mempool já o gasta, então um índice
+de UTXOs defasado liberaria um PSBT de financiamento construído
+sobre uma moeda já ida (reproduzido). Cada UTXO listado,
+confirmado e do mempool, agora precisa ler não gasto nos
+outspends da sua transação naquele endpoint
+(`utxos_unspent_bound` os conta, e o preflight do WP5
+re-deriva a contagem); uma resposta de gasto contradiz a lista
+de UTXOs e derruba aquele endpoint. Não gasto segue sendo uma
+ausência que prova nenhuma amarra — isto amarra cada endpoint
+a si mesmo, e a corroboração vale no resto. Checagem ao vivo em
+2026-12-14: o blockstream.info na ponta 335164 reporta as duas
+carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
+mempool.space deu timeout, exit 3 — o bloqueio do faucet
+continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

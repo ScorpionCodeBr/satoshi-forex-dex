@@ -93,6 +93,8 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
         for pos, (txid, raw_hex) in enumerate(txs):
             if url.endswith(f"/tx/{txid}/hex"):
                 return raw_hex
+            if url.endswith(f"/tx/{txid}/outspends"):
+                return [{"spent": False}] * len(specs[pos])
             if url.endswith(f"/tx/{txid}/merkle-proof"):
                 return {"block_height": height,
                         "merkle": proofs[pos], "pos": pos}
@@ -558,6 +560,7 @@ class ChainViewTest(unittest.TestCase):
             [10_000, need - 10_000])
         self.assertEqual(user["utxos_bound"], 3)
         self.assertEqual(user["utxo_inclusions_bound"], 2)
+        self.assertEqual(user["utxos_unspent_bound"], 3)
         self.assertEqual(len(user["mempool_utxos"]), 1)
         self.assertEqual(
             user["script_pubkey_hex"],
@@ -964,6 +967,63 @@ class ChainViewTest(unittest.TestCase):
                                     "no Signet API"):
             chainview.address_utxos(
                 ADDR, fetch=make_fetch(mempool, serve, 0))
+
+    def test_listed_utxo_spent_in_outspends_never_reads_ready(self):
+        # Contents and inclusion bound the coin, but nothing
+        # asked whether it is still there: a confirmed UTXO at
+        # exactly the funding need read ready while the same
+        # endpoints' own outspends said a mempool transaction
+        # already spends it (reproduced 2026-12-14) -- a stale
+        # UTXO index green-lighting a funding PSBT on a coin
+        # already gone. A spent answer now fails that endpoint.
+        need = chainview.FUNDING_NEED_SATS
+        (entries,), serve = make_utxo_txs([[(ADDR, need)]])
+        claimed = entries[0]["status"]["block_hash"]
+
+        def make_fetch(outspends):
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                if "/block-height/" in url:
+                    return claimed
+                if url.endswith("/outspends"):
+                    return outspends
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return fetch
+
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch([{"spent": False}]))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["utxos_unspent_bound"], 1)
+
+        for spent in (
+                [{"spent": True, "txid": "e" * 64, "vin": 0,
+                  "status": {"confirmed": False}}],
+                [{"spent": True, "txid": "e" * 64, "vin": 0,
+                  "status": {"confirmed": True,
+                             "block_height": 335_001,
+                             "block_hash": "cd" * 32,
+                             "block_time": 1_766_000_600}}]):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.address_utxos(
+                    ADDR, fetch=make_fetch(spent))
+
+        # One endpoint reporting the spend: it does not answer,
+        # the lone survivor never reads ready.
+        def one_bad(url):
+            if "mempool" in url and url.endswith("/outspends"):
+                return [{"spent": True, "txid": "e" * 64,
+                         "vin": 0, "status": {"confirmed": False}}]
+            return make_fetch([{"spent": False}])(url)
+
+        view = chainview.address_utxos(ADDR, fetch=one_bad)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
 
 
 

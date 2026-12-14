@@ -223,6 +223,19 @@
 # its claimed block, as the transaction itself must. That an
 # output is unspent remains an absence corroboration stands on.
 #
+# Contents and inclusion still did not say a listed UTXO is
+# unspent: a confirmed coin carrying exactly the funding need
+# read ready while the same endpoints' own /tx/<txid>/outspends
+# said a mempool transaction already spends it -- a stale UTXO
+# index (or a mempool spend the index has not folded in) would
+# green-light a funding PSBT built on a coin already gone
+# (reproduced 2026-12-14). Every listed UTXO must now also read
+# unspent in its own transaction's outspends on that endpoint;
+# a spent answer contradicts the UTXO list and fails that
+# endpoint, so it can only block. Unspent remains an absence no
+# proof can bind -- this binds the endpoint to itself, and
+# corroboration stands on the rest.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -752,8 +765,12 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     contents (the named output pays this address's script exactly
     the claimed value) and, when confirmed, to the claimed block
     by merkle proof, so an invented txid under a real block hash
-    fails that endpoint. Readiness requires every endpoint to
-    answer and all to agree on the confirmed set exactly -- a lone
+    fails that endpoint; and every listed UTXO must read unspent
+    in its transaction's outspends on that endpoint, so a coin
+    already spent (mempool or confirmed) fails that endpoint
+    instead of funding from a stale list. Readiness requires
+    every endpoint to answer and all to agree on the confirmed
+    set exactly -- a lone
     or disagreeing answer still reports the conservative
     (lowest-sum) set, but never reads ready. Mempool UTXOs are
     the intersection of what answering endpoints see and never
@@ -843,6 +860,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
         "utxos_bound": conservative["utxos_bound"],
         "utxo_inclusions_bound":
             conservative["utxo_inclusions_bound"],
+        "utxos_unspent_bound":
+            conservative["utxos_unspent_bound"],
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
@@ -1338,15 +1357,20 @@ def _bind_utxos(utxos, address, fetch, base):
     exactly the claimed value -- the outpoint, value, and script
     the funding PSBT is built from. A confirmed UTXO must also
     prove inclusion in its claimed block (merkle proof folding
-    to that block's header). Raw transactions, proofs, and
-    headers are fetched once per distinct txid/block however
-    many outputs of it the wallet holds. Returns the bound
-    counts: UTXOs bound to contents, and confirmed UTXOs bound
-    to their block.
+    to that block's header), and every listed UTXO must read
+    unspent in its transaction's own outspends on this
+    endpoint -- a spent answer (mempool or confirmed) is the
+    endpoint contradicting its UTXO list. Raw transactions,
+    proofs, headers, and outspends are fetched once per
+    distinct txid/block however many outputs of it the wallet
+    holds. Returns the bound counts: UTXOs bound to contents,
+    confirmed UTXOs bound to their block, and UTXOs bound
+    unspent.
     """
     script = script_pubkey_hex(address)
     raw_cache, proof_cache, header_cache = {}, {}, {}
-    bound = inclusions = 0
+    outspends_cache = {}
+    bound = inclusions = unspent = 0
     for entry in utxos["confirmed"] + utxos["mempool"]:
         txid = entry["txid"]
         if txid not in raw_cache:
@@ -1367,6 +1391,19 @@ def _bind_utxos(utxos, address, fetch, base):
                 f"{actual['value_sats']} sats); the funding "
                 "input is not the coin the transaction created")
         bound += 1
+        if txid not in outspends_cache:
+            outspends_cache[txid] = parse_outspends(
+                fetch(f"{base}/tx/{txid}/outspends"), txid,
+                len(outputs))
+        outspend = outspends_cache[txid][entry["vout"]]
+        if outspend["spent"]:
+            raise ChainViewError(
+                f"listed utxo {txid}:{entry['vout']} for "
+                f"{address} is spent by "
+                f"{outspend['spender_txid']} on this endpoint; "
+                "the UTXO list contradicts its own outspends, "
+                "so the coin is not there to fund from")
+        unspent += 1
         if "block_height" not in entry:
             continue
         if txid not in proof_cache:
@@ -1385,7 +1422,8 @@ def _bind_utxos(utxos, address, fetch, base):
             proof_cache[txid], header_cache[block_hash])
         inclusions += 1
     return {"utxos_bound": bound,
-            "utxo_inclusions_bound": inclusions}
+            "utxo_inclusions_bound": inclusions,
+            "utxos_unspent_bound": unspent}
 
 
 def _bind_spenders(view, fetch, base, txid):

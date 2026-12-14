@@ -872,6 +872,24 @@ read, so the view reported uncorroborated rather than ready --
 fail-closed on a lone endpoint. Both SFD wallets still report
 0 sats -- the faucet blocker is unchanged.
 
+UTXO unspent binding landed 2026-12-14 (1 more WP4 test, 91
+total): contents and inclusion bound the coin, but nothing
+asked whether it is still there -- a confirmed UTXO carrying
+exactly the funding need read ready while the same endpoints'
+own `/tx/<txid>/outspends` said a mempool transaction already
+spends it, so a stale UTXO index would green-light a funding
+PSBT built on a coin already gone (reproduced). Every listed
+UTXO, confirmed and mempool, must now read unspent in its
+transaction's outspends on that endpoint (`utxos_unspent_bound`
+counts them, and the WP5 preflight re-derives the count);
+a spent answer contradicts the UTXO list and fails that
+endpoint. Unspent remains an absence no proof can bind -- this
+binds each endpoint to itself, and corroboration stands on the
+rest. Live check 2026-12-14: blockstream.info at tip 335164
+reports both SFD wallets at 0 sats with 0 bound UTXOs,
+mempool.space timed out, exit 3 -- the faucet blocker is
+unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
