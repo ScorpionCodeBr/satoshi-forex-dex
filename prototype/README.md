@@ -323,6 +323,17 @@ prototype/
   outpoints, each prevout script/value), so a wrong or unnamed
   extra input is never ready and the fee is pinned. Pair it
   with `--expect-output` for WP5 acceptance.
+  Header binding 2026-12-14 (82 WP4 tests): exact inputs and
+  outputs did not say the agreed timing held -- a refund
+  spending the funding outpoint and paying both sides exactly
+  under locktime 0 with a final sequence (which disables
+  nLockTime) instead of the maturity locktime + `0xfffffffe`
+  read ready, an early unwind at par (reproduced);
+  `--expect-version` / `--expect-locktime` / repeatable
+  `--expect-sequence` (once per input, complete set) now bind
+  the header exactly (version 2; locktime 0 + final sequences
+  funding/CET/roll; maturity + `0xfffffffe` refund), so an
+  early refund or RBF-signalling funding/CET is never ready.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

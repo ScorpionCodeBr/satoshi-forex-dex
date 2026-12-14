@@ -168,7 +168,13 @@ non-zero; likewise repeat `--expect-input
 once per input so exit 0 also proves the agreed coins were
 spent (CET/refund: the single funding outpoint; funding: the
 agreed wallet UTXOs) -- a wrong or extra input burned into the
-fee exits non-zero -- and,
+fee exits non-zero; and bind the header too --
+`--expect-version 2 --expect-locktime <0 for funding/CET/roll,
+maturity locktime for a refund>` plus `--expect-sequence
+<sequence>` once per input in vin order (`0xffffffff`
+funding/CET/roll, `0xfffffffe` refund) -- so an early refund
+under locktime 0 / final sequence, or an RBF-signalling
+funding/CET, exits non-zero -- and,
 before any CET/refund broadcast, `chain-tx <funding-txid>
 --require-unspent-vout 0` proving the funding output is still
 unspent, and the CET broadcast — a finalized CET received

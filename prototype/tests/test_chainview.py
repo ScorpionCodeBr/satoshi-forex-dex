@@ -736,6 +736,84 @@ class TxStatusTest(unittest.TestCase):
                                   chainview.script_pubkey_hex(ADDR),
                                   223_222)])
 
+    def test_expected_header_binds_version_locktime_sequences(self):
+        # Exact inputs/outputs do not say the agreed timing held:
+        # a refund-shaped tx spending the funding outpoint and
+        # paying both sides exactly, but locktime 0 with a final
+        # sequence (which disables nLockTime) instead of the
+        # maturity locktime + 0xfffffffe, read ready -- an early
+        # unwind at par (reproduced 2026-12-14). The fixture is
+        # version 2, locktime 0, sequence 0xfffffffd (RBF).
+        agreed_out = [(0, "5120" + "22" * 32, 222_222),
+                      (1, chainview.script_pubkey_hex(ADDR), 0)]
+        agreed_in = [(0, "a" * 64, 0,
+                      chainview.script_pubkey_hex(ADDR), 223_222)]
+        early = tx_payload()
+        early["vin"][0]["sequence"] = 0xFFFFFFFF
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(tx=early),
+            expected_outputs=agreed_out, expected_inputs=agreed_in,
+            expected_version=2, expected_locktime=1_700_691_200,
+            expected_sequences=[0xFFFFFFFE])
+        self.assertTrue(view["corroborated"])
+        self.assertTrue(view["expected_version"]["matches"])
+        self.assertFalse(view["expected_locktime"]["matches"])
+        self.assertFalse(view["expected_sequences"][0]["matches"])
+        self.assertFalse(view["expected_sequences_exact"])
+        self.assertFalse(view["ready"])
+        # The agreed header on the fixture itself reads ready;
+        # each field alone blocks when it differs, and a partial
+        # sequence list (here: none named for a second input)
+        # is not the complete set.
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(), expected_version=2,
+            expected_locktime=0, expected_sequences=[0xFFFFFFFD])
+        self.assertTrue(view["ready"])
+        self.assertTrue(view["expected_sequences_exact"])
+        for kwargs in ({"expected_version": 1},
+                       {"expected_locktime": 1},
+                       {"expected_sequences": [0xFFFFFFFF]}):
+            view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                       **kwargs)
+            self.assertFalse(view["ready"], kwargs)
+        two_in = tx_payload(fee=101_000)
+        two_in["vin"].append(
+            {"txid": "b" * 64, "vout": 0, "sequence": 0xFFFFFFFF,
+             "is_coinbase": False,
+             "prevout": {"scriptpubkey":
+                         chainview.script_pubkey_hex(ADDR),
+                         "scriptpubkey_address": ADDR,
+                         "value": 100_000}})
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(tx=two_in),
+            expected_sequences=[0xFFFFFFFD])
+        self.assertFalse(view["expected_sequences_exact"])
+        self.assertFalse(view["ready"])
+        # Malformed expectations refuse before any endpoint is
+        # asked; a sequence for a vin that does not exist too.
+        calls = []
+
+        def fetch(url):
+            calls.append(url)
+            return tx_fetch()(url)
+
+        for kwargs in ({"expected_version": 0},
+                       {"expected_version": True},
+                       {"expected_locktime": -1},
+                       {"expected_locktime": 2**32},
+                       {"expected_sequences": []},
+                       {"expected_sequences": [True]},
+                       {"expected_sequences": "0xfffffffe"},
+                       {"expected_sequences": [2**32]}):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.tx_status(TXID, fetch=fetch, **kwargs)
+        self.assertEqual(calls, [])
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "does not exist"):
+            chainview.tx_status(
+                TXID, fetch=tx_fetch(),
+                expected_sequences=[0xFFFFFFFD, 0xFFFFFFFF])
+
     def test_lone_or_disagreeing_endpoint_never_ready(self):
         view = chainview.tx_status(TXID,
                                    fetch=tx_fetch(down="mempool"))

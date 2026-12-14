@@ -133,6 +133,21 @@ def main(argv=None):
                          "outpoint; funding spends the agreed "
                          "wallet UTXOs); a wrong or unnamed extra "
                          "input is never ready")
+    tx.add_argument("--expect-version", type=int, default=None,
+                    help="bind the transaction version exactly "
+                         "(2 for every agreed SFD transaction)")
+    tx.add_argument("--expect-locktime", type=int, default=None,
+                    help="bind nLockTime exactly (0 for funding/"
+                         "CET/roll; the maturity locktime for a "
+                         "refund)")
+    tx.add_argument("--expect-sequence", action="append",
+                    default=None, metavar="SEQUENCE",
+                    type=lambda v: int(v, 0),
+                    help="bind the complete input-sequence set: "
+                         "repeat once per input in vin order, "
+                         "decimal or 0x hex (0xffffffff funding/"
+                         "CET/roll; 0xfffffffe refund -- a final "
+                         "sequence disables the refund locktime)")
 
     for name in ("settle", "roll"):
         cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
@@ -220,7 +235,10 @@ def main(argv=None):
                 expected_output=(expect if expect[0] is not None
                                  else None),
                 expected_outputs=expected_outputs,
-                expected_inputs=expected_inputs)
+                expected_inputs=expected_inputs,
+                expected_version=args.expect_version,
+                expected_locktime=args.expect_locktime,
+                expected_sequences=args.expect_sequence)
             _print(result)
             return 0 if result["ready"] else 3
         ledger = lifecycle.Ledger(args.ledger)

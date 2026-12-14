@@ -121,6 +121,19 @@
 # script, value), so a wrong or extra input is never ready and
 # the fee is pinned by the agreed inputs minus agreed outputs.
 #
+# Exact inputs and outputs still do not say the agreed timing
+# held: a refund-shaped transaction spending the funding outpoint
+# and paying both sides exactly, but with locktime 0 and a final
+# sequence (0xffffffff, which disables nLockTime entirely)
+# instead of the agreed maturity locktime and 0xfffffffe, read
+# ready -- an early unwind at par indistinguishable in the
+# acceptance check from the agreed refund (reproduced
+# 2026-12-14; the Rust builders fix version 2, locktime 0 and
+# final sequences for funding/CET/roll, and the maturity
+# locktime with 0xfffffffe for the refund). expected_version /
+# expected_locktime / expected_sequences bind the header the
+# same way, sequences naming every input exactly.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -908,7 +921,9 @@ def parse_outspends(payload, txid, output_count):
 
 def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
               require_unspent_vout=None, expected_output=None,
-              expected_outputs=None, expected_inputs=None):
+              expected_outputs=None, expected_inputs=None,
+              expected_version=None, expected_locktime=None,
+              expected_sequences=None):
     """Corroborated transaction view for WP5 acceptance.
 
     Every endpoint is asked for the transaction, its outspends,
@@ -928,6 +943,11 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     input exactly -- same count, all vins, each outpoint, prevout
     script and value -- so a CET spending an unrelated UTXO, or
     an extra input burned into the fee, is never ready either.
+    expected_version / expected_locktime bind the header fields
+    exactly, and expected_sequences (one sequence per input, in
+    vin order, complete set) binds every input sequence -- so a
+    refund confirmed early under locktime 0 / final sequence,
+    or a funding/CET signalling RBF, is never ready either.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -1025,6 +1045,32 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             parsed_inputs.append((exp_vin, exp_prev_txid,
                                   exp_prev_vout, exp_script,
                                   exp_value))
+    if expected_version is not None and not _is_int(
+            expected_version, 1, 3):
+        raise ChainViewError(
+            f"bad expected version: {expected_version!r}")
+    if expected_locktime is not None and not _is_int(
+            expected_locktime, 0, 2**32 - 1):
+        raise ChainViewError(
+            f"bad expected locktime: {expected_locktime!r}")
+    parsed_sequences = None
+    if expected_sequences is not None:
+        if isinstance(expected_sequences, (str, bytes)) \
+                or not expected_sequences:
+            raise ChainViewError(
+                "expected_sequences must be a non-empty sequence "
+                f"of input sequences, got {expected_sequences!r}")
+        try:
+            parsed_sequences = list(expected_sequences)
+        except TypeError as exc:
+            raise ChainViewError(
+                "expected_sequences must be a non-empty sequence "
+                f"of input sequences, got {expected_sequences!r}") \
+                from exc
+        if any(not _is_int(s, 0, 2**32 - 1)
+               for s in parsed_sequences):
+            raise ChainViewError(
+                f"bad expected sequences: {expected_sequences!r}")
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
@@ -1133,6 +1179,27 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
         len(input_list) == len(conservative["inputs"])
         and {e["vin"] for e in input_list}
         == set(range(len(conservative["inputs"]))))
+    # Header binding: version/locktime exact, sequences the
+    # complete per-input set in vin order (a partial list leaves
+    # an unnamed input's RBF/locktime signalling unjudged).
+    version_match = expected_version is None or \
+        conservative["version"] == expected_version
+    locktime_match = expected_locktime is None or \
+        conservative["locktime"] == expected_locktime
+    sequence_list = []
+    if parsed_sequences is not None:
+        for vin, exp_sequence in enumerate(parsed_sequences):
+            if vin >= len(conservative["inputs"]):
+                raise ChainViewError(
+                    f"vin {vin} does not exist on {txid} "
+                    f"({len(conservative['inputs'])} inputs)")
+            sequence_list.append({
+                "vin": vin, "sequence": exp_sequence,
+                "matches": conservative["inputs"][vin]
+                ["sequence"] == exp_sequence})
+    exact_sequences = parsed_sequences is None or (
+        len(sequence_list) == len(conservative["inputs"])
+        and all(e["matches"] for e in sequence_list))
     result = dict(conservative)
     result["expected_output"] = (expected_list[0]
                                  if expected_output is not None
@@ -1141,6 +1208,14 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     result["expected_outputs_exact"] = exact_set
     result["expected_inputs"] = input_list
     result["expected_inputs_exact"] = exact_inputs
+    result["expected_version"] = (
+        {"version": expected_version, "matches": version_match}
+        if expected_version is not None else None)
+    result["expected_locktime"] = (
+        {"locktime": expected_locktime, "matches": locktime_match}
+        if expected_locktime is not None else None)
+    result["expected_sequences"] = sequence_list
+    result["expected_sequences_exact"] = exact_sequences
     result["sources"] = {v["source"]: v["confirmations"]
                          for v in views}
     result["tip_heights"] = {v["source"]: v["tip_height"]
@@ -1153,6 +1228,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
         and all(e["matches"] for e in expected_list) \
         and exact_inputs \
         and all(e["matches"] for e in input_list) \
+        and version_match and locktime_match \
+        and exact_sequences \
         and (require_unspent_vout is None
              or not conservative["outspends"]
              [require_unspent_vout]["spent"])

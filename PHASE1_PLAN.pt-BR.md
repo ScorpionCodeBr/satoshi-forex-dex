@@ -794,6 +794,26 @@ o combina com o conjunto de outputs: CET/reembolso nomeiam o
 único outpoint de financiamento, o financiamento nomeia os
 UTXOs combinados das carteiras.
 
+Amarração do cabeçalho entrou em 2026-12-14 (1 teste WP4 a
+mais, 82 no total): inputs e outputs exatos ainda não diziam
+que o tempo combinado valeu — uma transação em forma de
+reembolso gastando o outpoint de financiamento e pagando os
+dois lados exatamente, mas com locktime 0 e sequence final
+(`0xffffffff`, que desliga o nLockTime por completo) em vez
+do locktime de vencimento combinado e `0xfffffffe`, lia
+pronta, um desenrolar antecipado ao par indistinguível na
+checagem de aceite do reembolso combinado (reproduzido).
+`tx_status(expected_version=..., expected_locktime=...,
+expected_sequences=[...])` — CLI `--expect-version`,
+`--expect-locktime` e `--expect-sequence` repetível (decimal
+ou hex `0x`, uma vez por input na ordem dos vins, conjunto
+completo) — amarra o cabeçalho exatamente: versão 2,
+locktime 0 e sequences finais para financiamento/CET/roll, o
+locktime de vencimento com `0xfffffffe` para um reembolso, de
+modo que um reembolso antecipado ou um financiamento/CET
+sinalizando RBF é corroborado, mas nunca pronto. Expectativas
+malformadas recusam antes de qualquer endpoint ser consultado.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

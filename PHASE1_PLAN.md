@@ -709,6 +709,25 @@ the agreed inputs minus the agreed outputs. WP5 acceptance
 pairs it with the output set: CET/refund name the single
 funding outpoint, funding names the agreed wallet UTXOs.
 
+Header binding landed 2026-12-14 (1 more WP4 test, 82 total):
+exact inputs and outputs still did not say the agreed timing
+held -- a refund-shaped transaction spending the funding
+outpoint and paying both sides exactly, but with locktime 0
+and a final sequence (`0xffffffff`, which disables nLockTime
+entirely) instead of the agreed maturity locktime and
+`0xfffffffe`, read ready, an early unwind at par
+indistinguishable in the acceptance check from the agreed
+refund (reproduced). `tx_status(expected_version=...,
+expected_locktime=..., expected_sequences=[...])` -- CLI
+`--expect-version`, `--expect-locktime`, and repeatable
+`--expect-sequence` (decimal or `0x` hex, once per input in
+vin order, complete set) -- binds the header exactly:
+version 2, locktime 0 and final sequences for funding/CET/
+roll, the maturity locktime with `0xfffffffe` for a refund,
+so an early refund or an RBF-signalling funding/CET is
+corroborated but never ready. Malformed expectations refuse
+before any endpoint is asked.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
