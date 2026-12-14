@@ -515,6 +515,22 @@ prototype/
   generation's round-1 nonces, refuses any repeat and any
   malformed registry entry, then runs the pubnonce pair gate,
   before either reopened session signs.
+- **Fresh-pair oracle-nonce freshness gates done 2026-12-14**
+  (`sfd-vault/src/tx.rs::verify_presigned_setup_pair_fresh` +
+  `verify_funding_psbt_setup_pair_fresh` +
+  `verify_final_funding_setup_pair_fresh`, 1 test — 95 Rust
+  total): oracle-nonce freshness sat only on the WP6 roll path,
+  so a brand-new pair opened after the previous one settled
+  without rolling, re-announcing the settled vault's oracle
+  nonce, passed the setup pair gate and both funding+setup pair
+  gates (reproduced in the test). Settling it would reveal a
+  second attestation secret under one nonce and recover the
+  oracle key, or strand the vault on its refund timelock. The
+  fresh gates take every earlier generation's announced nonce
+  points, refuse any repeat in either leg, then run their
+  stage's pair gate — at setup, before either wallet signs, and
+  before either funding transaction is broadcast. The roll gate
+  shares the same reuse check.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects

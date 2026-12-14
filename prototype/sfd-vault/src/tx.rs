@@ -4328,6 +4328,71 @@ pub fn verify_presigned_setup_pair(
     verify_presigned_setup_leg(second_terms, second)
 }
 
+/// Which leg, if either, re-announces an oracle nonce point an
+/// earlier generation already used. Shared by every
+/// cross-generation oracle-nonce freshness gate below; each
+/// caller words the refusal for its own stage. The check is
+/// deliberately conservative — a point is refused even if it was
+/// announced under a different oracle key, because a fresh nonce
+/// is always available and Phase 1 is one oracle.
+fn oracle_nonce_reused_leg<'a>(
+    first: &'a PresignedSetup,
+    second: &'a PresignedSetup,
+    prior_oracle_nonce_pks: &[PublicKey],
+) -> Option<&'static str> {
+    for (name, setup) in [("first", first), ("second", second)] {
+        if prior_oracle_nonce_pks.contains(&setup.oracle_nonce_pk) {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Cross-generation oracle-nonce freshness gate for opening a
+/// pair: `verify_presigned_setup_pair` plus the rule that neither
+/// leg may announce an oracle nonce point any earlier generation
+/// of this pair already used. The setup pair gate only compares
+/// the two legs with each other, and the roll freshness gate
+/// (`verify_signed_roll_setup_pair_fresh`) only guards the WP6
+/// roll path — so a brand-new pair opened after the previous one
+/// settled without rolling, re-announcing the settled vault's
+/// oracle nonce (a restored oracle backup, a reused announcement,
+/// an operator handing back the old setup), passed every gate.
+/// That is the same key-recovery hole the pair gate closes
+/// within one generation, one generation later: the settled
+/// vault's attestation revealed `s_1 = k + e_1*x` under nonce
+/// `k`, the new vault's outcome message binds a different vault
+/// id, so its attestation would reveal `s_2 = k + e_2*x` with
+/// `e_1 != e_2`, and `x = (s_1 - s_2) / (e_1 - e_2)` recovers
+/// the oracle key — anyone holding it can then attest any
+/// outcome for either new vault. The WP3 used-nonce registry
+/// would instead refuse the second reveal, stranding the new
+/// vault on its refund timelock; either way the pair must never
+/// be funded. `prior_oracle_nonce_pks` is every oracle nonce
+/// point announced for earlier generations of this pair (both
+/// legs, every opening and roll so far). The freshness check
+/// runs before the setup pair gate so a reused nonce is named
+/// as such, not masked by a later error. Signs and broadcasts
+/// nothing.
+pub fn verify_presigned_setup_pair_fresh(
+    first_terms: &VaultTerms,
+    first: &PresignedSetup,
+    second_terms: &VaultTerms,
+    second: &PresignedSetup,
+    prior_oracle_nonce_pks: &[PublicKey],
+) -> Result<(), TxError> {
+    if let Some(name) = oracle_nonce_reused_leg(first, second, prior_oracle_nonce_pks) {
+        return Err(TxError::InvalidKeys(format!(
+            "{name} setup re-announces an oracle nonce point an \
+             earlier generation of this pair already used; settling \
+             this vault under it would reveal a second attestation \
+             secret under one nonce and recover the oracle key, so \
+             neither leg may be funded"
+        )));
+    }
+    verify_presigned_setup_pair(first_terms, first, second_terms, second)
+}
+
 /// Pre-signing gate for the WP5 round-1 pair: both vaults' public
 /// MuSig2 nonce sets, judged together before either party
 /// partial-signs either leg. Each single-vault check judges its
@@ -4565,6 +4630,87 @@ pub fn verify_final_funding_setup_pair(
     verify_presigned_setup_pair(first.terms, first_setup, second.terms, second_setup)
 }
 
+/// Cross-generation oracle-nonce freshness gate for the WP5
+/// funding pair at the PSBT stage: `verify_funding_psbt_setup_pair`
+/// plus the rule that neither setup may announce an oracle nonce
+/// point any earlier generation of this pair already used (see
+/// `verify_presigned_setup_pair_fresh` for the key-recovery
+/// argument). The roll path has its freshness gate at broadcast;
+/// a pair opened fresh after the previous one settled had none at
+/// any stage, so the reused announcement reached wallet signing
+/// unrefused. The freshness check runs first so a reused nonce
+/// is named as such, not masked by a later error. Run before
+/// either wallet signs either PSBT. Signs and broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_funding_psbt_setup_pair_fresh(
+    first_psbt: &Psbt,
+    first: &VaultFundingPlan,
+    first_setup: &PresignedSetup,
+    second_psbt: &Psbt,
+    second: &VaultFundingPlan,
+    second_setup: &PresignedSetup,
+    prior_oracle_nonce_pks: &[PublicKey],
+) -> Result<(), TxError> {
+    if let Some(name) = oracle_nonce_reused_leg(first_setup, second_setup, prior_oracle_nonce_pks) {
+        return Err(TxError::InvalidKeys(format!(
+            "{name} setup re-announces an oracle nonce point an \
+             earlier generation of this pair already used; settling \
+             this vault under it would reveal a second attestation \
+             secret under one nonce and recover the oracle key, so \
+             neither funding PSBT may be signed"
+        )));
+    }
+    verify_funding_psbt_setup_pair(
+        first_psbt,
+        first,
+        first_setup,
+        second_psbt,
+        second,
+        second_setup,
+    )
+}
+
+/// Cross-generation oracle-nonce freshness gate for the WP5
+/// funding pair at the pre-broadcast stage:
+/// `verify_final_funding_setup_pair` plus the rule that neither
+/// setup may announce an oracle nonce point any earlier
+/// generation of this pair already used (see
+/// `verify_presigned_setup_pair_fresh`). This is the last check
+/// before either funding transaction is broadcast — after
+/// broadcast, a vault whose settlement would recover the oracle
+/// key (or strand on its refund timelock when the WP3 registry
+/// refuses the second reveal) cannot be unfunded. The freshness
+/// check runs first so a reused nonce is named as such, not
+/// masked by a later error. Broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_final_funding_setup_pair_fresh(
+    first_tx: &Transaction,
+    first: &VaultFundingPlan,
+    first_setup: &PresignedSetup,
+    second_tx: &Transaction,
+    second: &VaultFundingPlan,
+    second_setup: &PresignedSetup,
+    prior_oracle_nonce_pks: &[PublicKey],
+) -> Result<(), TxError> {
+    if let Some(name) = oracle_nonce_reused_leg(first_setup, second_setup, prior_oracle_nonce_pks) {
+        return Err(TxError::InvalidKeys(format!(
+            "{name} setup re-announces an oracle nonce point an \
+             earlier generation of this pair already used; settling \
+             this vault under it would reveal a second attestation \
+             secret under one nonce and recover the oracle key, so \
+             neither funding transaction may be broadcast"
+        )));
+    }
+    verify_final_funding_setup_pair(
+        first_tx,
+        first,
+        first_setup,
+        second_tx,
+        second,
+        second_setup,
+    )
+}
+
 /// Pre-broadcast gate for the WP6 roll pair and the reopened
 /// vaults' pre-signed exits together. A roll is the reopened
 /// vault's funding transaction: output 0 is the new `2 * C`
@@ -4646,17 +4792,15 @@ pub fn verify_signed_roll_setup_pair_fresh(
     second_setup: &PresignedSetup,
     prior_oracle_nonce_pks: &[PublicKey],
 ) -> Result<(VaultTerms, VaultTerms), TxError> {
-    for (name, setup) in [("first", first_setup), ("second", second_setup)] {
-        if prior_oracle_nonce_pks.contains(&setup.oracle_nonce_pk) {
-            return Err(TxError::InvalidKeys(format!(
-                "{name} reopened setup re-announces an oracle nonce \
-                 point an earlier generation of this pair already \
-                 used; settling the reopened vault under it would \
-                 reveal a second attestation secret under one nonce \
-                 and recover the oracle key, so neither roll may be \
-                 broadcast"
-            )));
-        }
+    if let Some(name) = oracle_nonce_reused_leg(first_setup, second_setup, prior_oracle_nonce_pks) {
+        return Err(TxError::InvalidKeys(format!(
+            "{name} reopened setup re-announces an oracle nonce \
+             point an earlier generation of this pair already \
+             used; settling the reopened vault under it would \
+             reveal a second attestation secret under one nonce \
+             and recover the oracle key, so neither roll may be \
+             broadcast"
+        )));
     }
     verify_signed_roll_setup_pair(
         first_roll_tx,
@@ -9747,6 +9891,216 @@ mod tests {
             &eur_setup_change,
         )
         .is_err());
+    }
+
+    #[test]
+    fn funding_setup_pair_fresh_refuses_oracle_nonce_reused_across_generations() {
+        // Premise (reproduced 2026-12-14): oracle-nonce freshness
+        // was gated only on the WP6 roll path, so a brand-new pair
+        // opened after the previous one settled without rolling,
+        // re-announcing the settled vault's oracle nonce, passed
+        // the setup pair gate and both funding+setup pair gates.
+        // Settling the new vault under that nonce would reveal a
+        // second attestation secret under one nonce (the outcome
+        // message binds a different vault id) and recover the
+        // oracle key; the WP3 registry refusing the second reveal
+        // would instead strand the vault on its refund timelock.
+        // The fresh gates refuse the reused announcement at the
+        // setup, PSBT, and pre-broadcast stages.
+        fn build_setup(
+            terms: &VaultTerms,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seed_byte: u8,
+        ) -> PresignedSetup {
+            let funding = funding_for(terms);
+            let oracle_pk = pubkey_of(&secret(3));
+            let oracle_nonce_pk = pubkey_of(&secret(nonce_byte));
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &oracle_pk,
+                &oracle_nonce_pk,
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seed_byte; 32],
+                [seed_byte.wrapping_add(1); 32],
+            )
+            .expect("grid pre-signs");
+            let (refund, refund_sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                outpoint,
+                &funding,
+                1_800_000_000,
+                100,
+                100,
+                [seed_byte.wrapping_add(2); 32],
+                [seed_byte.wrapping_add(3); 32],
+            )
+            .expect("refund co-signs");
+            PresignedSetup {
+                presigned,
+                refund,
+                refund_sig,
+                oracle_pk,
+                oracle_nonce_pk,
+                funding_outpoint: outpoint,
+                fee_sats: 200,
+                refund_locktime: 1_800_000_000,
+                user_fee_sats: 100,
+                hp_fee_sats: 100,
+            }
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let (user_sk, hp_sk) = (secret(11), secret(12));
+        let user_change = change_script(0x33);
+        let hp_change = change_script(0x44);
+        let usd_user = owned_p2wpkh_input(&user_sk, 0x71, 200_000);
+        let usd_hp = owned_p2tr_input(&hp_sk, 0x72, usd.collateral_sats + 20_500);
+        let eur_user = owned_p2wpkh_input(&user_sk, 0x73, 200_000);
+        let eur_hp = owned_p2tr_input(&hp_sk, 0x74, eur.collateral_sats + 20_500);
+        let usd_plan = VaultFundingPlan {
+            terms: &usd,
+            internal: &internal,
+            user_inputs: std::slice::from_ref(&usd_user),
+            hp_inputs: std::slice::from_ref(&usd_hp),
+            user_change_script: &user_change,
+            hp_change_script: &hp_change,
+            user_fee_sats: 500,
+            hp_fee_sats: 500,
+        };
+        let eur_plan = VaultFundingPlan {
+            terms: &eur,
+            internal: &internal,
+            user_inputs: std::slice::from_ref(&eur_user),
+            hp_inputs: std::slice::from_ref(&eur_hp),
+            user_change_script: &user_change,
+            hp_change_script: &hp_change,
+            user_fee_sats: 500,
+            hp_fee_sats: 500,
+        };
+        let build = |plan: &VaultFundingPlan| {
+            funding_psbt(
+                plan.terms,
+                plan.internal,
+                plan.user_inputs,
+                plan.hp_inputs,
+                plan.user_change_script,
+                plan.hp_change_script,
+                plan.user_fee_sats,
+                plan.hp_fee_sats,
+            )
+            .expect("funding PSBT builds")
+        };
+        let usd_psbt = build(&usd_plan);
+        let eur_psbt = build(&eur_plan);
+        let usd_outpoint = OutPoint::new(usd_psbt.unsigned_tx.compute_txid(), 0);
+        let eur_outpoint = OutPoint::new(eur_psbt.unsigned_tx.compute_txid(), 0);
+        // The new pair: SATUSD announces nonce secret 4, SATEUR
+        // nonce secret 5.
+        let usd_setup = build_setup(&usd, 4, usd_outpoint, 0xe1);
+        let eur_setup = build_setup(&eur, 5, eur_outpoint, 0xf1);
+        let mut usd_tx = usd_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut usd_tx, &usd_user, &usd_hp, &user_sk, &hp_sk);
+        let mut eur_tx = eur_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut eur_tx, &eur_user, &eur_hp, &user_sk, &hp_sk);
+
+        // Premise: without a prior-generation registry, every
+        // existing gate passes this pair — nothing asked whether
+        // either announcement was already used.
+        verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_setup)
+            .expect("setup pair alone passes");
+        verify_funding_psbt_setup_pair(
+            &usd_psbt, &usd_plan, &usd_setup, &eur_psbt, &eur_plan, &eur_setup,
+        )
+        .expect("funding PSBT+setup pair alone passes");
+        verify_final_funding_setup_pair(
+            &usd_tx, &usd_plan, &usd_setup, &eur_tx, &eur_plan, &eur_setup,
+        )
+        .expect("final funding+setup pair alone passes");
+
+        // Fresh announcements (earlier generations used other
+        // nonces) pass all three fresh gates.
+        let prior_fresh = [pubkey_of(&secret(6)), pubkey_of(&secret(7))];
+        verify_presigned_setup_pair_fresh(&usd, &usd_setup, &eur, &eur_setup, &prior_fresh)
+            .expect("fresh oracle nonces verify at setup");
+        verify_funding_psbt_setup_pair_fresh(
+            &usd_psbt,
+            &usd_plan,
+            &usd_setup,
+            &eur_psbt,
+            &eur_plan,
+            &eur_setup,
+            &prior_fresh,
+        )
+        .expect("fresh oracle nonces verify at PSBT");
+        verify_final_funding_setup_pair_fresh(
+            &usd_tx,
+            &usd_plan,
+            &usd_setup,
+            &eur_tx,
+            &eur_plan,
+            &eur_setup,
+            &prior_fresh,
+        )
+        .expect("fresh oracle nonces verify before broadcast");
+
+        // The settled generation already used the SATEUR leg's
+        // nonce (secret 5): every fresh gate refuses, naming the
+        // second leg, before funding.
+        let prior_reused_eur = [pubkey_of(&secret(5))];
+        let err = verify_presigned_setup_pair_fresh(
+            &usd,
+            &usd_setup,
+            &eur,
+            &eur_setup,
+            &prior_reused_eur,
+        )
+        .expect_err("reused oracle nonce refused at setup");
+        assert!(err.to_string().contains("second setup"), "{err}");
+        assert!(err.to_string().contains("recover the oracle key"), "{err}");
+        let err = verify_funding_psbt_setup_pair_fresh(
+            &usd_psbt,
+            &usd_plan,
+            &usd_setup,
+            &eur_psbt,
+            &eur_plan,
+            &eur_setup,
+            &prior_reused_eur,
+        )
+        .expect_err("reused oracle nonce refused at PSBT");
+        assert!(err.to_string().contains("second setup"), "{err}");
+        let err = verify_final_funding_setup_pair_fresh(
+            &usd_tx,
+            &usd_plan,
+            &usd_setup,
+            &eur_tx,
+            &eur_plan,
+            &eur_setup,
+            &prior_reused_eur,
+        )
+        .expect_err("reused oracle nonce refused before broadcast");
+        assert!(err.to_string().contains("second setup"), "{err}");
+
+        // Same for the SATUSD leg's nonce (secret 4).
+        let prior_reused_usd = [pubkey_of(&secret(4))];
+        let err = verify_presigned_setup_pair_fresh(
+            &usd,
+            &usd_setup,
+            &eur,
+            &eur_setup,
+            &prior_reused_usd,
+        )
+        .expect_err("reused oracle nonce refused on first leg");
+        assert!(err.to_string().contains("first setup"), "{err}");
     }
 
     #[test]
