@@ -59,7 +59,7 @@ use crate::adaptor::{
     sign_plain_with_context, verify_cet_adaptor_point, verify_cet_signature, AdaptorError,
 };
 use crate::cet::CetPayout;
-use crate::terms::{Currency, VaultTerms};
+use crate::terms::{Currency, VaultTerms, ROLL_TRIGGER_BPS};
 
 /// Error building a CET transaction or its sighash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2344,11 +2344,55 @@ pub fn verify_completed_refund_pair(
 /// caller-supplied — a reopened vault naming other parties, another
 /// mint, or a price the oracle never attested would silently change
 /// who is hedged and for how much.
+/// The reopened vault's terms, re-derived from the settled terms
+/// and the attested grid row — with the successor's creation time
+/// bound to the roll that prices it. `created_at` is not committed
+/// in the roll transaction (same parties, price, and mint reopen
+/// to the same funding output whatever it is), so until
+/// 2026-12-14 it was checked only for a fresh vault id: a roll
+/// could reopen the vault decades in the past, and its maturity
+/// plus a refund locktime one second after it — both long past,
+/// yet a timestamp strictly after maturity, so the refund gate
+/// accepts — made the reopened refund broadcastable the moment
+/// the roll confirmed, letting the losing party unwind at par.
+/// The Python ledger already refuses a successor predating the
+/// attestation and a roll that is not due; this is the same rule
+/// from the terms alone (whitepaper sections 3.2/9): the
+/// successor cannot predate the settled vault (the attestation
+/// that priced it cannot precede the vault it settles), and
+/// inside the +-30% band, where a roll is due only at maturity,
+/// it cannot be created before maturity either. At a trigger
+/// step an early successor stays legitimate. Honest limit: the
+/// crate has no attestation time, so a trigger successor created
+/// at the settled vault's own `created_at` but only executed at
+/// maturity still passes here — the ledger's signed-at gate is
+/// the authoritative check for that gap, as with the out-of-band
+/// agreement of `created_at` itself.
 fn reopened_terms(
     terms: &VaultTerms,
     payout: &CetPayout,
     created_at: u64,
 ) -> Result<VaultTerms, TxError> {
+    if created_at < terms.created_at {
+        return Err(TxError::InvalidTransaction(format!(
+            "reopened created_at {created_at} predates the settled \
+             vault's creation {}; a vault cannot be created at a \
+             price attested later, and a backdated successor's \
+             refund locktime sits in the past",
+            terms.created_at
+        )));
+    }
+    let trigger = payout.price_bps <= 10_000 - ROLL_TRIGGER_BPS
+        || payout.price_bps >= 10_000 + ROLL_TRIGGER_BPS;
+    if !trigger && created_at < terms.maturity {
+        return Err(TxError::InvalidTransaction(format!(
+            "roll at step {} ({} bps of P0) is not due before \
+             maturity {} and the reopened created_at {created_at} \
+             precedes it; inside the +-30% band the vault rolls \
+             only at maturity",
+            payout.step, payout.price_bps, terms.maturity
+        )));
+    }
     let reopened = VaultTerms::new(
         terms.user_pubkey,
         terms.hp_pubkey,
@@ -7328,6 +7372,89 @@ mod tests {
             200,
         )
         .is_err());
+    }
+
+    #[test]
+    fn roll_refuses_a_backdated_reopened_vault() {
+        // Premise (reproduced 2026-12-14): `reopened_created_at`
+        // was checked only for a fresh vault id, so a roll could
+        // reopen the vault in 1985 (created_at 500,000,000). Its
+        // maturity and a refund locktime one second after it both
+        // sit decades in the past yet pass the refund gate (a
+        // timestamp strictly after maturity), so the reopened
+        // refund is broadcastable the moment the roll confirms
+        // and the party the price moved against unwinds the
+        // reopened vault at par instead of settling. The Python
+        // ledger already refuses a successor predating the
+        // attestation and a roll that is not due (whitepaper
+        // sections 3.2/9: the +-30% trigger or maturity); the
+        // Rust builders, signers, and receiving gates now refuse
+        // the same shapes from the terms alone.
+        let terms = sateur_prototype();
+        let topup = wp6_roll_topup(&terms, 103_256);
+        // Backdated before the settled vault existed, at the
+        // -30% trigger step: refused even though the trigger
+        // allows an early roll.
+        let err = roll_tx(&terms, 40, cet_txid(), 200, &topup, 500_000_000, 200)
+            .expect_err("backdated reopened vault refused");
+        assert!(err.to_string().contains("predates"), "{err}");
+        // One second before the settled vault's creation is
+        // already too early: the attestation that priced the
+        // roll cannot precede the vault it settles.
+        assert!(roll_tx(
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            terms.created_at - 1,
+            200,
+        )
+        .is_err());
+        // Inside the +-30% band the roll is due only at
+        // maturity, so a successor created a day after minting
+        // (step 90, -5%) is refused; the same roll created at
+        // maturity builds. Step 90: user 126,316, HP 113,684 -
+        // 200 CET fee; reopened total 252,630; exact top-up
+        // 252,630 + 200 - 126,316 - 113,484 = 13,030.
+        let err = roll_tx(
+            &terms,
+            90,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 13_030),
+            terms.created_at + 86_400,
+            200,
+        )
+        .expect_err("early non-trigger roll refused");
+        assert!(err.to_string().contains("not due"), "{err}");
+        assert!(roll_tx(
+            &terms,
+            90,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 13_030),
+            terms.maturity,
+            200,
+        )
+        .is_ok());
+        // The trigger shapes stay early-rollable: -30% a day
+        // after minting and +30% (withdrawal shape) likewise.
+        assert!(roll_tx(
+            &terms,
+            40,
+            cet_txid(),
+            200,
+            &topup,
+            terms.created_at + 86_400,
+            200,
+        )
+        .is_ok());
+        assert!(
+            roll_withdraw_tx(&terms, 160, cet_txid(), 200, terms.created_at + 86_400, 200,).is_ok()
+        );
+        // And the withdrawal shape refuses backdating too.
+        assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 200, 500_000_000, 200,).is_err());
     }
 
     #[test]

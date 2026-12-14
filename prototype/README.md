@@ -531,6 +531,19 @@ prototype/
   stage's pair gate — at setup, before either wallet signs, and
   before either funding transaction is broadcast. The roll gate
   shares the same reuse check.
+- **Backdated reopened vault refused 2026-12-14**
+  (`sfd-vault/src/tx.rs::reopened_terms`, 1 test — 97 Rust
+  total): `reopened_created_at` is not committed in the roll
+  transaction and was checked only for a fresh vault id, so a
+  roll could reopen the vault in 1985 (reproduced in the
+  test); its maturity and a refund locktime one second after
+  it pass the refund gate decades in the past, making the
+  reopened refund broadcastable the moment the roll confirms.
+  The successor now cannot predate the settled vault's
+  creation, and inside the +-30% band — where a roll is due
+  only at maturity — cannot be created before maturity
+  either, mirroring the Python ledger's successor/roll-due
+  gates. Trigger steps stay early-rollable.
 - **Refund locktime bound to maturity done 2026-12-14**
   (`sfd-vault/src/tx.rs::refund_tx`, 1 test — 96 Rust total):
   only a zero `refund_locktime` was refused, so a locktime at or
