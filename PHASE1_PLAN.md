@@ -692,6 +692,23 @@ uses for CET, refund, roll, and funding-with-change
 transactions; the single-output form remains for the funding
 output alone, and the two forms may not be combined.
 
+Exact input-set binding landed 2026-12-14 (1 more WP4 test, 81
+total): exact outputs still did not say the agreed coins were
+spent -- a CET-shaped transaction paying both payouts exactly
+while spending an unrelated UTXO instead of the funding
+outpoint read ready, and so did one spending the funding
+outpoint plus an extra 100,000-sat input burned into the fee
+(both reproduced). `tx_status(expected_inputs=[(vin,
+prev_txid, prev_vout, scriptpubkey, value_sats), ...])` -- CLI
+`--expect-input VIN:PREV_TXID:PREV_VOUT:SCRIPT:VALUE_SATS`,
+repeated once per input -- must name every input exactly: same
+count, distinct vins and outpoints covering all inputs, each
+prevout script and value exact, so a wrong or unnamed extra
+input is corroborated but never ready and the fee is pinned by
+the agreed inputs minus the agreed outputs. WP5 acceptance
+pairs it with the output set: CET/refund name the single
+funding outpoint, funding names the agreed wallet UTXOs.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

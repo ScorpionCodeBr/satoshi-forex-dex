@@ -163,7 +163,12 @@ script the agreed amount; for every other acceptance check
 `--expect-output <vout>:<scriptPubKey hex>:<value sats>` once
 per output so exit 0 proves the complete output set -- a
 diverted second payout or an unnamed extra output exits
-non-zero -- and,
+non-zero; likewise repeat `--expect-input
+<vin>:<prev txid>:<prev vout>:<scriptPubKey hex>:<value sats>`
+once per input so exit 0 also proves the agreed coins were
+spent (CET/refund: the single funding outpoint; funding: the
+agreed wallet UTXOs) -- a wrong or extra input burned into the
+fee exits non-zero -- and,
 before any CET/refund broadcast, `chain-tx <funding-txid>
 --require-unspent-vout 0` proving the funding output is still
 unspent, and the CET broadcast — a finalized CET received

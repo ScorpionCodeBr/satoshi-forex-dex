@@ -313,6 +313,16 @@ prototype/
   (same count, all vouts, each script/value), so a diverted
   second payout or an unnamed extra output is never ready. Use
   it for CET/refund/roll and funding-with-change acceptance.
+  Exact input-set binding 2026-12-14 (81 WP4 tests): exact
+  outputs did not say the agreed coins were spent -- a CET
+  paying both payouts exactly from an unrelated UTXO, or from
+  the funding outpoint plus an extra 100,000-sat input burned
+  into the fee, read ready (both reproduced); repeatable
+  `--expect-input VIN:PREV_TXID:PREV_VOUT:SCRIPT:VALUE_SATS`
+  must now name every input exactly (same count, all vins and
+  outpoints, each prevout script/value), so a wrong or unnamed
+  extra input is never ready and the fee is pinned. Pair it
+  with `--expect-output` for WP5 acceptance.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

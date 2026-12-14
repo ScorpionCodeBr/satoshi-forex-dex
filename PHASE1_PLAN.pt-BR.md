@@ -774,6 +774,26 @@ reembolso, roll e financiamento com troco; a forma de um único
 output fica para o output de financiamento sozinho, e as duas
 formas não podem ser combinadas.
 
+Amarração do conjunto exato de inputs entrou em 2026-12-14 (1
+teste WP4 a mais, 81 no total): outputs exatos ainda não diziam
+que as moedas combinadas foram gastas — uma transação em forma
+de CET pagando os dois pagamentos exatamente enquanto gastava
+um UTXO sem relação em vez do outpoint de financiamento lia
+pronta, e outra gastando o outpoint de financiamento mais um
+input extra de 100.000 sats queimado na taxa também lia (ambos
+reproduzidos). `tx_status(expected_inputs=[(vin, prev_txid,
+prev_vout, scriptpubkey, value_sats), ...])` — CLI
+`--expect-input VIN:PREV_TXID:PREV_VOUT:SCRIPT:VALUE_SATS`,
+repetido uma vez por input — precisa nomear todos os inputs
+exatamente: mesma quantidade, vins e outpoints distintos
+cobrindo todos os inputs, cada script e valor do prevout
+exatos, de modo que um input errado ou extra sem nome é
+corroborado, mas nunca pronto, e a taxa fica fixada pelos
+inputs combinados menos os outputs combinados. O aceite do WP5
+o combina com o conjunto de outputs: CET/reembolso nomeiam o
+único outpoint de financiamento, o financiamento nomeia os
+UTXOs combinados das carteiras.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

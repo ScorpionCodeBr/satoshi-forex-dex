@@ -660,6 +660,82 @@ class TxStatusTest(unittest.TestCase):
                                 expected_output=agreed[0],
                                 expected_outputs=agreed)
 
+    def test_expected_inputs_bind_the_complete_set(self):
+        # Exact outputs do not say the agreed coins were spent:
+        # the fixture spends a...:0 (223,222 sats from ADDR) and
+        # pays both outputs exactly, yet the same payouts funded
+        # by an unrelated UTXO -- or by that UTXO plus an extra
+        # 100,000-sat input burned into the fee -- read ready
+        # (both reproduced 2026-12-14).
+        agreed_out = [(0, "5120" + "22" * 32, 222_222),
+                      (1, chainview.script_pubkey_hex(ADDR), 0)]
+        agreed_in = [(0, "a" * 64, 0,
+                      chainview.script_pubkey_hex(ADDR), 223_222)]
+        view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                   expected_outputs=agreed_out,
+                                   expected_inputs=agreed_in)
+        self.assertTrue(view["ready"])
+        self.assertTrue(view["expected_inputs_exact"])
+        self.assertEqual([e["matches"]
+                          for e in view["expected_inputs"]], [True])
+        wrong = tx_payload()
+        wrong["vin"][0]["txid"] = "b" * 64
+        wrong["vin"][0]["vout"] = 3
+        view = chainview.tx_status(TXID, fetch=tx_fetch(tx=wrong),
+                                   expected_outputs=agreed_out,
+                                   expected_inputs=agreed_in)
+        self.assertTrue(view["corroborated"])
+        self.assertFalse(view["expected_inputs"][0]["matches"])
+        self.assertFalse(view["ready"])
+        extra = tx_payload(fee=101_000)
+        extra["vin"].append(
+            {"txid": "b" * 64, "vout": 0, "sequence": 0xFFFFFFFD,
+             "is_coinbase": False,
+             "prevout": {"scriptpubkey":
+                         chainview.script_pubkey_hex(ADDR),
+                         "scriptpubkey_address": ADDR,
+                         "value": 100_000}})
+        view = chainview.tx_status(TXID, fetch=tx_fetch(tx=extra),
+                                   expected_outputs=agreed_out,
+                                   expected_inputs=agreed_in)
+        self.assertFalse(view["expected_inputs_exact"])
+        self.assertFalse(view["ready"])
+        # A shaved prevout value or a different prevout script is
+        # not the agreed input either.
+        for bad_in in ([(0, "a" * 64, 0,
+                         chainview.script_pubkey_hex(ADDR),
+                         223_221)],
+                       [(0, "a" * 64, 0, "5120" + "22" * 32,
+                         223_222)]):
+            view = chainview.tx_status(
+                TXID, fetch=tx_fetch(), expected_inputs=bad_in)
+            self.assertFalse(view["ready"])
+        # Malformed sets refuse before any endpoint is asked:
+        # empty, duplicate vin, duplicate outpoint, the tx itself
+        # as prevout, bad txid/script/value shapes.
+        for bad in ([], [agreed_in[0], agreed_in[0]],
+                    [agreed_in[0],
+                     (1, "a" * 64, 0,
+                      chainview.script_pubkey_hex(ADDR), 1)],
+                    [(0, TXID, 0,
+                      chainview.script_pubkey_hex(ADDR), 1)],
+                    [(0, "A" * 64, 0,
+                      chainview.script_pubkey_hex(ADDR), 1)],
+                    [(0, "a" * 64, 0, "512", 1)],
+                    [(0, "a" * 64, 0,
+                      chainview.script_pubkey_hex(ADDR), True)],
+                    "0:a:0:5120:1"):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.tx_status(TXID, fetch=tx_fetch(),
+                                    expected_inputs=bad)
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "does not exist"):
+            chainview.tx_status(
+                TXID, fetch=tx_fetch(),
+                expected_inputs=[(1, "a" * 64, 0,
+                                  chainview.script_pubkey_hex(ADDR),
+                                  223_222)])
+
     def test_lone_or_disagreeing_endpoint_never_ready(self):
         view = chainview.tx_status(TXID,
                                    fetch=tx_fetch(down="mempool"))

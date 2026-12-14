@@ -126,6 +126,13 @@ def main(argv=None):
                          "output is never ready. May not be combined "
                          "with --expect-vout/--expect-script/"
                          "--expect-value-sats")
+    tx.add_argument("--expect-input", action="append", default=None,
+                    metavar="VIN:PREV_TXID:PREV_VOUT:SCRIPT:VALUE_SATS",
+                    help="bind the complete input set: repeat once "
+                         "per input (CET/refund spend the funding "
+                         "outpoint; funding spends the agreed "
+                         "wallet UTXOs); a wrong or unnamed extra "
+                         "input is never ready")
 
     for name in ("settle", "roll"):
         cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
@@ -185,12 +192,35 @@ def main(argv=None):
                               "VOUT:SCRIPT:VALUE_SATS, got "
                               f"{item!r}", file=sys.stderr)
                         return 2
+            expected_inputs = None
+            if args.expect_input:
+                expected_inputs = []
+                for item in args.expect_input:
+                    parts = item.split(":")
+                    try:
+                        (vin_s, prev_txid, prev_vout_s,
+                         script, value_s) = parts
+                        if not (vin_s.isdigit()
+                                and prev_vout_s.isdigit()
+                                and value_s.isdigit()):
+                            raise ValueError
+                        expected_inputs.append(
+                            (int(vin_s), prev_txid,
+                             int(prev_vout_s), script,
+                             int(value_s)))
+                    except ValueError:
+                        print("refused: --expect-input must be "
+                              "VIN:PREV_TXID:PREV_VOUT:SCRIPT:"
+                              f"VALUE_SATS, got {item!r}",
+                              file=sys.stderr)
+                        return 2
             result = chainview.tx_status(
                 args.txid,
                 require_unspent_vout=args.require_unspent_vout,
                 expected_output=(expect if expect[0] is not None
                                  else None),
-                expected_outputs=expected_outputs)
+                expected_outputs=expected_outputs,
+                expected_inputs=expected_inputs)
             _print(result)
             return 0 if result["ready"] else 3
         ledger = lifecycle.Ledger(args.ledger)

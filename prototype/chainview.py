@@ -111,6 +111,16 @@
 # 2026-12-14). expected_output binds one output to the agreed
 # scriptPubKey and value; readiness requires an exact match.
 #
+# Exact outputs still do not say the agreed coins were spent: a
+# CET-shaped transaction paying both payouts exactly while
+# spending an unrelated UTXO instead of the funding outpoint --
+# or spending the funding outpoint plus an extra 100,000-sat
+# input burned into the fee -- read ready (both reproduced
+# 2026-12-14). expected_inputs binds the complete input set the
+# same way: every vin named exactly (prev txid/vout, prevout
+# script, value), so a wrong or extra input is never ready and
+# the fee is pinned by the agreed inputs minus agreed outputs.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -898,7 +908,7 @@ def parse_outspends(payload, txid, output_count):
 
 def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
               require_unspent_vout=None, expected_output=None,
-              expected_outputs=None):
+              expected_outputs=None, expected_inputs=None):
     """Corroborated transaction view for WP5 acceptance.
 
     Every endpoint is asked for the transaction, its outspends,
@@ -913,6 +923,11 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     exactly that many sats (output 0 = 2*C to the vault key for a
     funding transaction): a confirmed transaction paying someone
     else is corroborated, but it is not the agreed funding.
+    When expected_inputs is a sequence of (vin, prev_txid,
+    prev_vout, scriptpubkey_hex, value_sats), it must name every
+    input exactly -- same count, all vins, each outpoint, prevout
+    script and value -- so a CET spending an unrelated UTXO, or
+    an extra input burned into the fee, is never ready either.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -963,6 +978,53 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             raise ChainViewError(
                 f"expected outputs name vout {exp_vout} twice")
         parsed_expectations.append((exp_vout, exp_script, exp_value))
+    parsed_inputs = []
+    if expected_inputs is not None:
+        if isinstance(expected_inputs, (str, bytes)) \
+                or not expected_inputs:
+            raise ChainViewError(
+                "expected_inputs must be a non-empty sequence of "
+                "(vin, prev_txid, prev_vout, scriptpubkey_hex, "
+                f"value_sats), got {expected_inputs!r}")
+        try:
+            input_expectations = list(expected_inputs)
+        except TypeError as exc:
+            raise ChainViewError(
+                "expected_inputs must be a non-empty sequence of "
+                "(vin, prev_txid, prev_vout, scriptpubkey_hex, "
+                f"value_sats), got {expected_inputs!r}") from exc
+        for expectation in input_expectations:
+            try:
+                (exp_vin, exp_prev_txid, exp_prev_vout,
+                 exp_script, exp_value) = expectation
+            except (TypeError, ValueError) as exc:
+                raise ChainViewError(
+                    "expected input must be (vin, prev_txid, "
+                    "prev_vout, scriptpubkey_hex, value_sats), "
+                    f"got {expectation!r}") from exc
+            if not _is_int(exp_vin, 0, MAX_TX_IO) \
+                    or not _is_hex64(exp_prev_txid) \
+                    or exp_prev_txid == txid \
+                    or not _is_int(exp_prev_vout, 0, 2**32 - 1) \
+                    or not isinstance(exp_script, str) \
+                    or not exp_script or len(exp_script) % 2 \
+                    or len(exp_script) > 20_000 or any(
+                        c not in "0123456789abcdef"
+                        for c in exp_script) \
+                    or not _is_int(exp_value, 0, MAX_MONEY_SATS):
+                raise ChainViewError(
+                    f"bad expected input: {expectation!r}")
+            if exp_vin in [e[0] for e in parsed_inputs]:
+                raise ChainViewError(
+                    f"expected inputs name vin {exp_vin} twice")
+            if (exp_prev_txid, exp_prev_vout) in [
+                    (e[1], e[2]) for e in parsed_inputs]:
+                raise ChainViewError(
+                    "expected inputs name outpoint "
+                    f"{exp_prev_txid}:{exp_prev_vout} twice")
+            parsed_inputs.append((exp_vin, exp_prev_txid,
+                                  exp_prev_vout, exp_script,
+                                  exp_value))
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
@@ -1047,12 +1109,38 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
         len(expected_list) == len(conservative["outputs"])
         and {e["vout"] for e in expected_list}
         == set(range(len(conservative["outputs"]))))
+    input_list = []
+    for (exp_vin, exp_prev_txid, exp_prev_vout,
+         exp_script, exp_value) in parsed_inputs:
+        if exp_vin >= len(conservative["inputs"]):
+            raise ChainViewError(
+                f"vin {exp_vin} does not exist on {txid} "
+                f"({len(conservative['inputs'])} inputs)")
+        actual = conservative["inputs"][exp_vin]
+        input_list.append({
+            "vin": exp_vin, "prev_txid": exp_prev_txid,
+            "prev_vout": exp_prev_vout,
+            "scriptpubkey": exp_script, "value_sats": exp_value,
+            # A coinbase input carries no prevout to match.
+            "matches": actual.get("txid") == exp_prev_txid
+            and actual.get("vout") == exp_prev_vout
+            and actual.get("scriptpubkey") == exp_script
+            and actual.get("value_sats") == exp_value})
+    # Same completeness rule as outputs: an input the operator
+    # did not name is coins nobody agreed to spend (and fee
+    # nobody agreed to burn).
+    exact_inputs = expected_inputs is None or (
+        len(input_list) == len(conservative["inputs"])
+        and {e["vin"] for e in input_list}
+        == set(range(len(conservative["inputs"]))))
     result = dict(conservative)
     result["expected_output"] = (expected_list[0]
                                  if expected_output is not None
                                  else None)
     result["expected_outputs"] = expected_list
     result["expected_outputs_exact"] = exact_set
+    result["expected_inputs"] = input_list
+    result["expected_inputs_exact"] = exact_inputs
     result["sources"] = {v["source"]: v["confirmations"]
                          for v in views}
     result["tip_heights"] = {v["source"]: v["tip_height"]
@@ -1063,6 +1151,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
         and conservative["status"]["confirmed"] \
         and exact_set \
         and all(e["matches"] for e in expected_list) \
+        and exact_inputs \
+        and all(e["matches"] for e in input_list) \
         and (require_unspent_vout is None
              or not conservative["outspends"]
              [require_unspent_vout]["spent"])
