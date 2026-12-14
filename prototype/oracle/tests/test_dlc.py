@@ -188,18 +188,100 @@ class AttestationTest(unittest.TestCase):
         ann = announcement()
         with tempfile.TemporaryDirectory() as tmp:
             registry = f"{tmp}/used.json"
-            dlc.attest(ann, secret(3), secret(4), step=120,
-                       price_bps=11_000, user_sats=101_010,
-                       hp_sats=121_212, registry_path=registry)
-            # Same outcome again, and a different outcome: both
-            # refused. The registry survives across calls (it is a
-            # file, not process state).
-            for step, bps, user, hp in ((120, 11_000, 101_010, 121_212),
-                                        (121, 11_050, 100_553, 121_669)):
-                with self.assertRaises(dlc.NonceReuseError):
-                    dlc.attest(ann, secret(3), secret(4), step=step,
-                               price_bps=bps, user_sats=user, hp_sats=hp,
-                               registry_path=registry)
+            first = dlc.attest(ann, secret(3), secret(4), step=120,
+                               price_bps=11_000, user_sats=101_010,
+                               hp_sats=121_212, registry_path=registry)
+            # A different outcome under the burned nonce is the
+            # second reveal that recovers the oracle key: refused.
+            # The registry survives across calls (it is a file, not
+            # process state).
+            with self.assertRaises(dlc.NonceReuseError):
+                dlc.attest(ann, secret(3), secret(4), step=121,
+                           price_bps=11_050, user_sats=100_553,
+                           hp_sats=121_669, registry_path=registry)
+            # The same outcome again returns the identical recorded
+            # attestation -- re-issuing one secret is not a second
+            # reveal, and it is the recovery path when the first
+            # output was lost after the burn.
+            again = dlc.attest(ann, secret(3), secret(4), step=120,
+                               price_bps=11_000, user_sats=101_010,
+                               hp_sats=121_212, registry_path=registry)
+            self.assertEqual(again, first)
+
+    def test_attestation_recoverable_after_burn_without_secrets(self):
+        # The burn used to record only event/vault/message, and a
+        # second attest() -- even for the same outcome -- refused
+        # (reproduced 2026-12-14). A crash or lost output file
+        # after the burn, with the nonce secret destroyed as the
+        # runbook requires, stranded the vault on its refund
+        # timelock although the oracle had attested. The burn now
+        # records the outcome and the attestation secret, and
+        # recover_attestation re-releases exactly that record --
+        # no oracle/nonce secret needed, re-verified against the
+        # announcement. A substituted recorded secret, a record
+        # for another event, a legacy burn, and an unburned nonce
+        # all refuse.
+        import json
+
+        ann = announcement()
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = Path(tmp) / "used.json"
+            with self.assertRaises(ValueError):  # nothing burned yet
+                dlc.recover_attestation(ann, str(registry))
+            first = dlc.attest(ann, secret(3), secret(4), step=120,
+                               price_bps=11_000, user_sats=101_010,
+                               hp_sats=121_212,
+                               registry_path=str(registry))
+            # Output lost, nonce secret destroyed: recovery needs
+            # only the announcement and the registry.
+            self.assertEqual(
+                dlc.recover_attestation(ann, str(registry)), first)
+            book = json.loads(registry.read_text())
+            record = book["used_nonce_pubkeys"][ann["nonce_pubkey"]]
+            # Substituted secret: well-formed, wrong outcome point.
+            forged = json.loads(registry.read_text())
+            forged["used_nonce_pubkeys"][ann["nonce_pubkey"]][
+                "attestation_secret"] = secret(9).hex()
+            registry.write_text(json.dumps(forged))
+            with self.assertRaises(ValueError):
+                dlc.recover_attestation(ann, str(registry))
+            with self.assertRaises(ValueError):
+                dlc.attest(ann, secret(3), secret(4), step=120,
+                           price_bps=11_000, user_sats=101_010,
+                           hp_sats=121_212, registry_path=str(registry))
+            # Outcome fields edited so the message no longer
+            # recomputes: refused on load, before any re-release.
+            forged = json.loads(registry.read_text())
+            forged["used_nonce_pubkeys"][ann["nonce_pubkey"]].update(
+                attestation_secret=record["attestation_secret"],
+                user_sats=222_222, hp_sats=0)
+            registry.write_text(json.dumps(forged))
+            with self.assertRaises(ValueError):
+                dlc.recover_attestation(ann, str(registry))
+            # Legacy burn (pre-2026-12-14 shape): burned, but the
+            # outcome/secret were never stored, so there is
+            # nothing to re-release without the secrets.
+            legacy = {"used_nonce_pubkeys": {ann["nonce_pubkey"]: {
+                "event_id": ann["event_id"],
+                "vault_id": ann["vault_id"],
+                "message": first["message"],
+                "attested_at": 1_700_000_000}}}
+            registry.write_text(json.dumps(legacy))
+            with self.assertRaises(ValueError):
+                dlc.recover_attestation(ann, str(registry))
+            # With both secrets still in hand, the same outcome
+            # recomputes byte-identically and is returned; a
+            # different outcome still refuses.
+            self.assertEqual(
+                dlc.attest(ann, secret(3), secret(4), step=120,
+                           price_bps=11_000, user_sats=101_010,
+                           hp_sats=121_212,
+                           registry_path=str(registry)), first)
+            with self.assertRaises(dlc.NonceReuseError):
+                dlc.attest(ann, secret(3), secret(4), step=121,
+                           price_bps=11_050, user_sats=100_553,
+                           hp_sats=121_669,
+                           registry_path=str(registry))
 
     def test_registry_refuses_ambiguous_or_malformed_files(self):
         # The registry is the only record standing between a

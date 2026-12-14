@@ -39,11 +39,18 @@ outcome message), and the oracle attests by revealing only
 `s_m = k + e_m*x` for the settled step. `dlc.py` is that half:
 `make_announcement` / `verify_announcement` (signed, per vault
 settlement event, even-y compressed keys), `outcome_adaptor_point`,
-and `attest` / `verify_attestation`. Enforced rules: **one reveal
-per nonce ever** — `attest` requires a used-nonce registry file
-(outside the repo) and burns the nonce before revealing, because
-two reveals under one nonce recover the oracle key (measured in
-`tests/test_dlc.py`); the outcome message binds the vault id, so
+and `attest` / `verify_attestation` / `recover_attestation`.
+Enforced rules: **one reveal per nonce ever** — `attest` requires
+a used-nonce registry file (outside the repo) and burns the
+nonce, recording the outcome and the attestation secret, before
+the reveal leaves the process, because two reveals under one
+nonce recover the oracle key (measured in `tests/test_dlc.py`).
+Re-issuing the same outcome returns the identical recorded
+attestation, and `recover_attestation` re-releases it with no
+secret needed (re-verified against the announcement) — the
+recovery path when the first output was lost after the burn and
+the nonce secret already destroyed; a different outcome, a
+substituted recorded secret, and a legacy burn all refuse; the outcome message binds the vault id, so
 SATUSD and SATEUR are announced under **different nonces**. Even-y
 keys are required because this service is x-only (parity-normalized
 secrets) while the Rust pre-signing uses compressed-key parity;
@@ -72,7 +79,7 @@ independent of the ECB leg, so counting them would fake diversity.
 
 ```bash
 cd prototype/oracle
-python3 -m unittest discover -s tests   # 30 offline tests
+python3 -m unittest discover -s tests   # 38 offline tests
 python3 attest.py keygen                # once; key outside the repo
 python3 attest.py attest                # live round -> runs/
 python3 attest.py verify runs/attestation-<stamp>.json --pubkey <hex>

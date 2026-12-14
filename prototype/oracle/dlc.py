@@ -19,8 +19,18 @@
 #    nonce give `s_1 - s_2 = (e_1 - e_2)*x` and recover the oracle
 #    key (measured in tests/test_dlc.py). `attest` therefore
 #    requires a used-nonce registry file and burns the nonce in it
-#    *before* computing the reveal; a second attestation under the
-#    same nonce is refused, even for the same outcome. The outcome
+#    *before* the reveal leaves the process; a second, different
+#    attestation under the same nonce is refused. Re-issuing the
+#    *same* outcome returns the recorded attestation instead: it is
+#    the identical secret, not a second reveal, and without it a
+#    crash (or a lost output file) after the burn -- with the nonce
+#    secret destroyed, as the runbook requires -- stranded the
+#    vault on its refund timelock even though the oracle had
+#    attested. The burn therefore records the outcome and the
+#    attestation secret (public once revealed; never the oracle or
+#    nonce secret), and `recover_attestation` re-releases exactly
+#    that record, re-verified against the announcement, with no
+#    secret needed. The outcome
 #    message binds the vault id, so the SATUSD and SATEUR vaults
 #    settle on different messages: they must be announced under
 #    *different* nonces, or settling both would leak the key. One
@@ -43,7 +53,9 @@
 #
 # Signet only. No mainnet keys, no real funds. The nonce secret and
 # the oracle secret never enter the repo, the announcement, or the
-# registry (the registry records only public nonce points).
+# registry (the registry records public nonce points, the attested
+# outcome, and the attestation secret, which is public by design
+# once revealed).
 
 import fcntl
 import hashlib
@@ -411,17 +423,141 @@ def _load_registry(registry_path):
     for nonce_hex, record in registry["used_nonce_pubkeys"].items():
         if _parse_even_pubkey(nonce_hex) is None \
                 or nonce_hex != bytes.fromhex(nonce_hex).hex() \
-                or not isinstance(record, dict):
+                or not _valid_registry_record(record):
             raise malformed
     return registry
 
 
-def _burn_nonce(registry_path, ann, message):
-    """Record the nonce as used BEFORE revealing, durably and
-    exclusively. If the process dies after this write, the nonce
-    is burned and the vault falls back to its refund timelock --
-    the safe direction. A second attestation under the nonce
-    raises NonceReuseError.
+# The two record shapes the writer has emitted. The legacy shape
+# (before 2026-12-14) recorded only that the nonce burned; the
+# current shape also records the outcome and the attestation
+# secret so the attestation can be re-released after a crash.
+# Anything else -- extra fields, a substituted outcome whose
+# message does not recompute, a non-canonical secret -- is a hand
+# edit of the one record standing between a burned nonce and a
+# second reveal, so it refuses on load.
+_LEGACY_RECORD_FIELDS = {"event_id", "vault_id", "message",
+                         "attested_at"}
+_RECORD_FIELDS = _LEGACY_RECORD_FIELDS | {
+    "step", "price_bps", "user_sats", "hp_sats",
+    "attestation_secret"}
+
+
+def _canonical_hex(value, length):
+    if not isinstance(value, str):
+        return None
+    try:
+        raw = bytes.fromhex(value)
+    except ValueError:
+        return None
+    if len(raw) != length or raw.hex() != value:
+        return None
+    return raw
+
+
+def _valid_registry_record(record):
+    if not isinstance(record, dict):
+        return False
+    if set(record) not in (_LEGACY_RECORD_FIELDS, _RECORD_FIELDS):
+        return False
+    if not isinstance(record["event_id"], str) \
+            or not record["event_id"]:
+        return False
+    vault_id = _canonical_hex(record["vault_id"], 32)
+    message = _canonical_hex(record["message"], 32)
+    if vault_id is None or message is None:
+        return False
+    attested_at = record["attested_at"]
+    if not isinstance(attested_at, int) \
+            or isinstance(attested_at, bool) or attested_at <= 0:
+        return False
+    if set(record) == _LEGACY_RECORD_FIELDS:
+        return True
+    for name in ("step", "price_bps", "user_sats", "hp_sats"):
+        if not isinstance(record[name], int) \
+                or isinstance(record[name], bool):
+            return False
+    if not 0 <= record["step"] < GRID_STEPS:
+        return False
+    if record["price_bps"] != RANGE_MIN_BPS \
+            + GRID_STEP_BPS * record["step"]:
+        return False
+    if record["user_sats"] < 0 or record["hp_sats"] < 0:
+        return False
+    secret = _canonical_hex(record["attestation_secret"], 32)
+    if secret is None or not 1 <= int.from_bytes(secret, "big") \
+            <= bip340._N - 1:
+        return False
+    return cet_message(vault_id, record["step"], record["price_bps"],
+                       record["user_sats"],
+                       record["hp_sats"]) == message
+
+
+def _attestation_dict(ann, step, price_bps, user_sats, hp_sats,
+                      message, secret_hex):
+    return {
+        "version": ANNOUNCEMENT_VERSION,
+        "kind": "sfd_oracle_attestation",
+        "event_id": ann["event_id"],
+        "vault_id": ann["vault_id"],
+        "step": int(step),
+        "price_bps": int(price_bps),
+        "user_sats": int(user_sats),
+        "hp_sats": int(hp_sats),
+        "message": message.hex(),
+        "adaptor_point": outcome_adaptor_point(ann, message),
+        "secret": secret_hex,
+    }
+
+
+def _recorded_attestation(ann, record):
+    """The attestation a registry record re-releases, re-verified.
+
+    The recorded secret must complete exactly the recorded
+    outcome under this announcement; a substituted secret (or a
+    record for another event/vault) refuses instead of handing
+    back a reveal the oracle never made."""
+    if record["event_id"] != ann["event_id"] \
+            or record["vault_id"] != ann["vault_id"]:
+        raise ValueError(
+            "used-nonce record names a different event/vault than "
+            "the announcement; refusing to re-release")
+    if set(record) == _LEGACY_RECORD_FIELDS:
+        raise ValueError(
+            "used-nonce record predates recorded attestations "
+            "(legacy burn: outcome and secret were not stored); "
+            "nothing to re-release, the vault falls back to its "
+            "refund timelock")
+    message = bytes.fromhex(record["message"])
+    if not verify_attestation(ann, message,
+                              record["attestation_secret"]):
+        raise ValueError(
+            "recorded attestation secret does not complete the "
+            "recorded outcome under this announcement; refusing "
+            "to re-release a substituted reveal")
+    return _attestation_dict(
+        ann, record["step"], record["price_bps"],
+        record["user_sats"], record["hp_sats"], message,
+        record["attestation_secret"])
+
+
+def _burn_nonce(registry_path, ann, step, price_bps, user_sats,
+                hp_sats, message, secret_hex):
+    """Burn the nonce durably and exclusively, recording the
+    outcome and attestation secret, BEFORE the reveal leaves the
+    process. Returns the recorded attestation dict.
+
+    If the nonce already burned for this exact outcome, the
+    recorded attestation is returned unchanged -- re-issuing the
+    identical secret is not a second reveal, and it is the only
+    recovery when the first output was lost after the burn (the
+    nonce secret is destroyed after attesting, so the secret
+    cannot be recomputed then). A burn for any other outcome
+    raises NonceReuseError. A legacy burn for this exact outcome
+    also returns the attestation: the caller still holds both
+    secrets, so the computed secret is byte-identical to the one
+    first revealed. A legacy burn whose recorded secret cannot
+    be checked against a *different* computed secret refuses.
 
     The write used to go through a predictable
     ``<registry>.tmp`` with no lock and no fsync: a planted
@@ -446,15 +582,36 @@ def _burn_nonce(registry_path, ann, message):
         registry = _load_registry(registry_path)
         used = registry["used_nonce_pubkeys"]
         nonce_hex = ann["nonce_pubkey"]
-        if nonce_hex in used:
-            raise NonceReuseError(
-                f"nonce {nonce_hex[:16]}... already attested "
-                f"(event {used[nonce_hex].get('event_id')!r}); a second "
-                "reveal under one nonce recovers the oracle key")
+        existing = used.get(nonce_hex)
+        if existing is not None:
+            if existing["event_id"] != ann["event_id"] \
+                    or existing["vault_id"] != ann["vault_id"] \
+                    or existing["message"] != message.hex():
+                raise NonceReuseError(
+                    f"nonce {nonce_hex[:16]}... already attested "
+                    f"(event {existing.get('event_id')!r}); a second "
+                    "reveal under one nonce recovers the oracle key")
+            if set(existing) == _LEGACY_RECORD_FIELDS:
+                return _attestation_dict(
+                    ann, step, price_bps, user_sats, hp_sats,
+                    message, secret_hex)
+            recorded = _recorded_attestation(ann, existing)
+            if recorded["secret"] != secret_hex:
+                raise ValueError(
+                    "recorded attestation secret differs from the "
+                    "secret these keys compute for the same "
+                    "outcome; the registry was substituted, "
+                    "refusing to re-release")
+            return recorded
         used[nonce_hex] = {
             "event_id": ann["event_id"],
             "vault_id": ann["vault_id"],
+            "step": int(step),
+            "price_bps": int(price_bps),
+            "user_sats": int(user_sats),
+            "hp_sats": int(hp_sats),
             "message": message.hex(),
+            "attestation_secret": secret_hex,
             "attested_at": int(time.time()),
         }
         fd, tmp_path = tempfile.mkstemp(
@@ -475,8 +632,33 @@ def _burn_nonce(registry_path, ann, message):
                     os.unlink(tmp_path)
                 except FileNotFoundError:
                     pass
+        return _attestation_dict(ann, step, price_bps, user_sats,
+                                 hp_sats, message, secret_hex)
     finally:
         os.close(dir_fd)
+
+
+def recover_attestation(ann, registry_path):
+    """Re-release the attestation recorded for this announcement.
+
+    No oracle or nonce secret is needed (both may be gone -- the
+    runbook destroys the nonce secret after attesting): the
+    registry burn recorded the outcome and the attestation
+    secret, and the record is re-verified against the
+    announcement before anything is handed back. This is the
+    recovery path when the first attestation output was lost
+    after the burn; it can only ever return the one attestation
+    already made, never a new outcome."""
+    failures = verify_announcement(ann)
+    if failures:
+        raise ValueError(f"unusable announcement: {failures}")
+    registry = _load_registry(os.fspath(registry_path))
+    record = registry["used_nonce_pubkeys"].get(ann["nonce_pubkey"])
+    if record is None:
+        raise ValueError(
+            "no attestation recorded for this announcement's "
+            "nonce; nothing to recover")
+    return _recorded_attestation(ann, record)
 
 
 def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,
@@ -513,30 +695,23 @@ def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,
         raise ValueError("nonce secret does not match the announcement")
     message = cet_message(bytes.fromhex(ann["vault_id"]), step,
                           price_bps, user_sats, hp_sats)
-    _burn_nonce(registry_path, ann, message)
     e = outcome_challenge(ann, message)
     s = (k + e * x) % bip340._N
     if s == 0:
-        raise RuntimeError("attestation secret is zero (nonce burned; "
-                           "vault falls back to the refund)")
+        raise RuntimeError("attestation secret is zero; refusing "
+                           "before the burn")
     secret_hex = s.to_bytes(32, "big").hex()
-    # Self-check before publishing: s*G must be the outcome point
-    # the parties pre-signed under.
+    # Self-check before the burn: s*G must be the outcome point
+    # the parties pre-signed under. The secret has not left the
+    # process yet, so a failure here burns nothing.
     if not verify_attestation(ann, message, secret_hex):
-        raise RuntimeError("attestation self-check failed (nonce burned)")
-    return {
-        "version": ANNOUNCEMENT_VERSION,
-        "kind": "sfd_oracle_attestation",
-        "event_id": ann["event_id"],
-        "vault_id": ann["vault_id"],
-        "step": int(step),
-        "price_bps": int(price_bps),
-        "user_sats": int(user_sats),
-        "hp_sats": int(hp_sats),
-        "message": message.hex(),
-        "adaptor_point": outcome_adaptor_point(ann, message),
-        "secret": secret_hex,
-    }
+        raise RuntimeError("attestation self-check failed; "
+                           "refusing before the burn")
+    # Burn (recording outcome + secret) before returning: after
+    # this, the attestation is recoverable from the registry even
+    # if this process dies before the caller saves the output.
+    return _burn_nonce(registry_path, ann, step, price_bps,
+                       user_sats, hp_sats, message, secret_hex)
 
 
 def verify_attestation(ann, message, secret_hex):

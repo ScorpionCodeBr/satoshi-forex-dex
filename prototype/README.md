@@ -102,6 +102,19 @@ prototype/
   book. The burn now runs load-check-write under an exclusive
   directory flock, writes an exclusive 0600 temp file, fsyncs it,
   renames, and fsyncs the directory; a symlinked registry refuses.
+  Attestation recovery 2026-12-14 (38 oracle tests): the burn
+  recorded only event/vault/message and a second `attest()` --
+  even for the same outcome -- refused, so a crash or lost output
+  after the burn, with the nonce secret destroyed as the runbook
+  requires, stranded the vault on its refund timelock although
+  the oracle had attested (reproduced). The burn now records the
+  outcome and the attestation secret (public once revealed;
+  never the oracle/nonce secret), re-issuing the same outcome
+  returns the identical recorded attestation, and
+  `recover_attestation` re-releases it with no secret needed,
+  re-verified against the announcement; a substituted recorded
+  secret, an outcome whose message does not recompute, a legacy
+  burn, and any different outcome all refuse.
 - **WP4 lifecycle driver, first slice done 2026-12-11**
   (`cli.py` + `lifecycle.py` + `chainview.py`, 19 offline tests):
   `mint` / `status` / `chain-status` /

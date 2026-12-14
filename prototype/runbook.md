@@ -88,11 +88,16 @@ parties pre-sign the whole CET grid under that announcement's
 per-outcome points and hold the signed refund before broadcasting
 funding. At settlement the oracle reveals `s_m` for the attested
 step only, through `dlc.attest` with the used-nonce registry file
-(outside the repo): the registry burns the nonce before the reveal
-and refuses any second attestation under it — two reveals under one
-nonce recover the oracle key, which is also why SATUSD and SATEUR
-never share a nonce. Destroy each nonce secret after its single
-attestation.
+(outside the repo): the registry burns the nonce, recording the
+outcome and the attestation secret, before the reveal leaves the
+process, and refuses any different attestation under it — two
+reveals under one nonce recover the oracle key, which is also why
+SATUSD and SATEUR never share a nonce. Destroy each nonce secret
+after its single attestation. If the attestation output is lost
+after the burn, `dlc.recover_attestation(announcement,
+registry_path)` re-releases the identical recorded attestation
+with no secret needed (re-verified against the announcement); it
+can never produce a different outcome.
 
 ## 4. Mint, settle, roll — dry-run ledger (WP4, works today)
 
