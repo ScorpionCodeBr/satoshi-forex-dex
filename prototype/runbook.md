@@ -158,7 +158,12 @@ confirmations re-derived, never eyeballed on an explorer) --
 for the funding transaction add `--expect-vout 0
 --expect-script <vault scriptPubKey hex> --expect-value-sats
 <2*C>` so exit 0 also proves output 0 pays the agreed vault
-script the agreed amount -- and,
+script the agreed amount; for every other acceptance check
+(CET, refund, roll, funding with change) repeat
+`--expect-output <vout>:<scriptPubKey hex>:<value sats>` once
+per output so exit 0 proves the complete output set -- a
+diverted second payout or an unnamed extra output exits
+non-zero -- and,
 before any CET/refund broadcast, `chain-tx <funding-txid>
 --require-unspent-vout 0` proving the funding output is still
 unspent, and the CET broadcast — a finalized CET received

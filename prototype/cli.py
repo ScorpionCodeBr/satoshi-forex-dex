@@ -118,6 +118,14 @@ def main(argv=None):
                     help="agreed scriptPubKey hex for --expect-vout")
     tx.add_argument("--expect-value-sats", type=int, default=None,
                     help="agreed value in sats for --expect-vout")
+    tx.add_argument("--expect-output", action="append", default=None,
+                    metavar="VOUT:SCRIPT:VALUE_SATS",
+                    help="bind the complete output set: repeat once "
+                         "per output (CET/refund/roll payouts, "
+                         "funding plus change); an unnamed extra "
+                         "output is never ready. May not be combined "
+                         "with --expect-vout/--expect-script/"
+                         "--expect-value-sats")
 
     for name in ("settle", "roll"):
         cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
@@ -154,11 +162,35 @@ def main(argv=None):
                       "--expect-value-sats must be given together",
                       file=sys.stderr)
                 return 2
+            if args.expect_output and expect[0] is not None:
+                print("refused: --expect-output (complete set) may "
+                      "not be combined with --expect-vout/"
+                      "--expect-script/--expect-value-sats",
+                      file=sys.stderr)
+                return 2
+            expected_outputs = None
+            if args.expect_output:
+                expected_outputs = []
+                for item in args.expect_output:
+                    parts = item.split(":")
+                    try:
+                        vout_s, script, value_s = parts
+                        if not (vout_s.isdigit()
+                                and value_s.isdigit()):
+                            raise ValueError
+                        expected_outputs.append(
+                            (int(vout_s), script, int(value_s)))
+                    except ValueError:
+                        print("refused: --expect-output must be "
+                              "VOUT:SCRIPT:VALUE_SATS, got "
+                              f"{item!r}", file=sys.stderr)
+                        return 2
             result = chainview.tx_status(
                 args.txid,
                 require_unspent_vout=args.require_unspent_vout,
                 expected_output=(expect if expect[0] is not None
-                                 else None))
+                                 else None),
+                expected_outputs=expected_outputs)
             _print(result)
             return 0 if result["ready"] else 3
         ledger = lifecycle.Ledger(args.ledger)

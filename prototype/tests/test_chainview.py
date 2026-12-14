@@ -607,6 +607,59 @@ class TxStatusTest(unittest.TestCase):
                                 expected_output=(2, "5120" + "22" * 32,
                                                  222_222))
 
+    def test_expected_outputs_bind_the_complete_set(self):
+        # One bound output is not the agreed transaction: with only
+        # output 0 bound, a second payout to a different program
+        # read ready (reproduced 2026-12-14). The fixture pays
+        # 222,222 to 5120<22*32> and 0 back to ADDR; the plural form
+        # must name both, exactly, with no extra output.
+        agreed = [(0, "5120" + "22" * 32, 222_222),
+                  (1, chainview.script_pubkey_hex(ADDR), 0)]
+        view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                   expected_outputs=agreed)
+        self.assertTrue(view["ready"])
+        self.assertTrue(view["expected_outputs_exact"])
+        self.assertEqual([e["matches"]
+                          for e in view["expected_outputs"]],
+                         [True, True])
+        # Diverted second payout: corroborated, never ready --
+        # including when only the first output is bound by name
+        # and the set is therefore incomplete.
+        diverted = tx_payload()
+        diverted["vout"][1] = {"scriptpubkey": "5120" + "99" * 32,
+                               "value": 0}
+        for expectations in (agreed, agreed[:1]):
+            view = chainview.tx_status(
+                TXID, fetch=tx_fetch(tx=diverted),
+                expected_outputs=expectations)
+            self.assertTrue(view["corroborated"])
+            self.assertFalse(view["ready"])
+        self.assertFalse(view["expected_outputs_exact"])
+        # An unnamed extra output (fee shaved to pay it) is not
+        # the agreed set either.
+        extra = tx_payload(fee=999)
+        extra["vout"].append({"scriptpubkey": "5120" + "99" * 32,
+                              "value": 1})
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(
+                tx=extra,
+                outspends=[{"spent": False}] * 3),
+            expected_outputs=agreed)
+        self.assertFalse(view["expected_outputs_exact"])
+        self.assertFalse(view["ready"])
+        # Malformed sets refuse before any endpoint is asked:
+        # empty, duplicate vout, bad entry, and combining the
+        # single and complete-set forms.
+        for bad in ([], [agreed[0], agreed[0]],
+                    [(0, "512", 1)], "0:5120:1"):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.tx_status(TXID, fetch=tx_fetch(),
+                                    expected_outputs=bad)
+        with self.assertRaises(chainview.ChainViewError):
+            chainview.tx_status(TXID, fetch=tx_fetch(),
+                                expected_output=agreed[0],
+                                expected_outputs=agreed)
+
     def test_lone_or_disagreeing_endpoint_never_ready(self):
         view = chainview.tx_status(TXID,
                                    fetch=tx_fetch(down="mempool"))

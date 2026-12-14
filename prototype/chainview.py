@@ -897,7 +897,8 @@ def parse_outspends(payload, txid, output_count):
 
 
 def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
-              require_unspent_vout=None, expected_output=None):
+              require_unspent_vout=None, expected_output=None,
+              expected_outputs=None):
     """Corroborated transaction view for WP5 acceptance.
 
     Every endpoint is asked for the transaction, its outspends,
@@ -921,13 +922,34 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             require_unspent_vout, 0, MAX_TX_IO):
         raise ChainViewError(
             f"bad --require-unspent-vout: {require_unspent_vout!r}")
+    if expected_output is not None and expected_outputs is not None:
+        raise ChainViewError(
+            "expected_output and expected_outputs may not be combined")
+    expectations = []
     if expected_output is not None:
+        expectations = [expected_output]
+    elif expected_outputs is not None:
+        if isinstance(expected_outputs, (str, bytes)) \
+                or not expected_outputs:
+            raise ChainViewError(
+                "expected_outputs must be a non-empty sequence of "
+                f"(vout, scriptpubkey_hex, value_sats), got "
+                f"{expected_outputs!r}")
         try:
-            exp_vout, exp_script, exp_value = expected_output
+            expectations = list(expected_outputs)
+        except TypeError as exc:
+            raise ChainViewError(
+                "expected_outputs must be a non-empty sequence of "
+                f"(vout, scriptpubkey_hex, value_sats), got "
+                f"{expected_outputs!r}") from exc
+    parsed_expectations = []
+    for expectation in expectations:
+        try:
+            exp_vout, exp_script, exp_value = expectation
         except (TypeError, ValueError) as exc:
             raise ChainViewError(
-                "expected_output must be (vout, scriptpubkey_hex, "
-                f"value_sats), got {expected_output!r}") from exc
+                "expected output must be (vout, scriptpubkey_hex, "
+                f"value_sats), got {expectation!r}") from exc
         if not _is_int(exp_vout, 0, MAX_TX_IO) \
                 or not isinstance(exp_script, str) \
                 or not exp_script or len(exp_script) % 2 \
@@ -936,7 +958,11 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                     for c in exp_script) \
                 or not _is_int(exp_value, 0, MAX_MONEY_SATS):
             raise ChainViewError(
-                f"bad expected_output: {expected_output!r}")
+                f"bad expected output: {expectation!r}")
+        if exp_vout in [e[0] for e in parsed_expectations]:
+            raise ChainViewError(
+                f"expected outputs name vout {exp_vout} twice")
+        parsed_expectations.append((exp_vout, exp_script, exp_value))
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
@@ -1002,20 +1028,31 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
         raise ChainViewError(
             f"vout {require_unspent_vout} does not exist on "
             f"{txid} ({len(conservative['outputs'])} outputs)")
-    expected = None
-    if expected_output is not None:
+    expected_list = []
+    for exp_vout, exp_script, exp_value in parsed_expectations:
         if exp_vout >= len(conservative["outputs"]):
             raise ChainViewError(
                 f"vout {exp_vout} does not exist on {txid} "
                 f"({len(conservative['outputs'])} outputs)")
         actual = conservative["outputs"][exp_vout]
-        expected = {
+        expected_list.append({
             "vout": exp_vout, "scriptpubkey": exp_script,
             "value_sats": exp_value,
             "matches": actual["scriptpubkey"] == exp_script
-            and actual["value_sats"] == exp_value}
+            and actual["value_sats"] == exp_value})
+    # The plural form is the complete set: an output the operator
+    # did not name is an output nobody agreed to, however exact
+    # the named ones are.
+    exact_set = expected_outputs is None or (
+        len(expected_list) == len(conservative["outputs"])
+        and {e["vout"] for e in expected_list}
+        == set(range(len(conservative["outputs"]))))
     result = dict(conservative)
-    result["expected_output"] = expected
+    result["expected_output"] = (expected_list[0]
+                                 if expected_output is not None
+                                 else None)
+    result["expected_outputs"] = expected_list
+    result["expected_outputs_exact"] = exact_set
     result["sources"] = {v["source"]: v["confirmations"]
                          for v in views}
     result["tip_heights"] = {v["source"]: v["tip_height"]
@@ -1024,7 +1061,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     result["endpoint_errors"] = errors
     result["ready"] = corroborated \
         and conservative["status"]["confirmed"] \
-        and (expected is None or expected["matches"]) \
+        and exact_set \
+        and all(e["matches"] for e in expected_list) \
         and (require_unspent_vout is None
              or not conservative["outspends"]
              [require_unspent_vout]["spent"])

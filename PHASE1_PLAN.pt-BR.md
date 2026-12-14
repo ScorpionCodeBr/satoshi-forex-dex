@@ -757,6 +757,23 @@ combinados; divergência é corroborada, mas nunca pronta, e
 expectativas malformadas recusam antes de qualquer endpoint ser
 consultado.
 
+Amarração do conjunto exato de outputs entrou em 2026-12-14 (1
+teste WP4 a mais, 80 no total): um único output amarrado ainda
+não era a transação combinada — um CET cujo pagamento ao usuário
+batia exatamente enquanto o pagamento ao HP pagava outro
+programa lia pronto, e uma transação de financiamento com o
+troco desviado também leria (reproduzido).
+`tx_status(expected_outputs=[(vout, scriptpubkey, value_sats),
+...])` — CLI `--expect-output VOUT:SCRIPT:VALUE_SATS`, repetido
+uma vez por output — precisa nomear todos os outputs
+exatamente: mesma quantidade, vouts distintos cobrindo todos os
+outputs, cada script e valor exatos, de modo que um segundo
+pagamento desviado ou um output extra sem nome é corroborado,
+mas nunca pronto. É a forma que o aceite do WP5 usa para CET,
+reembolso, roll e financiamento com troco; a forma de um único
+output fica para o output de financiamento sozinho, e as duas
+formas não podem ser combinadas.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

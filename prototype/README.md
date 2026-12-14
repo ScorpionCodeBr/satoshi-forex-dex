@@ -305,7 +305,14 @@ prototype/
   --expect-value-sats` (all three together) binds one output to
   the agreed script and value, so a confirmed output 0 paying a
   different Taproot program or 2*C minus a sat is corroborated
-  but never ready.
+  but never ready. Exact output-set binding 2026-12-14 (80 WP4
+  tests): one bound output was not the agreed transaction -- a
+  CET with the user payout exact and the HP payout diverted read
+  ready (reproduced); repeatable `--expect-output
+  VOUT:SCRIPT:VALUE_SATS` must now name every output exactly
+  (same count, all vouts, each script/value), so a diverted
+  second payout or an unnamed extra output is never ready. Use
+  it for CET/refund/roll and funding-with-change acceptance.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

@@ -677,6 +677,21 @@ output to the agreed script and value; a mismatch is corroborated
 but never ready, and malformed expectations refuse before any
 endpoint is asked.
 
+Exact output-set binding landed 2026-12-14 (1 more WP4 test, 80
+total): one bound output was still not the agreed transaction --
+a CET whose user payout matched exactly while the HP payout paid
+a different program read ready, and a funding transaction whose
+change was diverted would too (reproduced).
+`tx_status(expected_outputs=[(vout, scriptpubkey, value_sats),
+...])` -- CLI `--expect-output VOUT:SCRIPT:VALUE_SATS`, repeated
+once per output -- must name every output exactly: same count,
+distinct vouts covering all outputs, each script and value
+exact, so a diverted second payout or an unnamed extra output
+is corroborated but never ready. This is the form WP5 acceptance
+uses for CET, refund, roll, and funding-with-change
+transactions; the single-output form remains for the funding
+output alone, and the two forms may not be combined.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
