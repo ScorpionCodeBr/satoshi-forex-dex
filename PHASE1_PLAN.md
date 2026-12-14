@@ -800,6 +800,22 @@ corroborated and ready on both endpoints; both SFD wallets
 still corroborated at 0 sats (tip 335149), exit 3 -- the faucet
 blocker is unchanged.
 
+Prevout binding landed 2026-12-14 (1 more WP4 test, 87 total):
+contents and inclusion bound the transaction, but its prevouts
+stayed pure claim -- inflating the prevout by 100,000 sats and
+the fee by the same amount re-derived exactly and read ready,
+so the booked fee was whatever the endpoints said the spent
+coins were worth (reproduced). Every input's claimed prevout
+must now be the named output of the previous transaction's raw
+contents (`/tx/<prev_txid>/hex` hashing to the prev txid, exact
+script and value; `prevouts_bound` counts them), which
+consensus already fixes once this transaction's inclusion is
+proven. Live check 2026-12-14: the last transaction (position
+245 of 246) of Signet block 335151 read corroborated and ready
+with its prevout bound on both endpoints; both SFD wallets
+still corroborated at 0 sats (tip 335151), exit 3 -- the faucet
+blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

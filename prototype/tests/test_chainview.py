@@ -832,11 +832,43 @@ def block_header(txid, block_time=1_700_000_000):
     return header.hex(), _dsha(header)[::-1].hex()
 
 
+def prev_payload(value, locktime):
+    """A real previous transaction paying ADDR `value` sats.
+
+    Prevouts are bound to the previous transaction's raw
+    contents, so the fixture's prev txids must be hashes of
+    actual serializations, not invented hex.
+    """
+    return {"txid": None, "version": 2, "locktime": locktime,
+            "size": 0, "weight": 0, "fee": 0,
+            "vin": [{"is_coinbase": True,
+                     "sequence": 0xFFFFFFFF}],
+            "vout": [{"scriptpubkey":
+                      chainview.script_pubkey_hex(ADDR),
+                      "scriptpubkey_address": ADDR,
+                      "value": value}],
+            "status": {"confirmed": False}}
+
+
+PREV = prev_payload(223_222, 0)
+PREV_TXID = txid_of(PREV)
+# Same output, different transaction: the unrelated UTXO.
+PREV2 = prev_payload(223_222, 1)
+PREV2_TXID = txid_of(PREV2)
+# The extra 100,000-sat input.
+PREV3 = prev_payload(100_000, 2)
+PREV3_TXID = txid_of(PREV3)
+PREV_RAW = {PREV_TXID: serialize_tx(PREV)[0].hex(),
+            PREV2_TXID: serialize_tx(PREV2)[0].hex(),
+            PREV3_TXID: serialize_tx(PREV3)[0].hex()}
+
+
 def tx_payload(confirmed=True, fee=1_000, block_height=100):
     payload = {
         "txid": None, "version": 2, "locktime": 0, "size": 0,
         "weight": 0, "fee": fee,
-        "vin": [{"txid": "a" * 64, "vout": 0, "sequence": 0xFFFFFFFD,
+        "vin": [{"txid": PREV_TXID, "vout": 0,
+                 "sequence": 0xFFFFFFFD,
                  "is_coinbase": False,
                  "prevout": {"scriptpubkey":
                              chainview.script_pubkey_hex(ADDR),
@@ -896,7 +928,12 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
             return ([{"spent": False}, {"spent": False}]
                     if outspends is None else outspends)
         if url.endswith("/hex"):
-            return raw.hex()
+            asked = url.rsplit("/", 2)[1]
+            if asked == served["txid"]:
+                return raw.hex()
+            if asked in PREV_RAW:
+                return PREV_RAW[asked]
+            raise OSError(f"unknown tx {asked}")
         if url.endswith("/merkle-proof"):
             return {"block_height":
                     served["status"]["block_height"],
@@ -1022,14 +1059,14 @@ class TxStatusTest(unittest.TestCase):
 
     def test_expected_inputs_bind_the_complete_set(self):
         # Exact outputs do not say the agreed coins were spent:
-        # the fixture spends a...:0 (223,222 sats from ADDR) and
+        # the fixture spends PREV:0 (223,222 sats from ADDR) and
         # pays both outputs exactly, yet the same payouts funded
         # by an unrelated UTXO -- or by that UTXO plus an extra
         # 100,000-sat input burned into the fee -- read ready
         # (both reproduced 2026-12-14).
         agreed_out = [(0, "5120" + "22" * 32, 222_222),
                       (1, chainview.script_pubkey_hex(ADDR), 0)]
-        agreed_in = [(0, "a" * 64, 0,
+        agreed_in = [(0, PREV_TXID, 0,
                       chainview.script_pubkey_hex(ADDR), 223_222)]
         view = chainview.tx_status(TXID, fetch=tx_fetch(),
                                    expected_outputs=agreed_out,
@@ -1039,8 +1076,8 @@ class TxStatusTest(unittest.TestCase):
         self.assertEqual([e["matches"]
                           for e in view["expected_inputs"]], [True])
         wrong = tx_payload()
-        wrong["vin"][0]["txid"] = "b" * 64
-        wrong["vin"][0]["vout"] = 3
+        wrong["vin"][0]["txid"] = PREV2_TXID
+        wrong["vin"][0]["vout"] = 0
         view = chainview.tx_status(txid_of(wrong),
                                    fetch=tx_fetch(tx=wrong),
                                    expected_outputs=agreed_out,
@@ -1050,7 +1087,7 @@ class TxStatusTest(unittest.TestCase):
         self.assertFalse(view["ready"])
         extra = tx_payload(fee=101_000)
         extra["vin"].append(
-            {"txid": "b" * 64, "vout": 0, "sequence": 0xFFFFFFFD,
+            {"txid": PREV3_TXID, "vout": 0, "sequence": 0xFFFFFFFD,
              "is_coinbase": False,
              "prevout": {"scriptpubkey":
                          chainview.script_pubkey_hex(ADDR),
@@ -1064,10 +1101,10 @@ class TxStatusTest(unittest.TestCase):
         self.assertFalse(view["ready"])
         # A shaved prevout value or a different prevout script is
         # not the agreed input either.
-        for bad_in in ([(0, "a" * 64, 0,
+        for bad_in in ([(0, PREV_TXID, 0,
                          chainview.script_pubkey_hex(ADDR),
                          223_221)],
-                       [(0, "a" * 64, 0, "5120" + "22" * 32,
+                       [(0, PREV_TXID, 0, "5120" + "22" * 32,
                          223_222)]):
             view = chainview.tx_status(
                 TXID, fetch=tx_fetch(), expected_inputs=bad_in)
@@ -1108,7 +1145,7 @@ class TxStatusTest(unittest.TestCase):
         # version 2, locktime 0, sequence 0xfffffffd (RBF).
         agreed_out = [(0, "5120" + "22" * 32, 222_222),
                       (1, chainview.script_pubkey_hex(ADDR), 0)]
-        agreed_in = [(0, "a" * 64, 0,
+        agreed_in = [(0, PREV_TXID, 0,
                       chainview.script_pubkey_hex(ADDR), 223_222)]
         early = tx_payload()
         early["vin"][0]["sequence"] = 0xFFFFFFFF
@@ -1140,7 +1177,7 @@ class TxStatusTest(unittest.TestCase):
             self.assertFalse(view["ready"], kwargs)
         two_in = tx_payload(fee=101_000)
         two_in["vin"].append(
-            {"txid": "b" * 64, "vout": 0, "sequence": 0xFFFFFFFF,
+            {"txid": PREV3_TXID, "vout": 0, "sequence": 0xFFFFFFFF,
              "is_coinbase": False,
              "prevout": {"scriptpubkey":
                          chainview.script_pubkey_hex(ADDR),
@@ -1345,6 +1382,58 @@ class TxStatusTest(unittest.TestCase):
             chainview.tx_status(TXID, fetch=tx_fetch(tip=99))
         with self.assertRaises(chainview.ChainViewError):
             chainview.tx_status(TXID.upper(), fetch=tx_fetch())
+
+    def test_prevouts_must_be_the_previous_transactions_outputs(self):
+        # Contents/inclusion bound the transaction, but its
+        # prevouts were pure claim: inflating the prevout by
+        # 100,000 sats and the fee by the same amount
+        # re-derived exactly and read ready (reproduced
+        # 2026-12-14). The prevout must now be the named output
+        # of the previous transaction's raw contents.
+        view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                   require_unspent_vout=0)
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["prevouts_bound"], 1)
+        inflated = tx_payload(fee=101_000)
+        inflated["vin"][0]["prevout"]["value"] = 323_222
+        shaved = tx_payload(fee=0)
+        shaved["vin"][0]["prevout"]["value"] = 222_222
+        wrong_script = tx_payload()
+        wrong_script["vin"][0]["prevout"] = {
+            "scriptpubkey": "5120" + "22" * 32, "value": 223_222}
+        for bad in (inflated, shaved, wrong_script):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.tx_status(TXID, fetch=tx_fetch(tx=bad))
+        # A prevout index the previous transaction does not
+        # have, and prev raw bytes of a different transaction,
+        # refuse the same way.
+        missing = tx_payload()
+        missing["vin"][0]["vout"] = 1
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.tx_status(txid_of(missing),
+                                fetch=tx_fetch(tx=missing))
+
+        def wrong_prev(url):
+            if url.endswith(f"/tx/{PREV_TXID}/hex"):
+                return PREV_RAW[PREV2_TXID]
+            return tx_fetch()(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.tx_status(TXID, fetch=wrong_prev)
+        # One endpoint inventing the prevout: it does not
+        # answer, the lone survivor never reads ready.
+        def one_bad(url):
+            if "mempool" in url and url.endswith(
+                    f"/tx/{PREV_TXID}/hex"):
+                raise OSError("timed out")
+            return tx_fetch()(url)
+
+        view = chainview.tx_status(TXID, fetch=one_bad)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
 
 
 if __name__ == "__main__":

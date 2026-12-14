@@ -179,11 +179,22 @@
 # Electrum-format merkle proof (/tx/<txid>/merkle-proof) folded
 # to the merkle root of the block header (/block/<hash>/header),
 # whose double-SHA256 must be the claimed block hash and whose
-# timestamp must be the claimed block time. Prevout scripts and
-# values are not in the raw transaction, so those stay endpoint
-# claims unless expected_inputs binds them to the agreement; an
-# unspent claim is an absence and no proof can bind it either --
-# corroboration is what stands there.
+# timestamp must be the claimed block time. An unspent claim is
+# an absence and no proof can bind it -- corroboration is what
+# stands there.
+#
+# Contents and inclusion still left the prevouts as pure claim:
+# prevout scripts and values are not in the raw transaction, so
+# inflating the funding prevout by 100,000 sats and the fee by
+# the same amount re-derived exactly and read ready -- the fee
+# the operator would book was whatever the endpoints said the
+# spent coins were worth (reproduced 2026-12-14). Every input's
+# prevout is now bound to the previous transaction's own raw
+# contents (/tx/<prev_txid>/hex must hash to the prev txid and
+# its named output must carry exactly the claimed script and
+# value); given this transaction's inclusion, consensus already
+# fixes those outputs, so a mismatch is an endpoint invention
+# and fails that endpoint.
 #
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
@@ -1243,6 +1254,43 @@ def _bind_raw_tx(view, raw_hex, txid):
                 f"output {actual!r} for {txid}")
 
 
+def _bind_prevouts(view, fetch, base, txid):
+    """Each claimed prevout must be the prev transaction's output.
+
+    The prev raw transaction must hash to the prev txid the
+    (already hash-bound) input spends, and its named output
+    must carry exactly the claimed script and value -- the two
+    numbers the fee re-derivation and expected_inputs judge.
+    Returns how many prevouts were bound (0 for a coinbase).
+    """
+    cache = {}
+    bound = 0
+    for entry in view["inputs"]:
+        if entry.get("coinbase"):
+            continue
+        prev_txid = entry["txid"]
+        if prev_txid not in cache:
+            cache[prev_txid] = parse_raw_tx(
+                fetch(f"{base}/tx/{prev_txid}/hex"), prev_txid)
+        prev_outputs = cache[prev_txid]["outputs"]
+        if entry["vout"] >= len(prev_outputs):
+            raise ChainViewError(
+                f"prevout {prev_txid}:{entry['vout']} does not "
+                f"exist ({len(prev_outputs)} outputs) for {txid}")
+        actual = prev_outputs[entry["vout"]]
+        if actual["scriptpubkey"] != entry["scriptpubkey"] \
+                or actual["value_sats"] != entry["value_sats"]:
+            raise ChainViewError(
+                f"claimed prevout {prev_txid}:{entry['vout']} "
+                f"({entry['scriptpubkey']}, "
+                f"{entry['value_sats']} sats) != previous "
+                f"transaction output ({actual['scriptpubkey']}, "
+                f"{actual['value_sats']} sats) for {txid}; the "
+                "fee would re-derive from invented coins")
+        bound += 1
+    return bound
+
+
 def verify_inclusion(txid, status, proof, header_hex):
     """Fold the merkle proof to the claimed block's header root.
 
@@ -1325,6 +1373,9 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     vin order, complete set) binds every input sequence -- so a
     refund confirmed early under locktime 0 / final sequence,
     or a funding/CET signalling RBF, is never ready either.
+    Every claimed prevout must also be the named output of the
+    previous transaction's raw contents, so the fee cannot
+    re-derive from coins an endpoint invented.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -1465,6 +1516,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             view = parse_tx(fetch(f"{base}/tx/{txid}"), txid)
             _bind_raw_tx(view, fetch(f"{base}/tx/{txid}/hex"),
                          txid)
+            view["prevouts_bound"] = _bind_prevouts(
+                view, fetch, base, txid)
             view["inclusion"] = (
                 verify_inclusion(
                     txid, view["status"],

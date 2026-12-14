@@ -893,6 +893,22 @@ leram corroboradas e prontas nos dois endpoints; as duas
 carteiras do SFD seguem corroboradas em 0 sats (ponta 335149),
 exit 3 — o bloqueio do faucet continua o mesmo.
 
+Vínculo de prevout entrou em 2026-12-14 (1 teste WP4 a mais,
+87 no total): conteúdo e inclusão amarravam a transação, mas
+os prevouts dela continuavam pura alegação — inflar o prevout
+em 100.000 sats e a taxa no mesmo valor re-derivava exato e lia
+pronto, então a taxa lançada era o que os endpoints dissessem
+que as moedas gastas valiam (reproduzido). O prevout alegado de
+cada input agora precisa ser a saída nomeada do conteúdo bruto
+da transação anterior (`/tx/<prev_txid>/hex` hasheando para o
+prev txid, script e valor exatos; `prevouts_bound` os conta), o
+que o consenso já fixa uma vez provada a inclusão desta
+transação. Checagem ao vivo em 2026-12-14: a última transação
+(posição 245 de 246) do bloco Signet 335151 leu corroborada e
+pronta com o prevout amarrado nos dois endpoints; as duas
+carteiras do SFD seguem corroboradas em 0 sats (ponta 335151),
+exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
