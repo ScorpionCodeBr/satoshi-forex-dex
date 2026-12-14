@@ -952,9 +952,12 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     or one whose scriptSig commits a different height than
     claimed (BIP 34), fails that endpoint instead of funding
     from a coin consensus will not let move yet, or that no
-    block at the claimed height contains, and a confirmed coin's
+    block at the claimed height contains, a confirmed coin's
     transaction must be final in its claimed block (no locktime
-    at or above that block). Readiness requires
+    at or above that block), and a non-coinbase coin's
+    transaction must conserve value (its inputs, bound to their
+    previous transactions' raw contents, cover its outputs).
+    Readiness requires
     every endpoint to answer and all to agree on the confirmed
     set exactly -- a lone
     or disagreeing answer still reports the conservative
@@ -1052,6 +1055,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
             conservative["utxos_mature_bound"],
         "utxos_final_bound":
             conservative["utxos_final_bound"],
+        "utxos_value_bound":
+            conservative["utxos_value_bound"],
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
@@ -1605,6 +1610,60 @@ def _bind_prevouts(view, fetch, base, txid):
     return bound
 
 
+def _bind_value_conservation(raw, txid, fetch, base, cache, what):
+    """A non-coinbase transaction cannot pay out more than it spends.
+
+    Every input must name an output that exists in the previous
+    transaction's raw contents (`/tx/<prev_txid>/hex` hashing to
+    the prev txid), the input values must total at most
+    MAX_MONEY (`bad-txns-inputvalues-outofrange`), and that total
+    must cover the outputs (`bad-txns-in-belowout`) -- consensus
+    creates no money inside a transaction, so one paying out
+    more than its inputs is in no block, however exact its
+    contents, inclusion, and claimed place read. A coinbase is
+    exempt: its inputs are the subsidy and the block's fees,
+    which this view does not fetch. Previous transactions are
+    fetched once per distinct txid through `cache`. Raises
+    ChainViewError.
+    """
+    if any(i.get("coinbase") for i in raw["inputs"]):
+        return
+    total_in = 0
+    for entry in raw["inputs"]:
+        prev_txid = entry["txid"]
+        if prev_txid == txid:
+            raise ChainViewError(
+                f"{what} {txid} spends its own output "
+                f"{prev_txid}:{entry['vout']}; a transaction "
+                "cannot fund itself, so it is in no block")
+        if prev_txid not in cache:
+            cache[prev_txid] = parse_raw_tx(
+                fetch(f"{base}/tx/{prev_txid}/hex"), prev_txid)
+        prev_outputs = cache[prev_txid]["outputs"]
+        if entry["vout"] >= len(prev_outputs):
+            raise ChainViewError(
+                f"{what} {txid} spends {prev_txid}:"
+                f"{entry['vout']}, which does not exist "
+                f"({len(prev_outputs)} outputs); consensus "
+                "rejects spending a coin that was never "
+                "created, so this transaction is in no block")
+        total_in += prev_outputs[entry["vout"]]["value_sats"]
+        if total_in > MAX_MONEY_SATS:
+            raise ChainViewError(
+                f"{what} {txid} spends {total_in} sats in "
+                "total, above the whole supply; consensus "
+                "rejects it (bad-txns-inputvalues-outofrange), "
+                "so this transaction is in no block")
+    total_out = sum(o["value_sats"] for o in raw["outputs"])
+    if total_in < total_out:
+        raise ChainViewError(
+            f"{what} {txid} pays out {total_out} sats from "
+            f"{total_in} sats of inputs; consensus rejects "
+            "value out above value in "
+            "(bad-txns-in-belowout), so this transaction is "
+            "in no block")
+
+
 def _bind_utxos(utxos, address, fetch, base, tip):
     """Each UTXO must be an output of the transaction it names.
 
@@ -1624,17 +1683,22 @@ def _bind_utxos(utxos, address, fetch, base, tip):
     chain produces; and a confirmed UTXO's transaction must be
     final in its claimed block -- a locktime at or above that
     block's height (or timestamp) is a confirmation consensus
-    never produces. Raw transactions,
-    proofs, headers, and outspends are fetched once per
-    distinct txid/block however many outputs of it the wallet
-    holds. Returns the bound counts: UTXOs bound to contents,
-    confirmed UTXOs bound to their block, and UTXOs bound
-    unspent.
+    never produces; and a non-coinbase UTXO transaction must
+    conserve value -- every input an existing output of its
+    previous transaction's raw contents, input total at most
+    MAX_MONEY and at least the output total -- so a coin
+    created from inputs worth less than it pays (or naming
+    outputs that do not exist) fails that endpoint. Raw
+    transactions, proofs, headers, and outspends are fetched
+    once per distinct txid/block however many outputs of it
+    the wallet holds. Returns the bound counts: UTXOs bound to
+    contents, confirmed UTXOs bound to their block, and UTXOs
+    bound unspent.
     """
     script = script_pubkey_hex(address)
     raw_cache, proof_cache, header_cache = {}, {}, {}
-    outspends_cache = {}
-    bound = inclusions = unspent = mature = final = 0
+    outspends_cache, prev_cache = {}, {}
+    bound = inclusions = unspent = mature = final = value = 0
     for entry in utxos["confirmed"] + utxos["mempool"]:
         txid = entry["txid"]
         if txid not in raw_cache:
@@ -1655,6 +1719,10 @@ def _bind_utxos(utxos, address, fetch, base, tip):
                 f"{actual['value_sats']} sats); the funding "
                 "input is not the coin the transaction created")
         bound += 1
+        _bind_value_conservation(
+            raw_cache[txid], txid, fetch, base, prev_cache,
+            "listed utxo transaction")
+        value += 1
         if any(i.get("coinbase")
                for i in raw_cache[txid]["inputs"]):
             if "block_height" not in entry:
@@ -1717,7 +1785,8 @@ def _bind_utxos(utxos, address, fetch, base, tip):
             "utxo_inclusions_bound": inclusions,
             "utxos_unspent_bound": unspent,
             "utxos_mature_bound": mature,
-            "utxos_final_bound": final}
+            "utxos_final_bound": final,
+            "utxos_value_bound": value}
 
 
 def _bind_spenders(view, fetch, base, txid):
@@ -1725,13 +1794,18 @@ def _bind_spenders(view, fetch, base, txid):
 
     The spender's raw transaction must hash to the spender txid
     and its named input must be (txid, vout) -- not a coinbase,
-    not another outpoint, not an input index it does not have.
-    A confirmed spender must also prove inclusion in its
-    claimed block (merkle proof folding to that block's
-    header), as the transaction itself must. Returns how many
-    spenders were bound (0 when every output is unspent).
+    not another outpoint, not an input index it does not have --
+    and it must conserve value: its inputs, bound to their
+    previous transactions' raw contents, cover its outputs, so
+    a spender paying out more than the funding output (and any
+    other input) is worth is in no block. A confirmed spender
+    must also prove inclusion in its claimed block (merkle
+    proof folding to that block's header), as the transaction
+    itself must. Returns how many spenders were bound (0 when
+    every output is unspent).
     """
     raw_cache, proof_cache, header_cache = {}, {}, {}
+    prev_cache = {}
     bound = 0
     for vout, entry in enumerate(view["outspends"]):
         if not entry["spent"]:
@@ -1740,6 +1814,9 @@ def _bind_spenders(view, fetch, base, txid):
         if spender not in raw_cache:
             raw_cache[spender] = parse_raw_tx(
                 fetch(f"{base}/tx/{spender}/hex"), spender)
+            _bind_value_conservation(
+                raw_cache[spender], spender, fetch, base,
+                prev_cache, "claimed spender")
         inputs = raw_cache[spender]["inputs"]
         vin = entry["spender_vin"]
         if vin >= len(inputs):
@@ -1861,7 +1938,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     re-derive from coins an endpoint invented, and every
     claimed spender must spend exactly the outpoint it is
     claimed against (raw contents, plus inclusion when
-    confirmed), so "spent by this txid" is never pure claim,
+    confirmed) and conserve value (its inputs cover its
+    outputs), so "spent by this txid" is never pure claim,
     and a confirmed transaction (or spender) must be final in
     its claimed block, so a refund "confirmed" before its
     maturity locktime is never ready either, and a confirmed

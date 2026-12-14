@@ -49,6 +49,7 @@ def funding(ready, confirmed=0):
                          "utxos_unspent_bound": len(utxos),
                          "utxos_mature_bound": len(utxos),
                          "utxos_final_bound": len(utxos),
+                         "utxos_value_bound": len(utxos),
                          "corroborated": True,
                          "endpoint_errors": [],
                          "ready": ready}
@@ -216,6 +217,8 @@ class PreflightTest(unittest.TestCase):
                     utxos_mature_bound=0)),
                 variant(lambda w: w["sfd-user"].update(
                     utxos_final_bound=0)),
+                variant(lambda w: w["sfd-user"].update(
+                    utxos_value_bound=0)),
                 variant(lambda w: w["sfd-hp"]["confirmed_utxos"][0]
                         .update(txid=w["sfd-user"]
                                 ["confirmed_utxos"][0]["txid"])),

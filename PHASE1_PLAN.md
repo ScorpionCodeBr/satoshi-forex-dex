@@ -990,6 +990,29 @@ tip 335176 reports both SFD wallets at 0 sats with 0 bound
 UTXOs, mempool.space timed out, exit 3 -- the faucet
 blocker is unchanged.
 
+Value conservation binding landed 2026-12-14 (1 more WP4
+test, 97 total): contents, inclusion, unspent, maturity,
+finality, and coinbase height bound the coin, but the
+raw-only paths never asked what the transaction spent -- a
+listed UTXO's transaction paying exactly the funding need
+from an invented prevout whose value was never fetched read
+ready, and a claimed spender paying out more than the
+funding output is worth read corroborated, although
+consensus creates no money inside a transaction. Every
+non-coinbase transaction the chain view binds raw -- a
+listed UTXO's and a claimed spender's (the transaction
+itself already re-derives its fee from bound prevouts) --
+must now name only outputs that exist in its previous
+transactions' raw contents, with input total at most
+`MAX_MONEY` (`bad-txns-inputvalues-outofrange`) and at
+least its output total (`bad-txns-in-belowout`); a coinbase
+is exempt (subsidy plus block fees are not fetched), and
+`utxos_value_bound` counts the UTXO side for the WP5
+preflight to re-derive. Live check 2026-12-14:
+blockstream.info at tip 335178 reports both SFD wallets at
+0 sats with 0 bound UTXOs, mempool.space timed out, exit 3
+-- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

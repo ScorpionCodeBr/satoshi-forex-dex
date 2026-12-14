@@ -31,7 +31,8 @@ def _dsha256(data):
 
 def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
                   confirmed=True, coinbase=False, locktime=0,
-                  sequence=0xFFFFFFFF):
+                  sequence=0xFFFFFFFF, prev_value=None,
+                  prev_vout=0):
     """Real transactions (and one real block) behind UTXO entries.
 
     specs is a list of transactions, each a list of (address,
@@ -43,15 +44,33 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
     genuine merkle tree over exactly these transactions, so a
     fixture UTXO is proven the same way a live one must be.
     """
-    txs = []
+    txs, prev_txs = [], []
     for index, outputs in enumerate(specs):
-        # Ordinary faucet-shaped transactions by default (a real
-        # prevout); coinbase=True builds the null-prevout shape
+        # Ordinary faucet-shaped transactions by default, spending
+        # a real previous transaction (served by `serve`) whose
+        # output covers this transaction's outputs plus a fee --
+        # value conservation binds the inputs, so an invented
+        # prevout hash is no longer a fixture a block could
+        # contain. coinbase=True builds the null-prevout shape
         # only a block's first transaction may carry.
-        prevout = (b"\x00" * 32 + b"\xff\xff\xff\xff" if coinbase
-                   else _dsha256(b"sfd-fixture-prevout"
-                                 + bytes([index]))
-                   + (0).to_bytes(4, "little"))
+        if coinbase:
+            prevout = b"\x00" * 32 + b"\xff\xff\xff\xff"
+        else:
+            prev_script = bytes.fromhex(
+                chainview.script_pubkey_hex(outputs[0][0]))
+            value_in = (sum(v for _, v in outputs) + 1_000
+                        if prev_value is None else prev_value)
+            prev_raw = (2).to_bytes(4, "little") + b"\x01" \
+                + b"\x00" * 32 + b"\xff\xff\xff\xff" \
+                + b"\x03\x01\x64" + bytes([index]) \
+                + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+                + value_in.to_bytes(8, "little") \
+                + bytes([len(prev_script)]) + prev_script \
+                + (0).to_bytes(4, "little")
+            prev_txid = _dsha256(prev_raw)[::-1].hex()
+            prev_txs.append((prev_txid, prev_raw.hex()))
+            prevout = bytes.fromhex(prev_txid)[::-1] \
+                + prev_vout.to_bytes(4, "little")
         # A coinbase scriptSig is 2..100 bytes by consensus and
         # carries the block height (BIP 34); an ordinary input's
         # is empty here. The fixture coinbase must be one a
@@ -112,6 +131,9 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
                         for vout, (_, value) in enumerate(outputs)])
 
     def serve(url):
+        for prev_txid, prev_hex in prev_txs:
+            if url.endswith(f"/tx/{prev_txid}/hex"):
+                return prev_hex
         for pos, (txid, raw_hex) in enumerate(txs):
             if url.endswith(f"/tx/{txid}/hex"):
                 return raw_hex
@@ -584,6 +606,7 @@ class ChainViewTest(unittest.TestCase):
         self.assertEqual(user["utxo_inclusions_bound"], 2)
         self.assertEqual(user["utxos_unspent_bound"], 3)
         self.assertEqual(user["utxos_mature_bound"], 3)
+        self.assertEqual(user["utxos_value_bound"], 3)
         self.assertEqual(len(user["mempool_utxos"]), 1)
         self.assertEqual(
             user["script_pubkey_hex"],
@@ -2029,7 +2052,8 @@ class TxStatusTest(unittest.TestCase):
                     + bytes([len(out_script)]) + out_script
             return raw + (0).to_bytes(4, "little")
 
-        def utxo_view(raw, tip=335_099, output_count=1):
+        def utxo_view(raw, tip=335_099, output_count=1,
+                      prev_txs=()):
             txid = _dsha(raw)[::-1].hex()
             height, block_time = 335_000, 1_766_000_000
             header = (2).to_bytes(4, "little") + b"\x00" * 32 \
@@ -2051,6 +2075,9 @@ class TxStatusTest(unittest.TestCase):
                     return block_hash
                 if url.endswith(f"/tx/{txid}/hex"):
                     return raw.hex()
+                for prev_txid, prev_hex in prev_txs:
+                    if url.endswith(f"/tx/{prev_txid}/hex"):
+                        return prev_hex
                 if url.endswith(f"/tx/{txid}/outspends"):
                     return [{"spent": False}] * output_count
                 if url.endswith(f"/tx/{txid}/merkle-proof"):
@@ -2107,9 +2134,17 @@ class TxStatusTest(unittest.TestCase):
         raw = build([(b"\x00" * 32, 0xFFFFFFFF, b"\x01\x64")],
                     [(need, script)])
         chainview.parse_raw_tx(raw.hex(), _dsha(raw)[::-1].hex())
-        raw = build([(prev, 0, b""), (prev, 1, b"")],
+        # Two distinct inputs of one real previous transaction,
+        # together covering the output (value conservation).
+        prev_raw = build(
+            [(b"\x00" * 32, 0xFFFFFFFF, b"\x01\x64")],
+            [(need, script), (need, script)])
+        prev_txid = _dsha(prev_raw)[::-1].hex()
+        prev_hash = bytes.fromhex(prev_txid)[::-1]
+        raw = build([(prev_hash, 0, b""), (prev_hash, 1, b"")],
                     [(need, script)])
-        self.assertTrue(utxo_view(raw)["ready"])
+        self.assertTrue(utxo_view(
+            raw, prev_txs=[(prev_txid, prev_raw.hex())])["ready"])
         raw = build([(prev, 0, b"")],
                     [(chainview.MAX_MONEY_SATS, script)])
         parsed = chainview.parse_raw_tx(
@@ -2344,6 +2379,152 @@ class TxStatusTest(unittest.TestCase):
             chainview.tx_status(
                 txid, fetch=tx_fetch(tx=coinbase_payload(101),
                                      outspends=[{"spent": False}]))
+
+    def test_value_conservation_never_reads_ready(self):
+        # Contents, inclusion, unspent, maturity, finality, and
+        # coinbase height bound the coin, but the raw-only paths
+        # never asked what the transaction spent: a listed
+        # UTXO's transaction paying exactly the funding need
+        # from an invented prevout -- value never fetched --
+        # read ready (reproduced 2026-12-14), and a claimed
+        # spender paying out more than the funding output is
+        # worth read corroborated. Consensus creates no money
+        # inside a transaction (bad-txns-in-belowout, and
+        # bad-txns-inputvalues-outofrange above MAX_MONEY), and
+        # every input names an output that exists.
+        need = chainview.FUNDING_NEED_SATS
+
+        def utxo_view(**kwargs):
+            (entries,), serve = make_utxo_txs(
+                [[(ADDR, need)]], **kwargs)
+            claimed = entries[0]["status"]["block_hash"]
+
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                if "/block-height/" in url:
+                    return claimed
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return chainview.address_utxos(ADDR, fetch=fetch)
+
+        # One sat short of covering its own output, and an
+        # input naming an output the previous transaction
+        # does not have, both fail every endpoint.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "bad-txns-in-belowout"):
+            utxo_view(prev_value=need - 1)
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "does not exist"):
+            utxo_view(prev_vout=1)
+        # Exactly covering (zero fee) reads ready, counted.
+        view = utxo_view(prev_value=need)
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["utxos_value_bound"], 1)
+
+        # Input total above the whole supply: two previous
+        # transactions each paying MAX_MONEY, spent together.
+        script = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
+
+        def build(inputs, outputs):
+            raw = (2).to_bytes(4, "little") + bytes([len(inputs)])
+            for prev_hash, prev_vout, script_sig in inputs:
+                raw += prev_hash \
+                    + prev_vout.to_bytes(4, "little") \
+                    + bytes([len(script_sig)]) + script_sig \
+                    + (0xFFFFFFFF).to_bytes(4, "little")
+            raw += bytes([len(outputs)])
+            for value, out_script in outputs:
+                raw += value.to_bytes(8, "little") \
+                    + bytes([len(out_script)]) + out_script
+            return raw + (0).to_bytes(4, "little")
+
+        prevs = []
+        for pad in (b"\x01\x64", b"\x02\x64\x00"):
+            prev_raw = build(
+                [(b"\x00" * 32, 0xFFFFFFFF, pad)],
+                [(chainview.MAX_MONEY_SATS, script)])
+            prevs.append((_dsha(prev_raw)[::-1].hex(), prev_raw))
+        raw = build(
+            [(bytes.fromhex(t)[::-1], 0, b"") for t, _ in prevs],
+            [(need, script)])
+        txid = _dsha(raw)[::-1].hex()
+        height, block_time = 335_000, 1_766_000_000
+        header = (2).to_bytes(4, "little") + b"\x00" * 32 \
+            + bytes.fromhex(txid)[::-1] \
+            + block_time.to_bytes(4, "little") \
+            + (0x1D00FFFF).to_bytes(4, "little") \
+            + (0).to_bytes(4, "little")
+        block_hash = _dsha(header)[::-1].hex()
+        entries = [{"txid": txid, "vout": 0,
+                    "status": {"confirmed": True,
+                               "block_height": height,
+                               "block_hash": block_hash,
+                               "block_time": block_time},
+                    "value": need}]
+
+        def fetch(url):
+            if url.endswith("/blocks/tip/height"):
+                return 335_100
+            if "/block-height/" in url:
+                return block_hash
+            if url.endswith(f"/tx/{txid}/hex"):
+                return raw.hex()
+            for prev_txid, prev_raw in prevs:
+                if url.endswith(f"/tx/{prev_txid}/hex"):
+                    return prev_raw.hex()
+            if url.endswith(f"/tx/{txid}/outspends"):
+                return [{"spent": False}]
+            if url.endswith(f"/tx/{txid}/merkle-proof"):
+                return {"block_height": height, "merkle": [],
+                        "pos": 0}
+            if url.endswith(f"/block/{block_hash}/header"):
+                return header.hex()
+            if url.endswith("/utxo"):
+                return entries
+            return payload(chain=(need, 0, 1))
+
+        with self.assertRaisesRegex(
+                chainview.ChainViewError,
+                "bad-txns-inputvalues-outofrange"):
+            chainview.address_utxos(ADDR, fetch=fetch)
+
+        # The spender direction: paying 300,000 sats out of
+        # the 222,222-sat funding output refuses; paying
+        # exactly its value (zero fee) corroborates.
+        for value, ready in ((300_000, None), (222_222, True)):
+            spender = spender_payload(TXID, 0)
+            spender["vout"][0]["value"] = value
+            spender_txid = txid_of(spender)
+            outspends = [{"spent": True, "txid": spender_txid,
+                          "vin": 0, "status": {"confirmed": False}},
+                         {"spent": False}]
+            base_fetch = tx_fetch(outspends=outspends)
+
+            def spender_fetch(url, spender=spender,
+                              spender_txid=spender_txid,
+                              base_fetch=base_fetch):
+                if url.endswith(f"/tx/{spender_txid}/hex"):
+                    return serialize_tx(spender)[0].hex()
+                return base_fetch(url)
+
+            if ready is None:
+                with self.assertRaisesRegex(
+                        chainview.ChainViewError,
+                        "bad-txns-in-belowout"):
+                    chainview.tx_status(
+                        TXID, fetch=spender_fetch,
+                        require_unspent_vout=0)
+            else:
+                view = chainview.tx_status(
+                    TXID, fetch=spender_fetch,
+                    require_unspent_vout=0)
+                self.assertTrue(view["corroborated"])
+                self.assertEqual(view["spenders_bound"], 1)
+                self.assertFalse(view["ready"])  # output spent
 
 
 if __name__ == "__main__":

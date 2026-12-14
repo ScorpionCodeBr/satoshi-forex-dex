@@ -1104,6 +1104,31 @@ reporta as duas carteiras do SFD com 0 sats e 0 UTXOs
 amarrados, o mempool.space deu timeout, exit 3 — o bloqueio
 do faucet continua o mesmo.
 
+Amarração de conservação de valor concluída em 2026-12-14
+(mais 1 teste WP4, 97 no total): conteúdo, inclusão, não
+gasto, maturidade, finalidade e altura do coinbase
+amarravam a moeda, mas os caminhos só-brutos nunca
+perguntavam o que a transação gastou — a transação de um
+UTXO listado pagando exatamente a necessidade de
+financiamento a partir de um prevout inventado cujo valor
+nunca era buscado lia pronta, e um gastador reivindicado
+pagando mais do que vale a saída de financiamento lia
+corroborado, embora o consenso não crie dinheiro dentro de
+uma transação. Toda transação não-coinbase que a visão da
+cadeia amarra bruta — a de um UTXO listado e a de um
+gastador reivindicado (a própria transação já re-deriva
+sua taxa de prevouts amarrados) — agora só pode nomear
+saídas que existem no conteúdo bruto das transações
+anteriores, com total de inputs no máximo `MAX_MONEY`
+(`bad-txns-inputvalues-outofrange`) e pelo menos o total
+de suas saídas (`bad-txns-in-belowout`); um coinbase é
+isento (subsídio mais taxas do bloco não são buscados), e
+`utxos_value_bound` conta o lado UTXO para o preflight do
+WP5 re-derivar. Checagem ao vivo em 2026-12-14: o
+blockstream.info na ponta 335178 reporta as duas carteiras
+do SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
+timeout, exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
