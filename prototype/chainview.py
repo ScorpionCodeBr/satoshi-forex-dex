@@ -362,6 +362,22 @@
 # rules) -- an over-refusal, now corrected. Signature and
 # control-block commitment validity are still not judged.
 #
+# Shape still did not bind the witness contents to the
+# program they spend: a P2WPKH prevout spent under a public
+# key whose HASH160 is not the program, a P2WSH prevout whose
+# witnessScript does not SHA256 to the program, and a P2SH
+# prevout whose redeemScript does not HASH160 to the script
+# hash (or whose scriptSig is not push-only at all) all read
+# ready (reproduced 2026-12-14), although BIP 141/16 make
+# those hashes the whole commitment -- a spend revealing
+# contents that do not hash to the prevout is in no block.
+# The v0 witness contents and the P2SH redeemScript (the last
+# item of a push-only scriptSig; exactly one push when the
+# redeemScript is itself a witness program) are now hash-bound
+# to the prevout, nested forms included. Signature validity
+# and the Taproot control-block commitment are still not
+# judged.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -1604,8 +1620,25 @@ def parse_raw_tx(raw_hex, txid):
             "size": len(raw), "weight": weight}
 
 
+def _hash160(data):
+    """RIPEMD160(SHA256(data)), failing closed if unavailable.
+
+    The P2WPKH/P2SH hash binding cannot be judged without it,
+    and an unjudged binding must never read ready, so a
+    platform whose OpenSSL lacks RIPEMD160 refuses the spend
+    instead of waving it through.
+    """
+    try:
+        return hashlib.new(
+            "ripemd160", hashlib.sha256(data).digest()).digest()
+    except (ValueError, TypeError) as exc:
+        raise ChainViewError(
+            "RIPEMD160 unavailable; the HASH160 binding of "
+            "this spend cannot be judged, refusing") from exc
+
+
 def _witness_program(script):
-    """(version, program length) if script is a witness program.
+    """(version, program bytes) if script is a witness program.
 
     BIP 141 form exactly: OP_0 or OP_1..OP_16, a direct push
     of 2..40 bytes, and nothing else.
@@ -1615,37 +1648,53 @@ def _witness_program(script):
             and 2 <= script[1] <= 40 \
             and len(script) == script[1] + 2:
         version = 0 if script[0] == 0x00 else script[0] - 0x50
-        return version, script[1]
+        return version, script[2:]
     return None
 
 
-def _single_push(data):
-    """The pushed bytes if data is exactly one push, else None."""
-    if not data:
-        return None
-    opcode = data[0]
-    if 1 <= opcode <= 0x4B:
-        return data[1:] if len(data) == opcode + 1 else None
-    if opcode == 0x4C and len(data) >= 2 \
-            and len(data) == data[1] + 2:
-        return data[2:]
-    if opcode == 0x4D and len(data) >= 3 and len(data) == \
-            int.from_bytes(data[1:3], "little") + 3:
-        return data[3:]
-    if opcode == 0x4E and len(data) >= 5 and len(data) == \
-            int.from_bytes(data[1:5], "little") + 5:
-        return data[5:]
-    return None
+def _push_items(data):
+    """The pushed items if data is push-only, else None.
+
+    BIP 16 form: OP_0 and direct/PUSHDATA pushes only; any
+    other opcode, or a truncated push, is not push-only.
+    """
+    items, pos = [], 0
+    while pos < len(data):
+        opcode = data[pos]
+        pos += 1
+        if opcode == 0x00:
+            items.append(b"")
+            continue
+        if 1 <= opcode <= 0x4B:
+            size = opcode
+        elif opcode in (0x4C, 0x4D, 0x4E):
+            width = {0x4C: 1, 0x4D: 2, 0x4E: 4}[opcode]
+            if pos + width > len(data):
+                return None
+            size = int.from_bytes(
+                data[pos:pos + width], "little")
+            pos += width
+        else:
+            return None
+        if pos + size > len(data):
+            return None
+        items.append(data[pos:pos + size])
+        pos += size
+    return items
 
 
 def _check_spend_shape(entry, prev_script_hex, txid, what):
     """scriptSig + witness must be the shape the prevout demands.
 
-    BIP 141/341, judged against the prevout script this view
-    has already bound to the previous transaction's raw
+    BIP 16/141/341, judged against the prevout script this
+    view has already bound to the previous transaction's raw
     contents: a native witness program requires an exactly
-    empty scriptSig and its version's witness; a P2SH prevout
-    whose scriptSig is a single push of a witness program is
+    empty scriptSig and its version's witness, its contents
+    hash-bound to the program (HASH160 of the P2WPKH public
+    key, SHA256 of the P2WSH witnessScript); a P2SH prevout
+    requires a push-only scriptSig whose last item, the
+    redeemScript, HASH160s to the script hash -- exactly one
+    push when that redeemScript is itself a witness program,
     the nested form of the same rules; every other prevout
     requires an empty witness field. Signature validity is
     not judged -- shape is necessary, not sufficient.
@@ -1654,15 +1703,41 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
     script = bytes.fromhex(prev_script_hex)
     script_sig = bytes.fromhex(entry["script_sig"])
     sizes = entry["witness_sizes"] or []
+    items = [bytes.fromhex(item)
+             for item in entry.get("witness") or []]
     program = _witness_program(script)
     nested = False
     if program is None and len(script) == 23 \
             and script[0] == 0xA9 and script[1] == 0x14 \
             and script[22] == 0x87:
-        redeem = _single_push(script_sig)
-        if redeem is not None:
-            program = _witness_program(redeem)
-            nested = program is not None
+        pushes = _push_items(script_sig)
+        if not pushes:
+            raise ChainViewError(
+                f"{what} {txid} spends P2SH prevout "
+                f"{prev_script_hex} under a scriptSig that "
+                "is not push-only ending in a redeemScript; "
+                "BIP 16 requires exactly that, so this "
+                "transaction is in no block")
+        redeem = pushes[-1]
+        if _hash160(redeem) != script[2:22]:
+            raise ChainViewError(
+                f"{what} {txid} spends P2SH prevout "
+                f"{prev_script_hex} revealing a "
+                f"{len(redeem)}-byte redeemScript whose "
+                "HASH160 is not the script hash; BIP 16 "
+                "binds the redeemScript by that hash, so "
+                "this transaction is in no block")
+        program = _witness_program(redeem)
+        if program is not None:
+            if len(pushes) != 1:
+                raise ChainViewError(
+                    f"{what} {txid} spends P2SH prevout "
+                    f"{prev_script_hex} under a "
+                    f"{len(pushes)}-push scriptSig revealing "
+                    "a witness program; BIP 141 requires "
+                    "exactly one push for the nested form, "
+                    "so this transaction is in no block")
+            nested = True
     if program is None:
         if sizes:
             raise ChainViewError(
@@ -1672,7 +1747,8 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "carry an empty witness field (BIP 141), so "
                 "this transaction is in no block")
         return
-    version, program_len = program
+    version, program_bytes = program
+    program_len = len(program_bytes)
     if not nested and script_sig:
         raise ChainViewError(
             f"{what} {txid} spends witness program "
@@ -1688,6 +1764,13 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 f"{sizes}; BIP 141 requires exactly two items "
                 "of at most 520 bytes (signature, public key), "
                 "so this transaction is in no block")
+        if _hash160(items[1]) != program_bytes:
+            raise ChainViewError(
+                f"{what} {txid} spends P2WPKH prevout "
+                f"{prev_script_hex} under a public key whose "
+                "HASH160 is not the witness program; BIP 141 "
+                "binds the key by that hash, so this "
+                "transaction is in no block")
     elif version == 0 and program_len == 32:
         if not sizes or sizes[-1] > 10_000 \
                 or any(s > 520 for s in sizes[:-1]):
@@ -1698,6 +1781,14 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "at most 10,000 bytes under stack items of at "
                 "most 520 bytes, so this transaction is in no "
                 "block")
+        if hashlib.sha256(items[-1]).digest() != program_bytes:
+            raise ChainViewError(
+                f"{what} {txid} spends P2WSH prevout "
+                f"{prev_script_hex} revealing a "
+                f"{sizes[-1]}-byte witnessScript whose "
+                "SHA256 is not the witness program; BIP 141 "
+                "binds the script by that hash, so this "
+                "transaction is in no block")
     elif version == 0:
         raise ChainViewError(
             f"{what} {txid} spends version-0 witness program "

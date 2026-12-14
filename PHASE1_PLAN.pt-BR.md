@@ -1185,6 +1185,26 @@ endpoints corroboraram a ponta 335183, as duas carteiras do
 SFD com 0 sats e 0 UTXOs amarrados, exit 3 — o bloqueio do
 faucet continua o mesmo.
 
+Amarração por hash do witness/redeem concluída em
+2026-12-14 (teste da forma de gasto estendido, 98 WP4 no
+total): a forma não amarrava o conteúdo do witness ao
+programa que ele gasta — um prevout P2WPKH gasto sob uma
+chave pública cujo HASH160 não é o programa, um prevout
+P2WSH cujo witnessScript não gera o programa em SHA256, e
+um prevout P2SH cujo redeemScript não gera o hash do
+script em HASH160 (ou cujo scriptSig nem é só de pushes)
+liam prontos, embora os BIP 16/141 façam desses hashes o
+compromisso inteiro. O conteúdo do witness v0 agora é
+amarrado por hash ao programa, formas aninhadas incluídas,
+e um prevout P2SH exige scriptSig só de pushes cujo último
+item gera o hash do script em HASH160 — exatamente um push
+quando esse redeemScript é ele mesmo um programa witness.
+A validade da assinatura e o compromisso do bloco de
+controle Taproot ainda não são julgados. Checagem ao vivo
+em 2026-12-14: os dois endpoints corroboraram a ponta
+335188, as duas carteiras do SFD com 0 sats e 0 UTXOs
+amarrados, exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

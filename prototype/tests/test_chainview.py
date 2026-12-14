@@ -13,6 +13,22 @@ import chainview  # noqa: E402
 
 ADDR = chainview.DEFAULT_ADDRESSES["sfd-user"]
 
+# The fixture spend key: its HASH160 is the P2WPKH program the
+# fixture prevouts pay, so the witness public key hash-binds
+# to the prevout exactly as BIP 141 demands (the funding
+# wallets' own keys are not known to the tests).
+KEY_ITEM = b"\x02" + b"\x22" * 32
+
+
+def _hash160(data):
+    return hashlib.new(
+        "ripemd160", hashlib.sha256(data).digest()).digest()
+
+
+KEY_PROGRAM = _hash160(KEY_ITEM)
+KEY_SCRIPT_HEX = "0014" + KEY_PROGRAM.hex()
+KEY_ADDR = chainview._bech32_encode_witness(0, KEY_PROGRAM)
+
 
 def payload(address=ADDR, chain=(0, 0, 0), mempool=(0, 0, 0)):
     def stats(t):
@@ -56,8 +72,7 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
         if coinbase:
             prevout = b"\x00" * 32 + b"\xff\xff\xff\xff"
         else:
-            prev_script = bytes.fromhex(
-                chainview.script_pubkey_hex(outputs[0][0]))
+            prev_script = bytes.fromhex(KEY_SCRIPT_HEX)
             value_in = (sum(v for _, v in outputs) + 1_000
                         if prev_value is None else prev_value)
             prev_raw = (2).to_bytes(4, "little") + b"\x01" \
@@ -1232,9 +1247,8 @@ def prev_payload(value, locktime):
             "size": 0, "weight": 0, "fee": 0,
             "vin": [{"is_coinbase": True,
                      "sequence": 0xFFFFFFFF}],
-            "vout": [{"scriptpubkey":
-                      chainview.script_pubkey_hex(ADDR),
-                      "scriptpubkey_address": ADDR,
+            "vout": [{"scriptpubkey": KEY_SCRIPT_HEX,
+                      "scriptpubkey_address": KEY_ADDR,
                       "value": value}],
             "status": {"confirmed": False}}
 
@@ -1259,9 +1273,8 @@ def tx_payload(confirmed=True, fee=1_000, block_height=100):
         "vin": [{"txid": PREV_TXID, "vout": 0,
                  "sequence": 0xFFFFFFFD,
                  "is_coinbase": False,
-                 "prevout": {"scriptpubkey":
-                             chainview.script_pubkey_hex(ADDR),
-                             "scriptpubkey_address": ADDR,
+                 "prevout": {"scriptpubkey": KEY_SCRIPT_HEX,
+                             "scriptpubkey_address": KEY_ADDR,
                              "value": 223_222}}],
         "vout": [{"scriptpubkey": "5120" + "22" * 32,
                   "value": 222_222},
@@ -1514,8 +1527,7 @@ class TxStatusTest(unittest.TestCase):
         # (both reproduced 2026-12-14).
         agreed_out = [(0, "5120" + "22" * 32, 222_222),
                       (1, chainview.script_pubkey_hex(ADDR), 0)]
-        agreed_in = [(0, PREV_TXID, 0,
-                      chainview.script_pubkey_hex(ADDR), 223_222)]
+        agreed_in = [(0, PREV_TXID, 0, KEY_SCRIPT_HEX, 223_222)]
         view = chainview.tx_status(TXID, fetch=tx_fetch(),
                                    expected_outputs=agreed_out,
                                    expected_inputs=agreed_in)
@@ -1537,9 +1549,8 @@ class TxStatusTest(unittest.TestCase):
         extra["vin"].append(
             {"txid": PREV3_TXID, "vout": 0, "sequence": 0xFFFFFFFD,
              "is_coinbase": False,
-             "prevout": {"scriptpubkey":
-                         chainview.script_pubkey_hex(ADDR),
-                         "scriptpubkey_address": ADDR,
+             "prevout": {"scriptpubkey": KEY_SCRIPT_HEX,
+                         "scriptpubkey_address": KEY_ADDR,
                          "value": 100_000}})
         view = chainview.tx_status(txid_of(extra),
                                    fetch=tx_fetch(tx=extra),
@@ -1593,8 +1604,7 @@ class TxStatusTest(unittest.TestCase):
         # version 2, locktime 0, sequence 0xfffffffd (RBF).
         agreed_out = [(0, "5120" + "22" * 32, 222_222),
                       (1, chainview.script_pubkey_hex(ADDR), 0)]
-        agreed_in = [(0, PREV_TXID, 0,
-                      chainview.script_pubkey_hex(ADDR), 223_222)]
+        agreed_in = [(0, PREV_TXID, 0, KEY_SCRIPT_HEX, 223_222)]
         early = tx_payload()
         early["vin"][0]["sequence"] = 0xFFFFFFFF
         view = chainview.tx_status(
@@ -1627,9 +1637,8 @@ class TxStatusTest(unittest.TestCase):
         two_in["vin"].append(
             {"txid": PREV3_TXID, "vout": 0, "sequence": 0xFFFFFFFF,
              "is_coinbase": False,
-             "prevout": {"scriptpubkey":
-                         chainview.script_pubkey_hex(ADDR),
-                         "scriptpubkey_address": ADDR,
+             "prevout": {"scriptpubkey": KEY_SCRIPT_HEX,
+                         "scriptpubkey_address": KEY_ADDR,
                          "value": 100_000}})
         view = chainview.tx_status(
             txid_of(two_in), fetch=tx_fetch(tx=two_in),
@@ -2573,12 +2582,20 @@ class TxStatusTest(unittest.TestCase):
         # version's witness, P2SH-wrapped witness program =
         # single-push scriptSig + the same witness, every
         # other prevout = empty witness field, coinbase
-        # witness = the single 32-byte reserved value.
+        # witness = the single 32-byte reserved value. Shape
+        # alone still did not bind the contents: a public key
+        # whose HASH160 is not the P2WPKH program, a
+        # witnessScript whose SHA256 is not the P2WSH program,
+        # and a redeemScript whose HASH160 is not the P2SH
+        # script hash (or a non-push-only P2SH scriptSig) all
+        # read ready too (reproduced 2026-12-14); BIP 16/141
+        # bind those contents by exactly those hashes.
         need = chainview.FUNDING_NEED_SATS
         wallet = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
-        p2wpkh = wallet
-        p2wsh = bytes.fromhex("0020" + "44" * 32)
-        p2sh = bytes.fromhex("a914" + "55" * 20 + "87")
+        p2wpkh = bytes.fromhex(KEY_SCRIPT_HEX)
+        p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(b"\x51").hexdigest())
+        p2sh_wrong = bytes.fromhex("a914" + "55" * 20 + "87")
         p2pkh = bytes.fromhex("76a914" + "33" * 20 + "88ac")
         v0_short = bytes.fromhex("0010" + "66" * 16)
         sig_item = b"\x11" * 64
@@ -2664,6 +2681,8 @@ class TxStatusTest(unittest.TestCase):
                 witness=[b"\x11" * 521, key_item])
         refuses(p2wpkh, "exactly empty", script_sig=b"\x01\x00",
                 witness=[sig_item, key_item])
+        refuses(p2wpkh, "HASH160 is not the witness program",
+                witness=[sig_item, b"\x03" + b"\x22" * 32])
         view = utxo_view(*build(p2wpkh,
                                 witness=[sig_item, key_item]))
         self.assertTrue(view["ready"])
@@ -2673,6 +2692,8 @@ class TxStatusTest(unittest.TestCase):
         refuses(p2wsh, "no witness", witness=[])
         refuses(p2wsh, "P2WSH",
                 witness=[b"\x11" * 521, b"\x51"])
+        refuses(p2wsh, "SHA256 is not the witness program",
+                witness=[sig_item, b"\x52"])
         view = utxo_view(*build(p2wsh, witness=[sig_item,
                                                 b"\x51"]))
         self.assertTrue(view["ready"])
@@ -2687,14 +2708,46 @@ class TxStatusTest(unittest.TestCase):
         self.assertTrue(view["ready"])
 
         # Nested P2SH-P2WPKH: single push of the redeem
-        # witness program plus the two-item witness.
-        redeem = bytes.fromhex("0014" + "77" * 20)
+        # witness program plus the two-item witness, the
+        # redeemScript HASH160-bound to the script hash and
+        # the key HASH160-bound to the redeem program.
+        redeem = bytes.fromhex(KEY_SCRIPT_HEX)
         push = bytes([len(redeem)]) + redeem
+        p2sh = bytes.fromhex(
+            "a914" + _hash160(redeem).hex() + "87")
         refuses(p2sh, "exactly two items", script_sig=push,
                 witness=[sig_item])
+        refuses(p2sh_wrong, "HASH160 is not the script hash",
+                script_sig=push, witness=[sig_item, key_item])
+        refuses(p2sh, "exactly one push",
+                script_sig=b"\x01\x00" + push,
+                witness=[sig_item, key_item])
+        refuses(p2sh, "HASH160 is not the witness program",
+                script_sig=push,
+                witness=[sig_item, b"\x03" + b"\x22" * 32])
         view = utxo_view(*build(p2sh, script_sig=push,
                                 witness=[sig_item, key_item]))
         self.assertTrue(view["ready"])
+
+        # Ordinary P2SH: push-only scriptSig ending in the
+        # redeemScript the script hash commits to, empty
+        # witness; a non-push-only or empty scriptSig and a
+        # redeemScript hashing elsewhere all refuse.
+        ordinary_redeem = b"\x51\x52\x53"
+        ordinary_p2sh = bytes.fromhex(
+            "a914" + _hash160(ordinary_redeem).hex() + "87")
+        ordinary_sig = b"\x01\x00" + bytes(
+            [len(ordinary_redeem)]) + ordinary_redeem
+        view = utxo_view(*build(ordinary_p2sh,
+                                script_sig=ordinary_sig))
+        self.assertTrue(view["ready"])
+        refuses(ordinary_p2sh, "not push-only",
+                script_sig=b"\x51\x52")
+        refuses(ordinary_p2sh, "not push-only")
+        refuses(p2sh_wrong, "HASH160 is not the script hash",
+                script_sig=ordinary_sig)
+        refuses(ordinary_p2sh, "empty witness field",
+                script_sig=ordinary_sig, witness=[sig_item])
 
         # Taproot: any non-empty witness used to pass. BIP
         # 341 defines the stack: annex (last of at least two
@@ -2742,9 +2795,11 @@ class TxStatusTest(unittest.TestCase):
         # check used to over-refuse.
         redeem_v1 = bytes.fromhex("5120" + "33" * 32)
         push_v1 = bytes([len(redeem_v1)]) + redeem_v1
-        view = utxo_view(*build(p2sh, script_sig=push_v1))
+        p2sh_v1 = bytes.fromhex(
+            "a914" + _hash160(redeem_v1).hex() + "87")
+        view = utxo_view(*build(p2sh_v1, script_sig=push_v1))
         self.assertTrue(view["ready"])
-        view = utxo_view(*build(p2sh, script_sig=push_v1,
+        view = utxo_view(*build(p2sh_v1, script_sig=push_v1,
                                 witness=[b"\x11"]))
         self.assertTrue(view["ready"])
 

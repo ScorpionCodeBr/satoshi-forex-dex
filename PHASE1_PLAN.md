@@ -1064,6 +1064,24 @@ not judged. Live check 2026-12-14: both endpoints
 corroborated tip 335183, both SFD wallets at 0 sats with
 0 bound UTXOs, exit 3 -- the faucet blocker is unchanged.
 
+Witness/redeem hash binding landed 2026-12-14 (spend-shape
+test extended, 98 WP4 total): shape did not bind the witness
+contents to the program they spend -- a P2WPKH prevout spent
+under a public key whose HASH160 is not the program, a
+P2WSH prevout whose witnessScript does not SHA256 to the
+program, and a P2SH prevout whose redeemScript does not
+HASH160 to the script hash (or whose scriptSig is not
+push-only at all) all read ready, although BIP 16/141 make
+those hashes the whole commitment. The v0 witness contents
+are now hash-bound to the program, nested forms included,
+and a P2SH prevout requires a push-only scriptSig whose
+last item HASH160s to the script hash -- exactly one push
+when that redeemScript is itself a witness program.
+Signature validity and the Taproot control-block commitment
+are still not judged. Live check 2026-12-14: both endpoints
+corroborated tip 335188, both SFD wallets at 0 sats with
+0 bound UTXOs, exit 3 -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
