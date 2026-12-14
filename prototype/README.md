@@ -531,6 +531,22 @@ prototype/
   stage's pair gate — at setup, before either wallet signs, and
   before either funding transaction is broadcast. The roll gate
   shares the same reuse check.
+- **Refund locktime bound to maturity done 2026-12-14**
+  (`sfd-vault/src/tx.rs::refund_tx`, 1 test — 96 Rust total):
+  only a zero `refund_locktime` was refused, so a locktime at or
+  before maturity — or a block height the chain had already
+  passed — built, co-signed, and verified (reproduced in the
+  test), making the refund broadcastable from funding and
+  letting the losing party unwind at par instead of settling.
+  The locktime must now be a Unix timestamp strictly after
+  `terms.maturity` (dlcspecs: well after the expected
+  attestation); height locktimes refuse outright, since no
+  height can be proven offline to sit after maturity. The gate
+  sits in `refund_tx`, so signing, received-refund
+  verification, completion, and setup storage inherit it. The
+  regtest rehearsal now runs on mocktime anchored at
+  `created_at` with a maturity-plus-one-hour locktime, 36/36
+  checks.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects
@@ -549,7 +565,8 @@ prototype/
   exactly `C` per side (SATUSD 111,111 / SATEUR 120,000 sats, minus
   each side's explicit fee share; dust outputs refused),
   timelocked to a caller-chosen `refund_locktime` well after the
-  expected attestation (zero refused). Input sequence is
+  expected attestation (zero refused then; bound to maturity
+  2026-12-14, see above). Input sequence is
   `0xFFFFFFFE` (`ENABLE_LOCKTIME`) — a final sequence would disable
   `nLockTime` and make the refund broadcastable immediately. The
   signature verifies at setup with no oracle secret, moving the

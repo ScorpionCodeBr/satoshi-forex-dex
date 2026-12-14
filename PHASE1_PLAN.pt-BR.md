@@ -677,7 +677,7 @@ então cada cofre é co-assinado na montagem com um reembolso MuSig2
 comum que devolve exatamente `C` a cada lado (menos a parcela
 explícita da taxa de cada lado, saídas dust recusadas), com
 timelock em um `refund_locktime` escolhido por quem chama, bem
-depois da atestação esperada (zero recusado). A sequence da entrada
+depois da atestação esperada (zero recusado então; vinculado à maturidade em 2026-12-14). A sequence da entrada
 é `0xFFFFFFFE` (`ENABLE_LOCKTIME`) — a sequence final das CETs
 desabilitaria o `nLockTime` e tornaria o reembolso transmissível
 imediatamente. A assinatura verifica na montagem sem segredo do
@@ -1310,6 +1310,29 @@ estágio, na montagem, antes de qualquer carteira assinar e
 antes de qualquer transação de financiamento ir a broadcast. O
 portão da rolagem agora compartilha a mesma checagem de reuso.
 
+O locktime do reembolso agora está vinculado aos termos,
+2026-12-14 (`tx.rs::refund_tx`, 1 teste — 96 testes Rust no
+total): só um `refund_locktime` zero era recusado, então um
+locktime na maturidade ou antes dela — ou um locktime em
+altura de bloco abaixo de 500.000.000 que a cadeia já tinha
+passado — construía, co-assinava e verificava (reproduzido no
+teste). O reembolso então podia ir a broadcast desde o
+financiamento, e a parte contra quem o preço se moveu podia
+desfazer pelo valor de face e correr contra o CET atestado em
+vez de liquidar. A dlcspecs põe o reembolso bem depois da
+atestação esperada, e a atestação esperada aqui é a maturidade,
+então o locktime precisa ser um timestamp Unix estritamente
+depois de `terms.maturity`; locktimes em altura são recusados
+de vez, porque este crate é offline e nenhuma altura pode ser
+provada depois da maturidade, enquanto um timestamp compara
+direto com os termos. O portão fica em `refund_tx`, pelo qual
+toda assinatura, verificação de reembolso recebido, conclusão
+e armazenamento da montagem reconstroem. O ensaio regtest
+mudou junto: mocktime ancorado no `created_at` dos termos,
+locktime do reembolso na maturidade mais uma hora, relógio
+avançado além dele para a perna de reembolso, 36/36
+verificações.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1555,7 +1578,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1, a autoconsistência dos termos passa 3, o portão do par de pubnonces passa 1, o portão de identidade do par WP5 passa 1, o portão do par de rolagens passa 1, os portões dos pares concluídos passam 1, os portões do par financiamento+montagem passam 1, o portão do par CET concluído+rolagem passa 1, o portão do par rolagem assinada+montagem reaberta passa 1, o portão de frescor do nonce do oráculo entre gerações passa 1, o portão de frescor dos pubnonces das partes entre gerações passa 1, os portões de frescor do nonce do oráculo na abertura de par novo passam 1 (95 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1, a autoconsistência dos termos passa 3, o portão do par de pubnonces passa 1, o portão de identidade do par WP5 passa 1, o portão do par de rolagens passa 1, os portões dos pares concluídos passam 1, os portões do par financiamento+montagem passam 1, o portão do par CET concluído+rolagem passa 1, o portão do par rolagem assinada+montagem reaberta passa 1, o portão de frescor do nonce do oráculo entre gerações passa 1, o portão de frescor dos pubnonces das partes entre gerações passa 1, os portões de frescor do nonce do oráculo na abertura de par novo passam 1, o portão de maturidade do locktime do reembolso passa 1 (96 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

@@ -1798,16 +1798,30 @@ pub fn verify_completed_cet(
 /// and either party can broadcast it after the locktime.
 ///
 /// Two fields carry the timelock, and both matter: `lock_time` is the
-/// negotiated `refund_locktime` (a block height below 500,000,000, a
-/// Unix timestamp at or above it; the caller picks, well after the
-/// expected attestation — the prototype maturity is 7 days, so a
-/// refund locktime at maturity plus a grace period is the natural
-/// choice, recorded by the caller, not defaulted here), and the input
-/// sequence is `0xFFFFFFFE` (`ENABLE_LOCKTIME`): the CET builder's
-/// final sequence `0xFFFFFFFF` would disable `nLockTime` entirely and
-/// make the refund broadcastable immediately, letting either party
-/// unwind the vault before settlement. A zero locktime is refused for
-/// the same reason. No RBF is signalled, matching the CETs.
+/// negotiated `refund_locktime`, and the input sequence is
+/// `0xFFFFFFFE` (`ENABLE_LOCKTIME`): the CET builder's final sequence
+/// `0xFFFFFFFF` would disable `nLockTime` entirely and make the refund
+/// broadcastable immediately, letting either party unwind the vault
+/// before settlement. No RBF is signalled, matching the CETs.
+///
+/// The locktime itself is bound to the terms, not merely non-zero.
+/// dlcspecs puts the refund "well after the expected oracle
+/// attestation", and the expected attestation here is maturity
+/// (`created_at` plus 7 days), so `refund_locktime` must be a Unix
+/// timestamp strictly after `terms.maturity` — maturity plus a grace
+/// period is the natural choice, recorded by the caller, not
+/// defaulted here. Before this gate only zero was refused, so a
+/// locktime at or before maturity (or a block-height locktime below
+/// 500,000,000 that the chain had already passed) passed every
+/// builder, signer, and receiving gate: the refund was broadcastable
+/// from the moment of funding, and the party the price had moved
+/// against could unwind at par and race the attested CET instead of
+/// settling. A height locktime is refused outright rather than
+/// compared: this crate is offline and cannot know the chain height,
+/// so no height can be proven to sit after maturity, while a
+/// timestamp compares directly against the terms. Every refund path
+/// rebuilds through this function, so signing, received-refund
+/// verification, completion, and setup storage all inherit the gate.
 ///
 /// Fee shares are explicit per side, as in `funding_psbt`: each side
 /// pays its own, a share that would push its output below the P2TR
@@ -1822,11 +1836,28 @@ pub fn refund_tx(
     hp_fee_sats: u64,
 ) -> Result<Transaction, TxError> {
     check_terms_valid(terms)?;
-    if refund_locktime == 0 {
-        return Err(TxError::InvalidTransaction(
-            "refund locktime 0 would make the refund broadcastable              immediately; it must sit well after the expected attestation"
-                .to_string(),
-        ));
+    // nLockTime below 500,000,000 is a block height, at or above it a
+    // Unix timestamp. Only the timestamp form can be bound to the
+    // terms offline, and it must sit strictly after maturity: at
+    // maturity the refund races the attestation it is meant to wait
+    // for, and before it either party can unwind at par.
+    if refund_locktime < 500_000_000 {
+        return Err(TxError::InvalidTransaction(format!(
+            "refund locktime {refund_locktime} is a block height, not a \
+             Unix timestamp; a height this chain has already passed \
+             would make the refund broadcastable immediately, and no \
+             height can be proven offline to sit after maturity {}",
+            terms.maturity
+        )));
+    }
+    if u64::from(refund_locktime) <= terms.maturity {
+        return Err(TxError::InvalidTransaction(format!(
+            "refund locktime {refund_locktime} does not sit after \
+             maturity {}; the refund would be broadcastable before or \
+             as the oracle attests, letting either party unwind at par \
+             instead of settling",
+            terms.maturity
+        )));
     }
     let input_value = funding_txout.value.to_sat();
     if input_value != terms.total_sats() {
@@ -6152,6 +6183,70 @@ mod tests {
         let mut wrong = funding.clone();
         wrong.value = Amount::from_sat(terms.total_sats() - 1);
         assert!(refund_tx(&terms, funding_outpoint(), &wrong, 1_800_000_000, 0, 0).is_err());
+    }
+
+    #[test]
+    fn refund_locktime_must_sit_after_maturity() {
+        // Only zero was refused before: a locktime at or before
+        // maturity, or a block height the chain had already passed,
+        // built, co-signed, and verified — so the refund was
+        // broadcastable from funding and the losing party could
+        // unwind at par instead of settling. The gate sits in
+        // `refund_tx`, which every signing and receiving path
+        // rebuilds through.
+        for terms in [satusd_prototype(), sateur_prototype()] {
+            let funding = funding_for(&terms);
+            let maturity = terms.maturity as u32;
+            for early in [1, 335_092, 499_999_999, terms.created_at as u32, maturity] {
+                assert!(
+                    refund_tx(&terms, funding_outpoint(), &funding, early, 0, 0).is_err(),
+                    "locktime {early} must be refused"
+                );
+                assert!(sign_refund_tx(
+                    &secret(1),
+                    &secret(2),
+                    &terms,
+                    funding_outpoint(),
+                    &funding,
+                    early,
+                    0,
+                    0,
+                    [0x41; 32],
+                    [0x42; 32],
+                )
+                .is_err());
+            }
+            // One second after maturity is the earliest legal
+            // locktime; maturity plus a grace day is the natural one.
+            assert!(refund_tx(&terms, funding_outpoint(), &funding, maturity + 1, 0, 0).is_ok());
+            let (tx, sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                &terms,
+                funding_outpoint(),
+                &funding,
+                maturity + 86_400,
+                0,
+                0,
+                [0x41; 32],
+                [0x42; 32],
+            )
+            .expect("refund after maturity co-signs");
+            // The receiving gate inherits the refusal: the same
+            // signed refund judged against an early agreed locktime
+            // is refused, not merely mismatched.
+            assert!(verify_signed_refund(
+                &tx,
+                &sig,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                maturity,
+                0,
+                0,
+            )
+            .is_err());
+        }
     }
 
     #[test]

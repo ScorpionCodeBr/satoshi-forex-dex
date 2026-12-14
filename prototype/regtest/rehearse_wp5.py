@@ -14,8 +14,12 @@ bitcoind in a temp datadir.
    minus the 200-sat fee taken from the HP share.
 2. SATEUR vault funded with 240,000 sats (2 x 120,000), refund
    path: the co-signed timelocked refund is non-final before its
-   locktime (rejected), and after mining past it returns
-   120,000 - 100 sats to each side with no oracle attestation.
+   locktime (rejected), and after the chain clock passes it returns
+   120,000 - 100 sats to each side with no oracle attestation. The
+   locktime is a Unix timestamp after maturity (the library refuses
+   block-height locktimes and any timestamp at or before maturity),
+   so the node runs on mocktime anchored at the terms' created_at
+   and is advanced past the locktime for this leg.
 3. WP6 manual roll: a fresh SATEUR vault settles at grid step 40
    (-30%, P1 = EUR 58,333.33): user 171,429 sats, HP 68,571 minus
    the 200-sat CET fee. The roll transaction spends both payout
@@ -142,6 +146,11 @@ def main():
         else:
             raise SystemExit("regtest bitcoind did not come up")
 
+        # Anchor the chain clock at the prototype terms' created_at
+        # (1,700,000,000 in the example) so the refund leg's
+        # timestamp locktime (maturity + 1 hour) starts in the
+        # future, as it would on Signet.
+        node.cli("setmocktime", 1_700_000_000)
         node.cli("createwallet", "miner")
         miner_addr = node.cli("getnewaddress", wallet="miner")
         node.mine(101, miner_addr)
@@ -186,15 +195,19 @@ def main():
 
         # --- Leg 2: SATEUR refund after locktime, no attestation ---
         txid, vout = fund("eur", 240_000)
-        height = node.rpc("getblockcount")
-        locktime = height + 5
+        # Maturity is created_at + 7 days = 1,700,604,800; the refund
+        # locktime sits one hour past it.
+        locktime = 1_700_604_800 + 3_600
         refund = cargo_example("refund", "eur", txid, vout, locktime, 100)
         check("refund returns 120,000 - 100 to each side",
               int(refund["each_sats"]) == 119_900, refund["each_sats"])
         verdict = node.rpc("testmempoolaccept", json.dumps([refund["tx_hex"]]))[0]
         check("refund before locktime is non-final (rejected)",
               not verdict["allowed"], verdict.get("reject-reason", ""))
-        node.mine(5, miner_addr)
+        # Advance the chain clock past the locktime and mine enough
+        # blocks for the median time past to pass it too.
+        node.cli("setmocktime", locktime + 3_600)
+        node.mine(11, miner_addr)
         verdict = node.rpc("testmempoolaccept", json.dumps([refund["tx_hex"]]))[0]
         check("refund at locktime accepted", verdict["allowed"],
               verdict.get("reject-reason", ""))
