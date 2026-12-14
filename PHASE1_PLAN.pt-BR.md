@@ -1205,6 +1205,33 @@ em 2026-12-14: os dois endpoints corroboraram a ponta
 335188, as duas carteiras do SFD com 0 sats e 0 UTXOs
 amarrados, exit 3 — o bloqueio do faucet continua o mesmo.
 
+Amarração de tamanho de script/elemento concluída em
+2026-12-14 (testes da forma de gasto e de tamanho excessivo
+estendidos, 98 WP4 no total): a amarração por hash não
+julgava os tamanhos que o consenso limita — um prevout
+P2SH gasto revelando um redeemScript de 600 bytes cujo
+HASH160 é exatamente o hash do script, um prevout P2PKH
+gasto sob um scriptSig empurrando 600 bytes e um gasto
+Taproot por caminho de script cuja pilha inicial carrega
+um item de 600 bytes liam prontos, embora nenhum elemento
+da pilha possa passar de 520 bytes
+(`SCRIPT_ERR_PUSH_SIZE`, que é também por que um
+redeemScript, empurrado como um elemento só, limita em
+520) e um scriptSig ou scriptPubKey legado acima de
+10.000 bytes falhe antes de executar
+(`SCRIPT_ERR_SCRIPT_SIZE`). Todo gasto amarrado agora é
+julgado contra os dois limites, um push truncado no
+scriptSig recusa, e o limite da pilha inicial Taproot só
+vale para folha tapscript (0xc0) sem opcode OP_SUCCESSx,
+pois o BIP 342 deixa o OP_SUCCESSx vencer antes da
+checagem de tamanho e outras versões de folha ficam sem
+encargo. Scripts de saída não são julgados: criar um
+acima de 10.000 bytes é válido no consenso, só gastá-lo
+falha. Checagem ao vivo em 2026-12-14: os dois endpoints
+corroboraram a ponta 335194, as duas carteiras do SFD com
+0 sats e 0 UTXOs amarrados, exit 3 — o bloqueio do faucet
+continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

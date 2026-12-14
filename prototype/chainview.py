@@ -378,6 +378,28 @@
 # and the Taproot control-block commitment are still not
 # judged.
 #
+# Hash binding still did not judge the sizes consensus caps:
+# a P2SH prevout spent revealing a 600-byte redeemScript whose
+# HASH160 is exactly the script hash, a P2PKH prevout spent
+# under a scriptSig pushing 600 bytes, and a Taproot
+# script-path spend whose initial stack carries a 600-byte
+# item all read ready (reproduced 2026-12-14), although no
+# stack element may exceed MAX_SCRIPT_ELEMENT_SIZE (520
+# bytes, SCRIPT_ERR_PUSH_SIZE -- which is also why a
+# redeemScript, pushed as one element, caps at 520), and a
+# scriptSig or a legacy scriptPubKey over MAX_SCRIPT_SIZE
+# (10,000 bytes, SCRIPT_ERR_SCRIPT_SIZE) fails before it
+# executes. Every bound spend is now judged: scriptSig and
+# prevout scriptPubKey at most 10,000 bytes, every scriptSig
+# push and P2SH push at most 520, and a Taproot script-path
+# initial stack item at most 520 -- the last only for a
+# tapscript leaf (0xc0) carrying no OP_SUCCESSx opcode,
+# since BIP 342 lets OP_SUCCESSx succeed before the size
+# check and other leaf versions are unencumbered. Output
+# scripts are not judged: creating one over 10,000 bytes is
+# consensus-valid, only spending it fails, and the spend is
+# what this view binds.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -428,6 +450,15 @@ SEQUENCE_FINAL = 0xFFFFFFFF
 # no transaction in one -- weighs more than this, and
 # CheckTransaction caps the stripped size at a quarter of it.
 MAX_BLOCK_WEIGHT = 4_000_000
+
+# Consensus script limits (legacy / SegWit v0 execution, and
+# the Tapscript initial stack): a script over MAX_SCRIPT_SIZE
+# fails before executing (SCRIPT_ERR_SCRIPT_SIZE), and no
+# stack element -- a scriptSig push, a P2SH redeemScript, a
+# witness stack item -- exceeds MAX_SCRIPT_ELEMENT_SIZE
+# (SCRIPT_ERR_PUSH_SIZE).
+MAX_SCRIPT_SIZE = 10_000
+MAX_SCRIPT_ELEMENT_SIZE = 520
 
 
 class ChainViewError(Exception):
@@ -1015,8 +1046,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     at or above that block), and a non-coinbase coin's
     transaction must conserve value (its inputs, bound to their
     previous transactions' raw contents, cover its outputs)
-    under the scriptSig/witness shape those prevout scripts
-    demand (BIP 141/341).
+    under the scriptSig/witness shape and consensus size caps
+    those prevout scripts demand (BIP 16/141/341/342).
     Readiness requires
     every endpoint to answer and all to agree on the confirmed
     set exactly -- a lone
@@ -1480,7 +1511,11 @@ def parse_raw_tx(raw_hex, txid):
     too: no duplicate inputs, a null prevout only as the sole
     coinbase input with a 2..100-byte scriptSig, outputs
     totalling at most MAX_MONEY, canonical CompactSize counts
-    and lengths, and a weight no larger than a whole block
+    and lengths, a non-coinbase scriptSig of at most
+    MAX_SCRIPT_SIZE bytes (a longer one fails script
+    execution against every prevout type: exactly empty for
+    a native witness program, size-capped for legacy and
+    P2SH), and a weight no larger than a whole block
     (stripped size at most a quarter of it) -- a transaction
     consensus rejects cannot have created the coin, spent the
     output, or be the settlement, however exact its claimed
@@ -1540,6 +1575,14 @@ def parse_raw_tx(raw_hex, txid):
                            "witness": None,
                            "witness_sizes": None})
         else:
+            if len(script_sig) > MAX_SCRIPT_SIZE:
+                raise ChainViewError(
+                    f"raw transaction for {txid} carries a "
+                    f"{len(script_sig)}-byte scriptSig; consensus "
+                    f"caps a script at {MAX_SCRIPT_SIZE} bytes "
+                    "(SCRIPT_ERR_SCRIPT_SIZE) and a native "
+                    "witness program requires it empty, so this "
+                    "transaction is in no block")
             inputs.append({"txid": prev_hash[::-1].hex(),
                            "vout": prev_vout,
                            "sequence": sequence,
@@ -1683,6 +1726,57 @@ def _push_items(data):
     return items
 
 
+def _walk_script(data):
+    """Yield (opcode, push bytes or None), or None if truncated.
+
+    Push data is skipped as data, never read as opcodes, so a
+    0x50 byte inside a signature is not an opcode. A push
+    whose length field or data runs past the end yields a
+    final None: script decoding fails there, and nothing
+    after it is ever reached.
+    """
+    pos = 0
+    while pos < len(data):
+        opcode = data[pos]
+        pos += 1
+        if 1 <= opcode <= 0x4B:
+            size = opcode
+        elif opcode in (0x4C, 0x4D, 0x4E):
+            width = {0x4C: 1, 0x4D: 2, 0x4E: 4}[opcode]
+            if pos + width > len(data):
+                yield None
+                return
+            size = int.from_bytes(
+                data[pos:pos + width], "little")
+            pos += width
+        else:
+            yield opcode, None
+            continue
+        if pos + size > len(data):
+            yield None
+            return
+        yield opcode, data[pos:pos + size]
+        pos += size
+
+
+# BIP 342 OP_SUCCESSx opcode numbers: encountering one while
+# decoding a tapscript succeeds unconditionally, before the
+# initial-stack resource limits are judged.
+_OP_SUCCESS = frozenset(
+    [80, 98] + list(range(126, 130)) + list(range(131, 135))
+    + [137, 138, 141, 142] + list(range(149, 154))
+    + list(range(187, 255)))
+
+
+def _tapscript_has_op_success(script):
+    for step in _walk_script(script):
+        if step is None:
+            return False
+        if step[0] in _OP_SUCCESS:
+            return True
+    return False
+
+
 def _check_spend_shape(entry, prev_script_hex, txid, what):
     """scriptSig + witness must be the shape the prevout demands.
 
@@ -1696,11 +1790,25 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
     redeemScript, HASH160s to the script hash -- exactly one
     push when that redeemScript is itself a witness program,
     the nested form of the same rules; every other prevout
-    requires an empty witness field. Signature validity is
-    not judged -- shape is necessary, not sufficient.
-    Raises ChainViewError.
+    requires an empty witness field. The consensus size caps
+    hold too: a prevout scriptPubKey over MAX_SCRIPT_SIZE, a
+    scriptSig or P2SH push over MAX_SCRIPT_ELEMENT_SIZE (the
+    redeemScript included -- it is pushed as one element), a
+    truncated scriptSig push, and a Taproot script-path
+    initial stack item over MAX_SCRIPT_ELEMENT_SIZE under a
+    tapscript leaf with no OP_SUCCESSx opcode all fail
+    execution however exact their hashes read. Signature
+    validity is not judged -- shape is necessary, not
+    sufficient. Raises ChainViewError.
     """
     script = bytes.fromhex(prev_script_hex)
+    if len(script) > MAX_SCRIPT_SIZE:
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex[:64]}... of {len(script)} bytes; "
+            f"consensus caps a script at {MAX_SCRIPT_SIZE} "
+            "bytes (SCRIPT_ERR_SCRIPT_SIZE), so this "
+            "transaction is in no block")
     script_sig = bytes.fromhex(entry["script_sig"])
     sizes = entry["witness_sizes"] or []
     items = [bytes.fromhex(item)
@@ -1727,6 +1835,18 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "HASH160 is not the script hash; BIP 16 "
                 "binds the redeemScript by that hash, so "
                 "this transaction is in no block")
+        for push in pushes:
+            if len(push) > MAX_SCRIPT_ELEMENT_SIZE:
+                raise ChainViewError(
+                    f"{what} {txid} spends P2SH prevout "
+                    f"{prev_script_hex} under a scriptSig "
+                    f"pushing {len(push)} bytes"
+                    + (" (the redeemScript itself)"
+                       if push is redeem else "")
+                    + f"; consensus caps a stack element at "
+                    f"{MAX_SCRIPT_ELEMENT_SIZE} bytes "
+                    "(SCRIPT_ERR_PUSH_SIZE), so this "
+                    "transaction is in no block")
         program = _witness_program(redeem)
         if program is not None:
             if len(pushes) != 1:
@@ -1746,6 +1866,25 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "witness; a non-witness-program input must "
                 "carry an empty witness field (BIP 141), so "
                 "this transaction is in no block")
+        for step in _walk_script(script_sig):
+            if step is None:
+                raise ChainViewError(
+                    f"{what} {txid} spends prevout script "
+                    f"{prev_script_hex} under a scriptSig "
+                    "carrying a truncated push; script "
+                    "decoding fails there, so this "
+                    "transaction is in no block")
+            if step[1] is not None \
+                    and len(step[1]) > MAX_SCRIPT_ELEMENT_SIZE:
+                raise ChainViewError(
+                    f"{what} {txid} spends prevout script "
+                    f"{prev_script_hex} under a scriptSig "
+                    f"pushing {len(step[1])} bytes; consensus "
+                    f"caps a stack element at "
+                    f"{MAX_SCRIPT_ELEMENT_SIZE} bytes "
+                    "(SCRIPT_ERR_PUSH_SIZE), executed branch "
+                    "or not, so this transaction is in no "
+                    "block")
         return
     version, program_bytes = program
     program_len = len(program_bytes)
@@ -1836,6 +1975,23 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                     f"witness whose control block is "
                     f"{len(control)} bytes; BIP 341 requires "
                     "33 + 32m bytes with m at most 128, so "
+                    "this transaction is in no block")
+            # BIP 342 resource limits bind the initial stack
+            # of a tapscript leaf (0xc0/0xc1) -- unless the
+            # tapscript carries an OP_SUCCESSx opcode, which
+            # succeeds while decoding, before the size check.
+            # Other leaf versions are unencumbered.
+            if control[0] & 0xFE == 0xC0 and any(
+                    len(item) > MAX_SCRIPT_ELEMENT_SIZE
+                    for item in items[:-2]) \
+                    and not _tapscript_has_op_success(items[-2]):
+                raise ChainViewError(
+                    f"{what} {txid} spends Taproot prevout "
+                    f"{prev_script_hex} under a script-path "
+                    "witness whose initial stack carries a "
+                    f"{max(len(i) for i in items[:-2])}-byte "
+                    f"item; BIP 342 caps a stack element at "
+                    f"{MAX_SCRIPT_ELEMENT_SIZE} bytes, so "
                     "this transaction is in no block")
     # Other versions/lengths are anyone-can-spend by design
     # (future soft forks); only the empty-scriptSig rule above
@@ -2272,8 +2428,9 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     (BIP 34), so a coinbase from another height is never ready
     at this one, and every input's scriptSig/witness must be
     the shape its bound prevout script demands (BIP 141/341),
-    so a witness-less spend of a witness program is never
-    ready either.
+    so a witness-less spend of a witness program -- or one
+    breaking the consensus script/element size caps -- is
+    never ready either.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """

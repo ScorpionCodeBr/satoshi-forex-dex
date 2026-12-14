@@ -1082,6 +1082,29 @@ are still not judged. Live check 2026-12-14: both endpoints
 corroborated tip 335188, both SFD wallets at 0 sats with
 0 bound UTXOs, exit 3 -- the faucet blocker is unchanged.
 
+Script/element size binding landed 2026-12-14 (spend-shape
+and oversize tests extended, 98 WP4 total): hash binding
+did not judge the sizes consensus caps -- a P2SH prevout
+spent revealing a 600-byte redeemScript whose HASH160 is
+exactly the script hash, a P2PKH prevout spent under a
+scriptSig pushing 600 bytes, and a Taproot script-path
+spend whose initial stack carries a 600-byte item all read
+ready, although no stack element may exceed 520 bytes
+(`SCRIPT_ERR_PUSH_SIZE`, which is also why a redeemScript,
+pushed as one element, caps at 520) and a scriptSig or
+legacy scriptPubKey over 10,000 bytes fails before it
+executes (`SCRIPT_ERR_SCRIPT_SIZE`). Every bound spend is
+now judged against both caps, a truncated scriptSig push
+refuses, and the Taproot initial-stack cap applies only
+to a tapscript leaf (0xc0) carrying no OP_SUCCESSx opcode,
+since BIP 342 lets OP_SUCCESSx succeed before the size
+check and other leaf versions are unencumbered. Output
+scripts are not judged: creating one over 10,000 bytes is
+consensus-valid, only spending it fails. Live check
+2026-12-14: both endpoints corroborated tip 335194, both
+SFD wallets at 0 sats with 0 bound UTXOs, exit 3 -- the
+faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

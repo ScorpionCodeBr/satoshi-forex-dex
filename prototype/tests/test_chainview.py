@@ -2274,19 +2274,14 @@ class TxStatusTest(unittest.TestCase):
                 + locktime, "bad-txns-oversize")
 
         # Heavier than a whole block through the witness: a
-        # 900,000-byte scriptSig (stripped under the cap) plus
-        # a 1,500,000-byte witness item.
-        fat_vin = prev + (0).to_bytes(4, "little") + b"\xfe" \
-            + (900_000).to_bytes(4, "little") + b"\x00" * 900_000 \
-            + (0xFFFFFFFF).to_bytes(4, "little")
-        fat_stripped = version + b"\x01" + fat_vin + b"\x01" \
-            + vout + locktime
-        fat_raw = fat_stripped[:4] + b"\x00\x01" \
-            + fat_stripped[4:-4] + b"\x01\xfe" \
-            + (1_500_000).to_bytes(4, "little") \
-            + b"\x00" * 1_500_000 + locktime
+        # stripped transaction under the cap carrying a
+        # 3,999,900-byte witness item weighs over
+        # MAX_BLOCK_WEIGHT.
+        fat_raw = stripped[:4] + b"\x00\x01" + stripped[4:-4] \
+            + b"\x01\xfe" + (3_999_900).to_bytes(4, "little") \
+            + b"\x00" * 3_999_900 + locktime
         refuses(fat_raw, "bad-txns-oversize",
-                txid=_dsha(fat_stripped)[::-1].hex())
+                txid=_dsha(stripped)[::-1].hex())
 
         # Boundaries consensus accepts stay accepted (parser
         # level): canonical fd/fe forms at their floors, and
@@ -2300,19 +2295,23 @@ class TxStatusTest(unittest.TestCase):
             raw.hex(), _dsha(raw)[::-1].hex())
         self.assertEqual(len(parsed["outputs"][0]["scriptpubkey"]),
                          2 * 253)
-        # Pad the scriptSig so the stripped size is exactly
-        # 1,000,000: base without scriptSig, plus the 5-byte
-        # fe length prefix, plus the padding itself.
-        base = version + b"\x01" + prev \
-            + (0).to_bytes(4, "little") \
-            + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
-            + vout + locktime
-        pad = 1_000_000 - len(base) - 5
-        raw = version + b"\x01" + prev \
-            + (0).to_bytes(4, "little") + b"\xfe" \
-            + pad.to_bytes(4, "little") + b"\x00" * pad \
-            + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
-            + vout + locktime
+        # Pad the outputs so the stripped size is exactly
+        # 1,000,000 (a scriptSig that long would now refuse
+        # on the script-size cap, and an output script over
+        # 20,000 bytes on the parser cap): fifty-one outputs
+        # whose script lengths are solved to land exact.
+        def output(script_len):
+            return (1000).to_bytes(8, "little") + b"\xfd" \
+                + script_len.to_bytes(2, "little") \
+                + b"\x51" * script_len
+        fixed = version + b"\x01" + vin + bytes([51]) + locktime
+        each = (1_000_000 - len(fixed)) // 51
+        last = 1_000_000 - len(fixed) - 50 * each - 11
+        self.assertTrue(0 < last <= 20_000)
+        raw = version + b"\x01" + vin + bytes([51]) \
+            + b"".join(output(each - 11) for _ in range(50)) \
+            + output(last) + locktime
+        self.assertEqual(len(raw), 1_000_000)
         parsed = chainview.parse_raw_tx(
             raw.hex(), _dsha(raw)[::-1].hex())
         self.assertEqual(parsed["size"], 1_000_000)
@@ -2589,7 +2588,15 @@ class TxStatusTest(unittest.TestCase):
         # and a redeemScript whose HASH160 is not the P2SH
         # script hash (or a non-push-only P2SH scriptSig) all
         # read ready too (reproduced 2026-12-14); BIP 16/141
-        # bind those contents by exactly those hashes.
+        # bind those contents by exactly those hashes. Hash
+        # binding still did not judge the consensus size
+        # caps: a 600-byte redeemScript hashing exactly to
+        # the script hash, a scriptSig pushing 600 bytes, and
+        # a Taproot initial stack item of 600 bytes all read
+        # ready too (reproduced 2026-12-14), although no
+        # stack element exceeds 520 bytes
+        # (SCRIPT_ERR_PUSH_SIZE) and no script exceeds
+        # 10,000 (SCRIPT_ERR_SCRIPT_SIZE).
         need = chainview.FUNDING_NEED_SATS
         wallet = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
         p2wpkh = bytes.fromhex(KEY_SCRIPT_HEX)
@@ -2610,7 +2617,7 @@ class TxStatusTest(unittest.TestCase):
                 + b"\x03\x01\x64\x00" \
                 + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
                 + value_in.to_bytes(8, "little") \
-                + bytes([len(prev_script)]) + prev_script \
+                + _varint(len(prev_script)) + prev_script \
                 + (0).to_bytes(4, "little")
             prev_txid = _dsha(prev_raw)[::-1].hex()
             stripped = (2).to_bytes(4, "little") + b"\x01" \
@@ -2749,6 +2756,52 @@ class TxStatusTest(unittest.TestCase):
         refuses(ordinary_p2sh, "empty witness field",
                 script_sig=ordinary_sig, witness=[sig_item])
 
+        # Size caps: a redeemScript is pushed as one stack
+        # element, so 600 bytes refuse however exact the
+        # hash, 520 read ready; another oversize P2SH push
+        # refuses the same way.
+        def pushdata(data):
+            return b"\x4d" + len(data).to_bytes(2, "little") \
+                + data
+        big_redeem = b"\x51" * 600
+        big_p2sh = bytes.fromhex(
+            "a914" + _hash160(big_redeem).hex() + "87")
+        refuses(big_p2sh, "redeemScript itself",
+                script_sig=pushdata(big_redeem))
+        max_redeem = b"\x51" * 520
+        max_p2sh = bytes.fromhex(
+            "a914" + _hash160(max_redeem).hex() + "87")
+        view = utxo_view(*build(
+            max_p2sh, script_sig=pushdata(max_redeem)))
+        self.assertTrue(view["ready"])
+        refuses(ordinary_p2sh, "pushing 600 bytes",
+                script_sig=pushdata(b"\x11" * 600)
+                + ordinary_sig)
+
+        # Legacy scriptSig pushes cap at 520 too, a truncated
+        # push refuses, and the scriptSig itself caps at
+        # 10,000 bytes (exactly 10,000 reads ready).
+        refuses(p2pkh, "pushing 600 bytes",
+                script_sig=pushdata(b"\x11" * 600))
+        view = utxo_view(*build(
+            p2pkh, script_sig=pushdata(b"\x11" * 520)))
+        self.assertTrue(view["ready"])
+        refuses(p2pkh, "truncated push",
+                script_sig=b"\x4d\x58")
+        refuses(p2pkh, "SCRIPT_ERR_SCRIPT_SIZE",
+                script_sig=b"\x00" * 10_001)
+        view = utxo_view(*build(
+            p2pkh, script_sig=b"\x00" * 10_000))
+        self.assertTrue(view["ready"])
+
+        # A prevout scriptPubKey over 10,000 bytes can never
+        # be spent; exactly 10,000 reads ready.
+        refuses(b"\x51" * 10_001, "caps a script at 10000",
+                script_sig=b"\x01\x00")
+        view = utxo_view(*build(
+            b"\x51" * 10_000, script_sig=b"\x01\x00"))
+        self.assertTrue(view["ready"])
+
         # Taproot: any non-empty witness used to pass. BIP
         # 341 defines the stack: annex (last of at least two
         # items opening 0x50) set aside, one remaining item
@@ -2787,6 +2840,33 @@ class TxStatusTest(unittest.TestCase):
             taproot,
             witness=[b"\x51", b"\xc0" + b"\x22" * 64,
                      b"\x50"]))
+        self.assertTrue(view["ready"])
+
+        # Tapscript initial stack items cap at 520 bytes
+        # (BIP 342), annex set aside first; an OP_SUCCESSx
+        # opcode in the tapscript succeeds before the check,
+        # a 0x50 byte inside push data is not that opcode,
+        # and a non-tapscript leaf version is unencumbered.
+        control = b"\xc0" + b"\x22" * 32
+        refuses(taproot, "initial stack carries a 600-byte",
+                witness=[b"\x11" * 600, b"\x51", control])
+        refuses(taproot, "initial stack carries a 600-byte",
+                witness=[b"\x11" * 600, b"\x51", control,
+                         b"\x50\x01"])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x11" * 520, b"\x51", control]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x11" * 600, b"\x50", control]))
+        self.assertTrue(view["ready"])
+        refuses(taproot, "initial stack carries a 600-byte",
+                witness=[b"\x11" * 600, b"\x01\x50", control])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x11" * 600, b"\x51",
+                     b"\xc2" + b"\x22" * 32]))
         self.assertTrue(view["ready"])
 
         # A P2SH-wrapped v1 program is unencumbered under
