@@ -236,6 +236,22 @@
 # proof can bind -- this binds the endpoint to itself, and
 # corroboration stands on the rest.
 #
+# Contents, inclusion, and unspent still did not say a listed
+# coin can be spent yet: a coinbase UTXO carrying exactly the
+# funding need, confirmed 51 blocks deep with contents, inclusion,
+# and unspent all bound, read ready -- but consensus rejects a
+# spend of a coinbase output until the spending block sits at
+# least COINBASE_MATURITY (100) heights above its creation block
+# (bad-txns-premature-spend-of-coinbase), so the funding PSBT
+# would be built on a coin no node accepts yet (reproduced
+# 2026-12-14). A confirmed coinbase UTXO must now carry at least
+# 100 confirmations against that endpoint's own tip (the next
+# block is then a legal spending height), and a coinbase-shaped
+# transaction listed as a mempool UTXO refuses outright -- a
+# coinbase exists only inside a block. Ordinary faucet coins are
+# unaffected: maturity is a coinbase rule, not a confirmation
+# rule for every payment.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -270,6 +286,12 @@ FUNDING_NEED_SATS = COLLATERAL_SATS_PER_WALLET + FEE_BUDGET_SATS  # 241,111
 
 # No address can hold more than the whole supply, on Signet either.
 MAX_MONEY_SATS = 21_000_000 * 100_000_000
+
+# Consensus coinbase maturity: a coinbase output is spendable
+# only in a block at least this many heights above its creation
+# block, i.e. once it carries this many confirmations the next
+# block may spend it.
+COINBASE_MATURITY = 100
 
 
 class ChainViewError(Exception):
@@ -768,7 +790,11 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     fails that endpoint; and every listed UTXO must read unspent
     in its transaction's outspends on that endpoint, so a coin
     already spent (mempool or confirmed) fails that endpoint
-    instead of funding from a stale list. Readiness requires
+    instead of funding from a stale list, and every listed coin
+    must be spendable at that endpoint's tip -- an immature
+    coinbase output (under COINBASE_MATURITY confirmations)
+    fails that endpoint instead of funding from a coin
+    consensus will not let move yet. Readiness requires
     every endpoint to answer and all to agree on the confirmed
     set exactly -- a lone
     or disagreeing answer still reports the conservative
@@ -824,7 +850,7 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
                 fetch, base, label,
                 [(u["block_height"], u["block_hash"])
                  for u in utxos["confirmed"]])
-            bound = _bind_utxos(utxos, address, fetch, base)
+            bound = _bind_utxos(utxos, address, fetch, base, tip)
             views.append({"source": label, "utxos": utxos,
                           "confirmed_sats": total,
                           "tip_height": tip, **bound})
@@ -862,6 +888,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
             conservative["utxo_inclusions_bound"],
         "utxos_unspent_bound":
             conservative["utxos_unspent_bound"],
+        "utxos_mature_bound":
+            conservative["utxos_mature_bound"],
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
@@ -1349,7 +1377,7 @@ def _bind_prevouts(view, fetch, base, txid):
     return bound
 
 
-def _bind_utxos(utxos, address, fetch, base):
+def _bind_utxos(utxos, address, fetch, base, tip):
     """Each UTXO must be an output of the transaction it names.
 
     The raw transaction must hash to the claimed txid and its
@@ -1360,7 +1388,11 @@ def _bind_utxos(utxos, address, fetch, base):
     to that block's header), and every listed UTXO must read
     unspent in its transaction's own outspends on this
     endpoint -- a spent answer (mempool or confirmed) is the
-    endpoint contradicting its UTXO list. Raw transactions,
+    endpoint contradicting its UTXO list. And every listed UTXO
+    must be spendable at `tip`: a coinbase output needs
+    COINBASE_MATURITY confirmations before the next block may
+    spend it, and a coinbase-shaped mempool UTXO is a shape no
+    chain produces. Raw transactions,
     proofs, headers, and outspends are fetched once per
     distinct txid/block however many outputs of it the wallet
     holds. Returns the bound counts: UTXOs bound to contents,
@@ -1370,7 +1402,7 @@ def _bind_utxos(utxos, address, fetch, base):
     script = script_pubkey_hex(address)
     raw_cache, proof_cache, header_cache = {}, {}, {}
     outspends_cache = {}
-    bound = inclusions = unspent = 0
+    bound = inclusions = unspent = mature = 0
     for entry in utxos["confirmed"] + utxos["mempool"]:
         txid = entry["txid"]
         if txid not in raw_cache:
@@ -1391,6 +1423,25 @@ def _bind_utxos(utxos, address, fetch, base):
                 f"{actual['value_sats']} sats); the funding "
                 "input is not the coin the transaction created")
         bound += 1
+        if any(i.get("coinbase")
+               for i in raw_cache[txid]["inputs"]):
+            if "block_height" not in entry:
+                raise ChainViewError(
+                    f"listed utxo {txid}:{entry['vout']} for "
+                    f"{address} is a coinbase output listed as "
+                    "mempool; a coinbase exists only inside a "
+                    "block, so the coin is not there to fund "
+                    "from")
+            confirmations = tip - entry["block_height"] + 1
+            if confirmations < COINBASE_MATURITY:
+                raise ChainViewError(
+                    f"listed utxo {txid}:{entry['vout']} for "
+                    f"{address} is an immature coinbase output "
+                    f"({confirmations} confirmations at tip "
+                    f"{tip}, maturity {COINBASE_MATURITY}); "
+                    "consensus rejects spending it yet, so it "
+                    "cannot fund WP5")
+        mature += 1
         if txid not in outspends_cache:
             outspends_cache[txid] = parse_outspends(
                 fetch(f"{base}/tx/{txid}/outspends"), txid,
@@ -1423,7 +1474,8 @@ def _bind_utxos(utxos, address, fetch, base):
         inclusions += 1
     return {"utxos_bound": bound,
             "utxo_inclusions_bound": inclusions,
-            "utxos_unspent_bound": unspent}
+            "utxos_unspent_bound": unspent,
+            "utxos_mature_bound": mature}
 
 
 def _bind_spenders(view, fetch, base, txid):

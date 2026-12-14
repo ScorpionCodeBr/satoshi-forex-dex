@@ -993,6 +993,27 @@ carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
 mempool.space deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
+Amarração de maturidade de coinbase concluída em 2026-12-14
+(mais 1 teste WP4, 92 no total): conteúdo, inclusão e não
+gasto amarravam a moeda, mas nada perguntava se ela já pode se
+mover — um UTXO de coinbase carregando exatamente a
+necessidade de financiamento, com 51 confirmações, lia pronto
+enquanto o consenso rejeita gastar uma saída de coinbase até o
+bloco do gasto ficar 100 alturas acima do bloco de criação
+(`bad-txns-premature-spend-of-coinbase`), então o PSBT de
+financiamento seria construído sobre uma moeda que nenhum nó
+aceita ainda (reproduzido). Cada UTXO listado agora precisa ser
+gastável na ponta daquele endpoint: uma saída de coinbase
+confirmada precisa de `COINBASE_MATURITY` (100) confirmações,
+um UTXO de mempool em forma de coinbase recusa de imediato, e
+moedas comuns de faucet não são afetadas
+(`utxos_mature_bound` os conta, e o preflight do WP5
+re-deriva a contagem). Checagem ao vivo em 2026-12-14: o
+blockstream.info na ponta 335165/335166 reporta as duas
+carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
+mempool.space deu timeout, exit 3 — o bloqueio do faucet
+continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

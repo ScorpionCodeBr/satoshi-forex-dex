@@ -890,6 +890,24 @@ reports both SFD wallets at 0 sats with 0 bound UTXOs,
 mempool.space timed out, exit 3 -- the faucet blocker is
 unchanged.
 
+Coinbase maturity binding landed 2026-12-14 (1 more WP4 test,
+92 total): contents, inclusion, and unspent bound the coin, but
+nothing asked whether it can move yet -- a coinbase UTXO
+carrying exactly the funding need, 51 confirmations deep, read
+ready while consensus rejects spending a coinbase output until
+the spending block sits 100 heights above its creation block
+(`bad-txns-premature-spend-of-coinbase`), so the funding PSBT
+would be built on a coin no node accepts yet (reproduced).
+Every listed UTXO must now be spendable at that endpoint's own
+tip: a confirmed coinbase output needs `COINBASE_MATURITY`
+(100) confirmations, a coinbase-shaped mempool UTXO refuses
+outright, and ordinary faucet coins are unaffected
+(`utxos_mature_bound` counts them, and the WP5 preflight
+re-derives the count). Live check 2026-12-14: blockstream.info
+at tip 335165/335166 reports both SFD wallets at 0 sats with 0
+bound UTXOs, mempool.space timed out, exit 3 -- the faucet
+blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

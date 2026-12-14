@@ -30,7 +30,7 @@ def _dsha256(data):
 
 
 def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
-                  confirmed=True):
+                  confirmed=True, coinbase=False):
     """Real transactions (and one real block) behind UTXO entries.
 
     specs is a list of transactions, each a list of (address,
@@ -43,9 +43,16 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
     fixture UTXO is proven the same way a live one must be.
     """
     txs = []
-    for outputs in specs:
-        raw = (2).to_bytes(4, "little") + b"\x01" + b"\x00" * 32 \
-            + b"\xff\xff\xff\xff\x00\xff\xff\xff\xff" \
+    for index, outputs in enumerate(specs):
+        # Ordinary faucet-shaped transactions by default (a real
+        # prevout); coinbase=True builds the null-prevout shape
+        # only a block's first transaction may carry.
+        prevout = (b"\x00" * 32 + b"\xff\xff\xff\xff" if coinbase
+                   else _dsha256(b"sfd-fixture-prevout"
+                                 + bytes([index]))
+                   + (0).to_bytes(4, "little"))
+        raw = (2).to_bytes(4, "little") + b"\x01" + prevout \
+            + b"\x00\xff\xff\xff\xff" \
             + bytes([len(outputs)])
         for address, value in outputs:
             script = bytes.fromhex(
@@ -561,6 +568,7 @@ class ChainViewTest(unittest.TestCase):
         self.assertEqual(user["utxos_bound"], 3)
         self.assertEqual(user["utxo_inclusions_bound"], 2)
         self.assertEqual(user["utxos_unspent_bound"], 3)
+        self.assertEqual(user["utxos_mature_bound"], 3)
         self.assertEqual(len(user["mempool_utxos"]), 1)
         self.assertEqual(
             user["script_pubkey_hex"],
@@ -1027,6 +1035,66 @@ class ChainViewTest(unittest.TestCase):
 
 
 
+    def test_immature_coinbase_utxo_never_reads_ready(self):
+        # Contents, inclusion, and unspent bound the coin, but
+        # nothing asked whether it can move yet: a coinbase UTXO
+        # at exactly the funding need, 51 confirmations deep,
+        # read ready (reproduced 2026-12-14) while consensus
+        # rejects spending a coinbase output until the spending
+        # block sits 100 heights above its creation block
+        # (bad-txns-premature-spend-of-coinbase). An immature
+        # coinbase now fails that endpoint; at exactly 100
+        # confirmations the next block may spend it and it reads
+        # ready; a coinbase listed as mempool refuses outright;
+        # an ordinary coin at 1 confirmation is unaffected.
+        need = chainview.FUNDING_NEED_SATS
+
+        def make_fetch(entries, serve, tip, confirmed_sats):
+            claimed = (entries[0]["status"].get("block_hash")
+                       if entries else None)
+
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return tip
+                if "/block-height/" in url:
+                    return claimed
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(confirmed_sats, 0,
+                                      1 if confirmed_sats else 0))
+            return fetch
+
+        (entries,), serve = make_utxo_txs(
+            [[(ADDR, need)]], height=335_000, coinbase=True)
+        for tip in (335_000, 335_050, 335_098):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "immature coinbase"):
+                chainview.address_utxos(
+                    ADDR, fetch=make_fetch(entries, serve, tip,
+                                           need))
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(entries, serve, 335_099, need))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["utxos_mature_bound"], 1)
+
+        (mempool_entries,), mempool_serve = make_utxo_txs(
+            [[(ADDR, need)]], confirmed=False, coinbase=True)
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "coinbase.*mempool"):
+            chainview.address_utxos(
+                ADDR, fetch=make_fetch(mempool_entries,
+                                       mempool_serve, 335_100, 0))
+
+        (ordinary,), ordinary_serve = make_utxo_txs(
+            [[(ADDR, need)]], height=335_100)
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(ordinary, ordinary_serve,
+                                   335_100, need))
+        self.assertTrue(view["ready"])
+
+
 def _dsha(data):
     return hashlib.sha256(hashlib.sha256(data).digest()).digest()
 
@@ -1250,6 +1318,7 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
             return tx_payload(confirmed=False)
         return served
     return fetch
+
 
 
 class TxStatusTest(unittest.TestCase):
