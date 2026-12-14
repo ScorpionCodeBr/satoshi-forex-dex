@@ -663,6 +663,19 @@ do arquivo e do diretório antes de assumir o registro em
 memória. Uma queda no meio da escrita ainda pode rasgar a linha
 final; a carga estrita então recusa o livro-razão inteiro em vez
 de repetir um histórico parcial.
+Portão de forma de caminho no preflight entrou em 2026-12-14
+(1 teste WP4 a mais, 74 no total): o preflight do WP5 julgava a
+chave do oráculo e o livro-razão com `exists()` + `stat()`, que
+seguem links — um symlink para um arquivo de chave 0600 passava
+enquanto o `load_secret` o recusa com `O_NOFOLLOW`, um FIFO em
+modo 0600 passava enquanto o assinante travaria lendo ele, e um
+symlink pendurado no caminho do livro-razão lia como "ausente,
+tudo bem antes da primeira cunhagem" enquanto o primeiro append
+o recusa (tudo reproduzido). As duas checagens agora usam
+`lstat` e recusam symlinks e arquivos não regulares, então o
+preflight espelha os portões de carga/append/assinatura que ele
+representa e não pode chamar o WP5 de pronto em caminhos que
+esses portões vão rejeitar.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API

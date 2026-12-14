@@ -210,6 +210,33 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(check["detail"]["flags"]
                          ["unknown_record_entries"], [1])
 
+    def test_symlinked_or_nonregular_paths_are_not_ready(self):
+        # exists()+stat() follow links: a symlink to a 0600 key
+        # file (and even a FIFO at 0600) passed the oracle-key
+        # check while load_secret refuses the symlink with
+        # O_NOFOLLOW, and a dangling symlink at the ledger path
+        # read as "absent, fine before first mint" while the
+        # first append refuses it (all reproduced 2026-12-14).
+        # Preflight must mirror the gates it stands in for.
+        key_link = Path(self.tmp.name) / "key_link.json"
+        key_link.symlink_to(self.key)
+        self.assertFalse(preflight.check_oracle_key(key_link)["ok"])
+        key_fifo = Path(self.tmp.name) / "key_fifo.json"
+        os.mkfifo(key_fifo, 0o600)
+        self.assertFalse(preflight.check_oracle_key(key_fifo)["ok"])
+        dangling = Path(self.tmp.name) / "dangling.jsonl"
+        dangling.symlink_to(Path(self.tmp.name) / "nowhere.jsonl")
+        check = preflight.check_ledger(str(dangling))
+        self.assertFalse(check["ok"])
+        self.assertIn("symlink", check["detail"])
+        ledger_fifo = Path(self.tmp.name) / "ledger_fifo.jsonl"
+        os.mkfifo(ledger_fifo, 0o600)
+        self.assertFalse(
+            preflight.check_ledger(str(ledger_fifo))["ok"])
+        # The honest shapes still pass.
+        self.assertTrue(preflight.check_oracle_key(self.key)["ok"])
+        self.assertTrue(preflight.check_ledger(self.ledger)["ok"])
+
     def test_oracle_key_missing_or_loose_mode_fails(self):
         missing = preflight.check_oracle_key(
             Path(self.tmp.name) / "nope.json")

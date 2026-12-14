@@ -593,6 +593,17 @@ file and directory before claiming the entry in memory. A
 crash mid-write can still tear the final line; the strict load
 then refuses the whole ledger rather than replaying a partial
 history.
+Preflight path-shape gate landed 2026-12-14 (1 more WP4 test,
+74 total): the WP5 preflight judged the oracle key and the
+ledger with `exists()` + `stat()`, which follow links -- a
+symlink to a 0600 key file passed while `load_secret` refuses
+it with `O_NOFOLLOW`, a FIFO at mode 0600 passed while the
+signer would block reading it, and a dangling symlink at the
+ledger path read as "absent, fine before first mint" while the
+first append refuses it (all reproduced). Both checks now
+`lstat` and refuse symlinks and non-regular files, so preflight
+mirrors the load/append/sign gates it stands in for and cannot
+call WP5 ready on paths those gates will reject.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a

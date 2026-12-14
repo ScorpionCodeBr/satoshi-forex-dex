@@ -34,10 +34,23 @@
 #                 ledger, so a chain-only check could call WP5
 #                 ready on a ledger nothing may act on. Absent is
 #                 fine before the first mint and is reported as
-#                 absent, not as ok.
+#                 absent, not as ok -- but a dangling symlink at
+#                 the ledger path is not absent: exists() follows
+#                 the link and read it as fine-before-first-mint
+#                 while the first append refuses the symlink
+#                 (reproduced 2026-12-14). A symlink or a
+#                 non-regular file (a FIFO would block the load)
+#                 fails here, mirroring the load/append gates.
 #   4. oracle-key the oracle test key file exists outside the repo
 #                 with mode 0600. Existence and mode only: this
-#                 script never reads the secret.
+#                 script never reads the secret. The check is by
+#                 lstat, not exists()+stat(): those follow links,
+#                 so a symlink to a 0600 file -- and even a FIFO
+#                 at mode 0600 -- passed while load_secret
+#                 refuses the symlink with O_NOFOLLOW and would
+#                 block on the FIFO (reproduced 2026-12-14).
+#                 Preflight must not call WP5 ready on a key the
+#                 signer will not load.
 #
 # Fail closed: any check that errors is a failed check with the
 # error in its detail, never a crash and never a silent pass.
@@ -155,9 +168,21 @@ _LEDGER_FLAGS = ("invalid_party_key_vaults",
 
 def check_ledger(ledger_path):
     path = Path(ledger_path)
-    if not path.exists():
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
         return _check("ledger", True,
                       f"absent ({ledger_path}); fine before first mint")
+    except OSError as exc:
+        return _check("ledger", False, f"cannot stat ledger: {exc}")
+    if stat.S_ISLNK(st.st_mode):
+        return _check("ledger", False,
+                      f"ledger path is a symlink ({ledger_path}); "
+                      "the load/append gates refuse it")
+    if not stat.S_ISREG(st.st_mode):
+        return _check("ledger", False,
+                      f"ledger path is not a regular file "
+                      f"({ledger_path})")
     try:
         ledger = lifecycle.Ledger(path)
         status = ledger.status()
@@ -177,10 +202,22 @@ def check_ledger(ledger_path):
 
 def check_oracle_key(key_path=ORACLE_KEY_PATH):
     path = Path(key_path)
-    if not path.exists():
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
         return _check("oracle-key", False,
                       f"absent ({path}); run oracle/attest.py keygen")
-    mode = stat.S_IMODE(path.stat().st_mode)
+    except OSError as exc:
+        return _check("oracle-key", False,
+                      f"cannot stat oracle key: {exc}")
+    if stat.S_ISLNK(st.st_mode):
+        return _check("oracle-key", False,
+                      f"oracle key path is a symlink ({path}); "
+                      "load_secret refuses it (O_NOFOLLOW)")
+    if not stat.S_ISREG(st.st_mode):
+        return _check("oracle-key", False,
+                      f"oracle key path is not a regular file ({path})")
+    mode = stat.S_IMODE(st.st_mode)
     if mode != 0o600:
         return _check("oracle-key", False,
                       f"mode {oct(mode)} != 0o600 ({path}); chmod 600")

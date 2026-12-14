@@ -269,6 +269,15 @@ prototype/
   re-reads disk and refuses from stale state, writes one
   `O_APPEND|O_NOFOLLOW` line (new ledger 0600), and fsyncs file
   and directory before claiming the entry.
+  Preflight path-shape gate 2026-12-14 (74 WP4 tests):
+  `preflight.py` judged the oracle key and ledger with
+  `exists()` + `stat()`, which follow links -- a symlink to a
+  0600 key passed while `load_secret` refuses it
+  (`O_NOFOLLOW`), a FIFO at 0600 passed while the signer would
+  block on it, and a dangling symlink at the ledger path read
+  as "absent" while the first append refuses it (all
+  reproduced); both checks now `lstat` and refuse symlinks and
+  non-regular files.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
