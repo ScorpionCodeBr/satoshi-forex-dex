@@ -442,6 +442,22 @@ prototype/
   its own gate, the pair is the WP5 pair, no shared input
   outpoint, no chained leg; the same funding transaction at two
   vouts stays legitimate.
+- **Funding+setup pair gates done 2026-12-14**
+  (`sfd-vault/src/tx.rs::verify_funding_psbt_setup_pair` +
+  `verify_final_funding_setup_pair`, 1 test — 90 Rust total): the
+  funding pair gate never saw the setups and the setup pair gate
+  accepted any distinct outpoints, so a SATUSD grid pre-signed
+  against the SATEUR funding output (and vice versa) passed every
+  gate (reproduced). Both vaults share one aggregate key, so the
+  swapped output carries the right script — only the amount
+  differs (222,222 vs 240,000 sats) — and the BIP 341 sighash
+  commits to the prevout amount, so every CET and the refund
+  would fail at consensus with the collateral locked and no
+  protocol exit. The combined gates run the funding pair gate,
+  bind each setup to output 0 of its own leg's funding
+  transaction, and run the setup pair gate against the funding
+  plans' terms, at both the PSBT (pre-signing) and finalized
+  (pre-broadcast) stages.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects

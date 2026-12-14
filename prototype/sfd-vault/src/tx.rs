@@ -4305,6 +4305,93 @@ pub fn verify_pubnonce_pair(
     Ok(())
 }
 
+/// The binding neither pair gate could see: a setup's CET grid and
+/// refund spend `setup.funding_outpoint`, and the funding gates
+/// prove output 0 of the funding transaction is this vault's
+/// `2 * C` output — but nothing compared the two. The setup pair
+/// gate accepts any distinct outpoints (it cannot prove they
+/// exist), and the funding pair gate never sees the setups, so a
+/// SATUSD grid pre-signed against the SATEUR funding output (and
+/// vice versa), or against an outpoint no funding transaction
+/// creates, passed every gate. Both vaults share one aggregate
+/// key, so the swapped output even carries the right script —
+/// only the amount differs (222,222 vs 240,000 sats), and the
+/// BIP 341 sighash commits to the prevout amount, so every CET
+/// and the refund would fail at consensus and the collateral
+/// would sit in the funding output with no protocol exit, only
+/// a cooperative re-sign either party could refuse. The setup
+/// must spend exactly output 0 of its own leg's funding
+/// transaction — the output `funding_psbt` fixes.
+fn check_setup_spends_funding_output(
+    name: &str,
+    setup: &PresignedSetup,
+    funding_txid: bitcoin::Txid,
+) -> Result<(), TxError> {
+    let expected = OutPoint::new(funding_txid, 0);
+    if setup.funding_outpoint != expected {
+        return Err(TxError::InvalidTransaction(format!(
+            "{name} setup does not spend its funding output: the \
+             CET grid and refund spend {}, but this leg's funding \
+             transaction creates the vault output at {expected}; \
+             pre-signed exits against any other outpoint can never \
+             spend the funded collateral",
+            setup.funding_outpoint
+        )));
+    }
+    Ok(())
+}
+
+/// Pre-signing gate for the whole WP5 pair, funding and exits
+/// together: each funding PSBT passes `verify_funding_psbt_pair`,
+/// each setup spends output 0 of its own leg's funding
+/// transaction (`check_setup_spends_funding_output`), and the
+/// setups pass `verify_presigned_setup_pair` against the funding
+/// plans' terms — so terms, funding transaction, and pre-signed
+/// exits cannot be cross-wired between the SATUSD and SATEUR
+/// legs. Run before either wallet signs either PSBT. Signs and
+/// broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_funding_psbt_setup_pair(
+    first_psbt: &Psbt,
+    first: &VaultFundingPlan,
+    first_setup: &PresignedSetup,
+    second_psbt: &Psbt,
+    second: &VaultFundingPlan,
+    second_setup: &PresignedSetup,
+) -> Result<(), TxError> {
+    verify_funding_psbt_pair(first_psbt, first, second_psbt, second)?;
+    check_setup_spends_funding_output("first", first_setup, first_psbt.unsigned_tx.compute_txid())?;
+    check_setup_spends_funding_output(
+        "second",
+        second_setup,
+        second_psbt.unsigned_tx.compute_txid(),
+    )?;
+    verify_presigned_setup_pair(first.terms, first_setup, second.terms, second_setup)
+}
+
+/// Pre-broadcast gate for the whole WP5 pair: the finalized
+/// funding transactions pass `verify_final_funding_tx_pair`, each
+/// setup spends output 0 of its own leg's finalized funding
+/// transaction, and the setups pass `verify_presigned_setup_pair`
+/// against the funding plans' terms. The last check before
+/// either funding transaction is broadcast — after broadcast, a
+/// grid pre-signed against the wrong outpoint cannot be repaired
+/// without the counterparty's cooperation. Broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_final_funding_setup_pair(
+    first_tx: &Transaction,
+    first: &VaultFundingPlan,
+    first_setup: &PresignedSetup,
+    second_tx: &Transaction,
+    second: &VaultFundingPlan,
+    second_setup: &PresignedSetup,
+) -> Result<(), TxError> {
+    verify_final_funding_tx_pair(first_tx, first, second_tx, second)?;
+    check_setup_spends_funding_output("first", first_setup, first_tx.compute_txid())?;
+    check_setup_spends_funding_output("second", second_setup, second_tx.compute_txid())?;
+    verify_presigned_setup_pair(first.terms, first_setup, second.terms, second_setup)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8672,6 +8759,181 @@ mod tests {
         let mut eur_tampered = eur_setup.clone();
         eur_tampered.presigned[120].fee_sats += 1;
         assert!(verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_tampered).is_err());
+    }
+
+    #[test]
+    fn funding_setup_pair_gates_refuse_exits_bound_to_the_wrong_funding_output() {
+        // Premise (reproduced 2026-12-14): the funding pair gate
+        // never saw the setups and the setup pair gate accepted
+        // any distinct outpoints, so a SATUSD grid pre-signed
+        // against the SATEUR funding output (and vice versa)
+        // passed every gate. Both vaults share one aggregate key,
+        // so the swapped output carries the right script — only
+        // the amount differs (222,222 vs 240,000 sats) — and the
+        // BIP 341 sighash commits to the prevout amount, so every
+        // CET and the refund would fail at consensus with the
+        // collateral locked and no protocol exit. The combined
+        // gates bind each setup to output 0 of its own leg's
+        // funding transaction.
+        fn build_setup(
+            terms: &VaultTerms,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seed_byte: u8,
+        ) -> PresignedSetup {
+            let funding = funding_for(terms);
+            let oracle_pk = pubkey_of(&secret(3));
+            let oracle_nonce_pk = pubkey_of(&secret(nonce_byte));
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &oracle_pk,
+                &oracle_nonce_pk,
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seed_byte; 32],
+                [seed_byte.wrapping_add(1); 32],
+            )
+            .expect("grid pre-signs");
+            let (refund, refund_sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                outpoint,
+                &funding,
+                1_800_000_000,
+                100,
+                100,
+                [seed_byte.wrapping_add(2); 32],
+                [seed_byte.wrapping_add(3); 32],
+            )
+            .expect("refund co-signs");
+            PresignedSetup {
+                presigned,
+                refund,
+                refund_sig,
+                oracle_pk,
+                oracle_nonce_pk,
+                funding_outpoint: outpoint,
+                fee_sats: 200,
+                refund_locktime: 1_800_000_000,
+                user_fee_sats: 100,
+                hp_fee_sats: 100,
+            }
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let (user_sk, hp_sk) = (secret(11), secret(12));
+        let user_change = change_script(0x33);
+        let hp_change = change_script(0x44);
+        let usd_user = owned_p2wpkh_input(&user_sk, 0x71, 200_000);
+        let usd_hp = owned_p2tr_input(&hp_sk, 0x72, usd.collateral_sats + 20_500);
+        let eur_user = owned_p2wpkh_input(&user_sk, 0x73, 200_000);
+        let eur_hp = owned_p2tr_input(&hp_sk, 0x74, eur.collateral_sats + 20_500);
+        let usd_plan = VaultFundingPlan {
+            terms: &usd,
+            internal: &internal,
+            user_inputs: std::slice::from_ref(&usd_user),
+            hp_inputs: std::slice::from_ref(&usd_hp),
+            user_change_script: &user_change,
+            hp_change_script: &hp_change,
+            user_fee_sats: 500,
+            hp_fee_sats: 500,
+        };
+        let eur_plan = VaultFundingPlan {
+            terms: &eur,
+            internal: &internal,
+            user_inputs: std::slice::from_ref(&eur_user),
+            hp_inputs: std::slice::from_ref(&eur_hp),
+            user_change_script: &user_change,
+            hp_change_script: &hp_change,
+            user_fee_sats: 500,
+            hp_fee_sats: 500,
+        };
+        let build = |plan: &VaultFundingPlan| {
+            funding_psbt(
+                plan.terms,
+                plan.internal,
+                plan.user_inputs,
+                plan.hp_inputs,
+                plan.user_change_script,
+                plan.hp_change_script,
+                plan.user_fee_sats,
+                plan.hp_fee_sats,
+            )
+            .expect("funding PSBT builds")
+        };
+        let usd_psbt = build(&usd_plan);
+        let eur_psbt = build(&eur_plan);
+        let usd_outpoint = OutPoint::new(usd_psbt.unsigned_tx.compute_txid(), 0);
+        let eur_outpoint = OutPoint::new(eur_psbt.unsigned_tx.compute_txid(), 0);
+        assert_ne!(usd_outpoint, eur_outpoint);
+
+        // Clean pair: each setup bound to its own funding output
+        // passes both combined gates, PSBT and finalized.
+        let usd_setup = build_setup(&usd, 4, usd_outpoint, 0xe1);
+        let eur_setup = build_setup(&eur, 5, eur_outpoint, 0xf1);
+        verify_funding_psbt_setup_pair(
+            &usd_psbt, &usd_plan, &usd_setup, &eur_psbt, &eur_plan, &eur_setup,
+        )
+        .expect("clean funding+setup pair verifies");
+        let mut usd_tx = usd_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut usd_tx, &usd_user, &usd_hp, &user_sk, &hp_sk);
+        let mut eur_tx = eur_psbt.unsigned_tx.clone();
+        sign_final_funding(&mut eur_tx, &eur_user, &eur_hp, &user_sk, &hp_sk);
+        verify_final_funding_setup_pair(
+            &usd_tx, &usd_plan, &usd_setup, &eur_tx, &eur_plan, &eur_setup,
+        )
+        .expect("clean finalized funding+setup pair verifies");
+
+        // Swapped binding: each grid pre-signed against the other
+        // vault's funding output. Premise: the funding pair gate
+        // and the setup pair gate each pass on their own — only
+        // the combined gates see the cross-wiring.
+        let usd_setup_swapped = build_setup(&usd, 4, eur_outpoint, 0xe5);
+        let eur_setup_swapped = build_setup(&eur, 5, usd_outpoint, 0xf5);
+        verify_funding_psbt_pair(&usd_psbt, &usd_plan, &eur_psbt, &eur_plan)
+            .expect("funding pair alone passes");
+        verify_presigned_setup_pair(&usd, &usd_setup_swapped, &eur, &eur_setup_swapped)
+            .expect("setup pair alone passes");
+        let err = verify_funding_psbt_setup_pair(
+            &usd_psbt,
+            &usd_plan,
+            &usd_setup_swapped,
+            &eur_psbt,
+            &eur_plan,
+            &eur_setup_swapped,
+        )
+        .expect_err("swapped funding binding refused before signing");
+        assert!(err.to_string().contains("does not spend"), "{err}");
+        let err = verify_final_funding_setup_pair(
+            &usd_tx,
+            &usd_plan,
+            &usd_setup_swapped,
+            &eur_tx,
+            &eur_plan,
+            &eur_setup_swapped,
+        )
+        .expect_err("swapped funding binding refused before broadcast");
+        assert!(err.to_string().contains("does not spend"), "{err}");
+
+        // Right transaction, wrong output: output 1 is the user's
+        // change, not the vault.
+        let eur_setup_change = build_setup(&eur, 5, OutPoint::new(eur_outpoint.txid, 1), 0xf9);
+        assert!(verify_funding_psbt_setup_pair(
+            &usd_psbt,
+            &usd_plan,
+            &usd_setup,
+            &eur_psbt,
+            &eur_plan,
+            &eur_setup_change,
+        )
+        .is_err());
     }
 
     #[test]
