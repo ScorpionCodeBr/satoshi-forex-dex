@@ -1093,6 +1093,28 @@ pair gate, binds each roll leg to its own leg's completed CET
 txid), and runs the roll pair gate, returning both reopened
 terms — checked before either CET is broadcast.
 
+Rolls and the reopened vaults' exits are gated together too,
+2026-12-14 (`tx.rs::verify_signed_roll_setup_pair`, 1 test — 92
+Rust total): a roll is the reopened vault's funding transaction
+(output 0 is the new `2 * C` aggregate output), so the funding
+invariant — never fund the 2-of-2 without its exits pre-signed
+against that exact outpoint — applies again at the roll. The
+roll pair gate returned the reopened terms but never saw their
+setups, and the setup pair gate accepted any distinct
+outpoints, so reopened grids pre-signed against each other's
+roll output, or against the withdrawal output instead of the
+reopened vault, passed every gate (reproduced: both pair gates
+pass on the swapped binding). Both reopened vaults share one
+aggregate key — only the amount differs (202,020 vs 218,180
+sats at the +10% step) — and the BIP 341 sighash commits to
+the prevout amount, so every reopened CET and refund would
+fail at consensus with the rolled collateral locked and no
+protocol exit. The combined gate runs the roll pair gate,
+binds each reopened setup to output 0 of its own leg's roll
+transaction, and runs the setup pair gate against the reopened
+terms the rolls re-derive, returning both reopened terms —
+checked before either roll is broadcast.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1313,7 +1335,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1 (91 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1, signed-roll+reopened-setup pair gate passes 1 (92 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

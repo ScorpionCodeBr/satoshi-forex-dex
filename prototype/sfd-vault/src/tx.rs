@@ -4483,6 +4483,50 @@ pub fn verify_final_funding_setup_pair(
     verify_presigned_setup_pair(first.terms, first_setup, second.terms, second_setup)
 }
 
+/// Pre-broadcast gate for the WP6 roll pair and the reopened
+/// vaults' pre-signed exits together. A roll is the reopened
+/// vault's funding transaction: output 0 is the new `2 * C`
+/// aggregate output, so the funding invariant — never fund the
+/// 2-of-2 without its exits already pre-signed against that
+/// exact outpoint — applies again at the roll. Neither existing
+/// gate could see the binding: the roll pair gate returns the
+/// reopened terms but never sees their setups, and the setup
+/// pair gate accepts any distinct outpoints it cannot prove
+/// exist, so a reopened SATUSD grid pre-signed against the
+/// SATEUR roll's output (and vice versa), or against the
+/// withdrawal output instead of the reopened vault, passed
+/// every gate. Both reopened vaults share one aggregate key, so
+/// the swapped output carries the right script — only the
+/// amount differs (202,020 vs 218,180 sats at the +10% step) —
+/// and the BIP 341 sighash commits to the prevout amount, so
+/// every reopened CET and refund would fail at consensus with
+/// the rolled collateral locked and no protocol exit, only a
+/// cooperative re-sign either party could refuse. The rolls
+/// pass `verify_signed_roll_pair`, each reopened setup spends
+/// output 0 of its own leg's roll transaction, and the setups
+/// pass `verify_presigned_setup_pair` against the reopened
+/// terms the rolls re-derive — so a setup built for other
+/// reopened terms (another entry price or `created_at`, hence
+/// another vault id) is refused too. Run before either roll is
+/// broadcast. Returns both reopened terms, in the order the
+/// legs were handed in. Broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_signed_roll_setup_pair(
+    first_roll_tx: &Transaction,
+    first_roll: &VaultRollPlan,
+    first_setup: &PresignedSetup,
+    second_roll_tx: &Transaction,
+    second_roll: &VaultRollPlan,
+    second_setup: &PresignedSetup,
+) -> Result<(VaultTerms, VaultTerms), TxError> {
+    let (first_reopened, second_reopened) =
+        verify_signed_roll_pair(first_roll_tx, first_roll, second_roll_tx, second_roll)?;
+    check_setup_spends_funding_output("first", first_setup, first_roll_tx.compute_txid())?;
+    check_setup_spends_funding_output("second", second_setup, second_roll_tx.compute_txid())?;
+    verify_presigned_setup_pair(&first_reopened, first_setup, &second_reopened, second_setup)?;
+    Ok((first_reopened, second_reopened))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8953,6 +8997,171 @@ mod tests {
         )
         .expect_err("wrong-fee roll refused");
         assert!(err.to_string().contains("CET fee"), "{err}");
+    }
+
+    #[test]
+    fn signed_roll_setup_pair_refuses_reopened_exits_bound_to_the_wrong_roll() {
+        // Premise: a roll is the reopened vault's funding
+        // transaction, but the roll pair gate never saw the
+        // reopened setups and the setup pair gate accepted any
+        // distinct outpoints, so reopened grids pre-signed
+        // against each other's roll output passed every gate.
+        // Both reopened vaults share one aggregate key — only
+        // the amount differs (202,020 vs 218,180 sats) — and the
+        // BIP 341 sighash commits to the prevout amount, so
+        // every reopened CET and refund would fail at consensus
+        // with the rolled collateral locked and no protocol
+        // exit. The combined gate binds each reopened setup to
+        // output 0 of its own leg's roll, against the reopened
+        // terms the roll re-derives.
+        fn build_setup(
+            terms: &VaultTerms,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seed_byte: u8,
+        ) -> PresignedSetup {
+            let funding = funding_for(terms);
+            let oracle_pk = pubkey_of(&secret(3));
+            let oracle_nonce_pk = pubkey_of(&secret(nonce_byte));
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &oracle_pk,
+                &oracle_nonce_pk,
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seed_byte; 32],
+                [seed_byte.wrapping_add(1); 32],
+            )
+            .expect("reopened grid pre-signs");
+            let (refund, refund_sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                outpoint,
+                &funding,
+                1_800_604_800,
+                100,
+                100,
+                [seed_byte.wrapping_add(2); 32],
+                [seed_byte.wrapping_add(3); 32],
+            )
+            .expect("reopened refund co-signs");
+            PresignedSetup {
+                presigned,
+                refund,
+                refund_sig,
+                oracle_pk,
+                oracle_nonce_pk,
+                funding_outpoint: outpoint,
+                fee_sats: 200,
+                refund_locktime: 1_800_604_800,
+                user_fee_sats: 100,
+                hp_fee_sats: 100,
+            }
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let created = usd.created_at + 604_800;
+        // Step 120 is the +10% row: both rolls are the
+        // withdrawal shape, naming distinct CET txids.
+        let usd_cet_txid = Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xc1; 32]));
+        let eur_cet_txid = Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xc2; 32]));
+        let roll = |terms: &VaultTerms, cet_txid: Txid| {
+            sign_roll_withdraw_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                120,
+                cet_txid,
+                200,
+                created,
+                200,
+            )
+            .expect("withdrawal roll signs")
+        };
+        let (usd_roll, reopened_usd) = roll(&usd, usd_cet_txid);
+        let (eur_roll, reopened_eur) = roll(&eur, eur_cet_txid);
+        assert_eq!(reopened_usd.collateral_sats, 101_010);
+        assert_eq!(reopened_eur.collateral_sats, 109_090);
+        let usd_plan = VaultRollPlan {
+            terms: &usd,
+            step: 120,
+            cet_txid: usd_cet_txid,
+            cet_fee_sats: 200,
+            topup: None,
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let eur_plan = VaultRollPlan {
+            terms: &eur,
+            step: 120,
+            cet_txid: eur_cet_txid,
+            cet_fee_sats: 200,
+            topup: None,
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let usd_outpoint = OutPoint::new(usd_roll.compute_txid(), 0);
+        let eur_outpoint = OutPoint::new(eur_roll.compute_txid(), 0);
+
+        // Clean pair: each reopened setup bound to output 0 of
+        // its own leg's roll passes, in either order.
+        let usd_setup = build_setup(&reopened_usd, 4, usd_outpoint, 0xa5);
+        let eur_setup = build_setup(&reopened_eur, 5, eur_outpoint, 0xb5);
+        let (got_usd, got_eur) = verify_signed_roll_setup_pair(
+            &usd_roll, &usd_plan, &usd_setup, &eur_roll, &eur_plan, &eur_setup,
+        )
+        .expect("clean roll+reopened-setup pair verifies");
+        assert_eq!(got_usd.vault_id, reopened_usd.vault_id);
+        assert_eq!(got_eur.vault_id, reopened_eur.vault_id);
+        verify_signed_roll_setup_pair(
+            &eur_roll, &eur_plan, &eur_setup, &usd_roll, &usd_plan, &usd_setup,
+        )
+        .expect("clean roll+reopened-setup pair verifies in reverse order");
+
+        // Swapped binding: each reopened grid pre-signed
+        // against the other leg's roll output. Premise: the
+        // roll pair gate and the setup pair gate each pass on
+        // their own — only the combined gate sees it.
+        let usd_setup_swapped = build_setup(&reopened_usd, 4, eur_outpoint, 0xa9);
+        let eur_setup_swapped = build_setup(&reopened_eur, 5, usd_outpoint, 0xb9);
+        verify_signed_roll_pair(&usd_roll, &usd_plan, &eur_roll, &eur_plan)
+            .expect("roll pair alone passes (the premise)");
+        verify_presigned_setup_pair(
+            &reopened_usd,
+            &usd_setup_swapped,
+            &reopened_eur,
+            &eur_setup_swapped,
+        )
+        .expect("reopened setup pair alone passes (the premise)");
+        let err = verify_signed_roll_setup_pair(
+            &usd_roll,
+            &usd_plan,
+            &usd_setup_swapped,
+            &eur_roll,
+            &eur_plan,
+            &eur_setup_swapped,
+        )
+        .expect_err("swapped reopened binding refused");
+        assert!(err.to_string().contains("does not spend"), "{err}");
+
+        // Right roll, wrong output: output 1 is the HP
+        // withdrawal, not the reopened vault.
+        let eur_setup_withdrawal =
+            build_setup(&reopened_eur, 5, OutPoint::new(eur_outpoint.txid, 1), 0xbd);
+        assert!(verify_signed_roll_setup_pair(
+            &usd_roll,
+            &usd_plan,
+            &usd_setup,
+            &eur_roll,
+            &eur_plan,
+            &eur_setup_withdrawal,
+        )
+        .is_err());
     }
 
     #[test]

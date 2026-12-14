@@ -42,7 +42,7 @@ pub use tx::{
     verify_final_funding_tx_pair, verify_funding_psbt, verify_funding_psbt_pair,
     verify_funding_psbt_setup_pair, verify_presigned_cets, verify_presigned_setup_pair,
     verify_pubnonce_pair, verify_signed_refund, verify_signed_roll, verify_signed_roll_pair,
-    verify_signed_roll_withdraw, FundingInput, PresignedCet, PresignedSetup, RollParty, TxError,
-    VaultCetPlan, VaultFundingPlan, VaultPartialSignatures, VaultPubNonces, VaultRefundPlan,
-    VaultRollPlan, VaultSigningSession, P2TR_DUST_SATS,
+    verify_signed_roll_setup_pair, verify_signed_roll_withdraw, FundingInput, PresignedCet,
+    PresignedSetup, RollParty, TxError, VaultCetPlan, VaultFundingPlan, VaultPartialSignatures,
+    VaultPubNonces, VaultRefundPlan, VaultRollPlan, VaultSigningSession, P2TR_DUST_SATS,
 };

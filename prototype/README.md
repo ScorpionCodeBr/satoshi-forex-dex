@@ -471,6 +471,23 @@ prototype/
   completed-CET pair gate, binds each roll leg to its own leg's
   completed CET (same vault, step, CET fee, exact txid), and
   runs the roll pair gate, before either CET is broadcast.
+- **Signed-roll+reopened-setup pair gate done 2026-12-14**
+  (`sfd-vault/src/tx.rs::verify_signed_roll_setup_pair`, 1 test
+  — 92 Rust total): a roll is the reopened vault's funding
+  transaction (output 0 is the new `2 * C` aggregate output),
+  but the roll pair gate never saw the reopened setups and the
+  setup pair gate accepted any distinct outpoints, so reopened
+  grids pre-signed against each other's roll output, or
+  against the withdrawal output, passed every gate
+  (reproduced). Both reopened vaults share one aggregate key —
+  only amounts differ (202,020 vs 218,180 sats at +10%) — and
+  the BIP 341 sighash commits to prevout amounts, so every
+  reopened CET and refund would fail at consensus with the
+  rolled collateral locked and no protocol exit. The combined
+  gate runs the roll pair gate, binds each reopened setup to
+  output 0 of its own leg's roll, and runs the setup pair gate
+  against the reopened terms the rolls re-derive, before
+  either roll is broadcast.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects
