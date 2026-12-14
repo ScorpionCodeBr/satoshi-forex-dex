@@ -624,6 +624,29 @@ disagreeing answer reports the conservative set but never reads
 ready. Live check 2026-12-14: both wallets corroborated at 0
 confirmed sats, exit 3 -- the faucet blocker is unchanged.
 
+Corroborated transaction view landed 2026-12-14 (3 more WP4
+tests, 78 total): WP5 acceptance must verify every txid through
+the public API and, before a CET or refund broadcast, that the
+funding output is still unspent (the Rust completed-transaction
+gates explicitly do not check that), but no tool read a
+transaction at all -- `cli.py chain-tx` was not a command, so
+the only route was eyeballing an explorer (reproduced).
+`chainview.tx_status` asks every endpoint for the transaction,
+its outspends, and the tip height; the answer must name the
+txid asked for, inputs must be distinct non-self outpoints, the
+fee must re-derive exactly as inputs minus outputs, outspends
+must cover exactly the outputs (a mempool spend counts as
+spent, a self-spender refuses), and confirmations re-derive as
+tip minus block height plus one. Readiness requires every
+endpoint to answer and agree on the canonical view exactly, the
+transaction confirmed, and any `--require-unspent-vout` output
+(0 for a vault funding output) unspent; a lone or disagreeing
+answer reports the conservative view, never ready. Live check
+2026-12-14: a real Signet transaction at tip 335117 read
+corroborated by both endpoints, 1 confirmation, fee 17 sats
+re-derived, output 0 unspent, exit 0; both SFD wallets remain
+at 0 sats, so the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

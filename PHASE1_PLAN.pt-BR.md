@@ -699,6 +699,32 @@ pronto. Checagem ao vivo em 2026-12-14: as duas carteiras
 corroboradas em 0 sats confirmados, exit 3 — o bloqueio do
 faucet continua o mesmo.
 
+Visão corroborada de transação entrou em 2026-12-14 (3 testes
+WP4 a mais, 78 no total): o aceite do WP5 precisa verificar
+cada txid pela API pública e, antes de transmitir um CET ou
+reembolso, que a saída de financiamento continua não gasta (os
+portões Rust de transação completa explicitamente não checam
+isso), mas nenhuma ferramenta lia uma transação — `cli.py
+chain-tx` não era um comando, então a única rota era olhar um
+explorador (reproduzido). O `chainview.tx_status` pergunta a
+cada endpoint pela transação, seus outspends e a altura da
+ponta; a resposta deve nomear o txid pedido, os inputs devem
+ser outpoints distintos e não da própria transação, a taxa deve
+re-derivar exatamente como inputs menos outputs, os outspends
+devem cobrir exatamente os outputs (um gasto em mempool conta
+como gasto, um gastador que é a própria transação recusa) e as
+confirmações re-derivam como ponta menos altura do bloco mais
+um. Pronto exige que cada endpoint responda e concorde
+exatamente na visão canônica, a transação confirmada e qualquer
+output de `--require-unspent-vout` (0 para a saída de
+financiamento de um cofre) não gasto; uma resposta única ou
+divergente reporta a visão conservadora, nunca pronto.
+Checagem ao vivo em 2026-12-14: uma transação real da Signet na
+ponta 335117 leu corroborada pelos dois endpoints, 1
+confirmação, taxa de 17 sats re-derivada, output 0 não gasto,
+exit 0; as duas carteiras do SFD continuam em 0 sats, então o
+bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

@@ -103,6 +103,14 @@ def main(argv=None):
                        default=chainview.DEFAULT_ADDRESSES["sfd-user"])
     utxos.add_argument("--hp-address",
                        default=chainview.DEFAULT_ADDRESSES["sfd-hp"])
+    tx = sub.add_parser(
+        "chain-tx",
+        help="corroborated Signet transaction view: confirmation, "
+             "fee re-derivation, outspends (WP5 acceptance)")
+    tx.add_argument("txid", help="64-hex transaction id")
+    tx.add_argument("--require-unspent-vout", type=int, default=None,
+                    help="exit 0 only if this output is also "
+                         "unspent (0 for a vault funding output)")
 
     for name in ("settle", "roll"):
         cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
@@ -128,6 +136,12 @@ def main(argv=None):
         if args.cmd == "chain-utxos":
             result = chainview.utxo_status(
                 {"sfd-user": args.user_address, "sfd-hp": args.hp_address})
+            _print(result)
+            return 0 if result["ready"] else 3
+        if args.cmd == "chain-tx":
+            result = chainview.tx_status(
+                args.txid,
+                require_unspent_vout=args.require_unspent_vout)
             _print(result)
             return 0 if result["ready"] else 3
         ledger = lifecycle.Ledger(args.ledger)

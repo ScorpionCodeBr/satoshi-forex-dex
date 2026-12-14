@@ -75,6 +75,21 @@
 # UTXOs are reported (intersection of what endpoints see) but
 # never count toward readiness. Disagreement can only block.
 #
+# The same gap existed after broadcast: WP5 acceptance must verify
+# every txid through the public API and, before a CET or refund is
+# broadcast, that the funding output is still unspent (the Rust
+# completed-transaction gates say explicitly that they do not
+# check that) -- but no tool read a transaction at all, so the
+# operator's only route was eyeballing an explorer (reproduced
+# 2026-12-14: `cli.py chain-tx` was not a command). tx_status
+# below is that read: every endpoint is asked for the transaction,
+# its outspends, and the tip height; the fee must re-derive from
+# inputs minus outputs, confirmations from tip minus block
+# height, and all endpoints must agree on the canonical view
+# exactly before it reads corroborated. A lone or disagreeing
+# (e.g. still-mempool on one endpoint) answer reports the
+# conservative view but never reads ready.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -623,3 +638,252 @@ def utxo_status(addresses=None, fetch=None, endpoints=ENDPOINTS):
             seen[outpoint] = name
     return {"wallets": wallets,
             "ready": all(w["ready"] for w in wallets.values())}
+
+
+# A funding/CET transaction is small (154 vB signed), but the read
+# must not assume the operator only ever asks about those: cap at
+# the UTXO read's bound, still finite.
+MAX_TX_RESPONSE_BYTES = 1024 * 1024
+MAX_TX_IO = 10_000
+
+
+def _is_int(value, lo, hi):
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and lo <= value <= hi
+
+
+def _parse_tx_status(status, txid):
+    if not isinstance(status, dict) \
+            or not isinstance(status.get("confirmed"), bool):
+        raise ChainViewError(f"bad tx status for {txid}: {status!r}")
+    if not status["confirmed"]:
+        if set(status) != {"confirmed"}:
+            raise ChainViewError(
+                f"unconfirmed tx carries block fields for {txid}")
+        return {"confirmed": False}
+    if set(status) != {"confirmed", "block_height", "block_hash",
+                       "block_time"} \
+            or not _is_int(status["block_height"], 0, 10_000_000) \
+            or not _is_hex64(status["block_hash"]) \
+            or not _is_int(status["block_time"], 1, 2**32 - 1):
+        raise ChainViewError(f"bad confirmed tx status for {txid}")
+    return {"confirmed": True,
+            "block_height": status["block_height"],
+            "block_hash": status["block_hash"],
+            "block_time": status["block_time"]}
+
+
+def _parse_script_value(entry, txid, what):
+    script = entry.get("scriptpubkey") if isinstance(entry, dict) \
+        else None
+    if not isinstance(script, str) or len(script) % 2 \
+            or len(script) > 20_000 or any(
+                c not in "0123456789abcdef" for c in script) \
+            or not _is_int(entry.get("value"), 0, MAX_MONEY_SATS):
+        raise ChainViewError(
+            f"bad {what} script/value for {txid}: {entry!r}")
+    address = entry.get("scriptpubkey_address")
+    if address is not None and not isinstance(address, str):
+        raise ChainViewError(f"bad {what} address for {txid}")
+    return {"scriptpubkey": script, "value_sats": entry["value"],
+            "address": address}
+
+
+def parse_tx(payload, txid):
+    """Validate an Esplora /tx payload; return the canonical view.
+
+    The answer must name the txid asked for, inputs must be
+    distinct outpoints that are not the transaction itself, and
+    the claimed fee must re-derive exactly as inputs minus
+    outputs (coinbase excepted: no prevouts, fee zero) -- a fee
+    taken on trust is how a shaved settlement reads as agreed.
+    """
+    if not _is_hex64(txid):
+        raise ChainViewError(f"not a canonical txid: {txid!r}")
+    if not isinstance(payload, dict) or payload.get("txid") != txid:
+        raise ChainViewError(f"tx payload mismatch for {txid}")
+    if not _is_int(payload.get("version"), 1, 3) \
+            or not _is_int(payload.get("locktime"), 0, 2**32 - 1) \
+            or not _is_int(payload.get("size"), 1, 4_000_000) \
+            or not _is_int(payload.get("weight"), 1, 4_000_000) \
+            or payload["weight"] < payload["size"] \
+            or not _is_int(payload.get("fee"), 0, MAX_MONEY_SATS):
+        raise ChainViewError(f"bad tx header fields for {txid}")
+    vin, vout = payload.get("vin"), payload.get("vout")
+    if not isinstance(vin, list) or not 1 <= len(vin) <= MAX_TX_IO \
+            or not isinstance(vout, list) \
+            or not 1 <= len(vout) <= MAX_TX_IO:
+        raise ChainViewError(f"bad vin/vout for {txid}")
+    inputs, seen, coinbase = [], set(), False
+    for entry in vin:
+        if not isinstance(entry, dict) \
+                or not _is_int(entry.get("sequence"), 0, 2**32 - 1) \
+                or not isinstance(entry.get("is_coinbase"), bool):
+            raise ChainViewError(f"bad vin entry for {txid}")
+        if entry["is_coinbase"]:
+            if coinbase or len(vin) != 1 \
+                    or entry.get("prevout") is not None:
+                raise ChainViewError(f"bad coinbase vin for {txid}")
+            coinbase = True
+            inputs.append({"coinbase": True,
+                           "sequence": entry["sequence"]})
+            continue
+        prev_txid, prev_vout = entry.get("txid"), entry.get("vout")
+        if not _is_hex64(prev_txid) or prev_txid == txid \
+                or not _is_int(prev_vout, 0, 2**32 - 1) \
+                or (prev_txid, prev_vout) in seen:
+            raise ChainViewError(
+                f"bad or duplicate vin outpoint for {txid}")
+        seen.add((prev_txid, prev_vout))
+        inputs.append(dict(
+            {"txid": prev_txid, "vout": prev_vout,
+             "sequence": entry["sequence"]},
+            **_parse_script_value(entry.get("prevout"), txid,
+                                  "prevout")))
+    outputs = [_parse_script_value(entry, txid, "vout")
+               for entry in vout]
+    total_out = sum(o["value_sats"] for o in outputs)
+    if total_out > MAX_MONEY_SATS:
+        raise ChainViewError(f"outputs above total supply for {txid}")
+    if coinbase:
+        if payload["fee"] != 0:
+            raise ChainViewError(f"coinbase fee nonzero for {txid}")
+        total_in = None
+    else:
+        total_in = sum(i["value_sats"] for i in inputs)
+        if total_in > MAX_MONEY_SATS \
+                or total_in - total_out != payload["fee"]:
+            raise ChainViewError(
+                f"fee does not re-derive for {txid}: inputs "
+                f"{total_in} - outputs {total_out} != "
+                f"{payload['fee']}")
+    return {"txid": txid, "version": payload["version"],
+            "locktime": payload["locktime"],
+            "size": payload["size"], "weight": payload["weight"],
+            "fee_sats": payload["fee"],
+            "total_in_sats": total_in, "total_out_sats": total_out,
+            "inputs": inputs, "outputs": outputs,
+            "status": _parse_tx_status(payload.get("status"), txid)}
+
+
+def parse_outspends(payload, txid, output_count):
+    """Validate an Esplora /tx/<txid>/outspends payload.
+
+    Exactly one entry per output: unspent is exactly
+    {"spent": false}; spent names the spender txid/input and its
+    status. A spender that is the transaction itself is a cycle
+    no chain produces. Mempool spends count as spent -- a funding
+    output with a mempool CET against it is not unspent.
+    """
+    if not isinstance(payload, list) \
+            or len(payload) != output_count:
+        raise ChainViewError(
+            f"outspends for {txid} do not cover {output_count} "
+            "outputs")
+    view = []
+    for entry in payload:
+        if not isinstance(entry, dict) \
+                or not isinstance(entry.get("spent"), bool):
+            raise ChainViewError(f"bad outspend for {txid}")
+        if not entry["spent"]:
+            if set(entry) != {"spent"}:
+                raise ChainViewError(
+                    f"unspent outspend carries spender for {txid}")
+            view.append({"spent": False})
+            continue
+        if set(entry) != {"spent", "txid", "vin", "status"} \
+                or not _is_hex64(entry["txid"]) \
+                or entry["txid"] == txid \
+                or not _is_int(entry["vin"], 0, MAX_TX_IO):
+            raise ChainViewError(f"bad spender for {txid}")
+        view.append({"spent": True, "spender_txid": entry["txid"],
+                     "spender_vin": entry["vin"],
+                     "status": _parse_tx_status(entry["status"],
+                                                 txid)})
+    return view
+
+
+def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
+              require_unspent_vout=None):
+    """Corroborated transaction view for WP5 acceptance.
+
+    Every endpoint is asked for the transaction, its outspends,
+    and the tip height; per endpoint confirmations re-derive as
+    tip - block_height + 1 (a tip below the block fails that
+    endpoint). "ready" requires every endpoint to answer and all
+    to agree on the canonical view exactly, the transaction
+    confirmed, and -- when require_unspent_vout names an output
+    (0 for a vault funding output) -- that output unspent on the
+    agreed view. Disagreement or a lone answer reports the
+    conservative (fewest-confirmations) view, never ready.
+    """
+    if not _is_hex64(txid):
+        raise ChainViewError(f"not a canonical txid: {txid!r}")
+    if require_unspent_vout is not None and not _is_int(
+            require_unspent_vout, 0, MAX_TX_IO):
+        raise ChainViewError(
+            f"bad --require-unspent-vout: {require_unspent_vout!r}")
+    _check_endpoints(endpoints)
+    if fetch is None:
+        def fetch(url):
+            cap = MAX_TX_RESPONSE_BYTES if "/tx/" in url \
+                else MAX_RESPONSE_BYTES
+            return _fetch_json(url, max_bytes=cap)
+    errors, views = [], []
+    for label, base in endpoints:
+        try:
+            view = parse_tx(fetch(f"{base}/tx/{txid}"), txid)
+            view["outspends"] = parse_outspends(
+                fetch(f"{base}/tx/{txid}/outspends"), txid,
+                len(view["outputs"]))
+            tip = fetch(f"{base}/blocks/tip/height")
+            if not _is_int(tip, 0, 10_000_000):
+                raise ChainViewError(
+                    f"{label} tip height is not an integer: "
+                    f"{tip!r}")
+            view["tip_height"] = tip
+            if view["status"]["confirmed"]:
+                if tip < view["status"]["block_height"]:
+                    raise ChainViewError(
+                        f"{label} tip {tip} below block height "
+                        f"{view['status']['block_height']} for "
+                        f"{txid}")
+                view["confirmations"] = \
+                    tip - view["status"]["block_height"] + 1
+            else:
+                view["confirmations"] = 0
+            view["source"] = label
+            views.append(view)
+        except Exception as exc:  # network, HTTP, JSON, shape
+            errors.append(f"{label}: {exc}")
+    if not views:
+        raise ChainViewError(
+            f"no Signet API answered tx {txid} "
+            f"({'; '.join(errors)})")
+    canonical = [{k: v for k, v in view.items()
+                  if k not in ("source", "tip_height",
+                               "confirmations")}
+                 for view in views]
+    agree = all(c == canonical[0] for c in canonical)
+    corroborated = agree and len(views) == len(endpoints)
+    if not agree:
+        errors.append("endpoints disagree on the transaction view")
+    conservative = min(views, key=lambda v: v["confirmations"])
+    if require_unspent_vout is not None \
+            and require_unspent_vout >= len(conservative["outputs"]):
+        raise ChainViewError(
+            f"vout {require_unspent_vout} does not exist on "
+            f"{txid} ({len(conservative['outputs'])} outputs)")
+    result = dict(conservative)
+    result["sources"] = {v["source"]: v["confirmations"]
+                         for v in views}
+    result["tip_heights"] = {v["source"]: v["tip_height"]
+                             for v in views}
+    result["corroborated"] = corroborated
+    result["endpoint_errors"] = errors
+    result["ready"] = corroborated \
+        and conservative["status"]["confirmed"] \
+        and (require_unspent_vout is None
+             or not conservative["outspends"]
+             [require_unspent_vout]["spent"])
+    return result

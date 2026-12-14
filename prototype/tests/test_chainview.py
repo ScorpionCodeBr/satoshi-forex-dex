@@ -510,5 +510,110 @@ class ChainViewTest(unittest.TestCase):
                 fetch=make_fetch(hp_utxos=[utxo("a", need)]))
 
 
+TXID = "c" * 64
+
+
+def tx_payload(confirmed=True, fee=1_000, block_height=100):
+    status = ({"confirmed": True, "block_height": block_height,
+               "block_hash": "d" * 64, "block_time": 1_700_000_000}
+              if confirmed else {"confirmed": False})
+    return {
+        "txid": TXID, "version": 2, "locktime": 0, "size": 154,
+        "weight": 616, "fee": fee,
+        "vin": [{"txid": "a" * 64, "vout": 0, "sequence": 0xFFFFFFFD,
+                 "is_coinbase": False,
+                 "prevout": {"scriptpubkey": "0014" + "11" * 20,
+                             "scriptpubkey_address": ADDR,
+                             "value": 223_222}}],
+        "vout": [{"scriptpubkey": "5120" + "22" * 32,
+                  "value": 222_222},
+                 {"scriptpubkey": "0014" + "33" * 20,
+                  "scriptpubkey_address": ADDR, "value": 0}],
+        "status": status}
+
+
+def tx_fetch(tx=None, outspends=None, tip=105, down=None,
+             mempool_on=None):
+    def fetch(url):
+        if down and down in url:
+            raise OSError("timed out")
+        if url.endswith("/blocks/tip/height"):
+            return tip
+        if url.endswith("/outspends"):
+            return ([{"spent": False}, {"spent": False}]
+                    if outspends is None else outspends)
+        if mempool_on and mempool_on in url:
+            return tx_payload(confirmed=False)
+        return tx_payload() if tx is None else tx
+    return fetch
+
+
+class TxStatusTest(unittest.TestCase):
+    def test_corroborated_confirmed_unspent_funding_output_ready(self):
+        view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                   require_unspent_vout=0)
+        self.assertTrue(view["ready"])
+        self.assertTrue(view["corroborated"])
+        self.assertEqual(view["confirmations"], 6)  # 105-100+1
+        self.assertEqual(view["fee_sats"], 1_000)
+        self.assertEqual(view["sources"],
+                         {"blockstream.info": 6, "mempool.space": 6})
+        # A mempool spend against the funding output is spent.
+        spent = [{"spent": True, "txid": "e" * 64, "vin": 0,
+                  "status": {"confirmed": False}},
+                 {"spent": False}]
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(outspends=spent),
+            require_unspent_vout=0)
+        self.assertTrue(view["corroborated"])
+        self.assertFalse(view["ready"])
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "does not exist"):
+            chainview.tx_status(TXID, fetch=tx_fetch(),
+                                require_unspent_vout=2)
+
+    def test_lone_or_disagreeing_endpoint_never_ready(self):
+        view = chainview.tx_status(TXID,
+                                   fetch=tx_fetch(down="mempool"))
+        self.assertEqual(view["confirmations"], 6)
+        self.assertFalse(view["ready"])
+        # One endpoint still sees it in mempool: conservative view
+        # is the unconfirmed one, disagreement named.
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(mempool_on="mempool"))
+        self.assertEqual(view["confirmations"], 0)
+        self.assertFalse(view["status"]["confirmed"])
+        self.assertFalse(view["ready"])
+        self.assertTrue(any("disagree" in e
+                            for e in view["endpoint_errors"]))
+
+    def test_malformed_tx_payloads_fail_closed(self):
+        bad_fee = tx_payload(fee=999)
+        dup_vin = tx_payload()
+        dup_vin["vin"] = dup_vin["vin"] * 2
+        wrong_id = dict(tx_payload(), txid="f" * 64)
+        for bad in (bad_fee, dup_vin, wrong_id,
+                    dict(tx_payload(), fee=True),
+                    dict(tx_payload(),
+                         status={"confirmed": False,
+                                 "block_height": 1})):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_tx(bad, TXID)
+        for bad in ([{"spent": False}],
+                    [{"spent": False, "txid": "e" * 64},
+                     {"spent": False}],
+                    [{"spent": True, "txid": TXID, "vin": 0,
+                      "status": {"confirmed": False}},
+                     {"spent": False}]):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_outspends(bad, TXID, 2)
+        # Tip below the block, and an uppercase txid, refuse.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.tx_status(TXID, fetch=tx_fetch(tip=99))
+        with self.assertRaises(chainview.ChainViewError):
+            chainview.tx_status(TXID.upper(), fetch=tx_fetch())
+
+
 if __name__ == "__main__":
     unittest.main()

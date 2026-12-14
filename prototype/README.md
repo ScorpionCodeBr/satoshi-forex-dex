@@ -289,6 +289,18 @@ prototype/
   from the address, reports mempool UTXOs (intersection) without
   counting them, and refuses an outpoint claimed by both
   wallets. Live: both wallets corroborated at 0 sats, exit 3.
+  Corroborated transaction view 2026-12-14 (78 WP4 tests): WP5
+  must verify every txid and that the funding output is still
+  unspent before a CET/refund broadcast, but no tool read a
+  transaction (`chain-tx` was not a command; reproduced);
+  `cli.py chain-tx <txid> [--require-unspent-vout 0]` now asks
+  every endpoint for tx + outspends + tip, re-derives the fee
+  (inputs minus outputs) and confirmations (tip minus block
+  height plus one), and reads ready only when all endpoints
+  agree exactly, the tx is confirmed, and the named output is
+  unspent (mempool spends count as spent). Live: a real Signet
+  tx at tip 335117 corroborated by both endpoints, exit 0;
+  SFD wallets still 0 sats.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

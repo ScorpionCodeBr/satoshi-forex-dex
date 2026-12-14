@@ -151,7 +151,13 @@ once coins arrive is signing it in both wallets
 finalized transaction with `verify_final_funding_tx` (agreed tx
 re-derived, every witness checked — never broadcast a finalizer
 return that has not passed it), broadcasting via
-the public API, and the CET broadcast — a finalized CET received
+the public API, verifying each broadcast txid with
+`python3 cli.py chain-tx <txid>` (exit 0 only when both
+endpoints agree exactly and the tx is confirmed; fee and
+confirmations re-derived, never eyeballed on an explorer) and,
+before any CET/refund broadcast, `chain-tx <funding-txid>
+--require-unspent-vout 0` proving the funding output is still
+unspent, and the CET broadcast — a finalized CET received
 from the counterparty (or another machine) must first pass
 `verify_completed_cet` for the attested step (agreed CET
 re-derived, witness checked — never broadcast a settlement hex
