@@ -49,6 +49,17 @@
 # bases are refused, so one endpoint listed twice is not
 # corroboration either.
 #
+# And the read itself is bounded and pinned to the endpoint asked:
+# the fetch used to follow redirects and read the body unbounded, so
+# a 30x to another host serving a plausible funded payload answered
+# as the named endpoint, and a 5 MiB body was buffered whole before
+# any content gate ran (both reproduced 2026-12-14; the live address
+# payload is 272 bytes). Redirects now refuse, the final URL must be
+# the URL asked, the body is chunk-read under a 64 KiB cap and a
+# total deadline (the socket timeout alone is per-recv, so a
+# slow-drip could hold the funding gate open indefinitely), and
+# invalid UTF-8 refuses instead of replacement-decoding.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -61,6 +72,7 @@
 # use; the endpoint counts as not answering, never as funded.
 
 import json
+import time
 import urllib.request
 
 ENDPOINTS = (
@@ -194,9 +206,52 @@ def strict_json_loads(text, what="endpoint payload"):
         raise ChainViewError(f"{what} is not valid JSON: {exc}") from exc
 
 
+# Live address payload measured 2026-12-14: 272 bytes from both
+# endpoints. The shape is fixed (two stat blocks), so 64 KiB is
+# generous headroom, not a tight fit.
+MAX_RESPONSE_BYTES = 64 * 1024
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    # A redirect is a different answerer than the endpoint named in
+    # "sources"; refusing surfaces as an HTTPError, i.e. that
+    # endpoint did not answer.
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _fetch_json(url, timeout=15):
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return strict_json_loads(resp.read().decode())
+    deadline = time.monotonic() + timeout
+    with _OPENER.open(url, timeout=timeout) as resp:
+        if resp.geturl() != url:
+            raise ChainViewError(
+                f"endpoint answered from {resp.geturl()!r}, "
+                f"not {url!r}; refusing")
+        chunks, total = [], 0
+        while True:
+            if time.monotonic() > deadline:
+                raise ChainViewError(
+                    f"endpoint body exceeded {timeout}s total; "
+                    "refusing a slow-drip answer")
+            chunk = resp.read1(8192) if hasattr(resp, "read1") \
+                else resp.read(8192)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_RESPONSE_BYTES:
+                raise ChainViewError(
+                    f"endpoint body over {MAX_RESPONSE_BYTES} bytes; "
+                    "refusing")
+            chunks.append(chunk)
+    try:
+        text = b"".join(chunks).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ChainViewError(f"endpoint body is not UTF-8: {exc}") \
+            from exc
+    return strict_json_loads(text)
 
 
 def _balance(stats):

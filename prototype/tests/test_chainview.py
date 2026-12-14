@@ -24,6 +24,45 @@ def payload(address=ADDR, chain=(0, 0, 0), mempool=(0, 0, 0)):
             "mempool_stats": stats(mempool)}
 
 
+class Resp(io.BytesIO):
+    """Fake HTTP response: bytes plus the final URL it came from."""
+
+    def __init__(self, body, url):
+        super().__init__(body)
+        self._url = url
+
+    def geturl(self):
+        return self._url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class stub_opener:
+    """Replace chainview's opener with one serving handler(url)."""
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def __enter__(self):
+        self.real = chainview._OPENER
+        handler = self.handler
+
+        class Opener:
+            def open(self, url, timeout=15):
+                return handler(url)
+
+        chainview._OPENER = Opener()
+        return self
+
+    def __exit__(self, *exc):
+        chainview._OPENER = self.real
+        return False
+
+
 class ChainViewTest(unittest.TestCase):
     def test_funding_need_matches_phase1_plan(self):
         # 111,111 (SATUSD) + 120,000 (SATEUR) collateral + 10,000 fees.
@@ -310,29 +349,48 @@ class ChainViewTest(unittest.TestCase):
                     "{not json"):
             with self.assertRaises(chainview.ChainViewError, msg=bad):
                 chainview.strict_json_loads(bad)
-        # Through the real fetch path (urlopen stubbed): the
+        # Through the real fetch path (opener stubbed): the
         # ambiguous payload is an endpoint error, never a view.
-        real_urlopen = chainview.urllib.request.urlopen
-
-        class Resp(io.BytesIO):
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                return False
-
-        chainview.urllib.request.urlopen = \
-            lambda url, timeout=15: Resp(ambiguous.encode())
-        try:
+        with stub_opener(lambda url: Resp(ambiguous.encode(), url)):
             with self.assertRaisesRegex(chainview.ChainViewError,
                                         "no Signet API answered"):
                 chainview.address_status(ADDR)
-        finally:
-            chainview.urllib.request.urlopen = real_urlopen
         # A clean payload still parses through the strict load.
         view = chainview.parse_address_stats(
             chainview.strict_json_loads(json.dumps(payload())), ADDR)
         self.assertEqual(view["confirmed_sats"], 0)
+
+
+    def test_fetch_is_bounded_and_pinned_to_the_endpoint_asked(self):
+        # The fetch followed redirects and read unbounded: another
+        # host could answer as the named endpoint, and a 5 MiB body
+        # buffered whole before any content gate (reproduced
+        # 2026-12-14; live payload 272 bytes). Oversized, slow-drip,
+        # wrong-final-URL, and non-UTF-8 bodies are endpoint errors,
+        # never a balance; a clean payload still reads.
+        url = f"{chainview.ENDPOINTS[0][1]}/address/{ADDR}"
+        good = json.dumps(payload()).encode()
+        with stub_opener(lambda u: Resp(good, u)):
+            self.assertEqual(chainview._fetch_json(url)["address"], ADDR)
+        big = b'{"pad":"' + b"A" * (chainview.MAX_RESPONSE_BYTES + 1) \
+            + b'"}'
+        for body, final in ((big, url),
+                            (good, "https://example.invalid/address"),
+                            (b"\xff\xfe{}", url)):
+            with stub_opener(lambda u, b=body, f=final: Resp(b, f)):
+                with self.assertRaises(chainview.ChainViewError):
+                    chainview._fetch_json(url)
+
+        class Drip(Resp):
+            def read1(self, _n=-1):
+                import time
+                time.sleep(0.02)
+                return b" "
+
+        with stub_opener(lambda u: Drip(b"", u)):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "slow-drip"):
+                chainview._fetch_json(url, timeout=0.01)
 
 
 if __name__ == "__main__":

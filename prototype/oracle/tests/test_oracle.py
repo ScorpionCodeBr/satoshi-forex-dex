@@ -3,6 +3,7 @@
 # (shapes captured 2026-12-11) and through a real `attest` run
 # recorded in ../RUNBOOK.md.
 
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -361,6 +362,64 @@ class RoundTest(unittest.TestCase):
             # is the strict parse no longer refuses the file.
             self.assertIn(attest.cmd_verify(Args()), (0, 1))
 
+
+
+class HttpGetTest(unittest.TestCase):
+    def test_fetch_is_bounded_and_pinned_to_the_venue_asked(self):
+        # The feed fetch followed redirects and read unbounded: a
+        # 30x to another host attested under the named venue, and a
+        # 5 MiB body buffered whole (reproduced 2026-12-14; largest
+        # live body 57,176 bytes, no venue redirects). Oversized,
+        # slow-drip, wrong-final-URL, and non-UTF-8 bodies fail the
+        # source; a clean body still reads.
+        url = oracle._URLS["btc_usd_kraken"]
+
+        class Resp(io.BytesIO):
+            def __init__(self, body, final):
+                super().__init__(body)
+                self._final = final
+
+            def geturl(self):
+                return self._final
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def stub(handler):
+            real = oracle._OPENER
+
+            class Opener:
+                def open(self, req, timeout=15):
+                    return handler(req.full_url)
+
+            oracle._OPENER = Opener()
+            return real
+
+        real = stub(lambda u: Resp(b'{"last":"1"}', u))
+        try:
+            self.assertEqual(oracle._http_get(url), '{"last":"1"}')
+            big = b"A" * (oracle.MAX_RESPONSE_BYTES + 1)
+            for body, final in ((big, url),
+                                (b"{}", "https://example.invalid/x"),
+                                (b"\xff\xfe", url)):
+                stub(lambda u, b=body, f=final: Resp(b, f))
+                with self.assertRaises((ValueError, UnicodeDecodeError)):
+                    oracle._http_get(url)
+
+            class Drip(Resp):
+                def read1(self, _n=-1):
+                    import time
+                    time.sleep(0.02)
+                    return b" "
+
+            stub(lambda u: Drip(b"", u))
+            with self.assertRaisesRegex(ValueError, "slow-drip"):
+                oracle._http_get(url, timeout=0.01)
+        finally:
+            oracle._OPENER = real
 
 if __name__ == "__main__":
     unittest.main()

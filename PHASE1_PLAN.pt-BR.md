@@ -104,7 +104,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida, verificação do PSBT de financiamento recebido (construído, 67 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 35 testes)
+    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 36 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
     runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 10 testes)
 ```
@@ -1140,6 +1140,29 @@ precisa ser o próprio par do WP5, as transações precisam ser
 distintas, não compartilhar nenhum outpoint de entrada, e
 nenhuma pode gastar uma saída da outra; a mesma transação de
 financiamento em dois vouts diferentes continua legítima.
+
+As leituras de rede agora são limitadas e fixadas, 2026-12-14
+(`prototype/chainview.py`, `prototype/oracle/oracle.py`,
+`scripts/check_signet_env.py`; 70 testes WP4 + 36 do oráculo):
+os três buscadores seguiam redirects e liam corpos sem limite,
+então um 30x para outro host servindo um payload financiado ou
+um preço plausível respondia sob o nome do endpoint ou da
+praça, e um corpo de 5 MiB era bufferizado inteiro antes de
+qualquer portão de conteúdo rodar (ambos reproduzidos). Os
+corpos vivos medidos nesse dia são minúsculos — 272 bytes para
+o payload de um endereço nos dois endpoints Signet, 57.176
+bytes para o maior feed do oráculo (OHLC de 1 minuto da
+Kraken), 6 bytes para a altura da ponta — e nenhuma praça ou
+endpoint redireciona. Redirects agora recusam, a URL final
+precisa ser a URL pedida, e os corpos são lidos em pedaços sob
+tetos (64 KiB na visão de cadeia, 1 MiB no oráculo, 64 bytes na
+ponta) com prazo total, já que o timeout do socket sozinho é
+por recebimento e um gotejamento lento poderia segurar o
+portão de financiamento ou a rodada do oráculo abertos
+indefinidamente. UTF-8 inválido recusa em vez de decodificar
+com substituição. Reverificação ao vivo depois da mudança: os
+dois endpoints continuam corroborando as duas carteiras em 0
+sats confirmados, faltando 241.111 em cada uma.
 
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,

@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
 
 REQUIRED_TOOLS = ("bitcoind", "bitcoin-cli", "cargo", "rustc")
@@ -55,11 +56,43 @@ def find_tool(name):
     return None, None
 
 
+# A tip height is a few digits (6 bytes live, 2026-12-14). The
+# probe used to follow redirects and read unbounded, so another
+# host could answer as the named API and an endless body buffered
+# whole; now redirects refuse, the final URL must be the URL
+# asked, and the body is chunk-read under a 64-byte cap and a
+# total deadline. Any failure is still just None.
+MAX_TIP_BYTES = 64
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def probe_url(url, timeout=10):
     """Tip height as int, or None when the endpoint does not answer."""
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return int(resp.read().decode().strip())
+        deadline = time.monotonic() + timeout
+        with _OPENER.open(url, timeout=timeout) as resp:
+            if resp.geturl() != url:
+                return None
+            chunks, total = [], 0
+            while True:
+                if time.monotonic() > deadline:
+                    return None
+                chunk = resp.read1(1024) if hasattr(resp, "read1") \
+                    else resp.read(1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_TIP_BYTES:
+                    return None
+                chunks.append(chunk)
+        return int(b"".join(chunks).decode().strip())
     except Exception:
         return None
 
@@ -170,9 +203,17 @@ def self_test():
     # A local HTTP server answers a tip height; a dead port returns None.
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == "/redir":
+                self.send_response(302)
+                self.send_header("Location", "/height")
+                self.end_headers()
+                return
             self.send_response(200)
             self.end_headers()
-            self.wfile.write(b"334559\n")
+            if self.path == "/big":
+                self.wfile.write(b"9" * 100000)
+            else:
+                self.wfile.write(b"334559\n")
 
         def log_message(self, *args):
             pass
@@ -183,6 +224,10 @@ def self_test():
     try:
         port = server.server_address[1]
         assert probe_url(f"http://127.0.0.1:{port}/height") == 334559
+        # A redirect to the same height is another answerer: None.
+        assert probe_url(f"http://127.0.0.1:{port}/redir") is None
+        # An oversized body is not a tip height: None, not buffered.
+        assert probe_url(f"http://127.0.0.1:{port}/big") is None
     finally:
         server.shutdown()
     assert probe_url("http://127.0.0.1:1/height", timeout=2) is None

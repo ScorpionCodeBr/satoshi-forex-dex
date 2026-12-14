@@ -100,10 +100,54 @@ _CANDLE_URLS = {
 }
 
 
+# The feed read is bounded and pinned to the venue asked: it used
+# to follow redirects and read the body unbounded, so a 30x to
+# another host serving a plausible print attested under the named
+# venue, and a 5 MiB body was buffered whole before any parser ran
+# (both reproduced 2026-12-14). Live bodies measured that day: the
+# largest is the Kraken 1-minute OHLC at 57,176 bytes, tickers and
+# the ECB daily XML are under 2 KiB, and none of the venues
+# redirects. Redirects now refuse (the source counts as failed,
+# never as a price), the final URL must be the URL asked, and the
+# body is chunk-read under a 1 MiB cap and a total deadline (the
+# socket timeout alone is per-recv, so a slow-drip could hold the
+# round open indefinitely). Invalid UTF-8 refuses (strict decode).
+MAX_RESPONSE_BYTES = 1024 * 1024
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _http_get(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": "sfd-oracle/0.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8")
+    deadline = time.monotonic() + timeout
+    with _OPENER.open(req, timeout=timeout) as resp:
+        if resp.geturl() != url:
+            raise ValueError(
+                f"feed answered from {resp.geturl()!r}, not {url!r}; "
+                "refusing")
+        chunks, total = [], 0
+        while True:
+            if time.monotonic() > deadline:
+                raise ValueError(
+                    f"feed body exceeded {timeout}s total; refusing "
+                    "a slow-drip answer")
+            chunk = resp.read1(8192) if hasattr(resp, "read1") \
+                else resp.read(8192)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_RESPONSE_BYTES:
+                raise ValueError(
+                    f"feed body over {MAX_RESPONSE_BYTES} bytes; "
+                    "refusing")
+            chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8")
 
 
 def strict_json_loads(text, what="feed payload"):

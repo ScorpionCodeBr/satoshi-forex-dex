@@ -100,7 +100,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: vault terms, CET grid, MuSig2 keys, adaptor signatures, CET builder, funding PSBT, refund tx, whole-grid CET pre-signing, received-set verification, CET completion, roll builder/signer + received-roll verification, received funding-PSBT verification (built, 67 tests)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # prototype status + numbers
-    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 35 tests)
+    oracle/                              # WP3: attestation service + DLC announcement/reveal (built 2026-12-11/13, 36 tests)
     cli.py lifecycle.py tests/           # WP4: lifecycle driver + ledger (built 2026-12-11/12, 26 tests, dry-run only)
     runbook.md preflight.py              # WP7: operator runbook + WP5 preflight (drafted 2026-12-12, 10 tests)
 ```
@@ -1030,6 +1030,26 @@ secret-free gate, the pair must be the WP5 pair itself, the
 transactions must be distinct, share no input outpoint, and
 neither may spend an output of the other; the same funding
 transaction at two different vouts stays legitimate.
+
+The network reads are now bounded and pinned, 2026-12-14
+(`prototype/chainview.py`, `prototype/oracle/oracle.py`,
+`scripts/check_signet_env.py`; 70 WP4 + 36 oracle tests): all
+three fetchers followed redirects and read bodies unbounded, so
+a 30x to another host serving a plausible funded payload or
+price print answered under the named endpoint or venue, and a
+5 MiB body buffered whole before any content gate ran (both
+reproduced). Live bodies measured that day are tiny — 272 bytes
+for an address payload from both Signet endpoints, 57,176 bytes
+for the largest oracle feed (Kraken 1-minute OHLC), 6 bytes for a
+tip height — and no venue or endpoint redirects. Redirects now
+refuse, the final URL must be the URL asked, and bodies are
+chunk-read under caps (64 KiB chain view, 1 MiB oracle, 64 bytes
+tip) with a total deadline, since the socket timeout alone is
+per-recv and a slow-drip could hold the funding gate or the
+oracle round open indefinitely. Invalid UTF-8 refuses instead of
+replacement-decoding. Live re-check after the change: both
+endpoints still corroborate both wallets at 0 confirmed sats,
+shortfall 241,111 each.
 
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,

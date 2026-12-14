@@ -442,6 +442,16 @@ prototype/
   its own gate, the pair is the WP5 pair, no shared input
   outpoint, no chained leg; the same funding transaction at two
   vouts stays legitimate.
+- **Bounded, pinned network reads done 2026-12-14**
+  (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
+  70 WP4 + 36 oracle tests): all three fetchers followed redirects
+  and read unbounded — another host could answer as the named
+  endpoint/venue and a 5 MiB body buffered whole (reproduced; live
+  bodies 272 B / 57,176 B / 6 B, no redirects). Redirects refuse,
+  final URL must match the URL asked, chunk-read caps (64 KiB /
+  1 MiB / 64 B) plus a total deadline against slow-drip, invalid
+  UTF-8 refuses. Both endpoints still corroborate both wallets at
+  0, shortfall 241,111 each.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If
