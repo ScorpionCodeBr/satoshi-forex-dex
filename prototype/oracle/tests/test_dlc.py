@@ -241,6 +241,90 @@ class AttestationTest(unittest.TestCase):
                 # Refused before the burn/reveal: file untouched.
                 self.assertEqual(registry.read_text(), text)
 
+    def test_burn_is_durable_exclusive_and_never_follows_symlinks(self):
+        # The burn used to write through a predictable
+        # "<registry>.tmp" with no lock and no fsync (reproduced
+        # 2026-12-14): a planted symlink there was followed, its
+        # target overwritten, and the registry left as a symlink
+        # to the target; two concurrent attestations could both
+        # read the empty book and both reveal under one nonce;
+        # and a power loss after the rename could resurrect the
+        # pre-burn book. Each ends in a second reveal, which
+        # recovers the oracle key.
+        import os
+        import stat
+        import threading
+        from unittest import mock
+
+        ann = announcement()
+        with tempfile.TemporaryDirectory() as tmp:
+            victim = Path(tmp) / "victim.txt"
+            victim.write_text("important")
+            registry = Path(tmp) / "used.json"
+            os.symlink(victim, str(registry) + ".tmp")
+            real_fsync = os.fsync
+            with mock.patch.object(dlc.os, "fsync",
+                                   wraps=real_fsync) as fsync:
+                dlc.attest(ann, secret(3), secret(4), step=120,
+                           price_bps=11_000, user_sats=101_010,
+                           hp_sats=121_212,
+                           registry_path=str(registry))
+            # Temp file and directory both fsynced before the
+            # reveal is computed, the planted symlink's target
+            # untouched, and the registry a regular 0600 file.
+            self.assertGreaterEqual(fsync.call_count, 2)
+            self.assertEqual(victim.read_text(), "important")
+            self.assertFalse(registry.is_symlink())
+            self.assertEqual(
+                stat.S_IMODE(registry.stat().st_mode), 0o600)
+            with self.assertRaises(dlc.NonceReuseError):
+                dlc.attest(ann, secret(3), secret(4), step=121,
+                           price_bps=11_050, user_sats=100_553,
+                           hp_sats=121_669,
+                           registry_path=str(registry))
+        # A registry that is itself a symlink refuses outright:
+        # the book checked must be the book that persists.
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "elsewhere.json"
+            target.write_text('{"used_nonce_pubkeys": {}}')
+            registry = Path(tmp) / "used.json"
+            os.symlink(target, registry)
+            with self.assertRaises(ValueError):
+                dlc.attest(ann, secret(3), secret(4), step=120,
+                           price_bps=11_000, user_sats=101_010,
+                           hp_sats=121_212,
+                           registry_path=str(registry))
+            self.assertEqual(target.read_text(),
+                             '{"used_nonce_pubkeys": {}}')
+        # Concurrent attestations under one nonce: exactly one
+        # reveal, the other refused -- never both.
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = f"{tmp}/used.json"
+            barrier = threading.Barrier(2)
+            outcomes = []
+
+            def reveal(step, bps, user, hp):
+                barrier.wait()
+                try:
+                    dlc.attest(ann, secret(3), secret(4), step=step,
+                               price_bps=bps, user_sats=user,
+                               hp_sats=hp, registry_path=registry)
+                    outcomes.append("revealed")
+                except dlc.NonceReuseError:
+                    outcomes.append("refused")
+
+            threads = [threading.Thread(
+                           target=reveal,
+                           args=(120, 11_000, 101_010, 121_212)),
+                       threading.Thread(
+                           target=reveal,
+                           args=(121, 11_050, 100_553, 121_669))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(sorted(outcomes), ["refused", "revealed"])
+
     def test_two_reveals_would_recover_the_oracle_key(self):
         # Why the registry exists, measured: bypassing it (two
         # registries, as two careless operators would) and solving

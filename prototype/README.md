@@ -94,6 +94,14 @@ prototype/
   `hash mod n`), shifting every outcome point by exactly `P`
   versus a standard oracle reveal; fixed, Python and Rust now
   agree byte-for-byte. See `oracle/README.md` / `oracle/RUNBOOK.md`.
+  Durable nonce burn 2026-12-14 (37 oracle tests): the registry
+  write went through a predictable `<registry>.tmp` with no lock
+  and no fsync -- a planted symlink there was followed and its
+  target overwritten, concurrent attestations could both reveal
+  under one nonce, and a power loss could resurrect the pre-burn
+  book. The burn now runs load-check-write under an exclusive
+  directory flock, writes an exclusive 0600 temp file, fsyncs it,
+  renames, and fsyncs the directory; a symlinked registry refuses.
 - **WP4 lifecycle driver, first slice done 2026-12-11**
   (`cli.py` + `lifecycle.py` + `chainview.py`, 19 offline tests):
   `mint` / `status` / `chain-status` /

@@ -45,9 +45,12 @@
 # the oracle secret never enter the repo, the announcement, or the
 # registry (the registry records only public nonce points).
 
+import fcntl
 import hashlib
 import json
 import os
+import stat
+import tempfile
 import time
 
 import bip340
@@ -370,9 +373,25 @@ def _strict_json_loads(text, what):
 
 
 def _load_registry(registry_path):
-    if not os.path.exists(registry_path):
+    # O_NOFOLLOW: a registry that is a symlink is not the operator's
+    # record -- following it would read one file and (on replace)
+    # burn into another, so the book that was checked is not the
+    # book that persists. A missing registry is the empty book; any
+    # other unreadable shape refuses before any reveal.
+    try:
+        fd = os.open(registry_path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
         return {"used_nonce_pubkeys": {}}
-    with open(registry_path, encoding="utf-8") as fh:
+    except OSError as exc:
+        raise ValueError(
+            "used-nonce registry cannot be opened without following "
+            f"a symlink ({exc}); refusing to attest rather than "
+            "risk a second reveal") from exc
+    with os.fdopen(fd, encoding="utf-8") as fh:
+        if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+            raise ValueError(
+                "used-nonce registry is not a regular file; "
+                "refusing to attest rather than risk a second reveal")
         registry = _strict_json_loads(fh.read(), "used-nonce registry")
     # Exact writer shape, judged strictly: anything else is a
     # hand edit or corruption of the one record standing between
@@ -398,30 +417,66 @@ def _load_registry(registry_path):
 
 
 def _burn_nonce(registry_path, ann, message):
-    """Record the nonce as used BEFORE revealing. If the process
-    dies after this write, the nonce is burned and the vault falls
-    back to its refund timelock -- the safe direction. A second
-    attestation under the nonce raises NonceReuseError."""
-    registry = _load_registry(registry_path)
-    used = registry["used_nonce_pubkeys"]
-    nonce_hex = ann["nonce_pubkey"]
-    if nonce_hex in used:
-        raise NonceReuseError(
-            f"nonce {nonce_hex[:16]}... already attested "
-            f"(event {used[nonce_hex].get('event_id')!r}); a second "
-            "reveal under one nonce recovers the oracle key")
-    used[nonce_hex] = {
-        "event_id": ann["event_id"],
-        "vault_id": ann["vault_id"],
-        "message": message.hex(),
-        "attested_at": int(time.time()),
-    }
-    tmp_path = registry_path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
-        json.dump(registry, fh, indent=2, sort_keys=True,
-                  allow_nan=False)
-        fh.write("\n")
-    os.replace(tmp_path, registry_path)
+    """Record the nonce as used BEFORE revealing, durably and
+    exclusively. If the process dies after this write, the nonce
+    is burned and the vault falls back to its refund timelock --
+    the safe direction. A second attestation under the nonce
+    raises NonceReuseError.
+
+    The write used to go through a predictable
+    ``<registry>.tmp`` with no lock and no fsync: a planted
+    symlink there was followed (the target overwritten, the
+    registry itself left as a symlink to it), two concurrent
+    attestations could both read the empty book and both reveal
+    under one nonce, and a power loss after the rename could
+    resurrect the pre-burn registry -- each ending in a second
+    reveal that recovers the oracle key. Now the whole
+    load-check-write runs under an exclusive flock on the
+    registry directory, the new book is written to an exclusive
+    0600 temp file in that directory, fsynced, renamed over the
+    registry, and the directory is fsynced, so a burn that
+    returned is a burn that survives a crash and no second
+    process can slip between the check and the write."""
+    registry_path = os.fspath(registry_path)
+    parent = os.path.dirname(os.path.abspath(registry_path))
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    dir_fd = os.open(parent, os.O_RDONLY)
+    try:
+        fcntl.flock(dir_fd, fcntl.LOCK_EX)
+        registry = _load_registry(registry_path)
+        used = registry["used_nonce_pubkeys"]
+        nonce_hex = ann["nonce_pubkey"]
+        if nonce_hex in used:
+            raise NonceReuseError(
+                f"nonce {nonce_hex[:16]}... already attested "
+                f"(event {used[nonce_hex].get('event_id')!r}); a second "
+                "reveal under one nonce recovers the oracle key")
+        used[nonce_hex] = {
+            "event_id": ann["event_id"],
+            "vault_id": ann["vault_id"],
+            "message": message.hex(),
+            "attested_at": int(time.time()),
+        }
+        fd, tmp_path = tempfile.mkstemp(
+            dir=parent, prefix=".used-nonce-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(registry, fh, indent=2, sort_keys=True,
+                          allow_nan=False)
+                fh.write("\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_path, registry_path)
+            tmp_path = None
+            os.fsync(dir_fd)
+        finally:
+            if tmp_path is not None:
+                try:
+                    os.unlink(tmp_path)
+                except FileNotFoundError:
+                    pass
+    finally:
+        os.close(dir_fd)
 
 
 def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,

@@ -104,7 +104,7 @@ satoshi-forex/
     sfd-vault/                           # WP2/WP5: termos dos cofres, grade de CETs, chaves MuSig2, assinaturas adaptadoras, construtor de CETs, PSBT de financiamento, tx de reembolso, pré-assinatura da grade inteira de CETs, verificação do conjunto recebido, conclusão de CET, construtor/assinador da rolagem + verificação da rolagem recebida, verificação do PSBT de financiamento recebido (construído, 67 testes)
       src/terms.rs cet.rs keys.rs adaptor.rs tx.rs lib.rs
     README.md                            # estado do protótipo + números
-    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 36 testes)
+    oracle/                              # WP3: serviço de atestação + anúncio/revelação DLC (construído 2026-12-11/13, 37 testes)
     cli.py lifecycle.py tests/           # WP4: driver do ciclo de vida + livro-razão (primeira fatia construída 2026-12-11, 10 testes, só dry-run)
     runbook.md preflight.py              # WP7: runbook do operador + preflight do WP5 (rascunhado 2026-12-12, 10 testes)
 ```
@@ -313,7 +313,20 @@ byte em mensagem, ponto de resultado e segredo revelado. Limite do
 protótipo registrado: a mensagem de resultado específica do cofre
 significa que o oráculo sabe qual cofre está atestando; uma
 atestação discreta de resultado-preço (decomposição em dígitos) é
-trabalho de desenho da Fase 2.
+trabalho de desenho da Fase 2. A queima durável do nonce chegou em
+2026-12-14 (1 teste de oráculo a mais, 37 no total): a queima
+escrevia por um `<registro>.tmp` previsível, sem trava e sem fsync,
+então um symlink plantado ali era seguido (alvo sobrescrito, o
+registro deixado como symlink para ele), duas atestações
+concorrentes podiam ler o livro vazio e revelar as duas sob um
+nonce, e uma queda de energia após o rename podia ressuscitar o
+livro anterior à queima — cada caso uma segunda revelação
+recuperando a chave do oráculo, reproduzido antes da correção.
+Ler-checar-escrever agora roda sob flock exclusivo no diretório do
+registro, o livro novo vai para um arquivo temporário exclusivo
+0600 ali, recebe fsync, é renomeado sobre o registro, e o
+diretório recebe fsync; um registro que é ele mesmo um symlink é
+recusado de saída.
 
 - O oráculo publica dois preços por rodada: BTC/USD (direto — mediana
   do conjunto de exchanges da §5: Binance, Coinbase, Kraken,
