@@ -1042,6 +1042,28 @@ reports both SFD wallets at 0 sats with 0 bound UTXOs,
 mempool.space timed out, exit 3 -- the faucet blocker is
 unchanged.
 
+Taproot witness-shape binding landed 2026-12-14 (spend-shape
+test extended, 98 WP4 total): the Taproot shape was the
+weakest of the spend shapes -- any non-empty witness passed,
+so a claimed spender of the funding output under a one-byte
+witness, a 63-byte "signature", or a two-item stack whose
+control block is ten bytes read corroborated, although
+BIP 341 defines the stack exactly. The native v1 32-byte
+stack is now judged in full shape: an annex (at least two
+items, the last opening 0x50) is set aside first; one
+remaining item is the key path and must be a 64-byte
+signature or a 65-byte one whose sighash byte is a defined
+non-default type; two or more remaining items are the
+script path and the last must be a control block of
+33 + 32m bytes with m at most 128. The same check also
+refused a P2SH-wrapped v1 program spent with an empty
+witness, which BIP 341 leaves unencumbered (only the native
+form carries the rules) -- an over-refusal, now corrected.
+Signature and control-block commitment validity are still
+not judged. Live check 2026-12-14: both endpoints
+corroborated tip 335183, both SFD wallets at 0 sats with
+0 bound UTXOs, exit 3 -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

@@ -344,6 +344,24 @@
 # judged here: shape is necessary, not sufficient, and the
 # inclusion proof is what places the transaction in a block.
 #
+# The Taproot shape was the weakest of those: any non-empty
+# witness passed, so a claimed spender of the funding output
+# under a one-byte witness -- or a 63-byte "signature", or a
+# two-item stack whose control block is ten bytes -- read
+# corroborated, although BIP 341 defines the stack exactly
+# (reproduced 2026-12-14). The native v1 32-byte stack is now
+# judged in full shape: an annex (at least two items, the
+# last opening 0x50) is set aside first; one remaining item
+# is the key path and must be a 64-byte signature or a
+# 65-byte one whose sighash byte is a defined non-default
+# type; two or more remaining items are the script path and
+# the last must be a control block of 33 + 32m bytes with
+# m at most 128. The same check also refused a P2SH-wrapped
+# v1 program spent with an empty witness, which BIP 341
+# leaves unencumbered (only the native form carries the
+# rules) -- an over-refusal, now corrected. Signature and
+# control-block commitment validity are still not judged.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -1503,12 +1521,14 @@ def parse_raw_tx(raw_hex, txid):
                     "this coinbase is in no block")
             inputs.append({"coinbase": True, "sequence": sequence,
                            "script_sig": script_sig.hex(),
+                           "witness": None,
                            "witness_sizes": None})
         else:
             inputs.append({"txid": prev_hash[::-1].hex(),
                            "vout": prev_vout,
                            "sequence": sequence,
                            "script_sig": script_sig.hex(),
+                           "witness": None,
                            "witness_sizes": None})
     output_count = reader.varint()
     if not 1 <= output_count <= MAX_TX_IO:
@@ -1538,8 +1558,10 @@ def parse_raw_tx(raw_hex, txid):
     if segwit:
         witness_items = 0
         for entry in inputs:
-            sizes = [len(reader.varbytes())
+            items = [reader.varbytes()
                      for _ in range(reader.varint())]
+            entry["witness"] = [item.hex() for item in items]
+            sizes = [len(item) for item in items]
             entry["witness_sizes"] = sizes
             witness_items += len(sizes)
         if witness_items == 0:
@@ -1683,14 +1705,47 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
             "defines only 20- and 32-byte version-0 programs "
             "and every other length fails, so this "
             "transaction is in no block")
-    elif version == 1 and program_len == 32:
-        if not sizes:
+    elif version == 1 and program_len == 32 and not nested:
+        # BIP 341 binds only the native form; a P2SH-wrapped
+        # v1 program is unencumbered. Annex first: at least
+        # two items and the last opening 0x50 is set aside
+        # before the path is decided.
+        items = [bytes.fromhex(item)
+                 for item in entry.get("witness") or []]
+        if len(items) >= 2 and items[-1][:1] == b"\x50":
+            items = items[:-1]
+        if not items:
             raise ChainViewError(
                 f"{what} {txid} spends Taproot prevout "
                 f"{prev_script_hex} under an empty witness; "
                 "BIP 341 key-path and script-path spends both "
                 "carry a witness, so this transaction is in "
                 "no block")
+        if len(items) == 1:
+            sig = items[0]
+            if len(sig) != 64 and not (
+                    len(sig) == 65 and sig[64] in
+                    (0x01, 0x02, 0x03, 0x81, 0x82, 0x83)):
+                raise ChainViewError(
+                    f"{what} {txid} spends Taproot prevout "
+                    f"{prev_script_hex} under a one-item "
+                    f"witness of {len(sig)} bytes; BIP 341 "
+                    "key-path spending requires a 64-byte "
+                    "signature, or 65 bytes with a defined "
+                    "non-default sighash byte, so this "
+                    "transaction is in no block")
+        else:
+            control = items[-1]
+            if len(control) < 33 \
+                    or (len(control) - 33) % 32 \
+                    or (len(control) - 33) // 32 > 128:
+                raise ChainViewError(
+                    f"{what} {txid} spends Taproot prevout "
+                    f"{prev_script_hex} under a script-path "
+                    f"witness whose control block is "
+                    f"{len(control)} bytes; BIP 341 requires "
+                    "33 + 32m bytes with m at most 128, so "
+                    "this transaction is in no block")
     # Other versions/lengths are anyone-can-spend by design
     # (future soft forks); only the empty-scriptSig rule above
     # binds them today.

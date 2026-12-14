@@ -2696,6 +2696,58 @@ class TxStatusTest(unittest.TestCase):
                                 witness=[sig_item, key_item]))
         self.assertTrue(view["ready"])
 
+        # Taproot: any non-empty witness used to pass. BIP
+        # 341 defines the stack: annex (last of at least two
+        # items opening 0x50) set aside, one remaining item
+        # a 64-byte signature (65 with a defined non-default
+        # sighash byte), two or more a script path whose
+        # control block is 33 + 32m bytes, m at most 128.
+        taproot = bytes.fromhex("5120" + "33" * 32)
+        refuses(taproot, "64-byte signature",
+                witness=[b"\x11"])
+        refuses(taproot, "64-byte signature",
+                witness=[b"\x11" * 63])
+        refuses(taproot, "64-byte signature",
+                witness=[sig_item + b"\x00"])
+        refuses(taproot, "64-byte signature",
+                witness=[sig_item + b"\x04"])
+        refuses(taproot, "64-byte signature",
+                witness=[b"\x50"])
+        view = utxo_view(*build(taproot, witness=[sig_item]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot, witness=[sig_item + b"\x83"]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot, witness=[sig_item, b"\x50\x01"]))
+        self.assertTrue(view["ready"])
+        refuses(taproot, "control block",
+                witness=[b"\x51", b"\x11" * 10])
+        refuses(taproot, "control block",
+                witness=[b"\x51",
+                         b"\xc0" + b"\x22" * (32 + 32 * 129)])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x51", b"\xc0" + b"\x22" * 32]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x51", b"\xc0" + b"\x22" * 64,
+                     b"\x50"]))
+        self.assertTrue(view["ready"])
+
+        # A P2SH-wrapped v1 program is unencumbered under
+        # BIP 341 (only the native form carries the rules):
+        # an empty witness reads ready, where the shape
+        # check used to over-refuse.
+        redeem_v1 = bytes.fromhex("5120" + "33" * 32)
+        push_v1 = bytes([len(redeem_v1)]) + redeem_v1
+        view = utxo_view(*build(p2sh, script_sig=push_v1))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(p2sh, script_sig=push_v1,
+                                witness=[b"\x11"]))
+        self.assertTrue(view["ready"])
+
         # The transaction itself: a one-item witness on its
         # P2WPKH prevout refuses through tx_status.
         served = tx_payload()

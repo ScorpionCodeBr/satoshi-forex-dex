@@ -1160,6 +1160,31 @@ duas carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
 mempool.space deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
+Amarração da forma do witness Taproot concluída em
+2026-12-14 (teste da forma de gasto estendido, 98 WP4 no
+total): a forma Taproot era a mais fraca das formas de
+gasto — qualquer witness não vazio passava, então um
+gastador reivindicado da saída de funding sob witness de
+um byte, uma "assinatura" de 63 bytes, ou uma pilha de
+dois itens cujo bloco de controle tem dez bytes lia
+corroborado, embora o BIP 341 defina a pilha exatamente. A
+pilha nativa v1 de 32 bytes agora é julgada na forma
+completa: um annex (pelo menos dois itens, o último
+abrindo 0x50) é posto de lado primeiro; um item restante é
+o caminho de chave e precisa ser assinatura de 64 bytes ou
+de 65 cujo byte de sighash é um tipo não padrão definido;
+dois ou mais itens restantes são o caminho de script e o
+último precisa ser bloco de controle de 33 + 32m bytes com
+m de no máximo 128. A mesma checagem também recusava um
+programa v1 embrulhado em P2SH gasto com witness vazio, que
+o BIP 341 deixa sem encargo (só a forma nativa carrega as
+regras) — uma recusa excessiva, agora corrigida. A validade
+da assinatura e do compromisso do bloco de controle ainda
+não é julgada. Checagem ao vivo em 2026-12-14: os dois
+endpoints corroboraram a ponta 335183, as duas carteiras do
+SFD com 0 sats e 0 UTXOs amarrados, exit 3 — o bloqueio do
+faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
