@@ -950,6 +950,28 @@ blockstream.info at tip 335170 reports both SFD wallets at 0
 sats with 0 bound UTXOs, mempool.space timed out, exit 3 -- the
 faucet blocker is unchanged.
 
+Serialization and size binding landed 2026-12-14 (1 more WP4
+test, 95 total): validity judged the transaction's contents,
+but not its serialization or its size -- counts and lengths
+written in a wider CompactSize form than they need (input
+count 1 as `fd0100`, output count 1 as `fe01000000`, a script
+length in the 9-byte form, non-canonical witness counts and
+item lengths), a stripped transaction over 1,000,000 bytes
+(sixty 20,000-byte output scripts), and a segwit transaction
+heavier than a whole block (a 900,000-byte scriptSig plus a
+1,500,000-byte witness item) all parsed and could read ready.
+Bitcoin Core's `ReadCompactSize` rejects every non-canonical
+encoding at deserialization, `CheckTransaction` rejects a
+stripped size whose quadruple exceeds `MAX_BLOCK_WEIGHT`
+(`bad-txns-oversize`), and no block contains a transaction
+heavier than `MAX_BLOCK_WEIGHT` itself; `parse_raw_tx` now
+enforces all three on every raw transaction it binds, with
+the canonical floors and the exact 1,000,000-byte /
+4,000,000-weight boundary still accepted. Live check
+2026-12-14: blockstream.info at tip 335171 reports both SFD
+wallets at 0 sats with 0 bound UTXOs, mempool.space timed
+out, exit 3 -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

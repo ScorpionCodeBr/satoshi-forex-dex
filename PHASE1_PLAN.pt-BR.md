@@ -1060,6 +1060,30 @@ blockstream.info na ponta 335170 reporta as duas carteiras do
 SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
 timeout, exit 3 — o bloqueio do faucet continua o mesmo.
 
+Amarração de serialização e tamanho concluída em 2026-12-14
+(mais 1 teste WP4, 95 no total): a validade julgava o conteúdo
+da transação, mas não a serialização nem o tamanho — contagens
+e comprimentos escritos numa forma CompactSize mais larga que
+a necessária (contagem de entradas 1 como `fd0100`, contagem
+de saídas 1 como `fe01000000`, comprimento de script na forma
+de 9 bytes, contagens e comprimentos de witness não
+canônicos), uma transação stripped acima de 1.000.000 de bytes
+(sessenta scripts de saída de 20.000 bytes) e uma transação
+segwit mais pesada que um bloco inteiro (scriptSig de 900.000
+bytes mais item de witness de 1.500.000 bytes) eram aceitas e
+podiam ler prontas. O `ReadCompactSize` do Bitcoin Core
+rejeita toda codificação não canônica na desserialização, o
+`CheckTransaction` rejeita tamanho stripped cujo quádruplo
+passa de `MAX_BLOCK_WEIGHT` (`bad-txns-oversize`), e nenhum
+bloco contém transação mais pesada que o próprio
+`MAX_BLOCK_WEIGHT`; o `parse_raw_tx` agora impõe os três em
+cada transação bruta que amarra, com os pisos canônicos e a
+fronteira exata de 1.000.000 de bytes / 4.000.000 de peso
+ainda aceitos. Checagem ao vivo em 2026-12-14: o
+blockstream.info na ponta 335171 reporta as duas carteiras do
+SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
+timeout, exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

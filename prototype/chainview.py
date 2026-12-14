@@ -290,6 +290,21 @@
 # (bad-cb-length), and outputs totalling at most MAX_MONEY
 # (bad-txns-txouttotal-toolarge).
 #
+# Validity still did not say the serialization is one a node
+# can even read, or that the transaction fits a block: counts
+# and lengths written in a non-canonical CompactSize form
+# (input count 1 as fd0100, output count 1 as fe01000000), a
+# stripped transaction over 1,000,000 bytes (sixty 20,000-byte
+# output scripts), and a segwit transaction whose weight
+# exceeds the whole block weight all parsed and could read
+# ready (reproduced 2026-12-14). Bitcoin Core's
+# ReadCompactSize rejects every non-canonical encoding at
+# deserialization, CheckTransaction rejects a stripped size
+# whose quadruple exceeds MAX_BLOCK_WEIGHT
+# (bad-txns-oversize), and no block can contain a transaction
+# heavier than MAX_BLOCK_WEIGHT itself. parse_raw_tx now
+# enforces all three on every raw transaction it binds.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -335,6 +350,11 @@ COINBASE_MATURITY = 100
 # timestamp; SEQUENCE_FINAL on every input disables it entirely.
 LOCKTIME_THRESHOLD = 500_000_000
 SEQUENCE_FINAL = 0xFFFFFFFF
+
+# Consensus block weight limit (BIP 141): no block -- and so
+# no transaction in one -- weighs more than this, and
+# CheckTransaction caps the stripped size at a quarter of it.
+MAX_BLOCK_WEIGHT = 4_000_000
 
 
 class ChainViewError(Exception):
@@ -1296,11 +1316,24 @@ class _Reader:
         return int.from_bytes(self.take(4), "little")
 
     def varint(self):
+        # CompactSize must be canonical: Bitcoin Core's
+        # ReadCompactSize rejects a value written in a wider
+        # form than it needs, at deserialization, so a
+        # transaction carrying one is in no block however
+        # exactly its stripped bytes hash to the claimed txid.
         first = self.take(1)[0]
         if first < 0xFD:
             return first
-        return int.from_bytes(
-            self.take({0xFD: 2, 0xFE: 4, 0xFF: 8}[first]), "little")
+        width, floor = {0xFD: (2, 0xFD), 0xFE: (4, 0x10000),
+                        0xFF: (8, 0x100000000)}[first]
+        value = int.from_bytes(self.take(width), "little")
+        if value < floor:
+            raise ChainViewError(
+                f"raw transaction for {self.txid} carries a "
+                f"non-canonical CompactSize {value} in "
+                f"{width + 1} bytes; consensus deserialization "
+                "rejects it, so this transaction is in no block")
+        return value
 
     def varbytes(self):
         return self.take(self.varint())
@@ -1315,10 +1348,13 @@ def parse_raw_tx(raw_hex, txid):
     than the one named, however exact its JSON payload reads.
     The context-free consensus rules (CheckTransaction) hold
     too: no duplicate inputs, a null prevout only as the sole
-    coinbase input with a 2..100-byte scriptSig, and outputs
-    totalling at most MAX_MONEY -- a transaction consensus
-    rejects cannot have created the coin, spent the output, or
-    be the settlement, however exact its claimed place reads.
+    coinbase input with a 2..100-byte scriptSig, outputs
+    totalling at most MAX_MONEY, canonical CompactSize counts
+    and lengths, and a weight no larger than a whole block
+    (stripped size at most a quarter of it) -- a transaction
+    consensus rejects cannot have created the coin, spent the
+    output, or be the settlement, however exact its claimed
+    place reads.
     Returns the canonical fields the payload must agree with:
     version, locktime, inputs (outpoint + sequence, or coinbase),
     outputs (script + value), size, and weight.
@@ -1413,14 +1449,22 @@ def parse_raw_tx(raw_hex, txid):
         raise ChainViewError(
             f"raw transaction for {txid} has trailing bytes")
     stripped = raw[:4] + raw[vin_start:vin_vout_end] + raw[-4:]
+    weight = 3 * len(stripped) + len(raw)
+    if 4 * len(stripped) > MAX_BLOCK_WEIGHT \
+            or weight > MAX_BLOCK_WEIGHT:
+        raise ChainViewError(
+            f"raw transaction for {txid} is {len(stripped)} "
+            f"stripped bytes weighing {weight}, above the "
+            f"{MAX_BLOCK_WEIGHT} block weight limit; consensus "
+            "rejects it (bad-txns-oversize), so this "
+            "transaction is in no block")
     if _dsha256(stripped)[::-1].hex() != txid:
         raise ChainViewError(
             f"raw transaction does not hash to {txid}; the "
             "payload contents are not the named transaction")
     return {"version": version, "locktime": locktime,
             "inputs": inputs, "outputs": outputs,
-            "size": len(raw),
-            "weight": 3 * len(stripped) + len(raw)}
+            "size": len(raw), "weight": weight}
 
 
 def _bind_raw_tx(view, raw_hex, txid):

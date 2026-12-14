@@ -2126,6 +2126,109 @@ class TxStatusTest(unittest.TestCase):
             chainview.tx_status(TXID, fetch=fetch,
                                 require_unspent_vout=0)
 
+    def test_noncanonical_and_oversize_raw_tx_never_reads_ready(self):
+        # Validity judged the transaction's contents, but not
+        # its serialization or its size: counts written in a
+        # wider CompactSize form than they need, a stripped
+        # transaction over a quarter of the block weight, and
+        # a segwit transaction heavier than a whole block all
+        # parsed (reproduced 2026-12-14). ReadCompactSize
+        # rejects the first at deserialization,
+        # CheckTransaction the second (bad-txns-oversize), and
+        # no block contains the third -- none created a coin
+        # a funding PSBT may spend.
+        need = chainview.FUNDING_NEED_SATS
+        script = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
+        prev = _dsha(b"sfd-serialization-prevout")
+        vin = prev + (0).to_bytes(4, "little") + b"\x00" \
+            + (0xFFFFFFFF).to_bytes(4, "little")
+        vout = need.to_bytes(8, "little") \
+            + bytes([len(script)]) + script
+        version = (2).to_bytes(4, "little")
+        locktime = (0).to_bytes(4, "little")
+
+        def refuses(raw, pattern, txid=None):
+            txid = txid or _dsha(raw)[::-1].hex()
+            with self.assertRaisesRegex(
+                    chainview.ChainViewError, pattern):
+                chainview.parse_raw_tx(raw.hex(), txid)
+
+        # Non-canonical CompactSize at every width and place:
+        # input count, output count, script length, witness
+        # stack count and item length.
+        refuses(version + b"\xfd\x01\x00" + vin + b"\x01"
+                + vout + locktime, "non-canonical CompactSize")
+        refuses(version + b"\x01" + vin + b"\xfe\x01\x00\x00\x00"
+                + vout + locktime, "non-canonical CompactSize")
+        refuses(version + b"\x01" + vin + b"\x01"
+                + need.to_bytes(8, "little")
+                + b"\xff" + len(script).to_bytes(8, "little")
+                + script + locktime, "non-canonical CompactSize")
+        stripped = version + b"\x01" + vin + b"\x01" + vout \
+            + locktime
+        for witness in (b"\xfd\x01\x00\x01\x00",
+                        b"\x01\xfe\x01\x00\x00\x00\x00"):
+            raw = stripped[:4] + b"\x00\x01" + stripped[4:-4] \
+                + witness + locktime
+            refuses(raw, "non-canonical CompactSize",
+                    txid=_dsha(stripped)[::-1].hex())
+
+        # Oversize stripped transaction: sixty 20,000-byte
+        # output scripts put it over 1,000,000 stripped bytes.
+        big_script = b"\x51" * 20_000
+        outputs = b"".join(
+            (1000).to_bytes(8, "little") + b"\xfd"
+            + len(big_script).to_bytes(2, "little") + big_script
+            for _ in range(60))
+        refuses(version + b"\x01" + vin + bytes([60]) + outputs
+                + locktime, "bad-txns-oversize")
+
+        # Heavier than a whole block through the witness: a
+        # 900,000-byte scriptSig (stripped under the cap) plus
+        # a 1,500,000-byte witness item.
+        fat_vin = prev + (0).to_bytes(4, "little") + b"\xfe" \
+            + (900_000).to_bytes(4, "little") + b"\x00" * 900_000 \
+            + (0xFFFFFFFF).to_bytes(4, "little")
+        fat_stripped = version + b"\x01" + fat_vin + b"\x01" \
+            + vout + locktime
+        fat_raw = fat_stripped[:4] + b"\x00\x01" \
+            + fat_stripped[4:-4] + b"\x01\xfe" \
+            + (1_500_000).to_bytes(4, "little") \
+            + b"\x00" * 1_500_000 + locktime
+        refuses(fat_raw, "bad-txns-oversize",
+                txid=_dsha(fat_stripped)[::-1].hex())
+
+        # Boundaries consensus accepts stay accepted (parser
+        # level): canonical fd/fe forms at their floors, and
+        # a stripped transaction of exactly 1,000,000 bytes
+        # weighing exactly MAX_BLOCK_WEIGHT.
+        raw = version + b"\x01" + vin + b"\x01" \
+            + need.to_bytes(8, "little") + b"\xfd" \
+            + (253).to_bytes(2, "little") + b"\x51" * 253 \
+            + locktime
+        parsed = chainview.parse_raw_tx(
+            raw.hex(), _dsha(raw)[::-1].hex())
+        self.assertEqual(len(parsed["outputs"][0]["scriptpubkey"]),
+                         2 * 253)
+        # Pad the scriptSig so the stripped size is exactly
+        # 1,000,000: base without scriptSig, plus the 5-byte
+        # fe length prefix, plus the padding itself.
+        base = version + b"\x01" + prev \
+            + (0).to_bytes(4, "little") \
+            + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+            + vout + locktime
+        pad = 1_000_000 - len(base) - 5
+        raw = version + b"\x01" + prev \
+            + (0).to_bytes(4, "little") + b"\xfe" \
+            + pad.to_bytes(4, "little") + b"\x00" * pad \
+            + (0xFFFFFFFF).to_bytes(4, "little") + b"\x01" \
+            + vout + locktime
+        parsed = chainview.parse_raw_tx(
+            raw.hex(), _dsha(raw)[::-1].hex())
+        self.assertEqual(parsed["size"], 1_000_000)
+        self.assertEqual(parsed["weight"],
+                         chainview.MAX_BLOCK_WEIGHT)
+
 
 if __name__ == "__main__":
     unittest.main()
