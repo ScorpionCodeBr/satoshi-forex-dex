@@ -372,6 +372,17 @@ prototype/
   spend an outpoint that never exists. Each leg still passes its
   own gate; the pair must be distinct vaults/transactions, share
   no input, and neither leg may chain on the other's outputs.
+- **Setup-pair gate done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_presigned_setup_pair`, 1 test —
+  82 Rust total): each pre-signed setup was gated in isolation, so
+  both vaults announced under one oracle nonce verified twice —
+  yet settling both reveals two attestation secrets under one `k`
+  with different challenges (the outcome message binds the vault
+  id) and recovers the oracle key. The pair must now be distinct
+  vaults under one oracle key with distinct oracle nonce points
+  and distinct funding outpoints (the same funding transaction at
+  two vouts stays legitimate), each leg re-verified against its
+  own terms, before either funding broadcast.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

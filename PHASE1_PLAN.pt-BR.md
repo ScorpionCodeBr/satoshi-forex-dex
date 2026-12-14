@@ -1015,6 +1015,30 @@ nos dois portões com cada perna verificando sozinha, o mesmo cofre
 nomeado duas vezes e uma perna gastando a saída de troco da irmã;
 um par limpo passa nos dois portões.
 
+As duas montagens pré-assinadas agora têm o mesmo tratamento de
+par, 2026-12-13 (`tx.rs::verify_presigned_setup_pair`, 1 teste —
+82 testes Rust no total): cada montagem tinha portão isolado,
+então um par fatal junto verificava duas vezes. O compartilhamento
+fatal é o nonce do oráculo: a mensagem de resultado vincula o id
+do cofre, então liquidar os dois cofres sob um nonce anunciado
+revela dois segredos de atestação `s_1 = k + e_1*x` e
+`s_2 = k + e_2*x` com desafios diferentes, e
+`x = (s_1 - s_2) / (e_1 - e_2)` recupera a chave do oráculo —
+quem a tiver pode atestar qualquer resultado para qualquer um dos
+cofres; o registro de nonces usados do WP3 recusando a segunda
+revelação, em vez disso, deixaria esse cofre preso no timelock do
+reembolso. Também recusados: as duas montagens gastando o mesmo
+outpoint de financiamento (o colateral de um cofre existe, a outra
+grade nasce morta — a mesma transação de financiamento em dois
+vouts continua sendo financiamento agrupado legítimo), duas chaves
+de oráculo diferentes (a Fase 1 é um oráculo anunciando um nonce
+novo por cofre; uma segunda chave é um atestador que ninguém
+fixou) e o mesmo cofre nomeado duas vezes. Cada perna é
+reverificada contra os próprios termos, então uma montagem editada
+à mão depois da decodificação também é recusada. Executar depois
+de segurar as duas montagens, antes de qualquer broadcast de
+financiamento.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1260,7 +1284,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1 (81 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1 (82 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30

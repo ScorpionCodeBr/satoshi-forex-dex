@@ -3771,6 +3771,106 @@ pub fn decode_presigned_setup(bytes: &[u8], terms: &VaultTerms) -> Result<Presig
     })
 }
 
+/// Re-verify one decoded pre-signed setup against its terms. The
+/// struct's fields are public and a decoded set can be hand-edited
+/// after `decode_presigned_setup` accepted it, so a gate that takes
+/// the struct cannot trust that it was ever verified.
+fn verify_presigned_setup_leg(terms: &VaultTerms, setup: &PresignedSetup) -> Result<(), TxError> {
+    let funding_txout = expected_funding_txout(terms)?;
+    verify_presigned_cets(
+        &setup.presigned,
+        &setup.oracle_pk,
+        &setup.oracle_nonce_pk,
+        terms,
+        setup.funding_outpoint,
+        &funding_txout,
+        setup.fee_sats,
+    )?;
+    verify_signed_refund(
+        &setup.refund,
+        &setup.refund_sig,
+        terms,
+        setup.funding_outpoint,
+        &funding_txout,
+        setup.refund_locktime,
+        setup.user_fee_sats,
+        setup.hp_fee_sats,
+    )
+}
+
+/// Pre-funding gate for the WP5 setup pair: both vaults' pre-signed
+/// CET grids and refunds, judged together. Each single-vault gate
+/// judges its leg in isolation, so a pair that is fatal together
+/// passed twice. The fatal sharings, all refused here:
+///
+/// - the same vault named twice (one leg of WP5 unbuilt, looking
+///   complete);
+/// - two different oracle keys (Phase 1 is one oracle announcing
+///   per vault; a second oracle key in one leg is an attester nobody
+///   pinned, and the WP6 cross-rate claim — both vaults settled
+///   from one oracle round — would be meaningless);
+/// - the same oracle nonce point in both legs. The outcome message
+///   binds the vault id, so settling both vaults under one announced
+///   nonce reveals two secrets `s_1 = k + e_1*x` and
+///   `s_2 = k + e_2*x` with `e_1 != e_2`, and
+///   `x = (s_1 - s_2) / (e_1 - e_2)` recovers the oracle key —
+///   anyone holding it can then attest any outcome for either
+///   vault. The WP3 used-nonce registry would refuse the second
+///   reveal instead, stranding that vault on its refund timelock;
+///   either way the pair must never be funded. A fresh nonce per
+///   vault is the rule (see `oracle_outcome_adaptor_point`);
+/// - the same funding outpoint in both legs: both CET grids and
+///   both refunds spend one output, so at most one vault's worth of
+///   collateral exists and the other grid is dead on arrival. The
+///   same funding *transaction* at two different vouts is fine —
+///   one batched transaction may fund both vaults.
+///
+/// The cheap cross-checks run before either leg is re-verified
+/// (each leg is then passed through `verify_presigned_cets` and
+/// `verify_signed_refund` against its own terms, so a set
+/// hand-edited after decoding is refused here too). Run after both
+/// setups are held and before either funding transaction is
+/// broadcast. Broadcasts nothing.
+pub fn verify_presigned_setup_pair(
+    first_terms: &VaultTerms,
+    first: &PresignedSetup,
+    second_terms: &VaultTerms,
+    second: &PresignedSetup,
+) -> Result<(), TxError> {
+    if first_terms.vault_id == second_terms.vault_id {
+        return Err(TxError::InvalidTransaction(
+            "setup pair names the same vault twice; WP5 pre-signs two \
+             distinct vaults"
+                .to_string(),
+        ));
+    }
+    if first.oracle_pk != second.oracle_pk {
+        return Err(TxError::InvalidKeys(
+            "setup pair names two different oracle keys; Phase 1 is \
+             one oracle announcing a fresh nonce per vault"
+                .to_string(),
+        ));
+    }
+    if first.oracle_nonce_pk == second.oracle_nonce_pk {
+        return Err(TxError::InvalidKeys(
+            "both setups share one oracle nonce point; settling both \
+             vaults under it would reveal two attestation secrets \
+             and recover the oracle key"
+                .to_string(),
+        ));
+    }
+    if first.funding_outpoint == second.funding_outpoint {
+        return Err(TxError::InvalidTransaction(format!(
+            "both setups spend the same funding outpoint {}; only \
+             one vault's collateral can exist there and the other \
+             CET grid would be dead on arrival",
+            first.funding_outpoint
+        )));
+    }
+    verify_presigned_setup_leg(first_terms, first)?;
+    verify_presigned_setup_leg(second_terms, second)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7621,5 +7721,118 @@ mod tests {
             100,
         )
         .is_err());
+    }
+
+    #[test]
+    fn presigned_setup_pair_refuses_shared_oracle_nonce_and_outpoint() {
+        // Each leg below verifies alone (encode_presigned_setup runs
+        // the single-vault gates); the pair gate is what refuses the
+        // sharings that are fatal only together. Secrets 3/4/5/7 all
+        // have even-y public keys, as the announcement guard needs.
+        fn build_setup(
+            terms: &VaultTerms,
+            oracle_byte: u8,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seed_byte: u8,
+        ) -> PresignedSetup {
+            let funding = funding_for(terms);
+            let oracle_pk = pubkey_of(&secret(oracle_byte));
+            let oracle_nonce_pk = pubkey_of(&secret(nonce_byte));
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &oracle_pk,
+                &oracle_nonce_pk,
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seed_byte; 32],
+                [seed_byte.wrapping_add(1); 32],
+            )
+            .expect("grid pre-signs");
+            let (refund, refund_sig) = sign_refund_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                outpoint,
+                &funding,
+                1_800_000_000,
+                100,
+                100,
+                [seed_byte.wrapping_add(2); 32],
+                [seed_byte.wrapping_add(3); 32],
+            )
+            .expect("refund co-signs");
+            // The leg alone passes the single-vault gates.
+            encode_presigned_setup(
+                terms,
+                &oracle_pk,
+                &oracle_nonce_pk,
+                outpoint,
+                200,
+                1_800_000_000,
+                100,
+                100,
+                &presigned,
+                &refund_sig,
+            )
+            .expect("leg verifies alone");
+            PresignedSetup {
+                presigned,
+                refund,
+                refund_sig,
+                oracle_pk,
+                oracle_nonce_pk,
+                funding_outpoint: outpoint,
+                fee_sats: 200,
+                refund_locktime: 1_800_000_000,
+                user_fee_sats: 100,
+                hp_fee_sats: 100,
+            }
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let usd_outpoint = funding_outpoint();
+        // Same funding transaction, second output: one batched
+        // transaction funding both vaults is legitimate.
+        let eur_outpoint = OutPoint::new(usd_outpoint.txid, 1);
+        let usd_setup = build_setup(&usd, 3, 4, usd_outpoint, 0xc1);
+        let eur_setup = build_setup(&eur, 3, 5, eur_outpoint, 0xd1);
+        verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_setup).expect("clean pair passes");
+
+        // One oracle nonce announced for both vaults: settling both
+        // reveals s_1 and s_2 under one k and recovers the oracle
+        // key (the outcome message binds the vault id, so the
+        // challenges differ).
+        let eur_shared_nonce = build_setup(&eur, 3, 4, eur_outpoint, 0xd5);
+        let err = verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_shared_nonce)
+            .expect_err("shared oracle nonce refused");
+        assert!(err.to_string().contains("oracle nonce"), "{err}");
+
+        // Both grids spending one funding output.
+        let eur_shared_outpoint = build_setup(&eur, 3, 5, usd_outpoint, 0xd9);
+        let err = verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_shared_outpoint)
+            .expect_err("shared funding outpoint refused");
+        assert!(err.to_string().contains("funding outpoint"), "{err}");
+
+        // A second, unpinned oracle key in one leg.
+        let eur_other_oracle = build_setup(&eur, 7, 5, eur_outpoint, 0xdd);
+        let err = verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_other_oracle)
+            .expect_err("different oracle refused");
+        assert!(err.to_string().contains("different oracle"), "{err}");
+
+        // The same vault handed in twice.
+        let err = verify_presigned_setup_pair(&usd, &usd_setup, &usd, &usd_setup)
+            .expect_err("same vault twice refused");
+        assert!(err.to_string().contains("same vault"), "{err}");
+
+        // A leg hand-edited after decoding is re-verified, not
+        // trusted because it once passed.
+        let mut eur_tampered = eur_setup.clone();
+        eur_tampered.presigned[120].fee_sats += 1;
+        assert!(verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_tampered).is_err());
     }
 }
