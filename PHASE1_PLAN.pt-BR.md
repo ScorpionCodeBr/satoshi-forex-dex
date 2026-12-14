@@ -1084,6 +1084,26 @@ blockstream.info na ponta 335171 reporta as duas carteiras do
 SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
 timeout, exit 3 — o bloqueio do faucet continua o mesmo.
 
+Amarração de altura do coinbase concluída em 2026-12-14
+(mais 1 teste WP4, 96 no total): a validade julgava a
+transação, mas não a qual bloco um coinbase pertence — desde
+o BIP 34, imposto no Signet a partir do bloco seguinte ao
+gênese, o scriptSig do coinbase precisa abrir com o push
+minimamente codificado da própria altura (`OP_1..OP_16` nas
+alturas 1..16), mas um coinbase comprometendo 335.000,
+reivindicado confirmado em 335.200, maduro e com conteúdo e
+inclusão amarrados, lia pronto exatamente na necessidade de
+financiamento. Todo coinbase confirmado que a visão da
+cadeia amarra — a transação de um UTXO listado e a própria
+transação — agora precisa comprometer exatamente a altura
+reivindicada (`bad-cb-height`); o bloco gênese é isento, o
+coinbase de um prevout não é julgado (sua altura não é
+buscada) e um gastador não pode ser coinbase. Checagem ao
+vivo em 2026-12-14: o blockstream.info na ponta 335176
+reporta as duas carteiras do SFD com 0 sats e 0 UTXOs
+amarrados, o mempool.space deu timeout, exit 3 — o bloqueio
+do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

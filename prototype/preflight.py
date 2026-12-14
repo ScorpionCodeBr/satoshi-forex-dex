@@ -24,7 +24,9 @@
 #                 most MAX_MONEY in total) and inclusion
 #                 bindings, every listed UTXO
 #                 counted spendable at the tip (no immature
-#                 coinbase) and final in its claimed block (no
+#                 coinbase, none committing a different height
+#                 than claimed -- BIP 34) and final in its
+#                 claimed block (no
 #                 locktime at or above that block), no outpoint
 #                 in both
 #                 wallets, one block identity across both, and

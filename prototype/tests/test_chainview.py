@@ -58,8 +58,13 @@ def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
         # block could actually contain.
         height_bytes = height.to_bytes(
             max(1, (height.bit_length() + 8) // 8), "little")
-        script_sig = (bytes([len(height_bytes)]) + height_bytes
-                      if coinbase else b"")
+        # BIP 34 on Signet: heights 1..16 commit as OP_1..OP_16
+        # alone (plus a pad byte for the 2-byte scriptSig floor).
+        height_push = (bytes([0x50 + height, 0])
+                       if 1 <= height <= 16
+                       else bytes([len(height_bytes)])
+                       + height_bytes)
+        script_sig = height_push if coinbase else b""
         raw = (2).to_bytes(4, "little") + b"\x01" + prevout \
             + bytes([len(script_sig)]) + script_sig \
             + sequence.to_bytes(4, "little") \
@@ -2087,13 +2092,21 @@ class TxStatusTest(unittest.TestCase):
                 utxo_view(raw, output_count=output_count)
 
         # Boundaries consensus accepts stay accepted: a mature
-        # coinbase with a 2-byte and a 100-byte scriptSig, two
-        # distinct inputs, and outputs totalling exactly
-        # MAX_MONEY (parser level -- no wallet holds that).
-        for script_sig in (b"\x01\x64", b"\x64" * 100):
+        # coinbase committing its height (BIP 34) with the
+        # height push alone and padded to a 100-byte scriptSig,
+        # two distinct inputs, and outputs totalling exactly
+        # MAX_MONEY (parser level -- no wallet holds that). The
+        # 2-byte scriptSig floor is a parser boundary: at this
+        # height no 2-byte scriptSig commits the height.
+        height_push = b"\x03\x98\x1c\x05"  # 335,000
+        for script_sig in (height_push,
+                           height_push + b"\x64" * 96):
             raw = build([(b"\x00" * 32, 0xFFFFFFFF, script_sig)],
                         [(need, script)])
             self.assertTrue(utxo_view(raw)["ready"])
+        raw = build([(b"\x00" * 32, 0xFFFFFFFF, b"\x01\x64")],
+                    [(need, script)])
+        chainview.parse_raw_tx(raw.hex(), _dsha(raw)[::-1].hex())
         raw = build([(prev, 0, b""), (prev, 1, b"")],
                     [(need, script)])
         self.assertTrue(utxo_view(raw)["ready"])
@@ -2228,6 +2241,109 @@ class TxStatusTest(unittest.TestCase):
         self.assertEqual(parsed["size"], 1_000_000)
         self.assertEqual(parsed["weight"],
                          chainview.MAX_BLOCK_WEIGHT)
+
+    def test_coinbase_must_commit_its_claimed_height(self):
+        # Validity judged the transaction, but not which block
+        # a coinbase belongs to: since BIP 34 (enforced on
+        # Signet from the block after genesis) the coinbase
+        # scriptSig opens with the minimally encoded push of
+        # its own height, yet a coinbase committing 335,000
+        # claimed confirmed at 335,200 -- mature, contents and
+        # inclusion bound -- read ready at exactly the funding
+        # need (reproduced 2026-12-14), although no block at
+        # 335,200 contains it (bad-cb-height). The same refusal
+        # meets the transaction itself; heights 1..16 commit
+        # as OP_1..OP_16, a length-prefixed push there refuses,
+        # and the genesis block is exempt.
+        need = chainview.FUNDING_NEED_SATS
+
+        def utxo_fetch(entries, serve, tip, claimed_height=None):
+            claimed = entries[0]["status"]["block_hash"]
+
+            def wrapped(url):
+                if url.endswith("/merkle-proof") \
+                        and claimed_height is not None:
+                    proof = dict(serve(url))
+                    proof["block_height"] = claimed_height
+                    return proof
+                return serve(url)
+
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return tip
+                if "/block-height/" in url:
+                    return claimed
+                if "/tx/" in url or "/block/" in url:
+                    return wrapped(url)
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return fetch
+
+        (entries,), serve = make_utxo_txs(
+            [[(ADDR, need)]], height=335_000, coinbase=True)
+        view = chainview.address_utxos(
+            ADDR, fetch=utxo_fetch(entries, serve, 335_099))
+        self.assertTrue(view["ready"])
+        moved = [dict(entries[0], status=dict(
+            entries[0]["status"], block_height=335_200))]
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "bad-cb-height"):
+            chainview.address_utxos(
+                ADDR, fetch=utxo_fetch(moved, serve, 335_299,
+                                       claimed_height=335_200))
+
+        # Heights 1..16: OP_5 commits height 5 and reads ready
+        # once mature; claimed at 6 it refuses.
+        (low,), low_serve = make_utxo_txs(
+            [[(ADDR, need)]], height=5, coinbase=True)
+        view = chainview.address_utxos(
+            ADDR, fetch=utxo_fetch(low, low_serve, 104))
+        self.assertTrue(view["ready"])
+        moved = [dict(low[0], status=dict(
+            low[0]["status"], block_height=6))]
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "bad-cb-height"):
+            chainview.address_utxos(
+                ADDR, fetch=utxo_fetch(moved, low_serve, 105,
+                                       claimed_height=6))
+
+        # Genesis is exempt: BIP 34 never applies to height 0.
+        (genesis,), genesis_serve = make_utxo_txs(
+            [[(ADDR, need)]], height=0, coinbase=True)
+        view = chainview.address_utxos(
+            ADDR, fetch=utxo_fetch(genesis, genesis_serve, 99))
+        self.assertTrue(view["ready"])
+
+        # The transaction itself: the fixture coinbase commits
+        # height 100, so confirmed at 100 it reads ready and
+        # claimed at 101 it refuses on both endpoints.
+        def coinbase_payload(height):
+            return {"txid": None, "version": 2, "locktime": 0,
+                    "size": 0, "weight": 0, "fee": 0,
+                    "vin": [{"is_coinbase": True,
+                             "sequence": 0xFFFFFFFF}],
+                    "vout": [{"scriptpubkey":
+                              chainview.script_pubkey_hex(ADDR),
+                              "scriptpubkey_address": ADDR,
+                              "value": need}],
+                    "status": {"confirmed": True,
+                               "block_height": height,
+                               "block_hash": "0" * 64,
+                               "block_time": 1_700_000_000}}
+
+        served = coinbase_payload(100)
+        raw, stripped = serialize_tx(served)
+        txid = _dsha(stripped)[::-1].hex()
+        view = chainview.tx_status(
+            txid, fetch=tx_fetch(tx=served, outspends=[
+                {"spent": False}]))
+        self.assertTrue(view["ready"])
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "bad-cb-height"):
+            chainview.tx_status(
+                txid, fetch=tx_fetch(tx=coinbase_payload(101),
+                                     outspends=[{"spent": False}]))
 
 
 if __name__ == "__main__":

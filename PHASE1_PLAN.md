@@ -972,6 +972,24 @@ the canonical floors and the exact 1,000,000-byte /
 wallets at 0 sats with 0 bound UTXOs, mempool.space timed
 out, exit 3 -- the faucet blocker is unchanged.
 
+Coinbase height binding landed 2026-12-14 (1 more WP4 test,
+96 total): validity judged the transaction, but not which
+block a coinbase belongs to -- since BIP 34, enforced on
+Signet from the block after genesis, the coinbase scriptSig
+must open with the minimally encoded push of its own height
+(`OP_1..OP_16` at heights 1..16), yet a coinbase committing
+335,000 claimed confirmed at 335,200, mature with contents
+and inclusion bound, read ready at exactly the funding need.
+Every confirmed coinbase the chain view binds -- a listed
+UTXO's transaction and the transaction itself -- must now
+commit exactly its claimed height (`bad-cb-height`); the
+genesis block is exempt, a prevout's coinbase is not judged
+(its height is not fetched), and a spender cannot be a
+coinbase at all. Live check 2026-12-14: blockstream.info at
+tip 335176 reports both SFD wallets at 0 sats with 0 bound
+UTXOs, mempool.space timed out, exit 3 -- the faucet
+blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

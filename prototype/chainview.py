@@ -305,6 +305,21 @@
 # heavier than MAX_BLOCK_WEIGHT itself. parse_raw_tx now
 # enforces all three on every raw transaction it binds.
 #
+# Validity still did not say a coinbase sits in the block it
+# claims: since BIP 34 -- enforced on Signet from the block
+# after genesis -- a coinbase scriptSig must open with the
+# minimally encoded push of its own block height (OP_1..OP_16
+# at heights 1..16), so a coinbase committing height 335,000
+# claimed confirmed at 335,200, mature and inclusion-bound,
+# read ready although no block at 335,200 contains it
+# (reproduced 2026-12-14). Every confirmed coinbase this view
+# binds (a listed UTXO's transaction, the transaction itself)
+# must now commit exactly its claimed height
+# (bad-cb-height); the genesis block is exempt, as BIP 34
+# never applies to it. A prevout's coinbase is not judged --
+# its height is not fetched -- and a spender cannot be a
+# coinbase at all, since it spends an outpoint.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -780,6 +795,52 @@ def _check_final_in_block(locktime, sequences, status, txid, what):
             "timestamp, so the transaction was not final there")
 
 
+def _bip34_height_push(height):
+    """The scriptSig prefix BIP 34 requires at `height`.
+
+    The minimally encoded serialized CScript of the height:
+    OP_1..OP_16 (0x51..0x60) alone at heights 1..16 on chains
+    enforcing BIP 34 from genesis (Signet does), otherwise a
+    push of the height as a minimal little-endian sign-magnitude
+    script number (a trailing 0x00 when the top bit would read
+    as the sign).
+    """
+    if 1 <= height <= 16:
+        return bytes([0x50 + height])
+    body = height.to_bytes(
+        max(1, (height.bit_length() + 8) // 8), "little")
+    if len(body) < 0x4C:
+        return bytes([len(body)]) + body
+    return b"\x4c" + bytes([len(body)]) + body
+
+
+def _check_coinbase_height(raw_inputs, height, txid, what):
+    """A confirmed coinbase must commit its claimed height.
+
+    BIP 34 (bad-cb-height), enforced on Signet from the block
+    after genesis: the coinbase scriptSig opens with the
+    minimally encoded push of its own block height, so a
+    coinbase committing one height claimed confirmed at
+    another is in no block at the claimed height, however exact
+    its contents, inclusion, and maturity read. The genesis
+    block (height 0) is exempt. Non-coinbase inputs are not
+    judged. Raises ChainViewError.
+    """
+    for entry in raw_inputs:
+        if not entry.get("coinbase") or height == 0:
+            continue
+        script_sig = bytes.fromhex(entry["script_sig"])
+        push = _bip34_height_push(height)
+        if not script_sig.startswith(push):
+            raise ChainViewError(
+                f"{what} {txid} is a coinbase whose scriptSig "
+                f"{entry['script_sig']} does not open with the "
+                f"BIP 34 height push {push.hex()} for claimed "
+                f"height {height}; consensus rejects it "
+                "(bad-cb-height), so no block at that height "
+                "contains it")
+
+
 def parse_utxos(payload, address):
     """Validate an Esplora /address/<addr>/utxo payload.
 
@@ -887,9 +948,11 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     already spent (mempool or confirmed) fails that endpoint
     instead of funding from a stale list, and every listed coin
     must be spendable at that endpoint's tip -- an immature
-    coinbase output (under COINBASE_MATURITY confirmations)
-    fails that endpoint instead of funding from a coin
-    consensus will not let move yet, and a confirmed coin's
+    coinbase output (under COINBASE_MATURITY confirmations),
+    or one whose scriptSig commits a different height than
+    claimed (BIP 34), fails that endpoint instead of funding
+    from a coin consensus will not let move yet, or that no
+    block at the claimed height contains, and a confirmed coin's
     transaction must be final in its claimed block (no locktime
     at or above that block). Readiness requires
     every endpoint to answer and all to agree on the confirmed
@@ -1356,8 +1419,9 @@ def parse_raw_tx(raw_hex, txid):
     output, or be the settlement, however exact its claimed
     place reads.
     Returns the canonical fields the payload must agree with:
-    version, locktime, inputs (outpoint + sequence, or coinbase),
-    outputs (script + value), size, and weight.
+    version, locktime, inputs (outpoint + sequence, or coinbase
+    with its scriptSig for the BIP 34 height check), outputs
+    (script + value), size, and weight.
     """
     if not isinstance(raw_hex, str) or not raw_hex \
             or len(raw_hex) % 2 or len(raw_hex) > 8_000_000 \
@@ -1402,7 +1466,8 @@ def parse_raw_tx(raw_hex, txid):
                     f"{len(script_sig)}-byte scriptSig; consensus "
                     "requires 2..100 bytes (bad-cb-length), so "
                     "this coinbase is in no block")
-            inputs.append({"coinbase": True, "sequence": sequence})
+            inputs.append({"coinbase": True, "sequence": sequence,
+                           "script_sig": script_sig.hex()})
         else:
             inputs.append({"txid": prev_hash[::-1].hex(),
                            "vout": prev_vout,
@@ -1468,7 +1533,11 @@ def parse_raw_tx(raw_hex, txid):
 
 
 def _bind_raw_tx(view, raw_hex, txid):
-    """The JSON payload must describe the raw transaction exactly."""
+    """The JSON payload must describe the raw transaction exactly.
+
+    Returns the parsed raw transaction for the caller's own
+    bindings (finality, BIP 34 coinbase height).
+    """
     raw = parse_raw_tx(raw_hex, txid)
     for field in ("version", "locktime", "size", "weight"):
         if view[field] != raw[field]:
@@ -1496,6 +1565,7 @@ def _bind_raw_tx(view, raw_hex, txid):
             raise ChainViewError(
                 f"payload output {claimed!r} != raw transaction "
                 f"output {actual!r} for {txid}")
+    return raw
 
 
 def _bind_prevouts(view, fetch, base, txid):
@@ -1549,7 +1619,8 @@ def _bind_utxos(utxos, address, fetch, base, tip):
     endpoint contradicting its UTXO list. And every listed UTXO
     must be spendable at `tip`: a coinbase output needs
     COINBASE_MATURITY confirmations before the next block may
-    spend it, and a coinbase-shaped mempool UTXO is a shape no
+    spend it, its scriptSig must commit its claimed height
+    (BIP 34), and a coinbase-shaped mempool UTXO is a shape no
     chain produces; and a confirmed UTXO's transaction must be
     final in its claimed block -- a locktime at or above that
     block's height (or timestamp) is a confirmation consensus
@@ -1593,6 +1664,9 @@ def _bind_utxos(utxos, address, fetch, base, tip):
                     "mempool; a coinbase exists only inside a "
                     "block, so the coin is not there to fund "
                     "from")
+            _check_coinbase_height(
+                raw_cache[txid]["inputs"], entry["block_height"],
+                txid, "listed utxo transaction")
             confirmations = tip - entry["block_height"] + 1
             if confirmations < COINBASE_MATURITY:
                 raise ChainViewError(
@@ -1790,7 +1864,10 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     confirmed), so "spent by this txid" is never pure claim,
     and a confirmed transaction (or spender) must be final in
     its claimed block, so a refund "confirmed" before its
-    maturity locktime is never ready either.
+    maturity locktime is never ready either, and a confirmed
+    coinbase must commit its claimed height in its scriptSig
+    (BIP 34), so a coinbase from another height is never ready
+    at this one.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -1929,9 +2006,13 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     for label, base in endpoints:
         try:
             view = parse_tx(fetch(f"{base}/tx/{txid}"), txid)
-            _bind_raw_tx(view, fetch(f"{base}/tx/{txid}/hex"),
-                         txid)
+            raw = _bind_raw_tx(view, fetch(f"{base}/tx/{txid}/hex"),
+                               txid)
             if view["status"]["confirmed"]:
+                _check_coinbase_height(
+                    raw["inputs"],
+                    view["status"]["block_height"],
+                    txid, "transaction")
                 _check_final_in_block(
                     view["locktime"],
                     [i["sequence"] for i in view["inputs"]],
