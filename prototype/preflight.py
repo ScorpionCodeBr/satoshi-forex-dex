@@ -7,14 +7,20 @@
 #                 (PATH, then ~/.local/bin and ~/.cargo/bin, same
 #                 lookup as scripts/check_signet_env.py).
 #   2. funding    both Signet wallets hold >= 241,111 confirmed sats
-#                 (chainview.funding_status; mempool never counts).
-#                 The verdict re-derives from the per-wallet
-#                 figures -- exactly the two roles, each at its
-#                 own WP1 address, from a known endpoint, against
-#                 the exact funding need, shortfall the arithmetic
-#                 of confirmed, and confirmed the minimum of the
+#                 in corroborated UTXOs (chainview.utxo_status;
+#                 mempool never counts). The verdict re-derives
+#                 from the per-wallet figures and UTXO set --
+#                 exactly the two roles, each at its own WP1
+#                 address and script, from a known endpoint,
+#                 against the exact funding need, shortfall the
+#                 arithmetic of confirmed, confirmed the sum of
+#                 the confirmed UTXOs and the minimum of the
 #                 per-endpoint "sources" figures with "source"
-#                 naming an endpoint that reported that minimum --
+#                 naming an endpoint that reported that minimum,
+#                 every confirmed UTXO counted in the contents
+#                 and inclusion bindings, no outpoint in both
+#                 wallets, one block identity across both, and
+#                 no confirmed UTXO above any answering tip --
 #                 never from the claimed "ready" flag alone.
 #                 Readiness also re-derives full corroboration:
 #                 "sources" must cover every known endpoint, so
@@ -24,7 +30,12 @@
 #                 source, hiding a lower endpoint figure behind a
 #                 higher confirmed, or standing on one endpoint
 #                 while the other errored, passed before the
-#                 identity / cross-endpoint re-derivations.)
+#                 identity / cross-endpoint re-derivations; and
+#                 the balance-only funding_status read ready on
+#                 stats both endpoints invented over an empty
+#                 UTXO set -- reproduced 2026-12-14 -- so the
+#                 preflight now stands on the bound UTXO view
+#                 the funding PSBT is built from.)
 #   3. ledger     the local ledger, if it exists, replays cleanly
 #                 (hash chain intact) AND re-derives: every
 #                 status() flag empty. The chain alone does not
@@ -107,43 +118,131 @@ def check_tools(which=shutil.which, extra_dirs=EXTRA_DIRS):
     return _check("tools", True, found)
 
 
-def check_funding(funding_status=chainview.funding_status):
+def _is_int(value, lo, hi):
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and lo <= value <= hi
+
+
+def _check_utxo_set(name, wallet):
+    """Re-derive one wallet's confirmed sum from its UTXO set.
+
+    Returns (confirmed_utxos, mempool_utxos); raises ValueError
+    on any shape the bound chain view could not have produced.
+    """
+    confirmed = wallet.get("confirmed_utxos")
+    mempool = wallet.get("mempool_utxos")
+    if not isinstance(confirmed, list) \
+            or not isinstance(mempool, list) \
+            or len(confirmed) > chainview.MAX_UTXOS \
+            or len(mempool) > chainview.MAX_UTXOS:
+        raise ValueError(f"bad utxo lists for {name}")
+    seen = set()
+    for utxo in confirmed:
+        if not isinstance(utxo, dict) or set(utxo) != {
+                "txid", "vout", "value_sats", "block_height",
+                "block_hash", "block_time"} \
+                or not chainview._is_hex64(utxo["txid"]) \
+                or not _is_int(utxo["vout"], 0, 2**32 - 1) \
+                or not _is_int(utxo["value_sats"], 0,
+                               chainview.MAX_MONEY_SATS) \
+                or not _is_int(utxo["block_height"], 0, 10_000_000) \
+                or not chainview._is_hex64(utxo["block_hash"]) \
+                or not _is_int(utxo["block_time"], 1, 2**32 - 1) \
+                or (utxo["txid"], utxo["vout"]) in seen:
+            raise ValueError(f"bad confirmed utxo for {name}: {utxo!r}")
+        seen.add((utxo["txid"], utxo["vout"]))
+    for utxo in mempool:
+        if not isinstance(utxo, dict) or set(utxo) != {
+                "txid", "vout", "value_sats"} \
+                or not chainview._is_hex64(utxo["txid"]) \
+                or not _is_int(utxo["vout"], 0, 2**32 - 1) \
+                or not _is_int(utxo["value_sats"], 0,
+                               chainview.MAX_MONEY_SATS) \
+                or (utxo["txid"], utxo["vout"]) in seen:
+            raise ValueError(f"bad mempool utxo for {name}: {utxo!r}")
+        seen.add((utxo["txid"], utxo["vout"]))
+    return confirmed, mempool
+
+
+def check_funding(utxo_status=chainview.utxo_status):
     try:
-        result = funding_status()
+        result = utxo_status()
         wallets = result["wallets"]
         if set(wallets) != set(chainview.DEFAULT_ADDRESSES):
             raise ValueError(
                 f"wallets {sorted(wallets)} != sfd-user/sfd-hp")
         detail = {}
         known_sources = {label for label, _ in chainview.ENDPOINTS}
+        all_outpoints = {}
+        identity_records = []
         for name, w in wallets.items():
+            if not isinstance(w, dict):
+                raise ValueError(f"bad wallet view for {name}")
+            confirmed_utxos, mempool_utxos = _check_utxo_set(name, w)
+            for utxo in confirmed_utxos:
+                outpoint = (utxo["txid"], utxo["vout"])
+                if outpoint in all_outpoints:
+                    raise ValueError(
+                        f"utxo {outpoint[0]}:{outpoint[1]} claimed "
+                        f"by both {all_outpoints[outpoint]} and "
+                        f"{name}; one utxo cannot fund both sides")
+                all_outpoints[outpoint] = name
+                identity_records.append((utxo["txid"], {
+                    "confirmed": True,
+                    "block_height": utxo["block_height"],
+                    "block_hash": utxo["block_hash"],
+                    "block_time": utxo["block_time"]}))
             confirmed = w["confirmed_sats"]
             shortfall = w["shortfall_sats"]
             sources = w.get("sources")
-            if not isinstance(confirmed, int) \
-                    or isinstance(confirmed, bool) or confirmed < 0 \
-                    or confirmed > chainview.MAX_MONEY_SATS \
+            tips = w.get("tip_heights")
+            if not _is_int(confirmed, 0, chainview.MAX_MONEY_SATS) \
+                    or confirmed != sum(
+                        u["value_sats"] for u in confirmed_utxos) \
                     or shortfall != max(
                         0, chainview.FUNDING_NEED_SATS - confirmed) \
                     or w.get("address") \
                     != chainview.DEFAULT_ADDRESSES[name] \
+                    or w.get("script_pubkey_hex") \
+                    != chainview.script_pubkey_hex(
+                        chainview.DEFAULT_ADDRESSES[name]) \
                     or w.get("funding_need_sats") \
                     != chainview.FUNDING_NEED_SATS \
                     or w.get("source") not in known_sources \
                     or not isinstance(sources, dict) or not sources \
                     or not set(sources) <= known_sources \
-                    or any(not isinstance(v, int)
-                           or isinstance(v, bool) or v < 0
-                           or v > chainview.MAX_MONEY_SATS
+                    or any(not _is_int(v, 0,
+                                       chainview.MAX_MONEY_SATS)
                            for v in sources.values()) \
                     or confirmed != min(sources.values()) \
-                    or sources.get(w.get("source")) != confirmed:
+                    or sources.get(w.get("source")) != confirmed \
+                    or not isinstance(tips, dict) \
+                    or set(tips) != set(sources) \
+                    or any(not _is_int(t, 0, 10_000_000)
+                           for t in tips.values()) \
+                    or any(u["block_height"] > t
+                           for u in confirmed_utxos
+                           for t in tips.values()) \
+                    or w.get("utxo_inclusions_bound") \
+                    != len(confirmed_utxos) \
+                    or not _is_int(w.get("utxos_bound"), 0,
+                                   chainview.MAX_UTXOS) \
+                    or w["utxos_bound"] < len(confirmed_utxos) \
+                    + len(mempool_utxos):
                 raise ValueError(f"inconsistent figures for {name}")
             detail[name] = {"address": w["address"],
                             "confirmed_sats": confirmed,
+                            "confirmed_utxo_count":
+                                len(confirmed_utxos),
+                            "utxos_bound": w["utxos_bound"],
+                            "utxo_inclusions_bound":
+                                w["utxo_inclusions_bound"],
                             "shortfall_sats": shortfall,
                             "source": w["source"],
-                            "sources": dict(sources)}
+                            "sources": dict(sources),
+                            "tip_heights": dict(tips)}
+        chainview._check_block_identity(
+            identity_records, "both wallets' confirmed utxos")
     except Exception as exc:  # API down / malformed: fail closed
         return _check("funding", False, f"chain view failed: {exc}")
     ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS
@@ -231,7 +330,7 @@ def evaluate(checks):
 
 
 def run(ledger_path="ledger/sfd.jsonl", offline=False,
-        funding_status=chainview.funding_status,
+        utxo_status=chainview.utxo_status,
         oracle_key_path=ORACLE_KEY_PATH):
     checks = [check_tools()]
     if offline:
@@ -239,7 +338,7 @@ def run(ledger_path="ledger/sfd.jsonl", offline=False,
                              "not checked (--offline); verdict is "
                              "not-ready by construction"))
     else:
-        checks.append(check_funding(funding_status))
+        checks.append(check_funding(utxo_status))
     checks.append(check_ledger(ledger_path))
     checks.append(check_oracle_key(oracle_key_path))
     return evaluate(checks)

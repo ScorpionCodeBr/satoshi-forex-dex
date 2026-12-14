@@ -835,6 +835,23 @@ Live check 2026-12-14: blockstream.info at tip 335154 reports
 both SFD wallets at 0 sats, mempool.space timed out, exit 3 --
 the faucet blocker is unchanged.
 
+Preflight on the bound UTXO view landed 2026-12-14 (1 more
+WP4 test, 89 total): the WP5 preflight still stood on the
+balance-only `funding_status`, so address stats both endpoints
+invented at exactly the 241,111-sat need over an empty UTXO set
+read ready for WP5 while the bound UTXO view refused that same
+chain view outright (reproduced). `preflight.py` now judges
+funding on `chainview.utxo_status` -- the view the funding PSBT
+is built from -- and re-derives confirmed as the sum of the
+confirmed UTXOs, every one counted in `utxos_bound` and
+`utxo_inclusions_bound`, each wallet at its own address and
+script, no outpoint in both wallets, one block identity across
+both, and no confirmed UTXO above any answering endpoint's
+tip. Live check 2026-12-14: preflight reports both SFD wallets
+at 0 sats with 0 bound UTXOs (blockstream.info tip 335157,
+mempool.space did not answer), exit 3 -- the faucet blocker is
+unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

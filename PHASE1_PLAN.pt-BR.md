@@ -931,6 +931,26 @@ Checagem ao vivo em 2026-12-14: blockstream.info na ponta
 mempool.space deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
+Preflight sobre a visão de UTXOs amarrada entrou em 2026-12-14
+(1 teste WP4 a mais, 89 no total): o preflight do WP5 ainda se
+apoiava no `funding_status` só de saldo, então estatísticas de
+endereço inventadas pelos dois endpoints exatamente na
+necessidade de 241.111 sats sobre um conjunto de UTXOs vazio
+liam pronto para o WP5 enquanto a visão de UTXOs amarrada
+recusava essa mesma visão da cadeia de imediato (reproduzido).
+O `preflight.py` agora julga o financiamento sobre
+`chainview.utxo_status` — a visão da qual o PSBT de
+financiamento é construído — e re-deriva o confirmado como a
+soma dos UTXOs confirmados, cada um contado em `utxos_bound` e
+`utxo_inclusions_bound`, cada carteira no seu próprio endereço
+e script, nenhum outpoint nas duas carteiras, uma identidade
+de bloco entre as duas, e nenhum UTXO confirmado acima da
+ponta de qualquer endpoint que respondeu. Checagem ao vivo em
+2026-12-14: o preflight reporta as duas carteiras do SFD em 0
+sats com 0 UTXOs amarrados (blockstream.info na ponta 335157,
+mempool.space não respondeu), exit 3 — o bloqueio do faucet
+continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

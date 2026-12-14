@@ -20,16 +20,34 @@ HP_PK = bytes.fromhex(
 
 
 def funding(ready, confirmed=0):
+    # The bound UTXO view preflight now stands on: confirmed is
+    # one bound, inclusion-proven UTXO per wallet (distinct
+    # txids, one shared block) when funded, none when empty.
     need = chainview.FUNDING_NEED_SATS
     wallets = {}
-    for name, address in chainview.DEFAULT_ADDRESSES.items():
+    for i, (name, address) in enumerate(
+            chainview.DEFAULT_ADDRESSES.items()):
+        utxos = ([{"txid": f"{i + 1:064x}", "vout": 0,
+                   "value_sats": confirmed, "block_height": 100,
+                   "block_hash": "ab" * 32, "block_time": 1_700_000_000}]
+                 if confirmed else [])
         wallets[name] = {"address": address,
+                         "script_pubkey_hex":
+                             chainview.script_pubkey_hex(address),
+                         "confirmed_utxos": utxos,
+                         "mempool_utxos": [],
                          "confirmed_sats": confirmed,
                          "shortfall_sats": max(0, need - confirmed),
                          "funding_need_sats": need,
                          "source": "blockstream.info",
                          "sources": {"blockstream.info": confirmed,
                                      "mempool.space": confirmed},
+                         "tip_heights": {"blockstream.info": 101,
+                                         "mempool.space": 101},
+                         "utxos_bound": len(utxos),
+                         "utxo_inclusions_bound": len(utxos),
+                         "corroborated": True,
+                         "endpoint_errors": [],
                          "ready": ready}
     return {"wallets": wallets, "ready": ready}
 
@@ -46,7 +64,7 @@ class PreflightTest(unittest.TestCase):
     def test_all_green_is_ready(self):
         result = preflight.run(
             ledger_path=self.ledger, oracle_key_path=self.key,
-            funding_status=lambda: funding(True, 241_111))
+            utxo_status=lambda: funding(True, 241_111))
         # Tools are checked against this machine; only assert the
         # injected checks and that readiness requires all of them.
         by_name = {c["name"]: c for c in result["checks"]}
@@ -59,7 +77,7 @@ class PreflightTest(unittest.TestCase):
     def test_unfunded_wallets_block_wp5(self):
         result = preflight.run(
             ledger_path=self.ledger, oracle_key_path=self.key,
-            funding_status=lambda: funding(False, 0))
+            utxo_status=lambda: funding(False, 0))
         self.assertFalse(result["ready_for_wp5"])
         funding_check = result["checks"][1]
         self.assertEqual(
@@ -160,12 +178,55 @@ class PreflightTest(unittest.TestCase):
         result = funding(True, 241_111)
         for wallet in result["wallets"].values():
             wallet["sources"] = {"blockstream.info": 241_111}
+            wallet["tip_heights"] = {"blockstream.info": 101}
         check = preflight.check_funding(lambda: result)
         self.assertFalse(check["ok"])
         self.assertEqual(
             check["detail"]["sfd-user"]["confirmed_sats"], 241_111)
         self.assertEqual(check["detail"]["sfd-user"]["sources"],
                          {"blockstream.info": 241_111})
+
+    def test_balance_without_bound_utxos_does_not_pass(self):
+        # The preflight stood on the balance-only funding_status:
+        # stats both endpoints invented at exactly the need over
+        # an empty UTXO set read ready (reproduced 2026-12-14),
+        # while the bound UTXO view refuses that view outright.
+        # Confirmed must now be the sum of bound, inclusion-proven
+        # UTXOs -- an empty set, an unbound count, a missing
+        # inclusion, the same outpoint in both wallets, a UTXO
+        # above an answering tip, and a stranger script all fail.
+        def variant(mutate):
+            result = funding(True, 241_111)
+            mutate(result["wallets"])
+            return result
+
+        for bad in (
+                variant(lambda w: w["sfd-user"].update(
+                    confirmed_utxos=[])),
+                variant(lambda w: w["sfd-user"].update(
+                    utxos_bound=0)),
+                variant(lambda w: w["sfd-user"].update(
+                    utxo_inclusions_bound=0)),
+                variant(lambda w: w["sfd-hp"]["confirmed_utxos"][0]
+                        .update(txid=w["sfd-user"]
+                                ["confirmed_utxos"][0]["txid"])),
+                variant(lambda w: w["sfd-user"]
+                        ["confirmed_utxos"][0].update(
+                            block_height=102)),
+                variant(lambda w: w["sfd-user"].update(
+                    script_pubkey_hex=chainview.script_pubkey_hex(
+                        chainview.DEFAULT_ADDRESSES["sfd-hp"]))),
+                variant(lambda w: w["sfd-user"]
+                        ["confirmed_utxos"][0].update(
+                            value_sats=241_110))):
+            check = preflight.check_funding(lambda bad=bad: bad)
+            self.assertFalse(check["ok"], bad)
+        check = preflight.check_funding(lambda: funding(True, 241_111))
+        self.assertTrue(check["ok"])
+        self.assertEqual(
+            check["detail"]["sfd-user"]["confirmed_utxo_count"], 1)
+        self.assertEqual(
+            check["detail"]["sfd-user"]["utxo_inclusions_bound"], 1)
 
     def test_offline_is_never_ready(self):
         result = preflight.run(ledger_path=self.ledger, offline=True,
