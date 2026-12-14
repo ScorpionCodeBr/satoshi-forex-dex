@@ -502,6 +502,19 @@ prototype/
   generation's announced nonce points, refuses any repeat in
   either reopened leg, then runs the roll+setup pair gate,
   before either roll is broadcast.
+- **Cross-generation party-pubnonce freshness gate done
+  2026-12-14** (`sfd-vault/src/tx.rs::verify_pubnonce_pair_fresh`,
+  1 test — 94 Rust total): the pubnonce pair gate compares only
+  the four sets of one generation, so the settled generation's
+  round-1 message replayed into the reopened setup (restored
+  backup, reused seed, counterparty handing back the old set)
+  passed every gate (reproduced in the test). The reopened CETs
+  bind a different vault id and sighashes, so the second
+  partial under one secret MuSig2 nonce would solve for that
+  party's secret key. The fresh gate takes every earlier
+  generation's round-1 nonces, refuses any repeat and any
+  malformed registry entry, then runs the pubnonce pair gate,
+  before either reopened session signs.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects

@@ -4396,6 +4396,88 @@ pub fn verify_pubnonce_pair(
     Ok(())
 }
 
+/// Cross-generation party-pubnonce freshness gate for the WP6
+/// roll setup: `verify_pubnonce_pair` plus the rule that no
+/// round-1 nonce of either reopened vault may repeat a nonce any
+/// earlier generation of this pair already partial-signed under.
+/// The pair gate only compares the four sets of one generation,
+/// so a settled generation's round-1 message replayed into the
+/// reopened setup — a restored backup, a reused seed, a
+/// counterparty handing back the old set — passed every gate.
+/// The reopened CETs bind a different vault id, funding
+/// outpoint, and sighashes, so the second partial under one
+/// secret MuSig2 nonce solves for that party's secret key,
+/// exactly as within one generation; whoever recovers it can
+/// co-sign any CET, refund, or roll alone. This is the
+/// party-side twin of the oracle-nonce freshness gate
+/// (`verify_signed_roll_setup_pair_fresh`), checked at round 1,
+/// before either reopened session signs — by setup time the
+/// partials already exist and the leak has happened.
+/// `prior_pubnonces` is every round-1 nonce of every earlier
+/// generation of this pair (both parties, both legs, CET steps
+/// and refunds); the check is deliberately conservative — a
+/// nonce is refused whoever used it before, because fresh
+/// nonces are always available. A malformed prior entry refuses
+/// too: a corrupted registry must not silently shrink. The
+/// freshness check runs first so a reused nonce is named as
+/// such, not masked by a later error. Signs and broadcasts
+/// nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_pubnonce_pair_fresh(
+    first_terms: &VaultTerms,
+    first_user: &VaultPubNonces,
+    first_hp: &VaultPubNonces,
+    second_terms: &VaultTerms,
+    second_user: &VaultPubNonces,
+    second_hp: &VaultPubNonces,
+    prior_pubnonces: &[[u8; 66]],
+) -> Result<(), TxError> {
+    let mut prior = std::collections::HashSet::new();
+    for (index, bytes) in prior_pubnonces.iter().enumerate() {
+        PubNonce::from_bytes(bytes).map_err(|e| {
+            TxError::InvalidKeys(format!(
+                "prior-generation public nonce {index} does not parse ({e}); \
+                 refusing to judge freshness against a corrupted registry"
+            ))
+        })?;
+        prior.insert(*bytes);
+    }
+    let sets = [
+        ("first vault user", first_user),
+        ("first vault HP", first_hp),
+        ("second vault user", second_user),
+        ("second vault HP", second_hp),
+    ];
+    for (whose, nonces) in sets {
+        let named = nonces
+            .cet
+            .iter()
+            .enumerate()
+            .map(|(step, bytes)| (format!("{whose} CET step {step}"), bytes))
+            .chain([(format!("{whose} refund"), &nonces.refund)]);
+        for (where_, bytes) in named {
+            if prior.contains(bytes) {
+                return Err(TxError::InvalidKeys(format!(
+                    "public nonce at {where_} repeats a nonce an \
+                     earlier generation of this pair already \
+                     partial-signed under; a second partial under \
+                     one secret MuSig2 nonce leaks that party's \
+                     secret key, so neither reopened leg may be \
+                     signed"
+                )));
+            }
+        }
+    }
+    verify_pubnonce_pair(
+        first_terms,
+        first_user,
+        first_hp,
+        second_terms,
+        second_user,
+        second_hp,
+    )
+}
+
 /// The binding neither pair gate could see: a setup's CET grid and
 /// refund spend `setup.funding_outpoint`, and the funding gates
 /// prove output 0 of the funding transaction is this vault's
@@ -9740,6 +9822,134 @@ mod tests {
         assert!(
             verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user_short, &eur_hp).is_err()
         );
+    }
+
+    #[test]
+    fn pubnonce_pair_fresh_refuses_a_nonce_reused_across_generations() {
+        // Premise: the pubnonce pair gate compares only the four
+        // sets of one generation, so the settled generation's
+        // round-1 message replayed into the reopened setup (a
+        // restored backup, a reused seed, the counterparty
+        // handing back the old set) passed every gate. The
+        // reopened CETs bind a different vault id and sighashes,
+        // so the second partial under one secret MuSig2 nonce
+        // solves for that party's secret key. The fresh gate
+        // takes every earlier generation's round-1 nonces and
+        // refuses any repeat, before either reopened session
+        // signs.
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let nonces_for = |terms: &VaultTerms, party: RollParty, seed: u8| {
+            let (sk, outpoint) = match party {
+                RollParty::User => (secret(1), funding_outpoint()),
+                RollParty::Hp => (secret(2), OutPoint::new(funding_outpoint().txid, 1)),
+            };
+            begin_vault_signing(
+                party,
+                &sk,
+                terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                outpoint,
+                &funding_for(terms),
+                200,
+                1_800_000_000,
+                100,
+                100,
+                [seed; 32],
+            )
+            .expect("session begins")
+            .1
+        };
+        // Settled generation: all four sets become the registry.
+        let gen1 = [
+            nonces_for(&usd, RollParty::User, 0xb1),
+            nonces_for(&usd, RollParty::Hp, 0xb2),
+            nonces_for(&eur, RollParty::User, 0xb3),
+            nonces_for(&eur, RollParty::Hp, 0xb4),
+        ];
+        let prior: Vec<[u8; 66]> = gen1
+            .iter()
+            .flat_map(|set| set.cet.iter().copied().chain([set.refund]))
+            .collect();
+        assert_eq!(prior.len(), 4 * 302);
+
+        // Reopened generation, one week later, fresh seeds.
+        let reopened = |terms: &VaultTerms| {
+            VaultTerms::new(
+                terms.user_pubkey,
+                terms.hp_pubkey,
+                terms.currency,
+                terms.p0_cents,
+                terms.mint_cents,
+                terms.created_at + 604_800,
+            )
+            .expect("reopened terms")
+        };
+        let usd2 = reopened(&usd);
+        let eur2 = reopened(&eur);
+        let usd2_user = nonces_for(&usd2, RollParty::User, 0xc1);
+        let usd2_hp = nonces_for(&usd2, RollParty::Hp, 0xc2);
+        let eur2_user = nonces_for(&eur2, RollParty::User, 0xc3);
+        let eur2_hp = nonces_for(&eur2, RollParty::Hp, 0xc4);
+        verify_pubnonce_pair_fresh(
+            &usd2, &usd2_user, &usd2_hp, &eur2, &eur2_user, &eur2_hp, &prior,
+        )
+        .expect("fresh reopened pair passes");
+        verify_pubnonce_pair_fresh(
+            &usd2,
+            &usd2_user,
+            &usd2_hp,
+            &eur2,
+            &eur2_user,
+            &eur2_hp,
+            &[],
+        )
+        .expect("no prior generation passes");
+
+        // The reproduced replay: the user's settled SATUSD set
+        // handed in again for the reopened SATUSD. Within the
+        // reopened generation every set is still distinct, so
+        // the pair gate alone passes it.
+        verify_pubnonce_pair(&usd2, &gen1[0], &usd2_hp, &eur2, &eur2_user, &eur2_hp)
+            .expect("premise: pair gate alone passes the replayed set");
+        let err = verify_pubnonce_pair_fresh(
+            &usd2, &gen1[0], &usd2_hp, &eur2, &eur2_user, &eur2_hp, &prior,
+        )
+        .expect_err("replayed round-1 set refused");
+        assert!(err.to_string().contains("earlier generation"), "{err}");
+        assert!(err.to_string().contains("first vault user"), "{err}");
+
+        // One nonce repeated is enough, whoever used it before:
+        // the user's settled step-0 nonce as the HP's reopened
+        // SATEUR refund nonce.
+        let mut eur2_hp_copied = eur2_hp.clone();
+        eur2_hp_copied.refund = gen1[0].cet[0];
+        let err = verify_pubnonce_pair_fresh(
+            &usd2,
+            &usd2_user,
+            &usd2_hp,
+            &eur2,
+            &eur2_user,
+            &eur2_hp_copied,
+            &prior,
+        )
+        .expect_err("single repeated nonce refused");
+        assert!(err.to_string().contains("second vault HP refund"), "{err}");
+
+        // A corrupted registry refuses instead of silently
+        // shrinking.
+        let err = verify_pubnonce_pair_fresh(
+            &usd2,
+            &usd2_user,
+            &usd2_hp,
+            &eur2,
+            &eur2_user,
+            &eur2_hp,
+            &[[0u8; 66]],
+        )
+        .expect_err("malformed prior nonce refused");
+        assert!(err.to_string().contains("does not parse"), "{err}");
     }
 
     #[test]

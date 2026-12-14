@@ -1135,6 +1135,26 @@ oracle key, since a fresh nonce is always available — and then
 runs the roll+setup pair gate, checked before either roll is
 broadcast.
 
+Party-pubnonce freshness across generations is gated too,
+2026-12-14 (`tx.rs::verify_pubnonce_pair_fresh`, 1 test — 94
+Rust total): the pubnonce pair gate compares only the four
+sets of one generation, so the settled generation's round-1
+message replayed into the reopened setup — a restored backup,
+a reused seed, the counterparty handing back the old set —
+passed every gate (reproduced in the test: the pair gate alone
+passes the replayed set). The reopened CETs bind a different
+vault id, funding outpoint, and sighashes, so the second
+partial under one secret MuSig2 nonce would solve for that
+party's secret key, letting whoever recovers it co-sign any
+CET, refund, or roll alone. This is the party-side twin of the
+oracle-nonce freshness gate, checked at round 1, before either
+reopened session signs — by setup time the partials already
+exist and the leak has happened. The fresh gate takes every
+earlier generation's round-1 nonces (both parties, both legs,
+CET steps and refunds), refuses any repeat whoever used it
+before and any malformed registry entry, then runs the
+pubnonce pair gate.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1355,7 +1375,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1, signed-roll+reopened-setup pair gate passes 1, cross-generation oracle-nonce freshness gate passes 1 (93 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1, signed-roll+reopened-setup pair gate passes 1, cross-generation oracle-nonce freshness gate passes 1, cross-generation party-pubnonce freshness gate passes 1 (94 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

@@ -1261,6 +1261,29 @@ chave de oráculo, já que um nonce novo está sempre disponível
 — e então roda o portão do par rolagem+montagem, conferido
 antes de qualquer rolagem ir a broadcast.
 
+O frescor dos pubnonces das partes entre gerações também tem
+portão, 2026-12-14 (`tx.rs::verify_pubnonce_pair_fresh`, 1
+teste — 94 testes Rust no total): o portão do par de
+pubnonces compara só os quatro conjuntos de uma geração, então
+a mensagem da rodada 1 da geração liquidada repetida na
+montagem reaberta — um backup restaurado, uma seed reusada, a
+contraparte devolvendo o conjunto antigo — passava em todos os
+portões (reproduzido no teste: o portão do par sozinho aceita
+o conjunto repetido). Os CETs reabertos vinculam um id de
+cofre, um outpoint de financiamento e sighashes diferentes,
+então a segunda parcial sob um nonce secreto MuSig2 só
+resolveria a chave secreta daquela parte, permitindo a quem a
+recupera co-assinar qualquer CET, reembolso ou rolagem
+sozinho. É o gêmeo, do lado das partes, do portão de frescor
+do nonce do oráculo, conferido na rodada 1, antes de qualquer
+sessão reaberta assinar — na hora da montagem as parciais já
+existem e o vazamento já aconteceu. O portão de frescor recebe
+os nonces da rodada 1 de todas as gerações anteriores (as duas
+partes, as duas pernas, passos de CET e reembolsos), recusa
+qualquer repetição, tenha quem tiver usado antes, e qualquer
+entrada malformada do registro, e então roda o portão do par
+de pubnonces.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1506,7 +1529,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1, a autoconsistência dos termos passa 3, o portão do par de pubnonces passa 1, o portão de identidade do par WP5 passa 1, o portão do par de rolagens passa 1, os portões dos pares concluídos passam 1, os portões do par financiamento+montagem passam 1, o portão do par CET concluído+rolagem passa 1, o portão do par rolagem assinada+montagem reaberta passa 1, o portão de frescor do nonce do oráculo entre gerações passa 1 (93 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1, a autoconsistência dos termos passa 3, o portão do par de pubnonces passa 1, o portão de identidade do par WP5 passa 1, o portão do par de rolagens passa 1, os portões dos pares concluídos passam 1, os portões do par financiamento+montagem passam 1, o portão do par CET concluído+rolagem passa 1, o portão do par rolagem assinada+montagem reaberta passa 1, o portão de frescor do nonce do oráculo entre gerações passa 1, o portão de frescor dos pubnonces das partes entre gerações passa 1 (94 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
