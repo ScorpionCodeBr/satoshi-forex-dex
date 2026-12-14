@@ -59,7 +59,7 @@ use crate::adaptor::{
     sign_plain_with_context, verify_cet_adaptor_point, verify_cet_signature, AdaptorError,
 };
 use crate::cet::CetPayout;
-use crate::terms::VaultTerms;
+use crate::terms::{Currency, VaultTerms};
 
 /// Error building a CET transaction or its sighash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +208,50 @@ fn check_terms_valid(terms: &VaultTerms) -> Result<(), TxError> {
     terms.validate().map_err(|e| {
         TxError::InvalidTransaction(format!("vault terms are not self-consistent: {e}"))
     })
+}
+
+/// The pair identity every WP5 pair gate requires, judged before
+/// the gate's own cross-checks: the two legs must be the actual
+/// WP5 pair — one SATUSD vault and one SATEUR vault, naming the
+/// same user key and the same HP key (not swapped). Checking only
+/// that the vault ids differ let a second dollar vault (same
+/// parties, created a second later) pair with the first at every
+/// pair gate: both legs would be pre-signed and funded, SATEUR
+/// would never be built, and the WP6 cross-rate claim would have
+/// no euro leg while looking complete. A euro leg naming a
+/// different HP passed too, although WP5 funds both vaults from
+/// the same two wallets and settles them as one pair — the
+/// stranger HP's collateral would be locked in a vault the pair
+/// accounting does not know. `gate` names the calling gate in
+/// the refusal. Signs and broadcasts nothing.
+fn check_wp5_pair(first: &VaultTerms, second: &VaultTerms, gate: &str) -> Result<(), TxError> {
+    check_terms_valid(first)?;
+    check_terms_valid(second)?;
+    if first.vault_id == second.vault_id {
+        return Err(TxError::InvalidTransaction(format!(
+            "{gate} pair names the same vault twice; WP5 pre-signs \
+             and funds two distinct vaults"
+        )));
+    }
+    if first.currency == second.currency {
+        return Err(TxError::InvalidTransaction(format!(
+            "{gate} pair must be one SATUSD and one SATEUR vault; \
+             two vaults in the same currency leave the other leg \
+             of WP5 unbuilt and the WP6 cross without a leg"
+        )));
+    }
+    debug_assert!(matches!(
+        (first.currency, second.currency),
+        (Currency::Usd, Currency::Eur) | (Currency::Eur, Currency::Usd)
+    ));
+    if first.user_pubkey != second.user_pubkey || first.hp_pubkey != second.hp_pubkey {
+        return Err(TxError::InvalidKeys(format!(
+            "{gate} pair must name the same user and HP keys in \
+             both vaults; WP5 funds both legs from the same two \
+             wallets and settles them as one pair"
+        )));
+    }
+    Ok(())
 }
 
 /// The two party keys named in the terms, parsed.
@@ -923,7 +967,10 @@ impl VaultFundingPlan<'_> {
 /// vault until its refund locktime. The pair must also be two
 /// distinct vaults: the same terms handed in twice would "fund"
 /// one vault and leave the other leg of WP5 unbuilt while looking
-/// complete. An input spending the other leg's own outputs (its
+/// complete — and the pair must be the WP5 pair itself (one
+/// SATUSD, one SATEUR, same user and HP keys; `check_wp5_pair`),
+/// not two dollar vaults or a leg naming a stranger HP. An input
+/// spending the other leg's own outputs (its
 /// funding output or a change output, by txid) is refused too:
 /// that leg cannot broadcast until its sibling confirms, and if
 /// the sibling never confirms the chained leg is dead while its
@@ -934,13 +981,7 @@ fn check_funding_pair(
     second: &VaultFundingPlan,
     second_txid: bitcoin::Txid,
 ) -> Result<(), TxError> {
-    if first.terms.vault_id == second.terms.vault_id {
-        return Err(TxError::InvalidTransaction(
-            "funding pair names the same vault twice; WP5 funds two \
-             distinct vaults"
-                .to_string(),
-        ));
-    }
+    check_wp5_pair(first.terms, second.terms, "funding")?;
     if first_txid == second_txid {
         return Err(TxError::InvalidTransaction(
             "both funding legs are the same transaction; one \
@@ -3828,7 +3869,9 @@ fn verify_presigned_setup_leg(terms: &VaultTerms, setup: &PresignedSetup) -> Res
 /// passed twice. The fatal sharings, all refused here:
 ///
 /// - the same vault named twice (one leg of WP5 unbuilt, looking
-///   complete);
+///   complete), two vaults in one currency, or legs naming
+///   different user/HP keys (`check_wp5_pair` — the pair must be
+///   the SATUSD+SATEUR pair the same two wallets fund);
 /// - two different oracle keys (Phase 1 is one oracle announcing
 ///   per vault; a second oracle key in one leg is an attester nobody
 ///   pinned, and the WP6 cross-rate claim — both vaults settled
@@ -3861,13 +3904,7 @@ pub fn verify_presigned_setup_pair(
     second_terms: &VaultTerms,
     second: &PresignedSetup,
 ) -> Result<(), TxError> {
-    if first_terms.vault_id == second_terms.vault_id {
-        return Err(TxError::InvalidTransaction(
-            "setup pair names the same vault twice; WP5 pre-signs two \
-             distinct vaults"
-                .to_string(),
-        ));
-    }
+    check_wp5_pair(first_terms, second_terms, "setup")?;
     if first.oracle_pk != second.oracle_pk {
         return Err(TxError::InvalidKeys(
             "setup pair names two different oracle keys; Phase 1 is \
@@ -3918,7 +3955,9 @@ pub fn verify_presigned_setup_pair(
 /// `sign` is called on either session. Every nonce in all four
 /// sets (user and HP, both vaults, CET steps and refunds) must
 /// be distinct; each set must also pass `parse_pubnonces` on its
-/// own, and the pair must name two distinct vaults. Broadcasts
+/// own, and the pair must be the WP5 pair itself — one SATUSD,
+/// one SATEUR, same user and HP keys (`check_wp5_pair`).
+/// Broadcasts
 /// and signs nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_pubnonce_pair(
@@ -3929,15 +3968,7 @@ pub fn verify_pubnonce_pair(
     second_user: &VaultPubNonces,
     second_hp: &VaultPubNonces,
 ) -> Result<(), TxError> {
-    check_terms_valid(first_terms)?;
-    check_terms_valid(second_terms)?;
-    if first_terms.vault_id == second_terms.vault_id {
-        return Err(TxError::InvalidTransaction(
-            "pubnonce pair names the same vault twice; WP5 pre-signs \
-             two distinct vaults"
-                .to_string(),
-        ));
-    }
+    check_wp5_pair(first_terms, second_terms, "pubnonce")?;
     let sets = [
         ("first vault user", first_user),
         ("first vault HP", first_hp),
@@ -8007,6 +8038,98 @@ mod tests {
         assert!(
             verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user_short, &eur_hp).is_err()
         );
+    }
+
+    #[test]
+    fn pair_gates_refuse_two_vaults_that_are_not_the_wp5_pair() {
+        // Premise (reproduced 2026-12-13): the pair gates checked
+        // only that the two vault ids differ, so a second SATUSD
+        // vault (same parties, created one second later) paired
+        // with the first passed the pubnonce gate — WP5 would
+        // pre-sign two dollar vaults, never build SATEUR, and the
+        // WP6 cross-rate claim would have no euro leg. A SATEUR
+        // leg naming a different HP (or the parties swapped)
+        // passed too, although WP5 funds both vaults from the
+        // same two wallets and settles them as one pair. Every
+        // pair gate now requires the actual WP5 pair: one USD
+        // vault, one EUR vault, same user key, same HP key.
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let nonces_for = |terms: &VaultTerms, party: RollParty, seed: u8| {
+            let (sk, outpoint) = match party {
+                RollParty::User => (secret(1), funding_outpoint()),
+                RollParty::Hp => (secret(2), OutPoint::new(funding_outpoint().txid, 1)),
+            };
+            begin_vault_signing(
+                party,
+                &sk,
+                terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                outpoint,
+                &funding_for(terms),
+                200,
+                1_800_000_000,
+                100,
+                100,
+                [seed; 32],
+            )
+            .expect("session begins")
+            .1
+        };
+        let usd_user = nonces_for(&usd, RollParty::User, 0xa1);
+        let usd_hp = nonces_for(&usd, RollParty::Hp, 0xa2);
+        let eur_user = nonces_for(&eur, RollParty::User, 0xa3);
+        let eur_hp = nonces_for(&eur, RollParty::Hp, 0xa4);
+        // Clean pair, either order.
+        verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user, &eur_hp)
+            .expect("clean pair passes");
+        verify_pubnonce_pair(&eur, &eur_user, &eur_hp, &usd, &usd_user, &usd_hp)
+            .expect("clean pair passes in reverse order");
+
+        // Two dollar vaults are not the WP5 pair.
+        let usd_again = VaultTerms::new(
+            usd.user_pubkey,
+            usd.hp_pubkey,
+            crate::terms::Currency::Usd,
+            usd.p0_cents,
+            usd.mint_cents,
+            usd.created_at + 1,
+        )
+        .expect("second USD terms valid");
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &usd_again, &eur_user, &eur_hp)
+            .expect_err("two USD vaults refused");
+        assert!(
+            err.to_string().contains("one SATUSD and one SATEUR"),
+            "{err}"
+        );
+
+        // A euro leg with a different HP, and one with the
+        // parties swapped, are not the pair the two wallets fund.
+        let eur_other_hp = VaultTerms::new(
+            eur.user_pubkey,
+            pubkey_of(&secret(7)).serialize(),
+            crate::terms::Currency::Eur,
+            eur.p0_cents,
+            eur.mint_cents,
+            eur.created_at,
+        )
+        .expect("other-HP EUR terms valid");
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur_other_hp, &eur_user, &eur_hp)
+            .expect_err("different HP refused");
+        assert!(err.to_string().contains("same user and HP"), "{err}");
+        let eur_swapped = VaultTerms::new(
+            eur.hp_pubkey,
+            eur.user_pubkey,
+            crate::terms::Currency::Eur,
+            eur.p0_cents,
+            eur.mint_cents,
+            eur.created_at,
+        )
+        .expect("swapped EUR terms valid");
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur_swapped, &eur_user, &eur_hp)
+            .expect_err("swapped parties refused");
+        assert!(err.to_string().contains("same user and HP"), "{err}");
     }
 
     #[test]

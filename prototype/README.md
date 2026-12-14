@@ -406,6 +406,16 @@ prototype/
   be pairwise distinct before either session signs — the
   setup-pair gate runs after the partials are exchanged, too
   late to stop the leak.
+- **WP5 pair-identity gate done 2026-12-13**
+  (`sfd-vault/src/tx.rs::check_wp5_pair`, shared by the funding,
+  setup, and pubnonce pair gates, 1 test — 87 Rust total): the
+  pair gates checked only that the vault ids differ, so a second
+  SATUSD vault (same parties, created one second later) paired
+  with the first and passed (reproduced) — SATEUR would never be
+  built and the WP6 cross would have no euro leg. A SATEUR leg
+  naming a different HP, or the parties swapped, passed too.
+  Every pair gate now requires one USD vault and one EUR vault
+  naming the same user and HP keys, in either order.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If
