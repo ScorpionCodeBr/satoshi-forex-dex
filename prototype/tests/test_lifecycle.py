@@ -5,6 +5,8 @@
 
 import hashlib
 import json
+import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -947,6 +949,60 @@ class OraclePinningTest(unittest.TestCase):
             lifecycle.settle(self.ledger, vault_id=new_id,
                              attestation=signed_round(99_000.0),
                              oracle_pubkey=PUBKEY, now=NOW)
+
+
+class LedgerAppendGateTest(unittest.TestCase):
+    """Append must not fork the chain, follow a symlink, or claim
+    an entry it has not durably written (2026-12-14)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "ledger.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_stale_instance_refuses_instead_of_forking_chain(self):
+        # Two instances loaded from the same snapshot both used to
+        # append seq 0 chained to prev_hash None; the file then
+        # failed to load at all (seq gap at entry 1).
+        first = lifecycle.Ledger(self.path)
+        stale = lifecycle.Ledger(self.path)
+        first.pin_oracle(PUBKEY)
+        before = self.path.read_bytes()
+        with self.assertRaises(lifecycle.LifecycleError):
+            stale.append({"kind": "pin-oracle", "mode": "dry-run",
+                          "oracle_pubkey": "02" + "22" * 32})
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(stale.entries, [])
+        reloaded = lifecycle.Ledger(self.path)
+        self.assertEqual(len(reloaded.entries), 1)
+        # A fresh instance appends against current state fine.
+        reloaded.append({"kind": "note", "mode": "dry-run"})
+        self.assertEqual(len(lifecycle.Ledger(self.path).entries), 2)
+
+    def test_symlink_ledger_refused_at_load_and_append(self):
+        target = Path(self.tmp.name) / "elsewhere.jsonl"
+        self.path.symlink_to(target)  # dangling: used to be followed
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.Ledger(self.path)
+        self.assertFalse(target.exists())
+        # Planted after a clean load of a not-yet-existing ledger.
+        self.path.unlink()
+        ledger = lifecycle.Ledger(self.path)
+        self.path.symlink_to(target)
+        with self.assertRaises(lifecycle.LifecycleError):
+            ledger.append({"kind": "note", "mode": "dry-run"})
+        self.assertFalse(target.exists())
+        self.assertEqual(ledger.entries, [])
+
+    def test_new_ledger_created_0600_and_reloads(self):
+        ledger = lifecycle.Ledger(self.path)
+        ledger.pin_oracle(PUBKEY)
+        self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode),
+                         0o600)
+        self.assertEqual(lifecycle.Ledger(self.path).entries,
+                         ledger.entries)
 
 
 if __name__ == "__main__":

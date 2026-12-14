@@ -643,6 +643,26 @@ de quinta em vigor na manhã de terça, 5 dias) — o produtor
 para numa referência velha em vez de assiná-la. O `attest`
 também recusa resultados não inteiros em vez de truncar o
 passo 120.9 na revelação do passo 120.
+Append durável e exclusivo entrou em 2026-12-14 (3 testes WP4 a
+mais, 73 no total): todas as re-derivações acima julgam os
+registros depois que eles estão no livro-razão, mas o append em
+si era um `open("a")` com buffer, sem lock e sem fsync — dois
+processos da CLI carregados do mesmo retrato acrescentavam o
+mesmo `seq` encadeado ao mesmo `prev_hash`, bifurcando a cadeia
+a ponto de o livro-razão nem carregar mais; um symlink pendurado
+plantado no caminho do livro-razão era seguido e a trilha de
+auditoria era criada no alvo dele; e uma queda de energia podia
+perder o último registro enquanto o operador acreditava que ele
+estava gravado (tudo reproduzido). O append agora roda sob um
+flock exclusivo no diretório do livro-razão, relê os registros
+em disco e recusa a partir de estado velho em vez de bifurcar
+(recarregar e repetir a transição), escreve a linha numa única
+escrita `O_APPEND|O_NOFOLLOW` (livro-razão novo criado 0600,
+livro-razão symlink recusado na carga e no append) e faz fsync
+do arquivo e do diretório antes de assumir o registro em
+memória. Uma queda no meio da escrita ainda pode rasgar a linha
+final; a carga estrita então recusa o livro-razão inteiro em vez
+de repetir um histórico parcial.
 
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API

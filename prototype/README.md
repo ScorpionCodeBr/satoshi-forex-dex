@@ -235,6 +235,16 @@ prototype/
   ordinary gap is Easter at 5 days) -- the producer halts on a
   stale reference. `attest` refuses non-integer outcomes
   instead of truncating them.
+  Durable exclusive append 2026-12-14 (73 WP4 tests): the append
+  itself was a buffered `open("a")` with no lock and no fsync,
+  so two CLI processes from the same snapshot both appended the
+  same `seq` on the same `prev_hash` and forked the chain until
+  the ledger no longer loaded, a dangling symlink at the ledger
+  path was followed, and a power loss could drop the last entry
+  (all reproduced); append now flocks the ledger directory,
+  re-reads disk and refuses from stale state, writes one
+  `O_APPEND|O_NOFOLLOW` line (new ledger 0600), and fsyncs file
+  and directory before claiming the entry.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

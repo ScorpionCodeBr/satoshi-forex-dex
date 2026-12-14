@@ -574,6 +574,25 @@ gap is Easter, Thursday's rate in force Tuesday morning, 5
 days) -- the producer halts on a stale reference instead of
 signing it. `attest` also refuses non-integer outcomes instead
 of truncating step 120.9 into step 120's reveal.
+Durable exclusive append landed 2026-12-14 (3 more WP4 tests,
+73 total): every re-derivation above judges entries once they
+are in the ledger, but the append itself was a buffered
+`open("a")` with no lock and no fsync -- two CLI processes
+loaded from the same snapshot both appended the same `seq`
+chained to the same `prev_hash`, forking the chain so the
+ledger no longer loaded at all, a dangling symlink planted at
+the ledger path was followed and the audit trail created at
+its target, and a power loss could drop the last entry while
+the operator believed it recorded (all reproduced). Append now
+runs under an exclusive flock on the ledger directory, re-reads
+the on-disk entries and refuses from stale state instead of
+forking (reload and retry the transition), writes the line in
+one `O_APPEND|O_NOFOLLOW` write (new ledger created 0600, a
+symlinked ledger refused at load and at append), and fsyncs
+file and directory before claiming the entry in memory. A
+crash mid-write can still tear the final line; the strict load
+then refuses the whole ledger rather than replaying a partial
+history.
 
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a

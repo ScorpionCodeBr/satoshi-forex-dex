@@ -114,8 +114,11 @@
 #
 # Signet only. No mainnet, no token, no real funds.
 
+import errno
+import fcntl
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -370,18 +373,37 @@ class Ledger:
 
     def __init__(self, path):
         self.path = Path(path)
-        self.entries = []
-        if self.path.exists():
-            for lineno, line in enumerate(
-                    self.path.read_text().splitlines(), start=1):
-                if line.strip():
-                    self.entries.append(strict_json_loads(
-                        line, f"ledger line {lineno}"))
-            self._verify_chain()
+        self.entries = self._read_entries(self.path)
+        self._verify_chain(self.entries)
 
-    def _verify_chain(self):
+    @staticmethod
+    def _read_entries(path):
+        # O_NOFOLLOW: a ledger path that is a symlink is not the
+        # operator's ledger -- loading through it would judge (and
+        # appends would extend) whatever file it points at.
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise LifecycleError(
+                    f"ledger path {path} is a symlink; refusing to "
+                    "load through it") from exc
+            raise
+        with os.fdopen(fd, encoding="utf-8") as fh:
+            text = fh.read()
+        entries = []
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if line.strip():
+                entries.append(strict_json_loads(
+                    line, f"ledger line {lineno}"))
+        return entries
+
+    @staticmethod
+    def _verify_chain(entries):
         prev = None
-        for i, entry in enumerate(self.entries):
+        for i, entry in enumerate(entries):
             if not isinstance(entry, dict):
                 raise LifecycleError(f"ledger entry {i} is not an object")
             if entry.get("seq") != i:
@@ -396,16 +418,70 @@ class Ledger:
             prev = entry["entry_hash"]
 
     def append(self, event):
+        """Append one entry durably and exclusively.
+
+        The write used to be a buffered open("a") with no lock and
+        no fsync: two CLI processes loaded from the same snapshot
+        both appended seq N chained to the same prev_hash, forking
+        the chain so the ledger no longer loaded at all (seq gap
+        at entry N+1, reproduced 2026-12-14); a dangling symlink
+        planted at the ledger path was followed and the audit
+        trail created at its target; and a power loss could drop
+        the last entry -- a settle or roll the operator believed
+        recorded -- while the in-memory ledger claimed it. Now
+        the whole check-and-append runs under an exclusive flock
+        on the ledger directory: the on-disk entries are re-read
+        and must equal this instance's, so a stale instance
+        refuses instead of forking the chain (reload and retry
+        the transition against current state); the line goes out
+        in one O_APPEND|O_NOFOLLOW write (a new ledger is created
+        0600), then file and directory are fsynced before the
+        entry is claimed in memory. A crash mid-write can still
+        tear the final line; the strict load then refuses the
+        whole ledger rather than replaying a partial history --
+        fail closed, operator repairs.
+        """
         _check_no_secrets(event)
         entry = dict(event)
         entry["seq"] = len(self.entries)
         entry["prev_hash"] = self.entries[-1]["entry_hash"] \
             if self.entries else None
         entry["entry_hash"] = hashlib.sha256(_canonical(entry)).hexdigest()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a") as fh:
-            fh.write(json.dumps(entry, sort_keys=True,
-                                allow_nan=False) + "\n")
+        line = (json.dumps(entry, sort_keys=True, allow_nan=False)
+                + "\n").encode("utf-8")
+        parent = self.path.parent
+        parent.mkdir(parents=True, exist_ok=True)
+        dir_fd = os.open(parent, os.O_RDONLY)
+        try:
+            fcntl.flock(dir_fd, fcntl.LOCK_EX)
+            on_disk = self._read_entries(self.path)
+            self._verify_chain(on_disk)
+            if on_disk != self.entries:
+                raise LifecycleError(
+                    "ledger changed on disk since this instance "
+                    f"loaded it ({len(on_disk)} on disk vs "
+                    f"{len(self.entries)} in memory); refusing to "
+                    "append from stale state -- reload and retry")
+            try:
+                fd = os.open(self.path,
+                             os.O_WRONLY | os.O_CREAT | os.O_APPEND
+                             | os.O_NOFOLLOW, 0o600)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise LifecycleError(
+                        f"ledger path {self.path} is a symlink; "
+                        "refusing to append through it") from exc
+                raise
+            try:
+                written = 0
+                while written < len(line):
+                    written += os.write(fd, line[written:])
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
         self.entries.append(entry)
         return entry
 
