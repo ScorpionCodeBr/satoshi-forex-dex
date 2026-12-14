@@ -430,6 +430,8 @@ class ChainViewTest(unittest.TestCase):
             def fetch(url):
                 if down and down in url:
                     raise OSError("timed out")
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
                 address = ADDR if ADDR in url else hp
                 mine = user if address == ADDR else hp_utxos
                 if url.endswith("/utxo"):
@@ -461,6 +463,8 @@ class ChainViewTest(unittest.TestCase):
         # One endpoint inventing the set while the other reports
         # empty: disagreement blocks, conservative set reported.
         def disagree(url):
+            if url.endswith("/blocks/tip/height"):
+                return 335_100
             if "mempool" in url:
                 address = ADDR if ADDR in url else hp
                 return [] if url.endswith("/utxo") \
@@ -508,6 +512,85 @@ class ChainViewTest(unittest.TestCase):
                                     "both sfd-user and sfd-hp"):
             chainview.utxo_status(
                 fetch=make_fetch(hp_utxos=[utxo("a", need)]))
+
+    def test_utxo_confirmed_above_the_tip_never_reads_ready(self):
+        # The UTXO read never asked for the tip, so a "confirmed"
+        # faucet UTXO at height 999,999,999 summed and counted
+        # exactly to both endpoints' stats and read ready --
+        # WP5 green-lit on coins in a block no chain has reached
+        # (reproduced 2026-12-14). Per endpoint a confirmed UTXO
+        # must now sit at or below that endpoint's own tip, the
+        # same chronology tx_status already required of spenders.
+        need = chainview.FUNDING_NEED_SATS
+
+        def make_fetch(height, tip, tip_by_host=None):
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    if tip_by_host:
+                        return tip_by_host[
+                            "mempool" if "mempool" in url
+                            else "blockstream"]
+                    return tip
+                if url.endswith("/utxo"):
+                    return [{"txid": "a" * 64, "vout": 0,
+                             "value": need,
+                             "status": {
+                                 "confirmed": True,
+                                 "block_height": height,
+                                 "block_hash": "ab" * 32,
+                                 "block_time": 1_766_000_000}}]
+                return payload(chain=(need, 0, 1))
+            return fetch
+
+        # At the tip exactly: one confirmation, ready, tips
+        # reported for re-derivation.
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(335_100, 335_100))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["tip_heights"],
+                         {"blockstream.info": 335_100,
+                          "mempool.space": 335_100})
+
+        # Above both tips: no endpoint answers validly.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.address_utxos(
+                ADDR, fetch=make_fetch(999_999_999, 335_100))
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.address_utxos(
+                ADDR, fetch=make_fetch(335_101, 335_100))
+
+        # Above one endpoint's tip only: that endpoint fails, the
+        # lone survivor reports but never reads ready.
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(
+                335_100, None,
+                tip_by_host={"blockstream": 335_100,
+                             "mempool": 335_099}))
+        self.assertEqual(view["confirmed_sats"], need)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
+        self.assertEqual(view["tip_heights"],
+                         {"blockstream.info": 335_100})
+
+        # A non-integer tip fails the endpoint the same way, and
+        # out-of-range heights/times refuse at parse time.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.address_utxos(
+                ADDR, fetch=make_fetch(335_100, "335100"))
+        for status in ({"confirmed": True,
+                        "block_height": 10_000_001,
+                        "block_hash": "ab" * 32,
+                        "block_time": 1_766_000_000},
+                       {"confirmed": True, "block_height": 1,
+                        "block_hash": "ab" * 32,
+                        "block_time": 2**32}):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_utxos(
+                    [{"txid": "a" * 64, "vout": 0, "value": 1,
+                      "status": status}], ADDR)
 
 
 TXID = "c" * 64

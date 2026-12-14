@@ -134,6 +134,16 @@
 # expected_locktime / expected_sequences bind the header the
 # same way, sequences naming every input exactly.
 #
+# The UTXO read had the spender-chronology gap one level up: it
+# never asked for the tip, so a "confirmed" faucet UTXO at block
+# height 999,999,999 -- a block no chain has reached -- summed
+# and counted exactly to the stats on both endpoints and read
+# ready, green-lighting WP5 on coins that cannot exist yet
+# (reproduced 2026-12-14). address_utxos now asks every endpoint
+# for its tip height too and fails that endpoint when a
+# confirmed UTXO sits above it; the per-endpoint tips travel in
+# "tip_heights" so confirmations re-derive instead of trusting.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -544,10 +554,12 @@ def parse_utxos(payload, address):
         if set(status) != {"confirmed", "block_height", "block_hash",
                            "block_time"} \
                 or not isinstance(height, int) \
-                or isinstance(height, bool) or height < 0 \
+                or isinstance(height, bool) \
+                or not 0 <= height <= 10_000_000 \
                 or not _is_hex64(status.get("block_hash")) \
                 or not isinstance(block_time, int) \
-                or isinstance(block_time, bool) or block_time <= 0:
+                or isinstance(block_time, bool) \
+                or not 1 <= block_time <= 2**32 - 1:
             raise ChainViewError(
                 f"bad confirmed utxo status for {address}: {entry!r}")
         confirmed.append(dict(base, block_height=height,
@@ -570,10 +582,12 @@ def _check_endpoints(endpoints):
 def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     """Corroborated UTXO set for one wallet, for funding_psbt inputs.
 
-    Every endpoint is asked for both the address stats and the
-    UTXO set; per endpoint the confirmed UTXOs must sum and count
-    exactly to its own confirmed balance (funded minus spent
-    outputs), so a set that invents or drops an output fails that
+    Every endpoint is asked for the address stats, the UTXO set,
+    and its tip height; per endpoint the confirmed UTXOs must sum
+    and count exactly to its own confirmed balance (funded minus
+    spent outputs) and each must sit at or below that endpoint's
+    tip, so a set that invents or drops an output -- or confirms
+    one in a block the chain has not reached -- fails that
     endpoint. Readiness requires every endpoint to answer and all
     to agree on the confirmed set exactly -- a lone or disagreeing
     answer still reports the conservative (lowest-sum) set, but
@@ -606,8 +620,22 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
                     f"{label} lists {len(utxos['confirmed'])} "
                     f"confirmed utxos, its own stats imply "
                     f"{stats['confirmed_utxo_count']} for {address}")
+            tip = fetch(f"{base}/blocks/tip/height")
+            if not isinstance(tip, int) or isinstance(tip, bool) \
+                    or not 0 <= tip <= 10_000_000:
+                raise ChainViewError(
+                    f"{label} tip height is not an integer: "
+                    f"{tip!r}")
+            for utxo in utxos["confirmed"]:
+                if utxo["block_height"] > tip:
+                    raise ChainViewError(
+                        f"{label} confirms utxo "
+                        f"{utxo['txid']}:{utxo['vout']} at height "
+                        f"{utxo['block_height']}, above its own "
+                        f"tip {tip} for {address}")
             views.append({"source": label, "utxos": utxos,
-                          "confirmed_sats": total})
+                          "confirmed_sats": total,
+                          "tip_height": tip})
         except Exception as exc:  # network, HTTP, JSON, shape
             errors.append(f"{label}: {exc}")
     if not views:
@@ -636,6 +664,7 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
         "shortfall_sats": max(0, FUNDING_NEED_SATS - confirmed_sats),
         "source": conservative["source"],
         "sources": {v["source"]: v["confirmed_sats"] for v in views},
+        "tip_heights": {v["source"]: v["tip_height"] for v in views},
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,

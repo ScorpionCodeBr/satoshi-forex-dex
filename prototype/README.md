@@ -334,7 +334,14 @@ prototype/
   the header exactly (version 2; locktime 0 + final sequences
   funding/CET/roll; maturity + `0xfffffffe` refund), so an
   early refund or RBF-signalling funding/CET is never ready.
-  Dry-run only:
+  UTXO chronology 2026-12-14 (83 WP4 tests): the corroborated
+  UTXO read never asked for the tip, so a "confirmed" faucet
+  UTXO at height 999,999,999 read ready on both endpoints
+  (reproduced); `chain-utxos` now also asks every endpoint for
+  its tip height and fails that endpoint when a confirmed UTXO
+  sits above it, reporting per-endpoint `tip_heights`. Live:
+  both endpoints at tip 335141, wallets corroborated at 0
+  sats, exit 3. Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated
   on faucet coins.

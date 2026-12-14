@@ -814,6 +814,23 @@ modo que um reembolso antecipado ou um financiamento/CET
 sinalizando RBF é corroborado, mas nunca pronto. Expectativas
 malformadas recusam antes de qualquer endpoint ser consultado.
 
+Cronologia de UTXO entrou em 2026-12-14 (1 teste WP4 a mais,
+83 no total): a leitura corroborada de UTXOs nunca perguntava
+pela ponta, então um UTXO de faucet "confirmado" na altura
+999.999.999 — um bloco que nenhuma cadeia alcançou — somava e
+contava exatamente com as estatísticas dos dois endpoints e
+lia pronto, liberando o WP5 com moedas que ainda não podem
+existir (reproduzido). O `address_utxos` agora pergunta a cada
+endpoint também pela altura da ponta e reprova esse endpoint
+quando um UTXO confirmado está acima dela (a mesma cronologia
+que o `tx_status` já exigia de um gastador); as pontas por
+endpoint viajam em `tip_heights` para as confirmações
+re-derivarem em vez de confiar, e alturas/tempos de bloco fora
+de faixa recusam na análise. Checagem ao vivo em 2026-12-14:
+os dois endpoints na ponta 335141, as duas carteiras do SFD
+corroboradas em 0 sats, exit 3 — o bloqueio do faucet continua
+o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

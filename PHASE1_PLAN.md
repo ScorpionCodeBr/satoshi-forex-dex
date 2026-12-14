@@ -728,6 +728,21 @@ so an early refund or an RBF-signalling funding/CET is
 corroborated but never ready. Malformed expectations refuse
 before any endpoint is asked.
 
+UTXO chronology landed 2026-12-14 (1 more WP4 test, 83 total):
+the corroborated UTXO read never asked for the tip, so a
+"confirmed" faucet UTXO at block height 999,999,999 -- a block
+no chain has reached -- summed and counted exactly to both
+endpoints' stats and read ready, green-lighting WP5 on coins
+that cannot exist yet (reproduced). `address_utxos` now asks
+every endpoint for its tip height too and fails that endpoint
+when a confirmed UTXO sits above it (the same chronology
+`tx_status` already required of a spender); the per-endpoint
+tips travel in `tip_heights` so confirmations re-derive
+instead of trusting, and out-of-range heights/block times
+refuse at parse time. Live check 2026-12-14: both endpoints
+at tip 335141, both SFD wallets corroborated at 0 sats, exit
+3 -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
