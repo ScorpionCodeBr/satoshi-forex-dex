@@ -3895,6 +3895,80 @@ pub fn verify_presigned_setup_pair(
     verify_presigned_setup_leg(second_terms, second)
 }
 
+/// Pre-signing gate for the WP5 round-1 pair: both vaults' public
+/// MuSig2 nonce sets, judged together before either party
+/// partial-signs either leg. Each single-vault check judges its
+/// leg in isolation — `parse_pubnonces` refuses a nonce repeated
+/// inside one set, `VaultSigningSession::sign` refuses a
+/// counterparty nonce copying this party's own, and
+/// `aggregate_vault_signatures` refuses the two parties sharing a
+/// nonce within one vault — but nothing compared the two vaults.
+/// WP5 runs both setups with the same two party keys, so a party
+/// that sends the same nonce set for SATUSD and SATEUR (a buggy
+/// seed, a replayed round-1 message, a malicious counterparty
+/// reusing its own nonces on purpose) passed every gate twice.
+/// Signing both legs under one secret nonce with different
+/// aggregate nonces and sighashes is the classic MuSig2 key leak:
+/// two partials under one secret nonce solve for that party's
+/// secret key, and whoever recovers it can co-sign any CET,
+/// refund, or roll for either vault alone. By the time
+/// `verify_presigned_setup_pair` runs, the partials have already
+/// been exchanged and the leak has already happened, so the
+/// refusal has to happen here, on the round-1 messages, before
+/// `sign` is called on either session. Every nonce in all four
+/// sets (user and HP, both vaults, CET steps and refunds) must
+/// be distinct; each set must also pass `parse_pubnonces` on its
+/// own, and the pair must name two distinct vaults. Broadcasts
+/// and signs nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_pubnonce_pair(
+    first_terms: &VaultTerms,
+    first_user: &VaultPubNonces,
+    first_hp: &VaultPubNonces,
+    second_terms: &VaultTerms,
+    second_user: &VaultPubNonces,
+    second_hp: &VaultPubNonces,
+) -> Result<(), TxError> {
+    check_terms_valid(first_terms)?;
+    check_terms_valid(second_terms)?;
+    if first_terms.vault_id == second_terms.vault_id {
+        return Err(TxError::InvalidTransaction(
+            "pubnonce pair names the same vault twice; WP5 pre-signs \
+             two distinct vaults"
+                .to_string(),
+        ));
+    }
+    let sets = [
+        ("first vault user", first_user),
+        ("first vault HP", first_hp),
+        ("second vault user", second_user),
+        ("second vault HP", second_hp),
+    ];
+    for (whose, nonces) in sets {
+        parse_pubnonces(nonces, whose)?;
+    }
+    let mut seen: std::collections::HashMap<[u8; 66], String> = std::collections::HashMap::new();
+    for (whose, nonces) in sets {
+        let named = nonces
+            .cet
+            .iter()
+            .enumerate()
+            .map(|(step, bytes)| (format!("{whose} CET step {step}"), bytes))
+            .chain([(format!("{whose} refund"), &nonces.refund)]);
+        for (where_, bytes) in named {
+            if let Some(earlier) = seen.insert(*bytes, where_.clone()) {
+                return Err(TxError::InvalidKeys(format!(
+                    "public nonce at {where_} repeats the nonce at \
+                     {earlier}; one secret nonce signing two vaults \
+                     (or two parties) leaks that party's secret key, \
+                     so neither leg may be signed"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7858,6 +7932,81 @@ mod tests {
         let mut eur_tampered = eur_setup.clone();
         eur_tampered.presigned[120].fee_sats += 1;
         assert!(verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_tampered).is_err());
+    }
+
+    #[test]
+    fn pubnonce_pair_gate_refuses_a_nonce_shared_across_vaults() {
+        // Premise (reproduced 2026-12-13): the HP's SATUSD
+        // round-1 nonce set, handed verbatim to the user's
+        // SATEUR session as the counterparty message, was
+        // partial-signed without any refusal — every nonce check
+        // stopped at one vault. Had the HP signed both legs
+        // under those secret nonces, two partials under one
+        // secret nonce would solve for the HP secret key. The
+        // pair gate now judges all four round-1 sets together,
+        // before either session signs.
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let nonces_for = |terms: &VaultTerms, party: RollParty, seed: u8| {
+            let (sk, outpoint) = match party {
+                RollParty::User => (secret(1), funding_outpoint()),
+                RollParty::Hp => (secret(2), OutPoint::new(funding_outpoint().txid, 1)),
+            };
+            begin_vault_signing(
+                party,
+                &sk,
+                terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                outpoint,
+                &funding_for(terms),
+                200,
+                1_800_000_000,
+                100,
+                100,
+                [seed; 32],
+            )
+            .expect("session begins")
+            .1
+        };
+        let usd_user = nonces_for(&usd, RollParty::User, 0x91);
+        let usd_hp = nonces_for(&usd, RollParty::Hp, 0x92);
+        let eur_user = nonces_for(&eur, RollParty::User, 0x93);
+        let eur_hp = nonces_for(&eur, RollParty::Hp, 0x94);
+        verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user, &eur_hp)
+            .expect("clean pair passes");
+
+        // The reproduced attack: the HP's SATUSD set replayed as
+        // its SATEUR round-1 message.
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user, &usd_hp)
+            .expect_err("HP nonce set shared across vaults refused");
+        assert!(err.to_string().contains("leaks"), "{err}");
+
+        // One nonce copied across vaults and parties (user SATUSD
+        // step 0 appearing as HP SATEUR refund).
+        let mut eur_hp_copied = eur_hp.clone();
+        eur_hp_copied.refund = usd_user.cet[0];
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user, &eur_hp_copied)
+            .expect_err("single copied nonce refused");
+        assert!(err.to_string().contains("second vault HP refund"), "{err}");
+
+        // The two parties sharing a nonce inside one vault is
+        // refused here too, before signing, not only at
+        // aggregation.
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_user, &eur, &eur_user, &eur_hp)
+            .expect_err("parties sharing a nonce set refused");
+        assert!(err.to_string().contains("leaks"), "{err}");
+
+        // The same vault handed in twice, and a malformed set
+        // (truncated grid) in any leg.
+        let err = verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &usd, &eur_user, &eur_hp)
+            .expect_err("same vault twice refused");
+        assert!(err.to_string().contains("same vault"), "{err}");
+        let mut eur_user_short = eur_user.clone();
+        eur_user_short.cet.pop();
+        assert!(
+            verify_pubnonce_pair(&usd, &usd_user, &usd_hp, &eur, &eur_user_short, &eur_hp).is_err()
+        );
     }
 
     #[test]

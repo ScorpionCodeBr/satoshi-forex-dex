@@ -395,6 +395,17 @@ prototype/
   and vault id from the defining fields first, and
   `VaultTerms::new` refuses collateral past half the 21M BTC money
   cap (previously truncated into `u64`) and maturity overflow.
+- **Pubnonce-pair gate done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_pubnonce_pair`, 1 test —
+  86 Rust total): every nonce check stopped at one vault, so the
+  HP's SATUSD round-1 nonce set handed verbatim to the user's
+  SATEUR session was partial-signed without refusal (reproduced).
+  Both WP5 setups share the same two party keys, and one secret
+  MuSig2 nonce signing both legs solves for that party's secret
+  key. All four round-1 sets (user and HP, both vaults) must now
+  be pairwise distinct before either session signs — the
+  setup-pair gate runs after the partials are exchanged, too
+  late to stop the leak.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

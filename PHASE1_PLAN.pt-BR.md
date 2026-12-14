@@ -1067,6 +1067,26 @@ monetário de 21M BTC (uma emissão enorme a preço de 1 centavo
 truncava para um colateral `u64` plausível) e um tempo de criação
 cuja maturidade transborda.
 
+Os conjuntos de nonces da rodada 1 dos dois cofres agora são
+julgados juntos antes de qualquer sessão assinar, 2026-12-13
+(`tx.rs::verify_pubnonce_pair`, 1 teste — 86 testes Rust no
+total): cada conferência de nonce parava em um cofre (repetido
+dentro de um conjunto, copiado da contraparte, compartilhado entre
+as partes na agregação), então o conjunto de nonces públicos do HP
+no SATUSD, entregue literalmente à sessão do usuário no SATEUR,
+foi assinado parcialmente sem recusa (reproduzido). O WP5 executa
+as duas montagens com as mesmas duas chaves de parte, e assinar as
+duas pernas sob um nonce secreto MuSig2 com nonces agregados e
+sighashes diferentes resolve para a chave secreta daquela parte —
+quem a recuperar pode co-assinar qualquer CET, reembolso ou
+rolagem de qualquer um dos cofres sozinho. O portão do par de
+montagens roda tarde demais para impedir isso (as parciais já
+foram trocadas), então os quatro conjuntos da rodada 1 (usuário e
+HP, os dois cofres, passos de CET e reembolsos) agora precisam ser
+distintos dois a dois, cada conjunto válido por si, o par dois
+cofres distintos, conferido antes de chamar `sign` em qualquer
+sessão.
+
 Toda a perna on-chain agora está ensaiada em regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + o exemplo `regtest_cet`,
 25 verificações com a perna de rolagem do WP6): um bitcoind
@@ -1312,7 +1332,7 @@ construtor manual de CETs assinando o sighash BIP-341 real — sighash
 verificado de duas formas e fixado no vetor de teste do BIP 341,
 tamanho da CET medido em 137 / 154 vB), o construtor do PSBT de financiamento do WP5 passa 5 testes
 offline e o construtor da transação de reembolso + co-assinatura na
-montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1, a autoconsistência dos termos passa 3 (85 testes Rust no total: reembolso devolve
+montagem passam 4, a pré-assinatura da grade inteira de CETs passa 2, a recusa de oráculo/nonce com y ímpar e o vetor fixado do oráculo Python passam 2, a conclusão de CET passa 2, a verificação do conjunto recebido passa 2, a verificação do reembolso recebido passa 2, a conclusão do reembolso passa 2, o vínculo aos termos de construtores/assinadores passa 2, o construtor/assinador da rolagem passa 2, o construtor/assinador da rolagem de saque passa 2, a verificação da rolagem recebida passa 2, a verificação do PSBT de financiamento recebido passa 2, a conclusão de CET vinculada aos termos passa 1, a assinatura da rolagem por parte passa 2, a co-assinatura bipartida da montagem passa 3, a codificação de fio/armazenamento da montagem passa 3, a verificação da transação final de financiamento passa 2, a verificação do CET concluído passa 1, a verificação do reembolso concluído passa 1, os portões do par de financiamento passam 1, o portão do par de montagens passa 1, a autoconsistência dos termos passa 3, o portão do par de pubnonces passa 1 (86 testes Rust no total: reembolso devolve
 exatamente `C` por lado sob locktime imposto, recusas de locktime
 zero e dust, locktime comprometido pela assinatura),
 `prototype/oracle` passa 30
