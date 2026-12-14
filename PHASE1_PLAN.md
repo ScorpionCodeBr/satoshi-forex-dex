@@ -943,6 +943,30 @@ the same vault named twice. Each leg is re-verified against its
 own terms, so a setup hand-edited after decoding is refused too.
 Run after both setups are held, before either funding broadcast.
 
+The terms themselves are now re-derived at every builder, signer,
+and gate, 2026-12-13 (`terms.rs::VaultTerms::validate`, 3 tests —
+85 Rust total): `VaultTerms` fields are public, so terms can arrive
+cloned-and-edited or deserialized from a counterparty, and before
+this check the agreed SATUSD economics with `collateral_sats`
+doubled passed funding, refund, and the CET grid — the funding
+output carried 444,444 sats instead of 222,222, the user's +10%
+share stayed 101,010 (`M / P1` does not read the collateral
+field), and the HP's grew 121,212 → 343,434, so whoever proposed
+the edited terms kept the invented excess at settlement. A fake
+`vault_id` likewise passed, binding the oracle outcome message and
+the nonce-seed derivation to a vault the oracle never announced,
+and a moved `maturity` passed with it. `validate` rebuilds the
+terms from the defining fields (parties, currency, `P0`, mint,
+creation) and refuses any derived field that does not re-derive —
+collateral `floor(M / P0 * 1e8)`, maturity `created_at + 7 days`,
+the vault-id hash — and every entry point reaches it through its
+chokepoints (`terms_party_keys`, `check_signers_match_terms`, the
+refund/roll builders, the setup-message encoders, the adaptor
+outcome points). `VaultTerms::new` also refuses what it used to
+wrap: collateral past half the 21M BTC money cap (a huge mint at a
+1-cent price truncated into a plausible `u64` collateral) and a
+creation time whose maturity overflows.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1163,7 +1187,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1 (82 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3 (85 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

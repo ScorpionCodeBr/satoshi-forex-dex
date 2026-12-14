@@ -383,6 +383,18 @@ prototype/
   and distinct funding outpoints (the same funding transaction at
   two vouts stays legitimate), each leg re-verified against its
   own terms, before either funding broadcast.
+- **Terms self-consistency done 2026-12-13**
+  (`sfd-vault/src/terms.rs::VaultTerms::validate`, 3 tests —
+  85 Rust total): `VaultTerms` fields are public, so the agreed
+  SATUSD economics with `collateral_sats` doubled passed funding,
+  refund, and the CET grid — funding output 444,444 sats instead
+  of 222,222, user +10% share unchanged at 101,010, HP share
+  121,212 → 343,434, the proposer keeping the invented excess; a
+  fake `vault_id` and a moved `maturity` passed too. Every
+  builder, signer, and gate now re-derives collateral, maturity,
+  and vault id from the defining fields first, and
+  `VaultTerms::new` refuses collateral past half the 21M BTC money
+  cap (previously truncated into `u64`) and maturity overflow.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

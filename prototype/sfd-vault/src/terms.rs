@@ -44,6 +44,11 @@ pub const RANGE_MAX_BPS: u32 = 20_000;
 /// Satoshis per BTC.
 pub const SATS_PER_BTC: u64 = 100_000_000;
 
+/// Largest collateral one side may lock: half the 21M BTC money cap
+/// in satoshis, so the vault total `2 * C` can never exceed the cap
+/// (or overflow `u64` arithmetic downstream).
+pub const MAX_COLLATERAL_SATS: u64 = 21_000_000 * SATS_PER_BTC / 2;
+
 /// The currency a vault is denominated in. P0 and the mint are in cents
 /// of this currency; the collateral is always satoshis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +96,39 @@ pub struct VaultTerms {
 }
 
 impl VaultTerms {
+    /// Collateral per side for a notional at an entry price:
+    /// `floor(M / P0 * 1e8)`, refused when it exceeds
+    /// `MAX_COLLATERAL_SATS` instead of truncating into `u64` (a huge
+    /// mint at a 1-cent price previously wrapped to a plausible
+    /// collateral and every downstream amount followed the wrap).
+    fn collateral_for(p0_cents: u64, mint_cents: u64) -> Result<u64, &'static str> {
+        let collateral = mint_cents as u128 * SATS_PER_BTC as u128 / p0_cents as u128;
+        if collateral > MAX_COLLATERAL_SATS as u128 {
+            return Err("collateral exceeds half the 21M BTC money cap; \
+                        the vault total could never exist on chain");
+        }
+        Ok(collateral as u64)
+    }
+
+    /// The vault id hash over the defining fields.
+    fn vault_id_for(
+        user_pubkey: &[u8; 33],
+        hp_pubkey: &[u8; 33],
+        currency: Currency,
+        p0_cents: u64,
+        mint_cents: u64,
+        created_at: u64,
+    ) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(user_pubkey);
+        hasher.update(hp_pubkey);
+        hasher.update([currency.tag()]);
+        hasher.update(p0_cents.to_be_bytes());
+        hasher.update(mint_cents.to_be_bytes());
+        hasher.update(created_at.to_be_bytes());
+        hasher.finalize().into()
+    }
+
     /// Build terms from the two parties' compressed pubkeys, the vault
     /// currency, entry price, notional, and creation time. Returns an
     /// error on a zero price or a zero notional; collateral of 0 sats is
@@ -99,6 +137,8 @@ impl VaultTerms {
     /// and must differ: a garbage 33-byte string has no MuSig2
     /// aggregate, and identical keys collapse the 2-of-2 into one
     /// party holding both shares, able to spend the vault alone.
+    /// Collateral past half the money cap and a creation time whose
+    /// maturity overflows are refused, never wrapped.
     pub fn new(
         user_pubkey: [u8; 33],
         hp_pubkey: [u8; 33],
@@ -123,17 +163,19 @@ impl VaultTerms {
         if PublicKey::from_slice(&hp_pubkey).is_err() {
             return Err("hp pubkey is not a compressed secp256k1 point");
         }
-        let collateral_sats = (mint_cents as u128 * SATS_PER_BTC as u128 / p0_cents as u128) as u64;
-        let mut hasher = Sha256::new();
-        hasher.update(user_pubkey);
-        hasher.update(hp_pubkey);
-        hasher.update([currency.tag()]);
-        hasher.update(p0_cents.to_be_bytes());
-        hasher.update(mint_cents.to_be_bytes());
-        hasher.update(created_at.to_be_bytes());
-        let vault_id: [u8; 32] = hasher.finalize().into();
+        let collateral_sats = Self::collateral_for(p0_cents, mint_cents)?;
+        let maturity = created_at
+            .checked_add(MATURITY_SECONDS)
+            .ok_or("creation time plus one week overflows; no such maturity")?;
         Ok(Self {
-            vault_id,
+            vault_id: Self::vault_id_for(
+                &user_pubkey,
+                &hp_pubkey,
+                currency,
+                p0_cents,
+                mint_cents,
+                created_at,
+            ),
             user_pubkey,
             hp_pubkey,
             currency,
@@ -141,13 +183,56 @@ impl VaultTerms {
             mint_cents,
             collateral_sats,
             created_at,
-            maturity: created_at + MATURITY_SECONDS,
+            maturity,
         })
     }
 
-    /// Total BTC locked in the vault, satoshis: `2 * C`.
+    /// Re-derive every derived field from the defining fields and
+    /// refuse any mismatch. The struct's fields are public (callers
+    /// read them everywhere), so terms can arrive cloned-and-edited
+    /// or deserialized from a counterparty: before this check, the
+    /// same agreed economics with `collateral_sats` doubled passed
+    /// every builder and receiving gate — the funding output, both
+    /// funding shares, and the CET grid all followed the edited
+    /// field, the user's settlement share `M / P1` stayed put, and
+    /// the HP kept the invented excess. A hand-edited `vault_id`
+    /// likewise passed, binding the oracle outcome message and the
+    /// nonce-seed derivation to a vault the oracle never announced.
+    /// Every builder, signer, and verifier in this crate calls this
+    /// first (through its chokepoints); pure payout math in
+    /// `crate::cet` assumes validated terms.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        // Rebuilding through `new` re-checks the defining fields
+        // (non-zero price/notional, real distinct keys, collateral
+        // and maturity bounds) and re-derives the rest in one place,
+        // so the two paths can never drift apart.
+        let rebuilt = Self::new(
+            self.user_pubkey,
+            self.hp_pubkey,
+            self.currency,
+            self.p0_cents,
+            self.mint_cents,
+            self.created_at,
+        )?;
+        if self.collateral_sats != rebuilt.collateral_sats {
+            return Err("collateral_sats does not equal floor(mint / P0 * 1e8) \
+                        for the stated notional and entry price");
+        }
+        if self.maturity != rebuilt.maturity {
+            return Err("maturity does not equal created_at plus one week");
+        }
+        if self.vault_id != rebuilt.vault_id {
+            return Err("vault_id does not hash from the stated parties, \
+                        currency, entry price, notional, and creation time");
+        }
+        Ok(())
+    }
+
+    /// Total BTC locked in the vault, satoshis: `2 * C`. Saturating
+    /// so unvalidated hand-built terms cannot panic here; validated
+    /// terms never saturate (`MAX_COLLATERAL_SATS` bounds `C`).
     pub fn total_sats(&self) -> u64 {
-        2 * self.collateral_sats
+        self.collateral_sats.saturating_mul(2)
     }
 
     /// The vault id as lowercase hex (for logs and the runbook).
@@ -301,6 +386,98 @@ pub(crate) mod tests {
             let pk = PublicKey::from_secret_key(&secp, &sk);
             assert_eq!(pk.serialize(), expected, "secret {byte}");
         }
+    }
+
+    #[test]
+    fn validate_refuses_hand_edited_derived_fields() {
+        // The struct's fields are public, so terms can arrive
+        // cloned-and-edited or deserialized from a counterparty.
+        // Every derived field must re-derive from the defining
+        // fields; editing any field without re-deriving the rest
+        // is refused, naming the inconsistency.
+        for honest in [satusd_prototype(), sateur_prototype()] {
+            honest.validate().expect("honest terms validate");
+
+            let mut inflated = honest.clone();
+            inflated.collateral_sats *= 2;
+            assert!(
+                inflated.validate().unwrap_err().contains("collateral_sats"),
+                "doubled collateral refused"
+            );
+
+            let mut shaved = honest.clone();
+            shaved.collateral_sats -= 1;
+            assert!(shaved.validate().is_err(), "1-sat collateral shave refused");
+
+            let mut fake_id = honest.clone();
+            fake_id.vault_id = [0x42; 32];
+            assert!(
+                fake_id.validate().unwrap_err().contains("vault_id"),
+                "fake vault id refused"
+            );
+
+            let mut early = honest.clone();
+            early.maturity -= 86_400;
+            assert!(
+                early.validate().unwrap_err().contains("maturity"),
+                "moved maturity refused"
+            );
+
+            // Editing a defining field without re-deriving is the
+            // same inconsistency from the other side.
+            let mut repriced = honest.clone();
+            repriced.p0_cents /= 2;
+            assert!(repriced.validate().is_err(), "halved P0 refused");
+            let mut reminted = honest.clone();
+            reminted.mint_cents *= 2;
+            assert!(reminted.validate().is_err(), "doubled mint refused");
+            let mut redated = honest.clone();
+            redated.created_at += 1;
+            assert!(redated.validate().is_err(), "moved creation refused");
+            let mut swapped = honest.clone();
+            std::mem::swap(&mut swapped.user_pubkey, &mut swapped.hp_pubkey);
+            assert!(swapped.validate().is_err(), "swapped parties refused");
+        }
+    }
+
+    #[test]
+    fn new_refuses_collateral_past_the_money_cap_and_maturity_overflow() {
+        // A huge mint at a 1-cent price used to truncate the
+        // collateral into u64 and pass as a plausible vault.
+        assert!(
+            VaultTerms::new(USER_PK, HP_PK, Currency::Usd, 1, u64::MAX, 1).is_err(),
+            "truncating collateral refused"
+        );
+        // Exactly half the money cap per side is the largest vault
+        // that can exist; one satoshi more is refused.
+        let at_cap = VaultTerms::new(
+            USER_PK,
+            HP_PK,
+            Currency::Usd,
+            SATS_PER_BTC,
+            MAX_COLLATERAL_SATS,
+            1,
+        )
+        .expect("collateral at half the money cap builds");
+        assert_eq!(at_cap.collateral_sats, MAX_COLLATERAL_SATS);
+        assert_eq!(at_cap.total_sats(), 21_000_000 * SATS_PER_BTC);
+        assert!(
+            VaultTerms::new(
+                USER_PK,
+                HP_PK,
+                Currency::Usd,
+                SATS_PER_BTC,
+                MAX_COLLATERAL_SATS + 1,
+                1,
+            )
+            .is_err(),
+            "collateral past half the money cap refused"
+        );
+        // Maturity must not wrap.
+        assert!(
+            VaultTerms::new(USER_PK, HP_PK, Currency::Usd, 9_000_000, 10_000, u64::MAX).is_err(),
+            "maturity overflow refused"
+        );
     }
 
     #[test]

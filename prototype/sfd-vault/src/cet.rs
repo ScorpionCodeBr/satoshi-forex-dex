@@ -9,6 +9,12 @@
 //! to `[0, total]`; the HP takes the remainder, so `user + hp == total`
 //! holds for every CET by construction.
 //!
+//! This module is pure payout math over the terms' fields and
+//! assumes `VaultTerms::validate` has passed: every builder, signer,
+//! and verifier in `crate::tx` / `crate::adaptor` validates first, so
+//! a hand-edited collateral or vault id is refused before it can
+//! reach a payout row that money follows.
+//!
 //! Adaptor signatures keyed to the oracle key live in
 //! `crate::adaptor`: both parties adaptor-sign each CET under the
 //! MuSig2 aggregate key, encrypted under the oracle adaptor point

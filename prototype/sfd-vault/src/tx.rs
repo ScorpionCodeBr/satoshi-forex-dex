@@ -194,8 +194,25 @@ pub fn p2tr_script_pubkey(internal: &XOnlyPublicKey) -> Result<ScriptBuf, TxErro
     Ok(funding_address(internal, Network::Signet)?.script_pubkey())
 }
 
+/// Refuse terms whose derived fields (`collateral_sats`,
+/// `maturity`, `vault_id`) do not re-derive from the defining
+/// fields. Every builder, signer, and verifier reaches this through
+/// `terms_party_keys`, `check_signers_match_terms`, or an explicit
+/// call where it touches neither (refund/roll builders, setup
+/// encoders): terms are public-field data a counterparty can hand
+/// over edited, and an inflated collateral field otherwise flows
+/// into the funding output, both funding shares, and the CET grid
+/// while the user's `M / P1` share stays put — the HP keeps the
+/// invented excess at settlement.
+fn check_terms_valid(terms: &VaultTerms) -> Result<(), TxError> {
+    terms.validate().map_err(|e| {
+        TxError::InvalidTransaction(format!("vault terms are not self-consistent: {e}"))
+    })
+}
+
 /// The two party keys named in the terms, parsed.
 fn terms_party_keys(terms: &VaultTerms) -> Result<(PublicKey, PublicKey), TxError> {
+    check_terms_valid(terms)?;
     let user_pk = PublicKey::from_slice(&terms.user_pubkey)
         .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
     let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
@@ -241,6 +258,7 @@ fn check_signers_match_terms(
     hp_sk: &SecretKey,
     terms: &VaultTerms,
 ) -> Result<(PublicKey, PublicKey), TxError> {
+    check_terms_valid(terms)?;
     let secp = Secp256k1::new();
     let user_pk = PublicKey::from_secret_key(&secp, user_sk);
     let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
@@ -1762,6 +1780,7 @@ pub fn refund_tx(
     user_fee_sats: u64,
     hp_fee_sats: u64,
 ) -> Result<Transaction, TxError> {
+    check_terms_valid(terms)?;
     if refund_locktime == 0 {
         return Err(TxError::InvalidTransaction(
             "refund locktime 0 would make the refund broadcastable              immediately; it must sit well after the expected attestation"
@@ -2131,6 +2150,7 @@ pub fn roll_tx(
     reopened_created_at: u64,
     roll_fee_sats: u64,
 ) -> Result<(Transaction, VaultTerms, [TxOut; 3]), TxError> {
+    check_terms_valid(terms)?;
     if roll_fee_sats == 0 {
         return Err(TxError::InvalidTransaction(
             "roll fee is 0; the roll would not relay".to_string(),
@@ -2345,6 +2365,7 @@ pub fn roll_withdraw_tx(
     reopened_created_at: u64,
     roll_fee_sats: u64,
 ) -> Result<(Transaction, VaultTerms, [TxOut; 2]), TxError> {
+    check_terms_valid(terms)?;
     if roll_fee_sats == 0 {
         return Err(TxError::InvalidTransaction(
             "roll fee is 0; the roll would not relay".to_string(),
@@ -3393,6 +3414,7 @@ fn check_setup_party_header(
     terms: &VaultTerms,
     expected_len: usize,
 ) -> Result<(), TxError> {
+    check_terms_valid(terms)?;
     if bytes.len() != expected_len {
         return Err(TxError::InvalidTransaction(format!(
             "{what} message is {} bytes, the exact encoding is {expected_len}",
@@ -3434,6 +3456,7 @@ pub fn encode_vault_pubnonces(
     terms: &VaultTerms,
     nonces: &VaultPubNonces,
 ) -> Result<Vec<u8>, TxError> {
+    check_terms_valid(terms)?;
     parse_pubnonces(nonces, party_name(party))?;
     let mut out = setup_party_header(SETUP_KIND_PUBNONCES, party, terms);
     for nonce in nonces.cet.iter().chain([&nonces.refund]) {
@@ -3515,6 +3538,7 @@ pub fn encode_vault_partial_signatures(
     terms: &VaultTerms,
     partials: &VaultPartialSignatures,
 ) -> Result<Vec<u8>, TxError> {
+    check_terms_valid(terms)?;
     check_partial_scalars(party, partials)?;
     let mut out = setup_party_header(SETUP_KIND_PARTIALS, party, terms);
     for partial in partials.cet.iter().chain([&partials.refund]) {
@@ -7834,5 +7858,103 @@ mod tests {
         let mut eur_tampered = eur_setup.clone();
         eur_tampered.presigned[120].fee_sats += 1;
         assert!(verify_presigned_setup_pair(&usd, &usd_setup, &eur, &eur_tampered).is_err());
+    }
+
+    #[test]
+    fn edited_terms_are_refused_at_every_builder_and_gate() {
+        // Premise (reproduced 2026-12-13): the agreed SATUSD
+        // economics with collateral_sats doubled passed funding,
+        // refund, and the CET grid — the funding output carried
+        // 444,444 sats instead of 222,222, the user's +10% share
+        // stayed 101,010, and the HP's grew 121,212 -> 343,434, so
+        // whoever proposed the edited terms kept the invented
+        // excess. A fake vault_id likewise passed, binding the
+        // oracle outcome message to a vault never announced. Terms
+        // are public-field data; every builder, signer, and gate
+        // now re-derives them first.
+        let honest = satusd_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let funding = funding_txout(&honest, &internal).expect("honest funding output");
+        let locktime = (honest.maturity + 86_400) as u32;
+
+        let mut inflated = honest.clone();
+        inflated.collateral_sats *= 2;
+        let mut fake_id = honest.clone();
+        fake_id.vault_id = [0x42; 32];
+        let mut early = honest.clone();
+        early.maturity -= 86_400;
+
+        for (name, terms) in [
+            ("inflated collateral", &inflated),
+            ("fake vault id", &fake_id),
+            ("moved maturity", &early),
+        ] {
+            let err = funding_txout(terms, &internal).expect_err(name);
+            assert!(
+                err.to_string().contains("not self-consistent"),
+                "{name}: {err}"
+            );
+            assert!(
+                refund_tx(terms, funding_outpoint(), &funding, locktime, 100, 100).is_err(),
+                "{name}: refund refused"
+            );
+            let topup = FundingInput {
+                outpoint: OutPoint::new(
+                    Txid::from_raw_hash(sha256d::Hash::from_byte_array([0x77; 32])),
+                    0,
+                ),
+                txout: TxOut {
+                    value: Amount::from_sat(102_857),
+                    script_pubkey: payout_script_pubkey(&terms.hp_pubkey)
+                        .expect("HP payout script"),
+                },
+            };
+            assert!(
+                roll_tx(
+                    terms,
+                    40,
+                    Txid::from_raw_hash(sha256d::Hash::from_byte_array([0x88; 32])),
+                    200,
+                    &topup,
+                    honest.created_at + 86_400,
+                    200,
+                )
+                .is_err(),
+                "{name}: roll refused"
+            );
+            assert!(
+                begin_vault_signing(
+                    RollParty::User,
+                    &secret(1),
+                    terms,
+                    &pubkey_of(&secret(3)),
+                    &pubkey_of(&secret(4)),
+                    funding_outpoint(),
+                    &funding,
+                    200,
+                    locktime,
+                    100,
+                    100,
+                    [0x11; 32],
+                )
+                .is_err(),
+                "{name}: setup signing refused"
+            );
+            // The setup-message encoders bind bytes to the vault id;
+            // a fake id must not get well-formed bytes either.
+            let nonces = VaultPubNonces {
+                cet: vec![[0x02; 66]; crate::cet::CET_COUNT],
+                refund: [0x02; 66],
+            };
+            assert!(
+                encode_vault_pubnonces(RollParty::User, terms, &nonces).is_err(),
+                "{name}: nonce encoding refused"
+            );
+        }
+
+        // Honest terms still build at the same entry points.
+        refund_tx(&honest, funding_outpoint(), &funding, locktime, 100, 100)
+            .expect("honest refund builds");
     }
 }

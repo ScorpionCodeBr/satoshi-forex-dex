@@ -161,6 +161,10 @@ pub fn oracle_outcome_adaptor_point(
     terms: &VaultTerms,
     payout: &CetPayout,
 ) -> Option<[u8; 33]> {
+    // Terms whose derived fields do not re-derive (edited
+    // collateral/vault_id) get no outcome point: the oracle attests
+    // for the vault its announcement names, not a hand-edited id.
+    terms.validate().ok()?;
     let e = outcome_challenge(oracle_pk, oracle_nonce_pk, &cet_message(terms, payout));
     let nonce_point: Point = (*oracle_nonce_pk).into();
     let oracle_point: Point = (*oracle_pk).into();
@@ -188,6 +192,7 @@ pub fn oracle_attestation_secret(
     terms: &VaultTerms,
     payout: &CetPayout,
 ) -> Option<[u8; 32]> {
+    terms.validate().ok()?;
     let secp = Secp256k1::new();
     let oracle_pk = PublicKey::from_secret_key(&secp, oracle_sk);
     let oracle_nonce_pk = PublicKey::from_secret_key(&secp, oracle_nonce_sk);
@@ -223,6 +228,9 @@ pub fn sign_cet_adaptor(
     user_nonce_seed: [u8; 32],
     hp_nonce_seed: [u8; 32],
 ) -> Result<AdaptorSignature, AdaptorError> {
+    terms.validate().map_err(|e| {
+        AdaptorError::InvalidKeys(format!("vault terms are not self-consistent: {e}"))
+    })?;
     let secp = secp256k1::Secp256k1::new();
     let user_pk = PublicKey::from_secret_key(&secp, user_sk);
     let hp_pk = PublicKey::from_secret_key(&secp, hp_sk);
