@@ -25,6 +25,95 @@ def payload(address=ADDR, chain=(0, 0, 0), mempool=(0, 0, 0)):
             "mempool_stats": stats(mempool)}
 
 
+def _dsha256(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+def make_utxo_txs(specs, height=335_000, block_time=1_766_000_000,
+                  confirmed=True):
+    """Real transactions (and one real block) behind UTXO entries.
+
+    specs is a list of transactions, each a list of (address,
+    value) outputs. Returns (entries, serve): entries[i] is the
+    Esplora UTXO list for transaction i, and serve(url) answers
+    the /tx/<txid>/hex, /tx/<txid>/merkle-proof, and
+    /block/<hash>/header reads the contents/inclusion binding
+    makes, raising KeyError for anything else. The block is a
+    genuine merkle tree over exactly these transactions, so a
+    fixture UTXO is proven the same way a live one must be.
+    """
+    txs = []
+    for outputs in specs:
+        raw = (2).to_bytes(4, "little") + b"\x01" + b"\x00" * 32 \
+            + b"\xff\xff\xff\xff\x00\xff\xff\xff\xff" \
+            + bytes([len(outputs)])
+        for address, value in outputs:
+            script = bytes.fromhex(
+                chainview.script_pubkey_hex(address))
+            raw += value.to_bytes(8, "little") \
+                + bytes([len(script)]) + script
+        raw += (0).to_bytes(4, "little")
+        txs.append((_dsha256(raw)[::-1].hex(), raw.hex()))
+    # Merkle tree (duplicate-last pairing), proof per transaction.
+    leaves = [bytes.fromhex(txid)[::-1] for txid, _ in txs]
+    proofs = []
+    for pos in range(len(leaves)):
+        branch, level, index = [], leaves, pos
+        while len(level) > 1:
+            if len(level) % 2:
+                level = level + [level[-1]]
+            branch.append(level[index ^ 1][::-1].hex())
+            level = [_dsha256(level[i] + level[i + 1])
+                     for i in range(0, len(level), 2)]
+            index //= 2
+        proofs.append(branch)
+    root = leaves[0]
+    level = leaves
+    while len(level) > 1:
+        if len(level) % 2:
+            level = level + [level[-1]]
+        level = [_dsha256(level[i] + level[i + 1])
+                 for i in range(0, len(level), 2)]
+        root = level[0]
+    header = (2).to_bytes(4, "little") + b"\x00" * 32 + root \
+        + block_time.to_bytes(4, "little") \
+        + (0x1D00FFFF).to_bytes(4, "little") + (0).to_bytes(4, "little")
+    block_hash = _dsha256(header)[::-1].hex()
+    entries = []
+    for (txid, _), outputs in zip(txs, specs):
+        status = ({"confirmed": True, "block_height": height,
+                   "block_hash": block_hash,
+                   "block_time": block_time}
+                  if confirmed else {"confirmed": False})
+        entries.append([{"txid": txid, "vout": vout,
+                         "status": dict(status), "value": value}
+                        for vout, (_, value) in enumerate(outputs)])
+
+    def serve(url):
+        for pos, (txid, raw_hex) in enumerate(txs):
+            if url.endswith(f"/tx/{txid}/hex"):
+                return raw_hex
+            if url.endswith(f"/tx/{txid}/merkle-proof"):
+                return {"block_height": height,
+                        "merkle": proofs[pos], "pos": pos}
+        if url.endswith(f"/block/{block_hash}/header"):
+            return header.hex()
+        raise KeyError(url)
+
+    return entries, serve
+
+
+def merge_serve(*serves):
+    def serve(url):
+        for one in serves:
+            try:
+                return one(url)
+            except KeyError:
+                continue
+        raise KeyError(url)
+    return serve
+
+
 class Resp(io.BytesIO):
     """Fake HTTP response: bytes plus the final URL it came from."""
 
@@ -422,9 +511,15 @@ class ChainViewTest(unittest.TestCase):
                         "spent_txo_count": 0, "spent_txo_sum": 0,
                         "tx_count": 0}}
 
-        user_set = [utxo("a", need - 10_000), utxo("b", 10_000),
-                    utxo("c", 5_000, confirmed=False)]
-        hp_set = [utxo("d", need)]
+        (user_a, user_b, hp_d), serve_confirmed = make_utxo_txs(
+            [[(ADDR, need - 10_000)], [(ADDR, 10_000)],
+             [(hp, need)]])
+        (user_c,), serve_mempool = make_utxo_txs(
+            [[(ADDR, 5_000)]], confirmed=False)
+        serve = merge_serve(serve_confirmed, serve_mempool)
+        block_hash = user_a[0]["status"]["block_hash"]
+        user_set = user_a + user_b + user_c
+        hp_set = hp_d
 
         def make_fetch(user=user_set, hp_utxos=hp_set, down=None,
                        user_stats=None):
@@ -435,7 +530,9 @@ class ChainViewTest(unittest.TestCase):
                     return 335_100
                 if "/block-height/" in url:
                     return "cd" * 32 if url.endswith("335001") \
-                        else "ab" * 32
+                        else block_hash
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
                 address = ADDR if ADDR in url else hp
                 mine = user if address == ADDR else hp_utxos
                 if url.endswith("/utxo"):
@@ -456,9 +553,11 @@ class ChainViewTest(unittest.TestCase):
         user = status["wallets"]["sfd-user"]
         self.assertEqual(user["confirmed_sats"], need)
         self.assertEqual(
-            [(u["txid"], u["value_sats"])
-             for u in user["confirmed_utxos"]],
-            [("a" * 64, need - 10_000), ("b" * 64, 10_000)])
+            sorted(u["value_sats"]
+                   for u in user["confirmed_utxos"]),
+            [10_000, need - 10_000])
+        self.assertEqual(user["utxos_bound"], 3)
+        self.assertEqual(user["utxo_inclusions_bound"], 2)
         self.assertEqual(len(user["mempool_utxos"]), 1)
         self.assertEqual(
             user["script_pubkey_hex"],
@@ -470,7 +569,9 @@ class ChainViewTest(unittest.TestCase):
             if url.endswith("/blocks/tip/height"):
                 return 335_100
             if "/block-height/" in url:
-                return "ab" * 32
+                return block_hash
+            if "/tx/" in url or "/block/" in url:
+                return serve(url)
             if "mempool" in url:
                 address = ADDR if ADDR in url else hp
                 return [] if url.endswith("/utxo") \
@@ -513,11 +614,12 @@ class ChainViewTest(unittest.TestCase):
                 chainview.parse_utxos(bad, ADDR)
 
         # The same confirmed outpoint claimed for both wallets
-        # cannot fund both sides.
+        # cannot fund both sides (the contents binding refuses
+        # it first: the coin pays sfd-user's script, not sfd-hp's).
         with self.assertRaisesRegex(chainview.ChainViewError,
-                                    "both sfd-user and sfd-hp"):
+                                    "no Signet API"):
             chainview.utxo_status(
-                fetch=make_fetch(hp_utxos=[utxo("a", need)]))
+                fetch=make_fetch(hp_utxos=[user_a[0]]))
 
     def test_utxo_confirmed_above_the_tip_never_reads_ready(self):
         # The UTXO read never asked for the tip, so a "confirmed"
@@ -530,9 +632,15 @@ class ChainViewTest(unittest.TestCase):
         need = chainview.FUNDING_NEED_SATS
 
         def make_fetch(height, tip, tip_by_host=None):
+            (entries,), serve = make_utxo_txs(
+                [[(ADDR, need)]], height=height)
+            block_hash = entries[0]["status"]["block_hash"]
+
             def fetch(url):
                 if "/block-height/" in url:
-                    return "ab" * 32
+                    return block_hash
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
                 if url.endswith("/blocks/tip/height"):
                     if tip_by_host:
                         return tip_by_host[
@@ -540,13 +648,7 @@ class ChainViewTest(unittest.TestCase):
                             else "blockstream"]
                     return tip
                 if url.endswith("/utxo"):
-                    return [{"txid": "a" * 64, "vout": 0,
-                             "value": need,
-                             "status": {
-                                 "confirmed": True,
-                                 "block_height": height,
-                                 "block_hash": "ab" * 32,
-                                 "block_time": 1_766_000_000}}]
+                    return entries
                 return payload(chain=(need, 0, 1))
             return fetch
 
@@ -632,13 +734,16 @@ class ChainViewTest(unittest.TestCase):
                         "spent_txo_count": 0, "spent_txo_sum": 0,
                         "tx_count": 0}}
 
-        def make_fetch(user_set, hp_set=None):
+        def make_fetch(user_set, hp_set=None, serve=None,
+                       block_hash="ab" * 32):
             def fetch(url):
                 if url.endswith("/blocks/tip/height"):
                     return 335_100
                 if "/block-height/" in url:
                     return "cd" * 32 if url.endswith("335001") \
-                        else "ab" * 32
+                        else block_hash
+                if serve and ("/tx/" in url or "/block/" in url):
+                    return serve(url)
                 address = ADDR if ADDR in url else hp
                 mine = user_set if address == ADDR else hp_set
                 if url.endswith("/utxo"):
@@ -652,8 +757,11 @@ class ChainViewTest(unittest.TestCase):
 
         # Legitimate: one faucet tx paying two outputs in one
         # block, and two txs in that same block, read ready.
+        (pair,), serve = make_utxo_txs(
+            [[(ADDR, need - 1_000), (ADDR, 1_000)]])
         view = chainview.address_utxos(ADDR, fetch=make_fetch(
-            [utxo("a", 0, need - 1_000), utxo("a", 1, 1_000)]))
+            pair, serve=serve,
+            block_hash=pair[0]["status"]["block_hash"]))
         self.assertTrue(view["ready"])
 
         # The same txid confirmed in two blocks, or one height
@@ -676,13 +784,16 @@ class ChainViewTest(unittest.TestCase):
 
         # Across wallets: the tx that paid both sides sits in
         # one block, so sfd-hp's copy at another height refuses
-        # even though each wallet alone is consistent.
+        # (its inclusion proof names the real height).
+        (both,), serve = make_utxo_txs([[(ADDR, need), (hp, need)]])
+        hp_moved = [dict(both[1], status={
+            "confirmed": True, "block_height": 335_001,
+            "block_hash": "cd" * 32, "block_time": 1_766_000_000})]
         with self.assertRaisesRegex(chainview.ChainViewError,
-                                    "two statuses"):
+                                    "no Signet API"):
             chainview.utxo_status(fetch=make_fetch(
-                [utxo("a", 0, need)],
-                hp_set=[utxo("a", 1, need, height=335_001,
-                             block_hash="cd" * 32)]))
+                [both[0]], hp_set=hp_moved, serve=serve,
+                block_hash=both[0]["status"]["block_hash"]))
 
         # A spender confirmed at the transaction's height under
         # a different hash is a second block at that height.
@@ -714,6 +825,9 @@ class ChainViewTest(unittest.TestCase):
         # /block-height/<height> with exactly the claimed hash.
         need = chainview.FUNDING_NEED_SATS
 
+        (entries,), serve = make_utxo_txs([[(ADDR, need)]])
+        claimed = entries[0]["status"]["block_hash"]
+
         def make_fetch(best_by_host=None):
             def fetch(url):
                 if url.endswith("/blocks/tip/height"):
@@ -723,15 +837,11 @@ class ChainViewTest(unittest.TestCase):
                         return best_by_host[
                             "mempool" if "mempool" in url
                             else "blockstream"]
-                    return "ab" * 32
+                    return claimed
+                if "/tx/" in url or "/block/" in url:
+                    return serve(url)
                 if url.endswith("/utxo"):
-                    return [{"txid": "a" * 64, "vout": 0,
-                             "value": need,
-                             "status": {
-                                 "confirmed": True,
-                                 "block_height": 335_000,
-                                 "block_hash": "ab" * 32,
-                                 "block_time": 1_766_000_000}}]
+                    return entries
                 return payload(chain=(need, 0, 1))
             return fetch
 
@@ -750,7 +860,7 @@ class ChainViewTest(unittest.TestCase):
         # answer fails the same way.
         for best in ("cd" * 32, "not-a-hash", 335_000):
             view = chainview.address_utxos(ADDR, fetch=make_fetch(
-                {"blockstream": "ab" * 32, "mempool": best}))
+                {"blockstream": claimed, "mempool": best}))
             self.assertEqual(view["confirmed_sats"], need)
             self.assertFalse(view["corroborated"])
             self.assertFalse(view["ready"])
@@ -776,6 +886,85 @@ class ChainViewTest(unittest.TestCase):
                                     "not in its best chain"):
             chainview.tx_status(
                 TXID, fetch=tx_fetch(outspends=spender))
+
+
+    def test_utxo_contents_and_inclusion_must_be_proven(self):
+        # Ancestry bound the block hash, but the UTXO itself was
+        # pure claim: an invented faucet txid carrying exactly
+        # the funding need, "confirmed" under a real best-chain
+        # hash and summing exactly to both endpoints' stats,
+        # read ready -- the funding PSBT would spend a coin no
+        # transaction created (reproduced 2026-12-14). Every
+        # UTXO must now be the named output of its transaction's
+        # raw contents (this address's script, exact value), and
+        # a confirmed one must prove inclusion in its block.
+        need = chainview.FUNDING_NEED_SATS
+        hp = chainview.DEFAULT_ADDRESSES["sfd-hp"]
+        (entries,), serve = make_utxo_txs([[(ADDR, need)]])
+        claimed = entries[0]["status"]["block_hash"]
+
+        def make_fetch(utxos, serve_tx=serve, total=need):
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                if "/block-height/" in url:
+                    return claimed
+                if "/tx/" in url or "/block/" in url:
+                    try:
+                        return serve_tx(url)
+                    except KeyError as exc:
+                        raise OSError("404") from exc
+                if url.endswith("/utxo"):
+                    return utxos
+                return payload(chain=(total, 0, 1))
+            return fetch
+
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(entries))
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["utxos_bound"], 1)
+        self.assertEqual(view["utxo_inclusions_bound"], 1)
+
+        invented = [dict(entries[0], txid="a" * 64)]
+        diverted_entries, diverted_serve = make_utxo_txs(
+            [[(hp, need)]])
+        diverted = [dict(diverted_entries[0][0],
+                         status=entries[0]["status"])]
+        for bad, bad_serve in (
+                (invented, serve),
+                # Value inflated over the real output.
+                ([dict(entries[0], value=need + 100_000)], serve),
+                # Real output, but it pays the other wallet.
+                (diverted, diverted_serve),
+                # Output index the transaction does not have.
+                ([dict(entries[0], vout=5)], serve)):
+            total = sum(u["value"] for u in bad)
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.address_utxos(
+                    ADDR, fetch=make_fetch(bad, bad_serve, total))
+
+        # Inclusion proof that does not fold to the block root.
+        def bad_proof(url):
+            if url.endswith("/merkle-proof"):
+                return {"block_height": 335_000,
+                        "merkle": ["e" * 64], "pos": 0}
+            return serve(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.address_utxos(
+                ADDR, fetch=make_fetch(entries, bad_proof))
+
+        # A mempool UTXO is bound to contents too: an invented
+        # one fails the endpoint instead of being reported.
+        mempool = [{"txid": "b" * 64, "vout": 0, "value": need,
+                    "status": {"confirmed": False}}]
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "no Signet API"):
+            chainview.address_utxos(
+                ADDR, fetch=make_fetch(mempool, serve, 0))
+
 
 
 def _dsha(data):

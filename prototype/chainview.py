@@ -196,6 +196,21 @@
 # fixes those outputs, so a mismatch is an endpoint invention
 # and fails that endpoint.
 #
+# The UTXO set itself was still pure claim one level down:
+# ancestry bound the block hash, but an invented faucet txid
+# carrying exactly the funding need, "confirmed" under a real
+# best-chain hash and summing exactly to both endpoints' stats,
+# read ready -- the funding PSBT would be built on a coin no
+# transaction ever created (reproduced 2026-12-14). Every UTXO
+# (confirmed and mempool) is now bound to its transaction's raw
+# contents: /tx/<txid>/hex must hash to the claimed txid and its
+# named output must pay exactly this address's script exactly
+# the claimed value; a confirmed UTXO must also carry the merkle
+# proof folding to the claimed block header, as tx_status
+# already required of a transaction. That a UTXO is still
+# unspent remains an absence no proof can bind -- corroboration
+# and the stats reconciliation stand there.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -721,18 +736,26 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     endpoint's best chain has at that height, so a set that
     invents or drops an output -- or confirms one in a block
     the chain has not reached, or does not have -- fails that
-    endpoint. Readiness requires every endpoint to answer and all
-    to agree on the confirmed set exactly -- a lone or disagreeing
-    answer still reports the conservative (lowest-sum) set, but
-    never reads ready. Mempool UTXOs are the intersection of what
-    answering endpoints see and never count toward the need.
+    endpoint. Every UTXO is also bound to its transaction's raw
+    contents (the named output pays this address's script exactly
+    the claimed value) and, when confirmed, to the claimed block
+    by merkle proof, so an invented txid under a real block hash
+    fails that endpoint. Readiness requires every endpoint to
+    answer and all to agree on the confirmed set exactly -- a lone
+    or disagreeing answer still reports the conservative
+    (lowest-sum) set, but never reads ready. Mempool UTXOs are
+    the intersection of what answering endpoints see and never
+    count toward the need.
     """
     validate_signet_address(address)
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
-            if "/block-height/" in url:
+            if "/block-height/" in url or url.endswith("/header"):
                 return _fetch_text(url)
+            if url.endswith("/hex"):
+                return _fetch_text(
+                    url, max_bytes=2 * 4_000_000 + 1024)
             cap = MAX_UTXO_RESPONSE_BYTES if url.endswith("/utxo") \
                 else MAX_RESPONSE_BYTES
             return _fetch_json(url, max_bytes=cap)
@@ -772,9 +795,10 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
                 fetch, base, label,
                 [(u["block_height"], u["block_hash"])
                  for u in utxos["confirmed"]])
+            bound = _bind_utxos(utxos, address, fetch, base)
             views.append({"source": label, "utxos": utxos,
                           "confirmed_sats": total,
-                          "tip_height": tip})
+                          "tip_height": tip, **bound})
         except Exception as exc:  # network, HTTP, JSON, shape
             errors.append(f"{label}: {exc}")
     if not views:
@@ -804,6 +828,9 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
         "source": conservative["source"],
         "sources": {v["source"]: v["confirmed_sats"] for v in views},
         "tip_heights": {v["source"]: v["tip_height"] for v in views},
+        "utxos_bound": conservative["utxos_bound"],
+        "utxo_inclusions_bound":
+            conservative["utxo_inclusions_bound"],
         "corroborated": corroborated,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
@@ -1289,6 +1316,64 @@ def _bind_prevouts(view, fetch, base, txid):
                 "fee would re-derive from invented coins")
         bound += 1
     return bound
+
+
+def _bind_utxos(utxos, address, fetch, base):
+    """Each UTXO must be an output of the transaction it names.
+
+    The raw transaction must hash to the claimed txid and its
+    named output must pay exactly this address's scriptPubKey
+    exactly the claimed value -- the outpoint, value, and script
+    the funding PSBT is built from. A confirmed UTXO must also
+    prove inclusion in its claimed block (merkle proof folding
+    to that block's header). Raw transactions, proofs, and
+    headers are fetched once per distinct txid/block however
+    many outputs of it the wallet holds. Returns the bound
+    counts: UTXOs bound to contents, and confirmed UTXOs bound
+    to their block.
+    """
+    script = script_pubkey_hex(address)
+    raw_cache, proof_cache, header_cache = {}, {}, {}
+    bound = inclusions = 0
+    for entry in utxos["confirmed"] + utxos["mempool"]:
+        txid = entry["txid"]
+        if txid not in raw_cache:
+            raw_cache[txid] = parse_raw_tx(
+                fetch(f"{base}/tx/{txid}/hex"), txid)
+        outputs = raw_cache[txid]["outputs"]
+        if entry["vout"] >= len(outputs):
+            raise ChainViewError(
+                f"utxo {txid}:{entry['vout']} does not exist "
+                f"({len(outputs)} outputs) for {address}")
+        actual = outputs[entry["vout"]]
+        if actual["scriptpubkey"] != script \
+                or actual["value_sats"] != entry["value_sats"]:
+            raise ChainViewError(
+                f"claimed utxo {txid}:{entry['vout']} "
+                f"({entry['value_sats']} sats to {address}) != "
+                f"transaction output ({actual['scriptpubkey']}, "
+                f"{actual['value_sats']} sats); the funding "
+                "input is not the coin the transaction created")
+        bound += 1
+        if "block_height" not in entry:
+            continue
+        if txid not in proof_cache:
+            proof_cache[txid] = fetch(
+                f"{base}/tx/{txid}/merkle-proof")
+        block_hash = entry["block_hash"]
+        if block_hash not in header_cache:
+            header_cache[block_hash] = fetch(
+                f"{base}/block/{block_hash}/header")
+        verify_inclusion(
+            txid,
+            {"confirmed": True,
+             "block_height": entry["block_height"],
+             "block_hash": block_hash,
+             "block_time": entry["block_time"]},
+            proof_cache[txid], header_cache[block_hash])
+        inclusions += 1
+    return {"utxos_bound": bound,
+            "utxo_inclusions_bound": inclusions}
 
 
 def verify_inclusion(txid, status, proof, header_hex):

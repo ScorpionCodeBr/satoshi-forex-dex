@@ -909,6 +909,28 @@ pronta com o prevout amarrado nos dois endpoints; as duas
 carteiras do SFD seguem corroboradas em 0 sats (ponta 335151),
 exit 3 — o bloqueio do faucet continua o mesmo.
 
+Vínculo de conteúdo e inclusão de UTXO entrou em 2026-12-14
+(1 teste WP4 a mais, 88 no total): a ancestralidade amarrava o
+hash do bloco, mas o conjunto de UTXOs em si continuava pura
+alegação — um txid de faucet inventado carregando exatamente a
+necessidade de financiamento, "confirmado" sob um hash real da
+melhor cadeia e somando exatamente às estatísticas dos dois
+endpoints, lia pronto, então o PSBT de financiamento gastaria
+uma moeda que transação nenhuma criou (reproduzido). Cada UTXO,
+confirmado e de mempool, agora precisa ser a saída nomeada do
+conteúdo bruto da sua transação (`/tx/<txid>/hex` hasheando
+para o txid alegado, pagando exatamente o script deste endereço
+exatamente o valor alegado; `utxos_bound` os conta), e um UTXO
+confirmado também precisa provar inclusão no bloco alegado por
+prova de Merkle fechando no cabeçalho desse bloco
+(`utxo_inclusions_bound` os conta). Que um UTXO continua não
+gasto segue sendo uma ausência que prova nenhuma amarra; ali
+valem a corroboração e a reconciliação com as estatísticas.
+Checagem ao vivo em 2026-12-14: blockstream.info na ponta
+335154 reporta as duas carteiras do SFD em 0 sats,
+mempool.space deu timeout, exit 3 — o bloqueio do faucet
+continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

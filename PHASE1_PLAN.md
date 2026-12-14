@@ -816,6 +816,25 @@ with its prevout bound on both endpoints; both SFD wallets
 still corroborated at 0 sats (tip 335151), exit 3 -- the faucet
 blocker is unchanged.
 
+UTXO contents and inclusion binding landed 2026-12-14 (1 more
+WP4 test, 88 total): ancestry bound the block hash, but the
+UTXO set itself stayed pure claim -- an invented faucet txid
+carrying exactly the funding need, "confirmed" under a real
+best-chain hash and summing exactly to both endpoints' stats,
+read ready, so the funding PSBT would spend a coin no
+transaction created (reproduced). Every UTXO, confirmed and
+mempool, must now be the named output of its transaction's raw
+contents (`/tx/<txid>/hex` hashing to the claimed txid, paying
+exactly this address's script exactly the claimed value;
+`utxos_bound` counts them), and a confirmed UTXO must also
+prove inclusion in its claimed block by merkle proof folding
+to that block's header (`utxo_inclusions_bound` counts them).
+That a UTXO is still unspent remains an absence no proof can
+bind; corroboration and the stats reconciliation stand there.
+Live check 2026-12-14: blockstream.info at tip 335154 reports
+both SFD wallets at 0 sats, mempool.space timed out, exit 3 --
+the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
