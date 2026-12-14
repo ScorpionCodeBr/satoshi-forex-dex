@@ -1083,6 +1083,36 @@ def tx_payload(confirmed=True, fee=1_000, block_height=100):
 TXID = tx_payload()["txid"]
 
 
+def spender_payload(prev_txid, prev_vout, locktime=0):
+    """A real transaction spending one named outpoint."""
+    return {"txid": None, "version": 2, "locktime": locktime,
+            "size": 0, "weight": 0, "fee": 0,
+            "vin": [{"txid": prev_txid, "vout": prev_vout,
+                     "sequence": 0xFFFFFFFF,
+                     "is_coinbase": False,
+                     "prevout": {
+                         "scriptpubkey":
+                             chainview.script_pubkey_hex(ADDR),
+                         "scriptpubkey_address": ADDR,
+                         "value": 222_222}}],
+            "vout": [{"scriptpubkey":
+                      chainview.script_pubkey_hex(ADDR),
+                      "scriptpubkey_address": ADDR,
+                      "value": 221_222}],
+            "status": {"confirmed": False}}
+
+
+# The genuine spender of the fixture funding output, and a real
+# transaction spending a different outpoint (the wrong spender).
+SPENDER = spender_payload(TXID, 0)
+SPENDER_TXID = txid_of(SPENDER)
+WRONG_SPENDER = spender_payload(PREV_TXID, 0, locktime=7)
+WRONG_SPENDER_TXID = txid_of(WRONG_SPENDER)
+SPENDER_RAW = {SPENDER_TXID: serialize_tx(SPENDER)[0].hex(),
+               WRONG_SPENDER_TXID:
+                   serialize_tx(WRONG_SPENDER)[0].hex()}
+
+
 def tx_fetch(tx=None, outspends=None, tip=105, down=None,
              mempool_on=None):
     # Serve the payload re-derived from its own serialization:
@@ -1101,6 +1131,26 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
                 served["txid"],
                 served["status"]["block_time"])[1])
     header_hex, block_hash = block_header(served["txid"])
+    # Genuine single-transaction blocks: the served transaction
+    # and any claimed spender whose block hash really is the
+    # header over its own txid. An invented spender block is
+    # not echoed as best-chain, so ancestry still refuses it.
+    genuine = {}
+    if served["status"].get("confirmed"):
+        genuine[block_hash] = (served["txid"], header_hex,
+                               served["status"]["block_height"])
+    spender_status = {}
+    for entry in outspends or []:
+        if not entry.get("spent"):
+            continue
+        spender_status[entry["txid"]] = entry["status"]
+        status = entry["status"]
+        if status.get("confirmed"):
+            s_header, s_hash = block_header(
+                entry["txid"], status["block_time"])
+            if s_hash == status["block_hash"]:
+                genuine[s_hash] = (entry["txid"], s_header,
+                                   status["block_height"])
 
     def fetch(url):
         if down and down in url:
@@ -1109,9 +1159,10 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
             return tip
         if "/block-height/" in url:
             height = int(url.rsplit("/", 1)[1])
-            if served["status"].get("confirmed") and height \
-                    == served["status"]["block_height"]:
-                return block_hash
+            for known_hash, (_, _, known_height) in \
+                    genuine.items():
+                if height == known_height:
+                    return known_hash
             return "d" * 64
         if url.endswith("/outspends"):
             return ([{"spent": False}, {"spent": False}]
@@ -1122,12 +1173,18 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
                 return raw.hex()
             if asked in PREV_RAW:
                 return PREV_RAW[asked]
+            if asked in SPENDER_RAW:
+                return SPENDER_RAW[asked]
             raise OSError(f"unknown tx {asked}")
         if url.endswith("/merkle-proof"):
-            return {"block_height":
-                    served["status"]["block_height"],
+            asked = url.rsplit("/", 2)[1]
+            status = spender_status.get(asked, served["status"])
+            return {"block_height": status["block_height"],
                     "merkle": [], "pos": 0}
         if url.endswith("/header"):
+            asked = url.rsplit("/", 2)[1]
+            if asked in genuine:
+                return genuine[asked][1]
             return header_hex
         if mempool_on and mempool_on in url:
             return tx_payload(confirmed=False)
@@ -1146,7 +1203,7 @@ class TxStatusTest(unittest.TestCase):
         self.assertEqual(view["sources"],
                          {"blockstream.info": 6, "mempool.space": 6})
         # A mempool spend against the funding output is spent.
-        spent = [{"spent": True, "txid": "e" * 64, "vin": 0,
+        spent = [{"spent": True, "txid": SPENDER_TXID, "vin": 0,
                   "status": {"confirmed": False}},
                  {"spent": False}]
         view = chainview.tx_status(
@@ -1154,6 +1211,7 @@ class TxStatusTest(unittest.TestCase):
             require_unspent_vout=0)
         self.assertTrue(view["corroborated"])
         self.assertFalse(view["ready"])
+        self.assertEqual(view["spenders_bound"], 1)
         with self.assertRaisesRegex(chainview.ChainViewError,
                                     "does not exist"):
             chainview.tx_status(TXID, fetch=tx_fetch(),
@@ -1621,6 +1679,67 @@ class TxStatusTest(unittest.TestCase):
             return tx_fetch()(url)
 
         view = chainview.tx_status(TXID, fetch=one_bad)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
+
+    def test_spenders_must_spend_the_outpoint_they_are_claimed_on(self):
+        # Prevouts were bound, but the spender claim was pure
+        # claim in the other direction: an invented spender
+        # txid against the funding output read corroborated on
+        # both endpoints (reproduced 2026-12-14), so "spent by
+        # this txid" could name a transaction that spends
+        # nothing. The spender must now spend exactly this
+        # outpoint in its own raw contents, and a confirmed
+        # spender must prove inclusion in its claimed block.
+        def outspends(spender_txid, vin=0, status=None):
+            return [{"spent": True, "txid": spender_txid,
+                     "vin": vin,
+                     "status": status or {"confirmed": False}},
+                    {"spent": False}]
+
+        # Invented spender, a real transaction spending a
+        # different outpoint, and a vin the genuine spender
+        # does not have: no endpoint answers validly.
+        for bad in (outspends("e" * 64),
+                    outspends(WRONG_SPENDER_TXID),
+                    outspends(SPENDER_TXID, vin=1)):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.tx_status(
+                    TXID, fetch=tx_fetch(outspends=bad),
+                    require_unspent_vout=0)
+        # The genuine mempool spender corroborates as spent.
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(outspends=outspends(SPENDER_TXID)),
+            require_unspent_vout=0)
+        self.assertTrue(view["corroborated"])
+        self.assertFalse(view["ready"])
+        self.assertEqual(view["spenders_bound"], 1)
+        # Confirmed in its own genuine block at height 101:
+        # contents, ancestry, and inclusion all bind.
+        status = {"confirmed": True, "block_height": 101,
+                  "block_hash": block_header(
+                      SPENDER_TXID, 1_700_000_600)[1],
+                  "block_time": 1_700_000_600}
+        view = chainview.tx_status(
+            TXID, fetch=tx_fetch(
+                outspends=outspends(SPENDER_TXID, status=status)),
+            require_unspent_vout=0)
+        self.assertTrue(view["corroborated"])
+        self.assertFalse(view["ready"])
+        self.assertEqual(view["spenders_bound"], 1)
+        # One endpoint unable to serve the spender's contents:
+        # it does not answer, the lone survivor never reads
+        # ready.
+        def one_bad(url):
+            if "mempool" in url and url.endswith(
+                    f"/tx/{SPENDER_TXID}/hex"):
+                raise OSError("timed out")
+            return tx_fetch(
+                outspends=outspends(SPENDER_TXID))(url)
+
+        view = chainview.tx_status(TXID, fetch=one_bad,
+                                   require_unspent_vout=0)
         self.assertFalse(view["corroborated"])
         self.assertFalse(view["ready"])
 

@@ -852,6 +852,26 @@ at 0 sats with 0 bound UTXOs (blockstream.info tip 335157,
 mempool.space did not answer), exit 3 -- the faucet blocker is
 unchanged.
 
+Spender contents and inclusion binding landed 2026-12-14 (1 more
+WP4 test, 90 total): prevouts were bound, but the spender claim
+stayed pure claim in the other direction -- an invented spender
+txid against the funding output read corroborated on both
+endpoints, so "spent by this txid" could name a transaction
+that spends nothing at all (reproduced). Every claimed spender
+must now spend exactly the outpoint it is claimed against in
+its own raw contents (`/tx/<spender>/hex` hashing to the
+spender txid, the named input naming this txid:vout;
+`spenders_bound` counts them), and a confirmed spender must
+also prove inclusion in its claimed block by merkle proof
+folding to that block's header. That an output is unspent
+remains an absence no proof can bind; corroboration stands
+there. Live check 2026-12-14: a Signet transaction in block
+335160 with a spent output bound its spender on
+blockstream.info (tip 335162); mempool.space timed out on every
+read, so the view reported uncorroborated rather than ready --
+fail-closed on a lone endpoint. Both SFD wallets still report
+0 sats -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

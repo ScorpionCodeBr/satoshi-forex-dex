@@ -211,6 +211,18 @@
 # unspent remains an absence no proof can bind -- corroboration
 # and the stats reconciliation stand there.
 #
+# The spender claim was still pure claim in the other direction:
+# an invented spender txid (mempool, vin 0) against the funding
+# output read corroborated on both endpoints, so "the CET spent
+# the vault" -- or "something spent it, here is the txid to
+# chase" -- could name a transaction that spends nothing at all
+# (reproduced 2026-12-14). Every claimed spender is now bound
+# to its own raw contents: /tx/<spender>/hex must hash to the
+# spender txid and its named input must spend exactly this
+# outpoint; a confirmed spender must also prove inclusion in
+# its claimed block, as the transaction itself must. That an
+# output is unspent remains an absence corroboration stands on.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -1376,6 +1388,55 @@ def _bind_utxos(utxos, address, fetch, base):
             "utxo_inclusions_bound": inclusions}
 
 
+def _bind_spenders(view, fetch, base, txid):
+    """Each claimed spender must spend exactly this outpoint.
+
+    The spender's raw transaction must hash to the spender txid
+    and its named input must be (txid, vout) -- not a coinbase,
+    not another outpoint, not an input index it does not have.
+    A confirmed spender must also prove inclusion in its
+    claimed block (merkle proof folding to that block's
+    header), as the transaction itself must. Returns how many
+    spenders were bound (0 when every output is unspent).
+    """
+    raw_cache, proof_cache, header_cache = {}, {}, {}
+    bound = 0
+    for vout, entry in enumerate(view["outspends"]):
+        if not entry["spent"]:
+            continue
+        spender = entry["spender_txid"]
+        if spender not in raw_cache:
+            raw_cache[spender] = parse_raw_tx(
+                fetch(f"{base}/tx/{spender}/hex"), spender)
+        inputs = raw_cache[spender]["inputs"]
+        vin = entry["spender_vin"]
+        if vin >= len(inputs):
+            raise ChainViewError(
+                f"spender {spender} has no input {vin} "
+                f"({len(inputs)} inputs) for {txid}:{vout}")
+        actual = inputs[vin]
+        if actual.get("txid") != txid or actual.get("vout") != vout:
+            raise ChainViewError(
+                f"claimed spender {spender} input {vin} spends "
+                f"{actual.get('txid')}:{actual.get('vout')}, not "
+                f"{txid}:{vout}; the output was not spent by "
+                "the transaction named")
+        status = entry["status"]
+        if status["confirmed"]:
+            if spender not in proof_cache:
+                proof_cache[spender] = fetch(
+                    f"{base}/tx/{spender}/merkle-proof")
+            block_hash = status["block_hash"]
+            if block_hash not in header_cache:
+                header_cache[block_hash] = fetch(
+                    f"{base}/block/{block_hash}/header")
+            verify_inclusion(spender, status,
+                             proof_cache[spender],
+                             header_cache[block_hash])
+        bound += 1
+    return bound
+
+
 def verify_inclusion(txid, status, proof, header_hex):
     """Fold the merkle proof to the claimed block's header root.
 
@@ -1460,7 +1521,10 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     or a funding/CET signalling RBF, is never ready either.
     Every claimed prevout must also be the named output of the
     previous transaction's raw contents, so the fee cannot
-    re-derive from coins an endpoint invented.
+    re-derive from coins an endpoint invented, and every
+    claimed spender must spend exactly the outpoint it is
+    claimed against (raw contents, plus inclusion when
+    confirmed), so "spent by this txid" is never pure claim.
     Disagreement or a lone answer reports the conservative
     (fewest-confirmations) view, never ready.
     """
@@ -1649,6 +1713,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                  + [e["status"] for e in view["outspends"]
                     if e["spent"]]
                  if st["confirmed"]])
+            view["spenders_bound"] = _bind_spenders(
+                view, fetch, base, txid)
             if view["status"]["confirmed"]:
                 if tip < view["status"]["block_height"]:
                     raise ChainViewError(

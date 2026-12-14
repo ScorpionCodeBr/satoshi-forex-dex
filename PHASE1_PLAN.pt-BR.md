@@ -951,6 +951,28 @@ sats com 0 UTXOs amarrados (blockstream.info na ponta 335157,
 mempool.space não respondeu), exit 3 — o bloqueio do faucet
 continua o mesmo.
 
+Vínculo de conteúdo e inclusão do gastador entrou em 2026-12-14
+(1 teste WP4 a mais, 90 no total): os prevouts estavam amarrados,
+mas a alegação do gastador continuava pura alegação na outra
+direção — um txid gastador inventado contra a saída de
+financiamento lia corroborado nos dois endpoints, então "gasto
+por este txid" podia nomear uma transação que não gasta nada
+(reproduzido). Cada gastador alegado agora precisa gastar
+exatamente o outpoint contra o qual é alegado no seu próprio
+conteúdo bruto (`/tx/<spender>/hex` hasheando para o txid do
+gastador, o input nomeado nomeando este txid:vout;
+`spenders_bound` os conta), e um gastador confirmado também
+precisa provar inclusão no bloco alegado por prova de Merkle
+fechando no cabeçalho desse bloco. Que uma saída continua não
+gasta segue sendo uma ausência que prova nenhuma amarra; ali
+vale a corroboração. Checagem ao vivo em 2026-12-14: uma
+transação Signet no bloco 335160 com uma saída gasta amarrou seu
+gastador no blockstream.info (ponta 335162); o mempool.space deu
+timeout em todas as leituras, então a visão reportou não
+corroborada em vez de pronta — falha fechada com um endpoint só.
+As duas carteiras do SFD seguem reportando 0 sats — o bloqueio
+do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
