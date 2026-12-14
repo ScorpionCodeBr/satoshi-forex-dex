@@ -2968,6 +2968,97 @@ pub fn verify_signed_roll_pair(
     Ok((first_reopened, second_reopened))
 }
 
+/// The binding neither pair gate could see: a roll spends the two
+/// payout outputs of `roll.cet_txid` at the payouts its own terms,
+/// step, and CET fee re-derive, and the completed-CET gate proves
+/// the broadcast-ready CET pays exactly the payouts its terms,
+/// step, and fee re-derive — but nothing compared the two. The
+/// completed-CET pair gate never sees the rolls, and the roll pair
+/// gate accepts any distinct CET txids it cannot prove exist, so
+/// rolls naming each other's CET (the SATUSD roll spending the
+/// SATEUR CET's payouts and vice versa), a roll built for a
+/// different grid step than the CET that will actually confirm, or
+/// a roll assuming a different CET fee than the completed CET
+/// took, passed every gate. Both vaults pay the same two payout
+/// scripts, so the swapped roll even names spendable-looking
+/// outputs — only the amounts differ, and the BIP 341 sighash
+/// commits to the prevout amounts, so the roll would fail at
+/// consensus after the CETs confirmed, leaving both payout pairs
+/// unrolled while the pair looked reopened. Each roll leg must
+/// name its own leg's completed CET: same vault, same step, same
+/// CET fee, and `cet_txid` exactly that CET's txid.
+fn check_roll_spends_completed_cet(
+    name: &str,
+    cet_tx: &Transaction,
+    cet: &VaultCetPlan,
+    roll: &VaultRollPlan,
+) -> Result<(), TxError> {
+    if roll.terms.vault_id != cet.terms.vault_id {
+        return Err(TxError::InvalidTransaction(format!(
+            "{name} roll leg rolls a different vault than its \
+             completed-CET leg settles; the roll's payout inputs \
+             are not the payouts that CET creates"
+        )));
+    }
+    if roll.step != cet.step {
+        return Err(TxError::InvalidTransaction(format!(
+            "{name} roll leg is built for grid step {} but its \
+             completed CET settles at step {}; the roll spends \
+             payout amounts that CET never pays",
+            roll.step, cet.step
+        )));
+    }
+    if roll.cet_fee_sats != cet.fee_sats {
+        return Err(TxError::InvalidTransaction(format!(
+            "{name} roll leg assumes a {}-sat CET fee but its \
+             completed CET takes {} sats from the HP share; the \
+             roll's HP payout input is not the output that CET \
+             creates",
+            roll.cet_fee_sats, cet.fee_sats
+        )));
+    }
+    let cet_txid = cet_tx.compute_txid();
+    if roll.cet_txid != cet_txid {
+        return Err(TxError::InvalidTransaction(format!(
+            "{name} roll leg does not spend its completed CET: \
+             it spends the payouts of {}, but this leg's \
+             completed CET is {cet_txid}; a roll against any \
+             other transaction spends outputs the settlement \
+             never creates",
+            roll.cet_txid
+        )));
+    }
+    Ok(())
+}
+
+/// Pre-broadcast gate for the whole WP6 pair, settlement and rolls
+/// together: the completed CETs pass `verify_completed_cet_pair`,
+/// each roll leg spends its own leg's completed CET
+/// (`check_roll_spends_completed_cet`), and the rolls pass
+/// `verify_signed_roll_pair` — so terms, attested step, CET fee,
+/// settlement transaction, and roll cannot be cross-wired between
+/// the SATUSD and SATEUR legs. Run before either CET is broadcast
+/// (after broadcast, a roll against the wrong CET cannot be
+/// repaired without both parties re-signing). Returns both
+/// reopened terms, in the order the legs were handed in.
+/// Broadcasts nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_completed_cet_roll_pair(
+    first_cet_tx: &Transaction,
+    first_cet: &VaultCetPlan,
+    first_roll_tx: &Transaction,
+    first_roll: &VaultRollPlan,
+    second_cet_tx: &Transaction,
+    second_cet: &VaultCetPlan,
+    second_roll_tx: &Transaction,
+    second_roll: &VaultRollPlan,
+) -> Result<(VaultTerms, VaultTerms), TxError> {
+    verify_completed_cet_pair(first_cet_tx, first_cet, second_cet_tx, second_cet)?;
+    check_roll_spends_completed_cet("first", first_cet_tx, first_cet, first_roll)?;
+    check_roll_spends_completed_cet("second", second_cet_tx, second_cet, second_roll)?;
+    verify_signed_roll_pair(first_roll_tx, first_roll, second_roll_tx, second_roll)
+}
+
 /// Which party is signing its own inputs of a roll. The user owns
 /// input 0 (its CET payout); the HP owns input 1 (its CET payout)
 /// and, in the top-up shape, input 2 (the top-up UTXO).
@@ -8646,6 +8737,222 @@ mod tests {
             &usd_refund_plan
         )
         .is_err());
+    }
+
+    #[test]
+    fn completed_cet_roll_pair_refuses_rolls_bound_to_the_wrong_cet() {
+        // Premise: the completed-CET pair gate never sees the
+        // rolls and the roll pair gate accepts any distinct CET
+        // txids, so rolls naming each other's CET — each spending
+        // the sibling vault's payout outputs, which pay the same
+        // two scripts at different amounts — passed both pair
+        // gates, as did a roll built for a different step or CET
+        // fee than the CET that will confirm. The BIP 341 sighash
+        // commits to prevout amounts, so every such roll fails at
+        // consensus after settlement, leaving the pair unrolled.
+        fn completed_cet(
+            terms: &VaultTerms,
+            nonce_byte: u8,
+            outpoint: OutPoint,
+            seeds: [u8; 2],
+        ) -> (Transaction, TxOut) {
+            let funding = funding_for(terms);
+            let presigned = presign_all_cets(
+                &secret(1),
+                &secret(2),
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(nonce_byte)),
+                terms,
+                outpoint,
+                &funding,
+                200,
+                [seeds[0]; 32],
+                [seeds[1]; 32],
+            )
+            .expect("whole grid pre-signs");
+            let revealed = crate::adaptor::oracle_attestation_secret(
+                &secret(3),
+                &secret(nonce_byte),
+                terms,
+                &presigned[120].payout,
+            )
+            .expect("attestation secret exists");
+            let completed = complete_cet(
+                &presigned[120],
+                terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(nonce_byte)),
+                outpoint,
+                &funding,
+                200,
+                &revealed,
+            )
+            .expect("attested CET completes");
+            (completed, funding)
+        }
+
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let created = usd.created_at + 604_800;
+        let usd_outpoint = funding_outpoint();
+        let mut eur_outpoint = funding_outpoint();
+        eur_outpoint.vout = 1;
+        let (usd_cet, usd_funding) = completed_cet(&usd, 4, usd_outpoint, [0xa1, 0xa2]);
+        let (eur_cet, eur_funding) = completed_cet(&eur, 5, eur_outpoint, [0xb1, 0xb2]);
+        let usd_cet_plan = VaultCetPlan {
+            terms: &usd,
+            step: 120,
+            funding_outpoint: usd_outpoint,
+            funding_txout: &usd_funding,
+            fee_sats: 200,
+        };
+        let eur_cet_plan = VaultCetPlan {
+            terms: &eur,
+            step: 120,
+            funding_outpoint: eur_outpoint,
+            funding_txout: &eur_funding,
+            fee_sats: 200,
+        };
+        // Step 120 is the +10% row: both rolls are the withdrawal
+        // shape, each naming its own CET.
+        let roll = |terms: &VaultTerms, step: u32, cet_txid: Txid, cet_fee: u64| {
+            sign_roll_withdraw_tx(
+                &secret(1),
+                &secret(2),
+                terms,
+                step,
+                cet_txid,
+                cet_fee,
+                created,
+                200,
+            )
+            .expect("withdrawal roll signs")
+            .0
+        };
+        let usd_roll = roll(&usd, 120, usd_cet.compute_txid(), 200);
+        let eur_roll = roll(&eur, 120, eur_cet.compute_txid(), 200);
+        let usd_roll_plan = VaultRollPlan {
+            terms: &usd,
+            step: 120,
+            cet_txid: usd_cet.compute_txid(),
+            cet_fee_sats: 200,
+            topup: None,
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let eur_roll_plan = VaultRollPlan {
+            terms: &eur,
+            step: 120,
+            cet_txid: eur_cet.compute_txid(),
+            cet_fee_sats: 200,
+            topup: None,
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let (reopened_usd, reopened_eur) = verify_completed_cet_roll_pair(
+            &usd_cet,
+            &usd_cet_plan,
+            &usd_roll,
+            &usd_roll_plan,
+            &eur_cet,
+            &eur_cet_plan,
+            &eur_roll,
+            &eur_roll_plan,
+        )
+        .expect("clean settlement+roll pair passes");
+        assert_eq!(reopened_usd.collateral_sats, 101_010);
+        assert_eq!(reopened_eur.collateral_sats, 109_090);
+        verify_completed_cet_roll_pair(
+            &eur_cet,
+            &eur_cet_plan,
+            &eur_roll,
+            &eur_roll_plan,
+            &usd_cet,
+            &usd_cet_plan,
+            &usd_roll,
+            &usd_roll_plan,
+        )
+        .expect("clean settlement+roll pair passes in reverse order");
+
+        // Swapped CET binding: each roll spends its sibling's CET
+        // payouts. Both pair gates pass on their own (the
+        // premise); the combined gate refuses.
+        let usd_roll_swapped = roll(&usd, 120, eur_cet.compute_txid(), 200);
+        let eur_roll_swapped = roll(&eur, 120, usd_cet.compute_txid(), 200);
+        let usd_swapped_plan = VaultRollPlan {
+            cet_txid: eur_cet.compute_txid(),
+            ..usd_roll_plan
+        };
+        let eur_swapped_plan = VaultRollPlan {
+            cet_txid: usd_cet.compute_txid(),
+            ..eur_roll_plan
+        };
+        verify_completed_cet_pair(&usd_cet, &usd_cet_plan, &eur_cet, &eur_cet_plan)
+            .expect("completed pair passes alone (the premise)");
+        verify_signed_roll_pair(
+            &usd_roll_swapped,
+            &usd_swapped_plan,
+            &eur_roll_swapped,
+            &eur_swapped_plan,
+        )
+        .expect("swapped roll pair passes alone (the premise)");
+        let err = verify_completed_cet_roll_pair(
+            &usd_cet,
+            &usd_cet_plan,
+            &usd_roll_swapped,
+            &usd_swapped_plan,
+            &eur_cet,
+            &eur_cet_plan,
+            &eur_roll_swapped,
+            &eur_swapped_plan,
+        )
+        .expect_err("swapped CET binding refused");
+        assert!(
+            err.to_string().contains("does not spend its completed CET"),
+            "{err}"
+        );
+
+        // A roll built for a different step than the completed
+        // CET, naming the right txid.
+        let usd_roll_step = roll(&usd, 160, usd_cet.compute_txid(), 200);
+        let usd_step_plan = VaultRollPlan {
+            step: 160,
+            ..usd_roll_plan
+        };
+        verify_signed_roll_pair(&usd_roll_step, &usd_step_plan, &eur_roll, &eur_roll_plan)
+            .expect("wrong-step roll pair passes alone (the premise)");
+        let err = verify_completed_cet_roll_pair(
+            &usd_cet,
+            &usd_cet_plan,
+            &usd_roll_step,
+            &usd_step_plan,
+            &eur_cet,
+            &eur_cet_plan,
+            &eur_roll,
+            &eur_roll_plan,
+        )
+        .expect_err("wrong-step roll refused");
+        assert!(err.to_string().contains("grid step"), "{err}");
+
+        // A roll assuming a different CET fee than the completed
+        // CET took.
+        let usd_roll_fee = roll(&usd, 120, usd_cet.compute_txid(), 201);
+        let usd_fee_plan = VaultRollPlan {
+            cet_fee_sats: 201,
+            ..usd_roll_plan
+        };
+        let err = verify_completed_cet_roll_pair(
+            &usd_cet,
+            &usd_cet_plan,
+            &usd_roll_fee,
+            &usd_fee_plan,
+            &eur_cet,
+            &eur_cet_plan,
+            &eur_roll,
+            &eur_roll_plan,
+        )
+        .expect_err("wrong-fee roll refused");
+        assert!(err.to_string().contains("CET fee"), "{err}");
     }
 
     #[test]

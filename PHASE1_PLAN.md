@@ -1073,6 +1073,26 @@ funding transaction, and pre-signed exits cannot be cross-wired
 between legs — checked before either wallet signs and again
 before either funding transaction is broadcast.
 
+Settlement and rolls are now gated together too, 2026-12-14
+(`tx.rs::verify_completed_cet_roll_pair`, 1 test — 91 Rust
+total): the completed-CET pair gate never saw the rolls and the
+roll pair gate accepted any distinct CET txids it cannot prove
+exist, so rolls naming each other's CET (the SATUSD roll
+spending the SATEUR CET's payouts and vice versa), a roll built
+for a different grid step than the CET that will confirm, or a
+roll assuming a different CET fee than the completed CET took,
+passed every gate (reproduced: both pair gates pass on the
+swapped binding). Both vaults pay the same two payout scripts,
+so the swapped roll even names spendable-looking outputs — only
+the amounts differ, and the BIP 341 sighash commits to the
+prevout amounts, so the roll would fail at consensus after the
+CETs confirmed, leaving both payout pairs unrolled while the
+pair looked reopened. The combined gate runs the completed-CET
+pair gate, binds each roll leg to its own leg's completed CET
+(same vault, step, and CET fee, `cet_txid` exactly that CET's
+txid), and runs the roll pair gate, returning both reopened
+terms — checked before either CET is broadcast.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1293,7 +1313,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1 (90 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1 (91 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

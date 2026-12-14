@@ -458,6 +458,19 @@ prototype/
   transaction, and run the setup pair gate against the funding
   plans' terms, at both the PSBT (pre-signing) and finalized
   (pre-broadcast) stages.
+- **Completed-CET+roll pair gate done 2026-12-14**
+  (`sfd-vault/src/tx.rs::verify_completed_cet_roll_pair`, 1 test
+  — 91 Rust total): the completed-CET pair gate never saw the
+  rolls and the roll pair gate accepted any distinct CET txids,
+  so rolls naming each other's CET, a roll built for a different
+  step, or a roll assuming a different CET fee passed every gate
+  (reproduced). Both vaults pay the same two payout scripts —
+  only amounts differ, and the BIP 341 sighash commits to
+  prevout amounts, so such a roll fails at consensus after
+  settlement with the pair unrolled. The combined gate runs the
+  completed-CET pair gate, binds each roll leg to its own leg's
+  completed CET (same vault, step, CET fee, exact txid), and
+  runs the roll pair gate, before either CET is broadcast.
 - **Bounded, pinned network reads done 2026-12-14**
   (`chainview.py`, `oracle/oracle.py`, `scripts/check_signet_env.py`;
   70 WP4 + 36 oracle tests): all three fetchers followed redirects
