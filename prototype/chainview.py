@@ -90,6 +90,19 @@
 # (e.g. still-mempool on one endpoint) answer reports the
 # conservative view but never reads ready.
 #
+# The address label must also be the script's address, and a
+# spender must sit in a possible place in time: parse_tx accepted
+# an output whose scriptpubkey_address named sfd-user while its
+# script paid a different witness program (so the corroborated
+# view could read "change back to sfd-user" for coins the script
+# sends elsewhere), and a spender confirmed at height 999 against
+# a tip of 105 still read ready (both reproduced 2026-12-14). A
+# present address must now re-derive exactly from the script
+# (P2PKH/P2SH base58check, witness bech32/bech32m; a script with
+# no address form may not carry one), and per endpoint a
+# confirmed spender requires the transaction confirmed at or
+# below the spender's height, itself at or below the tip.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -673,6 +686,74 @@ def _parse_tx_status(status, txid):
             "block_time": status["block_time"]}
 
 
+_BASE58_ALPHABET = \
+    "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def _base58check_encode(payload):
+    import hashlib
+    check = hashlib.sha256(
+        hashlib.sha256(payload).digest()).digest()[:4]
+    raw = payload + check
+    zeros = len(raw) - len(raw.lstrip(b"\x00"))
+    number = int.from_bytes(raw, "big")
+    chars = []
+    while number:
+        number, rem = divmod(number, 58)
+        chars.append(_BASE58_ALPHABET[rem])
+    return "1" * zeros + "".join(reversed(chars))
+
+
+def _bech32_encode_witness(version, program):
+    # Encode 8->5 with zero padding (BIP 173); _convertbits is
+    # the strict 5->8 direction used when validating.
+    acc = bits = 0
+    converted = []
+    for value in program:
+        acc = (acc << 8) | value
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            converted.append((acc >> bits) & 31)
+    if bits:
+        converted.append((acc << (5 - bits)) & 31)
+    data = [version] + converted
+    const = _BECH32_CONST if version == 0 else _BECH32M_CONST
+    hrp_expand = [ord(c) >> 5 for c in "tb"] + [0] \
+        + [ord(c) & 31 for c in "tb"]
+    polymod = _bech32_polymod(hrp_expand + data + [0] * 6) ^ const
+    checksum = [(polymod >> 5 * (5 - i)) & 31 for i in range(6)]
+    return "tb1" + "".join(
+        _BECH32_CHARSET[d] for d in data + checksum)
+
+
+def address_from_script(script_hex):
+    """Signet address a scriptPubKey pays, or None if it has none.
+
+    P2PKH/P2SH (testnet base58check prefixes) and witness v0-v16
+    programs have exactly one address form; anything else
+    (OP_RETURN, bare multisig, nonstandard) has none, so an
+    endpoint attaching an address to it is inventing a payee.
+    """
+    try:
+        script = bytes.fromhex(script_hex)
+    except (ValueError, TypeError):
+        return None
+    if len(script) == 25 and script[:3] == bytes.fromhex("76a914") \
+            and script[23:] == bytes.fromhex("88ac"):
+        return _base58check_encode(b"\x6f" + script[3:23])
+    if len(script) == 23 and script[:2] == bytes.fromhex("a914") \
+            and script[22] == 0x87:
+        return _base58check_encode(b"\xc4" + script[2:22])
+    if len(script) >= 4 and script[1] == len(script) - 2:
+        opcode, program = script[0], script[2:]
+        if opcode == 0 and len(program) in (20, 32):
+            return _bech32_encode_witness(0, program)
+        if 0x51 <= opcode <= 0x60 and 2 <= len(program) <= 40:
+            return _bech32_encode_witness(opcode - 0x50, program)
+    return None
+
+
 def _parse_script_value(entry, txid, what):
     script = entry.get("scriptpubkey") if isinstance(entry, dict) \
         else None
@@ -683,8 +764,12 @@ def _parse_script_value(entry, txid, what):
         raise ChainViewError(
             f"bad {what} script/value for {txid}: {entry!r}")
     address = entry.get("scriptpubkey_address")
-    if address is not None and not isinstance(address, str):
-        raise ChainViewError(f"bad {what} address for {txid}")
+    if address is not None and (not isinstance(address, str)
+                                or address_from_script(script)
+                                != address):
+        raise ChainViewError(
+            f"{what} address {address!r} is not the address of "
+            f"its script for {txid}; refusing an invented payee")
     return {"scriptpubkey": script, "value_sats": entry["value"],
             "address": address}
 
@@ -842,6 +927,20 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                     f"{label} tip height is not an integer: "
                     f"{tip!r}")
             view["tip_height"] = tip
+            for outspend in view["outspends"]:
+                if not outspend["spent"] \
+                        or not outspend["status"]["confirmed"]:
+                    continue
+                spender_height = \
+                    outspend["status"]["block_height"]
+                if not view["status"]["confirmed"] \
+                        or spender_height \
+                        < view["status"]["block_height"] \
+                        or spender_height > tip:
+                    raise ChainViewError(
+                        f"{label} spender of {txid} confirmed "
+                        f"at {spender_height}, outside the "
+                        f"transaction's own block and tip {tip}")
             if view["status"]["confirmed"]:
                 if tip < view["status"]["block_height"]:
                     raise ChainViewError(

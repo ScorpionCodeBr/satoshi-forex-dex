@@ -647,6 +647,24 @@ corroborated by both endpoints, 1 confirmation, fee 17 sats
 re-derived, output 0 unspent, exit 0; both SFD wallets remain
 at 0 sats, so the faucet blocker is unchanged.
 
+Script/address consistency and spender chronology landed
+2026-12-14 (same 78 WP4 tests, malformed-payload test
+extended): `parse_tx` accepted an output whose
+`scriptpubkey_address` named sfd-user while its script paid a
+different witness program -- the corroborated view could read
+"change back to sfd-user" for coins the script sends elsewhere
+-- and a spender confirmed at height 999 against a tip of 105
+still read ready (both reproduced). A present address must now
+re-derive exactly from its script (P2PKH/P2SH base58check,
+witness bech32/bech32m; a script with no address form, such as
+OP_RETURN, may not carry one), pinned by the classic testnet
+P2PKH vector, and per endpoint a confirmed spender requires
+the transaction confirmed at or below the spender's height,
+itself at or below the tip. Live check 2026-12-14: five real
+Signet transactions from the tip block read corroborated by
+both endpoints under the new gate; both SFD wallets remain at
+0 sats, so the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

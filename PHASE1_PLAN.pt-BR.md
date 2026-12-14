@@ -725,6 +725,25 @@ confirmação, taxa de 17 sats re-derivada, output 0 não gasto,
 exit 0; as duas carteiras do SFD continuam em 0 sats, então o
 bloqueio do faucet continua o mesmo.
 
+Consistência script/endereço e cronologia do gastador entraram
+em 2026-12-14 (mesmos 78 testes WP4, teste de payload malformado
+estendido): o `parse_tx` aceitava um output cujo
+`scriptpubkey_address` nomeava o sfd-user enquanto seu script
+pagava outro programa witness — a visão corroborada podia ler
+"troco de volta ao sfd-user" para moedas que o script manda
+para outro lugar — e um gastador confirmado na altura 999
+contra uma ponta de 105 ainda lia pronto (ambos reproduzidos).
+Um endereço presente agora deve re-derivar exatamente do seu
+script (P2PKH/P2SH base58check, witness bech32/bech32m; um
+script sem forma de endereço, como OP_RETURN, não pode carregar
+um), fixado pelo vetor clássico P2PKH de testnet, e por
+endpoint um gastador confirmado exige a transação confirmada
+na altura do gastador ou abaixo, ela mesma na ponta ou abaixo.
+Checagem ao vivo em 2026-12-14: cinco transações reais da
+Signet do bloco da ponta leram corroboradas pelos dois
+endpoints sob o novo portão; as duas carteiras do SFD continuam
+em 0 sats, então o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

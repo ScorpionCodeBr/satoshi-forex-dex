@@ -522,12 +522,13 @@ def tx_payload(confirmed=True, fee=1_000, block_height=100):
         "weight": 616, "fee": fee,
         "vin": [{"txid": "a" * 64, "vout": 0, "sequence": 0xFFFFFFFD,
                  "is_coinbase": False,
-                 "prevout": {"scriptpubkey": "0014" + "11" * 20,
+                 "prevout": {"scriptpubkey":
+                             chainview.script_pubkey_hex(ADDR),
                              "scriptpubkey_address": ADDR,
                              "value": 223_222}}],
         "vout": [{"scriptpubkey": "5120" + "22" * 32,
                   "value": 222_222},
-                 {"scriptpubkey": "0014" + "33" * 20,
+                 {"scriptpubkey": chainview.script_pubkey_hex(ADDR),
                   "scriptpubkey_address": ADDR, "value": 0}],
         "status": status}
 
@@ -607,6 +608,46 @@ class TxStatusTest(unittest.TestCase):
                      {"spent": False}]):
             with self.assertRaises(chainview.ChainViewError):
                 chainview.parse_outspends(bad, TXID, 2)
+        # An address label that is not its script's address is an
+        # invented payee: change "back to sfd-user" whose script
+        # pays another program refuses, as does an address hung
+        # on an OP_RETURN script, which has no address form.
+        lying = tx_payload()
+        lying["vout"][1] = {"scriptpubkey": "0014" + "33" * 20,
+                            "scriptpubkey_address": ADDR, "value": 0}
+        op_return = tx_payload()
+        op_return["vout"][1] = {"scriptpubkey": "6a04deadbeef",
+                                "scriptpubkey_address": ADDR,
+                                "value": 0}
+        for bad in (lying, op_return):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "invented payee"):
+                chainview.parse_tx(bad, TXID)
+        # Derivation itself: the wallet address round-trips, and
+        # the classic testnet P2PKH vector re-derives exactly.
+        self.assertEqual(
+            chainview.address_from_script(
+                chainview.script_pubkey_hex(ADDR)), ADDR)
+        self.assertEqual(
+            chainview.address_from_script(
+                "76a914243f1394f44554f4ce3fd68649c19adc483ce92488ac"),
+            "mipcBbFg9gMiCh81Kj8tqqdgoZub1ZJRfn")
+        self.assertIsNone(
+            chainview.address_from_script("6a04deadbeef"))
+        # A spender confirmed above the tip, or before the
+        # transaction itself confirmed, is a chronology no chain
+        # produces: neither endpoint may corroborate it.
+        for height in (99, 106):
+            spent = [{"spent": True, "txid": "e" * 64, "vin": 0,
+                      "status": {"confirmed": True,
+                                 "block_height": height,
+                                 "block_hash": "f" * 64,
+                                 "block_time": 1_700_000_000}},
+                     {"spent": False}]
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.tx_status(
+                    TXID, fetch=tx_fetch(outspends=spent))
         # Tip below the block, and an uppercase txid, refuse.
         with self.assertRaisesRegex(chainview.ChainViewError,
                                     "no Signet API"):
