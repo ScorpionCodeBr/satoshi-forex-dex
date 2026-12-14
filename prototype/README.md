@@ -544,6 +544,15 @@ prototype/
   only at maturity — cannot be created before maturity
   either, mirroring the Python ledger's successor/roll-due
   gates. Trigger steps stay early-rollable.
+- **Refund locktime ceiling done 2026-12-14**
+  (`sfd-vault/src/tx.rs::refund_tx`, same test extended — 97
+  Rust total): the maturity gate bounded the locktime only
+  from below, so a locktime ten years past maturity built,
+  co-signed, and verified (reproduced in the test) — with a
+  silent oracle both collaterals would stay locked for a
+  decade, the refund being the only exit. The locktime must
+  now sit in (maturity, maturity + 7 days], one more vault
+  cycle; maturity plus a grace day stays the natural shape.
 - **Refund locktime bound to maturity done 2026-12-14**
   (`sfd-vault/src/tx.rs::refund_tx`, 1 test — 96 Rust total):
   only a zero `refund_locktime` was refused, so a locktime at or

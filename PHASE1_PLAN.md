@@ -1221,6 +1221,20 @@ settled vault's creation but executed at maturity still passes
 here — the ledger's signed-at gate remains authoritative for
 that gap.
 
+The refund locktime window now has a ceiling as well,
+2026-12-14 (`tx.rs::refund_tx`, same test extended — 97 Rust
+total): the maturity gate above bounded the locktime only from
+below, so a locktime ten years past maturity built, co-signed,
+and verified (reproduced in the test). The refund is the only
+exit when the oracle goes silent, so that shape locked both
+collaterals for a decade with no protocol exit in between. The
+locktime must now sit in (maturity, maturity + 7 days] — one
+more vault cycle (`REFUND_LOCKTIME_MAX_DELAY_SECONDS` in
+`terms.rs`); the natural maturity-plus-a-grace-day locktime and
+the regtest maturity-plus-one-hour shape stay legal. The gate
+sits in `refund_tx`, which every signing, receiving, and
+completion path rebuilds through.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1441,7 +1455,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1, signed-roll+reopened-setup pair gate passes 1, cross-generation oracle-nonce freshness gate passes 1, cross-generation party-pubnonce freshness gate passes 1, fresh-pair oracle-nonce freshness gates pass 1, refund-locktime maturity gate passes 1, backdated-reopened-vault gate passes 1 (97 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1, completed-pair gates pass 1, funding+setup pair gates pass 1, completed-CET+roll pair gate passes 1, signed-roll+reopened-setup pair gate passes 1, cross-generation oracle-nonce freshness gate passes 1, cross-generation party-pubnonce freshness gate passes 1, fresh-pair oracle-nonce freshness gates pass 1, refund-locktime maturity+ceiling gate passes 1, backdated-reopened-vault gate passes 1 (97 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

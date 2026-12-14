@@ -59,7 +59,7 @@ use crate::adaptor::{
     sign_plain_with_context, verify_cet_adaptor_point, verify_cet_signature, AdaptorError,
 };
 use crate::cet::CetPayout;
-use crate::terms::{Currency, VaultTerms, ROLL_TRIGGER_BPS};
+use crate::terms::{Currency, VaultTerms, REFUND_LOCKTIME_MAX_DELAY_SECONDS, ROLL_TRIGGER_BPS};
 
 /// Error building a CET transaction or its sighash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1856,6 +1856,20 @@ pub fn refund_tx(
              maturity {}; the refund would be broadcastable before or \
              as the oracle attests, letting either party unwind at par \
              instead of settling",
+            terms.maturity
+        )));
+    }
+    // The window has a ceiling too: at most one more vault cycle
+    // past maturity. The refund is the only exit when the oracle
+    // goes silent, so a locktime years out (accepted until
+    // 2026-12-14) locks both collaterals far past the timeout it
+    // exists for, with no protocol exit in between.
+    if u64::from(refund_locktime) > terms.maturity + REFUND_LOCKTIME_MAX_DELAY_SECONDS {
+        return Err(TxError::InvalidTransaction(format!(
+            "refund locktime {refund_locktime} sits more than \
+             {REFUND_LOCKTIME_MAX_DELAY_SECONDS} seconds after \
+             maturity {}; a silent oracle locks both collaterals \
+             far past the refund timeout",
             terms.maturity
         )));
     }
@@ -6191,7 +6205,7 @@ mod tests {
             &terms,
             funding_outpoint(),
             &funding,
-            1_800_000_000,
+            1_700_691_200,
             154,
             308,
         )
@@ -6210,7 +6224,7 @@ mod tests {
             &terms,
             funding_outpoint(),
             &funding,
-            1_800_000_000,
+            1_700_691_200,
             terms.collateral_sats - P2TR_DUST_SATS + 1,
             0
         )
@@ -6219,14 +6233,14 @@ mod tests {
             &terms,
             funding_outpoint(),
             &funding,
-            1_800_000_000,
+            1_700_691_200,
             0,
             terms.collateral_sats
         )
         .is_err());
         let mut wrong = funding.clone();
         wrong.value = Amount::from_sat(terms.total_sats() - 1);
-        assert!(refund_tx(&terms, funding_outpoint(), &wrong, 1_800_000_000, 0, 0).is_err());
+        assert!(refund_tx(&terms, funding_outpoint(), &wrong, 1_700_691_200, 0, 0).is_err());
     }
 
     #[test]
@@ -6263,6 +6277,39 @@ mod tests {
             // One second after maturity is the earliest legal
             // locktime; maturity plus a grace day is the natural one.
             assert!(refund_tx(&terms, funding_outpoint(), &funding, maturity + 1, 0, 0).is_ok());
+            // The window also has a ceiling: one more vault cycle
+            // (7 days) after maturity is the latest legal locktime.
+            // Beyond it a silent oracle locks both collaterals far
+            // past the timeout the refund exists for — before this
+            // gate a locktime ten years out built, co-signed, and
+            // verified (reproduced 2026-12-14).
+            assert!(refund_tx(
+                &terms,
+                funding_outpoint(),
+                &funding,
+                maturity + 604_800,
+                0,
+                0
+            )
+            .is_ok());
+            for late in [maturity + 604_801, maturity + 10 * 365 * 86_400] {
+                let err = refund_tx(&terms, funding_outpoint(), &funding, late, 0, 0)
+                    .expect_err("far-future refund locktime refused");
+                assert!(err.to_string().contains("locks both collaterals"), "{err}");
+                assert!(sign_refund_tx(
+                    &secret(1),
+                    &secret(2),
+                    &terms,
+                    funding_outpoint(),
+                    &funding,
+                    late,
+                    0,
+                    0,
+                    [0x41; 32],
+                    [0x42; 32],
+                )
+                .is_err());
+            }
             let (tx, sig) = sign_refund_tx(
                 &secret(1),
                 &secret(2),
@@ -8239,7 +8286,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             [0x91; 32],
@@ -8254,7 +8301,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             [0x92; 32],
@@ -8270,7 +8317,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             &user_nonces,
@@ -8314,7 +8361,7 @@ mod tests {
                 &terms,
                 funding_outpoint(),
                 &funding,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
             )
@@ -8348,13 +8395,13 @@ mod tests {
                 &terms,
                 funding_outpoint(),
                 &funding,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
             )
             .expect("refund completes");
             assert_eq!(completed_refund.vsize(), 154);
-            assert_eq!(completed_refund.lock_time.to_consensus_u32(), 1_800_000_000);
+            assert_eq!(completed_refund.lock_time.to_consensus_u32(), 1_700_691_200);
         }
     }
 
@@ -8372,7 +8419,7 @@ mod tests {
                 funding_outpoint(),
                 &funding,
                 200,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 [0xa1; 32],
@@ -8397,7 +8444,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             [0xa2; 32],
@@ -8437,7 +8484,7 @@ mod tests {
                 funding_outpoint(),
                 &funding,
                 200,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 un,
@@ -8486,7 +8533,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             [0xb1; 32],
@@ -8501,7 +8548,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             [0xb2; 32],
@@ -8543,7 +8590,7 @@ mod tests {
             funding_outpoint(),
             &funding,
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             &user_nonces_rx,
@@ -8558,7 +8605,7 @@ mod tests {
             &pubkey_of(&secret(4)),
             funding_outpoint(),
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             &presigned,
@@ -8570,7 +8617,7 @@ mod tests {
         assert_eq!(loaded.presigned.len(), 301);
         assert_eq!(loaded.funding_outpoint, funding_outpoint());
         assert_eq!(loaded.fee_sats, 200);
-        assert_eq!(loaded.refund_locktime, 1_800_000_000);
+        assert_eq!(loaded.refund_locktime, 1_700_691_200);
         for (reloaded, original) in loaded.presigned.iter().zip(presigned.iter()) {
             assert_eq!(reloaded.payout, original.payout);
             assert_eq!(reloaded.tx, original.tx);
@@ -8683,7 +8730,7 @@ mod tests {
             &pubkey_of(&secret(4)),
             funding_outpoint(),
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             &presigned,
@@ -8733,7 +8780,7 @@ mod tests {
             &pubkey_of(&secret(4)),
             funding_outpoint(),
             200,
-            1_800_000_000,
+            1_700_691_200,
             100,
             100,
             &presigned,
@@ -9549,7 +9596,7 @@ mod tests {
                 terms,
                 outpoint,
                 &funding,
-                1_800_604_800,
+                1_701_296_000,
                 100,
                 100,
                 [seed_byte.wrapping_add(2); 32],
@@ -9564,7 +9611,7 @@ mod tests {
                 oracle_nonce_pk,
                 funding_outpoint: outpoint,
                 fee_sats: 200,
-                refund_locktime: 1_800_604_800,
+                refund_locktime: 1_701_296_000,
                 user_fee_sats: 100,
                 hp_fee_sats: 100,
             }
@@ -9709,7 +9756,7 @@ mod tests {
                 terms,
                 outpoint,
                 &funding,
-                1_800_604_800,
+                1_701_296_000,
                 100,
                 100,
                 [seed_byte.wrapping_add(2); 32],
@@ -9724,7 +9771,7 @@ mod tests {
                 oracle_nonce_pk,
                 funding_outpoint: outpoint,
                 fee_sats: 200,
-                refund_locktime: 1_800_604_800,
+                refund_locktime: 1_701_296_000,
                 user_fee_sats: 100,
                 hp_fee_sats: 100,
             }
@@ -9862,7 +9909,7 @@ mod tests {
                 terms,
                 outpoint,
                 &funding,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 [seed_byte.wrapping_add(2); 32],
@@ -9876,7 +9923,7 @@ mod tests {
                 &oracle_nonce_pk,
                 outpoint,
                 200,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 &presigned,
@@ -9891,7 +9938,7 @@ mod tests {
                 oracle_nonce_pk,
                 funding_outpoint: outpoint,
                 fee_sats: 200,
-                refund_locktime: 1_800_000_000,
+                refund_locktime: 1_700_691_200,
                 user_fee_sats: 100,
                 hp_fee_sats: 100,
             }
@@ -9982,7 +10029,7 @@ mod tests {
                 terms,
                 outpoint,
                 &funding,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 [seed_byte.wrapping_add(2); 32],
@@ -9997,7 +10044,7 @@ mod tests {
                 oracle_nonce_pk,
                 funding_outpoint: outpoint,
                 fee_sats: 200,
-                refund_locktime: 1_800_000_000,
+                refund_locktime: 1_700_691_200,
                 user_fee_sats: 100,
                 hp_fee_sats: 100,
             }
@@ -10157,7 +10204,7 @@ mod tests {
                 terms,
                 outpoint,
                 &funding,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 [seed_byte.wrapping_add(2); 32],
@@ -10172,7 +10219,7 @@ mod tests {
                 oracle_nonce_pk,
                 funding_outpoint: outpoint,
                 fee_sats: 200,
-                refund_locktime: 1_800_000_000,
+                refund_locktime: 1_700_691_200,
                 user_fee_sats: 100,
                 hp_fee_sats: 100,
             }
@@ -10352,7 +10399,7 @@ mod tests {
                 outpoint,
                 &funding_for(terms),
                 200,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 [seed; 32],
@@ -10429,7 +10476,7 @@ mod tests {
                 outpoint,
                 &funding_for(terms),
                 200,
-                1_800_000_000,
+                (terms.maturity + 86_400) as u32,
                 100,
                 100,
                 [seed; 32],
@@ -10557,7 +10604,7 @@ mod tests {
                 outpoint,
                 &funding_for(terms),
                 200,
-                1_800_000_000,
+                1_700_691_200,
                 100,
                 100,
                 [seed; 32],

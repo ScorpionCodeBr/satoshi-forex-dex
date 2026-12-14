@@ -34,6 +34,13 @@ use sha2::{Digest, Sha256};
 /// 7 days, whichever comes first).
 pub const MATURITY_SECONDS: u64 = 604_800;
 
+/// Latest the refund locktime may sit after maturity: one more
+/// vault cycle. The refund is the only exit when the oracle goes
+/// silent, so a locktime years out would lock both collaterals
+/// far past the timeout it exists for; the natural locktime is
+/// maturity plus a grace day, well inside this ceiling.
+pub const REFUND_LOCKTIME_MAX_DELAY_SECONDS: u64 = MATURITY_SECONDS;
+
 /// Early-roll trigger: 3,000 bps = 30% (PHASE1_PLAN.md WP2/WP6).
 pub const ROLL_TRIGGER_BPS: u32 = 3_000;
 
