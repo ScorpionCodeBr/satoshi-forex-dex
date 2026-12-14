@@ -154,7 +154,11 @@ return that has not passed it), broadcasting via
 the public API, verifying each broadcast txid with
 `python3 cli.py chain-tx <txid>` (exit 0 only when both
 endpoints agree exactly and the tx is confirmed; fee and
-confirmations re-derived, never eyeballed on an explorer) and,
+confirmations re-derived, never eyeballed on an explorer) --
+for the funding transaction add `--expect-vout 0
+--expect-script <vault scriptPubKey hex> --expect-value-sats
+<2*C>` so exit 0 also proves output 0 pays the agreed vault
+script the agreed amount -- and,
 before any CET/refund broadcast, `chain-tx <funding-txid>
 --require-unspent-vout 0` proving the funding output is still
 unspent, and the CET broadcast — a finalized CET received

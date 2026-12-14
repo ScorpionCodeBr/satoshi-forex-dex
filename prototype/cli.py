@@ -111,6 +111,13 @@ def main(argv=None):
     tx.add_argument("--require-unspent-vout", type=int, default=None,
                     help="exit 0 only if this output is also "
                          "unspent (0 for a vault funding output)")
+    tx.add_argument("--expect-vout", type=int, default=None,
+                    help="bind this output to --expect-script and "
+                         "--expect-value-sats (all three together)")
+    tx.add_argument("--expect-script", default=None,
+                    help="agreed scriptPubKey hex for --expect-vout")
+    tx.add_argument("--expect-value-sats", type=int, default=None,
+                    help="agreed value in sats for --expect-vout")
 
     for name in ("settle", "roll"):
         cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
@@ -139,9 +146,19 @@ def main(argv=None):
             _print(result)
             return 0 if result["ready"] else 3
         if args.cmd == "chain-tx":
+            expect = (args.expect_vout, args.expect_script,
+                      args.expect_value_sats)
+            if any(v is not None for v in expect) \
+                    and not all(v is not None for v in expect):
+                print("refused: --expect-vout, --expect-script and "
+                      "--expect-value-sats must be given together",
+                      file=sys.stderr)
+                return 2
             result = chainview.tx_status(
                 args.txid,
-                require_unspent_vout=args.require_unspent_vout)
+                require_unspent_vout=args.require_unspent_vout,
+                expected_output=(expect if expect[0] is not None
+                                 else None))
             _print(result)
             return 0 if result["ready"] else 3
         ledger = lifecycle.Ledger(args.ledger)

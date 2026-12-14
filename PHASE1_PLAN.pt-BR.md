@@ -744,6 +744,19 @@ Signet do bloco da ponta leram corroboradas pelos dois
 endpoints sob o novo portão; as duas carteiras do SFD continuam
 em 0 sats, então o bloqueio do faucet continua o mesmo.
 
+Amarração do output esperado entrou em 2026-12-14 (1 teste WP4
+a mais, 79 no total): a corroboração sozinha não dizia que a
+transação era a combinada — um output 0 confirmado e não gasto
+pagando outro programa Taproot, ou 2*C raspado em um sat, lia
+pronto, deixando o operador conferir script e valor contra os
+termos do cofre no olho (reproduzido).
+`tx_status(expected_output=(vout, scriptpubkey, value_sats))` —
+CLI `--expect-vout/--expect-script/--expect-value-sats`, os três
+juntos ou recusado — amarra um output ao script e ao valor
+combinados; divergência é corroborada, mas nunca pronta, e
+expectativas malformadas recusam antes de qualquer endpoint ser
+consultado.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

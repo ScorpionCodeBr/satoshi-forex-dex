@@ -665,6 +665,18 @@ Signet transactions from the tip block read corroborated by
 both endpoints under the new gate; both SFD wallets remain at
 0 sats, so the faucet blocker is unchanged.
 
+Expected-output binding landed 2026-12-14 (1 more WP4 test, 79
+total): corroboration alone did not say the transaction was the
+agreed one -- a confirmed, unspent output 0 paying a different
+Taproot program, or 2*C shaved by a sat, read ready, leaving the
+operator to eyeball script and value against the vault terms
+(reproduced). `tx_status(expected_output=(vout, scriptpubkey,
+value_sats))` -- CLI `--expect-vout/--expect-script/
+--expect-value-sats`, all three together or refused -- binds one
+output to the agreed script and value; a mismatch is corroborated
+but never ready, and malformed expectations refuse before any
+endpoint is asked.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

@@ -103,6 +103,14 @@
 # confirmed spender requires the transaction confirmed at or
 # below the spender's height, itself at or below the tip.
 #
+# Corroboration alone does not say the transaction is the agreed
+# one: a confirmed, unspent output 0 paying a different Taproot
+# program (or 2*C minus a shave) read ready, leaving the operator
+# to eyeball script and value against the vault terms -- exactly
+# the manual step tx_status exists to remove (reproduced
+# 2026-12-14). expected_output binds one output to the agreed
+# scriptPubKey and value; readiness requires an exact match.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -889,7 +897,7 @@ def parse_outspends(payload, txid, output_count):
 
 
 def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
-              require_unspent_vout=None):
+              require_unspent_vout=None, expected_output=None):
     """Corroborated transaction view for WP5 acceptance.
 
     Every endpoint is asked for the transaction, its outspends,
@@ -899,8 +907,13 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     to agree on the canonical view exactly, the transaction
     confirmed, and -- when require_unspent_vout names an output
     (0 for a vault funding output) -- that output unspent on the
-    agreed view. Disagreement or a lone answer reports the
-    conservative (fewest-confirmations) view, never ready.
+    agreed view. When expected_output is (vout, scriptpubkey_hex,
+    value_sats), that output must also pay exactly that script
+    exactly that many sats (output 0 = 2*C to the vault key for a
+    funding transaction): a confirmed transaction paying someone
+    else is corroborated, but it is not the agreed funding.
+    Disagreement or a lone answer reports the conservative
+    (fewest-confirmations) view, never ready.
     """
     if not _is_hex64(txid):
         raise ChainViewError(f"not a canonical txid: {txid!r}")
@@ -908,6 +921,22 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
             require_unspent_vout, 0, MAX_TX_IO):
         raise ChainViewError(
             f"bad --require-unspent-vout: {require_unspent_vout!r}")
+    if expected_output is not None:
+        try:
+            exp_vout, exp_script, exp_value = expected_output
+        except (TypeError, ValueError) as exc:
+            raise ChainViewError(
+                "expected_output must be (vout, scriptpubkey_hex, "
+                f"value_sats), got {expected_output!r}") from exc
+        if not _is_int(exp_vout, 0, MAX_TX_IO) \
+                or not isinstance(exp_script, str) \
+                or not exp_script or len(exp_script) % 2 \
+                or len(exp_script) > 20_000 or any(
+                    c not in "0123456789abcdef"
+                    for c in exp_script) \
+                or not _is_int(exp_value, 0, MAX_MONEY_SATS):
+            raise ChainViewError(
+                f"bad expected_output: {expected_output!r}")
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
@@ -973,7 +1002,20 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
         raise ChainViewError(
             f"vout {require_unspent_vout} does not exist on "
             f"{txid} ({len(conservative['outputs'])} outputs)")
+    expected = None
+    if expected_output is not None:
+        if exp_vout >= len(conservative["outputs"]):
+            raise ChainViewError(
+                f"vout {exp_vout} does not exist on {txid} "
+                f"({len(conservative['outputs'])} outputs)")
+        actual = conservative["outputs"][exp_vout]
+        expected = {
+            "vout": exp_vout, "scriptpubkey": exp_script,
+            "value_sats": exp_value,
+            "matches": actual["scriptpubkey"] == exp_script
+            and actual["value_sats"] == exp_value}
     result = dict(conservative)
+    result["expected_output"] = expected
     result["sources"] = {v["source"]: v["confirmations"]
                          for v in views}
     result["tip_heights"] = {v["source"]: v["tip_height"]
@@ -982,6 +1024,7 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     result["endpoint_errors"] = errors
     result["ready"] = corroborated \
         and conservative["status"]["confirmed"] \
+        and (expected is None or expected["matches"]) \
         and (require_unspent_vout is None
              or not conservative["outspends"]
              [require_unspent_vout]["spent"])

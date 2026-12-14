@@ -300,7 +300,12 @@ prototype/
   agree exactly, the tx is confirmed, and the named output is
   unspent (mempool spends count as spent). Live: a real Signet
   tx at tip 335117 corroborated by both endpoints, exit 0;
-  SFD wallets still 0 sats.
+  SFD wallets still 0 sats. Expected-output binding 2026-12-14
+  (79 WP4 tests): `--expect-vout/--expect-script/
+  --expect-value-sats` (all three together) binds one output to
+  the agreed script and value, so a confirmed output 0 paying a
+  different Taproot program or 2*C minus a sat is corroborated
+  but never ready.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

@@ -573,6 +573,40 @@ class TxStatusTest(unittest.TestCase):
             chainview.tx_status(TXID, fetch=tx_fetch(),
                                 require_unspent_vout=2)
 
+    def test_expected_output_binds_the_agreed_funding(self):
+        # Output 0 of the fixture pays 5120<22*32>, 222,222 sats.
+        agreed = (0, "5120" + "22" * 32, 222_222)
+        view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                   require_unspent_vout=0,
+                                   expected_output=agreed)
+        self.assertTrue(view["ready"])
+        self.assertTrue(view["expected_output"]["matches"])
+        # A different vault program, or 2*C shaved by one sat, is
+        # corroborated but is not the agreed funding: never ready.
+        for wrong in ((0, "5120" + "11" * 32, 222_222),
+                      (0, "5120" + "22" * 32, 222_221),
+                      (1, "5120" + "22" * 32, 222_222)):
+            view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                       require_unspent_vout=0,
+                                       expected_output=wrong)
+            self.assertTrue(view["corroborated"])
+            self.assertFalse(view["expected_output"]["matches"])
+            self.assertFalse(view["ready"])
+        # Malformed expectations refuse before any endpoint is
+        # asked; a vout that does not exist refuses too.
+        for bad in ((0, "5120" + "22" * 32), (0, "512", 1),
+                    (0, "5120" + "22" * 32, -1),
+                    (0, "5120" + "22" * 32, True),
+                    (-1, "5120" + "22" * 32, 1)):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.tx_status(TXID, fetch=tx_fetch(),
+                                    expected_output=bad)
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "does not exist"):
+            chainview.tx_status(TXID, fetch=tx_fetch(),
+                                expected_output=(2, "5120" + "22" * 32,
+                                                 222_222))
+
     def test_lone_or_disagreeing_endpoint_never_ready(self):
         view = chainview.tx_status(TXID,
                                    fetch=tx_fetch(down="mempool"))
