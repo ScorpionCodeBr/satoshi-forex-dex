@@ -760,6 +760,22 @@ outputs refuses as well. Live check 2026-12-14: both endpoints
 at tip 335144, both SFD wallets corroborated at 0 sats, exit
 3 -- the faucet blocker is unchanged.
 
+Block ancestry binding landed 2026-12-14 (1 more WP4 test, 85
+total): identity still did not say the block is in the best
+chain -- a faucet UTXO "confirmed" in an invented or orphaned
+block (plausible height at or below the tip, any hex64 hash)
+summed exactly to both endpoints' stats and read ready,
+because nobody asked which block the best chain actually has
+at that height (reproduced). Every distinct confirmed
+(height, hash) -- UTXOs, a transaction, its spenders -- is now
+bound to that endpoint's own `/block-height/<height>` answer
+(plain text, fetched under the same pinning/cap/deadline as
+JSON); a mismatch fails that endpoint, so an orphan or reorg
+race can only block. Live check 2026-12-14: both endpoints at
+tip 335146 returning the same best-chain hash for that height,
+both SFD wallets corroborated at 0 sats, exit 3 -- the faucet
+blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

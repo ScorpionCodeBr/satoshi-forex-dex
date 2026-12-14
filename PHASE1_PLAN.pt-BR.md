@@ -850,6 +850,24 @@ Checagem ao vivo em 2026-12-14: os dois endpoints na ponta
 335144, as duas carteiras do SFD corroboradas em 0 sats, exit
 3 — o bloqueio do faucet continua o mesmo.
 
+Vínculo de ancestralidade de bloco entrou em 2026-12-14 (1
+teste WP4 a mais, 85 no total): a identidade ainda não dizia
+que o bloco está na melhor cadeia — um UTXO de faucet
+"confirmado" num bloco inventado ou órfão (altura plausível
+na ponta ou abaixo dela, qualquer hash hex64) somava
+exatamente com as estatísticas dos dois endpoints e lia
+pronto, porque ninguém perguntava qual bloco a melhor cadeia
+realmente tem naquela altura (reproduzido). Cada (altura,
+hash) confirmado distinto — UTXOs, uma transação, seus
+gastadores — agora é amarrado à resposta do próprio endpoint
+em `/block-height/<altura>` (texto puro, buscado com a mesma
+fixação/limite/prazo do JSON); uma divergência reprova esse
+endpoint, então um órfão ou corrida de reorg só pode
+bloquear. Checagem ao vivo em 2026-12-14: os dois endpoints
+na ponta 335146 retornando o mesmo hash da melhor cadeia
+para essa altura, as duas carteiras do SFD corroboradas em 0
+sats, exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

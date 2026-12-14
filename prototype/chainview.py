@@ -156,6 +156,16 @@
 # one height names one (hash, time) and one txid names one
 # status; a spender input claimed for two outputs refuses too.
 #
+# Identity still did not say the block is in the best chain: a
+# faucet UTXO (or a funding transaction) "confirmed" in an
+# invented or orphaned block -- plausible height at or below the
+# tip, any hex64 hash -- summed exactly and read ready, because
+# nobody asked the endpoint which block its best chain actually
+# has at that height (reproduced 2026-12-14). Every distinct
+# confirmed (height, hash) is now bound to that endpoint's own
+# /block-height/<height> answer; a mismatch (orphan, reorg race,
+# invention) fails that endpoint, so it can only block.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -319,7 +329,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _fetch_json(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
+def _fetch_bytes(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
     deadline = time.monotonic() + timeout
     with _OPENER.open(url, timeout=timeout) as resp:
         if resp.geturl() != url:
@@ -342,8 +352,23 @@ def _fetch_json(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
                     f"endpoint body over {max_bytes} bytes; "
                     "refusing")
             chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _fetch_text(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
+    # /block-height/<height> answers plain text (a bare hash),
+    # not JSON; it gets the same pinning, cap, and deadline.
     try:
-        text = b"".join(chunks).decode("utf-8")
+        return _fetch_bytes(url, timeout, max_bytes).decode(
+            "utf-8").strip()
+    except UnicodeDecodeError as exc:
+        raise ChainViewError(f"endpoint body is not UTF-8: {exc}") \
+            from exc
+
+
+def _fetch_json(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
+    try:
+        text = _fetch_bytes(url, timeout, max_bytes).decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ChainViewError(f"endpoint body is not UTF-8: {exc}") \
             from exc
@@ -548,6 +573,25 @@ def _check_block_identity(records, what):
         by_height[height] = block
 
 
+def _verify_block_ancestry(fetch, base, label, records):
+    """Bind each confirmed (height, hash) to the best chain.
+
+    `records` is a sequence of (height, hash). The endpoint is
+    asked /block-height/<height> for every distinct height; its
+    answer must be exactly the claimed hash. A confirmed status
+    naming a block the endpoint's own best chain does not have
+    at that height is an orphan, a reorg race, or an invention,
+    and fails that endpoint. Raises ChainViewError.
+    """
+    for height, block_hash in sorted(set(records)):
+        best = fetch(f"{base}/block-height/{height}")
+        if not _is_hex64(best) or best != block_hash:
+            raise ChainViewError(
+                f"{label} best chain at height {height} is "
+                f"{best!r}, not the claimed {block_hash}; the "
+                "confirmed block is not in its best chain")
+
+
 def parse_utxos(payload, address):
     """Validate an Esplora /address/<addr>/utxo payload.
 
@@ -642,8 +686,10 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     and its tip height; per endpoint the confirmed UTXOs must sum
     and count exactly to its own confirmed balance (funded minus
     spent outputs) and each must sit at or below that endpoint's
-    tip, so a set that invents or drops an output -- or confirms
-    one in a block the chain has not reached -- fails that
+    tip, and each confirmed block must be the block that
+    endpoint's best chain has at that height, so a set that
+    invents or drops an output -- or confirms one in a block
+    the chain has not reached, or does not have -- fails that
     endpoint. Readiness requires every endpoint to answer and all
     to agree on the confirmed set exactly -- a lone or disagreeing
     answer still reports the conservative (lowest-sum) set, but
@@ -654,6 +700,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
+            if "/block-height/" in url:
+                return _fetch_text(url)
             cap = MAX_UTXO_RESPONSE_BYTES if url.endswith("/utxo") \
                 else MAX_RESPONSE_BYTES
             return _fetch_json(url, max_bytes=cap)
@@ -689,6 +737,10 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
                         f"{utxo['txid']}:{utxo['vout']} at height "
                         f"{utxo['block_height']}, above its own "
                         f"tip {tip} for {address}")
+            _verify_block_ancestry(
+                fetch, base, label,
+                [(u["block_height"], u["block_hash"])
+                 for u in utxos["confirmed"]])
             views.append({"source": label, "utxos": utxos,
                           "confirmed_sats": total,
                           "tip_height": tip})
@@ -1033,7 +1085,10 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     """Corroborated transaction view for WP5 acceptance.
 
     Every endpoint is asked for the transaction, its outspends,
-    and the tip height; per endpoint confirmations re-derive as
+    and the tip height, and each confirmed block (the
+    transaction's and any spender's) must be the block that
+    endpoint's best chain has at that height; per endpoint
+    confirmations re-derive as
     tip - block_height + 1 (a tip below the block fails that
     endpoint). "ready" requires every endpoint to answer and all
     to agree on the canonical view exactly, the transaction
@@ -1180,6 +1235,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
+            if "/block-height/" in url:
+                return _fetch_text(url)
             cap = MAX_TX_RESPONSE_BYTES if "/tx/" in url \
                 else MAX_RESPONSE_BYTES
             return _fetch_json(url, max_bytes=cap)
@@ -1219,6 +1276,13 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                         f"{label} spender of {txid} confirmed "
                         f"at {spender_height}, outside the "
                         f"transaction's own block and tip {tip}")
+            _verify_block_ancestry(
+                fetch, base, label,
+                [(st["block_height"], st["block_hash"])
+                 for st in [view["status"]]
+                 + [e["status"] for e in view["outspends"]
+                    if e["spent"]]
+                 if st["confirmed"]])
             if view["status"]["confirmed"]:
                 if tip < view["status"]["block_height"]:
                     raise ChainViewError(

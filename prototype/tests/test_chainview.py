@@ -432,6 +432,9 @@ class ChainViewTest(unittest.TestCase):
                     raise OSError("timed out")
                 if url.endswith("/blocks/tip/height"):
                     return 335_100
+                if "/block-height/" in url:
+                    return "cd" * 32 if url.endswith("335001") \
+                        else "ab" * 32
                 address = ADDR if ADDR in url else hp
                 mine = user if address == ADDR else hp_utxos
                 if url.endswith("/utxo"):
@@ -465,6 +468,8 @@ class ChainViewTest(unittest.TestCase):
         def disagree(url):
             if url.endswith("/blocks/tip/height"):
                 return 335_100
+            if "/block-height/" in url:
+                return "ab" * 32
             if "mempool" in url:
                 address = ADDR if ADDR in url else hp
                 return [] if url.endswith("/utxo") \
@@ -525,6 +530,8 @@ class ChainViewTest(unittest.TestCase):
 
         def make_fetch(height, tip, tip_by_host=None):
             def fetch(url):
+                if "/block-height/" in url:
+                    return "ab" * 32
                 if url.endswith("/blocks/tip/height"):
                     if tip_by_host:
                         return tip_by_host[
@@ -628,6 +635,9 @@ class ChainViewTest(unittest.TestCase):
             def fetch(url):
                 if url.endswith("/blocks/tip/height"):
                     return 335_100
+                if "/block-height/" in url:
+                    return "cd" * 32 if url.endswith("335001") \
+                        else "ab" * 32
                 address = ADDR if ADDR in url else hp
                 mine = user_set if address == ADDR else hp_set
                 if url.endswith("/utxo"):
@@ -693,6 +703,80 @@ class ChainViewTest(unittest.TestCase):
                                       TXID, 2)
 
 
+    def test_confirmed_block_must_be_in_the_best_chain(self):
+        # Identity did not say the block is in the best chain: a
+        # faucet UTXO "confirmed" in an invented/orphaned block
+        # (plausible height, any hex64 hash) summed exactly to
+        # both endpoints' stats and read ready, because nobody
+        # asked which block the best chain has at that height
+        # (reproduced 2026-12-14). Each endpoint must now answer
+        # /block-height/<height> with exactly the claimed hash.
+        need = chainview.FUNDING_NEED_SATS
+
+        def make_fetch(best_by_host=None):
+            def fetch(url):
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                if "/block-height/" in url:
+                    if best_by_host:
+                        return best_by_host[
+                            "mempool" if "mempool" in url
+                            else "blockstream"]
+                    return "ab" * 32
+                if url.endswith("/utxo"):
+                    return [{"txid": "a" * 64, "vout": 0,
+                             "value": need,
+                             "status": {
+                                 "confirmed": True,
+                                 "block_height": 335_000,
+                                 "block_hash": "ab" * 32,
+                                 "block_time": 1_766_000_000}}]
+                return payload(chain=(need, 0, 1))
+            return fetch
+
+        # Best chain has the claimed block: ready.
+        self.assertTrue(chainview.address_utxos(
+            ADDR, fetch=make_fetch())["ready"])
+        # Both endpoints' best chains have another block there:
+        # the confirmed block is an orphan/invention, no answer.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "not in its best chain"):
+            chainview.address_utxos(ADDR, fetch=make_fetch(
+                {"blockstream": "cd" * 32,
+                 "mempool": "cd" * 32}))
+        # One endpoint orphaned: it fails, the lone survivor
+        # reports but never reads ready. A malformed best-chain
+        # answer fails the same way.
+        for best in ("cd" * 32, "not-a-hash", 335_000):
+            view = chainview.address_utxos(ADDR, fetch=make_fetch(
+                {"blockstream": "ab" * 32, "mempool": best}))
+            self.assertEqual(view["confirmed_sats"], need)
+            self.assertFalse(view["corroborated"])
+            self.assertFalse(view["ready"])
+
+        # Same binding for a transaction and its spender: the
+        # tx block or a spender block outside the best chain
+        # leaves no answering endpoint.
+        def orphan_tx(url):
+            if "/block-height/" in url:
+                return "e" * 64
+            return tx_fetch()(url)
+
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "not in its best chain"):
+            chainview.tx_status(TXID, fetch=orphan_tx)
+        spender = [{"spent": True, "txid": "e" * 64, "vin": 0,
+                    "status": {"confirmed": True,
+                               "block_height": 101,
+                               "block_hash": "f" * 64,
+                               "block_time": 1_700_000_600}},
+                   {"spent": False}]
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "not in its best chain"):
+            chainview.tx_status(
+                TXID, fetch=tx_fetch(outspends=spender))
+
+
 TXID = "c" * 64
 
 
@@ -723,6 +807,8 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
             raise OSError("timed out")
         if url.endswith("/blocks/tip/height"):
             return tip
+        if "/block-height/" in url:
+            return "d" * 64
         if url.endswith("/outspends"):
             return ([{"spent": False}, {"spent": False}]
                     if outspends is None else outspends)
