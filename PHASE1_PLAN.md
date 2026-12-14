@@ -605,6 +605,25 @@ first append refuses it (all reproduced). Both checks now
 mirrors the load/append/sign gates it stands in for and cannot
 call WP5 ready on paths those gates will reject.
 
+Corroborated UTXO view landed 2026-12-14 (1 more WP4 test,
+75 total): `funding_psbt` takes explicit wallet UTXOs and its
+receiving gate says those inputs must come from the party's own
+wallet or the corroborated chain view, but the chain view only
+read balances -- a ready funding view carried no outpoint, value,
+or script to build from, so the operator's only route was copying
+outpoints by hand from an explorer (reproduced). `cli.py
+chain-utxos` (`chainview.utxo_status`) is that source: every
+endpoint is asked for both the address stats and the UTXO set,
+the confirmed set must sum and count exactly to that endpoint's
+own confirmed balance, all endpoints must agree on the confirmed
+set exactly, the scriptPubKey is derived from the address (never
+taken from the payload), mempool UTXOs are the intersection of
+what endpoints see and never count toward the need, and no
+confirmed outpoint may be claimed by both wallets. A lone or
+disagreeing answer reports the conservative set but never reads
+ready. Live check 2026-12-14: both wallets corroborated at 0
+confirmed sats, exit 3 -- the faucet blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

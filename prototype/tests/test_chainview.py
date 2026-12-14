@@ -392,6 +392,123 @@ class ChainViewTest(unittest.TestCase):
                                         "slow-drip"):
                 chainview._fetch_json(url, timeout=0.01)
 
+    def test_corroborated_utxos_are_the_funding_psbt_inputs(self):
+        # funding_psbt's gate says inputs must come from the party's
+        # own wallet or the corroborated chain view, but the view
+        # only read balances: a ready funding view carried no
+        # outpoint, value, or script to build from (reproduced
+        # 2026-12-14). address_utxos/utxo_status are that source.
+        need = chainview.FUNDING_NEED_SATS
+        hp = chainview.DEFAULT_ADDRESSES["sfd-hp"]
+
+        def utxo(txid_char, value, confirmed=True, vout=0):
+            status = ({"confirmed": True, "block_height": 335_000,
+                       "block_hash": "ab" * 32,
+                       "block_time": 1_766_000_000}
+                      if confirmed else {"confirmed": False})
+            return {"txid": txid_char * 64, "vout": vout,
+                    "status": status, "value": value}
+
+        def stats(address, total, count):
+            return {"address": address,
+                    "chain_stats": {
+                        "funded_txo_count": count,
+                        "funded_txo_sum": total,
+                        "spent_txo_count": 0, "spent_txo_sum": 0,
+                        "tx_count": count},
+                    "mempool_stats": {
+                        "funded_txo_count": 0, "funded_txo_sum": 0,
+                        "spent_txo_count": 0, "spent_txo_sum": 0,
+                        "tx_count": 0}}
+
+        user_set = [utxo("a", need - 10_000), utxo("b", 10_000),
+                    utxo("c", 5_000, confirmed=False)]
+        hp_set = [utxo("d", need)]
+
+        def make_fetch(user=user_set, hp_utxos=hp_set, down=None,
+                       user_stats=None):
+            def fetch(url):
+                if down and down in url:
+                    raise OSError("timed out")
+                address = ADDR if ADDR in url else hp
+                mine = user if address == ADDR else hp_utxos
+                if url.endswith("/utxo"):
+                    return mine
+                if address == ADDR and user_stats is not None:
+                    return user_stats
+                confirmed = [u for u in mine
+                             if u["status"]["confirmed"]]
+                return stats(address,
+                             sum(u["value"] for u in confirmed),
+                             len(confirmed))
+            return fetch
+
+        # Agreeing endpoints: ready, exact inputs, script derived
+        # from the address, mempool reported but not counted.
+        status = chainview.utxo_status(fetch=make_fetch())
+        self.assertTrue(status["ready"])
+        user = status["wallets"]["sfd-user"]
+        self.assertEqual(user["confirmed_sats"], need)
+        self.assertEqual(
+            [(u["txid"], u["value_sats"])
+             for u in user["confirmed_utxos"]],
+            [("a" * 64, need - 10_000), ("b" * 64, 10_000)])
+        self.assertEqual(len(user["mempool_utxos"]), 1)
+        self.assertEqual(
+            user["script_pubkey_hex"],
+            "0014428408ff0f90c5b8100f72c6ea17fef526c098b6")
+
+        # One endpoint inventing the set while the other reports
+        # empty: disagreement blocks, conservative set reported.
+        def disagree(url):
+            if "mempool" in url:
+                address = ADDR if ADDR in url else hp
+                return [] if url.endswith("/utxo") \
+                    else stats(address, 0, 0)
+            return make_fetch()(url)
+
+        view = chainview.address_utxos(ADDR, fetch=disagree)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
+        self.assertEqual(view["confirmed_sats"], 0)
+
+        # A lone answering endpoint reports but never reads ready.
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(down="mempool"))
+        self.assertEqual(view["confirmed_sats"], need)
+        self.assertFalse(view["ready"])
+
+        # A set that does not sum/count to its own endpoint's
+        # stats fails that endpoint (both lying the same way
+        # leaves no answering endpoint).
+        for bad_stats in (stats(ADDR, need + 1, 2),
+                          stats(ADDR, need, 3)):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.address_utxos(
+                    ADDR, fetch=make_fetch(user_stats=bad_stats))
+
+        # Malformed shapes refuse: duplicate outpoint, uppercase
+        # txid, extra field, unconfirmed carrying block fields,
+        # bool value.
+        for bad in ([utxo("a", 1), utxo("a", 2)],
+                    [dict(utxo("a", 1), txid="A" * 64)],
+                    [dict(utxo("a", 1), scriptpubkey="0014")],
+                    [dict(utxo("a", 1, confirmed=False),
+                          status={"confirmed": False,
+                                  "block_height": 1})],
+                    [dict(utxo("a", 1), value=True)],
+                    {"not": "a list"}):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_utxos(bad, ADDR)
+
+        # The same confirmed outpoint claimed for both wallets
+        # cannot fund both sides.
+        with self.assertRaisesRegex(chainview.ChainViewError,
+                                    "both sfd-user and sfd-hp"):
+            chainview.utxo_status(
+                fetch=make_fetch(hp_utxos=[utxo("a", need)]))
+
 
 if __name__ == "__main__":
     unittest.main()

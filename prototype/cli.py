@@ -95,6 +95,14 @@ def main(argv=None):
                        default=chainview.DEFAULT_ADDRESSES["sfd-user"])
     chain.add_argument("--hp-address",
                        default=chainview.DEFAULT_ADDRESSES["sfd-hp"])
+    utxos = sub.add_parser(
+        "chain-utxos",
+        help="corroborated Signet UTXO sets for both wallets "
+             "(funding-PSBT inputs; WP5 gate)")
+    utxos.add_argument("--user-address",
+                       default=chainview.DEFAULT_ADDRESSES["sfd-user"])
+    utxos.add_argument("--hp-address",
+                       default=chainview.DEFAULT_ADDRESSES["sfd-hp"])
 
     for name in ("settle", "roll"):
         cmd = sub.add_parser(name, help=f"{name} a vault at an attested price")
@@ -114,6 +122,11 @@ def main(argv=None):
     try:
         if args.cmd == "chain-status":
             result = chainview.funding_status(
+                {"sfd-user": args.user_address, "sfd-hp": args.hp_address})
+            _print(result)
+            return 0 if result["ready"] else 3
+        if args.cmd == "chain-utxos":
+            result = chainview.utxo_status(
                 {"sfd-user": args.user_address, "sfd-hp": args.hp_address})
             _print(result)
             return 0 if result["ready"] else 3

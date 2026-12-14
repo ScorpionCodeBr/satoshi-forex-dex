@@ -60,6 +60,21 @@
 # slow-drip could hold the funding gate open indefinitely), and
 # invalid UTF-8 refuses instead of replacement-decoding.
 #
+# Balances alone cannot build the WP5 funding PSBT: funding_psbt
+# takes explicit wallet UTXOs (outpoint, value, script) and its
+# receiving gate is explicit that those inputs must come from the
+# party's own wallet or the corroborated chain view -- but this
+# view only ever read balances, so the corroborated source it
+# names did not exist and the operator's only route was copying
+# outpoints by hand from an explorer (reproduced 2026-12-14: a
+# ready funding view carries no outpoint at all). address_utxos /
+# utxo_status below are that source: every endpoint is asked for
+# the UTXO set and the address stats, the confirmed set must sum
+# and count exactly to that endpoint's own confirmed balance, all
+# endpoints must agree on the confirmed set exactly, and mempool
+# UTXOs are reported (intersection of what endpoints see) but
+# never count toward readiness. Disagreement can only block.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -223,7 +238,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
-def _fetch_json(url, timeout=15):
+def _fetch_json(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
     deadline = time.monotonic() + timeout
     with _OPENER.open(url, timeout=timeout) as resp:
         if resp.geturl() != url:
@@ -241,9 +256,9 @@ def _fetch_json(url, timeout=15):
             if not chunk:
                 break
             total += len(chunk)
-            if total > MAX_RESPONSE_BYTES:
+            if total > max_bytes:
                 raise ChainViewError(
-                    f"endpoint body over {MAX_RESPONSE_BYTES} bytes; "
+                    f"endpoint body over {max_bytes} bytes; "
                     "refusing")
             chunks.append(chunk)
     try:
@@ -322,6 +337,8 @@ def parse_address_stats(payload, address):
         "confirmed_sats": confirmed,
         "mempool_sats": mempool,
         "tx_count": chain["tx_count"],
+        "confirmed_utxo_count": chain["funded_txo_count"]
+        - chain["spent_txo_count"],
         "mempool_tx_count": mempool_stats["tx_count"],
         "funding_need_sats": FUNDING_NEED_SATS,
         "shortfall_sats": max(0, FUNDING_NEED_SATS - confirmed),
@@ -346,12 +363,7 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     repeats a label or a base (one endpoint twice is not two).
     """
     validate_signet_address(address)
-    labels = [label for label, _ in endpoints]
-    bases = [base for _, base in endpoints]
-    if len(set(labels)) != len(labels) \
-            or len(set(bases)) != len(bases):
-        raise ChainViewError(
-            f"duplicate endpoint label or base: {endpoints!r}")
+    _check_endpoints(endpoints)
     errors, views = [], []
     for label, base in endpoints:
         try:
@@ -384,7 +396,194 @@ def funding_status(addresses=None, fetch=_fetch_json, endpoints=ENDPOINTS):
     both roles counts its balance twice, and an empty or
     single-wallet mapping is vacuously ready under all().
     """
-    addresses = DEFAULT_ADDRESSES if addresses is None else addresses
+    addresses = _validate_wallet_roles(
+        DEFAULT_ADDRESSES if addresses is None else addresses)
+    wallets = {name: address_status(addr, fetch=fetch, endpoints=endpoints)
+               for name, addr in addresses.items()}
+    return {"wallets": wallets,
+            "ready": all(w["ready"] for w in wallets.values())}
+
+
+# A faucet-funded wallet can hold many small UTXOs (241,111 sats at
+# the 1,000-sat faucet floor is ~241 outputs, ~200 bytes each in
+# Esplora shape), so the UTXO read gets a larger -- still bounded --
+# cap than the fixed-shape address payload.
+MAX_UTXO_RESPONSE_BYTES = 1024 * 1024
+MAX_UTXOS = 5_000
+
+
+def script_pubkey_hex(address):
+    """Witness scriptPubKey for a validated Signet address.
+
+    Derived from the address itself (version byte + program push),
+    so a UTXO read for the address carries the exact script the
+    funding PSBT's witness_utxo needs; nothing is taken on trust
+    from the endpoint payload, which does not even carry it.
+    """
+    validate_signet_address(address)
+    data = [_BECH32_CHARSET.find(c) for c in address[3:]]
+    version = data[0]
+    program = bytes(_convertbits(data[1:-6], 5, 8))
+    opcode = 0x00 if version == 0 else 0x50 + version
+    return (bytes([opcode, len(program)]) + program).hex()
+
+
+def _is_hex64(value):
+    return isinstance(value, str) and len(value) == 64 and all(
+        c in "0123456789abcdef" for c in value)
+
+
+def parse_utxos(payload, address):
+    """Validate an Esplora /address/<addr>/utxo payload.
+
+    Exact writer shape only: a list of {txid, vout, status, value}
+    with canonical lowercase txids, no duplicate outpoint, and a
+    status that is either exactly {confirmed: false} or carries
+    block_height/block_hash/block_time. Anything else is a broken
+    endpoint, never a UTXO set a funding PSBT may spend from.
+    Returns {"confirmed": [...], "mempool": [...]}, each sorted by
+    outpoint; mempool entries carry no block fields.
+    """
+    validate_signet_address(address)
+    if not isinstance(payload, list) or len(payload) > MAX_UTXOS:
+        raise ChainViewError(
+            f"utxo payload for {address} is not a bounded list")
+    seen, confirmed, mempool = set(), [], []
+    for entry in payload:
+        if not isinstance(entry, dict) \
+                or set(entry) != {"txid", "vout", "status", "value"}:
+            raise ChainViewError(
+                f"utxo entry shape surprise for {address}: {entry!r}")
+        txid, vout, value = entry["txid"], entry["vout"], entry["value"]
+        if not _is_hex64(txid) \
+                or not isinstance(vout, int) or isinstance(vout, bool) \
+                or not 0 <= vout < 2**32 \
+                or not isinstance(value, int) \
+                or isinstance(value, bool) \
+                or not 0 <= value <= MAX_MONEY_SATS:
+            raise ChainViewError(
+                f"bad utxo outpoint/value for {address}: {entry!r}")
+        if (txid, vout) in seen:
+            raise ChainViewError(
+                f"duplicate utxo {txid}:{vout} for {address}")
+        seen.add((txid, vout))
+        status = entry["status"]
+        if not isinstance(status, dict) \
+                or not isinstance(status.get("confirmed"), bool):
+            raise ChainViewError(
+                f"bad utxo status for {address}: {entry!r}")
+        base = {"txid": txid, "vout": vout, "value_sats": value}
+        if not status["confirmed"]:
+            if set(status) != {"confirmed"}:
+                raise ChainViewError(
+                    f"unconfirmed utxo carries block fields for "
+                    f"{address}: {entry!r}")
+            mempool.append(base)
+            continue
+        height = status.get("block_height")
+        block_time = status.get("block_time")
+        if set(status) != {"confirmed", "block_height", "block_hash",
+                           "block_time"} \
+                or not isinstance(height, int) \
+                or isinstance(height, bool) or height < 0 \
+                or not _is_hex64(status.get("block_hash")) \
+                or not isinstance(block_time, int) \
+                or isinstance(block_time, bool) or block_time <= 0:
+            raise ChainViewError(
+                f"bad confirmed utxo status for {address}: {entry!r}")
+        confirmed.append(dict(base, block_height=height,
+                              block_hash=status["block_hash"],
+                              block_time=block_time))
+    key = lambda u: (u["txid"], u["vout"])  # noqa: E731
+    return {"confirmed": sorted(confirmed, key=key),
+            "mempool": sorted(mempool, key=key)}
+
+
+def _check_endpoints(endpoints):
+    labels = [label for label, _ in endpoints]
+    bases = [base for _, base in endpoints]
+    if len(set(labels)) != len(labels) \
+            or len(set(bases)) != len(bases):
+        raise ChainViewError(
+            f"duplicate endpoint label or base: {endpoints!r}")
+
+
+def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
+    """Corroborated UTXO set for one wallet, for funding_psbt inputs.
+
+    Every endpoint is asked for both the address stats and the
+    UTXO set; per endpoint the confirmed UTXOs must sum and count
+    exactly to its own confirmed balance (funded minus spent
+    outputs), so a set that invents or drops an output fails that
+    endpoint. Readiness requires every endpoint to answer and all
+    to agree on the confirmed set exactly -- a lone or disagreeing
+    answer still reports the conservative (lowest-sum) set, but
+    never reads ready. Mempool UTXOs are the intersection of what
+    answering endpoints see and never count toward the need.
+    """
+    validate_signet_address(address)
+    _check_endpoints(endpoints)
+    if fetch is None:
+        def fetch(url):
+            cap = MAX_UTXO_RESPONSE_BYTES if url.endswith("/utxo") \
+                else MAX_RESPONSE_BYTES
+            return _fetch_json(url, max_bytes=cap)
+    errors, views = [], []
+    for label, base in endpoints:
+        try:
+            stats = parse_address_stats(
+                fetch(f"{base}/address/{address}"), address)
+            utxos = parse_utxos(
+                fetch(f"{base}/address/{address}/utxo"), address)
+            total = sum(u["value_sats"] for u in utxos["confirmed"])
+            if total > MAX_MONEY_SATS \
+                    or total != stats["confirmed_sats"]:
+                raise ChainViewError(
+                    f"{label} utxos sum {total} != confirmed "
+                    f"balance {stats['confirmed_sats']} for {address}")
+            if len(utxos["confirmed"]) \
+                    != stats["confirmed_utxo_count"]:
+                raise ChainViewError(
+                    f"{label} lists {len(utxos['confirmed'])} "
+                    f"confirmed utxos, its own stats imply "
+                    f"{stats['confirmed_utxo_count']} for {address}")
+            views.append({"source": label, "utxos": utxos,
+                          "confirmed_sats": total})
+        except Exception as exc:  # network, HTTP, JSON, shape
+            errors.append(f"{label}: {exc}")
+    if not views:
+        raise ChainViewError(
+            f"no Signet API answered utxos for {address} "
+            f"({'; '.join(errors)})")
+    conservative = min(views, key=lambda v: v["confirmed_sats"])
+    agree = all(v["utxos"]["confirmed"]
+                == views[0]["utxos"]["confirmed"] for v in views)
+    corroborated = agree and len(views) == len(endpoints)
+    if not agree:
+        errors.append("endpoints disagree on the confirmed utxo set")
+    mempool_sets = [{(u["txid"], u["vout"]): u
+                     for u in v["utxos"]["mempool"]} for v in views]
+    common = set(mempool_sets[0])
+    for s in mempool_sets[1:]:
+        common &= set(s)
+    confirmed_sats = conservative["confirmed_sats"]
+    return {
+        "address": address,
+        "script_pubkey_hex": script_pubkey_hex(address),
+        "confirmed_utxos": conservative["utxos"]["confirmed"],
+        "mempool_utxos": [mempool_sets[0][k] for k in sorted(common)],
+        "confirmed_sats": confirmed_sats,
+        "funding_need_sats": FUNDING_NEED_SATS,
+        "shortfall_sats": max(0, FUNDING_NEED_SATS - confirmed_sats),
+        "source": conservative["source"],
+        "sources": {v["source"]: v["confirmed_sats"] for v in views},
+        "corroborated": corroborated,
+        "endpoint_errors": errors,
+        "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
+    }
+
+
+def _validate_wallet_roles(addresses):
     if not isinstance(addresses, dict) \
             or set(addresses) != set(DEFAULT_ADDRESSES):
         raise ChainViewError(
@@ -396,7 +595,31 @@ def funding_status(addresses=None, fetch=_fetch_json, endpoints=ENDPOINTS):
         raise ChainViewError(
             "sfd-user and sfd-hp are the same address; one balance "
             "cannot fund both sides of the vaults")
-    wallets = {name: address_status(addr, fetch=fetch, endpoints=endpoints)
+    return addresses
+
+
+def utxo_status(addresses=None, fetch=None, endpoints=ENDPOINTS):
+    """WP5 funding-input gate: corroborated UTXOs for both wallets.
+
+    Exactly the sfd-user/sfd-hp roles at distinct Signet addresses
+    (same gate as funding_status), and no confirmed outpoint may
+    appear in both wallets -- one UTXO cannot fund both sides,
+    whatever an endpoint claims.
+    """
+    addresses = _validate_wallet_roles(
+        DEFAULT_ADDRESSES if addresses is None else addresses)
+    wallets = {name: address_utxos(addr, fetch=fetch,
+                                   endpoints=endpoints)
                for name, addr in addresses.items()}
+    seen = {}
+    for name, wallet in wallets.items():
+        for utxo in wallet["confirmed_utxos"]:
+            outpoint = (utxo["txid"], utxo["vout"])
+            if outpoint in seen:
+                raise ChainViewError(
+                    f"utxo {outpoint[0]}:{outpoint[1]} claimed by "
+                    f"both {seen[outpoint]} and {name}; one utxo "
+                    "cannot fund both sides")
+            seen[outpoint] = name
     return {"wallets": wallets,
             "ready": all(w["ready"] for w in wallets.values())}

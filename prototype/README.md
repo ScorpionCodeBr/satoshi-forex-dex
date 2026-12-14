@@ -278,6 +278,17 @@ prototype/
   as "absent" while the first append refuses it (all
   reproduced); both checks now `lstat` and refuse symlinks and
   non-regular files.
+  Corroborated UTXO view 2026-12-14 (75 WP4 tests): the chain
+  view read balances only, so the corroborated source
+  `funding_psbt`'s gate names for its inputs did not exist and
+  outpoints could only be copied by hand from an explorer
+  (reproduced); `cli.py chain-utxos` now asks every endpoint
+  for stats + UTXO set, requires the confirmed set to sum and
+  count exactly to that endpoint's own balance and all
+  endpoints to agree on it exactly, derives the scriptPubKey
+  from the address, reports mempool UTXOs (intersection) without
+  counting them, and refuses an outpoint claimed by both
+  wallets. Live: both wallets corroborated at 0 sats, exit 3.
   Dry-run only:
   no transaction is built, signed, or broadcast (`--broadcast` is
   refused); funding and on-chain settlement are WP5, still gated

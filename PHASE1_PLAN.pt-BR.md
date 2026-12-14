@@ -677,6 +677,28 @@ preflight espelha os portões de carga/append/assinatura que ele
 representa e não pode chamar o WP5 de pronto em caminhos que
 esses portões vão rejeitar.
 
+Visão corroborada de UTXOs entrou em 2026-12-14 (1 teste WP4 a
+mais, 75 no total): o `funding_psbt` recebe UTXOs explícitos da
+carteira e seu portão de recebimento diz que esses inputs devem
+vir da própria carteira da parte ou da visão corroborada da
+cadeia, mas a visão da cadeia só lia saldos — uma visão de
+financiamento pronta não carregava nenhum outpoint, valor ou
+script para construir, então a única rota do operador era copiar
+outpoints à mão de um explorador (reproduzido). O `cli.py
+chain-utxos` (`chainview.utxo_status`) é essa fonte: cada
+endpoint é perguntado pelas estatísticas do endereço e pelo
+conjunto de UTXOs, o conjunto confirmado deve somar e contar
+exatamente o saldo confirmado do próprio endpoint, todos os
+endpoints devem concordar exatamente no conjunto confirmado, o
+scriptPubKey é derivado do endereço (nunca tirado do payload),
+UTXOs de mempool são a interseção do que os endpoints veem e
+nunca contam para a necessidade, e nenhum outpoint confirmado
+pode ser reivindicado pelas duas carteiras. Uma resposta única
+ou divergente reporta o conjunto conservador, mas nunca lê
+pronto. Checagem ao vivo em 2026-12-14: as duas carteiras
+corroboradas em 0 sats confirmados, exit 3 — o bloqueio do
+faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

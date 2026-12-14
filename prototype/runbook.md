@@ -60,6 +60,11 @@ retry when `signetfaucet.com` is back up. Check arrival with:
 
 ```bash
 python3 cli.py chain-status   # exit 0 only when both wallets ready
+python3 cli.py chain-utxos    # corroborated UTXO sets for the
+                              # funding PSBT (exit 0 only when both
+                              # wallets ready on agreed confirmed
+                              # UTXOs; never copy outpoints by hand
+                              # from an explorer)
 ```
 
 Fallback scale if funding stalls: US$ 10 / €10 vaults (23,111 sats
