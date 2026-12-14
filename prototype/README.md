@@ -416,6 +416,18 @@ prototype/
   naming a different HP, or the parties swapped, passed too.
   Every pair gate now requires one USD vault and one EUR vault
   naming the same user and HP keys, in either order.
+- **Roll-pair gate done 2026-12-13**
+  (`sfd-vault/src/tx.rs::verify_signed_roll_pair` over
+  `VaultRollPlan`, 1 test — 88 Rust total): the received-roll
+  gates judged each leg alone, so the same HP top-up UTXO
+  offered to both rolls passed both (reproduced — the
+  103,256-sat SATEUR top-up at roll fee 200 is the exact
+  SATUSD top-up at roll fee 7,818), yet only one roll could
+  confirm. Both legs naming one CET txid, and a top-up chained
+  on the sibling roll, passed too. Both legs are now judged
+  together: each passes its own gate (mixed top-up/withdrawal
+  pairs included), the pair is the WP5 pair, no shared input
+  outpoint, no chained leg.
 - **Refund transaction built 2026-12-13**
   (`sfd-vault/src/tx.rs::refund_tx` + `sign_refund_tx`, 4 tests —
   45 Rust total): the DLC liveness leg the CETs cannot provide. If

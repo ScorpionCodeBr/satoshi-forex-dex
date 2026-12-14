@@ -997,6 +997,21 @@ although WP5 funds both vaults from the same two wallets. The
 pair must now be one USD vault and one EUR vault naming the
 same user key and the same HP key, in either order.
 
+The WP6 roll pair is now gated together, 2026-12-13
+(`tx.rs::verify_signed_roll_pair` over `VaultRollPlan`, 1 test —
+88 Rust total): the received-roll gates judged each leg alone,
+so the same HP top-up UTXO offered to both vaults' rolls passed
+both (reproduced) — the legs need different top-up amounts, but
+a different stated roll fee absorbs the difference exactly (the
+103,256-sat SATEUR top-up at roll fee 200 is also the exact
+SATUSD top-up at roll fee 7,818), and only one roll could ever
+confirm. Both legs naming one CET txid, and one leg's top-up
+chained on its sibling roll, passed the same way. Each leg must
+now pass its own secret-free gate (top-up or withdrawal shape,
+mixed pairs included), the pair must be the WP5 pair itself,
+the roll transactions must be distinct, share no input outpoint,
+and neither may spend an output of the other.
+
 The whole on-chain leg is now rehearsed on regtest, 2026-12-13
 (`prototype/regtest/rehearse_wp5.py` + the `regtest_cet` example,
 25 checks with the WP6 roll leg): a throwaway regtest bitcoind
@@ -1217,7 +1232,7 @@ ways and pinned to the BIP 341 test vector, CET size measured 137 /
 154 vB), `prototype/oracle` passes 30 offline tests (23 round service + 7 DLC announcement/attestation) with a first
 live signed round verified 2026-12-11 (cross divergence 0.11 bps),
 the WP5 funding PSBT builder passes 5 offline tests and the
-refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1 (87 Rust
+refund transaction builder + setup co-signing pass 4, whole-grid CET pre-signing passes 2, odd-y oracle/nonce refusal and the Python-oracle pinned vector pass 2, CET completion passes 2, received-set verification passes 2, received-refund verification passes 2, refund completion passes 2, terms binding of builders/signers passes 2, roll builder/signer passes 2, withdrawal-roll builder/signer passes 2, received-roll verification passes 2, received funding-PSBT verification passes 2, terms-bound CET completion passes 1, per-party roll signing passes 2, two-party setup co-signing passes 3, setup wire/storage encoding passes 3, final funding-transaction verification passes 2, completed-CET verification passes 1, completed-refund verification passes 1, funding-pair gates pass 1, setup-pair gate passes 1, terms self-consistency passes 3, pubnonce-pair gate passes 1, WP5 pair-identity gate passes 1, roll-pair gate passes 1 (88 Rust
 total: per-side collateral + explicit fee shares, duplicate-UTXO
 and dust-change refusals, output 0 fixed as the funding outpoint;
 refund returns exactly `C` per side under an enforced locktime,

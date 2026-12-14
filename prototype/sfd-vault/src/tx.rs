@@ -2663,6 +2663,131 @@ pub fn verify_signed_roll_withdraw(
     Ok(reopened)
 }
 
+/// The agreed shape of one leg of the WP6 roll pair, bundled the
+/// way `VaultFundingPlan` bundles a funding leg so the pair gate
+/// below takes two plans instead of sixteen loose arguments a
+/// caller could cross-wire between the SATUSD and SATEUR legs.
+/// `topup` is `Some` for the top-up shape (`roll_tx`) and `None`
+/// for the withdrawal shape (`roll_withdraw_tx`); the shape is
+/// part of the agreed leg, so a top-up roll presented under a
+/// withdrawal plan (or the reverse) fails its leg verification.
+#[derive(Debug, Clone, Copy)]
+pub struct VaultRollPlan<'a> {
+    /// The settled vault being rolled.
+    pub terms: &'a VaultTerms,
+    /// The attested grid step the vault settled at.
+    pub step: u32,
+    /// The CET transaction whose two payout outputs the roll spends.
+    pub cet_txid: bitcoin::Txid,
+    /// The fee the CET took from the HP share.
+    pub cet_fee_sats: u64,
+    /// The HP top-up UTXO, in the top-up shape only.
+    pub topup: Option<&'a FundingInput>,
+    /// The reopened vault's agreed `created_at` (not committed in
+    /// the transaction; agreed out of band, as the ledger does).
+    pub reopened_created_at: u64,
+    /// The roll transaction's explicit fee.
+    pub roll_fee_sats: u64,
+}
+
+impl VaultRollPlan<'_> {
+    fn verify(&self, signed: &Transaction) -> Result<VaultTerms, TxError> {
+        match self.topup {
+            Some(topup) => verify_signed_roll(
+                signed,
+                self.terms,
+                self.step,
+                self.cet_txid,
+                self.cet_fee_sats,
+                topup,
+                self.reopened_created_at,
+                self.roll_fee_sats,
+            ),
+            None => verify_signed_roll_withdraw(
+                signed,
+                self.terms,
+                self.step,
+                self.cet_txid,
+                self.cet_fee_sats,
+                self.reopened_created_at,
+                self.roll_fee_sats,
+            ),
+        }
+    }
+}
+
+/// Pre-broadcast gate for the WP6 roll pair: both vaults settle
+/// and roll as one pair (the cross-rate claim needs both legs
+/// reopened), but `verify_signed_roll` /
+/// `verify_signed_roll_withdraw` judge each leg in isolation.
+/// The same HP top-up UTXO offered to both rolls therefore
+/// passed each gate on its own — the two legs need different
+/// top-up amounts, but a different stated roll fee absorbs the
+/// difference exactly (reproduced 2026-12-13: the 103,256-sat
+/// WP6 SATEUR top-up at roll fee 200 is also the exact SATUSD
+/// top-up at roll fee 7,818, and both signed rolls verified).
+/// Only one of the two could ever confirm; the other vault's
+/// payout outputs would sit unrolled while both parties believed
+/// the pair reopened, and its reopened terms would name a vault
+/// that does not exist. The same hole let both legs name one
+/// CET txid — each leg's claimed prevouts differ, so each
+/// verifies, but both rolls spend the same two payout outpoints
+/// — and let one leg's top-up be an output of its sibling roll,
+/// chaining the pair so the second leg dies if the first never
+/// confirms. Each leg must pass its own secret-free gate, the
+/// pair must be the WP5 pair itself (`check_wp5_pair`), the two
+/// roll transactions must be distinct, share no input outpoint,
+/// and neither may spend an output of the other. Returns both
+/// reopened terms, in the order the legs were handed in.
+/// Broadcasts nothing.
+pub fn verify_signed_roll_pair(
+    first_tx: &Transaction,
+    first: &VaultRollPlan,
+    second_tx: &Transaction,
+    second: &VaultRollPlan,
+) -> Result<(VaultTerms, VaultTerms), TxError> {
+    check_wp5_pair(first.terms, second.terms, "roll")?;
+    let first_reopened = first.verify(first_tx)?;
+    let second_reopened = second.verify(second_tx)?;
+    let first_txid = first_tx.compute_txid();
+    let second_txid = second_tx.compute_txid();
+    if first_txid == second_txid {
+        return Err(TxError::InvalidTransaction(
+            "both roll legs are the same transaction; one \
+             transaction cannot roll two vaults"
+                .to_string(),
+        ));
+    }
+    let mut seen: Vec<OutPoint> = Vec::new();
+    for input in first_tx.input.iter().chain(second_tx.input.iter()) {
+        if seen.contains(&input.previous_output) {
+            return Err(TxError::InvalidTransaction(format!(
+                "roll input {} is spent by both legs; only one roll \
+                 could ever confirm and the other vault would stay \
+                 unrolled while the pair looked reopened",
+                input.previous_output
+            )));
+        }
+        seen.push(input.previous_output);
+    }
+    for (tx, sibling_txid, name) in [
+        (first_tx, second_txid, "first"),
+        (second_tx, first_txid, "second"),
+    ] {
+        for input in &tx.input {
+            if input.previous_output.txid == sibling_txid {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{name} roll leg spends {}, an output of its \
+                     sibling leg; a chained roll dies if the \
+                     sibling never confirms",
+                    input.previous_output
+                )));
+            }
+        }
+    }
+    Ok((first_reopened, second_reopened))
+}
+
 /// Which party is signing its own inputs of a roll. The user owns
 /// input 0 (its CET payout); the HP owns input 1 (its CET payout)
 /// and, in the top-up shape, input 2 (the top-up UTXO).
@@ -6714,6 +6839,205 @@ mod tests {
         assert!(
             verify_signed_roll_withdraw(&signed, &terms, 40, cet_txid(), 200, created, 200)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn verify_signed_roll_pair_refuses_shared_topup_cet_and_chain() {
+        // Premise (reproduced 2026-12-13): the roll gates judged
+        // each leg alone, so the same HP top-up UTXO offered to
+        // both vaults' rolls passed both — the legs need
+        // different top-up amounts, but a different stated roll
+        // fee absorbs the difference exactly. The 103,256-sat
+        // WP6 SATEUR top-up (step 40, roll fee 200) is also the
+        // exact SATUSD top-up at step 40 with roll fee 7,818;
+        // both signed rolls verified on their own, yet only one
+        // could ever confirm. Both legs naming one CET txid, and
+        // one leg's top-up chained on its sibling roll, passed
+        // the same way.
+        let usd = satusd_prototype();
+        let eur = sateur_prototype();
+        let created = usd.created_at + 604_800;
+        let eur_cet = cet_txid();
+        let usd_cet = Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xee; 32]));
+        let eur_topup = wp6_roll_topup(&eur, 103_256);
+        let (eur_roll, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &eur,
+            40,
+            eur_cet,
+            200,
+            &eur_topup,
+            created,
+            200,
+        )
+        .expect("SATEUR roll signs");
+        let eur_plan = VaultRollPlan {
+            terms: &eur,
+            step: 40,
+            cet_txid: eur_cet,
+            cet_fee_sats: 200,
+            topup: Some(&eur_topup),
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        // Clean SATUSD leg: its own top-up UTXO (95,638 sats at
+        // roll fee 200), its own CET txid.
+        let mut usd_topup = wp6_roll_topup(&usd, 95_638);
+        usd_topup.outpoint = OutPoint::new(
+            Txid::from_raw_hash(sha256d::Hash::from_byte_array([0xcc; 32])),
+            0,
+        );
+        let (usd_roll, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &usd,
+            40,
+            usd_cet,
+            200,
+            &usd_topup,
+            created,
+            200,
+        )
+        .expect("SATUSD roll signs");
+        let usd_plan = VaultRollPlan {
+            terms: &usd,
+            step: 40,
+            cet_txid: usd_cet,
+            cet_fee_sats: 200,
+            topup: Some(&usd_topup),
+            reopened_created_at: created,
+            roll_fee_sats: 200,
+        };
+        let (reopened_usd, reopened_eur) =
+            verify_signed_roll_pair(&usd_roll, &usd_plan, &eur_roll, &eur_plan)
+                .expect("clean roll pair passes");
+        assert_eq!(reopened_usd.collateral_sats, 158_730);
+        assert_eq!(reopened_eur.collateral_sats, 171_428);
+        verify_signed_roll_pair(&eur_roll, &eur_plan, &usd_roll, &usd_plan)
+            .expect("clean roll pair passes in reverse order");
+
+        // Mixed shapes are a legitimate pair: SATEUR withdraws at
+        // +30% (step 160, no top-up) while SATUSD tops up.
+        let (eur_withdraw, _) = sign_roll_withdraw_tx(
+            &secret(1),
+            &secret(2),
+            &eur,
+            160,
+            eur_cet,
+            200,
+            created,
+            200,
+        )
+        .expect("SATEUR withdrawal roll signs");
+        let eur_withdraw_plan = VaultRollPlan {
+            step: 160,
+            topup: None,
+            ..eur_plan
+        };
+        let (_, reopened_eur) =
+            verify_signed_roll_pair(&usd_roll, &usd_plan, &eur_withdraw, &eur_withdraw_plan)
+                .expect("mixed-shape roll pair passes");
+        assert_eq!(reopened_eur.collateral_sats, 92_307);
+
+        // The shared top-up: each leg verifies alone, the pair
+        // refuses.
+        let (usd_shared, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &usd,
+            40,
+            usd_cet,
+            200,
+            &eur_topup,
+            created,
+            7_818,
+        )
+        .expect("SATUSD roll on the shared top-up signs");
+        verify_signed_roll(
+            &usd_shared,
+            &usd,
+            40,
+            usd_cet,
+            200,
+            &eur_topup,
+            created,
+            7_818,
+        )
+        .expect("shared-top-up leg verifies alone (the premise)");
+        let usd_shared_plan = VaultRollPlan {
+            topup: Some(&eur_topup),
+            roll_fee_sats: 7_818,
+            ..usd_plan
+        };
+        let err = verify_signed_roll_pair(&usd_shared, &usd_shared_plan, &eur_roll, &eur_plan)
+            .expect_err("shared top-up refused");
+        assert!(err.to_string().contains("spent by both legs"), "{err}");
+
+        // One CET txid named by both legs: both rolls spend the
+        // same two payout outpoints.
+        let (usd_same_cet, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &usd,
+            40,
+            eur_cet,
+            200,
+            &usd_topup,
+            created,
+            200,
+        )
+        .expect("SATUSD roll on the SATEUR CET signs");
+        let usd_same_cet_plan = VaultRollPlan {
+            cet_txid: eur_cet,
+            ..usd_plan
+        };
+        let err = verify_signed_roll_pair(&usd_same_cet, &usd_same_cet_plan, &eur_roll, &eur_plan)
+            .expect_err("shared CET outpoints refused");
+        assert!(err.to_string().contains("spent by both legs"), "{err}");
+
+        // A top-up chained on the sibling roll's reopened output.
+        let mut chained_topup = wp6_roll_topup(&usd, 95_638);
+        chained_topup.outpoint = OutPoint::new(eur_roll.compute_txid(), 0);
+        let (usd_chained, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &usd,
+            40,
+            usd_cet,
+            200,
+            &chained_topup,
+            created,
+            200,
+        )
+        .expect("chained SATUSD roll signs");
+        verify_signed_roll(
+            &usd_chained,
+            &usd,
+            40,
+            usd_cet,
+            200,
+            &chained_topup,
+            created,
+            200,
+        )
+        .expect("chained leg verifies alone (the premise)");
+        let usd_chained_plan = VaultRollPlan {
+            topup: Some(&chained_topup),
+            ..usd_plan
+        };
+        let err = verify_signed_roll_pair(&usd_chained, &usd_chained_plan, &eur_roll, &eur_plan)
+            .expect_err("chained roll refused");
+        assert!(err.to_string().contains("sibling"), "{err}");
+
+        // Two dollar legs are not the WP5 pair, however clean.
+        let err = verify_signed_roll_pair(&usd_roll, &usd_plan, &usd_roll, &usd_plan)
+            .expect_err("two USD legs refused");
+        assert!(
+            err.to_string().contains("one SATUSD and one SATEUR")
+                || err.to_string().contains("same vault twice"),
+            "{err}"
         );
     }
 
