@@ -1,5 +1,6 @@
 # Offline tests for the read-only Signet chain view (WP4/WP5).
 # No network: fetchers are injected fixtures in the Esplora shape.
+import hashlib
 import io
 import json
 import sys
@@ -777,16 +778,64 @@ class ChainViewTest(unittest.TestCase):
                 TXID, fetch=tx_fetch(outspends=spender))
 
 
-TXID = "c" * 64
+def _dsha(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+def _varint(n):
+    if n < 0xFD:
+        return bytes([n])
+    return b"\xfd" + n.to_bytes(2, "little")
+
+
+def serialize_tx(payload):
+    """Raw (segwit) serialization of a tx_payload-shaped dict.
+
+    One 64-byte witness item per input, empty scriptSigs: the
+    fixture transaction is a real transaction whose stripped
+    form hashes to its txid, so the raw-binding gate judges the
+    same shapes the payload tests describe.
+    """
+    vin = _varint(len(payload["vin"]))
+    for entry in payload["vin"]:
+        if entry["is_coinbase"]:
+            vin += b"\x00" * 32 + b"\xff\xff\xff\xff"
+        else:
+            vin += bytes.fromhex(entry["txid"])[::-1] \
+                + entry["vout"].to_bytes(4, "little")
+        vin += b"\x00" + entry["sequence"].to_bytes(4, "little")
+    vout = _varint(len(payload["vout"]))
+    for entry in payload["vout"]:
+        script = bytes.fromhex(entry["scriptpubkey"])
+        vout += entry["value"].to_bytes(8, "little") \
+            + _varint(len(script)) + script
+    witness = b"".join(b"\x01\x40" + b"\x11" * 64
+                       for _ in payload["vin"])
+    stripped = payload["version"].to_bytes(4, "little") + vin \
+        + vout + payload["locktime"].to_bytes(4, "little")
+    raw = payload["version"].to_bytes(4, "little") + b"\x00\x01" \
+        + vin + vout + witness \
+        + payload["locktime"].to_bytes(4, "little")
+    return raw, stripped
+
+
+def txid_of(payload):
+    return _dsha(serialize_tx(payload)[1])[::-1].hex()
+
+
+def block_header(txid, block_time=1_700_000_000):
+    """Single-transaction block header: merkle root is the txid."""
+    header = (2).to_bytes(4, "little") + b"\x00" * 32 \
+        + bytes.fromhex(txid)[::-1] \
+        + block_time.to_bytes(4, "little") \
+        + bytes.fromhex("ffff001d") + (0).to_bytes(4, "little")
+    return header.hex(), _dsha(header)[::-1].hex()
 
 
 def tx_payload(confirmed=True, fee=1_000, block_height=100):
-    status = ({"confirmed": True, "block_height": block_height,
-               "block_hash": "d" * 64, "block_time": 1_700_000_000}
-              if confirmed else {"confirmed": False})
-    return {
-        "txid": TXID, "version": 2, "locktime": 0, "size": 154,
-        "weight": 616, "fee": fee,
+    payload = {
+        "txid": None, "version": 2, "locktime": 0, "size": 0,
+        "weight": 0, "fee": fee,
         "vin": [{"txid": "a" * 64, "vout": 0, "sequence": 0xFFFFFFFD,
                  "is_coinbase": False,
                  "prevout": {"scriptpubkey":
@@ -797,24 +846,66 @@ def tx_payload(confirmed=True, fee=1_000, block_height=100):
                   "value": 222_222},
                  {"scriptpubkey": chainview.script_pubkey_hex(ADDR),
                   "scriptpubkey_address": ADDR, "value": 0}],
-        "status": status}
+        "status": {"confirmed": False}}
+    raw, stripped = serialize_tx(payload)
+    payload["txid"] = _dsha(stripped)[::-1].hex()
+    payload["size"] = len(raw)
+    payload["weight"] = 3 * len(stripped) + len(raw)
+    if confirmed:
+        payload["status"] = {
+            "confirmed": True, "block_height": block_height,
+            "block_hash": block_header(payload["txid"])[1],
+            "block_time": 1_700_000_000}
+    return payload
+
+
+TXID = tx_payload()["txid"]
 
 
 def tx_fetch(tx=None, outspends=None, tip=105, down=None,
              mempool_on=None):
+    # Serve the payload re-derived from its own serialization:
+    # a mutated payload is a different real transaction (its
+    # txid, size, weight, and single-tx block follow), exactly
+    # as an endpoint serving that transaction would answer.
+    served = tx_payload() if tx is None else tx
+    raw, stripped = serialize_tx(served)
+    served = dict(served, txid=_dsha(stripped)[::-1].hex(),
+                  size=len(raw),
+                  weight=3 * len(stripped) + len(raw))
+    if served["status"].get("confirmed"):
+        served["status"] = dict(
+            served["status"],
+            block_hash=block_header(
+                served["txid"],
+                served["status"]["block_time"])[1])
+    header_hex, block_hash = block_header(served["txid"])
+
     def fetch(url):
         if down and down in url:
             raise OSError("timed out")
         if url.endswith("/blocks/tip/height"):
             return tip
         if "/block-height/" in url:
+            height = int(url.rsplit("/", 1)[1])
+            if served["status"].get("confirmed") and height \
+                    == served["status"]["block_height"]:
+                return block_hash
             return "d" * 64
         if url.endswith("/outspends"):
             return ([{"spent": False}, {"spent": False}]
                     if outspends is None else outspends)
+        if url.endswith("/hex"):
+            return raw.hex()
+        if url.endswith("/merkle-proof"):
+            return {"block_height":
+                    served["status"]["block_height"],
+                    "merkle": [], "pos": 0}
+        if url.endswith("/header"):
+            return header_hex
         if mempool_on and mempool_on in url:
             return tx_payload(confirmed=False)
-        return tx_payload() if tx is None else tx
+        return served
     return fetch
 
 
@@ -899,7 +990,7 @@ class TxStatusTest(unittest.TestCase):
                                "value": 0}
         for expectations in (agreed, agreed[:1]):
             view = chainview.tx_status(
-                TXID, fetch=tx_fetch(tx=diverted),
+                txid_of(diverted), fetch=tx_fetch(tx=diverted),
                 expected_outputs=expectations)
             self.assertTrue(view["corroborated"])
             self.assertFalse(view["ready"])
@@ -910,7 +1001,7 @@ class TxStatusTest(unittest.TestCase):
         extra["vout"].append({"scriptpubkey": "5120" + "99" * 32,
                               "value": 1})
         view = chainview.tx_status(
-            TXID, fetch=tx_fetch(
+            txid_of(extra), fetch=tx_fetch(
                 tx=extra,
                 outspends=[{"spent": False}] * 3),
             expected_outputs=agreed)
@@ -950,7 +1041,8 @@ class TxStatusTest(unittest.TestCase):
         wrong = tx_payload()
         wrong["vin"][0]["txid"] = "b" * 64
         wrong["vin"][0]["vout"] = 3
-        view = chainview.tx_status(TXID, fetch=tx_fetch(tx=wrong),
+        view = chainview.tx_status(txid_of(wrong),
+                                   fetch=tx_fetch(tx=wrong),
                                    expected_outputs=agreed_out,
                                    expected_inputs=agreed_in)
         self.assertTrue(view["corroborated"])
@@ -964,7 +1056,8 @@ class TxStatusTest(unittest.TestCase):
                          chainview.script_pubkey_hex(ADDR),
                          "scriptpubkey_address": ADDR,
                          "value": 100_000}})
-        view = chainview.tx_status(TXID, fetch=tx_fetch(tx=extra),
+        view = chainview.tx_status(txid_of(extra),
+                                   fetch=tx_fetch(tx=extra),
                                    expected_outputs=agreed_out,
                                    expected_inputs=agreed_in)
         self.assertFalse(view["expected_inputs_exact"])
@@ -1020,7 +1113,7 @@ class TxStatusTest(unittest.TestCase):
         early = tx_payload()
         early["vin"][0]["sequence"] = 0xFFFFFFFF
         view = chainview.tx_status(
-            TXID, fetch=tx_fetch(tx=early),
+            txid_of(early), fetch=tx_fetch(tx=early),
             expected_outputs=agreed_out, expected_inputs=agreed_in,
             expected_version=2, expected_locktime=1_700_691_200,
             expected_sequences=[0xFFFFFFFE])
@@ -1054,7 +1147,7 @@ class TxStatusTest(unittest.TestCase):
                          "scriptpubkey_address": ADDR,
                          "value": 100_000}})
         view = chainview.tx_status(
-            TXID, fetch=tx_fetch(tx=two_in),
+            txid_of(two_in), fetch=tx_fetch(tx=two_in),
             expected_sequences=[0xFFFFFFFD])
         self.assertFalse(view["expected_sequences_exact"])
         self.assertFalse(view["ready"])
@@ -1158,6 +1251,94 @@ class TxStatusTest(unittest.TestCase):
                                         "no Signet API"):
                 chainview.tx_status(
                     TXID, fetch=tx_fetch(outspends=spent))
+    def test_contents_and_inclusion_must_be_proven_not_claimed(self):
+        # Ancestry bound the block hash, but the transaction
+        # itself was pure claim: an invented txid with exact
+        # agreed inputs/outputs/header "confirmed" under a real
+        # best-chain hash read ready (reproduced 2026-12-14).
+        # The raw transaction must hash to the txid and match
+        # the payload, and the merkle proof must fold into the
+        # claimed block header.
+        view = chainview.tx_status(TXID, fetch=tx_fetch(),
+                                   require_unspent_vout=0)
+        self.assertTrue(view["ready"])
+        self.assertEqual(view["inclusion"]["pos"], 0)
+        self.assertEqual(view["inclusion"]["merkle_root"], TXID)
+
+        def wrap(**overrides):
+            def fetch(url):
+                for suffix, value in overrides.items():
+                    if url.endswith(suffix):
+                        return value
+                return tx_fetch()(url)
+            return fetch
+
+        # Raw bytes of a different transaction, a payload field
+        # the raw transaction does not carry, and truncated or
+        # trailing raw bytes: no endpoint answers validly.
+        other = tx_payload()
+        other["vout"][0] = {"scriptpubkey": "5120" + "99" * 32,
+                            "value": 222_222}
+        lying_size = dict(tx_payload(), size=999)
+        for fetch in (
+                wrap(**{"/hex": serialize_tx(other)[0].hex()}),
+                wrap(**{"/hex": serialize_tx(tx_payload())[0]
+                        .hex()[:-2]}),
+                wrap(**{"/hex": serialize_tx(tx_payload())[0]
+                        .hex() + "00"}),
+                lambda url: (lying_size
+                             if url.rsplit("/", 1)[1] == TXID
+                             else tx_fetch()(url))):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.tx_status(TXID, fetch=fetch)
+        # A proof that folds elsewhere, a proof at another
+        # height, and a header that is not the claimed block
+        # (or carries another timestamp) refuse the same way.
+        for fetch in (
+                wrap(**{"/merkle-proof": {
+                    "block_height": 100,
+                    "merkle": ["e" * 64], "pos": 0}}),
+                wrap(**{"/merkle-proof": {
+                    "block_height": 101, "merkle": [], "pos": 0}}),
+                wrap(**{"/merkle-proof": {
+                    "block_height": 100, "merkle": [], "pos": 1}}),
+                wrap(**{"/header": block_header(
+                    TXID, block_time=1_700_000_600)[0]}),
+                wrap(**{"/header": block_header("e" * 64)[0]})):
+            with self.assertRaisesRegex(chainview.ChainViewError,
+                                        "no Signet API"):
+                chainview.tx_status(TXID, fetch=fetch)
+        # One endpoint's proof fails: it does not answer, the
+        # lone survivor reports but never reads ready.
+        def one_bad(url):
+            if "mempool" in url and url.endswith("/merkle-proof"):
+                return {"block_height": 100,
+                        "merkle": ["e" * 64], "pos": 0}
+            return tx_fetch()(url)
+
+        view = chainview.tx_status(TXID, fetch=one_bad)
+        self.assertFalse(view["corroborated"])
+        self.assertFalse(view["ready"])
+        # A two-transaction block folds through a real branch:
+        # pos 1 with the sibling as branch.
+        sibling = "ab" * 32
+        root = _dsha(bytes.fromhex(sibling)[::-1]
+                     + bytes.fromhex(TXID)[::-1])[::-1].hex()
+        header = (2).to_bytes(4, "little") + b"\x00" * 32 \
+            + bytes.fromhex(root)[::-1] \
+            + (1_700_000_000).to_bytes(4, "little") \
+            + bytes.fromhex("ffff001d") \
+            + (0).to_bytes(4, "little")
+        status = {"confirmed": True, "block_height": 100,
+                  "block_hash": _dsha(header)[::-1].hex(),
+                  "block_time": 1_700_000_000}
+        inclusion = chainview.verify_inclusion(
+            TXID, status,
+            {"block_height": 100, "merkle": [sibling], "pos": 1},
+            header.hex())
+        self.assertEqual(inclusion["merkle_root"], root)
+
         # Tip below the block, and an uppercase txid, refuse.
         with self.assertRaisesRegex(chainview.ChainViewError,
                                     "no Signet API"):

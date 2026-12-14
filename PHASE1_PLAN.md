@@ -776,6 +776,30 @@ tip 335146 returning the same best-chain hash for that height,
 both SFD wallets corroborated at 0 sats, exit 3 -- the faucet
 blocker is unchanged.
 
+Contents and inclusion binding landed 2026-12-14 (1 more WP4
+test, 86 total): ancestry bound the block hash, but the
+transaction itself was pure claim -- an invented txid carrying
+the exact agreed inputs, outputs, and header, "confirmed" under
+a real best-chain hash, read ready, because the contents were
+never hashed and no inclusion proof was checked (reproduced).
+`tx_status` now fetches the raw transaction
+(`/tx/<txid>/hex`): its stripped serialization must
+double-SHA256 to the txid asked for and carry exactly the
+version, locktime, inputs, outputs, size, and weight the JSON
+payload claims. A confirmed transaction must also carry the
+Electrum-format merkle proof (`/tx/<txid>/merkle-proof`)
+folding to the merkle root of the block header
+(`/block/<hash>/header`), whose double-SHA256 is the claimed
+block hash and whose timestamp is the claimed block time.
+Prevout scripts/values are not in the raw transaction and stay
+endpoint claims unless `expected_inputs` binds them; an
+unspent claim is an absence no proof can bind, so corroboration
+stands there. Live check 2026-12-14: the coinbase and the last
+transaction (position 330 of 331) of Signet block 335148 read
+corroborated and ready on both endpoints; both SFD wallets
+still corroborated at 0 sats (tip 335149), exit 3 -- the faucet
+blocker is unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

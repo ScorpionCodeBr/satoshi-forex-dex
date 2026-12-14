@@ -166,6 +166,25 @@
 # /block-height/<height> answer; a mismatch (orphan, reorg race,
 # invention) fails that endpoint, so it can only block.
 #
+# Ancestry still did not say the transaction is in that block, or
+# that the payload is the transaction: a wholly invented
+# transaction -- fake txid, exact agreed inputs/outputs/header --
+# "confirmed" under a real best-chain block hash read ready,
+# because the contents were never hashed and no inclusion proof
+# was ever checked (reproduced 2026-12-14). tx_status now also
+# fetches the raw transaction (/tx/<txid>/hex) and requires its
+# stripped serialization to hash to the txid asked for and to
+# carry exactly the version/locktime/inputs/outputs/size/weight
+# the JSON payload claims, and for a confirmed transaction the
+# Electrum-format merkle proof (/tx/<txid>/merkle-proof) folded
+# to the merkle root of the block header (/block/<hash>/header),
+# whose double-SHA256 must be the claimed block hash and whose
+# timestamp must be the claimed block time. Prevout scripts and
+# values are not in the raw transaction, so those stay endpoint
+# claims unless expected_inputs binds them to the agreement; an
+# unspent claim is an absence and no proof can bind it either --
+# corroboration is what stands there.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -177,6 +196,7 @@
 # same strict load the ledger and the oracle registry already
 # use; the endpoint counts as not answering, never as funded.
 
+import hashlib
 import json
 import time
 import urllib.request
@@ -1077,6 +1097,202 @@ def parse_outspends(payload, txid, output_count):
     return view
 
 
+
+def _dsha256(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+class _Reader:
+    """Bounds-checked cursor over raw transaction bytes."""
+
+    def __init__(self, raw, txid):
+        self.raw, self.txid, self.pos = raw, txid, 0
+
+    def take(self, count):
+        if count < 0 or self.pos + count > len(self.raw):
+            raise ChainViewError(
+                f"raw transaction for {self.txid} is truncated")
+        chunk = self.raw[self.pos:self.pos + count]
+        self.pos += count
+        return chunk
+
+    def u32(self):
+        return int.from_bytes(self.take(4), "little")
+
+    def varint(self):
+        first = self.take(1)[0]
+        if first < 0xFD:
+            return first
+        return int.from_bytes(
+            self.take({0xFD: 2, 0xFE: 4, 0xFF: 8}[first]), "little")
+
+    def varbytes(self):
+        return self.take(self.varint())
+
+
+def parse_raw_tx(raw_hex, txid):
+    """Parse /tx/<txid>/hex and bind it to the txid asked for.
+
+    The stripped serialization (marker/flag/witness removed,
+    original varint encodings preserved) must double-SHA256 to
+    exactly `txid`; anything else is a different transaction
+    than the one named, however exact its JSON payload reads.
+    Returns the canonical fields the payload must agree with:
+    version, locktime, inputs (outpoint + sequence, or coinbase),
+    outputs (script + value), size, and weight.
+    """
+    if not isinstance(raw_hex, str) or not raw_hex \
+            or len(raw_hex) % 2 or len(raw_hex) > 8_000_000 \
+            or any(c not in "0123456789abcdef" for c in raw_hex):
+        raise ChainViewError(f"bad raw transaction hex for {txid}")
+    raw = bytes.fromhex(raw_hex)
+    reader = _Reader(raw, txid)
+    version = reader.u32()
+    segwit = raw[4:6] == b"\x00\x01"
+    if segwit:
+        reader.take(2)
+    vin_start = reader.pos
+    input_count = reader.varint()
+    if not 1 <= input_count <= MAX_TX_IO:
+        raise ChainViewError(
+            f"raw transaction for {txid} has {input_count} inputs")
+    inputs = []
+    for _ in range(input_count):
+        prev_hash = reader.take(32)
+        prev_vout = reader.u32()
+        reader.varbytes()  # scriptSig: committed by the txid
+        sequence = reader.u32()
+        if prev_hash == b"\x00" * 32 and prev_vout == 0xFFFFFFFF:
+            inputs.append({"coinbase": True, "sequence": sequence})
+        else:
+            inputs.append({"txid": prev_hash[::-1].hex(),
+                           "vout": prev_vout,
+                           "sequence": sequence})
+    output_count = reader.varint()
+    if not 1 <= output_count <= MAX_TX_IO:
+        raise ChainViewError(
+            f"raw transaction for {txid} has {output_count} outputs")
+    outputs = []
+    for _ in range(output_count):
+        value = int.from_bytes(reader.take(8), "little",
+                               signed=True)
+        script = reader.varbytes()
+        if not 0 <= value <= MAX_MONEY_SATS \
+                or len(script) > 20_000:
+            raise ChainViewError(
+                f"bad raw output for {txid}: value {value}, "
+                f"script {len(script)} bytes")
+        outputs.append({"scriptpubkey": script.hex(),
+                        "value_sats": value})
+    vin_vout_end = reader.pos
+    if segwit:
+        witness_items = 0
+        for _ in range(input_count):
+            for _ in range(reader.varint()):
+                reader.varbytes()
+                witness_items += 1
+        if witness_items == 0:
+            # Segwit serialization with no witness at all is not
+            # a transaction consensus accepts.
+            raise ChainViewError(
+                f"raw transaction for {txid} carries the segwit "
+                "marker but no witness")
+    locktime = reader.u32()
+    if reader.pos != len(raw):
+        raise ChainViewError(
+            f"raw transaction for {txid} has trailing bytes")
+    stripped = raw[:4] + raw[vin_start:vin_vout_end] + raw[-4:]
+    if _dsha256(stripped)[::-1].hex() != txid:
+        raise ChainViewError(
+            f"raw transaction does not hash to {txid}; the "
+            "payload contents are not the named transaction")
+    return {"version": version, "locktime": locktime,
+            "inputs": inputs, "outputs": outputs,
+            "size": len(raw),
+            "weight": 3 * len(stripped) + len(raw)}
+
+
+def _bind_raw_tx(view, raw_hex, txid):
+    """The JSON payload must describe the raw transaction exactly."""
+    raw = parse_raw_tx(raw_hex, txid)
+    for field in ("version", "locktime", "size", "weight"):
+        if view[field] != raw[field]:
+            raise ChainViewError(
+                f"payload {field} {view[field]} != raw "
+                f"transaction {raw[field]} for {txid}")
+    if len(view["inputs"]) != len(raw["inputs"]) \
+            or len(view["outputs"]) != len(raw["outputs"]):
+        raise ChainViewError(
+            f"payload input/output count != raw transaction "
+            f"for {txid}")
+    for claimed, actual in zip(view["inputs"], raw["inputs"]):
+        if bool(claimed.get("coinbase")) \
+                != bool(actual.get("coinbase")) \
+                or claimed["sequence"] != actual["sequence"] \
+                or (not actual.get("coinbase") and (
+                    claimed["txid"] != actual["txid"]
+                    or claimed["vout"] != actual["vout"])):
+            raise ChainViewError(
+                f"payload input {claimed!r} != raw transaction "
+                f"input {actual!r} for {txid}")
+    for claimed, actual in zip(view["outputs"], raw["outputs"]):
+        if claimed["scriptpubkey"] != actual["scriptpubkey"] \
+                or claimed["value_sats"] != actual["value_sats"]:
+            raise ChainViewError(
+                f"payload output {claimed!r} != raw transaction "
+                f"output {actual!r} for {txid}")
+
+
+def verify_inclusion(txid, status, proof, header_hex):
+    """Fold the merkle proof to the claimed block's header root.
+
+    The header must hash to the claimed block hash and carry the
+    claimed block time; the Electrum-format branch (display-order
+    hashes, position LSB-first) must fold the txid to that
+    header's merkle root at the claimed height. Returns the
+    inclusion record both endpoints must agree on.
+    """
+    if not isinstance(proof, dict) \
+            or set(proof) != {"block_height", "merkle", "pos"} \
+            or proof["block_height"] != status["block_height"] \
+            or not isinstance(proof["merkle"], list) \
+            or len(proof["merkle"]) > 32 \
+            or any(not _is_hex64(h) for h in proof["merkle"]) \
+            or not _is_int(proof["pos"], 0,
+                           (1 << len(proof["merkle"])) - 1):
+        raise ChainViewError(
+            f"bad merkle proof for {txid}: {proof!r}")
+    if not isinstance(header_hex, str) or len(header_hex) != 160 \
+            or any(c not in "0123456789abcdef" for c in header_hex):
+        raise ChainViewError(
+            f"bad block header for {txid}: {header_hex!r}")
+    header = bytes.fromhex(header_hex)
+    if _dsha256(header)[::-1].hex() != status["block_hash"]:
+        raise ChainViewError(
+            f"block header does not hash to "
+            f"{status['block_hash']} for {txid}")
+    if int.from_bytes(header[68:72], "little") \
+            != status["block_time"]:
+        raise ChainViewError(
+            f"block header timestamp != claimed block time "
+            f"for {txid}")
+    node = bytes.fromhex(txid)[::-1]
+    pos = proof["pos"]
+    for sibling_hex in proof["merkle"]:
+        sibling = bytes.fromhex(sibling_hex)[::-1]
+        node = _dsha256(sibling + node) if pos & 1 \
+            else _dsha256(node + sibling)
+        pos >>= 1
+    if node != header[36:68]:
+        raise ChainViewError(
+            f"merkle proof for {txid} does not fold to the "
+            f"root of block {status['block_hash']}; the "
+            "transaction is not proven in that block")
+    return {"block_height": status["block_height"],
+            "pos": proof["pos"],
+            "merkle_root": header[36:68][::-1].hex()}
+
+
 def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
               require_unspent_vout=None, expected_output=None,
               expected_outputs=None, expected_inputs=None,
@@ -1235,8 +1451,11 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
-            if "/block-height/" in url:
+            if "/block-height/" in url or url.endswith("/header"):
                 return _fetch_text(url)
+            if url.endswith("/hex"):
+                return _fetch_text(
+                    url, max_bytes=2 * 4_000_000 + 1024)
             cap = MAX_TX_RESPONSE_BYTES if "/tx/" in url \
                 else MAX_RESPONSE_BYTES
             return _fetch_json(url, max_bytes=cap)
@@ -1244,6 +1463,15 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     for label, base in endpoints:
         try:
             view = parse_tx(fetch(f"{base}/tx/{txid}"), txid)
+            _bind_raw_tx(view, fetch(f"{base}/tx/{txid}/hex"),
+                         txid)
+            view["inclusion"] = (
+                verify_inclusion(
+                    txid, view["status"],
+                    fetch(f"{base}/tx/{txid}/merkle-proof"),
+                    fetch(f"{base}/block/"
+                          f"{view['status']['block_hash']}/header"))
+                if view["status"]["confirmed"] else None)
             view["outspends"] = parse_outspends(
                 fetch(f"{base}/tx/{txid}/outspends"), txid,
                 len(view["outputs"]))

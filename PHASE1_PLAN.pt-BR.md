@@ -868,6 +868,31 @@ na ponta 335146 retornando o mesmo hash da melhor cadeia
 para essa altura, as duas carteiras do SFD corroboradas em 0
 sats, exit 3 — o bloqueio do faucet continua o mesmo.
 
+Vínculo de conteúdo e inclusão entrou em 2026-12-14 (1 teste
+WP4 a mais, 86 no total): a ancestralidade amarrava o hash do
+bloco, mas a transação em si era pura alegação — um txid
+inventado carregando exatamente os inputs, saídas e cabeçalho
+combinados, "confirmado" sob um hash real da melhor cadeia, lia
+pronto, porque o conteúdo nunca era hasheado e nenhuma prova de
+inclusão era checada (reproduzido). O `tx_status` agora busca a
+transação bruta (`/tx/<txid>/hex`): a serialização sem witness
+precisa dar, em double-SHA256, o txid pedido e carregar
+exatamente versão, locktime, inputs, saídas, tamanho e peso que
+o payload JSON alega. Uma transação confirmada também precisa
+trazer a prova de Merkle no formato Electrum
+(`/tx/<txid>/merkle-proof`) fechando na raiz de Merkle do
+cabeçalho do bloco (`/block/<hash>/header`), cujo double-SHA256
+é o hash de bloco alegado e cujo timestamp é o horário de bloco
+alegado. Scripts/valores dos prevouts não estão na transação
+bruta e continuam alegações do endpoint, salvo quando
+`expected_inputs` os amarra; uma alegação de "não gasto" é uma
+ausência que prova nenhuma amarra, então ali vale a
+corroboração. Checagem ao vivo em 2026-12-14: a coinbase e a
+última transação (posição 330 de 331) do bloco Signet 335148
+leram corroboradas e prontas nos dois endpoints; as duas
+carteiras do SFD seguem corroboradas em 0 sats (ponta 335149),
+exit 3 — o bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
