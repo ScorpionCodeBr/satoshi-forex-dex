@@ -297,6 +297,126 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertEqual(state["vaults"]["USD"]["status"],
                          "cet-completed-awaiting-broadcast")
 
+    def _mark_funding_verified(self):
+        import json
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        record = state["vaults"]["USD"]
+        record["status"] = "funding-verified-awaiting-broadcast"
+        record["funding_tx_hex"] = "deadbeef"
+        path.write_text(json.dumps(state))
+
+    def test_broadcast_funding_gates_and_records(self):
+        import json
+        # Before record-funding it refuses without posting.
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.broadcast(self.run_dir, currency="USD",
+                          what="funding",
+                          post_fn=lambda *a: 1 / 0)
+        self._mark_funding_verified()
+        seen = []
+
+        def ok(url, tx_hex):
+            seen.append((url, tx_hex))
+            return 200, self.record["funding_txid"] + "\n"
+
+        record = wp5.broadcast(self.run_dir, currency="USD",
+                               what="funding", post_fn=ok)
+        self.assertEqual(seen[0][1], "deadbeef")
+        self.assertTrue(seen[0][0].endswith("/signet/api/tx"))
+        self.assertEqual(record["funding_broadcast_via"],
+                         "blockstream.info")
+        self.assertFalse(record["funding_broadcast_already_known"])
+        # Broadcast records, never confirms: status is untouched
+        # until confirm-funding's bound chain read.
+        self.assertEqual(record["status"],
+                         "funding-verified-awaiting-broadcast")
+        # Re-post after an unknown outcome: Core's already-known
+        # 400 is a recording, not a failure.
+        record = wp5.broadcast(
+            self.run_dir, currency="USD", what="funding",
+            post_fn=lambda url, tx: (
+                400, "sendrawtransaction RPC error: "
+                     "txn-already-in-mempool"))
+        self.assertTrue(record["funding_broadcast_already_known"])
+        # A definitive rejection and a 200 naming another txid
+        # both refuse and record nothing new.
+        before = json.loads(
+            (self.run_dir / "state.json").read_text())
+        for answer in ((400, "bad-txns-inputs-missingorspent"),
+                       (200, "00" * 32)):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.broadcast(self.run_dir, currency="USD",
+                              what="funding",
+                              post_fn=lambda url, tx, a=answer: a)
+        after = json.loads((self.run_dir / "state.json").read_text())
+        self.assertEqual(before, after)
+        # Once confirmed, a repeat returns the recording, no post.
+        self._mark_status("funding-confirmed")
+        record = wp5.broadcast(self.run_dir, currency="USD",
+                               what="funding",
+                               post_fn=lambda *a: 1 / 0)
+        self.assertEqual(record["status"], "funding-confirmed")
+
+    def test_broadcast_transport_failure_tries_next_endpoint(self):
+        self._mark_funding_verified()
+        calls = []
+
+        def flaky(url, tx_hex):
+            calls.append(url)
+            if len(calls) == 1:
+                raise OSError("timed out")
+            return 200, self.record["funding_txid"]
+
+        record = wp5.broadcast(self.run_dir, currency="USD",
+                               what="funding", post_fn=flaky)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(record["funding_broadcast_via"],
+                         "mempool.space")
+        # No answer anywhere: outcome unknown, nothing recorded.
+        self._mark_funding_verified()
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.broadcast(
+                self.run_dir, currency="USD", what="funding",
+                post_fn=lambda url, tx: (_ for _ in ()).throw(
+                    OSError("down")))
+
+    def test_broadcast_cet_and_refund_gates(self):
+        # CET before complete, refund before funding-confirmed:
+        # both refuse without posting.
+        for what in ("cet", "refund"):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.broadcast(self.run_dir, currency="USD",
+                              what=what, post_fn=lambda *a: 1 / 0,
+                              now=2_000_000_000)
+        self._mark_funding_confirmed()
+        # Refund before its locktime refuses; at the locktime it
+        # posts the recorded refund hex.
+        locktime = self.record["maturity"] + wp5.REFUND_GRACE_SECONDS
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.broadcast(self.run_dir, currency="USD",
+                          what="refund", post_fn=lambda *a: 1 / 0,
+                          now=locktime - 1)
+        seen = []
+        record = wp5.broadcast(
+            self.run_dir, currency="USD", what="refund",
+            post_fn=lambda url, tx: seen.append(tx) or (
+                200, self.record["refund_txid"]),
+            now=locktime)
+        self.assertEqual(seen, [self.record["refund_tx_hex"]])
+        self.assertIn("refund_broadcast_at", record)
+        # CET posts only after complete, with the recorded hex.
+        result = wp5.complete(
+            self.run_dir, currency="USD",
+            p1_cents=int(self.record["p0_cents"] * 1.10),
+            oracle_secret=ORACLE_SECRET)
+        record = wp5.broadcast(
+            self.run_dir, currency="USD", what="cet",
+            post_fn=lambda url, tx: (200, result["cet"]["cet_txid"]))
+        self.assertIn("cet_broadcast_at", record)
+        self.assertEqual(record["status"],
+                         "cet-completed-awaiting-broadcast")
+
     def test_floor_settlement_refuses_before_the_burn(self):
         self._mark_funding_confirmed()
         p1 = self.record["p0_cents"] // 2

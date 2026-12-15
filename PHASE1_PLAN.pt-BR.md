@@ -1607,7 +1607,20 @@ e valores da grade na saída -- parcela do HP menos a taxa da
 CET -- cabeçalho/sequence exatos; expectativas derivadas do
 setup e do payout) e só então marca o cofre como
 `cet-confirmed`; repetições de `complete`/`confirm-funding`
-seguem idempotentes depois da liquidação (14 testes WP5).
+seguem idempotentes depois da liquidação. A transmissão em si
+ainda era um POST ad-hoc do operador com hex copiado do estado:
+nada a registrava, um re-POST depois de um resultado
+desconhecido expunha o 400 already-known do Core como falha
+seca, e nada impedia transmitir o reembolso antes do locktime
+ou um financiamento que não passou pelo `record-funding`. O
+`wp5.py broadcast --what funding|cet|refund` agora transmite só
+o hex registrado, a partir do status que prova que seu gate
+passou (reembolso em/depois de maturidade+carência), registra
+quando/via/already-known sem mudar o status do cofre (só as
+leituras vinculadas confirmam), para em qualquer resposta HTTP
+em vez de contornar uma rejeição ou aprovação pendente, e só
+muda para o próximo endpoint numa falha de transporte (17
+testes WP5).
 Próximo:
 transmitir, confirm-funding, construir o SATEUR contra o
 troco do

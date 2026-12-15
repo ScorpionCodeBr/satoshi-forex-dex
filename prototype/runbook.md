@@ -191,8 +191,12 @@ bitcoin-cli -signet combinepsbt '[...]'   # then finalizepsbt
 python3 wp5.py record-funding --currency USD --tx-hex <finalized hex>
 # verifies the finalized tx against the agreed setup (exact
 # inputs/outputs/fees, every witness) and marks it verified/
-# awaiting broadcast (not broadcast); then broadcast via public
-# API, wait for confirmation, and record it:
+# awaiting broadcast (not broadcast); then broadcast the
+# recorded hex (status-gated; an already-known 400 on a re-post
+# after an unknown outcome records instead of failing; the POST
+# never confirms -- only the bound read below does), wait for
+# confirmation, and record it:
+python3 wp5.py broadcast --currency USD --what funding
 python3 wp5.py confirm-funding --currency USD
 # bound corroborated chain read (quorum, confirmed, complete
 # input/output sets, header/sequences exact, vout 0 unspent;
@@ -206,7 +210,12 @@ python3 wp5.py complete --currency USD --p1-cents <settlement twap>
 # completed CET hex; broadcast it, wait for confirmation, and
 # record settlement -- a completed-but-never-broadcast CET (or a
 # refund spend instead) is not settled:
+python3 wp5.py broadcast --currency USD --what cet
 python3 wp5.py confirm-cet --currency USD
+# refund exit (oracle never attests / price outside the grid):
+# broadcast --what refund refuses before maturity + 1 day
+# (the refund locktime) and against an unconfirmed or settled
+# vault
 # bound corroborated chain read (quorum, confirmed, the single
 # funding outpoint in, user/HP payout scripts and grid amounts
 # out -- HP share minus the CET fee -- header/sequence exact;

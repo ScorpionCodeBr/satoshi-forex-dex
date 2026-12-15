@@ -13,10 +13,12 @@ the collateral the wallets actually hold -- the payout math is
 scale-invariant (simulate.py), only the amounts change. This
 driver computes that scale, builds each vault's pre-broadcast
 setup through the Rust `wp5_setup` binary (funding PSBT, pre-signed
-CET grid, signed refund), and completes the attested CET at
-settlement. It broadcasts nothing: wallet signing
-(`walletprocesspsbt`) and broadcast stay explicit operator steps
-in runbook.md section 5, verified with `cli.py chain-tx`.
+CET grid, signed refund), completes the attested CET at
+settlement, and broadcasts each recorded transaction only through
+the explicit `broadcast` subcommand (wallet signing,
+`walletprocesspsbt`, stays an operator step in runbook.md
+section 5; confirmation is proven by the bound chain reads, not
+by the broadcast POST).
 
 State (party secrets, oracle nonce secrets, announcements, setup
 files, used-nonce registry) lives outside the repo, default
@@ -29,6 +31,8 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -546,6 +550,139 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
     return record
 
 
+# Core's answers when the same signed tx is POSTed again -- the
+# documented resolution after a broadcast whose outcome is unknown
+# (timeout, dropped connection): the node already has it, in its
+# mempool or in a block. Only these markers on an HTTP 400 count
+# as already-known; any other 400 is a definitive rejection.
+ALREADY_KNOWN_MARKERS = (
+    "txn-already-in-mempool",
+    "already in block chain",
+    '"code":-27',
+    '"code": -27',
+)
+
+
+def _post_tx(url, tx_hex):
+    """POST one raw tx to an Esplora endpoint; (status, body).
+
+    HTTP answers return normally (including 400 rejections);
+    transport failures raise OSError so the caller can try the
+    next endpoint -- the same signed tx is idempotent to re-POST.
+    """
+    request = urllib.request.Request(
+        url, data=tx_hex.encode(), method="POST",
+        headers={"User-Agent": chainview.FETCH_USER_AGENT,
+                 "Content-Type": "text/plain"})
+    try:
+        with urllib.request.urlopen(request, timeout=30) as resp:
+            return resp.status, resp.read(8192).decode(
+                "utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read(8192).decode("utf-8", "replace")
+
+
+def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
+    """Broadcast one recorded transaction (funding/CET/refund).
+
+    Until now broadcast was an ad-hoc operator POST of hex copied
+    out of state: nothing recorded that it happened, a re-POST
+    after an unknown outcome surfaced Core's already-known 400
+    as a bare failure, and nothing stopped posting the refund
+    before its locktime or a funding tx that had not passed
+    `record-funding`. This command posts only the hex recorded
+    in state, only from the status that proves its gate passed
+    (funding verified, CET completed, refund at/after
+    maturity+grace against a confirmed funding), and records
+    when/via which endpoint -- but never changes the vault
+    status: only the bound corroborated reads (`confirm-funding`
+    / `confirm-cet`) prove confirmation, a lying or mistaken
+    endpoint can record a broadcast, never settle a vault. An
+    HTTP answer stops the attempt (a rejection or a pending
+    approval on one endpoint is not rerouted around); only a
+    transport failure (no answer) moves to the next endpoint,
+    which is safe because re-posting the same signed tx is
+    idempotent and Core's already-known answer is recorded as
+    such. Repeating after confirmation returns the recording
+    without posting."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    status = record.get("status")
+    if what == "funding":
+        if status in ("funding-confirmed",
+                      "cet-completed-awaiting-broadcast",
+                      "cet-confirmed"):
+            return record
+        if status != "funding-verified-awaiting-broadcast" \
+                or not record.get("funding_tx_hex"):
+            raise Wp5Error(
+                f"{currency} funding is not verified (status "
+                f"{status}); run record-funding before broadcast")
+        txid, tx_hex = record["funding_txid"], \
+            record["funding_tx_hex"]
+    elif what == "cet":
+        if status == "cet-confirmed":
+            return record
+        if status != "cet-completed-awaiting-broadcast":
+            raise Wp5Error(
+                f"{currency} CET is not completed (status "
+                f"{status}); run complete before broadcast")
+        txid = record["cet"]["cet_txid"]
+        tx_hex = record["cet"]["cet_tx_hex"]
+    elif what == "refund":
+        if status not in ("funding-confirmed",
+                          "cet-completed-awaiting-broadcast"):
+            raise Wp5Error(
+                f"{currency} refund needs a confirmed, unsettled "
+                f"vault (status {status}); refusing")
+        locktime = record["maturity"] + REFUND_GRACE_SECONDS
+        now = int(time.time()) if now is None else now
+        if now < locktime:
+            raise Wp5Error(
+                f"{currency} refund is timelocked until "
+                f"{locktime} (now {now}); a node would reject it "
+                "as non-final, refusing to post early")
+        txid, tx_hex = record["refund_txid"], record["refund_tx_hex"]
+    else:
+        raise Wp5Error(f"unknown broadcast target {what!r}")
+    post = post_fn or _post_tx
+    failures = []
+    for name, base in chainview.ENDPOINTS:
+        try:
+            code, body = post(f"{base}/tx", tx_hex)
+        except OSError as exc:
+            failures.append(f"{name}: {exc}")
+            continue
+        already_known = code == 400 and any(
+            marker in body.lower()
+            for marker in ALREADY_KNOWN_MARKERS)
+        if code == 200 and body.strip() != txid:
+            raise Wp5Error(
+                f"{name} answered 200 with {body.strip()[:80]!r}, "
+                f"not the recorded {what} txid {txid}; outcome "
+                "unknown, nothing recorded -- check the chain "
+                "before retrying")
+        if code != 200 and not already_known:
+            raise Wp5Error(
+                f"{name} rejected the {what} broadcast: HTTP "
+                f"{code} {body.strip()[:300]!r}; nothing recorded")
+        record.update({
+            f"{what}_broadcast_at": int(time.time()),
+            f"{what}_broadcast_via": name,
+            f"{what}_broadcast_already_known": already_known,
+        })
+        _save_state(state_path, state)
+        return record
+    raise Wp5Error(
+        f"no endpoint answered the {what} broadcast "
+        f"({'; '.join(failures)}); outcome unknown, nothing "
+        "recorded -- re-posting the same signed tx is safe")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="SFD WP5 Signet acceptance driver")
@@ -584,6 +721,13 @@ def main(argv=None):
         help="record corroborated on-chain CET confirmation "
              "(settled)")
     k.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    b = sub.add_parser(
+        "broadcast",
+        help="broadcast a recorded funding/CET/refund tx "
+             "(status-gated, idempotent re-post)")
+    b.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    b.add_argument("--what", choices=["funding", "cet", "refund"],
+                   required=True)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "plan":
@@ -608,9 +752,12 @@ def main(argv=None):
         elif args.cmd == "complete":
             result = complete(args.run_dir, currency=args.currency,
                               p1_cents=args.p1_cents)
-        else:
+        elif args.cmd == "confirm-cet":
             result = confirm_cet(args.run_dir,
                                  currency=args.currency)
+        else:
+            result = broadcast(args.run_dir, currency=args.currency,
+                               what=args.what)
     except (Wp5Error, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

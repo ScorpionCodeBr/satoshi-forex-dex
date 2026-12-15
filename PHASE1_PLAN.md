@@ -1440,7 +1440,19 @@ payout scripts and grid amounts out -- HP share minus the CET
 fee -- header/sequence exact; expectations derived from the
 setup and payout) and only then marks the vault
 `cet-confirmed`; `complete`/`confirm-funding` repeats stay
-idempotent after settlement (14 WP5 tests). Next:
+idempotent after settlement. Broadcast itself was still an
+ad-hoc operator POST of hex copied out of state: nothing
+recorded it, a re-POST after an unknown outcome surfaced
+Core's already-known 400 as a bare failure, and nothing stopped
+posting the refund before its locktime or a funding tx that had
+not passed `record-funding`. `wp5.py broadcast --what
+funding|cet|refund` now posts only the recorded hex from the
+status that proves its gate passed (refund at/after
+maturity+grace), records when/via/already-known without
+changing the vault status (only the bound reads confirm), stops
+on any HTTP answer instead of rerouting around a rejection or
+pending approval, and moves to the next endpoint only on a
+transport failure (17 WP5 tests). Next:
 broadcast, confirm-funding, build SATEUR against
 the funding change, settle
 both on one oracle round, confirm-cet each, WP6 cross check,
