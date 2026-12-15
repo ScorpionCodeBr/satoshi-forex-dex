@@ -2404,8 +2404,10 @@ WP5/WP6 on chain plus a second operator repeating them.
   secret; a bad deal aborts, there is no complaint round yet) and
   two-round signing with binding factors whose aggregate is an
   ordinary BIP340 signature under the tier's x-only group key over
-  the SHA-256 of the round bytes, so CET adaptor points and v2
-  verification need no threshold-aware code. Per-share verification
+  the SHA-256 of the round bytes, so v2 round verification needs
+  no threshold-aware code. (Correction, same day: it does not
+  complete a pre-signed CET — see the threshold DLC bullet below.)
+  Per-share verification
   gives identifiable abort; nonce pairs are single-use and burned
   after round two (reuse across challenges would leak the share).
   Any 5 of the normal tier and any 6 of the stress tier sign; the
@@ -2413,6 +2415,34 @@ WP5/WP6 on chain plus a second operator repeating them.
   nothing under the normal key; below-threshold shares cannot
   aggregate into a verifying signature. In-process prototype only:
   no network transport between oracle operators yet.
+- Phase 2 threshold DLC attestation / per-tier CET grids
+  (2026-12-15): `prototype/oracle/threshold_dlc.py`. Premise, and a
+  correction: a FROST aggregate signature cannot complete a
+  pre-signed CET, because its binding factors make the aggregate
+  nonce depend on the message and the signer subset, so it can
+  never be the nonce point R announced before funding from which
+  every adaptor point T_m = R + e_m*P is derived. The fix
+  threshold-shares both secrets: per tier, one DKG for the tier
+  key and a second, fresh per vault event, for the event nonce k
+  (nobody holds either). The announcement publishes both even-y
+  points, so each tier derives its own 301-point CET grid for the
+  same vault (normal and stress grids are disjoint; four distinct
+  key/nonce points, pinned together under `oracle_set_id`), and
+  attestation shares z_i = lambda_i*(k_i + e_m*x_i) sum to
+  s_m = k + e_m*x, which completes exactly that tier's CET for
+  that outcome and also verifies as a BIP340 signature under the
+  tier key. Per-share verification gives identifiable abort;
+  each signer's nonce share burns on first use (a second share
+  under one event nonce leaks the key share, so the one-shot
+  discipline is load-bearing); below-threshold sets refuse before
+  the burn; a normal attestation completes no stress CET and vice
+  versa; a FROST round signature over the outcome message is
+  tested to complete no CET. Honest limits: in-process only, no
+  operator transport or DKG complaint round, announcement
+  unsigned (parties pin it in the vault terms), stress tier still
+  a booking rule rather than an L1 lock, and the Rust crate does
+  not carry two grids per vault yet. 8 offline tests
+  (`prototype/oracle/tests/test_threshold_dlc.py`).
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

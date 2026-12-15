@@ -7,8 +7,12 @@
 # (every participant deals, no trusted dealer, no participant ever
 # holds the group secret) and two-round FROST signing with binding
 # factors (RFC 9591 shape) whose aggregate is an ordinary BIP340
-# signature under the tier's x-only group key, so CET adaptor points
-# and v2 verification need no threshold-aware code.
+# signature under the tier's x-only group key, so v2 round
+# verification needs no threshold-aware code. It does NOT complete
+# a pre-signed CET: the binding factors make the aggregate nonce
+# message-dependent, so it cannot be the pre-announced DLC event
+# nonce. That half is threshold_dlc.py (threshold-shared event
+# nonce, per-tier CET grids).
 #
 # Prototype only: in-process participants, no network transport, no
 # complaint round (a bad deal is detected and aborts the DKG, it is

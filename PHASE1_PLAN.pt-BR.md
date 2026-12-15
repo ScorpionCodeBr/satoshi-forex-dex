@@ -2686,8 +2686,10 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   aborta, ainda não há rodada de reclamação) e assinatura em duas
   rodadas com fatores de ligação cujo agregado é uma assinatura
   BIP340 comum sob a chave de grupo x-only do tier, sobre o
-  SHA-256 dos bytes da rodada, então pontos adaptadores de CET e a
-  verificação v2 não precisam de código ciente de limiar. A
+  SHA-256 dos bytes da rodada, então a verificação da rodada v2
+  não precisa de código ciente de limiar. (Correção, mesmo dia:
+  ela não completa uma CET pré-assinada — ver o item de DLC de
+  limiar abaixo.) A
   verificação por share dá abort identificável; pares de nonce são
   de uso único e queimados após a segunda rodada (reuso entre
   desafios vazaria o share). Quaisquer 5 do tier normal e quaisquer
@@ -2696,6 +2698,37 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   abaixo do limiar não agregam em assinatura que verifica.
   Protótipo só em processo: ainda sem transporte de rede entre
   operadores de oráculo.
+- Atestação DLC de limiar / grades de CET por tier da Fase 2
+  (2026-12-15): `prototype/oracle/threshold_dlc.py`. Premissa, e
+  uma correção: uma assinatura agregada FROST não completa uma
+  CET pré-assinada, porque seus fatores de ligação fazem o nonce
+  agregado depender da mensagem e do subconjunto de assinantes,
+  então ele nunca pode ser o ponto de nonce R anunciado antes do
+  financiamento, do qual todo ponto adaptador T_m = R + e_m*P é
+  derivado. A correção compartilha os dois segredos por limiar:
+  por tier, um DKG para a chave do tier e um segundo, novo a cada
+  evento de cofre, para o nonce do evento k (ninguém detém
+  nenhum dos dois). O anúncio publica os dois pontos even-y,
+  então cada tier deriva sua própria grade de 301 CETs para o
+  mesmo cofre (as grades normal e de estresse são disjuntas;
+  quatro pontos distintos de chave/nonce, fixados juntos sob
+  `oracle_set_id`), e shares de atestação
+  z_i = lambda_i*(k_i + e_m*x_i) somam s_m = k + e_m*x, que
+  completa exatamente a CET daquele tier para aquele outcome e
+  também verifica como assinatura BIP340 sob a chave do tier. A
+  verificação por share dá abort identificável; o share de nonce
+  de cada assinante queima no primeiro uso (um segundo share sob
+  um nonce de evento vaza o share da chave, então a disciplina
+  de uso único é estrutural); conjuntos abaixo do limiar recusam
+  antes da queima; uma atestação normal não completa CET de
+  estresse e vice-versa; uma assinatura de rodada FROST sobre a
+  mensagem do outcome é testada não completando CET alguma.
+  Limites honestos: só em processo, sem transporte entre
+  operadores nem rodada de reclamação no DKG, anúncio sem
+  assinatura (as partes o fixam nos termos do cofre), tier de
+  estresse ainda regra de registro e não trava em L1, e o crate
+  Rust ainda não carrega duas grades por cofre. 8 testes offline
+  (`prototype/oracle/tests/test_threshold_dlc.py`).
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
