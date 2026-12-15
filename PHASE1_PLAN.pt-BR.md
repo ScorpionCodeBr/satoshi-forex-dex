@@ -3210,6 +3210,53 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   forwards e o AMM ainda não ligados. Resta: fatias de
   forwards/AMM e as decisões de destinatário das taxas e de
   taxa da rolagem. 6 testes novos.
+- Fase 2 AMM híbrido emulado (2026-12-15): o híbrido da
+  seção 4.5 decidido em 2026-12-07 agora existe como código
+  (novo `prototype/amm.py`), enquanto as rolagens on-chain
+  do WP6 esperam o vencimento de 2026-12-22. Um pool por
+  par, só centavos inteiros, taxa do oráculo como racional
+  exato (centavos da moeda de cotação por centavo da moeda
+  base). O sub-pool CL -- uma posição estilo Uniswap v3
+  sobre [centro / (1 + r), centro * (1 + r)] -- preenche
+  primeiro, até a borda da faixa e não além (a parada dura
+  contra fluxo tóxico); o restante vai para o sub-pool
+  stableswap estilo Curve (saldos escalados pelo preço,
+  Newton em Decimal, como no simulate.py). Um swap é cotado
+  inteiro primeiro e é atômico: se os pools combinados não
+  conseguem preenchê-lo ou a saída líquida fica abaixo do
+  mínimo do chamador, ele levanta erro e não muda nada --
+  essa recusa é a entrega para o backstop de mint/redeem,
+  que não é ligado ao AMM nesta fatia. A taxa de 0,05% sai
+  da saída bruta, com floor, para um saldo de taxas
+  registrado por moeda, sem divisão entre destinatários
+  (decisão aberta da Fase 2). A amplificação A do
+  stableswap e a faixa do CL em bps são parâmetros
+  obrigatórios do construtor, sem padrões: A=100/A=1000 e
+  10 bps são valores do shoot-out, não valores adotados.
+  `recentre(nova taxa)` rebalanceia as reservas do CL para
+  o novo centro preservando o valor do pool na nova taxa,
+  com a poeira de arredondamento em floor para as taxas da
+  moeda de cotação, de modo que valor nunca é criado; a
+  guarda real de saque/redepósito com taxas acima do custo
+  (precedente Curve CryptoSwap) não está decidida e nenhuma
+  é inventada. Conferência contra a seção 4.5, replicando
+  o pool do shoot-out por sub-pool: slippage do CL de
+  0,111 bp em 10.000 EUR e 1,080 bp em 100.000 EUR;
+  stableswap de 1,083 bp com A=100 e 0,111 bp com A=1000
+  (tabela: 0,11 / 1,08 / 1,08 / 0,11 bp). O journal
+  registra os termos de gênese mais swaps/recentres
+  encadeados por hash; `from_dict` repete recalculando
+  cada valor, de modo que valor ou taxa forjados falham ao
+  carregar mesmo com os hashes recalculados. Limites
+  honestos: saldos de livro-razão em um processo, sem
+  rollup, token ou fundos reais; uma única posição CL (a
+  liquidez real fragmentada é pior, seção 4.5); a taxa do
+  oráculo é fornecida pelo chamador, ainda não ligada às
+  rodadas de atestação registradas; cotas de LP e
+  depósito/saque ainda não existem; o backstop de
+  mint/redeem não está ligado. Resta: ligar a taxa às
+  rodadas registradas, ligar o backstop, forwards e as
+  decisões de divisão de taxas/A/faixa. 18 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

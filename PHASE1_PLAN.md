@@ -2869,6 +2869,47 @@ WP5/WP6 on chain plus a second operator repeating them.
   booking stays policy not an L1 lock, one keeper, forwards
   and the AMM still not wired. Remaining: forwards/AMM slices
   and the fee-recipient/roll-fee decisions. 6 new tests.
+- Phase 2 emulated hybrid AMM (2026-12-15): the section 4.5
+  hybrid decided 2026-12-07 now exists as code (new
+  `prototype/amm.py`), while WP6 on-chain rolls wait for the
+  2026-12-22 maturity. One pool per pair, integer cents only,
+  oracle rate an exact rational (quote cents per base cent).
+  The CL sub-pool -- one Uniswap-v3-style position over
+  [centre / (1 + r), centre * (1 + r)] -- fills first, up to
+  the range edge and no further (the hard stop against toxic
+  flow); the remainder routes to the Curve-style stableswap
+  sub-pool (price-scaled balances, Decimal Newton, as in
+  simulate.py). A swap is quoted whole first and is atomic:
+  if the combined pools cannot fill it or the net output is
+  below the caller's minimum, it raises and mutates nothing
+  -- that refusal is the handoff to the mint/redeem backstop,
+  which is not wired into the AMM in this slice. The 0.05%
+  fee comes off the gross output, floored, into a recorded
+  fee balance per currency with no recipient split (open
+  Phase 2 decision). The stableswap amplification A and the
+  CL range in bps are required constructor parameters with
+  no defaults: A=100/A=1000 and 10 bps are shoot-out values,
+  not adopted ones. `recentre(new rate)` rebalances the CL
+  reserves to the new centre preserving pool value at the
+  new rate, rounding dust floored into the quote fee balance
+  so value is never created; the real withdraw/redeposit
+  fees-exceed-cost guard (Curve CryptoSwap precedent) is not
+  decided and none is invented. Cross-check against
+  section 4.5, replicating the shoot-out pool per sub-pool:
+  CL slippage 0.111 bp at 10,000 EUR and 1.080 bp at
+  100,000 EUR; stableswap 1.083 bp at A=100 and 0.111 bp at
+  A=1000 (table: 0.11 / 1.08 / 1.08 / 0.11 bp). The journal
+  records genesis terms plus hash-chained swaps/recentres;
+  `from_dict` replays recomputing every amount, so a forged
+  amount or fee fails to load even with hashes recomputed.
+  Honest limits: one-process ledger balances, no rollup,
+  token or real funds; a single CL position (real fragmented
+  liquidity is worse, section 4.5); the oracle rate is
+  caller-supplied, not yet bound to booked attestation
+  rounds; LP shares and deposit/withdraw do not exist yet;
+  the mint/redeem backstop is not wired. Remaining: bind the
+  rate to booked rounds, wire the backstop, forwards, and
+  the fee-split/A/range decisions. 18 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

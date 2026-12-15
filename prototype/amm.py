@@ -1,0 +1,663 @@
+# SFD Phase 2 emulated hybrid AMM (whitepaper section 4.5).
+#
+# Why this module exists. The hybrid AMM design was decided by
+# the project owner on 2026-12-07 (WHITEPAPER.md section 4.5,
+# on the simulate.py shoot-out evidence): oracle-re-centred
+# concentrated liquidity (CL) as the primary execution path --
+# cheapest in range, with a hard stop against toxic flow -- a
+# Curve-style stableswap pool as fallback for trades larger
+# than the CL range, and the mint/redeem path (section 4.1,
+# engine.py) as the final backstop. Until now that design was
+# simulation numbers and prose; this module is the emulated
+# pool itself, under the only-us-and-code rule.
+#
+# The pool, for one currency pair (base, quote):
+# - The oracle rate is an exact rational, rate_num / rate_den
+#   quote cents per base cent (EUR/USD 1.08 is 108/100). It is
+#   the CL range centre and the stableswap peg scaling.
+# - The CL sub-pool is one Uniswap-v3-style position over the
+#   range [centre / (1 + r), centre * (1 + r)] with
+#   r = cl_range_bps / 10000, matching simulate.py
+#   (PA = ORACLE / 1.001, PB = ORACLE * 1.001 at 10 bps). It
+#   fills only up to the range edge -- the hard stop -- and
+#   any remainder routes to the stableswap sub-pool.
+# - The stableswap sub-pool is the Curve invariant over
+#   price-scaled balances (base scaled by the oracle rate, as
+#   in simulate.py), solved by Newton iteration in Decimal.
+# - A swap routes CL first, remainder stableswap, and is
+#   atomic: it is quoted in full first, and if the combined
+#   pools cannot fill it or the net output is below the
+#   caller's minimum, AmmError is raised and nothing mutates
+#   (no partial fill). That refusal is the handoff point to
+#   the mint/redeem backstop; wiring the engine in as that
+#   backstop is a later slice, not done here.
+# - The swap fee is 0.05% (5 bps, section 4.2), taken from the
+#   gross output, floored, and credited to a recorded fee
+#   balance in the output currency. How fees split between
+#   recipients is an open Phase 2 decision, so no split is
+#   taken here. All balances and amounts are integer cents;
+#   outputs floor in the pool's favour and never exceed
+#   reserves. A leg that would take input and pay zero cents
+#   (dust) refuses the whole swap rather than eating the dust.
+# - recentre(new rate) is the explicit re-centring action: the
+#   CL range re-centres on the new oracle rate (the stableswap
+#   peg scaling follows the same rate) and the CL reserves
+#   rebalance to the new centre preserving pool value at the
+#   new rate, rounding dust floored into the quote fee balance
+#   so value is never created. Honestly: real re-centring is
+#   LP withdraw/redeposit guarded by fees exceeding the cost
+#   of moving (the Curve CryptoSwap precedent, section 4.5);
+#   this emulation rebalances ledger numbers, and the guard
+#   threshold is not decided, so none is invented here.
+#
+# Parameters that are NOT adopted values: the stableswap
+# amplification A (simulate.py ran A=100 and A=1000; neither is
+# adopted) and the CL range in bps (the shoot-out used 10) are
+# required constructor parameters with no defaults, so no
+# caller can silently inherit a value as if it were decided.
+# The same discipline covers every other open decision: this
+# module decides none of them.
+#
+# The journal is self-contained evidence like engine.py's:
+# a genesis entry records every constructor term, each applied
+# swap/recentre is hash-chained with its inputs, every amount
+# and the post-state reserves and fee balances, and from_dict
+# replays the journal recomputing every amount from the
+# genesis terms -- a forged amount or fee fails to load even
+# with the hash chain recomputed.
+#
+# Honest limits. Emulation in one process: balances are ledger
+# numbers, there is no rollup, no token and no real funds. The
+# CL side is a single position; real fragmented liquidity
+# across many ranges is worse (the section 4.5 caveat). The
+# oracle rate is caller-supplied, not yet bound to booked
+# attestation rounds (the next slice). A and the CL range are
+# parameters, not adopted values; the fee-recipient split is
+# open; LP shares and deposit/withdraw do not exist yet, so a
+# drained sub-pool cannot be refilled here; the mint/redeem
+# backstop is not wired in -- refusal is where it would take
+# over. The stableswap leg refuses only when its output would
+# drain the output reserve; short of that it degrades by
+# draining exactly as section 4.5 describes, so the caller's
+# minimum output is the practical guard. Signet/test design
+# only: no mainnet, no token, no real funds.
+
+import copy
+import hashlib
+import json
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_FLOOR, localcontext
+
+AMM_VERSION = 1
+AMM_KIND = "sfd_amm"
+GENESIS_PREV_HASH = "0" * 64
+_ENTRY_DOMAIN = b"sfd-amm-v1\n"
+
+SWAP_FEE_BPS = 5  # 0.05%, whitepaper section 4.2
+
+BASE_TO_QUOTE = "base_to_quote"
+QUOTE_TO_BASE = "quote_to_base"
+_DIRECTIONS = (BASE_TO_QUOTE, QUOTE_TO_BASE)
+
+_GENESIS_FIELDS = {"seq", "prev_hash", "kind", "base_currency",
+                   "quote_currency", "oracle_rate_num",
+                   "oracle_rate_den", "cl_base_cents",
+                   "cl_quote_cents", "cl_range_bps",
+                   "ss_base_cents", "ss_quote_cents",
+                   "ss_amplification", "entry_hash"}
+_SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
+                "amount_in_cents", "min_amount_out_cents",
+                "cl_in_cents", "cl_out_cents", "ss_in_cents",
+                "ss_out_cents", "gross_out_cents", "fee_cents",
+                "net_out_cents", "cl_base_cents", "cl_quote_cents",
+                "ss_base_cents", "ss_quote_cents", "fee_base_cents",
+                "fee_quote_cents", "entry_hash"}
+_RECENTRE_FIELDS = {"seq", "prev_hash", "kind", "old_rate_num",
+                    "old_rate_den", "new_rate_num", "new_rate_den",
+                    "old_cl_base_cents", "old_cl_quote_cents",
+                    "new_cl_base_cents", "new_cl_quote_cents",
+                    "dust_fee_quote_cents", "fee_base_cents",
+                    "fee_quote_cents", "entry_hash"}
+_FIELDS = {"genesis": _GENESIS_FIELDS, "swap": _SWAP_FIELDS,
+           "recentre": _RECENTRE_FIELDS}
+
+
+class AmmError(Exception):
+    """Caller error, a swap the pools cannot fill (the
+    mint/redeem backstop handoff), or unloadable AMM state.
+    A refused swap mutates nothing."""
+
+
+@dataclass(frozen=True)
+class SwapQuote:
+    """One fully priced swap. quote() returns this with
+    journal_seq None; swap() returns the identical amounts
+    with the journal seq and entry of the applied swap."""
+
+    direction: str
+    input_currency: str
+    output_currency: str
+    amount_in_cents: int
+    cl_in_cents: int
+    cl_out_cents: int
+    ss_in_cents: int
+    ss_out_cents: int
+    gross_out_cents: int
+    fee_cents: int
+    net_out_cents: int
+    journal_seq: int | None = None
+    entry: dict | None = None
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False).encode()
+
+
+def _entry_hash(entry):
+    body = {k: v for k, v in entry.items() if k != "entry_hash"}
+    return hashlib.sha256(_ENTRY_DOMAIN + _canonical(body)).hexdigest()
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _floor_cents(value):
+    return int(value.to_integral_value(rounding=ROUND_FLOOR))
+
+
+class HybridAmm:
+    """Emulated hybrid CL + stableswap pool for one pair.
+
+    Reserves are integer cents. oracle_rate_num /
+    oracle_rate_den is the oracle rate in quote cents per base
+    cent. cl_range_bps and ss_amplification are required with
+    no defaults: neither value is adopted (see module header).
+    Positive CL reserves always describe some single position
+    in range -- centred only when balanced at the oracle rate,
+    at an edge when one side is zero; both-zero is refused.
+    The stableswap reserves must both be positive."""
+
+    def __init__(self, base_currency, quote_currency, *,
+                 oracle_rate_num, oracle_rate_den,
+                 cl_base_cents, cl_quote_cents, cl_range_bps,
+                 ss_base_cents, ss_quote_cents, ss_amplification):
+        for name, currency in (("base_currency", base_currency),
+                               ("quote_currency", quote_currency)):
+            if not isinstance(currency, str) or not currency:
+                raise AmmError(f"{name} is not a non-empty string")
+        if base_currency == quote_currency:
+            raise AmmError("base and quote currencies are the same")
+        self._check_rate(oracle_rate_num, oracle_rate_den)
+        for name, value in (("cl_base_cents", cl_base_cents),
+                            ("cl_quote_cents", cl_quote_cents),
+                            ("ss_base_cents", ss_base_cents),
+                            ("ss_quote_cents", ss_quote_cents)):
+            if not _is_int(value) or value < 0:
+                raise AmmError(f"{name} is not a non-negative integer")
+        if ss_base_cents == 0 or ss_quote_cents == 0:
+            raise AmmError(
+                "stableswap reserves must both be positive; a "
+                "drained side has no invariant to quote from")
+        if not _is_int(cl_range_bps) \
+                or not 1 <= cl_range_bps < 10_000:
+            raise AmmError(
+                "cl_range_bps is not an integer in [1, 10000)")
+        if not _is_int(ss_amplification) or ss_amplification <= 0:
+            raise AmmError("ss_amplification is not a positive integer")
+        self._base_currency = base_currency
+        self._quote_currency = quote_currency
+        self._rate_num = oracle_rate_num
+        self._rate_den = oracle_rate_den
+        self._cl = [cl_base_cents, cl_quote_cents]   # [base, quote]
+        self._ss = [ss_base_cents, ss_quote_cents]
+        self._range_bps = cl_range_bps
+        self._amplification = ss_amplification
+        self._fees = [0, 0]                         # [base, quote]
+        self._journal = []
+        # Genesis CL position must sit inside its own range.
+        self._cl_liquidity(self._cl, self._rate())
+        self._append({
+            "kind": "genesis", "base_currency": base_currency,
+            "quote_currency": quote_currency,
+            "oracle_rate_num": oracle_rate_num,
+            "oracle_rate_den": oracle_rate_den,
+            "cl_base_cents": cl_base_cents,
+            "cl_quote_cents": cl_quote_cents,
+            "cl_range_bps": cl_range_bps,
+            "ss_base_cents": ss_base_cents,
+            "ss_quote_cents": ss_quote_cents,
+            "ss_amplification": ss_amplification})
+
+    # -- accessors ---------------------------------------------------
+
+    @property
+    def base_currency(self):
+        return self._base_currency
+
+    @property
+    def quote_currency(self):
+        return self._quote_currency
+
+    @property
+    def oracle_rate(self):
+        """(numerator, denominator): quote cents per base cent.
+        Also the CL range centre and stableswap peg scaling."""
+        return (self._rate_num, self._rate_den)
+
+    @property
+    def cl_range_bps(self):
+        return self._range_bps
+
+    @property
+    def ss_amplification(self):
+        return self._amplification
+
+    @property
+    def cl_reserves(self):
+        return {self._base_currency: self._cl[0], self._quote_currency: self._cl[1]}
+
+    @property
+    def ss_reserves(self):
+        return {self._base_currency: self._ss[0], self._quote_currency: self._ss[1]}
+
+    @property
+    def fee_balances(self):
+        return {self._base_currency: self._fees[0], self._quote_currency: self._fees[1]}
+
+    @property
+    def journal(self):
+        return copy.deepcopy(self._journal)
+
+    # -- quoting -------------------------------------------------------
+
+    def quote(self, direction, amount_in_cents, *,
+              min_amount_out_cents=0):
+        """Price a swap in full, mutating nothing. Raises
+        AmmError exactly where swap() would refuse."""
+        return self._quote(direction, amount_in_cents,
+                           min_amount_out_cents)
+
+    def _quote(self, direction, amount_in_cents, min_amount_out_cents):
+        if direction not in _DIRECTIONS:
+            raise AmmError(
+                f"direction {direction!r} is not one of {_DIRECTIONS}")
+        if not _is_int(amount_in_cents) or amount_in_cents <= 0:
+            raise AmmError("amount_in_cents is not a positive integer")
+        if not _is_int(min_amount_out_cents) \
+                or min_amount_out_cents < 0:
+            raise AmmError(
+                "min_amount_out_cents is not a non-negative integer")
+        cl_in, cl_out = self._cl_quote(direction, amount_in_cents)
+        ss_in = amount_in_cents - cl_in
+        ss_out = self._ss_quote(direction, ss_in) if ss_in else 0
+        for leg, leg_in, leg_out in (("CL", cl_in, cl_out),
+                                     ("stableswap", ss_in, ss_out)):
+            if leg_in > 0 and leg_out == 0:
+                raise AmmError(
+                    f"{leg} leg would take {leg_in} cents and pay "
+                    "zero; refusing the dust swap whole")
+        gross = cl_out + ss_out
+        fee = gross * SWAP_FEE_BPS // 10_000
+        net = gross - fee
+        if net < min_amount_out_cents:
+            raise AmmError(
+                f"net output {net} cents is below the caller's "
+                f"minimum {min_amount_out_cents}; refusing whole "
+                "(mint/redeem backstop handoff)")
+        base_in = direction == BASE_TO_QUOTE
+        return SwapQuote(
+            direction=direction,
+            input_currency=self._base_currency if base_in else self._quote_currency,
+            output_currency=self._quote_currency if base_in else self._base_currency,
+            amount_in_cents=amount_in_cents, cl_in_cents=cl_in,
+            cl_out_cents=cl_out, ss_in_cents=ss_in,
+            ss_out_cents=ss_out, gross_out_cents=gross,
+            fee_cents=fee, net_out_cents=net)
+
+    def _rate(self):
+        with localcontext() as ctx:
+            ctx.prec = 60
+            return Decimal(self._rate_num) / Decimal(self._rate_den)
+
+    def _cl_bounds(self, rate):
+        r = Decimal(self._range_bps) / Decimal(10_000)
+        return rate / (1 + r), rate * (1 + r)   # pa, pb
+
+    def _cl_liquidity(self, reserves, rate):
+        """(L, sqrt(pa), sqrt(pb)) for the single CL position,
+        from its reserves. Raises if the implied price lies
+        outside [pa, pb] (no such position exists)."""
+        x, y = reserves
+        if x == 0 and y == 0:
+            raise AmmError("CL pool holds nothing on either side")
+        with localcontext() as ctx:
+            ctx.prec = 60
+            pa, pb = self._cl_bounds(rate)
+            a, b = pa.sqrt(), pb.sqrt()
+            if x == 0:
+                liquidity = Decimal(y) / (b - a)
+            elif y == 0:
+                liquidity = Decimal(x) / (1 / a - 1 / b)
+            else:
+                # (x + L/b)(y + L*a) = L^2, positive root.
+                lin = a * x + Decimal(y) / b
+                disc = lin * lin \
+                    + 4 * (1 - a / b) * Decimal(x) * Decimal(y)
+                liquidity = (lin + disc.sqrt()) / (2 * (1 - a / b))
+            price = (Decimal(y) + liquidity * a) \
+                / (Decimal(x) + liquidity / b)
+            if price < pa * (1 - Decimal("1e-12")) \
+                    or price > pb * (1 + Decimal("1e-12")):
+                raise AmmError(
+                    "CL reserves imply a price outside the range; "
+                    "no single position holds them")
+            return liquidity, a, b
+
+    def _cl_quote(self, direction, amount_in_cents):
+        """(fill_in, gross_out): fills up to the range edge --
+        the hard stop -- and no further."""
+        x, y = self._cl
+        with localcontext() as ctx:
+            ctx.prec = 60
+            liquidity, a, b = self._cl_liquidity(self._cl, self._rate())
+            if direction == BASE_TO_QUOTE:
+                capacity = _floor_cents(
+                    liquidity * (1 / a - 1 / b) - x)
+                fill = min(amount_in_cents, max(capacity, 0))
+                if fill == 0:
+                    return 0, 0
+                y_new = liquidity * liquidity \
+                    / (x + fill + liquidity / b) - liquidity * a
+                out = _floor_cents(Decimal(y) - y_new)
+                return fill, min(max(out, 0), y)
+            capacity = _floor_cents(liquidity * (b - a) - y)
+            fill = min(amount_in_cents, max(capacity, 0))
+            if fill == 0:
+                return 0, 0
+            x_new = liquidity * liquidity \
+                / (y + fill + liquidity * a) - liquidity / b
+            out = _floor_cents(Decimal(x) - x_new)
+            return fill, min(max(out, 0), x)
+
+    def _ss_quote(self, direction, amount_in_cents):
+        """Gross output of the stableswap leg. Raises AmmError
+        if the output would drain the output reserve (the
+        combined pools cannot fill: backstop handoff)."""
+        x, y = self._ss
+        if x == 0 or y == 0:
+            raise AmmError(
+                "stableswap pool is drained on one side and "
+                "cannot quote (mint/redeem backstop handoff)")
+        with localcontext() as ctx:
+            ctx.prec = 60
+            rate = self._rate()
+            xp = [Decimal(x) * rate, Decimal(y)]
+            invariant = self._ss_get_d(xp)
+            if direction == BASE_TO_QUOTE:
+                xp_in = [Decimal(x + amount_in_cents) * rate,
+                         Decimal(y)]
+                remaining = self._ss_get_y(xp_in, invariant, 1)
+                reserve = y
+            else:
+                xp_in = [Decimal(x) * rate,
+                         Decimal(y + amount_in_cents)]
+                remaining = self._ss_get_y(xp_in, invariant, 0) / rate
+                reserve = x
+            # The output side must still hold at least one cent
+            # after the leg, checked before flooring: short of
+            # that the reserve is insufficient and the pool
+            # would be left with no invariant to quote from.
+            if remaining < 1:
+                raise AmmError(
+                    "stableswap output would drain the output "
+                    "reserve; the combined pools cannot fill this "
+                    "swap (mint/redeem backstop handoff)")
+            out = _floor_cents(Decimal(reserve) - remaining)
+        if out < 0 or out >= reserve:
+            raise AmmError(
+                "stableswap output would drain the output "
+                "reserve; the combined pools cannot fill this "
+                "swap (mint/redeem backstop handoff)")
+        return out
+
+    def _ss_get_d(self, xp):
+        # Curve invariant D for two coins, as in simulate.py.
+        ann = Decimal(self._amplification * 4)
+        total = sum(xp)
+        invariant = total
+        for _ in range(255):
+            d_p = invariant
+            for value in xp:
+                d_p = d_p * invariant / (value * 2)
+            previous = invariant
+            invariant = (ann * total + d_p * 2) * invariant \
+                / ((ann - 1) * invariant + 3 * d_p)
+            if abs(invariant - previous) \
+                    <= max(Decimal("1e-30"), invariant * Decimal("1e-40")):
+                return invariant
+        raise AmmError("stableswap invariant did not converge")
+
+    def _ss_get_y(self, xp, invariant, j):
+        # Scaled balance of coin j after the input leg, holding
+        # D fixed, as in simulate.py.
+        ann = Decimal(self._amplification * 4)
+        c = invariant
+        s_ = Decimal(0)
+        for k in range(2):
+            if k == j:
+                continue
+            s_ += xp[k]
+            c = c * invariant / (xp[k] * 2)
+        c = c * invariant / (2 * ann)
+        b = s_ + invariant / ann
+        y = invariant
+        for _ in range(255):
+            denominator = 2 * y + b - invariant
+            if denominator <= 0:
+                raise AmmError(
+                    "stableswap output would drain the output "
+                    "reserve; the combined pools cannot fill "
+                    "this swap (mint/redeem backstop handoff)")
+            previous = y
+            y = (y * y + c) / denominator
+            if abs(y - previous) \
+                    <= max(Decimal("1e-30"), y * Decimal("1e-40")):
+                return y
+        raise AmmError("stableswap output did not converge")
+
+    # -- transitions ---------------------------------------------------
+
+    def swap(self, direction, amount_in_cents, *,
+             min_amount_out_cents=0):
+        """Apply a swap atomically or refuse it whole. Returns
+        the SwapQuote with its journal seq and entry."""
+        priced = self._quote(direction, amount_in_cents,
+                             min_amount_out_cents)
+        entry = self._apply_swap(priced, min_amount_out_cents)
+        return SwapQuote(
+            **{**priced.__dict__, "journal_seq": entry["seq"],
+               "entry": copy.deepcopy(entry)})
+
+    def _apply_swap(self, priced, min_amount_out_cents):
+        in_idx = 0 if priced.direction == BASE_TO_QUOTE else 1
+        out_idx = 1 - in_idx
+        self._cl[in_idx] += priced.cl_in_cents
+        self._cl[out_idx] -= priced.cl_out_cents
+        self._ss[in_idx] += priced.ss_in_cents
+        self._ss[out_idx] -= priced.ss_out_cents
+        self._fees[out_idx] += priced.fee_cents
+        return self._append({
+            "kind": "swap", "direction": priced.direction,
+            "amount_in_cents": priced.amount_in_cents,
+            "min_amount_out_cents": min_amount_out_cents,
+            "cl_in_cents": priced.cl_in_cents,
+            "cl_out_cents": priced.cl_out_cents,
+            "ss_in_cents": priced.ss_in_cents,
+            "ss_out_cents": priced.ss_out_cents,
+            "gross_out_cents": priced.gross_out_cents,
+            "fee_cents": priced.fee_cents,
+            "net_out_cents": priced.net_out_cents,
+            "cl_base_cents": self._cl[0],
+            "cl_quote_cents": self._cl[1],
+            "ss_base_cents": self._ss[0],
+            "ss_quote_cents": self._ss[1],
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+
+    @staticmethod
+    def _check_rate(rate_num, rate_den):
+        if not _is_int(rate_num) or rate_num <= 0 \
+                or not _is_int(rate_den) or rate_den <= 0:
+            raise AmmError(
+                "oracle rate is not a positive rational "
+                "(numerator/denominator, quote cents per base cent)")
+
+    def recentre(self, new_rate_num, new_rate_den):
+        """Re-centre the CL range (and stableswap peg) on a new
+        oracle rate, rebalancing CL reserves to the new centre
+        at preserved value. Returns the journal entry. The
+        fees-exceed-cost guard of the real withdraw/redeposit
+        is not decided and not invented here (module header)."""
+        self._check_rate(new_rate_num, new_rate_den)
+        return copy.deepcopy(
+            self._apply_recentre(new_rate_num, new_rate_den))
+
+    def _apply_recentre(self, new_rate_num, new_rate_den):
+        old = (self._rate_num, self._rate_den, self._cl[0],
+               self._cl[1])
+        with localcontext() as ctx:
+            ctx.prec = 60
+            rate = Decimal(new_rate_num) / Decimal(new_rate_den)
+            # Pool value at the new rate, in quote cents. The
+            # centred position holds half its value per side
+            # (quote reserve = rate * base reserve at centre).
+            value = Decimal(self._cl[1]) + Decimal(self._cl[0]) * rate
+            new_base = _floor_cents(value / (2 * rate))
+            new_quote = _floor_cents(value / 2)
+            dust = _floor_cents(
+                value - new_quote - Decimal(new_base) * rate)
+        if new_base <= 0 or new_quote <= 0:
+            raise AmmError(
+                "CL pool is too small to re-centre without "
+                "rounding a side to zero; refusing whole")
+        # The rebalanced position must sit inside its new range;
+        # checked before anything mutates.
+        self._cl_liquidity([new_base, new_quote], rate)
+        self._cl = [new_base, new_quote]
+        self._fees[1] += dust
+        self._rate_num, self._rate_den = new_rate_num, new_rate_den
+        return self._append({
+            "kind": "recentre", "old_rate_num": old[0],
+            "old_rate_den": old[1], "new_rate_num": new_rate_num,
+            "new_rate_den": new_rate_den,
+            "old_cl_base_cents": old[2],
+            "old_cl_quote_cents": old[3],
+            "new_cl_base_cents": new_base,
+            "new_cl_quote_cents": new_quote,
+            "dust_fee_quote_cents": dust,
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+
+    def _append(self, body):
+        entry = {"seq": len(self._journal),
+                 "prev_hash": self._journal[-1]["entry_hash"]
+                 if self._journal else GENESIS_PREV_HASH,
+                 **body}
+        entry["entry_hash"] = _entry_hash(entry)
+        self._journal.append(entry)
+        return entry
+
+    # -- serialization -------------------------------------------------
+
+    def to_dict(self):
+        return {"version": AMM_VERSION, "kind": AMM_KIND,
+                "journal": copy.deepcopy(self._journal)}
+
+    @classmethod
+    def from_dict(cls, data):
+        """Strict load: the genesis terms rebuild the pool and
+        every later entry replays with every amount recomputed
+        from the recorded inputs, so a forged amount or fee
+        fails to load even with the hash chain recomputed.
+        Anything a live pool could not have produced raises
+        AmmError."""
+        if not isinstance(data, dict) or set(data) != {
+                "version", "kind", "journal"}:
+            raise AmmError("AMM state is not the exact writer shape")
+        if data["version"] != AMM_VERSION \
+                or isinstance(data["version"], bool) \
+                or data["kind"] != AMM_KIND:
+            raise AmmError("AMM version/kind mismatch")
+        if not isinstance(data["journal"], list) or not data["journal"]:
+            raise AmmError("AMM journal is not a non-empty list")
+        entries = [cls._checked_entry(raw) for raw in data["journal"]]
+        genesis = entries[0]
+        if genesis["kind"] != "genesis":
+            raise AmmError("AMM journal does not start with genesis")
+        try:
+            pool = cls(
+                genesis["base_currency"], genesis["quote_currency"],
+                oracle_rate_num=genesis["oracle_rate_num"],
+                oracle_rate_den=genesis["oracle_rate_den"],
+                cl_base_cents=genesis["cl_base_cents"],
+                cl_quote_cents=genesis["cl_quote_cents"],
+                cl_range_bps=genesis["cl_range_bps"],
+                ss_base_cents=genesis["ss_base_cents"],
+                ss_quote_cents=genesis["ss_quote_cents"],
+                ss_amplification=genesis["ss_amplification"])
+        except AmmError as exc:
+            raise AmmError(f"stored genesis does not load: {exc}") \
+                from exc
+        if pool._journal[0] != genesis:
+            raise AmmError("stored genesis does not recompute")
+        for entry in entries[1:]:
+            pool._load_entry(entry)
+        return pool
+
+    @staticmethod
+    def _checked_entry(raw):
+        if not isinstance(raw, dict):
+            raise AmmError("journal entry is not an object")
+        fields = _FIELDS.get(raw.get("kind"))
+        if fields is None or set(raw) != fields:
+            raise AmmError(
+                "journal entry kind/fields are not the writer's "
+                f"({raw.get('kind')!r})")
+        try:
+            return json.loads(_canonical(raw))
+        except (TypeError, ValueError) as exc:
+            raise AmmError(
+                f"journal entry does not canonicalize: {exc}") from exc
+
+    def _load_entry(self, entry):
+        if entry["kind"] == "genesis":
+            raise AmmError("stored journal has a second genesis")
+        if entry["seq"] != len(self._journal) \
+                or isinstance(entry["seq"], bool):
+            raise AmmError("journal seq breaks the chain order")
+        if entry["prev_hash"] != self._journal[-1]["entry_hash"]:
+            raise AmmError("journal prev_hash breaks the chain")
+        if entry["entry_hash"] != _entry_hash(entry):
+            raise AmmError("journal entry_hash does not recompute")
+        try:
+            if entry["kind"] == "swap":
+                priced = self._quote(entry["direction"],
+                                     entry["amount_in_cents"],
+                                     entry["min_amount_out_cents"])
+                self._apply_swap(priced, entry["min_amount_out_cents"])
+            else:
+                self._check_rate(entry["new_rate_num"],
+                                 entry["new_rate_den"])
+                self._apply_recentre(entry["new_rate_num"],
+                                     entry["new_rate_den"])
+        except AmmError as exc:
+            raise AmmError(
+                f"stored {entry['kind']} does not replay: {exc}") \
+                from exc
+        if self._journal[-1] != entry:
+            raise AmmError(
+                "journal entry does not recompute from the "
+                "genesis terms and recorded inputs: the label "
+                "was forged or tampered with")
