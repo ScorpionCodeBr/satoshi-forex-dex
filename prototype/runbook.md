@@ -156,7 +156,37 @@ refused explicitly.
 
 Coins landed (§2) and the corroborated chain view is green
 (preflight exit 0, 2026-12-15 -- see §0); the acceptance run
-itself is the next step. Fund both
+itself is the next step.
+
+Driver (2026-12-15, `prototype/wp5.py` +
+`sfd-vault/src/bin/wp5_setup.rs`): the design-rate scale
+(US$ 100 / EUR 100 at BTC/USD 90,000) does not fit the funded
+wallets at a real attested price (~44,775 on 2026-12-15: the
+US$ 100 mint alone would need ~223,000 sats per side), so WP5
+mints at the attested P0 scaled to the 111,111 / 120,000-sat
+collateral caps (~US$ 49.75 / EUR 49.75 at that price). Per vault,
+in sequence (both vaults share one wallet UTXO each; build the
+second setup against the first funding's change after it
+confirms):
+
+```bash
+cd prototype
+cargo build --offline --bin wp5_setup
+python3 oracle/attest.py attest        # fresh attested P0s
+python3 wp5.py plan --p0-usd-cents <twap> --p0-eur-cents <derived>
+python3 cli.py chain-utxos             # corroborated UTXOs/scripts
+python3 wp5.py setup --currency USD --p0-cents <twap> \
+    --user-utxo <txid:vout:value:script> --hp-utxo <...> \
+    --user-change-script <hex> --hp-change-script <hex>
+# state, keys, announcement, setup file: ~/.config/sfd-wp5-run (0600)
+bitcoin-cli -signet -rpcwallet=sfd-user walletprocesspsbt <psbt>
+bitcoin-cli -signet -rpcwallet=sfd-hp walletprocesspsbt <psbt>
+bitcoin-cli -signet combinepsbt '[...]'   # then finalizepsbt
+# verify the finalized tx (below), broadcast via public API,
+# verify with cli.py chain-tx --expect-output/--expect-input
+python3 wp5.py complete --currency USD --p1-cents <settlement twap>
+# prints the completed CET hex; broadcast + chain-tx verify
+``` Fund both
 vaults from the two wallets, settle both on one oracle round,
 compare on-chain payouts with `simulate.py` (tolerance 1 satoshi
 plus documented fees), verify every txid through the public API,

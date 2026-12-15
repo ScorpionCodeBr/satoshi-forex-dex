@@ -1534,7 +1534,34 @@ sem RBF: uma transação de financiamento substituta mudaria o txid
 e invalidaria cada CET assinado por adaptador contra ela. Quem
 paga a taxa de financiamento continua sendo a parcela explícita
 por lado de quem chama, não um padrão. Assinatura, transmissão e
-liquidação ainda esperam pelas moedas. A transação de reembolso
+liquidação ainda esperam pelas moedas.
+
+O driver de aceite agora existe (2026-12-15,
+`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 8 testes).
+Achado de premissa: a escala do protótipo acima (cunhar US$ 100 /
+EUR 100 às taxas de projeto) não roda a um preço real atestado
+longe da taxa de projeto -- a BTC/USD ~44.775 a cunhagem de
+US$ 100 precisa de ~223.000 sats de colateral por lado, mais que
+os 241.111 sats que cada carteira guarda para os dois cofres, e
+liquidar um cofre à taxa de projeto ao preço real cai no piso da
+grade (parcela do HP 0, a CET de taxa zero que a conclusão
+recusa). O WP5 cunha então ao P0 atestado, com o nocional
+reescalado aos tetos de colateral para os quais o financiamento
+da torneira foi dimensionado (111.111 / 120.000 sats por lado;
+~US$ 49,75 / EUR 49,75 àquele preço, 231.087 sats por carteira,
+9.024 sats de folga após o orçamento de taxas). A matemática de
+pagamento é invariante à escala; só os valores mudam. O driver
+calcula a escala (`wp5.py plan`), constrói todo o setup
+pré-transmissão de um cofre -- chaves das partes e anúncio do
+oráculo fora do repo (modo 0600), PSBT de financiamento, grade de
+CETs pré-assinada, reembolso assinado -- e completa a CET
+atestada na liquidação, recusando uma liquidação no piso antes da
+queima do nonce. Os dois cofres compartilham um UTXO de carteira
+cada, então financiam em sequência: o segundo setup é construído
+contra o UTXO de troco do primeiro financiamento depois que ele
+confirma. Transmissão e assinatura nas carteiras seguem passos
+explícitos do operador (runbook seção 5); o WP5 on-chain ainda
+não começou. A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.
 Se o oráculo nunca atestar, as CETs nunca podem ser completadas,
 então cada cofre é co-assinado na montagem com um reembolso MuSig2

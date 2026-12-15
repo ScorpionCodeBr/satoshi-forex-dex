@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""WP5 Signet acceptance driver (PHASE1_PLAN.md WP5).
+
+The plan's prototype scale (mint US$ 100 / EUR 100 at the design
+rates BTC/USD 90,000 and BTC/EUR 83,333.33) cannot run at a real
+attested price far from the design rate: at BTC/USD ~45,000 the
+US$ 100 mint needs ~222,222 sats of collateral per side, more than
+the 241,111 sats each WP5 wallet holds for BOTH vaults, and settling
+a design-rate vault at the real price lands on the grid floor
+(step 0, HP share 0, zero-fee CET the completion gate refuses).
+So WP5 mints at the attested P0 with the notional scaled down to
+the collateral the wallets actually hold -- the payout math is
+scale-invariant (simulate.py), only the amounts change. This
+driver computes that scale, builds each vault's pre-broadcast
+setup through the Rust `wp5_setup` binary (funding PSBT, pre-signed
+CET grid, signed refund), and completes the attested CET at
+settlement. It broadcasts nothing: wallet signing
+(`walletprocesspsbt`) and broadcast stay explicit operator steps
+in runbook.md section 5, verified with `cli.py chain-tx`.
+
+State (party secrets, oracle nonce secrets, announcements, setup
+files, used-nonce registry) lives outside the repo, default
+~/.config/sfd-wp5-run, mode 0600. Signet only; never mainnet.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "oracle"))
+
+import dlc  # noqa: E402
+import lifecycle  # noqa: E402
+from attest import load_secret as load_oracle_secret  # noqa: E402
+
+SATS_PER_BTC = 100_000_000
+# Per-side collateral caps: the design-rate collaterals the faucet
+# funding was sized for (111,111 SATUSD + 120,000 SATEUR = 231,111,
+# leaving a 10,000-sat fee budget in each 241,111-sat wallet).
+COLLATERAL_CAP_SATS = {"USD": 111_111, "EUR": 120_000}
+WALLET_BALANCE_SATS = 241_111
+CET_FEE_SATS = 200
+REFUND_FEE_EACH_SATS = 100
+FUNDING_FEE_EACH_SATS = 200
+REFUND_GRACE_SECONDS = 86_400  # maturity + 1 day
+DEFAULT_RUN_DIR = Path.home() / ".config" / "sfd-wp5-run"
+RUST_BIN = HERE / "target" / "debug" / "wp5_setup"
+
+
+class Wp5Error(RuntimeError):
+    pass
+
+
+def scaled_mint(p0_cents, currency):
+    """Largest mint (cents) whose collateral fits the cap at P0.
+
+    collateral = floor(mint * 1e8 / p0) <= cap, so the largest
+    mint is floor(((cap + 1) * p0 - 1) / 1e8). Returns
+    (mint_cents, collateral_sats)."""
+    if currency not in COLLATERAL_CAP_SATS:
+        raise Wp5Error(f"unknown currency {currency!r}")
+    if not isinstance(p0_cents, int) or isinstance(p0_cents, bool) \
+            or p0_cents <= 0:
+        raise Wp5Error("p0_cents must be a positive integer")
+    cap = COLLATERAL_CAP_SATS[currency]
+    mint = ((cap + 1) * p0_cents - 1) // SATS_PER_BTC
+    if mint <= 0:
+        raise Wp5Error(
+            f"P0 {p0_cents} cents is too low to mint even 1 cent "
+            f"inside the {cap}-sat collateral cap")
+    collateral = lifecycle.collateral_sats(p0_cents, mint)
+    if collateral > cap:  # arithmetic guard, never expected
+        raise Wp5Error("scaled collateral exceeds its cap")
+    return mint, collateral
+
+
+def plan(p0_usd_cents, p0_eur_cents):
+    """WP5 mint plan at attested entry prices; pure arithmetic."""
+    vaults = {}
+    for currency, p0 in (("USD", p0_usd_cents), ("EUR", p0_eur_cents)):
+        mint, collateral = scaled_mint(p0, currency)
+        vaults[currency] = {
+            "p0_cents": p0,
+            "mint_cents": mint,
+            "collateral_sats_per_side": collateral,
+            "total_sats": 2 * collateral,
+        }
+    per_wallet = sum(v["collateral_sats_per_side"]
+                     for v in vaults.values())
+    fees = 2 * (FUNDING_FEE_EACH_SATS + CET_FEE_SATS
+                + REFUND_FEE_EACH_SATS)
+    return {
+        "vaults": vaults,
+        "collateral_per_wallet_sats": per_wallet,
+        "fee_budget_sats": fees,
+        "wallet_balance_sats": WALLET_BALANCE_SATS,
+        "headroom_sats": WALLET_BALANCE_SATS - per_wallet - fees,
+        "feasible": per_wallet + fees <= WALLET_BALANCE_SATS,
+    }
+
+
+def _write_exclusive(path, data, mode=0o600):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | os.O_NOFOLLOW, mode)
+    try:
+        while data:
+            data = data[os.write(fd, data):]
+        os.fsync(fd)
+    except BaseException:
+        os.close(fd)
+        os.unlink(path)
+        raise
+    os.close(fd)
+
+
+def _run_rust(args, stdin=None):
+    if not RUST_BIN.exists():
+        raise Wp5Error(
+            f"{RUST_BIN} missing; build it with "
+            "`cargo build --offline --bin wp5_setup` in prototype/")
+    proc = subprocess.run([str(RUST_BIN), *args], input=stdin,
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise Wp5Error(f"wp5_setup {args[0]} failed: "
+                       f"{proc.stderr.strip()}")
+    out = {}
+    for line in proc.stdout.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            out[key] = value
+    return out
+
+
+def _ensure_party_keys(run_dir):
+    keys = {}
+    for role in ("user", "hp"):
+        path = run_dir / f"{role}.key"
+        if path.exists():
+            out = _run_rust(["pubkey", str(path)])
+        else:
+            out = _run_rust(["keygen", str(path)])
+        keys[role] = {"secret_file": str(path), "pubkey": out["pubkey"]}
+    if keys["user"]["pubkey"] == keys["hp"]["pubkey"]:
+        raise Wp5Error("party keys are identical; refusing")
+    return keys
+
+
+def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
+                user_change_script, hp_change_script,
+                created_at=None, oracle_secret=None):
+    """Build one vault's setup and record it in run_dir/state.json."""
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    state_path = run_dir / "state.json"
+    state = {"vaults": {}}
+    if state_path.exists():
+        state = json.loads(state_path.read_text())
+    if currency in state["vaults"]:
+        raise Wp5Error(f"{currency} vault already set up in "
+                       f"{state_path}; refusing to replace it")
+    created_at = int(time.time()) if created_at is None else created_at
+    mint, collateral = scaled_mint(p0_cents, currency)
+    keys = _ensure_party_keys(run_dir)
+    user_pk = bytes.fromhex(keys["user"]["pubkey"])
+    hp_pk = bytes.fromhex(keys["hp"]["pubkey"])
+    vault_id = lifecycle.vault_id_hex(user_pk, hp_pk, currency,
+                                      p0_cents, mint, created_at)
+    maturity = created_at + lifecycle.MATURITY_SECONDS
+    oracle_secret = load_oracle_secret() if oracle_secret is None \
+        else oracle_secret
+    nonce_secret = dlc.generate_nonce_secret()
+    nonce_path = run_dir / f"oracle-nonce-{currency.lower()}.key"
+    _write_exclusive(nonce_path,
+                     (nonce_secret.hex() + "\n").encode())
+    ann = dlc.make_announcement(
+        oracle_secret, nonce_secret,
+        event_id=f"sfd-wp5-{currency.lower()}-{vault_id[:16]}",
+        vault_id_hex=vault_id, currency=currency, maturity=maturity,
+        now=created_at)
+    failures = dlc.verify_announcement(ann)
+    if failures:
+        raise Wp5Error(f"announcement does not verify: {failures}")
+    ann_path = run_dir / f"announcement-{currency.lower()}.json"
+    _write_exclusive(ann_path,
+                     json.dumps(ann, indent=2, sort_keys=True).encode(),
+                     mode=0o644)
+    setup_path = run_dir / f"setup-{currency.lower()}.bin"
+    out = _run_rust([
+        "setup", currency.lower(), str(p0_cents), str(mint),
+        str(created_at), keys["user"]["secret_file"],
+        keys["hp"]["secret_file"], ann["oracle_pubkey"],
+        ann["nonce_pubkey"], str(CET_FEE_SATS),
+        str(maturity + REFUND_GRACE_SECONDS),
+        str(REFUND_FEE_EACH_SATS), str(FUNDING_FEE_EACH_SATS),
+        user_utxo, hp_utxo, user_change_script, hp_change_script,
+        str(setup_path)])
+    if out["vault_id"] != vault_id:
+        raise Wp5Error("Rust vault id disagrees with the ledger's")
+    if int(out["collateral_sats"]) != collateral:
+        raise Wp5Error("Rust collateral disagrees with the plan")
+    record = {
+        "currency": currency, "p0_cents": p0_cents,
+        "mint_cents": mint, "created_at": created_at,
+        "maturity": maturity, "vault_id": vault_id,
+        "collateral_sats_per_side": collateral,
+        "user_pubkey": keys["user"]["pubkey"],
+        "hp_pubkey": keys["hp"]["pubkey"],
+        "announcement_file": str(ann_path),
+        "setup_file": str(setup_path),
+        "funding_txid": out["funding_txid"],
+        "funding_psbt": out["funding_psbt"],
+        "vault_address": out["vault_address"],
+        "vault_script_hex": out["vault_script_hex"],
+        "user_payout_script_hex": out["user_payout_script_hex"],
+        "hp_payout_script_hex": out["hp_payout_script_hex"],
+        "refund_txid": out["refund_txid"],
+        "refund_tx_hex": out["refund_tx_hex"],
+        "cet_fee_sats": CET_FEE_SATS,
+        "status": "setup-built-not-broadcast",
+    }
+    state["vaults"][currency] = record
+    tmp = state_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path)
+    return record
+
+
+def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
+    """Attest the settled step and complete its CET; returns hex."""
+    run_dir = Path(run_dir)
+    state = json.loads((run_dir / "state.json").read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {run_dir}/state.json")
+    total = 2 * record["collateral_sats_per_side"]
+    payout = lifecycle.cet_for_price(record["p0_cents"],
+                                     record["mint_cents"], total,
+                                     p1_cents)
+    if payout is None:
+        raise Wp5Error(
+            f"settlement price {p1_cents} cents is outside the "
+            f"[0.5x, 2.0x] grid of P0 {record['p0_cents']}; the "
+            "refund path is the exit")
+    if payout["step"] == 0:
+        raise Wp5Error(
+            "settlement lands on the grid floor (HP share 0, "
+            "zero-fee CET); completion refuses it by design -- "
+            "who pays relay at the floor is an open WP5 question")
+    ann = json.loads(Path(record["announcement_file"]).read_text())
+    nonce_secret = bytes.fromhex(
+        (run_dir / f"oracle-nonce-{currency.lower()}.key")
+        .read_text().strip())
+    oracle_secret = load_oracle_secret() if oracle_secret is None \
+        else oracle_secret
+    attestation = dlc.attest(
+        ann, oracle_secret, nonce_secret, step=payout["step"],
+        price_bps=payout["price_bps"], user_sats=payout["user_sats"],
+        hp_sats=payout["hp_sats"],
+        registry_path=str(run_dir / "used-nonces.json"))
+    out = _run_rust([
+        "complete", currency.lower(), str(record["p0_cents"]),
+        str(record["mint_cents"]), str(record["created_at"]),
+        record["user_pubkey"], record["hp_pubkey"],
+        record["setup_file"], str(payout["step"])],
+        stdin=attestation["secret"] + "\n")
+    if int(out["user_sats"]) != payout["user_sats"] or \
+            int(out["hp_sats"]) != payout["hp_sats"] - CET_FEE_SATS:
+        raise Wp5Error("completed CET payouts disagree with the grid")
+    return {"attestation": attestation, "cet": out, "payout": payout}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="SFD WP5 Signet acceptance driver")
+    parser.add_argument("--run-dir", default=str(DEFAULT_RUN_DIR))
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("plan", help="scaled mint plan at attested P0s")
+    p.add_argument("--p0-usd-cents", type=int, required=True)
+    p.add_argument("--p0-eur-cents", type=int, required=True)
+    s = sub.add_parser("setup", help="build one vault's setup")
+    s.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    s.add_argument("--p0-cents", type=int, required=True)
+    s.add_argument("--user-utxo", required=True,
+                   help="txid:vout:value_sats:script_hex")
+    s.add_argument("--hp-utxo", required=True)
+    s.add_argument("--user-change-script", required=True)
+    s.add_argument("--hp-change-script", required=True)
+    c = sub.add_parser("complete", help="attest + complete the CET")
+    c.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    c.add_argument("--p1-cents", type=int, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.cmd == "plan":
+            result = plan(args.p0_usd_cents, args.p0_eur_cents)
+        elif args.cmd == "setup":
+            result = setup_vault(
+                args.run_dir, currency=args.currency,
+                p0_cents=args.p0_cents, user_utxo=args.user_utxo,
+                hp_utxo=args.hp_utxo,
+                user_change_script=args.user_change_script,
+                hp_change_script=args.hp_change_script)
+        else:
+            result = complete(args.run_dir, currency=args.currency,
+                              p1_cents=args.p1_cents)
+    except (Wp5Error, ValueError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

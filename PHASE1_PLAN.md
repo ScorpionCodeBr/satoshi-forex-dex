@@ -1376,6 +1376,30 @@ sequence, no RBF: a replacement funding tx would change the txid
 and invalidate every CET adaptor-signed against it. Who pays the
 funding fee stays the caller's explicit per-side shares, not a
 default. Signing, broadcast, and settlement still wait for coins.
+
+The acceptance driver now exists (2026-12-15,
+`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 8 tests).
+Premise finding: the prototype scale above (mint US$ 100 / EUR 100
+at the design rates) cannot run at a real attested price far from
+the design rate -- at BTC/USD ~44,775 the US$ 100 mint needs
+~223,000 sats of collateral per side, more than the 241,111 sats
+each wallet holds for both vaults, and settling a design-rate
+vault at the real price lands on the grid floor (HP share 0, the
+zero-fee CET completion refuses). WP5 therefore mints at the
+attested P0 with the notional scaled to the collateral caps the
+faucet funding was sized for (111,111 / 120,000 sats per side;
+~US$ 49.75 / EUR 49.75 at that price, 231,087 sats per wallet,
+9,024 sats headroom after the fee budget). The payout math is
+scale-invariant; only the amounts change. The driver computes the
+scale (`wp5.py plan`), builds one vault's whole pre-broadcast
+setup -- party keys and oracle announcement outside the repo
+(mode 0600), funding PSBT, pre-signed CET grid, signed refund --
+and completes the attested CET at settlement, refusing a floor
+settlement before the nonce burn. Both vaults share one wallet
+UTXO each, so they fund sequentially: the second setup is built
+against the first funding's change UTXO after it confirms.
+Broadcast and wallet signing remain explicit operator steps
+(runbook section 5); WP5 on chain has still not started.
 The refund transaction is also built 2026-12-13
 (`tx.rs::refund_tx` + `sign_refund_tx`, 4 tests — 45 Rust total):
 the DLC liveness leg. If the oracle never attests, the CETs can
