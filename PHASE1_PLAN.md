@@ -1154,6 +1154,33 @@ SFD wallets still at 0 sats, exit 3 -- faucet coins have
 been received at a separate address and their
 distribution into the WP5 wallets is still pending.
 
+Stack-size binding landed 2026-12-14 (spend-shape test
+extended, 98 WP4 total): never-executable binding still did
+not count the stack -- a legacy prevout spent under a
+scriptSig of 1,001 OP_0 pushes, a P2SH prevout under 1,001
+pushes ending in its redeemScript, a Taproot script-path
+spend carrying 1,001 initial stack items, and a P2WSH spend
+whose 1,000 initial items sit under a push-only
+witnessScript all read ready. EvalScript refuses a stack
+plus altstack over 1,000 elements after every opcode
+(`SCRIPT_ERR_STACK_SIZE`), and BIP 342 extends that cap to
+the tapscript initial stack itself (OP_SUCCESSx still
+succeeding before it, other leaf versions unencumbered).
+Every bound spend is now judged where the count is certain
+without executing: a push-opcodes-only scriptSig,
+redeemScript, scriptPubKey, witnessScript, or tapscript
+whose pushes carry its known initial stack over 1,000, a
+P2SH scriptSig of over 1,000 pushes, and a tapscript
+initial stack over 1,000 items; a script carrying any
+other opcode is not counted, since what it drops is
+execution's business. The exactly-10,000-byte scriptSig and
+scriptPubKey fixtures now reach that size in 22 pushes,
+since 10,000 OP_0 pushes cross the stack cap. Live check
+2026-12-14: blockstream.info reported tip 335206 with both
+SFD wallets still at 0 sats (mempool.space timed out on
+this read), exit 3 -- distribution of the faucet coins into
+the WP5 wallets is still pending.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

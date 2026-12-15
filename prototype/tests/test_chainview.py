@@ -2608,7 +2608,15 @@ class TxStatusTest(unittest.TestCase):
         # runs, executed branch or not, and caps a
         # legacy/SegWit-v0 script at 201 non-push operations
         # (SCRIPT_ERR_OP_COUNT; tapscript exempt, OP_SUCCESSx
-        # succeeding before all of it).
+        # succeeding before all of it). Executed-script
+        # binding still did not count the stack: a scriptSig
+        # of 1,001 OP_0 pushes, a P2SH scriptSig of 1,001
+        # pushes, a tapscript initial stack of 1,001 items,
+        # and a P2WSH spend whose 1,000 initial items sit
+        # under a push-only witnessScript all read ready too
+        # (reproduced 2026-12-14), although the stack caps
+        # at 1,000 elements (SCRIPT_ERR_STACK_SIZE; BIP 342
+        # extending the cap to the tapscript initial stack).
         need = chainview.FUNDING_NEED_SATS
         wallet = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
         p2wpkh = bytes.fromhex(KEY_SCRIPT_HEX)
@@ -2792,7 +2800,9 @@ class TxStatusTest(unittest.TestCase):
 
         # Legacy scriptSig pushes cap at 520 too, a truncated
         # push refuses, and the scriptSig itself caps at
-        # 10,000 bytes (exactly 10,000 reads ready).
+        # 10,000 bytes (exactly 10,000 reads ready -- in 22
+        # pushes, since 10,000 OP_0 pushes would cross the
+        # 1,000-element stack cap judged below).
         refuses(p2pkh, "pushing 600 bytes",
                 script_sig=pushdata(b"\x11" * 600))
         view = utxo_view(*build(
@@ -2802,16 +2812,17 @@ class TxStatusTest(unittest.TestCase):
                 script_sig=b"\x4d\x58")
         refuses(p2pkh, "SCRIPT_ERR_SCRIPT_SIZE",
                 script_sig=b"\x00" * 10_001)
-        view = utxo_view(*build(
-            p2pkh, script_sig=b"\x00" * 10_000))
+        ten_k = pushdata(b"\x11" * 520) * 19 \
+            + bytes([60]) + b"\x11" * 60 + b"\x00\x00"
+        self.assertEqual(len(ten_k), 10_000)
+        view = utxo_view(*build(p2pkh, script_sig=ten_k))
         self.assertTrue(view["ready"])
 
         # A prevout scriptPubKey over 10,000 bytes can never
         # be spent; exactly 10,000 reads ready.
         refuses(b"\x51" * 10_001, "caps a script at 10000",
                 script_sig=b"\x01\x00")
-        view = utxo_view(*build(
-            b"\x51" * 10_000, script_sig=b"\x01\x00"))
+        view = utxo_view(*build(ten_k, script_sig=b"\x01\x00"))
         self.assertTrue(view["ready"])
 
         # Taproot: any non-empty witness used to pass. BIP
@@ -3005,6 +3016,74 @@ class TxStatusTest(unittest.TestCase):
         self.assertTrue(view["ready"])
         view = utxo_view(*build(
             taproot, witness=[b"\x7e\x51", control]))
+        self.assertTrue(view["ready"])
+
+        # Stack size: never-executable binding still did not
+        # count the stack, so a scriptSig of 1,001 OP_0
+        # pushes, a P2SH scriptSig of 1,001 pushes, a
+        # tapscript initial stack of 1,001 items, and a
+        # P2WSH spend whose 1,000 initial items sit under a
+        # push-only witnessScript all read ready (reproduced
+        # 2026-12-14), although EvalScript caps stack plus
+        # altstack at 1,000 elements after every opcode
+        # (SCRIPT_ERR_STACK_SIZE) and BIP 342 extends the
+        # cap to the tapscript initial stack. The boundaries
+        # read ready; an OP_SUCCESSx tapscript and a
+        # non-tapscript leaf are unencumbered, and a script
+        # carrying a dropping opcode is not counted.
+        refuses(p2pkh, "push-only scriptSig adding 1001",
+                script_sig=b"\x00" * 1001)
+        view = utxo_view(*build(p2pkh,
+                                script_sig=b"\x00" * 1000))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            p2pkh,
+            script_sig=b"\x00\x75" * 201 + b"\x00" * 800))
+        self.assertTrue(view["ready"])
+        refuses(b"\x51" * 600, "push-only scriptPubKey",
+                script_sig=b"\x00" * 401)
+        view = utxo_view(*build(b"\x51" * 600,
+                                script_sig=b"\x00" * 400))
+        self.assertTrue(view["ready"])
+        stack_redeem = b"\x51"
+        stack_p2sh = bytes.fromhex(
+            "a914" + _hash160(stack_redeem).hex() + "87")
+        refuses(stack_p2sh, "push-only scriptSig adding 1001",
+                script_sig=b"\x00" * 1000 + b"\x01\x51")
+        growth_redeem = b"\x51\x51\x51"
+        growth_p2sh = bytes.fromhex(
+            "a914" + _hash160(growth_redeem).hex() + "87")
+        refuses(growth_p2sh, "push-only redeemScript",
+                script_sig=b"\x00" * 999
+                + bytes([len(growth_redeem)]) + growth_redeem)
+        view = utxo_view(*build(
+            growth_p2sh,
+            script_sig=b"\x00" * 997
+            + bytes([len(growth_redeem)]) + growth_redeem))
+        self.assertTrue(view["ready"])
+        growth_ws = b"\x51\x51"
+        growth_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(growth_ws).hexdigest())
+        refuses(growth_p2wsh, "push-only witnessScript",
+                witness=[b"\x01"] * 1000 + [growth_ws])
+        view = utxo_view(*build(
+            growth_p2wsh,
+            witness=[b"\x01"] * 998 + [growth_ws]))
+        self.assertTrue(view["ready"])
+        refuses(taproot, "tapscript initial stack of 1001",
+                witness=[b"\x01"] * 1001 + [b"\x51", control])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x01"] * 999 + [b"\x51", control]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x01"] * 1001 + [b"\x50", control]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x01"] * 1001
+            + [b"\x51", b"\xc2" + b"\x22" * 32]))
         self.assertTrue(view["ready"])
 
         # A P2SH-wrapped v1 program is unencumbered under

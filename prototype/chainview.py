@@ -436,6 +436,26 @@
 # judged: whether that branch executes is the stack's
 # business, and shape stays necessary, not sufficient.
 #
+# Never-executable binding still did not count the stack: a
+# legacy prevout spent under a scriptSig of 1,001 OP_0 pushes,
+# a P2SH prevout under 1,001 pushes ending in its redeemScript,
+# a Taproot script-path spend carrying 1,001 initial stack
+# items, and a P2WSH spend whose 1,000 initial items sit under
+# a push-only witnessScript all read ready (reproduced
+# 2026-12-14), although EvalScript refuses a stack plus
+# altstack over MAX_STACK_SIZE (1,000 elements,
+# SCRIPT_ERR_STACK_SIZE) after every opcode, and BIP 342
+# extends that cap to the tapscript initial stack itself
+# (OP_SUCCESSx still succeeding before it). Every bound spend
+# is now judged where the count is certain without executing:
+# a push-opcodes-only scriptSig, redeemScript, scriptPubKey,
+# witnessScript, or tapscript whose pushes carry its known
+# initial stack over 1,000, a P2SH scriptSig of over 1,000
+# pushes, and a tapscript initial stack over 1,000 items. A
+# script carrying any other opcode is not counted: what it
+# drops or duplicates is execution's business, and shape
+# stays necessary, not sufficient.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -495,10 +515,14 @@ MAX_BLOCK_WEIGHT = 4_000_000
 # MAX_SCRIPT_ELEMENT_SIZE (SCRIPT_ERR_PUSH_SIZE), and a
 # legacy/SegWit-v0 script carries at most MAX_OPS_PER_SCRIPT
 # non-push operations, opcodes above OP_16
-# (SCRIPT_ERR_OP_COUNT; tapscript exempt).
+# (SCRIPT_ERR_OP_COUNT; tapscript exempt), and the stack plus
+# altstack never exceed MAX_STACK_SIZE elements after an
+# opcode (SCRIPT_ERR_STACK_SIZE; BIP 342 extends the cap to
+# the tapscript initial stack).
 MAX_SCRIPT_SIZE = 10_000
 MAX_SCRIPT_ELEMENT_SIZE = 520
 MAX_OPS_PER_SCRIPT = 201
+MAX_STACK_SIZE = 1_000
 
 
 class ChainViewError(Exception):
@@ -1968,6 +1992,62 @@ def _check_executed_script(data, label, prev_script_hex,
             "transaction is in no block")
 
 
+def _push_opcode_count(data):
+    """Stack items a push-opcodes-only script adds, else None.
+
+    OP_0, OP_1NEGATE, OP_1..OP_16, and direct/PUSHDATA pushes
+    each add exactly one item and nothing is ever dropped, so
+    the stack grows monotonically and its size after every
+    opcode is certain. Any other opcode (or a truncated push,
+    judged elsewhere) makes the count execution's business.
+    """
+    count = 0
+    for step in _walk_script(data):
+        if step is None:
+            return None
+        opcode, push = step
+        if push is not None or opcode in (0x00, 0x4F) \
+                or 0x51 <= opcode <= 0x60:
+            count += 1
+        else:
+            return None
+    return count
+
+
+def _check_stack_limit(initial, data, label, prev_script_hex,
+                       txid, what, judge_initial=False):
+    """The 1,000-element stack cap, where the count is certain.
+
+    EvalScript refuses stack plus altstack over
+    MAX_STACK_SIZE after every opcode
+    (SCRIPT_ERR_STACK_SIZE), so a push-opcodes-only script
+    whose pushes carry its known initial stack over the cap
+    crosses it mid-execution however exact its hashes read.
+    judge_initial is the BIP 342 tapscript rule, where the
+    cap binds the initial stack itself before any opcode;
+    elsewhere an initial stack over the cap is not judged,
+    since a first opcode may drop below it. Raises
+    ChainViewError.
+    """
+    if judge_initial and initial > MAX_STACK_SIZE:
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex} under a {label} initial stack "
+            f"of {initial} items; BIP 342 caps the stack at "
+            f"{MAX_STACK_SIZE} elements "
+            "(SCRIPT_ERR_STACK_SIZE), so this transaction is "
+            "in no block")
+    count = _push_opcode_count(data)
+    if count is not None and initial + count > MAX_STACK_SIZE:
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex} under a push-only {label} "
+            f"adding {count} items to a stack of {initial}; "
+            f"consensus caps the stack at {MAX_STACK_SIZE} "
+            "elements (SCRIPT_ERR_STACK_SIZE), so this "
+            "transaction is in no block")
+
+
 def _check_spend_shape(entry, prev_script_hex, txid, what):
     """scriptSig + witness must be the shape the prevout demands.
 
@@ -1999,8 +2079,14 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
     A disabled opcode or OP_VERIF/OP_VERNOTIF anywhere in
     one, an unbalanced conditional, and a top-level
     fail-if-executed opcode fail execution the same way.
-    Signature validity is not judged -- shape is necessary,
-    not sufficient. Raises ChainViewError.
+    So does a stack over MAX_STACK_SIZE where the count is
+    certain: a push-opcodes-only executed script carrying
+    its known initial stack over the cap, a P2SH scriptSig
+    of over MAX_STACK_SIZE pushes, and a tapscript initial
+    stack over the cap (BIP 342; OP_SUCCESSx succeeding
+    before it, as with the element size). Signature
+    validity is not judged -- shape is necessary, not
+    sufficient. Raises ChainViewError.
     """
     script = bytes.fromhex(prev_script_hex)
     if len(script) > MAX_SCRIPT_SIZE:
@@ -2054,6 +2140,10 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                     f"{MAX_SCRIPT_ELEMENT_SIZE} bytes "
                     "(SCRIPT_ERR_PUSH_SIZE), so this "
                     "transaction is in no block")
+        # The scriptSig itself executes first, push-only, so
+        # its pushes are the stack, counted exactly.
+        _check_stack_limit(0, script_sig, "scriptSig",
+                           prev_script_hex, txid, what)
         program = _witness_program(redeem)
         if program is not None:
             if len(pushes) != 1:
@@ -2080,6 +2170,21 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                                prev_script_hex, txid, what)
         if redeem is not None:
             _check_executed_script(redeem, "redeemScript",
+                                   prev_script_hex, txid, what)
+            # The redeemScript executes on the scriptSig stack
+            # minus the redeemScript item itself.
+            _check_stack_limit(len(pushes) - 1, redeem,
+                               "redeemScript", prev_script_hex,
+                               txid, what)
+        else:
+            _check_stack_limit(0, script_sig, "scriptSig",
+                               prev_script_hex, txid, what)
+            sig_pushes = _push_opcode_count(script_sig)
+            if sig_pushes is not None:
+                # The scriptPubKey executes on whatever stack
+                # a push-only scriptSig left it.
+                _check_stack_limit(sig_pushes, script,
+                                   "scriptPubKey",
                                    prev_script_hex, txid, what)
         return
     version, program_bytes = program
@@ -2126,6 +2231,9 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "transaction is in no block")
         _check_executed_script(items[-1], "witnessScript",
                                prev_script_hex, txid, what)
+        _check_stack_limit(len(sizes) - 1, items[-1],
+                           "witnessScript", prev_script_hex,
+                           txid, what)
     elif version == 0:
         raise ChainViewError(
             f"{what} {txid} spends version-0 witness program "
@@ -2183,6 +2291,10 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
             # tapscript carries no op-count cap.
             if control[0] & 0xFE == 0xC0 \
                     and not _tapscript_has_op_success(items[-2]):
+                _check_stack_limit(len(items) - 2, items[-2],
+                                   "tapscript", prev_script_hex,
+                                   txid, what,
+                                   judge_initial=True)
                 if any(len(item) > MAX_SCRIPT_ELEMENT_SIZE
                        for item in items[:-2]):
                     raise ChainViewError(

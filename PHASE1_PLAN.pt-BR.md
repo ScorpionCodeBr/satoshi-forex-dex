@@ -1285,6 +1285,36 @@ ainda com 0 sats, exit 3 — moedas de faucet foram
 recebidas num endereço separado e a distribuição delas
 para as carteiras do WP5 ainda está pendente.
 
+Amarração de tamanho de pilha entregue em 2026-12-14
+(teste de forma de gasto estendido, 98 WP4 no total): a
+amarração de script nunca-executável ainda não contava a
+pilha — um prevout legado gasto sob um scriptSig de 1.001
+pushes OP_0, um prevout P2SH sob 1.001 pushes terminando no
+seu redeemScript, um gasto Taproot por caminho de script
+carregando 1.001 itens de pilha inicial, e um gasto P2WSH
+cujos 1.000 itens iniciais ficam sob um witnessScript só
+de pushes liam todos prontos. O EvalScript recusa uma
+pilha mais altstack acima de 1.000 elementos depois de
+cada opcode (`SCRIPT_ERR_STACK_SIZE`), e o BIP 342 estende
+esse teto à própria pilha inicial do tapscript (OP_SUCCESSx
+ainda vencendo antes, outras versões de folha sem
+encargo). Todo gasto amarrado agora é julgado onde a
+contagem é certa sem executar: um scriptSig, redeemScript,
+scriptPubKey, witnessScript ou tapscript só de opcodes de
+push cujos pushes levam sua pilha inicial conhecida acima
+de 1.000, um scriptSig P2SH de mais de 1.000 pushes, e uma
+pilha inicial de tapscript acima de 1.000 itens; um script
+carregando qualquer outro opcode não é contado, pois o que
+ele descarta é assunto da execução. Os fixtures de
+scriptSig e scriptPubKey de exatamente 10.000 bytes agora
+chegam a esse tamanho em 22 pushes, pois 10.000 pushes
+OP_0 cruzam o teto da pilha. Checagem ao vivo em
+2026-12-14: blockstream.info reportou a ponta 335206 com
+as duas carteiras do SFD ainda com 0 sats (mempool.space
+deu timeout nesta leitura), exit 3 — a distribuição das
+moedas de faucet para as carteiras do WP5 ainda está
+pendente.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
