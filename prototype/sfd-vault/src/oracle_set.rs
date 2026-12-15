@@ -1,0 +1,580 @@
+//! Phase 2 threshold-oracle set: two CET grids per vault
+//! (PHASE1_PLAN.md WP7 Phase 2 notes, `prototype/oracle/threshold_dlc.py`).
+//!
+//! Phase 1 pre-signs one 301-CET grid under one oracle key and one
+//! announced event nonce. Phase 2 has two threshold tiers -- normal
+//! 5-of-7 and stress 6-of-7 (whitepaper section 5 breaker rule) --
+//! and each tier threshold-shares its own oracle key AND its own
+//! fresh event nonce, so each tier derives its own disjoint
+//! 301-point adaptor grid for the same vault. This module is the
+//! Rust half of that wiring: the pinned announcement pair, its
+//! commitment (`oracle_set_id`, byte-identical to the Python
+//! `threshold_dlc.oracle_set_id` so the v2 price round and the vault
+//! terms pin the same bytes), the per-tier adaptor grids, and the
+//! MuSig2 nonce-seed domain separation that pre-signing two grids
+//! requires (see `OracleSet::tier_seed`).
+//!
+//! Honest limits, unchanged from the Python module: the announcement
+//! is unsigned (the parties pin both tier keys and both event
+//! nonces in the vault terms under `oracle_set_id` before funding),
+//! and the stress tier is a booking rule, not an L1 lock -- the
+//! normal grid stays spendable by any five colluding oracles even
+//! during a breaker. Nothing here proves a threshold was met; that
+//! proof is the attestation share aggregation in
+//! `threshold_dlc.py`, and the completed CET is indistinguishable
+//! from a Phase 1 completion on chain.
+//!
+//! Signet only. No mainnet transaction, no real BTC, no token.
+
+use secp256k1::PublicKey;
+use sha2::{Digest, Sha256};
+
+use crate::adaptor::oracle_outcome_adaptor_point;
+use crate::cet::{all_cets, CET_COUNT, CET_STEP_BPS};
+use crate::terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
+
+/// Oracle operators in the Phase 2 set (whitepaper sections 5/9).
+pub const ORACLE_PARTICIPANTS: u32 = 7;
+
+/// One threshold tier of the Phase 2 oracle set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OracleTier {
+    /// Normal tier: any 5 of 7 attest.
+    Normal,
+    /// Stress tier: any 6 of 7 attest (breaker settlement).
+    Stress,
+}
+
+impl OracleTier {
+    /// Signers required to attest at this tier.
+    pub fn threshold(self) -> u32 {
+        match self {
+            OracleTier::Normal => 5,
+            OracleTier::Stress => 6,
+        }
+    }
+
+    /// The tier name as written in the announcement JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            OracleTier::Normal => "normal",
+            OracleTier::Stress => "stress",
+        }
+    }
+}
+
+/// One tier's pinned announcement keys: the tier oracle key and the
+/// tier's fresh event-nonce point, both even-y compressed (the
+/// threshold attestation in `threshold_dlc.py` reveals
+/// `s_m = k + e_m*x` for the even-y representatives, exactly as the
+/// Phase 1 announcement requires).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TierAnnouncement {
+    /// Which tier this announcement belongs to.
+    pub tier: OracleTier,
+    /// Tier oracle public key, 33-byte even-y compressed.
+    pub oracle_pubkey: [u8; 33],
+    /// Tier event-nonce public key, 33-byte even-y compressed.
+    pub nonce_pubkey: [u8; 33],
+}
+
+/// The pinned pair of tier announcements for one vault settlement
+/// event. Field-for-field the Python announcement dicts of
+/// `threshold_dlc.py` (version 2, the WP2 grid descriptor), so
+/// `oracle_set_id` hashes the identical canonical JSON on both
+/// sides of the language boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OracleSet {
+    /// Settlement event identifier, shared by both tiers.
+    pub event_id: String,
+    /// The vault both grids settle.
+    pub vault_id: [u8; 32],
+    /// The vault currency.
+    pub currency: Currency,
+    /// Vault maturity, Unix seconds; both tiers attest this event.
+    pub maturity: u64,
+    /// When the set was announced, Unix seconds, before maturity.
+    pub announced_at: u64,
+    /// Normal-tier (5-of-7) announcement.
+    pub normal: TierAnnouncement,
+    /// Stress-tier (6-of-7) announcement.
+    pub stress: TierAnnouncement,
+}
+
+fn check_even_y_point(name: &str, bytes: &[u8; 33]) -> Result<PublicKey, &'static str> {
+    if bytes[0] != 0x02 {
+        return Err(match name {
+            "normal oracle" => "normal oracle key is not even-y compressed",
+            "normal nonce" => "normal nonce key is not even-y compressed",
+            "stress oracle" => "stress oracle key is not even-y compressed",
+            _ => "stress nonce key is not even-y compressed",
+        });
+    }
+    PublicKey::from_slice(bytes).map_err(|_| match name {
+        "normal oracle" => "normal oracle key is not a compressed secp256k1 point",
+        "normal nonce" => "normal nonce key is not a compressed secp256k1 point",
+        "stress oracle" => "stress oracle key is not a compressed secp256k1 point",
+        _ => "stress nonce key is not a compressed secp256k1 point",
+    })
+}
+
+impl OracleSet {
+    /// Build and validate a set. Refuses, by name: an empty event
+    /// id, an announcement at or after maturity, a tier announcement
+    /// in the wrong slot, any of the four points not a real even-y
+    /// compressed point, and any point shared between slots -- a
+    /// nonce shared across tiers would let one tier's attestation
+    /// plus the other's leak a tier key, a key shared across tiers
+    /// would make the tiers indistinguishable to v2 verification,
+    /// and a nonce equal to its own tier key exposes that key in
+    /// the attestation secret.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        event_id: String,
+        vault_id: [u8; 32],
+        currency: Currency,
+        maturity: u64,
+        announced_at: u64,
+        normal: TierAnnouncement,
+        stress: TierAnnouncement,
+    ) -> Result<Self, &'static str> {
+        let set = Self {
+            event_id,
+            vault_id,
+            currency,
+            maturity,
+            announced_at,
+            normal,
+            stress,
+        };
+        set.validate()?;
+        Ok(set)
+    }
+
+    /// Re-check every intrinsic rule. The fields are public (callers
+    /// read them everywhere), so a set can arrive cloned-and-edited
+    /// or deserialized from a counterparty; every consumer in this
+    /// crate calls this (or `validate_for_terms`) first.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.event_id.is_empty() {
+            return Err("event_id must be non-empty");
+        }
+        if self.maturity == 0 || self.announced_at == 0 {
+            return Err("maturity and announced_at must be positive Unix seconds");
+        }
+        if self.announced_at >= self.maturity {
+            return Err("announced_at is not before maturity");
+        }
+        if self.normal.tier != OracleTier::Normal {
+            return Err("normal slot carries a non-normal announcement");
+        }
+        if self.stress.tier != OracleTier::Stress {
+            return Err("stress slot carries a non-stress announcement");
+        }
+        let points = [
+            ("normal oracle", &self.normal.oracle_pubkey),
+            ("normal nonce", &self.normal.nonce_pubkey),
+            ("stress oracle", &self.stress.oracle_pubkey),
+            ("stress nonce", &self.stress.nonce_pubkey),
+        ];
+        for (name, bytes) in points {
+            check_even_y_point(name, bytes)?;
+        }
+        for i in 0..points.len() {
+            for j in (i + 1)..points.len() {
+                if points[i].1 == points[j].1 {
+                    return Err("tier keys/event nonces are not four distinct points; \
+                                a shared nonce leaks a tier key across attestations \
+                                and a shared key makes the tiers indistinguishable");
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate the set AND its binding to these vault terms: the
+    /// grids settle the vault the terms define, in its currency, at
+    /// its maturity -- a set announced for another vault (or the
+    /// same vault id at a moved maturity) must not pre-sign CETs
+    /// here, because the outcome message binds the vault id and the
+    /// attestation would complete CETs for an event the oracle set
+    /// never announced.
+    pub fn validate_for_terms(&self, terms: &VaultTerms) -> Result<(), &'static str> {
+        self.validate()?;
+        terms.validate()?;
+        if self.vault_id != terms.vault_id {
+            return Err("oracle set announces a different vault_id than the terms");
+        }
+        if self.currency != terms.currency {
+            return Err("oracle set currency differs from the vault currency");
+        }
+        if self.maturity != terms.maturity {
+            return Err("oracle set maturity differs from the vault maturity");
+        }
+        Ok(())
+    }
+
+    /// The announcement for one tier.
+    pub fn announcement(&self, tier: OracleTier) -> &TierAnnouncement {
+        match tier {
+            OracleTier::Normal => &self.normal,
+            OracleTier::Stress => &self.stress,
+        }
+    }
+
+    /// The canonical JSON of `{tier: announcement}`, byte-identical
+    /// to Python `json.dumps(announcements, sort_keys=True,
+    /// separators=(",", ":"))` over the `threshold_dlc.py`
+    /// announcement dicts -- including Python's `ensure_ascii`
+    /// string escaping, so an event id with non-ASCII characters
+    /// hashes identically on both sides.
+    pub fn canonical_json(&self) -> String {
+        format!(
+            "{{\"normal\":{},\"stress\":{}}}",
+            self.announcement_json(&self.normal),
+            self.announcement_json(&self.stress)
+        )
+    }
+
+    fn announcement_json(&self, ann: &TierAnnouncement) -> String {
+        // Keys in Python sort_keys order; grid subkeys likewise.
+        format!(
+            "{{\"announced_at\":{},\"currency\":\"{}\",\"event_id\":{},\
+             \"grid\":{{\"range_max_bps\":{},\"range_min_bps\":{},\"step_bps\":{},\"steps\":{}}},\
+             \"kind\":\"sfd_threshold_oracle_announcement\",\"maturity\":{},\
+             \"nonce_pubkey\":\"{}\",\"oracle_pubkey\":\"{}\",\"participants\":{},\
+             \"threshold\":{},\"tier\":\"{}\",\"vault_id\":\"{}\",\"version\":2}}",
+            self.announced_at,
+            match self.currency {
+                Currency::Usd => "USD",
+                Currency::Eur => "EUR",
+            },
+            json_string(&self.event_id),
+            RANGE_MAX_BPS,
+            RANGE_MIN_BPS,
+            CET_STEP_BPS,
+            CET_COUNT,
+            self.maturity,
+            hex(&ann.nonce_pubkey),
+            hex(&ann.oracle_pubkey),
+            ORACLE_PARTICIPANTS,
+            ann.tier.threshold(),
+            ann.tier.name(),
+            hex(&self.vault_id),
+        )
+    }
+
+    /// Commitment pinning both tier announcements in the vault
+    /// terms: SHA-256 of the canonical JSON, identical to Python
+    /// `threshold_dlc.oracle_set_id`.
+    pub fn oracle_set_id(&self) -> [u8; 32] {
+        Sha256::digest(self.canonical_json().as_bytes()).into()
+    }
+
+    /// The set id as lowercase hex (the form the v2 price round
+    /// carries in its `oracle_set_id` field).
+    pub fn oracle_set_id_hex(&self) -> String {
+        hex(&self.oracle_set_id())
+    }
+
+    /// One tier's full CET adaptor grid: the 301 outcome points
+    /// `T_m = R + e_m*P` under that tier's key and event nonce, in
+    /// step order, for this vault's payout rows.
+    pub fn adaptor_grid(
+        &self,
+        terms: &VaultTerms,
+        tier: OracleTier,
+    ) -> Result<Vec<[u8; 33]>, &'static str> {
+        self.validate_for_terms(terms)?;
+        let ann = self.announcement(tier);
+        let (oracle_name, nonce_name) = match tier {
+            OracleTier::Normal => ("normal oracle", "normal nonce"),
+            OracleTier::Stress => ("stress oracle", "stress nonce"),
+        };
+        let oracle_pk = check_even_y_point(oracle_name, &ann.oracle_pubkey)?;
+        let nonce_pk = check_even_y_point(nonce_name, &ann.nonce_pubkey)?;
+        let mut grid = Vec::with_capacity(CET_COUNT);
+        for payout in all_cets(terms) {
+            grid.push(
+                oracle_outcome_adaptor_point(&oracle_pk, &nonce_pk, terms, &payout)
+                    .ok_or("outcome point is infinity")?,
+            );
+        }
+        Ok(grid)
+    }
+
+    /// Refuse unless the two tier grids are disjoint. They are
+    /// derived from distinct keys and nonces, so a shared point
+    /// would mean a hash collision or a broken announcement -- and
+    /// a point present in both grids is a CET one tier's
+    /// attestation completes in the other tier's grid, silently
+    /// downgrading the stress tier to the normal threshold.
+    pub fn verify_grids_disjoint(&self, terms: &VaultTerms) -> Result<(), &'static str> {
+        let normal = self.adaptor_grid(terms, OracleTier::Normal)?;
+        let stress = self.adaptor_grid(terms, OracleTier::Stress)?;
+        let mut seen = std::collections::HashSet::with_capacity(2 * CET_COUNT);
+        for point in normal.iter().chain(stress.iter()) {
+            if !seen.insert(point) {
+                return Err("tier adaptor grids share a point; one tier's attestation \
+                            would complete the other tier's CET");
+            }
+        }
+        Ok(())
+    }
+
+    /// Domain-separated MuSig2 master nonce seed for pre-signing
+    /// one tier's grid from a party's master seed.
+    ///
+    /// Load-bearing, not hygiene: `presign_all_cets` derives each
+    /// CET's secret nonce from `SHA-256(domain || seed || vault_id
+    /// || step)`, and the two tier grids share the vault, the steps
+    /// and the CET transactions -- only the adaptor point differs.
+    /// Pre-signing both grids from the raw master seed would reuse
+    /// every MuSig2 secret nonce across two adaptor signatures,
+    /// the classic nonce-reuse key leak. Binding the derived seed
+    /// to the oracle set id and the tier makes the two grids'
+    /// nonce streams independent (and independent of any Phase 1
+    /// grid pre-signed from the raw seed).
+    pub fn tier_seed(&self, master_seed: &[u8; 32], tier: OracleTier) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(b"sfd-tier-cet-seed-v1");
+        hasher.update(self.oracle_set_id());
+        hasher.update([match tier {
+            OracleTier::Normal => 0u8,
+            OracleTier::Stress => 1u8,
+        }]);
+        hasher.update(master_seed);
+        hasher.finalize().into()
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A JSON string literal escaped exactly as Python's `json.dumps`
+/// with the default `ensure_ascii=True`: quote, backslash and the
+/// short escapes, other control characters as `\u00xx`, and every
+/// non-ASCII character as `\uXXXX` (surrogate pair above U+FFFF).
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) < 0x7f => out.push(c),
+            c => {
+                let code = c as u32;
+                if code <= 0xffff {
+                    out.push_str(&format!("\\u{code:04x}"));
+                } else {
+                    let v = code - 0x1_0000;
+                    out.push_str(&format!(
+                        "\\u{:04x}\\u{:04x}",
+                        0xd800 + (v >> 10),
+                        0xdc00 + (v & 0x3ff)
+                    ));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::terms::tests::satusd_prototype;
+
+    fn key(hex_str: &str) -> [u8; 33] {
+        let mut out = [0u8; 33];
+        for i in 0..33 {
+            out[i] = u8::from_str_radix(&hex_str[2 * i..2 * i + 2], 16).expect("hex fixture");
+        }
+        out
+    }
+
+    /// Cross-language pinned vector, generated by
+    /// `prototype/oracle/threshold_dlc.py` (and pinned there too):
+    /// tier keys/nonces are the even-y pubkeys of secrets 3/4
+    /// (normal) and 5/7 (stress) for the prototype SATUSD vault.
+    pub(crate) fn vector_set() -> OracleSet {
+        OracleSet::new(
+            "sfd-phase2-vector-1".to_string(),
+            key32("7cf6424a526ddd91dde3df85f61046fcc2a19d59be3bbfd7c70c54444db327e1"),
+            Currency::Usd,
+            1_700_604_800,
+            1_700_000_000,
+            TierAnnouncement {
+                tier: OracleTier::Normal,
+                oracle_pubkey: key(
+                    "02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+                ),
+                nonce_pubkey: key(
+                    "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+                ),
+            },
+            TierAnnouncement {
+                tier: OracleTier::Stress,
+                oracle_pubkey: key(
+                    "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4",
+                ),
+                nonce_pubkey: key(
+                    "025cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bc",
+                ),
+            },
+        )
+        .expect("vector oracle set is valid")
+    }
+
+    fn key32(hex_str: &str) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for i in 0..32 {
+            out[i] = u8::from_str_radix(&hex_str[2 * i..2 * i + 2], 16).expect("hex fixture");
+        }
+        out
+    }
+
+    #[test]
+    fn oracle_set_id_matches_the_python_pinned_vector() {
+        let set = vector_set();
+        assert_eq!(
+            set.oracle_set_id_hex(),
+            "11fa9ac6583e6bf8dae5650bac388b73053eee08011215c2a121f1ebddb1b094"
+        );
+        // The set binds to the prototype SATUSD terms it names.
+        set.validate_for_terms(&satusd_prototype())
+            .expect("vector set binds to prototype terms");
+    }
+
+    #[test]
+    fn tier_grids_match_python_points_and_are_disjoint() {
+        let set = vector_set();
+        let terms = satusd_prototype();
+        let normal = set
+            .adaptor_grid(&terms, OracleTier::Normal)
+            .expect("normal grid");
+        let stress = set
+            .adaptor_grid(&terms, OracleTier::Stress)
+            .expect("stress grid");
+        assert_eq!(normal.len(), CET_COUNT);
+        assert_eq!(stress.len(), CET_COUNT);
+        // Step 100 is par (user 111,111 / HP 111,111); both points
+        // are the threshold_dlc.py pinned values.
+        assert_eq!(
+            hex(&normal[100]),
+            "03222c177add590abf308be34b390ac28fe78645837e82c8f9c8d181d3d7a96748"
+        );
+        assert_eq!(
+            hex(&stress[100]),
+            "0285e694baae2ef561d37b8fea125944c586739801e8254d308c7b4d9fa7dab33c"
+        );
+        set.verify_grids_disjoint(&terms)
+            .expect("tier grids are disjoint");
+    }
+
+    #[test]
+    fn shared_or_odd_y_points_and_wrong_slots_are_refused() {
+        let honest = vector_set();
+
+        // Stress nonce reused as the normal nonce: one attestation
+        // per tier would leak a tier key.
+        let mut shared_nonce = honest.clone();
+        shared_nonce.stress.nonce_pubkey = shared_nonce.normal.nonce_pubkey;
+        assert!(shared_nonce.validate().is_err(), "shared nonce refused");
+
+        // Same key at both tiers: tiers indistinguishable.
+        let mut shared_key = honest.clone();
+        shared_key.stress.oracle_pubkey = shared_key.normal.oracle_pubkey;
+        assert!(shared_key.validate().is_err(), "shared key refused");
+
+        // Nonce equal to its own tier key.
+        let mut nonce_is_key = honest.clone();
+        nonce_is_key.normal.nonce_pubkey = nonce_is_key.normal.oracle_pubkey;
+        assert!(nonce_is_key.validate().is_err(), "nonce == key refused");
+
+        // Odd-y form of a real point (secret 6 is odd-y).
+        let mut odd_y = honest.clone();
+        odd_y.normal.oracle_pubkey =
+            key("03fff97bd5755eeea420453a14355235d382f6472f8568a18b2f057a1460297556");
+        assert!(
+            odd_y.validate().unwrap_err().contains("even-y"),
+            "odd-y refused by name"
+        );
+
+        // Garbage bytes are not a point (x = 5: x^3 + 7 is a
+        // quadratic non-residue).
+        let mut garbage = honest.clone();
+        garbage.stress.nonce_pubkey = [0u8; 33];
+        garbage.stress.nonce_pubkey[0] = 0x02;
+        garbage.stress.nonce_pubkey[32] = 5;
+        assert!(garbage.validate().is_err(), "garbage point refused");
+
+        // Announcements swapped between slots.
+        let mut swapped = honest.clone();
+        std::mem::swap(&mut swapped.normal, &mut swapped.stress);
+        assert!(swapped.validate().is_err(), "swapped tiers refused");
+
+        // Announced at maturity: no time to pin before funding.
+        let mut late = honest.clone();
+        late.announced_at = late.maturity;
+        assert!(late.validate().is_err(), "late announcement refused");
+    }
+
+    #[test]
+    fn set_for_another_vault_currency_or_maturity_is_refused() {
+        let terms = satusd_prototype();
+        let honest = vector_set();
+
+        let mut other_vault = honest.clone();
+        other_vault.vault_id = [0x42; 32];
+        assert!(other_vault.validate_for_terms(&terms).is_err());
+
+        let mut other_currency = honest.clone();
+        other_currency.currency = Currency::Eur;
+        assert!(other_currency.validate_for_terms(&terms).is_err());
+
+        let mut moved = honest.clone();
+        moved.maturity += 86_400;
+        assert!(moved.validate_for_terms(&terms).is_err());
+
+        // And no grid is derived for a mismatched set.
+        assert!(other_vault
+            .adaptor_grid(&terms, OracleTier::Normal)
+            .is_err());
+    }
+
+    #[test]
+    fn tier_seeds_are_domain_separated() {
+        let set = vector_set();
+        let master = [0x11u8; 32];
+        let normal = set.tier_seed(&master, OracleTier::Normal);
+        let stress = set.tier_seed(&master, OracleTier::Stress);
+        assert_ne!(normal, stress, "tiers derive different nonce streams");
+        assert_ne!(normal, master, "tier seed is not the raw master");
+        assert_ne!(stress, master, "tier seed is not the raw master");
+        // A different set (different event) derives different seeds
+        // from the same master: nonce streams never repeat across
+        // vault events either.
+        let mut other = set.clone();
+        other.event_id = "sfd-phase2-vector-2".to_string();
+        assert_ne!(other.tier_seed(&master, OracleTier::Normal), normal);
+    }
+
+    #[test]
+    fn event_id_escaping_matches_python_ensure_ascii() {
+        // Python: json.dumps("a\"b\\c\né\U0001F600", ensure_ascii=True)
+        assert_eq!(
+            json_string("a\"b\\c\n\u{e9}\u{1f600}"),
+            "\"a\\\"b\\\\c\\n\\u00e9\\ud83d\\ude00\""
+        );
+    }
+}

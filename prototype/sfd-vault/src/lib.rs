@@ -13,6 +13,7 @@
 pub mod adaptor;
 pub mod cet;
 pub mod keys;
+pub mod oracle_set;
 pub mod terms;
 pub mod tx;
 
@@ -27,13 +28,15 @@ pub use cet::{
     CET_STEP_BPS,
 };
 pub use keys::{aggregate_keys, KeyAggError};
+pub use oracle_set::{OracleSet, OracleTier, TierAnnouncement, ORACLE_PARTICIPANTS};
 pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 pub use tx::{
     aggregate_internal_key, aggregate_vault_signatures, begin_vault_signing, cet_sighash, cet_tx,
     complete_cet, complete_signed_refund, decode_presigned_setup, decode_vault_partial_signatures,
     decode_vault_pubnonces, encode_presigned_setup, encode_vault_partial_signatures,
     encode_vault_pubnonces, funding_address, funding_psbt, funding_txout, p2tr_script_pubkey,
-    payout_script_pubkey, presign_all_cets, refund_tx, roll_tx, roll_withdraw_tx,
+    payout_script_pubkey, presign_all_cets, presign_oracle_set_cets, refund_tx, roll_tx,
+    roll_withdraw_tx,
     sign_cet_tx_adaptor, sign_cet_tx_adaptor_point, sign_refund_tx, sign_roll_as_party,
     sign_roll_tx, sign_roll_withdraw_as_party, sign_roll_withdraw_tx, tap_tweak,
     taproot_output_key, taproot_output_key_manual, tweaked_aggregate_pubkey, verify_completed_cet,
@@ -41,7 +44,8 @@ pub use tx::{
     verify_completed_refund_pair, verify_final_funding_setup_pair,
     verify_final_funding_setup_pair_fresh, verify_final_funding_tx, verify_final_funding_tx_pair,
     verify_funding_psbt, verify_funding_psbt_pair, verify_funding_psbt_setup_pair,
-    verify_funding_psbt_setup_pair_fresh, verify_presigned_cets, verify_presigned_setup_pair,
+    verify_funding_psbt_setup_pair_fresh, verify_presigned_cets,
+    verify_presigned_oracle_set_cets, verify_presigned_setup_pair,
     verify_presigned_setup_pair_fresh, verify_pubnonce_pair, verify_pubnonce_pair_fresh,
     verify_signed_refund, verify_signed_roll, verify_signed_roll_pair,
     verify_signed_roll_setup_pair, verify_signed_roll_setup_pair_fresh,

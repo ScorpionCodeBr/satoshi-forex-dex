@@ -182,6 +182,66 @@ class ThresholdAttestationTest(unittest.TestCase):
             event.announcement, sig[32:].hex(), step=STEP,
             user_sats=USER_SATS, hp_sats=HP_SATS))
 
+    def test_rust_oracle_set_pinned_vector(self):
+        # Cross-language vector pinned in the Rust crate
+        # (sfd-vault/src/oracle_set.rs): tier keys/nonces are the
+        # even-y pubkeys of secrets 3/4 (normal) and 5/7 (stress)
+        # for the prototype SATUSD vault. The Rust oracle_set_id
+        # (canonical JSON, Python ensure_ascii escaping) and both
+        # step-100 adaptor points must stay byte-identical to
+        # these, or the v2 round and the vault terms would pin
+        # different announcements.
+        def ann(tier, threshold, oracle_pubkey, nonce_pubkey):
+            return {
+                "version": 2,
+                "kind": "sfd_threshold_oracle_announcement",
+                "tier": tier, "threshold": threshold,
+                "participants": 7,
+                "event_id": "sfd-phase2-vector-1",
+                "vault_id": "7cf6424a526ddd91dde3df85f61046fcc2a19d59"
+                            "be3bbfd7c70c54444db327e1",
+                "currency": "USD", "maturity": 1_700_604_800,
+                "announced_at": 1_700_000_000,
+                "oracle_pubkey": oracle_pubkey,
+                "nonce_pubkey": nonce_pubkey,
+                "grid": {"steps": 301, "step_bps": 50,
+                         "range_min_bps": 5000,
+                         "range_max_bps": 20000},
+            }
+
+        anns = {
+            "normal": ann(
+                "normal", 5,
+                "02f9308a019258c31049344f85f89d5229b531c845836f99b"
+                "08601f113bce036f9",
+                "02e493dbf1c10d80f3581e4904930b1404cc6c13900ee075"
+                "8474fa94abe8c4cd13"),
+            "stress": ann(
+                "stress", 6,
+                "022f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab"
+                "7cba8d569b240efe4",
+                "025cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39"
+                "ce92bddedcac4f9bc"),
+        }
+        self.assertEqual(td.verify_oracle_set(anns), [])
+        self.assertEqual(
+            td.oracle_set_id(anns),
+            "11fa9ac6583e6bf8dae5650bac388b73053eee08011215c2a121"
+            "f1ebddb1b094")
+        # Step 100 is par on the prototype SATUSD vault.
+        self.assertEqual(
+            td.outcome_adaptor_point(
+                anns["normal"], step=100, user_sats=111_111,
+                hp_sats=111_111),
+            "03222c177add590abf308be34b390ac28fe78645837e82c8f9c"
+            "8d181d3d7a96748")
+        self.assertEqual(
+            td.outcome_adaptor_point(
+                anns["stress"], step=100, user_sats=111_111,
+                hp_sats=111_111),
+            "0285e694baae2ef561d37b8fea125944c586739801e8254d308"
+            "c7b4d9fa7dab33c")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1523,6 +1523,124 @@ pub fn verify_presigned_cets(
     Ok(())
 }
 
+/// Pre-sign BOTH Phase 2 tier grids for one vault: the normal
+/// 5-of-7 grid and the stress 6-of-7 grid of a pinned
+/// [`crate::oracle_set::OracleSet`], 301 CETs each, over the same
+/// funding output and payout rows, differing only in the adaptor
+/// point each CET is encrypted under.
+///
+/// The set must announce this vault (id, currency, maturity) and
+/// its two grids must be disjoint, or nothing is signed. Each
+/// tier is pre-signed from a domain-separated master seed
+/// ([`crate::oracle_set::OracleSet::tier_seed`]): the grids share
+/// vault, steps and CET transactions, so signing both from the
+/// raw master seeds would reuse every MuSig2 secret nonce across
+/// two adaptor signatures and leak both party keys. The master
+/// seeds must still be fresh secret randomness per vault.
+///
+/// Returns `(normal, stress)`. Either grid settles the vault once
+/// its tier attests; which tier may book a settlement (breaker
+/// rule) is the v2 round's booking decision, not an L1 lock --
+/// see `oracle_set` module docs.
+#[allow(clippy::too_many_arguments)]
+pub fn presign_oracle_set_cets(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    set: &crate::oracle_set::OracleSet,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    user_seed: [u8; 32],
+    hp_seed: [u8; 32],
+) -> Result<(Vec<PresignedCet>, Vec<PresignedCet>), TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    set.verify_grids_disjoint(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    let mut grids = Vec::with_capacity(2);
+    for tier in [
+        crate::oracle_set::OracleTier::Normal,
+        crate::oracle_set::OracleTier::Stress,
+    ] {
+        let ann = set.announcement(tier);
+        let oracle_pk = PublicKey::from_slice(&ann.oracle_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
+        let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
+        grids.push(presign_all_cets(
+            user_sk,
+            hp_sk,
+            &oracle_pk,
+            &nonce_pk,
+            terms,
+            funding_outpoint,
+            funding_txout,
+            fee_sats,
+            set.tier_seed(&user_seed, tier),
+            set.tier_seed(&hp_seed, tier),
+        )?);
+    }
+    let stress = grids.pop().expect("two grids signed");
+    let normal = grids.pop().expect("two grids signed");
+    Ok((normal, stress))
+}
+
+/// Receiving gate for the two Phase 2 tier grids, mirroring
+/// `verify_presigned_cets` per tier plus the set-level rules: the
+/// set must announce this vault, the grids must be disjoint (a
+/// shared point lets one tier's attestation complete the other
+/// tier's CET), and each grid must verify against its own tier's
+/// announced keys -- a normal grid presented as the stress grid
+/// (or the reverse) is refused by the point check, so the stress
+/// threshold cannot be silently downgraded at setup.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_presigned_oracle_set_cets(
+    normal: &[PresignedCet],
+    stress: &[PresignedCet],
+    set: &crate::oracle_set::OracleSet,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_output: &TxOut,
+    fee_sats: u64,
+) -> Result<(), TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    set.verify_grids_disjoint(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    for (tier, grid) in [
+        (crate::oracle_set::OracleTier::Normal, normal),
+        (crate::oracle_set::OracleTier::Stress, stress),
+    ] {
+        let ann = set.announcement(tier);
+        let oracle_pk = PublicKey::from_slice(&ann.oracle_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
+        let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
+        verify_presigned_cets(
+            grid,
+            &oracle_pk,
+            &nonce_pk,
+            terms,
+            funding_outpoint,
+            funding_output,
+            fee_sats,
+        )
+        .map_err(|e| match e {
+            TxError::InvalidKeys(m) => {
+                TxError::InvalidKeys(format!("{} grid: {m}", tier.name()))
+            }
+            TxError::InvalidTransaction(m) => {
+                TxError::InvalidTransaction(format!("{} grid: {m}", tier.name()))
+            }
+            TxError::SigningFailed(m) => {
+                TxError::SigningFailed(format!("{} grid: {m}", tier.name()))
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// Relay dust threshold for the P2TR payout outputs, satoshis (the
 /// same 330 the funding PSBT builder refuses change below).
 pub const P2TR_DUST_SATS: u64 = 330;
@@ -6681,6 +6799,136 @@ mod tests {
                 presigned[120].payout.hp_sats - 1_000
             );
         }
+    }
+
+    #[test]
+    fn presign_oracle_set_cets_signs_both_tier_grids() {
+        // Phase 2: the pinned oracle set (vector keys are secrets
+        // 3/4 normal, 5/7 stress) pre-signs two disjoint 301-CET
+        // grids over the same funding output. Each tier's
+        // attestation secret completes its own grid's CET and no
+        // CET of the other tier, and the receiving gate refuses
+        // the grids swapped -- the stress threshold cannot be
+        // downgraded by presenting the normal grid in its place.
+        let terms = satusd_prototype();
+        let set = crate::oracle_set::tests::vector_set();
+        let funding = funding_for(&terms);
+        let (normal, stress) = presign_oracle_set_cets(
+            &secret(1),
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            [0x61; 32],
+            [0x62; 32],
+        )
+        .expect("both tier grids pre-sign and verify");
+        assert_eq!(normal.len(), crate::cet::CET_COUNT);
+        assert_eq!(stress.len(), crate::cet::CET_COUNT);
+        // Same payout rows and transactions, different points.
+        for step in [0usize, 100, 300] {
+            assert_eq!(normal[step].payout, stress[step].payout);
+            assert_eq!(normal[step].tx, stress[step].tx);
+            assert_ne!(normal[step].adaptor_point, stress[step].adaptor_point);
+        }
+        verify_presigned_oracle_set_cets(
+            &normal,
+            &stress,
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+        )
+        .expect("receiving gate accepts both grids with no secrets");
+        assert!(
+            verify_presigned_oracle_set_cets(
+                &stress,
+                &normal,
+                &set,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                1_000,
+            )
+            .is_err(),
+            "swapped tier grids refused"
+        );
+
+        // Step 100 (par): each tier's reveal completes only its
+        // own CET. In production the reveal is the threshold
+        // aggregate s_m from threshold_dlc.py; here the tier
+        // secrets are the vector's, which is exactly the point:
+        // the completed CET cannot tell the difference.
+        let payout = cet_payout(&terms, 100).expect("step 100 exists");
+        let normal_secret = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &payout,
+        )
+        .expect("normal attestation secret");
+        let stress_secret = crate::adaptor::oracle_attestation_secret(
+            &secret(5),
+            &secret(7),
+            &terms,
+            &payout,
+        )
+        .expect("stress attestation secret");
+        complete_cet(
+            &normal[100],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            1_000,
+            &normal_secret,
+        )
+        .expect("normal reveal completes the normal CET");
+        complete_cet(
+            &stress[100],
+            &terms,
+            &pubkey_of(&secret(5)),
+            &pubkey_of(&secret(7)),
+            funding_outpoint(),
+            &funding,
+            1_000,
+            &stress_secret,
+        )
+        .expect("stress reveal completes the stress CET");
+        assert!(
+            complete_cet(
+                &stress[100],
+                &terms,
+                &pubkey_of(&secret(5)),
+                &pubkey_of(&secret(7)),
+                funding_outpoint(),
+                &funding,
+                1_000,
+                &normal_secret,
+            )
+            .is_err(),
+            "normal reveal completes no stress CET"
+        );
+
+        // A set announcing another vault signs nothing.
+        let mut foreign = set.clone();
+        foreign.vault_id = [0x42; 32];
+        assert!(presign_oracle_set_cets(
+            &secret(1),
+            &secret(2),
+            &foreign,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            [0x61; 32],
+            [0x62; 32],
+        )
+        .is_err());
     }
 
     #[test]

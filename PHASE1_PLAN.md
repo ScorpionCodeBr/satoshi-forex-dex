@@ -2439,10 +2439,33 @@ WP5/WP6 on chain plus a second operator repeating them.
   versa; a FROST round signature over the outcome message is
   tested to complete no CET. Honest limits: in-process only, no
   operator transport or DKG complaint round, announcement
-  unsigned (parties pin it in the vault terms), stress tier still
-  a booking rule rather than an L1 lock, and the Rust crate does
-  not carry two grids per vault yet. 8 offline tests
-  (`prototype/oracle/tests/test_threshold_dlc.py`).
+  unsigned (parties pin it in the vault terms) and the stress
+  tier is still a booking rule rather than an L1 lock. 8 offline
+  tests (`prototype/oracle/tests/test_threshold_dlc.py`).
+- Phase 2 two tier grids in the Rust crate (2026-12-15):
+  `prototype/sfd-vault/src/oracle_set.rs` carries the pinned
+  announcement pair for one vault event (normal 5-of-7, stress
+  6-of-7; four distinct even-y key/nonce points, bound to the
+  vault id, currency and maturity in the terms), derives each
+  tier's 301-point adaptor grid, refuses non-disjoint grids, and
+  computes `oracle_set_id` over canonical JSON byte-identical to
+  the Python module (including Python `ensure_ascii` escaping),
+  so the v2 price round and the vault terms pin the same bytes;
+  a cross-language vector pins the set id and both step-100
+  points in both test suites. `presign_oracle_set_cets` /
+  `verify_presigned_oracle_set_cets` pre-sign and gate both
+  grids over the same funding output; each tier signs from a
+  domain-separated MuSig2 master seed (bound to the set id and
+  tier), because the grids share vault, steps and CET
+  transactions -- signing both from the raw master seeds would
+  reuse every secret nonce across two adaptor signatures and
+  leak both party keys. Each tier's attestation secret completes
+  only its own grid's CET, and the receiving gate refuses the
+  grids swapped, so the stress threshold cannot be downgraded at
+  setup. Honest limits unchanged: announcement unsigned, stress
+  tier a booking rule not an L1 lock, no operator transport or
+  DKG complaint round, and the two-party session/setup wire
+  formats still carry one grid (Phase 1 shape).
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

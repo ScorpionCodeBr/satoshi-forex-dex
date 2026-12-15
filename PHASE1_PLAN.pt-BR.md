@@ -2725,10 +2725,37 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   mensagem do outcome é testada não completando CET alguma.
   Limites honestos: só em processo, sem transporte entre
   operadores nem rodada de reclamação no DKG, anúncio sem
-  assinatura (as partes o fixam nos termos do cofre), tier de
-  estresse ainda regra de registro e não trava em L1, e o crate
-  Rust ainda não carrega duas grades por cofre. 8 testes offline
-  (`prototype/oracle/tests/test_threshold_dlc.py`).
+  assinatura (as partes o fixam nos termos do cofre) e tier de
+  estresse ainda regra de registro e não trava em L1. 8 testes
+  offline (`prototype/oracle/tests/test_threshold_dlc.py`).
+- Duas grades por tier da Fase 2 no crate Rust (2026-12-15):
+  `prototype/sfd-vault/src/oracle_set.rs` carrega o par de
+  anúncios fixado para um evento de cofre (normal 5-de-7,
+  estresse 6-de-7; quatro pontos distintos even-y de
+  chave/nonce, vinculados ao vault id, à moeda e à maturidade
+  nos termos), deriva a grade adaptadora de 301 pontos de cada
+  tier, recusa grades não disjuntas e calcula o `oracle_set_id`
+  sobre JSON canônico byte-idêntico ao do módulo Python
+  (incluindo o escape `ensure_ascii` do Python), então a rodada
+  de preço v2 e os termos do cofre fixam os mesmos bytes; um
+  vetor entre linguagens fixa o id do conjunto e os dois pontos
+  do passo 100 nas duas suítes de teste.
+  `presign_oracle_set_cets` / `verify_presigned_oracle_set_cets`
+  pré-assinam e verificam as duas grades sobre a mesma saída de
+  financiamento; cada tier assina a partir de uma semente mestra
+  MuSig2 separada por domínio (vinculada ao id do conjunto e ao
+  tier), porque as grades compartilham cofre, passos e
+  transações de CET — assinar as duas a partir das sementes
+  mestras cruas reusaria todo nonce secreto em duas assinaturas
+  adaptadoras e vazaria as chaves das duas partes. O segredo de
+  atestação de cada tier completa só a CET da sua própria grade,
+  e o portão de recebimento recusa as grades trocadas, então o
+  limiar de estresse não pode ser rebaixado na configuração.
+  Limites honestos inalterados: anúncio sem assinatura, tier de
+  estresse regra de registro e não trava em L1, sem transporte
+  entre operadores nem rodada de reclamação no DKG, e os
+  formatos de fio da sessão de duas partes/configuração ainda
+  carregam uma grade só (forma da Fase 1).
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

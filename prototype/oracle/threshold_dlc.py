@@ -58,10 +58,12 @@
 # the v2 round later), and the stress tier remains a booking
 # rule, not an L1 lock (attestation_v2.py): the normal grid is
 # spendable by any five colluding oracles even during a breaker.
-# Not wired into Phase 1 signing or the Rust crate yet; the
-# adaptor points produced here are byte-identical in form to
-# dlc.outcome_adaptor_point, so the existing CET pre-signing
-# consumes a tier grid unchanged once terms carry two grids.
+# Not wired into Phase 1 signing. The Rust crate now carries both
+# tier grids (sfd-vault/src/oracle_set.rs: pinned announcement
+# pair, oracle_set_id byte-identical to this module's, per-tier
+# adaptor grids, two-grid pre-signing with domain-separated
+# MuSig2 nonce seeds); a cross-language vector pins the set id
+# and both step-100 points on both sides.
 #
 # Test only. No mainnet keys, no real funds, no real value.
 
