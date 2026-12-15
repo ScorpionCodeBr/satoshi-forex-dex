@@ -14,12 +14,48 @@
 # nonce. That half is threshold_dlc.py (threshold-shared event
 # nonce, per-tier CET grids).
 #
-# Prototype only: in-process participants, no network transport, no
-# complaint round (a bad deal is detected and aborts the DKG, it is
-# not repaired), no identifiable abort in signing beyond per-share
-# verification. Nonces are single-use: a SigningSession burns its
-# nonce pair after round two and refuses to sign twice -- nonce
-# reuse across two challenges leaks the signer's share.
+# DKG complaint round (Joint-Feldman): round 1, each dealer
+# broadcasts Feldman commitments plus a Schnorr proof of knowledge
+# of its constant term a0, which blocks rogue-key cancellation (a
+# dealer cannot pick C0 to cancel the others without knowing its
+# discrete log); an invalid proof, an identity C0, an off-curve
+# commitment or a wrong commitment count disqualifies the dealer
+# publicly, no complaint needed. Round 2, recipients Feldman-verify
+# their private shares; an invalid or missing share draws a public
+# complaint carrying the received share (or None for missing). A
+# complaint whose share verifies is provably false and disqualifies
+# the complainer as dealer (it keeps using that valid share and
+# stays a participant); otherwise the dealer must broadcast the
+# correct share for that recipient, and an invalid or absent
+# broadcast disqualifies the dealer and excludes its whole
+# contribution. The final qualified set QUAL must hold at least
+# `threshold` dealers or the DKG aborts: under the
+# fewer-than-threshold-corrupt assumption that guarantees at least
+# one honest qualified dealer, while below it QUAL could be
+# all-corrupt and know the group secret (the stress tier 6-of-7
+# therefore tolerates at most one disqualification).
+#
+# Honest limits of the DKG: in-process only, no transport -- a
+# missing-share claim cannot be proven without transport evidence,
+# so the dealer-broadcast repair (and disqualification if it does
+# not come) is the bound, not proof of who lied. This is
+# Joint-Feldman, NOT full GJKR: a rushing dealer that sees the
+# other commitments first can still selectively abort (bad proof,
+# refused repair) depending on whether its inclusion gives a key it
+# likes, so the group key is not claimed uniform; the proof of
+# knowledge stops cancellation to a chosen key, not that bias.
+# Revealed-share bound: complaint resolution broadcasts at most one
+# share per complainer per dealer, so false/missing complaints
+# against an honest dealer leak at most (corrupt count) <
+# threshold shares of its polynomial, never enough to reconstruct
+# it; a malicious dealer forcing many reveals leaks only its own
+# polynomial.
+#
+# Prototype only: in-process participants, no network transport,
+# no identifiable abort in signing beyond per-share verification.
+# Nonces are single-use: a SigningSession burns its nonce pair
+# after round two and refuses to sign twice -- nonce reuse across
+# two challenges leaks the signer's share.
 #
 # Test only. No mainnet keys, no real funds, no real value.
 
@@ -145,40 +181,278 @@ class KeyShare:
         self.verification_share = verification_share_point
 
 
-def dkg(threshold, participants, *, dealer_coeffs=None):
-    """Run an in-process Feldman-VSS DKG.
+def _on_curve(point):
+    return (isinstance(point, tuple) and len(point) == 2
+            and all(isinstance(v, int) and not isinstance(v, bool)
+                    and 0 <= v < _P for v in point)
+            and (point[1] * point[1] - pow(point[0], 3, _P) - 7) % _P == 0)
 
-    Returns {identifier: KeyShare}. Identifiers are 1..participants.
-    `dealer_coeffs` (test hook) maps dealer id -> coefficient list of
-    length `threshold`; by default each dealer samples its own.
-    A share that fails its Feldman check aborts the whole DKG.
+
+def _dkg_pok_challenge(dealer, threshold, participants, c0, r_point):
+    # Bind the proof to this dealer, this DKG shape and both points
+    # (x coordinate and y parity each), so a proof cannot be replayed
+    # for another dealer, tier or commitment.
+    msg = (dealer.to_bytes(2, "big")
+           + threshold.to_bytes(2, "big")
+           + participants.to_bytes(2, "big")
+           + _xonly_bytes(c0) + bytes([c0[1] & 1])
+           + _xonly_bytes(r_point) + bytes([r_point[1] & 1]))
+    return _scalar_from_bytes(_tagged_hash("SFD-FROST-DKG-POK", msg))
+
+
+def _validate_hook_ids(hook, name, ids, *, pairs=False):
+    if not hook:
+        return
+    for key in hook:
+        if pairs:
+            ok = (isinstance(key, tuple) and len(key) == 2
+                  and all(k in ids for k in key))
+        else:
+            ok = key in ids
+        if not ok:
+            raise FrostError(f"{name} hook references unknown id {key!r}")
+
+
+def dkg_with_transcript(threshold, participants, *, dealer_coeffs=None,
+                        sent_shares=None, dealer_responses=None,
+                        pok_overrides=None, false_complaints=None,
+                        commitment_overrides=None):
+    """Run an in-process Joint-Feldman DKG with a complaint round.
+
+    Returns ({identifier: KeyShare}, transcript). Identifiers are
+    1..participants. The transcript is a plain dict: `qualified`
+    (sorted dealer ids whose contributions form the group key),
+    `disqualified` (dealer id -> reason) and `complaints` (list of
+    {complainer, dealer, outcome} dicts). A disqualified dealer
+    stays a participant and signer; only its dealt contribution is
+    excluded. Raises FrostError if fewer than `threshold` dealers
+    qualify (see the header for why that aborts instead of
+    proceeding with a possibly all-corrupt qualified set).
+
+    Test hooks (all keyword-only, default honest behaviour):
+    `dealer_coeffs` maps dealer id -> coefficient list (by default
+    each dealer samples its own); `sent_shares` maps
+    (dealer, recipient) -> the share the recipient receives, or None
+    for a missing share; `dealer_responses` maps
+    (dealer, recipient) -> the share broadcast to answer a
+    complaint, or None for no response (default: the correct
+    share); `pok_overrides` maps dealer id -> a forged (R, s) proof
+    of knowledge; `false_complaints` is a set of (complainer,
+    dealer) pairs forced to complain despite a valid share;
+    `commitment_overrides` maps dealer id -> the commitment list it
+    broadcasts instead of its own. Self-dealing entries in the share
+    and complaint hooks are ignored: a dealer's own share is its
+    own polynomial evaluation and self-complaints are not generated.
     """
-    if not (1 < threshold <= participants):
-        raise FrostError("need 1 < threshold <= participants")
+    if not (1 < threshold <= participants) or participants > 0xFFFF:
+        raise FrostError("need 1 < threshold <= participants <= 65535")
     ids = list(range(1, participants + 1))
-    commitments = {}   # dealer -> [C_0 .. C_{t-1}]
-    dealt = {i: 0 for i in ids}
+    sent_shares = sent_shares or {}
+    dealer_responses = dealer_responses or {}
+    pok_overrides = pok_overrides or {}
+    commitment_overrides = commitment_overrides or {}
+    false_complaints = set(false_complaints or ())
+    _validate_hook_ids(dealer_coeffs, "dealer_coeffs", ids)
+    _validate_hook_ids(pok_overrides, "pok_overrides", ids)
+    _validate_hook_ids(commitment_overrides, "commitment_overrides", ids)
+    _validate_hook_ids(sent_shares, "sent_shares", ids, pairs=True)
+    _validate_hook_ids(dealer_responses, "dealer_responses", ids,
+                       pairs=True)
+    _validate_hook_ids(false_complaints, "false_complaints", ids,
+                       pairs=True)
+    for hook, name in ((sent_shares, "sent_shares"),
+                       (dealer_responses, "dealer_responses")):
+        for share in hook.values():
+            if share is not None and (not isinstance(share, int)
+                                      or isinstance(share, bool)):
+                raise FrostError(f"{name} hook share is not an int/None")
+    for pok in pok_overrides.values():
+        if not (isinstance(pok, tuple) and len(pok) == 2
+                and isinstance(pok[1], int)
+                and not isinstance(pok[1], bool)):
+            raise FrostError("pok_overrides hook value is not (R, s)")
+
+    # Scalar multiples of G repeat across commitment, share-check and
+    # complaint-verification steps; memoise them for this run.
+    g_cache = {}
+
+    def mul_g(k):
+        k %= _N
+        if k not in g_cache:
+            g_cache[k] = _point_mul(k)
+        return g_cache[k]
+
+    coeffs_by_dealer = {}
+    commitments = {}   # dealer -> broadcast [C_0 .. C_{t-1}]
     for dealer in ids:
         coeffs = (dealer_coeffs or {}).get(dealer)
         if coeffs is None:
             coeffs = [_random_scalar() for _ in range(threshold)]
-        if len(coeffs) != threshold:
-            raise FrostError("dealer polynomial degree != threshold - 1")
-        commitments[dealer] = [_point_mul(c) for c in coeffs]
-        for i in ids:
-            share = _eval_poly(coeffs, i)
-            # Feldman check: share*G == sum_j i^j * C_j
+        coeffs = list(coeffs)
+        if any(not isinstance(c, int) or isinstance(c, bool)
+               for c in coeffs):
+            raise FrostError("dealer coefficient is not an int")
+        coeffs_by_dealer[dealer] = [c % _N for c in coeffs]
+        if dealer in commitment_overrides:
+            commitments[dealer] = list(commitment_overrides[dealer])
+        else:
+            commitments[dealer] = [mul_g(c)
+                                   for c in coeffs_by_dealer[dealer]]
+
+    disqualified = {}
+
+    def disqualify(dealer, reason):
+        # First reason stands; later failures do not double-count.
+        disqualified.setdefault(dealer, reason)
+
+    # Round 1: broadcast commitments + proof of knowledge of a0.
+    # Public failures disqualify here, before any share is dealt.
+    for dealer in ids:
+        comm = commitments[dealer]
+        if len(comm) != threshold:
+            disqualify(dealer, "wrong commitment count")
+            continue
+        if comm[0] is None:
+            disqualify(dealer, "identity constant-term commitment")
+            continue
+        if any(p is not None and not _on_curve(p) for p in comm):
+            disqualify(dealer, "invalid commitment point")
+            continue
+        if dealer in pok_overrides:
+            r_point, s = pok_overrides[dealer]
+        elif coeffs_by_dealer[dealer]:
+            nonce = _random_scalar()
+            r_point = mul_g(nonce)
+            challenge = _dkg_pok_challenge(
+                dealer, threshold, participants, comm[0], r_point)
+            s = (nonce + challenge * coeffs_by_dealer[dealer][0]) % _N
+        else:
+            r_point, s = None, 0
+        pok_ok = (_on_curve(r_point) and 0 <= s < _N
+                  and mul_g(s) == _point_add(
+                      r_point,
+                      _point_mul(
+                          _dkg_pok_challenge(dealer, threshold,
+                                             participants, comm[0],
+                                             r_point),
+                          comm[0])))
+        if not pok_ok:
+            disqualify(dealer, "invalid proof of knowledge")
+
+    eval_cache = {}
+
+    def commitment_eval(dealer, i):
+        # Feldman expectation for recipient i: sum_j i^j * C_j.
+        if (dealer, i) not in eval_cache:
             expect = None
             for j, c_point in enumerate(commitments[dealer]):
-                expect = _point_add(
-                    expect, _point_mul(pow(i, j, _N), c_point))
-            if _point_mul(share) != expect:
-                raise FrostError(
-                    f"dealer {dealer} sent a bad share to {i}")
-            dealt[i] = (dealt[i] + share) % _N
-    group_point = None
+                if c_point is not None:
+                    expect = _point_add(
+                        expect, _point_mul(pow(i, j, _N), c_point))
+            eval_cache[(dealer, i)] = expect
+        return eval_cache[(dealer, i)]
+
+    def share_verifies(dealer, i, share):
+        return (isinstance(share, int) and not isinstance(share, bool)
+                and 0 <= share < _N
+                and mul_g(share) == commitment_eval(dealer, i))
+
+    # Round 2: private shares from dealers still standing. Each
+    # recipient Feldman-verifies; an invalid/missing share (or a
+    # forced false complaint) becomes one public complaint carrying
+    # the received share. Complaints are keyed by (complainer,
+    # dealer), so duplicates are handled exactly once.
+    accepted = {}      # (dealer, recipient) -> share in use
+    complaints = {}    # (complainer, dealer) -> record dict
     for dealer in ids:
+        if dealer in disqualified:
+            continue
+        for recipient in ids:
+            if recipient == dealer:
+                accepted[(dealer, recipient)] = _eval_poly(
+                    coeffs_by_dealer[dealer], recipient)
+                continue
+            received = sent_shares.get(
+                (dealer, recipient),
+                _eval_poly(coeffs_by_dealer[dealer], recipient))
+            accepted[(dealer, recipient)] = received
+            if (received is None
+                    or not share_verifies(dealer, recipient, received)
+                    or (recipient, dealer) in false_complaints):
+                complaints[(recipient, dealer)] = {
+                    "complainer": recipient, "dealer": dealer,
+                    "outcome": None}
+    for complainer, dealer in sorted(false_complaints):
+        if complainer != dealer and (complainer, dealer) not in complaints:
+            # Dealer already disqualified in round 1 dealt no shares,
+            # so there is nothing to complain about or resurrect.
+            complaints[(complainer, dealer)] = {
+                "complainer": complainer, "dealer": dealer,
+                "outcome": "ignored_dealer_already_disqualified"}
+
+    # Complaint resolution, phase 1: a complaint whose carried share
+    # verifies is provably false (the Feldman check is deterministic,
+    # so an honest complainer can never trigger this) and
+    # disqualifies the complainer as dealer, whatever later happens
+    # to the dealer complained about. The complainer keeps using
+    # that valid share.
+    for record in complaints.values():
+        if record["outcome"] is not None:
+            continue
+        dealer, complainer = record["dealer"], record["complainer"]
+        received = accepted[(dealer, complainer)]
+        if received is not None and share_verifies(
+                dealer, complainer, received):
+            record["outcome"] = "false_complaint_complainer_disqualified"
+            disqualify(complainer,
+                       f"false complaint against dealer {dealer}")
+
+    # Phase 2: every remaining complaint is about a genuinely
+    # invalid or missing share. The dealer must broadcast the
+    # correct share for that recipient; success repairs the share
+    # and the dealer stays qualified, an invalid or absent broadcast
+    # disqualifies the dealer and excludes its whole contribution.
+    # Complaints against a dealer disqualified by an earlier
+    # complaint (or as a false complainer) are moot: its
+    # contribution is already excluded, so no share is revealed
+    # answering them.
+    for record in sorted(complaints.values(),
+                         key=lambda r: (r["dealer"], r["complainer"])):
+        if record["outcome"] is not None:
+            continue
+        dealer, complainer = record["dealer"], record["complainer"]
+        if dealer in disqualified:
+            record["outcome"] = "dealer_already_disqualified"
+            continue
+        broadcast = dealer_responses.get(
+            (dealer, complainer),
+            _eval_poly(coeffs_by_dealer[dealer], complainer))
+        if broadcast is None:
+            record["outcome"] = "dealer_disqualified_no_response"
+            disqualify(dealer, "no complaint response to participant "
+                               f"{complainer}")
+        elif not share_verifies(dealer, complainer, broadcast):
+            record["outcome"] = "dealer_disqualified_invalid_response"
+            disqualify(dealer, "invalid complaint response to "
+                               f"participant {complainer}")
+        else:
+            accepted[(dealer, complainer)] = broadcast
+            record["outcome"] = "repaired_by_dealer_broadcast"
+
+    # Finalize over QUAL, the non-disqualified dealers only.
+    qualified = [d for d in ids if d not in disqualified]
+    if len(qualified) < threshold:
+        raise FrostError(
+            f"DKG aborted: only {len(qualified)} qualified dealers "
+            f"(< threshold {threshold}); disqualified: "
+            + ", ".join(f"{d} ({disqualified[d]})"
+                        for d in ids if d in disqualified))
+    group_point = None
+    for dealer in qualified:
         group_point = _point_add(group_point, commitments[dealer][0])
+    if group_point is None:
+        raise FrostError("DKG aborted: qualified commitments cancel "
+                         "to the identity")
     # BIP340 x-only keys lift to even Y; if the group point is odd,
     # negate every share so shares match the even-Y representative.
     flip = 1 if _has_even_y(group_point) else _N - 1
@@ -186,8 +460,43 @@ def dkg(threshold, participants, *, dealer_coeffs=None):
         group_point = (group_point[0], (-group_point[1]) % _P)
     shares = {}
     for i in ids:
-        secret = dealt[i] * flip % _N
-        shares[i] = KeyShare(i, secret, group_point, _point_mul(secret))
+        secret = sum(accepted[(d, i)] for d in qualified) % _N
+        secret = secret * flip % _N
+        verification = mul_g(secret)
+        # Internal consistency: the final share point must equal the
+        # sum of the qualified dealers' commitment evaluations for
+        # this participant (negated when the even-Y flip applied).
+        expect = None
+        for dealer in qualified:
+            expect = _point_add(expect, commitment_eval(dealer, i))
+        if flip != 1 and expect is not None:
+            expect = (expect[0], (-expect[1]) % _P)
+        if verification != expect:
+            raise FrostError(
+                f"DKG internal check failed for participant {i}")
+        shares[i] = KeyShare(i, secret, group_point, verification)
+    transcript = {
+        "threshold": threshold,
+        "participants": participants,
+        "qualified": qualified,
+        "disqualified": {d: disqualified[d] for d in ids
+                         if d in disqualified},
+        "complaints": sorted(complaints.values(),
+                             key=lambda r: (r["complainer"],
+                                            r["dealer"])),
+    }
+    return shares, transcript
+
+
+def dkg(threshold, participants, **hooks):
+    """Run the DKG and return {identifier: KeyShare}.
+
+    Thin wrapper over dkg_with_transcript for callers that do not
+    need the qualified/disqualified/complaint transcript; the same
+    keyword-only test hooks are accepted and forwarded.
+    """
+    shares, _transcript = dkg_with_transcript(
+        threshold, participants, **hooks)
     return shares
 
 

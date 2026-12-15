@@ -2500,6 +2500,43 @@ WP5/WP6 on chain plus a second operator repeating them.
   both grids; remaining are operator transport and the DKG
   complaint round, the unsigned announcement, and the stress
   tier as a booking rule rather than an L1 lock.
+- Phase 2 DKG complaint round (2026-12-15):
+  `prototype/oracle/frost.py` now runs the DKG in explicit
+  rounds instead of deriving every share inside one process,
+  where a bad deal could not even be represented. Round 1
+  broadcasts Feldman commitments plus a Schnorr proof of
+  knowledge of the constant term (bound to dealer, threshold,
+  participants and the commitment point); an invalid proof,
+  identity commitment or wrong commitment count disqualifies
+  the dealer publicly, no complaint needed. Round 2 shares are
+  Feldman-verified by each recipient; an invalid or missing
+  share becomes a public complaint carrying the received
+  share. A complaint whose share verifies is provably false:
+  the complainer is disqualified as dealer and keeps the valid
+  share. Otherwise the dealer must broadcast the correct
+  share; a verifying broadcast repairs the complaint and keeps
+  the dealer qualified, an invalid or absent response
+  disqualifies the dealer and excludes its whole contribution.
+  The group key and every secret share sum qualified dealers
+  only, and the DKG aborts when fewer than `threshold` dealers
+  qualify -- under the fewer-than-threshold-corrupt assumption
+  that guarantees at least one honest qualified dealer, so the
+  stress tier (6-of-7) tolerates at most one disqualification.
+  `dkg_with_transcript` returns the qualified set,
+  disqualification reasons and complaint outcomes; both
+  threshold-DLC DKGs (tier key and event nonce) inherit the
+  round through `frost.dkg`. 12 new tests (18 FROST total).
+  Honest limits: still in-process, no operator transport, and a
+  missing-share claim cannot be proven without transport
+  evidence (dealer broadcast repair or disqualification is the
+  bound); this is Joint-Feldman, not GJKR -- the proof of
+  knowledge blocks rogue-key cancellation, but a rushing
+  dealer can still selective-abort and bias the group key, so
+  key uniformity is not claimed; complaint reveals are bounded
+  at one share per complainer per dealer, so an honest dealer
+  leaks fewer than `threshold` shares. Remaining: operator
+  transport, the unsigned announcement, and the stress tier as
+  a booking rule rather than an L1 lock.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

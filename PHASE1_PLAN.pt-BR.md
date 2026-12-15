@@ -2796,6 +2796,46 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   transporte entre operadores e a rodada de reclamação no DKG,
   o anúncio sem assinatura e o tier de estresse como regra de
   registro e não trava em L1.
+- Fase 2 rodada de reclamação do DKG (2026-12-15):
+  `prototype/oracle/frost.py` agora roda o DKG em rodadas
+  explícitas em vez de derivar toda share dentro de um único
+  processo, onde uma distribuição ruim nem podia ser
+  representada. A rodada 1 transmite os compromissos de Feldman
+  mais uma prova de conhecimento Schnorr do termo constante
+  (vinculada a dealer, limiar, participantes e ponto de
+  compromisso); prova inválida, compromisso identidade ou
+  contagem errada de compromissos desqualifica o dealer
+  publicamente, sem precisar de reclamação. As shares da
+  rodada 2 são verificadas por Feldman por cada destinatário;
+  share inválida ou ausente vira reclamação pública carregando
+  a share recebida. Reclamação cuja share verifica é
+  comprovadamente falsa: o reclamante é desqualificado como
+  dealer e mantém a share válida. Caso contrário, o dealer
+  deve transmitir a share correta; transmissão que verifica
+  repara a reclamação e mantém o dealer qualificado, resposta
+  inválida ou ausente desqualifica o dealer e exclui toda a
+  sua contribuição. A chave do grupo e cada share secreta somam
+  só dealers qualificados, e o DKG aborta quando menos de
+  `threshold` dealers se qualificam -- sob a premissa de menos
+  de `threshold` corruptos, isso garante pelo menos um dealer
+  qualificado honesto, então o tier de estresse (6-de-7) tolera
+  no máximo uma desqualificação. `dkg_with_transcript` devolve
+  o conjunto qualificado, os motivos de desqualificação e os
+  desfechos das reclamações; os dois DKGs do DLC de limiar
+  (chave do tier e nonce do evento) herdam a rodada via
+  `frost.dkg`. 12 testes novos (18 FROST no total). Limites
+  honestos: ainda em processo, sem transporte entre operadores,
+  e alegação de share ausente não é provável sem evidência de
+  transporte (reparo por transmissão do dealer ou
+  desqualificação é o limite); isto é Joint-Feldman, não GJKR
+  -- a prova de conhecimento bloqueia o cancelamento rogue-key,
+  mas um dealer rushing ainda pode abortar seletivamente e
+  enviesar a chave do grupo, então uniformidade da chave não é
+  alegada; revelações por reclamação são limitadas a uma share
+  por reclamante por dealer, então um dealer honesto vaza menos
+  de `threshold` shares. Restam: transporte entre operadores, o
+  anúncio sem assinatura e o tier de estresse como regra de
+  registro e não trava em L1.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

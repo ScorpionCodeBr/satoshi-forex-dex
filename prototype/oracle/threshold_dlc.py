@@ -51,8 +51,12 @@
 # outcome, one share per signer.
 #
 # Honest limits: in-process participants only (no operator
-# transport, no complaint round in either DKG -- a bad deal
-# aborts), the announcement is unsigned (parties pin both tier
+# transport; both DKGs inherit frost.py's Joint-Feldman complaint
+# round -- proof of knowledge, share repair or dealer
+# disqualification, QUAL >= threshold or abort -- with its limits:
+# unprovable missing-share claims without transport, rushing-dealer
+# selective-abort key bias, bounded revealed shares), the
+# announcement is unsigned (parties pin both tier
 # keys and both event nonces in the vault terms under
 # oracle_set_id before funding; a signed announcement can ride
 # the v2 round later), and the stress tier remains a booking
