@@ -1420,8 +1420,17 @@ before the funding tx was even signed/verified, stranding the
 vault on that outcome if funding then never broadcast; it now
 refuses until `record-funding` has verified the funding,
 records the completed CET in state, returns the recording on a
-same-price repeat, and refuses a different settlement price
-(10 WP5 tests). Next: broadcast, confirm, build SATEUR against
+same-price repeat, and refuses a different settlement price.
+That gate still let a verified-but-never-broadcast funding
+complete (reproduced 2026-12-15, tx still 404 on all three
+endpoints): verification proves the signed tx matches the
+setup, not that it reached the network. `wp5.py
+confirm-funding` now runs the bound corroborated chain read
+(quorum, confirmed, complete input/output sets, header and
+sequences exact, funding output 0 unspent; every expectation
+derived from the recorded setup) and `complete` requires the
+resulting `funding-confirmed` status (12 WP5 tests). Next:
+broadcast, confirm-funding, build SATEUR against
 the funding change, settle
 both on one oracle round, WP6 cross check, manual roll.
 The refund transaction is also built 2026-12-13

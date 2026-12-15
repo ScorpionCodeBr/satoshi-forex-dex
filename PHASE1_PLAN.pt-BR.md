@@ -1585,9 +1585,19 @@ assinada/verificada, prendendo o cofre àquele resultado se o
 financiamento depois nunca transmitisse; agora ele recusa até o
 `record-funding` verificar o financiamento, registra a CET
 completada no estado, devolve o registro numa repetição com o
-mesmo preço e recusa um preço de liquidação diferente
-(10 testes WP5). Próximo: transmitir,
-confirmar, construir o SATEUR contra o troco do
+mesmo preço e recusa um preço de liquidação diferente.
+Esse gate ainda deixava um financiamento verificado mas nunca
+transmitido completar (reproduzido em 2026-12-15, transação
+ainda 404 nos três endpoints): a verificação prova que a
+transação assinada bate com o setup, não que ela chegou à
+rede. O `wp5.py confirm-funding` agora executa a leitura
+vinculada e corroborada da chain (quórum, confirmada,
+conjuntos completos de entradas/saídas, cabeçalho e sequences
+exatos, saída 0 do financiamento não gasta; cada expectativa
+derivada do setup registrado) e o `complete` exige o status
+resultante `funding-confirmed` (12 testes WP5). Próximo:
+transmitir, confirm-funding, construir o SATEUR contra o
+troco do
 financiamento, liquidar os dois numa rodada do oráculo, cross
 check WP6, roll manual. A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.

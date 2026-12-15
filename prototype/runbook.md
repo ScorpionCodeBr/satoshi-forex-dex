@@ -192,10 +192,16 @@ python3 wp5.py record-funding --currency USD --tx-hex <finalized hex>
 # verifies the finalized tx against the agreed setup (exact
 # inputs/outputs/fees, every witness) and marks it verified/
 # awaiting broadcast (not broadcast); then broadcast via public
-# API and verify with cli.py chain-tx --expect-output/--expect-input
+# API, wait for confirmation, and record it:
+python3 wp5.py confirm-funding --currency USD
+# bound corroborated chain read (quorum, confirmed, complete
+# input/output sets, header/sequences exact, vout 0 unspent;
+# expectations derived from the setup) -> funding-confirmed;
+# a not-ready view refuses and leaves state unchanged
 python3 wp5.py complete --currency USD --p1-cents <settlement twap>
-# refuses before record-funding (attesting burns the oracle
-# nonce); records the completed CET in state, same-price repeat
+# refuses before confirm-funding (attesting burns the oracle
+# nonce; verified-but-never-broadcast is not enough); records
+# the completed CET in state, same-price repeat
 # returns the recording, different price refuses; prints the
 # completed CET hex; broadcast + chain-tx verify
 ``` Fund both

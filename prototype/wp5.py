@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "oracle"))
 
+import chainview  # noqa: E402
 import dlc  # noqa: E402
 import lifecycle  # noqa: E402
 from attest import load_secret as load_oracle_secret  # noqa: E402
@@ -151,6 +152,13 @@ def _ensure_party_keys(run_dir):
     return keys
 
 
+def _save_state(state_path, state):
+    tmp = state_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path)
+
+
 def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 user_change_script, hp_change_script,
                 created_at=None, oracle_secret=None):
@@ -229,10 +237,7 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
         "status": "setup-built-not-broadcast",
     }
     state["vaults"][currency] = record
-    tmp = state_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, state_path)
+    _save_state(state_path, state)
     return record
 
 
@@ -288,21 +293,109 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
         "funding_verified_at": int(time.time()),
         "status": "funding-verified-awaiting-broadcast",
     })
-    tmp = state_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, state_path)
+    _save_state(state_path, state)
+    return record
+
+
+def _parse_utxo_spec(spec, what):
+    parts = str(spec).split(":")
+    if len(parts) != 4 or len(parts[0]) != 64 \
+            or not parts[1].isdigit() or not parts[2].isdigit():
+        raise Wp5Error(f"recorded {what} UTXO is malformed: {spec!r}")
+    return parts[0], int(parts[1]), int(parts[2]), parts[3]
+
+
+def confirm_funding(run_dir, *, currency, tx_status_fn=None):
+    """Record corroborated on-chain confirmation of the funding.
+
+    `record-funding` proves the signed tx matches the setup; it
+    does not prove the tx reached the network, let alone
+    confirmed -- a funding tx whose inputs were spent elsewhere,
+    or that was simply never broadcast, verifies just as well.
+    Completing a CET in that state burns the oracle nonce for
+    one outcome against a vault that may never exist. This step
+    runs the bound corroborated chain read (`chainview.tx_status`:
+    quorum agreement, confirmed, complete input/output sets,
+    header and sequences exact, funding output 0 still unspent)
+    with every expectation derived from the recorded setup, and
+    only then marks the vault `funding-confirmed`, which is what
+    `complete` now requires. A not-ready view refuses and leaves
+    the state untouched; repeating after confirmation returns
+    the recording."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    if record.get("status") == "funding-confirmed":
+        return record
+    if record.get("status") != "funding-verified-awaiting-broadcast":
+        raise Wp5Error(
+            f"{currency} funding is not verified (status "
+            f"{record.get('status')}); run record-funding before "
+            "confirm-funding")
+    collateral = record["collateral_sats_per_side"]
+    fee_each = record.get("funding_fee_each_sats",
+                          FUNDING_FEE_EACH_SATS)
+    expected_inputs = []
+    expected_outputs = [(0, record["vault_script_hex"],
+                         2 * collateral)]
+    for vin, side in enumerate(("user", "hp")):
+        prev_txid, prev_vout, value, script = _parse_utxo_spec(
+            record.get(f"{side}_utxo"), side)
+        expected_inputs.append((vin, prev_txid, prev_vout, script,
+                                value))
+        change = value - collateral - fee_each
+        if change < 0:
+            raise Wp5Error(
+                f"recorded {side} UTXO does not cover collateral "
+                "plus its fee share")
+        if change > 0:
+            expected_outputs.append(
+                (len(expected_outputs),
+                 record[f"{side}_change_script_hex"], change))
+    read = tx_status_fn or chainview.tx_status
+    try:
+        view = read(
+            record["funding_txid"], require_unspent_vout=0,
+            expected_outputs=expected_outputs,
+            expected_inputs=expected_inputs, expected_version=2,
+            expected_locktime=0,
+            expected_sequences=[0xFFFFFFFF, 0xFFFFFFFF])
+    except chainview.ChainViewError as exc:
+        raise Wp5Error(
+            f"funding tx is not confirmed on chain: {exc}") from exc
+    if not view.get("ready"):
+        raise Wp5Error(
+            "funding tx is not confirmed on the corroborated "
+            "view (confirmed="
+            f"{view.get('status', {}).get('confirmed')}, "
+            f"corroborated={view.get('corroborated')}, "
+            f"errors={view.get('endpoint_errors')}); state "
+            "unchanged, broadcast/wait and retry")
+    record.update({
+        "funding_confirmed_at": int(time.time()),
+        "funding_confirmations": view["confirmations"],
+        "funding_block_height": view["status"]["block_height"],
+        "funding_block_hash": view["status"]["block_hash"],
+        "funding_sources": view["sources"],
+        "status": "funding-confirmed",
+    })
+    _save_state(state_path, state)
     return record
 
 
 def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     """Attest the settled step and complete its CET; returns hex.
 
-    Refuses before the funding transaction is verified
-    (`record-funding`): attesting burns the oracle nonce for one
-    outcome forever, so completing against a setup whose funding
-    was never signed/verified could strand the vault on that CET
-    (or the refund) if the funding then never broadcasts. The
+    Refuses before the funding transaction is confirmed on
+    chain (`confirm-funding`, which itself requires the
+    `record-funding` verification): attesting burns the oracle
+    nonce for one outcome forever, so completing against a
+    setup whose funding was never broadcast/confirmed could
+    strand the vault on that CET (or the refund) if the funding
+    then never lands. The
     completed CET is recorded in state; repeating with the same
     settlement price returns the recording, a different price
     refuses instead of attempting a second outcome."""
@@ -321,12 +414,12 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
                 f"a second completion at {p1_cents} cents")
         return {"attestation": record["attestation"],
                 "cet": record["cet"], "payout": record["payout"]}
-    if record.get("status") != "funding-verified-awaiting-broadcast":
+    if record.get("status") != "funding-confirmed":
         raise Wp5Error(
-            f"{currency} funding is not verified (status "
-            f"{record.get('status')}); sign the funding PSBT and "
-            "run record-funding before completing a CET -- "
-            "attesting burns the oracle nonce")
+            f"{currency} funding is not confirmed on chain "
+            f"(status {record.get('status')}); broadcast the "
+            "verified funding tx and run confirm-funding before "
+            "completing a CET -- attesting burns the oracle nonce")
     total = 2 * record["collateral_sats_per_side"]
     payout = lifecycle.cet_for_price(record["p0_cents"],
                                      record["mint_cents"], total,
@@ -369,10 +462,7 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
         "cet_completed_at": int(time.time()),
         "status": "cet-completed-awaiting-broadcast",
     })
-    tmp = state_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, state_path)
+    _save_state(state_path, state)
     return {"attestation": attestation, "cet": out, "payout": payout}
 
 
@@ -401,6 +491,11 @@ def main(argv=None):
     r.add_argument("--hp-utxo")
     r.add_argument("--user-change-script")
     r.add_argument("--hp-change-script")
+    f = sub.add_parser(
+        "confirm-funding",
+        help="record corroborated on-chain funding confirmation "
+             "(gate for complete)")
+    f.add_argument("--currency", choices=["USD", "EUR"], required=True)
     c = sub.add_parser("complete", help="attest + complete the CET")
     c.add_argument("--currency", choices=["USD", "EUR"], required=True)
     c.add_argument("--p1-cents", type=int, required=True)
@@ -422,6 +517,9 @@ def main(argv=None):
                 hp_utxo=args.hp_utxo,
                 user_change_script=args.user_change_script,
                 hp_change_script=args.hp_change_script)
+        elif args.cmd == "confirm-funding":
+            result = confirm_funding(args.run_dir,
+                                     currency=args.currency)
         else:
             result = complete(args.run_dir, currency=args.currency,
                               p1_cents=args.p1_cents)

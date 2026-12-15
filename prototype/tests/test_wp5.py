@@ -108,26 +108,35 @@ class SetupCompleteTests(unittest.TestCase):
                 hp_change_script=HP_SCRIPT,
                 created_at=self.created, oracle_secret=ORACLE_SECRET)
 
-    def _mark_funding_verified(self):
-        # Stand-in for record-funding (covered separately): the
-        # signed funding tx was verified against the setup.
+    def _mark_status(self, status):
         import json
         path = self.run_dir / "state.json"
         state = json.loads(path.read_text())
-        state["vaults"]["USD"]["status"] = \
-            "funding-verified-awaiting-broadcast"
+        state["vaults"]["USD"]["status"] = status
         path.write_text(json.dumps(state))
 
-    def test_complete_before_funding_verified_refuses_unburned(self):
+    def _mark_funding_confirmed(self):
+        # Stand-in for record-funding + confirm-funding (covered
+        # separately): funding verified and confirmed on chain.
+        self._mark_status("funding-confirmed")
+
+    def test_complete_before_funding_confirmed_refuses_unburned(self):
         # Attesting burns the oracle nonce for one outcome; with
-        # funding never signed/verified that could strand the
-        # vault. Refusal must leave the nonce usable.
+        # funding not confirmed on chain that could strand the
+        # vault. Refusal must leave the nonce usable -- including
+        # the verified-but-never-broadcast state, which used to
+        # complete.
         p1 = int(self.record["p0_cents"] * 1.10)
         with self.assertRaises(wp5.Wp5Error):
             wp5.complete(self.run_dir, currency="USD", p1_cents=p1,
                          oracle_secret=ORACLE_SECRET)
         self.assertFalse((self.run_dir / "used-nonces.json").exists())
-        self._mark_funding_verified()
+        self._mark_status("funding-verified-awaiting-broadcast")
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(self.run_dir, currency="USD", p1_cents=p1,
+                         oracle_secret=ORACLE_SECRET)
+        self.assertFalse((self.run_dir / "used-nonces.json").exists())
+        self._mark_funding_confirmed()
         result = wp5.complete(self.run_dir, currency="USD",
                               p1_cents=p1,
                               oracle_secret=ORACLE_SECRET)
@@ -145,7 +154,7 @@ class SetupCompleteTests(unittest.TestCase):
                          oracle_secret=ORACLE_SECRET)
 
     def test_complete_at_plus_ten_percent(self):
-        self._mark_funding_verified()
+        self._mark_funding_confirmed()
         p1 = int(self.record["p0_cents"] * 1.10)
         result = wp5.complete(self.run_dir, currency="USD",
                               p1_cents=p1,
@@ -158,8 +167,62 @@ class SetupCompleteTests(unittest.TestCase):
         # 154 vB signed (witness-discounted), so raw bytes exceed it.
         self.assertGreater(len(result["cet"]["cet_tx_hex"]), 154 * 2)
 
+    def test_confirm_funding_binds_and_records(self):
+        self._mark_status("funding-verified-awaiting-broadcast")
+        seen = {}
+
+        def fake_read(txid, **kwargs):
+            seen["txid"] = txid
+            seen.update(kwargs)
+            return {"ready": True, "confirmations": 3,
+                    "status": {"confirmed": True,
+                               "block_height": 335_300,
+                               "block_hash": "ab" * 32},
+                    "sources": {"blockstream.info": 3,
+                                "rbitcoin.space": 3}}
+
+        record = wp5.confirm_funding(self.run_dir, currency="USD",
+                                     tx_status_fn=fake_read)
+        self.assertEqual(record["status"], "funding-confirmed")
+        self.assertEqual(record["funding_block_height"], 335_300)
+        self.assertEqual(seen["txid"], self.record["funding_txid"])
+        self.assertEqual(seen["require_unspent_vout"], 0)
+        collateral = self.record["collateral_sats_per_side"]
+        change = 241_111 - collateral - wp5.FUNDING_FEE_EACH_SATS
+        self.assertEqual(seen["expected_outputs"], [
+            (0, self.record["vault_script_hex"], 2 * collateral),
+            (1, USER_SCRIPT, change), (2, HP_SCRIPT, change)])
+        self.assertEqual(seen["expected_inputs"], [
+            (0, "aa" * 32, 0, USER_SCRIPT, 241_111),
+            (1, "bb" * 32, 1, HP_SCRIPT, 241_111)])
+        self.assertEqual(seen["expected_sequences"],
+                         [0xFFFFFFFF, 0xFFFFFFFF])
+        # Idempotent: a repeat returns the recording, no re-read.
+        again = wp5.confirm_funding(
+            self.run_dir, currency="USD",
+            tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(again["status"], "funding-confirmed")
+
+    def test_confirm_funding_not_ready_refuses_unchanged(self):
+        import json
+        self._mark_status("funding-verified-awaiting-broadcast")
+        for view in ({"ready": False, "corroborated": True,
+                      "status": {"confirmed": False},
+                      "endpoint_errors": []},):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.confirm_funding(self.run_dir, currency="USD",
+                                    tx_status_fn=lambda *a, **k: view)
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertEqual(state["vaults"]["USD"]["status"],
+                         "funding-verified-awaiting-broadcast")
+        # Before record-funding it refuses without any chain read.
+        self._mark_status("setup-built-not-broadcast")
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_funding(self.run_dir, currency="USD",
+                                tx_status_fn=lambda *a, **k: 1 / 0)
+
     def test_floor_settlement_refuses_before_the_burn(self):
-        self._mark_funding_verified()
+        self._mark_funding_confirmed()
         p1 = self.record["p0_cents"] // 2
         with self.assertRaises(wp5.Wp5Error):
             wp5.complete(self.run_dir, currency="USD", p1_cents=p1,
