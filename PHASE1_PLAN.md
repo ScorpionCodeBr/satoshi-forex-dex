@@ -2705,6 +2705,42 @@ WP5/WP6 on chain plus a second operator repeating them.
   claimed. Remaining: a real carrier with phase
   timing/liveness, operator-state persistence, and the
   stress-tier booking rule. 8 new tests.
+- Phase 2 operator-state persistence (2026-12-15): the
+  persistence item above is done (new
+  `prototype/oracle/operator_state.py`, wired into
+  `tier_operator.py` as `state_path`/`TierOperator.restore`).
+  With a state path, the operator's one-shot state -- key
+  share, used event ids and signing attempts, finalized event
+  nonce share and announcement, signed announcement, and the
+  burned attestation binding with the exact envelope revealed
+  -- is one snapshot encrypted at rest under a key derived
+  from the identity secret (never stored; ChaCha20 +
+  encrypt-then-MAC, header bound as associated data), saved
+  atomically at mode 0600 with file+directory fsync BEFORE the
+  reveal it burns leaves the process (burn-before-reveal: a
+  crash can lose a reveal, never un-burn it). A restarted
+  operator cannot re-run a used event_id or signing attempt
+  or reveal a second attestation outcome under one event
+  nonce; re-opening the same binding re-issues the identical
+  envelope bytes, and aggregation works after peers re-deliver
+  their broadcast envelopes. What is deliberately not
+  persisted dies on restart instead of resuming: an unfinished
+  key/event DKG (that epoch/event is dead; new epoch/event_id)
+  and an open announcement-signing attempt (retry under a new
+  attempt with fresh nonces). One live operator per state file
+  is enforced by a lifetime flock on a sidecar lock file;
+  loading is fail-closed (symlink, non-0600 mode, tampering,
+  wrong identity, relabelled header all refuse), and ceremony
+  methods refuse to re-run after finalization. Honest limits:
+  prototype-grade pure-Python crypto composition, no key
+  rotation, and snapshot rollback to a backup copy revives
+  whatever that snapshot had not burned (a monotonic
+  generation counter is recorded for forensics; real
+  deployment needs an external anchor or no backups), received
+  envelopes are not persisted, and without `state_path` the
+  operator remains in-memory only. Remaining: a real carrier
+  with phase timing/liveness and the stress-tier booking
+  rule. 3 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

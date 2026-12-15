@@ -3024,6 +3024,45 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   Restam: uma portadora real com temporização de
   fases/liveness, persistência do estado do operador, e a
   regra de registro do tier de estresse. 8 testes novos.
+- Fase 2 persistência do estado do operador (2026-12-15): o
+  item de persistência acima está feito (novo
+  `prototype/oracle/operator_state.py`, ligado ao
+  `tier_operator.py` como `state_path`/`TierOperator.restore`).
+  Com um caminho de estado, o estado de uso único do operador
+  -- share de chave, event_ids e tentativas de assinatura
+  usados, share do nonce do evento e anúncio finalizados,
+  anúncio assinado, e o vínculo da atestação queimada com o
+  envelope exato revelado -- é um snapshot cifrado em repouso
+  sob chave derivada do segredo de identidade (nunca guardado;
+  ChaCha20 + encrypt-then-MAC, cabeçalho vinculado como dados
+  associados), salvo atomicamente em modo 0600 com fsync de
+  arquivo+diretório ANTES de a revelação que ele queima sair
+  do processo (queimar-antes-de-revelar: uma queda pode perder
+  uma revelação, nunca desqueimá-la). Um operador reiniciado
+  não consegue repetir um event_id ou tentativa de assinatura
+  usados nem revelar um segundo resultado de atestação sob um
+  nonce de evento; reabrir o mesmo vínculo reemite os bytes
+  idênticos do envelope, e a agregação funciona depois que os
+  pares reentregam seus envelopes broadcast. O que
+  deliberadamente não é persistido morre no reinício em vez de
+  retomar: um DKG de chave/evento inacabado (essa época/evento
+  está morto; nova época/event_id) e uma tentativa aberta de
+  assinatura do anúncio (repetir sob nova tentativa com nonces
+  novos). Um operador vivo por arquivo de estado é imposto por
+  flock vitalício num arquivo de trava lateral; a carga é
+  fail-closed (symlink, modo diferente de 0600, adulteração,
+  identidade errada, cabeçalho reetiquetado, tudo recusa), e os
+  métodos de cerimônia recusam repetir após a finalização.
+  Limites honestos: composição cripto pura em Python de grau
+  protótipo, sem rotação de chave, e rollback de snapshot para
+  uma cópia de backup revive o que aquele snapshot ainda não
+  tinha queimado (um contador monotônico de geração é
+  registrado para forense; implantação real precisa de âncora
+  externa ou de não fazer backup), envelopes recebidos não são
+  persistidos, e sem `state_path` o operador continua só em
+  memória. Restam: uma portadora real com temporização de
+  fases/liveness e a regra de registro do tier de estresse.
+  3 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

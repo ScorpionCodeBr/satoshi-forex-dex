@@ -46,6 +46,25 @@
 #    public verification shares; a coordinator cannot withhold
 #    the aggregate, only the relay can withhold envelopes.
 #
+# Persistence (operator_state.py): with `state_path` set, the
+# operator's one-shot state -- key share, used event ids and
+# signing attempts, the finalized event nonce share and
+# announcement, and the burned attestation binding with the
+# exact envelope revealed -- is encrypted at rest under the
+# identity secret and saved atomically (fsync before return)
+# BEFORE the reveal it burns leaves the process. A restarted
+# operator (`TierOperator.restore`) therefore cannot re-run a
+# used event, reuse a signing attempt, or reveal a second
+# attestation outcome under one event nonce; re-opening the
+# same attestation binding re-issues the identical envelope.
+# What is deliberately NOT persisted: unfinished DKG state and
+# open announcement-signing nonces (a restart kills that
+# ceremony/attempt; retry under a fresh epoch/attempt with
+# fresh nonces, never resume), and received envelopes (peers
+# re-deliver broadcasts into fresh inboxes). One live operator
+# per state file is enforced by a lifetime flock; `close()`
+# releases it and is terminal for the object.
+#
 # Conflicting protocol payloads from one signer inside a
 # signing/attestation session (two different commitments, two
 # different shares, a payload that disagrees with the session
@@ -59,13 +78,12 @@
 # are local deadlines, and broadcast remains addressed-to-all,
 # not Byzantine agreement (all inherited from transport.py /
 # dkg_transport.py, including absence being unprovable and
-# Joint-Feldman selective-abort bias). Operator state is
-# in-memory only: nothing here persists a key share, a burned
-# nonce or a used event id across process restarts, and a
-# restarted operator that re-ran a ceremony or re-attested an
-# event would break the one-shot discipline -- persistence
-# with burn-before-reveal ordering is required before any
-# real deployment and is not claimed here. The stress tier
+# Joint-Feldman selective-abort bias). Without `state_path`
+# the operator is in-memory only and a restart breaks the
+# one-shot discipline; with it, persistence is prototype-grade
+# (see operator_state.py: no key rotation, snapshot rollback
+# to a backup copy revives unburned state and needs an
+# external anchor in real deployment). The stress tier
 # remains a booking rule, not an L1 lock. Identity keys are
 # long-term with no rotation defined.
 #
@@ -75,8 +93,9 @@ import copy
 import hashlib
 import json
 
-from . import dkg_transport, frost, threshold_dlc as td, transport
-from .bip340 import _N
+from . import (dkg_transport, frost, operator_state,
+               threshold_dlc as td, transport)
+from .bip340 import _N, _lift_x
 
 PHASE_SIGN_COMMITMENT = 1
 PHASE_ANNOUNCEMENT_SHARE = 2
@@ -127,6 +146,84 @@ def _decode_verification_shares(transcript, own_share):
     return shares
 
 
+def _share_snapshot(share):
+    if share is None:
+        return None
+    return {
+        # A burned event nonce share has secret 0 in memory
+        # (destroyed at reveal); it is stored as None, never
+        # as a usable scalar, and restores as destroyed.
+        "secret_share": (None if share._secret_share == 0 else
+                         dkg_transport._encode_scalar(
+                             share._secret_share)),
+        "group_pubkey": share.group_pubkey.hex(),
+        "verification_share": dkg_transport._encode_point(
+            share.verification_share),
+    }
+
+
+def _share_from_snapshot(saved, operator_id):
+    if not isinstance(saved, dict) or not {
+            "secret_share", "group_pubkey",
+            "verification_share"} <= set(saved) <= {
+            "secret_share", "group_pubkey",
+            "verification_share", "transcript"}:
+        raise TierOperatorError("saved share shape invalid")
+    try:
+        group_point = _lift_x(int.from_bytes(
+            bytes.fromhex(saved["group_pubkey"]), "big")) \
+            if isinstance(saved["group_pubkey"], str) \
+            and len(saved["group_pubkey"]) == 64 else None
+        verification = dkg_transport._decode_point(
+            saved["verification_share"])
+        secret = (0 if saved["secret_share"] is None else
+                  dkg_transport._decode_scalar(
+                      saved["secret_share"]))
+    except (ValueError, TypeError):
+        group_point = verification = None
+        secret = -1
+    if group_point is None or verification is None \
+            or not 0 <= secret < _N \
+            or (secret and frost._point_mul(secret) != verification):
+        raise TierOperatorError(
+            "saved share does not match its verification share")
+    return frost.KeyShare(operator_id, secret, group_point,
+                          verification)
+
+
+def _transcript_snapshot(transcript):
+    if transcript is None:
+        return None
+    # JSON round-trip normalizes int dict keys (disqualified)
+    # to the strings the state file will carry.
+    return json.loads(_canonical(transcript).decode())
+
+
+def _transcript_from_snapshot(saved):
+    if not isinstance(saved, dict):
+        raise TierOperatorError("saved transcript invalid")
+    transcript = copy.deepcopy(saved)
+    disqualified = transcript.get("disqualified")
+    if isinstance(disqualified, dict):
+        transcript["disqualified"] = {
+            int(k) if str(k).isdigit() else k: v
+            for k, v in disqualified.items()}
+    return transcript
+
+
+def _roster_from_snapshot(snapshot):
+    if not isinstance(snapshot, dict) \
+            or not isinstance(snapshot.get("roster"), dict):
+        raise TierOperatorError("state snapshot has no roster")
+    try:
+        pubkeys = {int(k): bytes.fromhex(v)
+                   for k, v in snapshot["roster"].items()}
+        return transport.Roster(pubkeys)
+    except (ValueError, TypeError, transport.TransportError) as exc:
+        raise TierOperatorError(
+            f"state snapshot roster invalid: {exc}") from None
+
+
 class _Channel:
     """One session's sender + inbox pair for this operator."""
 
@@ -156,7 +253,8 @@ class TierOperator:
     """
 
     def __init__(self, roster, operator_id, identity_secret, tier,
-                 *, key_epoch=1, key_coeffs=None):
+                 *, key_epoch=1, key_coeffs=None, state_path=None,
+                 _snapshot=None, _state_file=None):
         if tier not in td.TIER_THRESHOLDS:
             raise TierOperatorError(f"unknown tier {tier!r}")
         if sorted(roster.pubkeys) != list(
@@ -186,40 +284,412 @@ class TierOperator:
         self._event = None
         self._used_event_ids = set()
         self.equivocations = []
+        self._closed = False
+        self._generation = 0
+        self._key_ceremony_dead = False
+        self._state_file = _state_file
+        if state_path is not None and self._state_file is None:
+            self._state_file = operator_state.StateFile(
+                state_path, identity_secret, header={
+                    "roster_id": roster.roster_id,
+                    "operator_id": operator_id, "tier": tier,
+                    "key_epoch": key_epoch})
+        if self._state_file is not None:
+            try:
+                if _snapshot is None:
+                    if self._state_file.exists:
+                        raise TierOperatorError(
+                            "state file already exists; use "
+                            "TierOperator.restore so burned "
+                            "one-shot state is not resurrected")
+                    self._save()
+                else:
+                    self._apply_snapshot(_snapshot)
+            except BaseException:
+                self._state_file.close()
+                self._state_file = None
+                raise
+        elif _snapshot is not None:
+            raise TierOperatorError(
+                "snapshot restore requires a state file")
+
+    @classmethod
+    def restore(cls, state_path, identity_secret):
+        """Restart an operator from its encrypted state file.
+
+        The identity secret is supplied by the caller and never
+        stored; it must match the roster key in the snapshot.
+        Sessions whose secret state was not persisted (an
+        unfinished key/event DKG, an open signing attempt) come
+        back dead, not resumed; everything burned stays burned.
+        """
+        header = operator_state.read_header(state_path)
+        state_file = operator_state.StateFile(
+            state_path, identity_secret, header=header)
+        try:
+            snapshot = state_file.load()
+            roster = _roster_from_snapshot(snapshot)
+            if roster.roster_id != header["roster_id"]:
+                raise TierOperatorError(
+                    "snapshot roster does not match the state "
+                    "file header")
+            return cls(roster, header["operator_id"],
+                       identity_secret, header["tier"],
+                       key_epoch=header["key_epoch"],
+                       state_path=state_path,
+                       _snapshot=snapshot, _state_file=state_file)
+        except BaseException:
+            state_file.close()
+            raise
+
+    def close(self):
+        """Release the state-file lock. Terminal: a closed
+        operator reveals nothing further, so the lock cannot be
+        handed to a restored operator while this object could
+        still act. Simulates process exit for restart tests."""
+        self._closed = True
+        if self._state_file is not None:
+            self._state_file.close()
+
+    def _require_open(self):
+        if self._closed:
+            raise TierOperatorError("operator is closed")
+
+    # -- persistence --------------------------------------------------
+
+    def _save(self):
+        """Durably persist the snapshot before any reveal it
+        burns. No-op for an in-memory operator."""
+        if self._state_file is None:
+            return
+        self._require_open()
+        self._generation += 1
+        try:
+            self._state_file.save(self._snapshot())
+        except BaseException:
+            self._generation -= 1
+            raise
+
+    def _snapshot(self):
+        event = None
+        if self._event is not None:
+            e = self._event
+            attestation = None
+            if e["attestation"] is not None:
+                a = e["attestation"]
+                attestation = {
+                    "step": a["step"], "user_sats": a["user_sats"],
+                    "hp_sats": a["hp_sats"],
+                    "signer_ids": list(a["signer_ids"]),
+                    "own_z": (None if a["own_z"] is None else
+                              dkg_transport._encode_scalar(
+                                  a["own_z"])),
+                    "own_envelope": copy.deepcopy(
+                        a["own_envelope"]),
+                    "secret": e["attestation_secret"],
+                }
+            event = {
+                "terms": copy.deepcopy(e["terms"]),
+                "stage": ("finalized" if e["announcement"]
+                          is not None else "nonce_dkg"),
+                "nonce_share": _share_snapshot(e["nonce_share"]),
+                "nonce_transcript": _transcript_snapshot(
+                    e["nonce_transcript"]),
+                "announcement": copy.deepcopy(e["announcement"]),
+                "announcement_hash": e["announcement_hash"],
+                "used_attempts": sorted(e["used_attempts"]),
+                "signed_announcement": copy.deepcopy(
+                    e["signed_announcement"]),
+                "attestation": attestation,
+            }
+        return {
+            "v": 1, "generation": self._generation,
+            "roster": {str(i): pub.hex() for i, pub in
+                       sorted(self.roster.pubkeys.items())},
+            "operator_id": self.operator_id, "tier": self.tier,
+            "key_epoch": self.key_epoch,
+            "key": (None if self._key_share is None else {
+                **_share_snapshot(self._key_share),
+                "transcript": _transcript_snapshot(
+                    self._key_transcript)}),
+            "used_event_ids": sorted(self._used_event_ids),
+            "event": event,
+        }
+
+    def _apply_snapshot(self, snap):
+        if not isinstance(snap, dict) or set(snap) != {
+                "v", "generation", "roster", "operator_id",
+                "tier", "key_epoch", "key", "used_event_ids",
+                "event"} or snap["v"] != 1:
+            raise TierOperatorError("state snapshot shape invalid")
+        if snap["operator_id"] != self.operator_id \
+                or snap["tier"] != self.tier \
+                or snap["key_epoch"] != self.key_epoch \
+                or snap["roster"] != {
+                    str(i): pub.hex() for i, pub in
+                    sorted(self.roster.pubkeys.items())}:
+            raise TierOperatorError(
+                "state snapshot identity does not match this "
+                "operator")
+        if not isinstance(snap["generation"], int) \
+                or isinstance(snap["generation"], bool) \
+                or snap["generation"] < 1:
+            raise TierOperatorError("state generation invalid")
+        self._generation = snap["generation"]
+        used = snap["used_event_ids"]
+        if not isinstance(used, list) or any(
+                not isinstance(x, str) or not x for x in used) \
+                or len(set(used)) != len(used):
+            raise TierOperatorError("used event ids invalid")
+        self._used_event_ids = set(used)
+        if snap["key"] is None:
+            # The key ceremony may already have broadcast under
+            # this epoch; its DKG state was not persisted, so
+            # the epoch is dead rather than resumable.
+            self._key_ceremony_dead = True
+        else:
+            share = _share_from_snapshot(
+                snap["key"], self.operator_id)
+            transcript = _transcript_from_snapshot(
+                snap["key"].get("transcript"))
+            if transcript.get("group_pubkey") != \
+                    share.group_pubkey.hex():
+                raise TierOperatorError(
+                    "key transcript group key mismatch")
+            self._key_verification = _decode_verification_shares(
+                transcript, share)
+            self._key_share = share
+            self._key_transcript = transcript
+        if snap["event"] is not None:
+            self._event = self._event_from_snapshot(snap["event"])
+
+    def _event_from_snapshot(self, saved):
+        if not isinstance(saved, dict) or set(saved) != {
+                "terms", "stage", "nonce_share",
+                "nonce_transcript", "announcement",
+                "announcement_hash", "used_attempts",
+                "signed_announcement", "attestation"}:
+            raise TierOperatorError("saved event shape invalid")
+        terms = saved["terms"]
+        if not isinstance(terms, dict) or set(terms) != {
+                "tier", "key_epoch", "oracle_pubkey", "event_id",
+                "vault_id", "currency", "maturity",
+                "announced_at"} \
+                or terms["tier"] != self.tier \
+                or terms["key_epoch"] != self.key_epoch \
+                or self._key_share is None \
+                or terms["oracle_pubkey"] != self.tier_pubkey \
+                or terms["event_id"] not in self._used_event_ids:
+            raise TierOperatorError("saved event terms invalid")
+        attempts = saved["used_attempts"]
+        if not isinstance(attempts, list) or any(
+                not isinstance(a, int) or isinstance(a, bool)
+                or a < 1 for a in attempts) \
+                or len(set(attempts)) != len(attempts):
+            raise TierOperatorError("used attempts invalid")
+        nonce_session = transport.session_id(
+            self.roster, "event-nonce-dkg", _canonical(terms))
+        event = {
+            "terms": copy.deepcopy(terms),
+            "nonce_dkg": dkg_transport.DkgOperator(
+                self.roster, nonce_session, self.operator_id,
+                self._identity_secret, self.threshold),
+            "dkg_dead": True,
+            "nonce_share": None, "nonce_transcript": None,
+            "announcement": None, "announcement_hash": None,
+            "participant": None, "verification_shares": None,
+            "signing": None, "used_attempts": set(attempts),
+            "signed_announcement": None, "attestation": None,
+            "attestation_secret": None,
+        }
+        if saved["stage"] == "nonce_dkg":
+            if saved["nonce_share"] is not None \
+                    or saved["announcement"] is not None \
+                    or saved["signed_announcement"] is not None \
+                    or saved["attestation"] is not None \
+                    or attempts:
+                raise TierOperatorError(
+                    "unfinalized saved event carries finalized "
+                    "state")
+            return event
+        if saved["stage"] != "finalized":
+            raise TierOperatorError("saved event stage invalid")
+        share = _share_from_snapshot(
+            saved["nonce_share"], self.operator_id)
+        transcript = _transcript_from_snapshot(
+            saved["nonce_transcript"])
+        if transcript.get("group_pubkey") != \
+                share.group_pubkey.hex():
+            raise TierOperatorError(
+                "nonce transcript group key mismatch")
+        nonce_verification = _decode_verification_shares(
+            transcript, share)
+        announcement = saved["announcement"]
+        if td.verify_announcement(announcement) \
+                or announcement["oracle_pubkey"] != \
+                self.tier_pubkey \
+                or announcement["nonce_pubkey"] != \
+                td._even_compressed(share.group_pubkey) \
+                or announcement["event_id"] != terms["event_id"] \
+                or announcement["vault_id"] != terms["vault_id"]:
+            raise TierOperatorError(
+                "saved announcement does not match saved shares")
+        announcement_hash = hashlib.sha256(
+            td.announcement_signing_bytes(announcement)).hexdigest()
+        if saved["announcement_hash"] != announcement_hash:
+            raise TierOperatorError("saved announcement hash wrong")
+        signed = saved["signed_announcement"]
+        if signed is not None and (
+                td.verify_signed_announcement(signed)
+                or signed["announcement"] != announcement):
+            raise TierOperatorError(
+                "saved signed announcement does not verify")
+        participant = td.TierParticipant(
+            self.tier, self._key_share, share)
+        event.update({
+            "nonce_share": share, "nonce_transcript": transcript,
+            "announcement": copy.deepcopy(announcement),
+            "announcement_hash": announcement_hash,
+            "participant": participant,
+            "verification_shares": {
+                i: (self._key_verification[i],
+                    nonce_verification[i])
+                for i in range(1, td.PARTICIPANTS + 1)},
+            "signed_announcement": copy.deepcopy(signed),
+        })
+        saved_att = saved["attestation"]
+        if saved_att is not None:
+            event["attestation"] = self._attestation_from_snapshot(
+                event, saved_att)
+            event["attestation_secret"] = saved_att["secret"]
+            if self.operator_id in saved_att["signer_ids"]:
+                # The burn survives the restart; the nonce
+                # secret itself is destroyed, as in-process.
+                participant._burned = True
+                share._secret_share = 0
+            if event["attestation_secret"] is not None and not \
+                    td.verify_attestation(
+                        announcement,
+                        event["attestation_secret"],
+                        step=saved_att["step"],
+                        user_sats=saved_att["user_sats"],
+                        hp_sats=saved_att["hp_sats"]):
+                raise TierOperatorError(
+                    "saved attestation secret does not verify")
+        return event
+
+    def _attestation_from_snapshot(self, event, saved):
+        if not isinstance(saved, dict) or set(saved) != {
+                "step", "user_sats", "hp_sats", "signer_ids",
+                "own_z", "own_envelope", "secret"} \
+                or event["signed_announcement"] is None:
+            raise TierOperatorError("saved attestation invalid")
+        signer_ids = self._validate_signer_ids(saved["signer_ids"])
+        try:
+            td._outcome_message(event["announcement"],
+                                saved["step"], saved["user_sats"],
+                                saved["hp_sats"])
+        except td.ThresholdDlcError as exc:
+            raise TierOperatorError(str(exc)) from None
+        channel = _Channel(self, "attestation", _canonical({
+            "announcement_hash": event["announcement_hash"],
+            "step": saved["step"], "user_sats": saved["user_sats"],
+            "hp_sats": saved["hp_sats"],
+            "signer_ids": signer_ids}))
+        own_z = own_envelope = None
+        shares = {}
+        if self.operator_id in signer_ids:
+            try:
+                own_z = dkg_transport._decode_scalar(saved["own_z"])
+            except (ValueError, TypeError):
+                own_z = None
+            own_envelope = saved["own_envelope"]
+            if own_z is None or not 1 <= own_z < _N \
+                    or not isinstance(own_envelope, dict) \
+                    or own_envelope.get("session") != channel.session \
+                    or own_envelope.get("sender") != \
+                    self.operator_id \
+                    or own_envelope.get("kind") != "attest_share":
+                raise TierOperatorError(
+                    "saved attestation reveal invalid")
+            shares[self.operator_id] = own_z
+        elif saved["own_z"] is not None \
+                or saved["own_envelope"] is not None:
+            raise TierOperatorError(
+                "observer attestation carries a reveal")
+        return {
+            "channel": channel, "signer_ids": signer_ids,
+            "step": saved["step"], "user_sats": saved["user_sats"],
+            "hp_sats": saved["hp_sats"], "shares": shares,
+            "poisoned": {}, "own_z": own_z,
+            "own_envelope": copy.deepcopy(own_envelope),
+        }
 
     # -- key ceremony (once per tier/key epoch) --------------------
 
+    def _require_key_ceremony(self):
+        self._require_open()
+        if self._key_share is not None:
+            raise TierOperatorError(
+                "tier key already finalized for this epoch; "
+                "refusing to re-run its ceremony")
+        if self._key_ceremony_dead:
+            raise TierOperatorError(
+                "key ceremony state was not persisted across "
+                "the restart; this epoch is dead -- start a "
+                "new key epoch instead of resuming it")
+
     def key_broadcast_commitment(self, **hooks):
+        self._require_key_ceremony()
         return self._key_dkg.broadcast_commitment(**hooks)
 
     def key_close_commitment_phase(self):
+        self._require_key_ceremony()
         self._key_dkg.close_commitment_phase()
 
     def key_send_shares(self, **hooks):
+        self._require_key_ceremony()
         return self._key_dkg.send_shares(**hooks)
 
     def key_close_share_phase(self, **hooks):
+        self._require_key_ceremony()
         return self._key_dkg.close_share_phase(**hooks)
 
     def key_close_complaint_phase(self):
+        self._require_key_ceremony()
         self._key_dkg.close_complaint_phase()
 
     def key_respond_to_complaints(self, **hooks):
+        self._require_key_ceremony()
         return self._key_dkg.respond_to_complaints(**hooks)
 
     def key_close_response_phase(self):
+        self._require_key_ceremony()
         self._key_dkg.close_response_phase()
 
     def finalize_key(self):
         """Finalize the tier-key DKG; returns the transcript.
         The key share is then reused for every event this
         operator serves under this key epoch."""
+        self._require_open()
+        if self._key_share is not None:
+            return copy.deepcopy(self._key_transcript)
+        if self._key_ceremony_dead:
+            raise TierOperatorError(
+                "key ceremony state was not persisted across "
+                "the restart; this epoch is dead")
         share, transcript = self._key_dkg.finalize()
-        if self._key_share is None:
-            self._key_verification = _decode_verification_shares(
-                transcript, share)
-            self._key_share = share
-            self._key_transcript = transcript
+        self._key_verification = _decode_verification_shares(
+            transcript, share)
+        self._key_share = share
+        self._key_transcript = transcript
+        try:
+            self._save()
+        except BaseException:
+            self._key_share = None
+            self._key_transcript = None
+            self._key_verification = None
+            raise
         return copy.deepcopy(transcript)
 
     @property
@@ -241,6 +711,7 @@ class TierOperator:
         most once by this operator, ever -- re-running an event
         would put a second nonce ceremony under one event name
         and invite replay between them."""
+        self._require_open()
         if self._key_share is None:
             raise TierOperatorError(
                 "finalize the tier key before beginning an event")
@@ -288,6 +759,7 @@ class TierOperator:
                 self.roster, nonce_session, self.operator_id,
                 self._identity_secret, self.threshold,
                 coeffs=nonce_coeffs),
+            "dkg_dead": False,
             "nonce_share": None,
             "nonce_transcript": None,
             "announcement": None,
@@ -300,44 +772,72 @@ class TierOperator:
             "attestation": None,
             "attestation_secret": None,
         }
+        try:
+            # The used event_id is durable before any nonce-DKG
+            # envelope can leave this process.
+            self._save()
+        except BaseException:
+            self._event = None
+            self._used_event_ids.discard(event_id)
+            raise
 
     def _require_event(self):
         if self._event is None:
             raise TierOperatorError("no active event")
         return self._event
 
+    def _require_event_dkg(self):
+        self._require_open()
+        event = self._require_event()
+        if event["announcement"] is not None:
+            raise TierOperatorError(
+                "event nonce already finalized; refusing to "
+                "re-run its ceremony")
+        if event["dkg_dead"]:
+            raise TierOperatorError(
+                "event nonce DKG state was not persisted "
+                "across the restart; this event is dead -- "
+                "close it with abandon=True and begin a new "
+                "event_id")
+        return event["nonce_dkg"]
+
     def event_broadcast_commitment(self, **hooks):
-        return self._require_event()["nonce_dkg"] \
-            .broadcast_commitment(**hooks)
+        return self._require_event_dkg().broadcast_commitment(
+            **hooks)
 
     def event_close_commitment_phase(self):
-        self._require_event()["nonce_dkg"].close_commitment_phase()
+        self._require_event_dkg().close_commitment_phase()
 
     def event_send_shares(self, **hooks):
-        return self._require_event()["nonce_dkg"].send_shares(**hooks)
+        return self._require_event_dkg().send_shares(**hooks)
 
     def event_close_share_phase(self, **hooks):
-        return self._require_event()["nonce_dkg"] \
-            .close_share_phase(**hooks)
+        return self._require_event_dkg().close_share_phase(
+            **hooks)
 
     def event_close_complaint_phase(self):
-        self._require_event()["nonce_dkg"].close_complaint_phase()
+        self._require_event_dkg().close_complaint_phase()
 
     def event_respond_to_complaints(self, **hooks):
-        return self._require_event()["nonce_dkg"] \
-            .respond_to_complaints(**hooks)
+        return self._require_event_dkg().respond_to_complaints(
+            **hooks)
 
     def event_close_response_phase(self):
-        self._require_event()["nonce_dkg"].close_response_phase()
+        self._require_event_dkg().close_response_phase()
 
     def finalize_event(self):
         """Finalize the nonce DKG and build the announcement
         locally from this operator's two group keys. Returns
         the announcement; operators agree iff theirs are equal."""
+        self._require_open()
         event = self._require_event()
-        share, transcript = event["nonce_dkg"].finalize()
         if event["announcement"] is not None:
             return copy.deepcopy(event["announcement"])
+        if event["dkg_dead"]:
+            raise TierOperatorError(
+                "event nonce DKG state was not persisted "
+                "across the restart; this event is dead")
+        share, transcript = event["nonce_dkg"].finalize()
         if share.group_pubkey == self._key_share.group_pubkey:
             raise TierOperatorError("event nonce equals tier key")
         nonce_verification = _decode_verification_shares(
@@ -375,6 +875,14 @@ class TierOperator:
         event["verification_shares"] = {
             i: (self._key_verification[i], nonce_verification[i])
             for i in range(1, td.PARTICIPANTS + 1)}
+        try:
+            self._save()
+        except BaseException:
+            event.update({
+                "nonce_share": None, "nonce_transcript": None,
+                "announcement": None, "announcement_hash": None,
+                "participant": None, "verification_shares": None})
+            raise
         return copy.deepcopy(announcement)
 
     @property
@@ -402,12 +910,18 @@ class TierOperator:
         aggregated; `abandon=True` is the explicit operator
         decision (the event nonce is never reused either way,
         and its event_id stays used)."""
+        self._require_open()
         event = self._require_event()
         if event["attestation_secret"] is None and not abandon:
             raise TierOperatorError(
                 "attestation not aggregated; pass abandon=True to "
                 "close the event without it")
         self._event = None
+        try:
+            self._save()
+        except BaseException:
+            self._event = event
+            raise
 
     # -- announcement signing over transport -------------------------
 
@@ -429,6 +943,7 @@ class TierOperator:
         """Open one announcement-signing attempt. Returns this
         operator's broadcast nonce-commitment envelope if it is
         a signer, else None (observer/aggregator)."""
+        self._require_open()
         event = self._require_event()
         if event["announcement"] is None:
             raise TierOperatorError("finalize the event first")
@@ -463,21 +978,34 @@ class TierOperator:
             "poisoned": {}, "session": None, "share_sent": False,
         }
         event["signing"] = signing
-        if self.operator_id not in signer_ids:
-            return None
-        session = frost.SigningSession(self._key_share)
-        signing["session"] = session
-        signing["commitments"][self.operator_id] = session.commitment
-        payload = _canonical({
-            "v": 1, "announcement_hash": event["announcement_hash"],
-            "signer": self.operator_id,
-            "hiding": dkg_transport._encode_point(
-                session.commitment[0]),
-            "binding": dkg_transport._encode_point(
-                session.commitment[1])})
-        return channel.sender.send(
-            "sign_commitment", transport.BROADCAST, payload,
-            phase=PHASE_SIGN_COMMITMENT)
+        envelope = None
+        if self.operator_id in signer_ids:
+            session = frost.SigningSession(self._key_share)
+            signing["session"] = session
+            signing["commitments"][self.operator_id] = \
+                session.commitment
+            payload = _canonical({
+                "v": 1,
+                "announcement_hash": event["announcement_hash"],
+                "signer": self.operator_id,
+                "hiding": dkg_transport._encode_point(
+                    session.commitment[0]),
+                "binding": dkg_transport._encode_point(
+                    session.commitment[1])})
+            envelope = channel.sender.send(
+                "sign_commitment", transport.BROADCAST, payload,
+                phase=PHASE_SIGN_COMMITMENT)
+        try:
+            # The used attempt is durable before the commitment
+            # envelope leaves; the signing nonces themselves are
+            # not persisted, so a restart kills this attempt and
+            # the retry uses a new attempt with fresh nonces.
+            self._save()
+        except BaseException:
+            event["signing"] = None
+            event["used_attempts"].discard(attempt)
+            raise
+        return envelope
 
     def announcement_share_envelope(self, *, share_override=None):
         """Broadcast this signer's announcement signature share.
@@ -485,6 +1013,7 @@ class TierOperator:
         factors commit to the whole commitment list, so a share
         computed early would verify against nothing.
         `share_override` is a dishonest-signer test hook."""
+        self._require_open()
         event = self._require_event()
         signing = event["signing"]
         if signing is None or signing["session"] is None:
@@ -514,6 +1043,7 @@ class TierOperator:
             phase=PHASE_ANNOUNCEMENT_SHARE)
 
     def abort_announcement_signing(self):
+        self._require_open()
         event = self._require_event()
         if event["signed_announcement"] is not None:
             raise TierOperatorError("announcement already signed")
@@ -525,6 +1055,7 @@ class TierOperator:
         """Aggregate the signed announcement from received shares.
         Per-share verification first (identifiable abort), then
         the full signed-announcement check. Idempotent."""
+        self._require_open()
         event = self._require_event()
         if event["signed_announcement"] is not None:
             return copy.deepcopy(event["signed_announcement"])
@@ -561,6 +1092,11 @@ class TierOperator:
             raise TierOperatorError(
                 f"signed announcement does not verify: {failures}")
         event["signed_announcement"] = signed
+        try:
+            self._save()
+        except BaseException:
+            event["signed_announcement"] = None
+            raise
         event["signing"] = None
         return copy.deepcopy(signed)
 
@@ -575,6 +1111,7 @@ class TierOperator:
         signer set/outcome are bound into the session before
         anyone reveals, so shares for another outcome or set
         replay into nothing."""
+        self._require_open()
         event = self._require_event()
         if event["announcement"] is None:
             raise TierOperatorError("finalize the event first")
@@ -582,47 +1119,77 @@ class TierOperator:
             raise TierOperatorError(
                 "announcement not signed yet; refusing to attest "
                 "(nonce share not burned)")
-        if event["attestation"] is not None:
-            raise TierOperatorError(
-                "the attestation session for this event is already "
-                "open; one event, one outcome, one signer set")
         signer_ids = self._validate_signer_ids(signer_ids)
         try:
             td._outcome_message(event["announcement"], step,
                                 user_sats, hp_sats)
         except td.ThresholdDlcError as exc:
             raise TierOperatorError(str(exc)) from None
+        if event["attestation"] is not None:
+            attestation = event["attestation"]
+            if (attestation["step"], attestation["user_sats"],
+                    attestation["hp_sats"],
+                    attestation["signer_ids"]) != (
+                    step, user_sats, hp_sats, signer_ids):
+                raise TierOperatorError(
+                    "the attestation session for this event is "
+                    "already open for another outcome/signer "
+                    "set; one event, one outcome, one signer set")
+            # Re-issue of the identical reveal (e.g. the first
+            # envelope was lost after the durable burn, or this
+            # operator restarted): the same envelope bytes, and
+            # only after the burn is durable again.
+            self._save()
+            return copy.deepcopy(attestation["own_envelope"])
+        if self.operator_id in signer_ids and \
+                event["nonce_share"]._secret_share == 0:
+            raise TierOperatorError(
+                "event nonce share already burned/destroyed; "
+                "refusing a second reveal")
         channel = _Channel(self, "attestation", _canonical({
             "announcement_hash": event["announcement_hash"],
             "step": step, "user_sats": user_sats,
             "hp_sats": hp_sats, "signer_ids": signer_ids}))
         attestation = {
             "channel": channel, "signer_ids": signer_ids,
-            "step": step, "user_sats": user_sats, "hp_sats": hp_sats,
-            "shares": {}, "poisoned": {},
+            "step": step, "user_sats": user_sats,
+            "hp_sats": hp_sats, "shares": {}, "poisoned": {},
+            "own_z": None, "own_envelope": None,
         }
         event["attestation"] = attestation
-        if self.operator_id not in signer_ids:
-            return None
-        z = event["participant"].attestation_share(
-            event["announcement"], step=step, user_sats=user_sats,
-            hp_sats=hp_sats, signer_ids=signer_ids)
-        if share_override is not None:
-            z = share_override
-        attestation["shares"][self.operator_id] = z
-        payload = _canonical({
-            "v": 1, "announcement_hash": event["announcement_hash"],
-            "signer": self.operator_id, "step": step,
-            "user_sats": user_sats, "hp_sats": hp_sats,
-            "signer_ids": signer_ids,
-            "z": dkg_transport._encode_scalar(z)})
-        return channel.sender.send(
-            "attest_share", transport.BROADCAST, payload,
-            phase=PHASE_ATTEST_SHARE)
+        envelope = None
+        if self.operator_id in signer_ids:
+            z = event["participant"].attestation_share(
+                event["announcement"], step=step,
+                user_sats=user_sats, hp_sats=hp_sats,
+                signer_ids=signer_ids)
+            if share_override is not None:
+                z = share_override
+            attestation["shares"][self.operator_id] = z
+            attestation["own_z"] = z
+            payload = _canonical({
+                "v": 1,
+                "announcement_hash": event["announcement_hash"],
+                "signer": self.operator_id, "step": step,
+                "user_sats": user_sats, "hp_sats": hp_sats,
+                "signer_ids": signer_ids,
+                "z": dkg_transport._encode_scalar(z)})
+            envelope = channel.sender.send(
+                "attest_share", transport.BROADCAST, payload,
+                phase=PHASE_ATTEST_SHARE)
+            attestation["own_envelope"] = copy.deepcopy(envelope)
+        # Burn-before-reveal: the binding, the share and the
+        # exact envelope are durable (fsynced) before the
+        # envelope is returned. If the save fails, the envelope
+        # is withheld and the same binding can be re-issued
+        # above; a different outcome can never be revealed.
+        self._save()
+        return envelope
 
     def aggregate_attestation(self):
         """Aggregate the attestation secret from received shares,
         with per-share verification. Idempotent."""
+        self._require_open()
         event = self._require_event()
         if event["attestation_secret"] is not None:
             return event["attestation_secret"]
@@ -648,6 +1215,11 @@ class TierOperator:
         except td.ThresholdDlcError as exc:
             raise TierOperatorError(str(exc)) from None
         event["attestation_secret"] = secret
+        try:
+            self._save()
+        except BaseException:
+            event["attestation_secret"] = None
+            raise
         return secret
 
     # -- receiving --------------------------------------------------------
@@ -661,15 +1233,20 @@ class TierOperator:
         TierOperatorError for an envelope whose session is none
         of this operator's live sessions (replay across tiers,
         events, attempts or outcomes)."""
+        self._require_open()
         if not isinstance(env, dict) \
                 or not isinstance(env.get("session"), str):
             raise TierOperatorError("envelope carries no session")
         session = env["session"]
-        if session == self._key_dkg.session:
+        if session == self._key_dkg.session \
+                and not self._key_ceremony_dead \
+                and self._key_share is None:
             return self._key_dkg.receive(env)
         event = self._event
         if event is not None:
-            if session == event["nonce_dkg"].session:
+            if session == event["nonce_dkg"].session \
+                    and not event["dkg_dead"] \
+                    and event["announcement"] is None:
                 return event["nonce_dkg"].receive(env)
             if event["signing"] is not None and session == \
                     event["signing"]["channel"].session:
