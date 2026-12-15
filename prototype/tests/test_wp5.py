@@ -98,6 +98,56 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertEqual(self.record["user_change_script_hex"],
                          USER_SCRIPT)
 
+    def test_failed_setup_cleans_up_and_retry_works(self):
+        # A setup the Rust builder refuses (UTXO below collateral
+        # + fee share) used to strand its oracle nonce and
+        # announcement: the exclusive writes then killed every
+        # retry with a raw FileExistsError and the vault could
+        # never be built. Failure now removes the three per-vault
+        # files it created (nothing recorded/broadcast yet), so
+        # fixing the input and retrying succeeds with a fresh
+        # nonce; party keys are reused.
+        import json
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.setup_vault(
+                self.run_dir, currency="EUR", p0_cents=4_146_623,
+                user_utxo=f"{'cc' * 32}:0:1000:{USER_SCRIPT}",
+                hp_utxo=f"{'dd' * 32}:1:241111:{HP_SCRIPT}",
+                user_change_script=USER_SCRIPT,
+                hp_change_script=HP_SCRIPT,
+                created_at=self.created, oracle_secret=ORACLE_SECRET)
+        for name in ("oracle-nonce-eur.key", "announcement-eur.json",
+                     "setup-eur.bin"):
+            self.assertFalse((self.run_dir / name).exists(), name)
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertNotIn("EUR", state["vaults"])
+        record = wp5.setup_vault(
+            self.run_dir, currency="EUR", p0_cents=4_146_623,
+            user_utxo=f"{'cc' * 32}:0:241111:{USER_SCRIPT}",
+            hp_utxo=f"{'dd' * 32}:1:241111:{HP_SCRIPT}",
+            user_change_script=USER_SCRIPT,
+            hp_change_script=HP_SCRIPT,
+            created_at=self.created, oracle_secret=ORACLE_SECRET)
+        self.assertEqual(record["status"],
+                         "setup-built-not-broadcast")
+        # Orphans from an interrupted/older run (files, no vault
+        # in state) refuse by name instead of a raw
+        # FileExistsError, and are never silently overwritten --
+        # that announcement may already have been shared.
+        orphan_dir = Path(self.tmp.name) / "orphan-run"
+        orphan_dir.mkdir()
+        (orphan_dir / "oracle-nonce-usd.key").write_text("00\n")
+        with self.assertRaisesRegex(wp5.Wp5Error, "orphaned"):
+            wp5.setup_vault(
+                orphan_dir, currency="USD", p0_cents=4_477_543,
+                user_utxo=f"{'aa' * 32}:0:241111:{USER_SCRIPT}",
+                hp_utxo=f"{'bb' * 32}:1:241111:{HP_SCRIPT}",
+                user_change_script=USER_SCRIPT,
+                hp_change_script=HP_SCRIPT,
+                created_at=self.created, oracle_secret=ORACLE_SECRET)
+        self.assertEqual(
+            (orphan_dir / "oracle-nonce-usd.key").read_text(), "00\n")
+
     def test_duplicate_setup_refuses(self):
         with self.assertRaises(wp5.Wp5Error):
             wp5.setup_vault(

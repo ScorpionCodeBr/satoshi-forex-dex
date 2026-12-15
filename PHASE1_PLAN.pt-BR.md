@@ -1631,7 +1631,19 @@ para cada script de pagamento na saída, locktime
 maturidade+carência, sequence `0xFFFFFFFE`) e marca o cofre
 como `refund-confirmed`; o `complete` recusa depois que o
 reembolso é transmitido, e o que confirmar primeiro entre
-CET/reembolso fecha o outro caminho (18 testes WP5).
+CET/reembolso fecha o outro caminho. O próprio setup
+podia encalhar um cofre antes de ele existir: um setup que o
+builder Rust recusava (UTXO abaixo do colateral + parcela de
+taxa) deixava para trás o nonce do oráculo e o announcement,
+e as escritas exclusivas então matavam toda retentativa com
+um `FileExistsError` cru (reproduzido em 2026-12-15). Um
+setup que falha agora remove os arquivos por cofre que criou
+-- nada tinha sido registrado ou transmitido ainda -- então
+corrigir a entrada e tentar de novo constrói o cofre com um
+nonce novo; arquivos órfãos de um setup parcial interrompido
+recusam pelo nome em vez de serem sobrescritos em silêncio,
+já que esse announcement pode já ter sido compartilhado (20
+testes WP5).
 Próximo:
 transmitir, confirm-funding, construir o SATEUR contra o
 troco do

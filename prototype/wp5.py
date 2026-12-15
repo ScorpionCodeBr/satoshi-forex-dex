@@ -176,6 +176,21 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
     if currency in state["vaults"]:
         raise Wp5Error(f"{currency} vault already set up in "
                        f"{state_path}; refusing to replace it")
+    nonce_path = run_dir / f"oracle-nonce-{currency.lower()}.key"
+    ann_path = run_dir / f"announcement-{currency.lower()}.json"
+    setup_path = run_dir / f"setup-{currency.lower()}.bin"
+    orphans = [path.name for path in (nonce_path, ann_path,
+                                      setup_path)
+               if path.exists()]
+    if orphans:
+        # A partial setup from an interrupted/older run: its
+        # announcement may already have been shared, so never
+        # silently overwrite its oracle nonce -- the operator
+        # inspects and removes the orphans by hand first.
+        raise Wp5Error(
+            f"orphaned partial {currency} setup files {orphans} "
+            f"in {run_dir} with no vault in state; inspect and "
+            "remove them manually before retrying setup")
     created_at = int(time.time()) if created_at is None else created_at
     mint, collateral = scaled_mint(p0_cents, currency)
     keys = _ensure_party_keys(run_dir)
@@ -186,63 +201,75 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
     maturity = created_at + lifecycle.MATURITY_SECONDS
     oracle_secret = load_oracle_secret() if oracle_secret is None \
         else oracle_secret
-    nonce_secret = dlc.generate_nonce_secret()
-    nonce_path = run_dir / f"oracle-nonce-{currency.lower()}.key"
-    _write_exclusive(nonce_path,
-                     (nonce_secret.hex() + "\n").encode())
-    ann = dlc.make_announcement(
-        oracle_secret, nonce_secret,
-        event_id=f"sfd-wp5-{currency.lower()}-{vault_id[:16]}",
-        vault_id_hex=vault_id, currency=currency, maturity=maturity,
-        now=created_at)
-    failures = dlc.verify_announcement(ann)
-    if failures:
-        raise Wp5Error(f"announcement does not verify: {failures}")
-    ann_path = run_dir / f"announcement-{currency.lower()}.json"
-    _write_exclusive(ann_path,
-                     json.dumps(ann, indent=2, sort_keys=True).encode(),
-                     mode=0o644)
-    setup_path = run_dir / f"setup-{currency.lower()}.bin"
-    out = _run_rust([
-        "setup", currency.lower(), str(p0_cents), str(mint),
-        str(created_at), keys["user"]["secret_file"],
-        keys["hp"]["secret_file"], ann["oracle_pubkey"],
-        ann["nonce_pubkey"], str(CET_FEE_SATS),
-        str(maturity + REFUND_GRACE_SECONDS),
-        str(REFUND_FEE_EACH_SATS), str(FUNDING_FEE_EACH_SATS),
-        user_utxo, hp_utxo, user_change_script, hp_change_script,
-        str(setup_path)])
-    if out["vault_id"] != vault_id:
-        raise Wp5Error("Rust vault id disagrees with the ledger's")
-    if int(out["collateral_sats"]) != collateral:
-        raise Wp5Error("Rust collateral disagrees with the plan")
-    record = {
-        "currency": currency, "p0_cents": p0_cents,
-        "mint_cents": mint, "created_at": created_at,
-        "maturity": maturity, "vault_id": vault_id,
-        "collateral_sats_per_side": collateral,
-        "user_pubkey": keys["user"]["pubkey"],
-        "hp_pubkey": keys["hp"]["pubkey"],
-        "announcement_file": str(ann_path),
-        "setup_file": str(setup_path),
-        "funding_txid": out["funding_txid"],
-        "funding_psbt": out["funding_psbt"],
-        "vault_address": out["vault_address"],
-        "vault_script_hex": out["vault_script_hex"],
-        "user_payout_script_hex": out["user_payout_script_hex"],
-        "hp_payout_script_hex": out["hp_payout_script_hex"],
-        "refund_txid": out["refund_txid"],
-        "refund_tx_hex": out["refund_tx_hex"],
-        "cet_fee_sats": CET_FEE_SATS,
-        "refund_fee_each_sats": REFUND_FEE_EACH_SATS,
-        "funding_fee_each_sats": FUNDING_FEE_EACH_SATS,
-        "user_utxo": user_utxo, "hp_utxo": hp_utxo,
-        "user_change_script_hex": user_change_script,
-        "hp_change_script_hex": hp_change_script,
-        "status": "setup-built-not-broadcast",
-    }
-    state["vaults"][currency] = record
-    _save_state(state_path, state)
+    # A failed setup (bad UTXO, Rust refusal, vault-id
+    # disagreement) must not strand its nonce/announcement/
+    # setup file: the exclusive writes would make every
+    # retry die on FileExistsError and the vault could
+    # never be built. None of the three existed before
+    # this attempt (orphan check above), and nothing was
+    # recorded or broadcast, so removing them on failure
+    # leaves the operator free to fix the input and retry
+    # with a fresh nonce. Party keys stay: they are reused
+    # across vaults and carry no per-vault commitment.
+    try:
+        nonce_secret = dlc.generate_nonce_secret()
+        _write_exclusive(nonce_path,
+                         (nonce_secret.hex() + "\n").encode())
+        ann = dlc.make_announcement(
+            oracle_secret, nonce_secret,
+            event_id=f"sfd-wp5-{currency.lower()}-{vault_id[:16]}",
+            vault_id_hex=vault_id, currency=currency, maturity=maturity,
+            now=created_at)
+        failures = dlc.verify_announcement(ann)
+        if failures:
+            raise Wp5Error(f"announcement does not verify: {failures}")
+        _write_exclusive(ann_path,
+                         json.dumps(ann, indent=2, sort_keys=True).encode(),
+                         mode=0o644)
+        out = _run_rust([
+            "setup", currency.lower(), str(p0_cents), str(mint),
+            str(created_at), keys["user"]["secret_file"],
+            keys["hp"]["secret_file"], ann["oracle_pubkey"],
+            ann["nonce_pubkey"], str(CET_FEE_SATS),
+            str(maturity + REFUND_GRACE_SECONDS),
+            str(REFUND_FEE_EACH_SATS), str(FUNDING_FEE_EACH_SATS),
+            user_utxo, hp_utxo, user_change_script, hp_change_script,
+            str(setup_path)])
+        if out["vault_id"] != vault_id:
+            raise Wp5Error("Rust vault id disagrees with the ledger's")
+        if int(out["collateral_sats"]) != collateral:
+            raise Wp5Error("Rust collateral disagrees with the plan")
+        record = {
+            "currency": currency, "p0_cents": p0_cents,
+            "mint_cents": mint, "created_at": created_at,
+            "maturity": maturity, "vault_id": vault_id,
+            "collateral_sats_per_side": collateral,
+            "user_pubkey": keys["user"]["pubkey"],
+            "hp_pubkey": keys["hp"]["pubkey"],
+            "announcement_file": str(ann_path),
+            "setup_file": str(setup_path),
+            "funding_txid": out["funding_txid"],
+            "funding_psbt": out["funding_psbt"],
+            "vault_address": out["vault_address"],
+            "vault_script_hex": out["vault_script_hex"],
+            "user_payout_script_hex": out["user_payout_script_hex"],
+            "hp_payout_script_hex": out["hp_payout_script_hex"],
+            "refund_txid": out["refund_txid"],
+            "refund_tx_hex": out["refund_tx_hex"],
+            "cet_fee_sats": CET_FEE_SATS,
+            "refund_fee_each_sats": REFUND_FEE_EACH_SATS,
+            "funding_fee_each_sats": FUNDING_FEE_EACH_SATS,
+            "user_utxo": user_utxo, "hp_utxo": hp_utxo,
+            "user_change_script_hex": user_change_script,
+            "hp_change_script_hex": hp_change_script,
+            "status": "setup-built-not-broadcast",
+        }
+        state["vaults"][currency] = record
+        _save_state(state_path, state)
+    except BaseException:
+        for path in (nonce_path, ann_path, setup_path):
+            path.unlink(missing_ok=True)
+        raise
     return record
 
 

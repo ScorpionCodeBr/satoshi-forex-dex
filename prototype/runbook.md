@@ -185,6 +185,11 @@ python3 wp5.py setup --currency USD --p0-cents <twap> \
     --user-utxo <txid:vout:value:script> --hp-utxo <...> \
     --user-change-script <hex> --hp-change-script <hex>
 # state, keys, announcement, setup file: ~/.config/sfd-wp5-run (0600)
+# a refused setup (e.g. UTXO below collateral + fee share)
+# removes the per-vault files it created, so fix the input and
+# re-run setup; orphaned partial-setup files refuse by name --
+# inspect/remove them by hand, never overwrite a nonce whose
+# announcement may already have been shared
 python3 wp5.py status   # read-only summary + next operator step;
 # allowlisted fields only -- never prints tx hex, the funding
 # PSBT, scripts or the attestation secret held in state.json, so

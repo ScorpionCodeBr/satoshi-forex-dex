@@ -1461,7 +1461,18 @@ corroborated chain read (funding outpoint in, collateral minus
 fee share to each payout script out, locktime maturity+grace,
 sequence `0xFFFFFFFE`) and marks the vault `refund-confirmed`;
 `complete` refuses once the refund is posted, and whichever of
-CET/refund confirms first closes the other path (18 WP5 tests).
+CET/refund confirms first closes the other path. Setup
+itself could strand a vault before it existed: a setup the
+Rust builder refused (UTXO below collateral + fee share)
+left its oracle nonce and announcement behind, and the
+exclusive writes then killed every retry with a raw
+`FileExistsError` (reproduced 2026-12-15). A failed setup now
+removes the per-vault files it created -- nothing was
+recorded or broadcast yet -- so fixing the input and
+retrying builds the vault with a fresh nonce; orphaned
+partial-setup files from an interrupted run refuse by name
+instead of being silently overwritten, since that
+announcement may already have been shared (20 WP5 tests).
 Next:
 broadcast, confirm-funding, build SATEUR against
 the funding change, settle
