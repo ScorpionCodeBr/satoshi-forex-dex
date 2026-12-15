@@ -2463,7 +2463,23 @@ excesso do HP de 2.784 sats) e `wp5.py roll-setup` (Rust
 grade de CETs/reembolso pré-assinados do cofre reaberto sob
 anúncio fresco do oráculo, com trava de vencimento e aporte
 verificado on chain antes de qualquer arquivo existir (22
-testes WP5). Transmissão/confirmação da rolagem restam, na
+testes WP5). Financiar esse aporte exato também é código do
+operador, 2026-12-15: `wp5.py topup-setup` verifica o UTXO
+de troco do HP on chain e constrói o PSBT pagando exatamente
+o valor planejado ao script de pagamento do HP (troco de
+volta à carteira do HP), `record-topup` confere a transação
+finalizada contra o plano satoshi a satoshi, `broadcast
+--what topup` a transmite e `confirm-topup` a registra na
+leitura vinculada corroborada, guardando a especificação do
+UTXO que o `roll-setup` então consome por padrão (25 testes
+WP5). Ao vivo: o aporte de 500 sats do SATEUR foi construído
+do troco do HP da transação de financiamento EUR (9.632
+sats), assinado pela carteira sfd-hp, registrado e
+transmitido via blockstream.info (txid
+1096648d46e2bd131da24b3f6f04cd01a4395a18afc0725321704f2900e6b7e2,
+taxa de 200 sats, troco de 8.932 sats de volta à carteira do
+HP; corroborado no mempool, `confirm-topup` aguardando um
+bloco Signet). Transmissão/confirmação da rolagem restam, na
 maturidade; a perna da rolagem foi ensaiada em regtest
 em 2026-12-13**
 (`prototype/regtest/rehearse_wp5.py`, perna 3, 25 verificações no

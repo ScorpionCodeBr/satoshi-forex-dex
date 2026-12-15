@@ -26,6 +26,8 @@ files, used-nonce registry) lives outside the repo, default
 """
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import subprocess
@@ -54,6 +56,8 @@ CET_FEE_SATS = 200
 REFUND_FEE_EACH_SATS = 100
 FUNDING_FEE_EACH_SATS = 200
 ROLL_FEE_SATS = 300  # 3 P2TR inputs + 1 output, ~1.3 sat/vB
+TOPUP_FEE_SATS = 200  # 1 P2WPKH input + 2 outputs, ~1.4 sat/vB
+TOPUP_MIN_CHANGE_SATS = 330  # P2TR dust limit; change must clear it
 REFUND_GRACE_SECONDS = 86_400  # maturity + 1 day
 DEFAULT_RUN_DIR = Path.home() / ".config" / "sfd-wp5-run"
 RUST_BIN = HERE / "target" / "debug" / "wp5_setup"
@@ -871,7 +875,7 @@ def roll_plan(run_dir, *, currency, roll_fee_sats=ROLL_FEE_SATS,
     return plan
 
 
-def roll_setup(run_dir, *, currency, topup_utxo,
+def roll_setup(run_dir, *, currency, topup_utxo=None,
                roll_fee_sats=ROLL_FEE_SATS, reopened_created_at=None,
                oracle_secret=None, tx_status_fn=None):
     """Build the WP6 manual roll + reopened vault setup.
@@ -883,6 +887,10 @@ def roll_setup(run_dir, *, currency, topup_utxo,
     top-up UTXO spec must carry exactly the planned amount to
     the HP payout script and verify on chain (bound corroborated
     read) before any file exists, like setup's funding UTXOs.
+    With no spec given, the confirmed recorded top-up's spec is
+    used (topup-setup/record-topup/broadcast/confirm-topup);
+    no confirmed top-up refuses by name instead of asking the
+    operator to copy an outpoint by hand.
     The reopened vault gets a fresh oracle nonce/announcement
     (never the settled vault's: two attestations under one nonce
     leak the oracle secret), its whole CET grid and refund are
@@ -915,6 +923,17 @@ def roll_setup(run_dir, *, currency, topup_utxo,
             f"withdrawal shape (HP excess {plan['hp_excess_sats']} "
             "sats after the roll fee); this command builds only "
             "the HP top-up shape")
+    if topup_utxo is None:
+        topup = record.get("topup") or {}
+        if topup.get("status") != "confirmed" \
+                or not topup.get("utxo_spec"):
+            raise Wp5Error(
+                f"no confirmed {currency} top-up recorded "
+                f"(top-up status {topup.get('status')}); fund it "
+                "with topup-setup, record-topup, broadcast "
+                "--what topup and confirm-topup, or pass "
+                "--topup-utxo explicitly")
+        topup_utxo = topup["utxo_spec"]
     reopened_created_at = (int(time.time())
                            if reopened_created_at is None
                            else reopened_created_at)
@@ -1034,6 +1053,397 @@ def roll_setup(run_dir, *, currency, topup_utxo,
     return roll
 
 
+def _script_bytes(script_hex, what):
+    try:
+        script = bytes.fromhex(str(script_hex))
+    except ValueError:
+        script = b""
+    if not script or len(script) > 10_000 \
+            or script.hex() != str(script_hex).lower():
+        raise Wp5Error(f"{what} script is not valid hex: "
+                       f"{script_hex!r}")
+    return script
+
+
+def _varint(value):
+    if value < 0xFD:
+        return bytes([value])
+    if value <= 0xFFFF:
+        return b"\xfd" + value.to_bytes(2, "little")
+    if value <= 0xFFFFFFFF:
+        return b"\xfe" + value.to_bytes(4, "little")
+    return b"\xff" + value.to_bytes(8, "little")
+
+
+def _txout_bytes(value_sats, script):
+    return (value_sats.to_bytes(8, "little")
+            + _varint(len(script)) + script)
+
+
+def _topup_unsigned_tx(change_txid, change_vout, outputs):
+    """Unsigned top-up tx bytes: version 2, locktime 0, the one
+    change input at final sequence, outputs in recorded order."""
+    tx = (2).to_bytes(4, "little") + _varint(1)
+    tx += bytes.fromhex(change_txid)[::-1]
+    tx += change_vout.to_bytes(4, "little")
+    tx += _varint(0) + (0xFFFFFFFF).to_bytes(4, "little")
+    tx += _varint(len(outputs))
+    for value_sats, script in outputs:
+        tx += _txout_bytes(value_sats, script)
+    return tx + (0).to_bytes(4, "little")
+
+
+def _topup_psbt_b64(unsigned_tx, change_value_sats, change_script):
+    """BIP 174 PSBT carrying only the unsigned tx and the input's
+    witnessUtxo, mirroring the funding PSBT: the wallet node sits
+    at block 0 and does not know the change UTXO, so the
+    witnessUtxo amount/script is what `walletprocesspsbt` signs
+    against. Output maps are empty; no other global fields."""
+    def key_value(key, value):
+        return _varint(len(key)) + key + _varint(len(value)) + value
+
+    psbt = b"psbt\xff"
+    psbt += key_value(b"\x00", unsigned_tx) + b"\x00"
+    psbt += key_value(
+        b"\x01", _txout_bytes(change_value_sats, change_script))
+    psbt += b"\x00"  # end of input map
+    psbt += b"\x00\x00"  # two empty output maps
+    return base64.b64encode(psbt).decode()
+
+
+def _tx_txid(tx_hex):
+    """Txid of a finalized tx hex, by locating the witness section.
+
+    `chainview.parse_raw_tx` validates a tx against a txid it is
+    given; record-topup must first derive the txid of the hex the
+    operator hands back (and tell a repeat of the recorded tx
+    from a different one), so this walks the input/output counts
+    to strip marker/flag/witness and double-SHA256 the rest.
+    Full validation stays with parse_raw_tx."""
+    raw = bytes.fromhex(tx_hex)
+    pos = 4
+    segwit = raw[4:6] == b"\x00\x01"
+    if segwit:
+        pos = 6
+
+    def varint():
+        nonlocal pos
+        first = raw[pos]
+        pos += 1
+        if first < 0xFD:
+            return first
+        size = {0xFD: 2, 0xFE: 4, 0xFF: 8}[first]
+        value = int.from_bytes(raw[pos:pos + size], "little")
+        pos += size
+        return value
+
+    def skip(count):
+        nonlocal pos
+        pos += count
+        if pos > len(raw):
+            raise IndexError
+
+    try:
+        vin_start = pos
+        for _ in range(varint()):
+            skip(36)
+            skip(varint())
+            skip(4)
+        for _ in range(varint()):
+            skip(8)
+            skip(varint())
+        vin_vout_end = pos
+        if segwit:
+            # Re-walk the input count for the witness stacks.
+            saved = pos
+            pos = vin_start
+            input_count = varint()
+            pos = saved
+            for _ in range(input_count):
+                for _ in range(varint()):
+                    skip(varint())
+        skip(4)
+        if pos != len(raw):
+            raise IndexError
+    except (IndexError, KeyError) as exc:
+        raise Wp5Error(
+            "top-up tx hex is not a parseable transaction") from exc
+    stripped = raw[:4] + raw[vin_start:vin_vout_end] + raw[-4:]
+    digest = hashlib.sha256(hashlib.sha256(stripped).digest()).digest()
+    return digest[::-1].hex()
+
+
+def topup_setup(run_dir, *, currency, change_utxo,
+                fee_sats=TOPUP_FEE_SATS, tx_status_fn=None):
+    """Build the PSBT funding the exact HP top-up UTXO (WP6).
+
+    roll-plan names the exact top-up and roll-setup refuses any
+    UTXO that is not already exactly right, but until now nothing
+    built the transaction that creates that UTXO: the operator
+    hand-built it, the manual-roll operator error PHASE1_PLAN
+    names. This builds it from the HP change UTXO (the EUR
+    funding tx's HP change in the live run): output 0 pays the
+    planned top-up (at the default roll fee) to the HP payout
+    script, output 1 returns the remainder to the change script,
+    the stated fee is the only difference. Only a cet-confirmed
+    vault, only the top-up shape (the withdrawal shape refuses
+    by name, never built as a top-up), and only once: a second
+    topup-setup refuses naming the recorded status, same change
+    UTXO or not, because two funded top-ups would strand one
+    exact-amount UTXO the roll cannot spend. The change spec is
+    verified on chain (`_verify_utxo_on_chain`: confirmed, exact
+    script/value, unspent) before any state write, like setup's
+    funding UTXOs -- a wrong asserted value would otherwise sign
+    fine and fail only at broadcast. Change back must clear the
+    330-sat dust limit; a remainder below it refuses with the
+    numbers instead of folding dust into the fee. Records under
+    record["topup"] and returns that summary, PSBT included: the
+    operator signs it in the HP wallet (runbook section 5)."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    if record.get("status") != "cet-confirmed":
+        raise Wp5Error(
+            f"{currency} vault is not settled on chain (status "
+            f"{record.get('status')}); confirm-cet before funding "
+            "the roll top-up -- the amount derives from the "
+            "settled payout")
+    if record.get("topup"):
+        raise Wp5Error(
+            f"{currency} top-up already recorded (status "
+            f"{record['topup'].get('status')}, amount "
+            f"{record['topup'].get('amount_sats')} sats); "
+            "refusing a second topup-setup -- two exact-amount "
+            "UTXOs would strand one the roll cannot spend")
+    plan = _roll_plan_record(record, ROLL_FEE_SATS)
+    if plan["shape"] != "top-up":
+        raise Wp5Error(
+            f"{currency} roll at step {plan['step']} is the "
+            f"withdrawal shape (HP excess {plan['hp_excess_sats']} "
+            "sats after the roll fee); there is no top-up to fund")
+    if not isinstance(fee_sats, int) or isinstance(fee_sats, bool) \
+            or fee_sats <= 0:
+        raise Wp5Error("top-up fee must be a positive integer of sats")
+    change_txid, change_vout, change_value, change_script_hex = \
+        _parse_utxo_spec(change_utxo, "top-up change")
+    change_script = _script_bytes(change_script_hex,
+                                  "top-up change")
+    hp_script_hex = record["hp_payout_script_hex"]
+    hp_script = _script_bytes(hp_script_hex, "HP payout")
+    amount = plan["hp_top_up_sats"]
+    change_sats = change_value - amount - fee_sats
+    if change_sats < TOPUP_MIN_CHANGE_SATS:
+        raise Wp5Error(
+            f"top-up change UTXO carries {change_value} sats; "
+            f"funding the {amount}-sat top-up plus the {fee_sats}-sat "
+            f"fee leaves {change_sats} sats of change, below the "
+            f"{TOPUP_MIN_CHANGE_SATS}-sat dust limit -- the change "
+            f"UTXO must carry at least "
+            f"{amount + fee_sats + TOPUP_MIN_CHANGE_SATS} sats")
+    _verify_utxo_on_chain(change_utxo, "top-up change", tx_status_fn)
+    unsigned = _topup_unsigned_tx(
+        change_txid, change_vout,
+        [(amount, hp_script), (change_sats, change_script)])
+    topup = {
+        "status": "psbt-built",
+        "change_utxo": change_utxo,
+        "fee_sats": fee_sats,
+        "amount_sats": amount,
+        "change_sats": change_sats,
+        "hp_payout_script_hex": hp_script_hex,
+        "psbt_b64": _topup_psbt_b64(unsigned, change_value,
+                                    change_script),
+        "txid": _tx_txid(unsigned.hex()),
+        "built_at": int(time.time()),
+    }
+    record["topup"] = topup
+    _save_state(state_path, state)
+    return dict(topup)
+
+
+def record_topup(run_dir, *, currency, tx_hex):
+    """Verify the finalized top-up tx against the recorded setup.
+
+    The HP wallet signs the PSBT and the operator finalizes it;
+    what comes back is operator-handled hex, so nothing is
+    recorded on trust: version 2, locktime 0, the single recorded
+    change outpoint at final sequence, a non-empty witness, the
+    implied fee exactly the recorded fee, and outputs exactly
+    [top-up to the HP payout script, change to the change
+    script] in order. Any mismatch refuses by name and leaves
+    the state untouched -- a redirected or shaved output caught
+    here is a re-sign; caught after broadcast it is a top-up
+    UTXO the roll refuses. Repeating the same tx returns the
+    recording; a different tx after recording refuses."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    topup = record.get("topup")
+    if not topup:
+        raise Wp5Error(
+            f"no {currency} top-up recorded; run topup-setup "
+            "before record-topup")
+    tx_hex = str(tx_hex).strip().lower()
+    if not tx_hex or len(tx_hex) % 2 \
+            or any(c not in "0123456789abcdef" for c in tx_hex):
+        raise Wp5Error("top-up tx hex is not even-length hex")
+    txid = _tx_txid(tx_hex)
+    if topup.get("status") in ("recorded-awaiting-broadcast",
+                               "confirmed"):
+        if txid == topup.get("txid") and topup.get("tx_hex"):
+            return dict(topup)
+        raise Wp5Error(
+            f"{currency} top-up already recorded (txid "
+            f"{topup.get('txid')}, status {topup.get('status')}); "
+            f"refusing a different top-up tx {txid}")
+    if topup.get("status") != "psbt-built":
+        raise Wp5Error(
+            f"{currency} top-up is not awaiting its signed tx "
+            f"(status {topup.get('status')}); refusing")
+    try:
+        parsed = chainview.parse_raw_tx(tx_hex, txid)
+    except chainview.ChainViewError as exc:
+        raise Wp5Error(
+            f"top-up tx does not parse as {txid}: {exc}") from exc
+    change_txid, change_vout, change_value, change_script_hex = \
+        _parse_utxo_spec(topup["change_utxo"], "top-up change")
+    if parsed["version"] != 2:
+        raise Wp5Error(
+            f"top-up tx version is {parsed['version']}, not 2; "
+            "refusing")
+    if parsed["locktime"] != 0:
+        raise Wp5Error(
+            f"top-up tx locktime is {parsed['locktime']}, not 0; "
+            "refusing")
+    inputs = parsed["inputs"]
+    if len(inputs) != 1 or inputs[0].get("txid") != change_txid \
+            or inputs[0].get("vout") != change_vout:
+        raise Wp5Error(
+            "top-up tx does not spend exactly the recorded "
+            f"change outpoint {change_txid}:{change_vout} "
+            f"(inputs {[(i.get('txid'), i.get('vout')) for i in inputs]}); "
+            "refusing")
+    if inputs[0]["sequence"] != 0xFFFFFFFF:
+        raise Wp5Error(
+            f"top-up tx input sequence is "
+            f"{inputs[0]['sequence']:#010x}, not 0xffffffff; "
+            "refusing")
+    witness = inputs[0].get("witness")
+    if not witness or not any(witness):
+        raise Wp5Error(
+            "top-up tx input carries no witness; the finalized "
+            "tx must be signed (finalizepsbt) before recording")
+    outputs = parsed["outputs"]
+    implied_fee = change_value - sum(o["value_sats"]
+                                     for o in outputs)
+    if implied_fee != topup["fee_sats"]:
+        raise Wp5Error(
+            f"top-up tx implied fee is {implied_fee} sats, not "
+            f"the recorded {topup['fee_sats']} sats; refusing")
+    expected = [(topup["amount_sats"],
+                 topup["hp_payout_script_hex"]),
+                (topup["change_sats"], change_script_hex)]
+    got = [(o["value_sats"], o["scriptpubkey"]) for o in outputs]
+    if got != expected:
+        raise Wp5Error(
+            f"top-up tx outputs are {got}, not exactly "
+            f"[({expected[0][0]} sats to the HP payout script), "
+            f"({expected[1][0]} sats to the change script)] in "
+            "order; refusing")
+    if txid != topup.get("txid"):
+        raise Wp5Error(
+            f"top-up txid {txid} disagrees with the PSBT built "
+            f"at topup-setup ({topup.get('txid')}); refusing")
+    topup.update({
+        "txid": txid,
+        "tx_hex": tx_hex,
+        "recorded_at": int(time.time()),
+        "status": "recorded-awaiting-broadcast",
+    })
+    _save_state(state_path, state)
+    return dict(topup)
+
+
+def confirm_topup(run_dir, *, currency, tx_status_fn=None):
+    """Record corroborated on-chain confirmation of the top-up.
+
+    `record-topup` proves the signed tx matches the setup and
+    `broadcast --what topup` records the POST; neither proves
+    the exact-amount UTXO exists on chain. This runs the bound
+    corroborated read (`chainview.tx_status`, like confirm-cet)
+    with every expectation derived from the recording -- the
+    single change outpoint in with its script/value, outputs
+    exactly [top-up to the HP payout script, change back],
+    version/locktime/sequence exact, output 0 still unspent --
+    and only then marks the top-up `confirmed`, storing the
+    UTXO spec roll-setup consumes by default. A not-ready view
+    refuses and leaves the state untouched; repeating after
+    confirmation returns the recording."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    topup = record.get("topup")
+    if not topup:
+        raise Wp5Error(
+            f"no {currency} top-up recorded; run topup-setup "
+            "before confirm-topup")
+    if topup.get("status") == "confirmed":
+        return dict(topup)
+    if topup.get("status") != "recorded-awaiting-broadcast":
+        raise Wp5Error(
+            f"{currency} top-up is not recorded (status "
+            f"{topup.get('status')}); sign the PSBT and run "
+            "record-topup, then broadcast --what topup, before "
+            "confirm-topup")
+    change_txid, change_vout, change_value, change_script_hex = \
+        _parse_utxo_spec(topup["change_utxo"], "top-up change")
+    read = tx_status_fn or chainview.tx_status
+    try:
+        view = read(
+            topup["txid"], require_unspent_vout=0,
+            expected_outputs=[
+                (0, topup["hp_payout_script_hex"],
+                 topup["amount_sats"]),
+                (1, change_script_hex, topup["change_sats"])],
+            expected_inputs=[
+                (0, change_txid, change_vout, change_script_hex,
+                 change_value)],
+            expected_version=2, expected_locktime=0,
+            expected_sequences=[0xFFFFFFFF])
+    except chainview.ChainViewError as exc:
+        raise Wp5Error(
+            f"top-up tx is not confirmed on chain: {exc}") from exc
+    if not view.get("ready"):
+        raise Wp5Error(
+            "top-up tx is not confirmed on the corroborated "
+            "view (confirmed="
+            f"{view.get('status', {}).get('confirmed')}, "
+            f"corroborated={view.get('corroborated')}, "
+            f"errors={view.get('endpoint_errors')}); state "
+            "unchanged, broadcast/wait and retry")
+    topup.update({
+        "confirmed_at": int(time.time()),
+        "confirmations": view["confirmations"],
+        "block_height": view["status"]["block_height"],
+        "block_hash": view["status"]["block_hash"],
+        "sources": view["sources"],
+        "utxo_spec": (f"{topup['txid']}:0:{topup['amount_sats']}:"
+                      f"{topup['hp_payout_script_hex']}"),
+        "status": "confirmed",
+    })
+    _save_state(state_path, state)
+    return dict(topup)
+
+
 ALREADY_KNOWN_MARKERS = (
     "txn-already-in-mempool",
     "already in block chain",
@@ -1062,7 +1472,7 @@ def _post_tx(url, tx_hex):
 
 
 def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
-    """Broadcast one recorded transaction (funding/CET/refund).
+    """Broadcast one recorded transaction (funding/CET/refund/top-up).
 
     Until now broadcast was an ad-hoc operator POST of hex copied
     out of state: nothing recorded that it happened, a re-POST
@@ -1072,10 +1482,12 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
     `record-funding`. This command posts only the hex recorded
     in state, only from the status that proves its gate passed
     (funding verified, CET completed, refund at/after
-    maturity+grace against a confirmed funding), and records
-    when/via which endpoint -- but never changes the vault
-    status: only the bound corroborated reads (`confirm-funding`
-    / `confirm-cet` / `confirm-refund`) prove confirmation, a lying or mistaken
+    maturity+grace against a confirmed funding, top-up recorded
+    against its PSBT), and records when/via which endpoint
+    (nested in record["topup"] for the top-up) -- but never
+    changes the vault status: only the bound corroborated reads
+    (`confirm-funding` / `confirm-cet` / `confirm-refund` /
+    `confirm-topup`) prove confirmation, a lying or mistaken
     endpoint can record a broadcast, never settle a vault. An
     HTTP answer stops the attempt (a rejection or a pending
     approval on one endpoint is not rerouted around); only a
@@ -1128,6 +1540,17 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
                 f"{locktime} (now {now}); a node would reject it "
                 "as non-final, refusing to post early")
         txid, tx_hex = record["refund_txid"], record["refund_tx_hex"]
+    elif what == "topup":
+        topup = record.get("topup") or {}
+        if topup.get("status") == "confirmed":
+            return dict(topup)
+        if topup.get("status") != "recorded-awaiting-broadcast" \
+                or not topup.get("tx_hex"):
+            raise Wp5Error(
+                f"{currency} top-up is not recorded (top-up "
+                f"status {topup.get('status')}); run topup-setup, "
+                "sign/finalize, and record-topup before broadcast")
+        txid, tx_hex = topup["txid"], topup["tx_hex"]
     else:
         raise Wp5Error(f"unknown broadcast target {what!r}")
     post = post_fn or _post_tx
@@ -1151,6 +1574,14 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
             raise Wp5Error(
                 f"{name} rejected the {what} broadcast: HTTP "
                 f"{code} {body.strip()[:300]!r}; nothing recorded")
+        if what == "topup":
+            record["topup"].update({
+                "broadcast_at": int(time.time()),
+                "broadcast_via": name,
+                "broadcast_already_known": already_known,
+            })
+            _save_state(state_path, state)
+            return dict(record["topup"])
         record.update({
             f"{what}_broadcast_at": int(time.time()),
             f"{what}_broadcast_via": name,
@@ -1228,9 +1659,46 @@ def _next_step(record):
         if roll.get("status") == "roll-setup-built-not-broadcast":
             return ("roll setup built; broadcast the roll, then "
                     "confirm it on the bound chain read (WP6)")
-        return (f"settled; roll-plan --currency {currency} for "
-                "the exact HP top-up and when the roll is due "
-                "(trigger step or maturity)")
+        topup = record.get("topup") or {}
+        topup_status = topup.get("status")
+        if topup_status == "psbt-built":
+            return ("sign the top-up PSBT in the HP wallet "
+                    "(walletprocesspsbt sfd-hp), finalize, then "
+                    f"record-topup --currency {currency}")
+        if topup_status == "recorded-awaiting-broadcast":
+            if topup.get("broadcast_at"):
+                return ("top-up broadcast recorded; wait for "
+                        "confirmation, then confirm-topup "
+                        f"--currency {currency}")
+            return f"broadcast --currency {currency} --what topup"
+        if topup_status == "confirmed":
+            return (f"top-up confirmed ({topup.get('amount_sats')} "
+                    f"sats); roll-setup --currency {currency} "
+                    "uses it by default, due at maturity "
+                    f"{record.get('maturity')} (or now on a "
+                    "trigger step)")
+        if topup_status is not None:
+            return (f"unknown top-up status {topup_status!r}; do "
+                    "not act on this vault until the state is "
+                    "understood")
+        try:
+            plan = _roll_plan_record(record, ROLL_FEE_SATS)
+        except Wp5Error:
+            return (f"settled; roll-plan --currency {currency} "
+                    "for the exact HP top-up and when the roll "
+                    "is due (trigger step or maturity)")
+        if plan["shape"] != "top-up":
+            return (f"settled; withdrawal shape (HP excess "
+                    f"{plan['hp_excess_sats']} sats), no top-up "
+                    "to fund; roll due at maturity "
+                    f"{record.get('maturity')} (or now on a "
+                    "trigger step)")
+        return (f"settled; fund the exact HP top-up "
+                f"{plan['hp_top_up_sats']} sats with topup-setup "
+                f"--currency {currency} --change-utxo <HP change "
+                "UTXO from the corroborated chain view>; roll "
+                f"due at maturity {record.get('maturity')} (or "
+                "now on a trigger step)")
     if status == "refund-confirmed":
         return "refund confirmed; terminal, nothing left"
     return (f"unknown status {status!r}; do not act on this vault "
@@ -1277,6 +1745,13 @@ def status_summary(run_dir, *, currency=None):
         for field in ("step", "user_sats", "hp_sats"):
             if field in payout:
                 entry[f"payout_{field}"] = payout[field]
+        topup = record.get("topup") or {}
+        for field in ("status", "txid", "amount_sats", "fee_sats",
+                      "broadcast_at", "broadcast_via",
+                      "broadcast_already_known", "confirmations",
+                      "block_height", "block_hash"):
+            if field in topup:
+                entry[f"topup_{field}"] = topup[field]
         roll = record.get("roll") or {}
         for field in ("status", "roll_txid", "hp_top_up_sats",
                       "roll_fee_sats", "reopened_vault_id",
@@ -1340,10 +1815,11 @@ def main(argv=None):
     g.add_argument("--currency", choices=["USD", "EUR"], required=True)
     b = sub.add_parser(
         "broadcast",
-        help="broadcast a recorded funding/CET/refund tx "
+        help="broadcast a recorded funding/CET/refund/top-up tx "
              "(status-gated, idempotent re-post)")
     b.add_argument("--currency", choices=["USD", "EUR"], required=True)
-    b.add_argument("--what", choices=["funding", "cet", "refund"],
+    b.add_argument("--what",
+                   choices=["funding", "cet", "refund", "topup"],
                    required=True)
     rp = sub.add_parser(
         "roll-plan",
@@ -1359,10 +1835,33 @@ def main(argv=None):
              "(due-gated, exact top-up verified on chain)")
     rs.add_argument("--currency", choices=["USD", "EUR"],
                     required=True)
-    rs.add_argument("--topup-utxo", required=True,
-                    help="txid:vout:value_sats:script_hex")
+    rs.add_argument("--topup-utxo",
+                    help="txid:vout:value_sats:script_hex "
+                         "(default: the confirmed recorded top-up)")
     rs.add_argument("--roll-fee-sats", type=int,
                     default=ROLL_FEE_SATS)
+    tu = sub.add_parser(
+        "topup-setup",
+        help="build the PSBT funding the exact HP roll top-up "
+             "from the HP change UTXO (verified on chain first)")
+    tu.add_argument("--currency", choices=["USD", "EUR"],
+                    required=True)
+    tu.add_argument("--change-utxo", required=True,
+                    help="txid:vout:value_sats:script_hex")
+    tu.add_argument("--fee-sats", type=int, default=TOPUP_FEE_SATS)
+    rt = sub.add_parser(
+        "record-topup",
+        help="verify + record the finalized top-up tx against "
+             "the recorded PSBT setup (pre-broadcast gate)")
+    rt.add_argument("--currency", choices=["USD", "EUR"],
+                    required=True)
+    rt.add_argument("--tx-hex", required=True)
+    ct = sub.add_parser(
+        "confirm-topup",
+        help="record corroborated on-chain top-up confirmation "
+             "(stores the UTXO spec roll-setup uses by default)")
+    ct.add_argument("--currency", choices=["USD", "EUR"],
+                    required=True)
     t = sub.add_parser(
         "status",
         help="read-only vault summary + next operator step "
@@ -1408,6 +1907,18 @@ def main(argv=None):
             result = roll_setup(args.run_dir, currency=args.currency,
                                 topup_utxo=args.topup_utxo,
                                 roll_fee_sats=args.roll_fee_sats)
+        elif args.cmd == "topup-setup":
+            result = topup_setup(args.run_dir,
+                                 currency=args.currency,
+                                 change_utxo=args.change_utxo,
+                                 fee_sats=args.fee_sats)
+        elif args.cmd == "record-topup":
+            result = record_topup(args.run_dir,
+                                  currency=args.currency,
+                                  tx_hex=args.tx_hex)
+        elif args.cmd == "confirm-topup":
+            result = confirm_topup(args.run_dir,
+                                   currency=args.currency)
         elif args.cmd == "status":
             result = status_summary(args.run_dir,
                                     currency=args.currency)

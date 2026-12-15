@@ -2204,7 +2204,22 @@ HP excess 2,784 sats) and `wp5.py roll-setup` (Rust
 `wp5_setup roll-setup`) builds the signed roll plus the
 reopened vault's pre-signed CET grid/refund under a fresh
 oracle announcement, due-gated, top-up verified on chain
-before any file exists (22 WP5 tests). Broadcast/confirm of
+before any file exists (22 WP5 tests). Funding that exact
+top-up is operator code too, 2026-12-15: `wp5.py
+topup-setup` verifies the HP change UTXO on chain and builds
+the PSBT paying exactly the planned amount to the HP payout
+script (change back to the HP wallet), `record-topup` checks
+the finalized tx against the plan satoshi for satoshi,
+`broadcast --what topup` posts it, and `confirm-topup`
+records it on the bound corroborated read, storing the UTXO
+spec `roll-setup` then consumes by default (25 WP5 tests).
+Live: the SATEUR 500-sat top-up was built from the HP change
+of the EUR funding tx (9,632 sats), signed by the sfd-hp
+wallet, recorded and broadcast via blockstream.info (txid
+1096648d46e2bd131da24b3f6f04cd01a4395a18afc0725321704f2900e6b7e2,
+fee 200 sats, change 8,932 sats back to the HP wallet;
+corroborated in the mempool, `confirm-topup` awaiting a
+Signet block). Broadcast/confirm of
 the roll remain, at maturity; the roll
 leg is rehearsed on regtest 2026-12-13** (`prototype/regtest/
 rehearse_wp5.py` leg 3, 25 checks total): SATEUR settles at grid

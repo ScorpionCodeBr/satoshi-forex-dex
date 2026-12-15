@@ -271,10 +271,48 @@ python3 wp5.py roll-plan --currency EUR
 # date for a cet-confirmed vault (SATEUR: 500 sats to the HP
 # payout script at the 300-sat roll fee, due only at maturity
 # epoch 1797938074 -- settled at par, inside the +-30% band;
-# SATUSD is the withdrawal shape, HP excess 2,784 sats). Fund
-# that exact output, then at maturity:
-python3 wp5.py roll-setup --currency EUR --topup-utxo <txid:vout:500:hp-payout-script>
-# due-gated; top-up verified on chain first; fresh oracle
+# SATUSD is the withdrawal shape, HP excess 2,784 sats, so it
+# has no top-up to fund). Fund the exact top-up output with
+# the driver, never by hand-building a transaction (the manual
+# roll's named operator error): take the HP change UTXO spec
+# (txid:vout:value:script) from the corroborated chain view --
+# for the live SATEUR vault that is the HP change output of
+# the EUR funding tx -- never copy a value from an explorer:
+python3 wp5.py topup-setup --currency EUR --change-utxo <txid:vout:value:script>
+# only a cet-confirmed top-up-shape vault, only once (a second
+# topup-setup refuses naming the recorded status); the change
+# UTXO is verified on chain first (confirmed, exact
+# script/value, unspent) before any state write, and the
+# remainder back to the change script must clear the 330-sat
+# dust limit or it refuses with the numbers. Prints the
+# recorded top-up summary including the BIP 174 PSBT (output 0:
+# the exact 500 sats to the HP payout script; output 1: change
+# back; --fee-sats defaults to 200). The PSBT carries the
+# change UTXO as witnessUtxo, which is what the block-0 wallet
+# node signs against, like the funding PSBT. Sign it in the HP
+# wallet only, finalize, and record the finalized hex:
+bitcoin-cli -signet -rpcwallet=sfd-hp walletprocesspsbt <psbt_b64>
+bitcoin-cli -signet finalizepsbt <signed psbt>
+python3 wp5.py record-topup --currency EUR --tx-hex <finalized hex>
+# verifies the finalized tx exactly against the recording
+# (version 2, locktime 0, the single change outpoint at final
+# sequence, non-empty witness, implied fee exactly the
+# recorded fee, outputs exactly [500 sats to the HP payout
+# script, change back] in order); any mismatch refuses by
+# name, state unchanged. Same tx again returns the recording,
+# a different tx after recording refuses. Then broadcast the
+# recorded hex and record confirmation on the bound read:
+python3 wp5.py broadcast --currency EUR --what topup
+python3 wp5.py confirm-topup --currency EUR
+# bound corroborated chain read (quorum, confirmed, the single
+# change outpoint in, exact outputs out, header/sequence
+# exact, output 0 unspent) -> top-up confirmed, UTXO spec
+# stored in state. This funding can run any time after
+# settlement; the roll itself is due only at maturity epoch
+# 1797938074, when roll-setup consumes the confirmed spec by
+# default (pass --topup-utxo only to override explicitly):
+python3 wp5.py roll-setup --currency EUR
+# due-gated; top-up re-verified on chain first; fresh oracle
 # announcement, reopened CET grid + refund pre-signed, signed
 # roll recorded in state (broadcast/confirm still separate)
 python3 wp5.py confirm-refund --currency USD

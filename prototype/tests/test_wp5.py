@@ -784,5 +784,324 @@ class SetupCompleteTests(unittest.TestCase):
                 tx_status_fn=_ready_read)
 
 
+    def _settle(self, step):
+        import json
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        record = state["vaults"]["USD"]
+        total = 2 * record["collateral_sats_per_side"]
+        payout = lifecycle.cet_payout(record["p0_cents"],
+                                      record["mint_cents"],
+                                      total, step)
+        record.update({
+            "status": "cet-confirmed", "payout": payout,
+            "cet": {"cet_txid": "cd" * 32},
+            "settlement_p1_cents": payout["price_cents"],
+        })
+        record.pop("topup", None)
+        record.pop("roll", None)
+        path.write_text(json.dumps(state))
+        return record
+
+    @staticmethod
+    def _finalized_topup_tx(change_txid, change_vout, outputs,
+                            witness=(b"sig", b"pub"), version=2,
+                            locktime=0, sequence=0xFFFFFFFF):
+        def varint(n):
+            return bytes([n]) if n < 0xFD else \
+                b"\xfd" + n.to_bytes(2, "little")
+
+        tx = version.to_bytes(4, "little")
+        if witness is not None:
+            tx += b"\x00\x01"
+        tx += varint(1) + bytes.fromhex(change_txid)[::-1]
+        tx += change_vout.to_bytes(4, "little") + varint(0)
+        tx += sequence.to_bytes(4, "little")
+        tx += varint(len(outputs))
+        for value, script_hex in outputs:
+            script = bytes.fromhex(script_hex)
+            tx += value.to_bytes(8, "little") + varint(len(script))
+            tx += script
+        if witness is not None:
+            tx += varint(len(witness))
+            for item in witness:
+                tx += varint(len(item)) + item
+        return (tx + locktime.to_bytes(4, "little")).hex()
+
+    def test_topup_funding_path_end_to_end(self):
+        # WP6: roll-plan named the exact 500-sat top-up (par
+        # settlement, step 100) but nothing built the tx creating
+        # that UTXO -- the operator hand-built it. Now topup-setup
+        # builds the PSBT from the HP change UTXO, record-topup
+        # verifies the finalized tx exactly, broadcast posts the
+        # recorded hex, confirm-topup binds it on chain, and
+        # roll-setup consumes the confirmed spec by default.
+        import base64
+        import json
+        record = self._settle(100)
+        hp_script = record["hp_payout_script_hex"]
+        plan = wp5.roll_plan(self.run_dir, currency="USD",
+                             now=self.created)
+        self.assertEqual(plan["hp_top_up_sats"], 500)
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("topup-setup", entry["next_step"])
+        self.assertIn("500 sats", entry["next_step"])
+        change_utxo = f"{'ee' * 32}:2:100000:{HP_SCRIPT}"
+        seen = []
+
+        def verifying_read(txid, require_unspent_vout=None,
+                           expected_output=None):
+            seen.append((txid, require_unspent_vout,
+                         expected_output))
+            return {"ready": True}
+
+        topup = wp5.topup_setup(self.run_dir, currency="USD",
+                                change_utxo=change_utxo,
+                                tx_status_fn=verifying_read)
+        self.assertEqual(seen, [("ee" * 32, 2,
+                                 (2, HP_SCRIPT, 100_000))])
+        self.assertEqual(topup["status"], "psbt-built")
+        self.assertEqual(topup["amount_sats"], 500)
+        self.assertEqual(topup["fee_sats"], wp5.TOPUP_FEE_SATS)
+        self.assertEqual(topup["change_sats"], 100_000 - 500 - 200)
+        # BIP 174 PSBT carrying the witnessUtxo (change value +
+        # script) the block-0 wallet node needs to sign.
+        raw_psbt = base64.b64decode(topup["psbt_b64"])
+        self.assertTrue(raw_psbt.startswith(b"psbt\xff"))
+        witness_utxo = (100_000).to_bytes(8, "little") \
+            + bytes([len(bytes.fromhex(HP_SCRIPT))]) \
+            + bytes.fromhex(HP_SCRIPT)
+        self.assertIn(b"\x01\x01" + bytes([len(witness_utxo)])
+                      + witness_utxo, raw_psbt)
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertEqual(entry["topup_status"], "psbt-built")
+        self.assertEqual(entry["topup_amount_sats"], 500)
+        self.assertIn("record-topup", entry["next_step"])
+        blob = json.dumps(entry)
+        self.assertNotIn(topup["psbt_b64"], blob)
+        self.assertNotIn(hp_script, blob)
+        # Broadcast before record-topup refuses without posting.
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.broadcast(self.run_dir, currency="USD",
+                          what="topup", post_fn=lambda *a: 1 / 0)
+        final_hex = self._finalized_topup_tx(
+            "ee" * 32, 2, [(500, hp_script),
+                           (topup["change_sats"], HP_SCRIPT)])
+        recorded = wp5.record_topup(self.run_dir, currency="USD",
+                                    tx_hex=final_hex)
+        self.assertEqual(recorded["status"],
+                         "recorded-awaiting-broadcast")
+        self.assertEqual(recorded["txid"], topup["txid"])
+        again = wp5.record_topup(self.run_dir, currency="USD",
+                                  tx_hex=final_hex)
+        self.assertEqual(again["txid"], recorded["txid"])
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("broadcast --currency USD --what topup",
+                      entry["next_step"])
+        self.assertNotIn(final_hex, json.dumps(entry))
+        posted = []
+        broadcast = wp5.broadcast(
+            self.run_dir, currency="USD", what="topup",
+            post_fn=lambda url, tx: posted.append(tx) or
+            (200, recorded["txid"]))
+        self.assertEqual(posted, [final_hex])
+        self.assertEqual(broadcast["broadcast_via"],
+                         "blockstream.info")
+        self.assertEqual(broadcast["status"],
+                         "recorded-awaiting-broadcast")
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("confirm-topup", entry["next_step"])
+        seen = {}
+
+        def fake_read(txid, **kwargs):
+            seen["txid"] = txid
+            seen.update(kwargs)
+            return {"ready": True, "confirmations": 2,
+                    "status": {"confirmed": True,
+                               "block_height": 335_600,
+                               "block_hash": "ab" * 32},
+                    "sources": {"blockstream.info": 2,
+                                "rbitcoin.space": 2}}
+
+        confirmed = wp5.confirm_topup(self.run_dir, currency="USD",
+                                      tx_status_fn=fake_read)
+        self.assertEqual(confirmed["status"], "confirmed")
+        self.assertEqual(confirmed["block_height"], 335_600)
+        self.assertEqual(confirmed["utxo_spec"],
+                         f"{recorded['txid']}:0:500:{hp_script}")
+        self.assertEqual(seen["txid"], recorded["txid"])
+        self.assertEqual(seen["require_unspent_vout"], 0)
+        self.assertEqual(seen["expected_inputs"], [
+            (0, "ee" * 32, 2, HP_SCRIPT, 100_000)])
+        self.assertEqual(seen["expected_outputs"], [
+            (0, hp_script, 500),
+            (1, HP_SCRIPT, topup["change_sats"])])
+        self.assertEqual(seen["expected_version"], 2)
+        self.assertEqual(seen["expected_locktime"], 0)
+        self.assertEqual(seen["expected_sequences"], [0xFFFFFFFF])
+        # Idempotent after confirmation: no re-read, no re-post.
+        again = wp5.confirm_topup(self.run_dir, currency="USD",
+                                  tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(again["status"], "confirmed")
+        again = wp5.broadcast(self.run_dir, currency="USD",
+                              what="topup", post_fn=lambda *a: 1 / 0)
+        self.assertEqual(again["status"], "confirmed")
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertEqual(entry["topup_txid"], recorded["txid"])
+        self.assertIn("roll-setup", entry["next_step"])
+        # roll-setup with no --topup-utxo uses the confirmed spec
+        # (re-verified on chain there); due at maturity (par).
+        roll = wp5.roll_setup(
+            self.run_dir, currency="USD",
+            reopened_created_at=record["maturity"],
+            oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
+        self.assertEqual(roll["status"],
+                         "roll-setup-built-not-broadcast")
+        self.assertEqual(roll["topup_utxo"], confirmed["utxo_spec"])
+        self.assertEqual(roll["hp_top_up_sats"], 500)
+
+    def test_topup_setup_refusals(self):
+        import json
+        # Withdrawal shape (step 103): no top-up to fund, refused
+        # by name; status says so instead of naming topup-setup.
+        self._settle(103)
+        plan = wp5.roll_plan(self.run_dir, currency="USD",
+                             now=self.created)
+        self.assertEqual(plan["shape"], "withdrawal")
+        with self.assertRaisesRegex(wp5.Wp5Error, "withdrawal"):
+            wp5.topup_setup(
+                self.run_dir, currency="USD",
+                change_utxo=f"{'ee' * 32}:2:100000:{HP_SCRIPT}",
+                tx_status_fn=_ready_read)
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("withdrawal shape", entry["next_step"])
+        self._settle(100)
+        # roll-setup without a spec and no confirmed top-up
+        # refuses by name.
+        with self.assertRaisesRegex(wp5.Wp5Error,
+                                    "no confirmed USD top-up"):
+            wp5.roll_setup(self.run_dir, currency="USD",
+                           reopened_created_at=self.created,
+                           oracle_secret=ORACLE_SECRET,
+                           tx_status_fn=_ready_read)
+        # Unverified change UTXO: bound read not ready, nothing
+        # recorded.
+        not_ready = {"ready": False, "corroborated": True,
+                     "status": {"confirmed": True},
+                     "endpoint_errors": {}}
+        with self.assertRaisesRegex(wp5.Wp5Error, "top-up change"):
+            wp5.topup_setup(
+                self.run_dir, currency="USD",
+                change_utxo=f"{'ee' * 32}:2:100000:{HP_SCRIPT}",
+                tx_status_fn=lambda *a, **k: not_ready)
+        # Change too small: remainder below the 330-sat dust
+        # limit, and below top-up + fee outright, both refuse
+        # with the numbers before any state write.
+        for value in (500 + 200 + 329, 600):
+            with self.assertRaisesRegex(wp5.Wp5Error, "dust"):
+                wp5.topup_setup(
+                    self.run_dir, currency="USD",
+                    change_utxo=f"{'ee' * 32}:2:{value}:{HP_SCRIPT}",
+                    tx_status_fn=_ready_read)
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertNotIn("topup", state["vaults"]["USD"])
+        # Exactly at the dust limit it builds; a second
+        # topup-setup refuses naming the recorded status, same
+        # change UTXO or a different one.
+        topup = wp5.topup_setup(
+            self.run_dir, currency="USD",
+            change_utxo=f"{'ee' * 32}:2:{500 + 200 + 330}:"
+                        f"{HP_SCRIPT}",
+            tx_status_fn=_ready_read)
+        self.assertEqual(topup["change_sats"], 330)
+        for change in (f"{'ee' * 32}:2:{500 + 200 + 330}:"
+                       f"{HP_SCRIPT}",
+                       f"{'ff' * 32}:0:100000:{HP_SCRIPT}"):
+            with self.assertRaisesRegex(wp5.Wp5Error,
+                                        "psbt-built"):
+                wp5.topup_setup(self.run_dir, currency="USD",
+                                change_utxo=change,
+                                tx_status_fn=_ready_read)
+
+    def test_record_topup_refusals_and_confirm_not_ready(self):
+        import json
+        record = self._settle(100)
+        hp_script = record["hp_payout_script_hex"]
+        topup = wp5.topup_setup(
+            self.run_dir, currency="USD",
+            change_utxo=f"{'ee' * 32}:2:100000:{HP_SCRIPT}",
+            tx_status_fn=_ready_read)
+        change_sats = topup["change_sats"]
+        good = [(500, hp_script), (change_sats, HP_SCRIPT)]
+        # Wrong output amount (fee preserved by shifting sats to
+        # change), wrong output script, wrong input outpoint,
+        # wrong fee (change shaved), no witness, wrong sequence:
+        # each refuses by name, state stays psbt-built.
+        bad_txs = [
+            (self._finalized_topup_tx(
+                "ee" * 32, 2,
+                [(499, hp_script), (change_sats + 1, HP_SCRIPT)]),
+             "outputs"),
+            (self._finalized_topup_tx(
+                "ee" * 32, 2,
+                [(500, USER_SCRIPT), (change_sats, HP_SCRIPT)]),
+             "outputs"),
+            (self._finalized_topup_tx("ff" * 32, 2, good),
+             "change outpoint"),
+            (self._finalized_topup_tx(
+                "ee" * 32, 2,
+                [(500, hp_script), (change_sats - 100, HP_SCRIPT)]),
+             "implied fee"),
+            (self._finalized_topup_tx("ee" * 32, 2, good,
+                                      witness=None),
+             "no witness"),
+            (self._finalized_topup_tx("ee" * 32, 2, good,
+                                      sequence=0xFFFFFFFD),
+             "sequence"),
+        ]
+        for tx_hex, named in bad_txs:
+            with self.assertRaisesRegex(wp5.Wp5Error, named):
+                wp5.record_topup(self.run_dir, currency="USD",
+                                 tx_hex=tx_hex)
+            state = json.loads(
+                (self.run_dir / "state.json").read_text())
+            self.assertEqual(
+                state["vaults"]["USD"]["topup"]["status"],
+                "psbt-built")
+            self.assertNotIn("tx_hex",
+                             state["vaults"]["USD"]["topup"])
+        recorded = wp5.record_topup(
+            self.run_dir, currency="USD",
+            tx_hex=self._finalized_topup_tx("ee" * 32, 2, good))
+        # A different tx after recording refuses.
+        with self.assertRaisesRegex(wp5.Wp5Error, "different"):
+            wp5.record_topup(
+                self.run_dir, currency="USD",
+                tx_hex=self._finalized_topup_tx(
+                    "ee" * 32, 2,
+                    [(500, hp_script),
+                     (change_sats - 1, HP_SCRIPT)]))
+        # Confirm against a not-ready view refuses, state
+        # unchanged (still recorded, no spec stored).
+        view = {"ready": False, "corroborated": True,
+                "status": {"confirmed": False},
+                "endpoint_errors": []}
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_topup(self.run_dir, currency="USD",
+                               tx_status_fn=lambda *a, **k: view)
+        state = json.loads((self.run_dir / "state.json").read_text())
+        stored = state["vaults"]["USD"]["topup"]
+        self.assertEqual(stored["status"],
+                         "recorded-awaiting-broadcast")
+        self.assertEqual(stored["txid"], recorded["txid"])
+        self.assertNotIn("utxo_spec", stored)
+
+
 if __name__ == "__main__":
     unittest.main()
