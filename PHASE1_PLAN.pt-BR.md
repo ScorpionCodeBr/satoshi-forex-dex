@@ -2631,8 +2631,28 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   fluxo de oráculo único (formato do atestado, janelas de TWAP, regra
   de outlier), o primeiro pool AMM (SATEUR/SATUSD, desenho híbrido),
   o SATBRL como próxima moeda — tudo como notas, não decisões. A
-  escolha de rollup, o BULL2 e a ordem de lançamento ficam abertos
-  para o dono do projeto.
+  escolha de rollup, o BULL2 e a regra de atraso do oráculo foram
+  decididos por delegação em 2026-12-15 (DECISIONS.md, reversível
+  pelo dono do projeto); a ordem de lançamento continua aberta.
+- Seleção de TWAP de estresse da Fase 2 (2026-12-15, DECISIONS.md
+  seção 3): `prototype/oracle/stress_twap.py` é o motor puro de
+  seleção — TWAP de 1 hora normalmente, TWAP dos últimos 15 minutos
+  quando o movimento do BTC/USD dentro da hora passa de 20%
+  (estrito; exatamente ±20% não dispara), circuit breaker lido hora
+  contra hora sobre os TWAPs plenos de 1 hora (whitepaper seção 5:
+  mint pausa por 1 hora, liquidação 6-de-7; o módulo só reporta a
+  flag). Aritmética dos gatilhos em centavos inteiros, fail-closed
+  (`StressWindowDataMissing`, nunca um retorno silencioso ao TWAP
+  de 1 hora numa hora de estresse), perna EUR/USD e a parada de
+  0,5% do cruzamento inalteradas, 20 testes offline
+  (`prototype/oracle/tests/test_stress_twap.py`; exemplo calculado:
+  hora linear de -30%, US$ 90.000 → US$ 63.000, atesta US$ 66.375
+  em 900s, breaker só dispara numa segunda hora dessas). Não está
+  ligado à assinatura: a Fase 1 mantém o TWAP pleno de 1 hora, e a
+  ligação espera o oráculo de limiar da Fase 2 mais a mudança no
+  formato do atestado que permita ao verificador aceitar uma janela
+  assinada de 900 segundos (hoje o `verify_round` rejeita qualquer
+  janela que não seja 3600s).
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

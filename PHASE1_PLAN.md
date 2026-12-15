@@ -2354,7 +2354,26 @@ WP5/WP6 on chain plus a second operator repeating them.
   single-oracle flow (attestation format, TWAP windows, outlier
   rule), the AMM first pool (SATEUR/SATUSD, hybrid design), SATBRL
   as the next currency — all as notes, not decisions. Rollup choice,
-  BULL2, and launch order stay open for the project owner.
+  BULL2, and the oracle-lag rule were decided by delegation on
+  2026-12-15 (DECISIONS.md, reversible by the project owner); launch
+  order stays open.
+- Phase 2 stress-TWAP selection (2026-12-15, DECISIONS.md section 3):
+  `prototype/oracle/stress_twap.py` is the pure selection engine —
+  1-hour TWAP normally, last-15-minute TWAP when the within-hour
+  BTC/USD move exceeds 20% (strict; exactly ±20% does not fire),
+  circuit breaker read hour-over-hour on plain 1-hour TWAPs
+  (whitepaper section 5: minting pauses 1 hour, settlement 6-of-7;
+  the module only reports the flag). Integer-cents trigger
+  arithmetic, fail-closed (`StressWindowDataMissing`, never a
+  silent fallback to the 1-hour TWAP in a stress hour), EUR/USD leg
+  and the 0.5% cross halt unchanged, 20 offline tests
+  (`prototype/oracle/tests/test_stress_twap.py`; worked example:
+  linear -30% hour $90,000 → $63,000 attests $66,375 over 900s,
+  breaker not tripped until a second such hour). Not wired into
+  signing: Phase 1 keeps the plain 1-hour TWAP, and wiring waits
+  for the Phase 2 threshold oracle plus the attestation-format
+  change that lets verifiers accept a signed 900-second window
+  (today `verify_round` rejects any window but 3600s).
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.
