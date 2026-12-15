@@ -2617,6 +2617,16 @@ class TxStatusTest(unittest.TestCase):
         # (reproduced 2026-12-14), although the stack caps
         # at 1,000 elements (SCRIPT_ERR_STACK_SIZE; BIP 342
         # extending the cap to the tapscript initial stack).
+        # Stack-size binding still did not judge the final
+        # stack: an OP_0 scriptPubKey, an empty witnessScript
+        # over two items, a tapscript OP_1 over one item, and
+        # an all-zero witness program all read ready too
+        # (reproduced 2026-12-14), although every spend ends
+        # on a true top item (SCRIPT_ERR_EVAL_FALSE),
+        # SegWit-v0/tapscript execution leaves exactly one
+        # true item (SCRIPT_ERR_CLEANSTACK), and BIP 141
+        # fails a witness program whose CastToBool value is
+        # zero.
         need = chainview.FUNDING_NEED_SATS
         wallet = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
         p2wpkh = bytes.fromhex(KEY_SCRIPT_HEX)
@@ -2721,8 +2731,7 @@ class TxStatusTest(unittest.TestCase):
                 witness=[b"\x11" * 521, b"\x51"])
         refuses(p2wsh, "SHA256 is not the witness program",
                 witness=[sig_item, b"\x52"])
-        view = utxo_view(*build(p2wsh, witness=[sig_item,
-                                                b"\x51"]))
+        view = utxo_view(*build(p2wsh, witness=[b"\x51"]))
         self.assertTrue(view["ready"])
 
         # Version-0 program of another length fails outright.
@@ -2813,7 +2822,7 @@ class TxStatusTest(unittest.TestCase):
         refuses(p2pkh, "SCRIPT_ERR_SCRIPT_SIZE",
                 script_sig=b"\x00" * 10_001)
         ten_k = pushdata(b"\x11" * 520) * 19 \
-            + bytes([60]) + b"\x11" * 60 + b"\x00\x00"
+            + bytes([60]) + b"\x11" * 60 + b"\x51\x51"
         self.assertEqual(len(ten_k), 10_000)
         view = utxo_view(*build(p2pkh, script_sig=ten_k))
         self.assertTrue(view["ready"])
@@ -2878,7 +2887,7 @@ class TxStatusTest(unittest.TestCase):
                          b"\x50\x01"])
         view = utxo_view(*build(
             taproot,
-            witness=[b"\x11" * 520, b"\x51", control]))
+            witness=[b"\x11" * 520, b"\x75\x51", control]))
         self.assertTrue(view["ready"])
         view = utxo_view(*build(
             taproot,
@@ -2961,7 +2970,7 @@ class TxStatusTest(unittest.TestCase):
             taproot, witness=[b"\x50\x4d\x58", control]))
         self.assertTrue(view["ready"])
         view = utxo_view(*build(
-            taproot, witness=[b"\x61" * 5_000, control]))
+            taproot, witness=[b"\x61" * 4_999 + b"\x51", control]))
         self.assertTrue(view["ready"])
 
         # Never-executable scripts: size binding still let
@@ -3066,15 +3075,17 @@ class TxStatusTest(unittest.TestCase):
             "0020" + hashlib.sha256(growth_ws).hexdigest())
         refuses(growth_p2wsh, "push-only witnessScript",
                 witness=[b"\x01"] * 1000 + [growth_ws])
-        view = utxo_view(*build(
-            growth_p2wsh,
-            witness=[b"\x01"] * 998 + [growth_ws]))
-        self.assertTrue(view["ready"])
+        # Exactly 1,000 final items cross no stack cap, but
+        # the final-stack binding below refuses them under
+        # BIP 141 cleanstack.
+        refuses(growth_p2wsh, "final stack of 1000",
+                witness=[b"\x01"] * 998 + [growth_ws])
         refuses(taproot, "tapscript initial stack of 1001",
                 witness=[b"\x01"] * 1001 + [b"\x51", control])
         view = utxo_view(*build(
             taproot,
-            witness=[b"\x01"] * 999 + [b"\x51", control]))
+            witness=[b"\x01"] * 1000
+            + [b"\x75" * 999, control]))
         self.assertTrue(view["ready"])
         view = utxo_view(*build(
             taproot,
@@ -3085,6 +3096,84 @@ class TxStatusTest(unittest.TestCase):
             witness=[b"\x01"] * 1001
             + [b"\x51", b"\xc2" + b"\x22" * 32]))
         self.assertTrue(view["ready"])
+
+        # Final stack: stack-size binding still did not
+        # judge the stack a spend ends with, so a legacy
+        # OP_0 scriptPubKey, an empty scriptPubKey under an
+        # empty scriptSig, a P2WSH empty witnessScript over
+        # two items, a tapscript OP_1 over one item, and an
+        # all-zero witness program all read ready
+        # (reproduced 2026-12-14). Every spend ends on a
+        # true top item (SCRIPT_ERR_EVAL_FALSE; negative
+        # zero, a trailing 0x80, reads false), SegWit-v0 and
+        # tapscript execution leave exactly one true item
+        # (SCRIPT_ERR_CLEANSTACK), and BIP 141 fails a
+        # witness program whose CastToBool value is zero at
+        # every version. Judged only where the final stack
+        # is certain: push-opcodes-only scripts over their
+        # known initial stack; a script carrying any other
+        # opcode, an OP_SUCCESSx tapscript, and a
+        # non-tapscript leaf are not judged, and a legacy
+        # spend may leave extra items under a true top.
+        refuses(b"\x00", "no true top item",
+                script_sig=b"\x51")
+        refuses(b"", "no true top item")
+        refuses(b"\x01\x80", "no true top item",
+                script_sig=b"\x51")
+        view = utxo_view(*build(b"\x51"))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(b"", script_sig=b"\x51"))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(b"\x51\x51",
+                                script_sig=b"\x00"))
+        self.assertTrue(view["ready"])
+        false_redeem = b"\x00"
+        false_p2sh = bytes.fromhex(
+            "a914" + _hash160(false_redeem).hex() + "87")
+        refuses(false_p2sh, "no true top item",
+                script_sig=b"\x01\x01\x01\x00")
+        empty_p2sh = bytes.fromhex(
+            "a914" + _hash160(b"").hex() + "87")
+        refuses(empty_p2sh, "no true top item",
+                script_sig=b"\x00")
+        view = utxo_view(*build(empty_p2sh,
+                                script_sig=b"\x01\x01\x00"))
+        self.assertTrue(view["ready"])
+        empty_ws_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(b"").hexdigest())
+        refuses(empty_ws_p2wsh, "final stack of 2",
+                witness=[b"\x01", b"\x01", b""])
+        refuses(empty_ws_p2wsh, "no true top item",
+                witness=[b"\x80", b""])
+        view = utxo_view(*build(empty_ws_p2wsh,
+                                witness=[b"\x01", b""]))
+        self.assertTrue(view["ready"])
+        refuses(p2wsh, "final stack of 2",
+                witness=[sig_item, b"\x51"])
+        refuses(taproot, "final stack of 2",
+                witness=[b"\x01", b"\x51", control])
+        refuses(taproot, "no true top item",
+                witness=[b"\x00", control])
+        view = utxo_view(*build(
+            taproot, witness=[b"\x01", b"\x50", control]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x01", b"\x00",
+                     b"\xc2" + b"\x22" * 32]))
+        self.assertTrue(view["ready"])
+        refuses(bytes.fromhex("5202" + "0000"),
+                "CastToBool value is zero",
+                witness=[b"\x01"])
+        view = utxo_view(*build(
+            bytes.fromhex("5202" + "0001"),
+            witness=[b"\x01"]))
+        self.assertTrue(view["ready"])
+        zero_v1 = bytes.fromhex("5120" + "00" * 32)
+        zero_v1_p2sh = bytes.fromhex(
+            "a914" + _hash160(zero_v1).hex() + "87")
+        refuses(zero_v1_p2sh, "CastToBool value is zero",
+                script_sig=bytes([len(zero_v1)]) + zero_v1)
 
         # A P2SH-wrapped v1 program is unencumbered under
         # BIP 341 (only the native form carries the rules):

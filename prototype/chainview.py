@@ -456,6 +456,29 @@
 # drops or duplicates is execution's business, and shape
 # stays necessary, not sufficient.
 #
+# Stack-size binding still did not judge the stack a spend
+# ends with: a legacy prevout whose scriptPubKey is OP_0, an
+# empty scriptPubKey under an empty scriptSig, a P2WSH spend
+# whose empty witnessScript sits over two initial items (or
+# whose OP_1 witnessScript sits over one), a tapscript OP_1
+# over one initial item, and a future-version witness
+# program of all zero bytes all read ready (reproduced
+# 2026-12-14), although consensus ends every spend on a true
+# top item (SCRIPT_ERR_EVAL_FALSE) and BIP 141/342 require
+# SegWit-v0 and tapscript execution to leave exactly one
+# true item (SCRIPT_ERR_CLEANSTACK), while BIP 141 fails
+# every witness program whose CastToBool value is zero --
+# empty, all-zero, or negative-zero (a trailing 0x80). Every
+# bound spend is now judged where the final stack is certain
+# without executing: a push-opcodes-only scriptSig,
+# scriptPubKey, redeemScript, witnessScript, or tapscript
+# over its known initial stack, a push-only scriptPubKey or
+# redeemScript ending in a false item whatever sits below
+# it, and the witness program's own CastToBool value. A
+# script carrying any other opcode is not judged: what it
+# leaves is execution's business, and shape stays necessary,
+# not sufficient.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -2048,6 +2071,75 @@ def _check_stack_limit(initial, data, label, prev_script_hex,
             "transaction is in no block")
 
 
+def _cast_to_bool(item):
+    """CastToBool: false is empty, all-zero, or negative zero.
+
+    A trailing 0x80 after only zero bytes is the sign bit of
+    a zero script number, so it reads false; any other
+    non-zero byte reads true.
+    """
+    return any(byte != 0 for byte in item[:-1]) or (
+        bool(item) and item[-1] not in (0x00, 0x80))
+
+
+def _push_opcode_items(data):
+    """The items a push-opcodes-only script pushes, else None.
+
+    OP_0, OP_1NEGATE, OP_1..OP_16, and direct/PUSHDATA pushes
+    each add exactly the item named here and nothing is ever
+    dropped, so the stack such a script leaves over a known
+    initial stack is certain. Any other opcode (or a
+    truncated push, judged elsewhere) makes the final stack
+    execution's business.
+    """
+    items = []
+    for step in _walk_script(data):
+        if step is None:
+            return None
+        opcode, push = step
+        if push is not None:
+            items.append(push)
+        elif opcode == 0x00:
+            items.append(b"")
+        elif opcode == 0x4F:
+            items.append(b"\x81")
+        elif 0x51 <= opcode <= 0x60:
+            items.append(bytes([opcode - 0x50]))
+        else:
+            return None
+    return items
+
+
+def _check_final_stack(final, label, prev_script_hex,
+                       txid, what, clean=False):
+    """The stack a spend certainly ends with must read true.
+
+    Consensus ends every spend on a true top item
+    (SCRIPT_ERR_EVAL_FALSE; extra items below it are a
+    legacy spend's business), and BIP 141/342 require
+    SegWit-v0 and tapscript execution to leave exactly one
+    true item (SCRIPT_ERR_CLEANSTACK) -- clean=True. Only a
+    final stack certain without executing is passed here.
+    Raises ChainViewError.
+    """
+    if clean and len(final) != 1:
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex} under a {label} leaving a "
+            f"final stack of {len(final)} item(s); BIP "
+            "141/342 require exactly one true item "
+            "(SCRIPT_ERR_CLEANSTACK), so this transaction "
+            "is in no block")
+    if not final or not _cast_to_bool(final[-1]):
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex} under a {label} leaving a "
+            "final stack with no true top item; consensus "
+            "ends every spend on a true top "
+            "(SCRIPT_ERR_EVAL_FALSE), so this transaction "
+            "is in no block")
+
+
 def _check_spend_shape(entry, prev_script_hex, txid, what):
     """scriptSig + witness must be the shape the prevout demands.
 
@@ -2084,9 +2176,15 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
     its known initial stack over the cap, a P2SH scriptSig
     of over MAX_STACK_SIZE pushes, and a tapscript initial
     stack over the cap (BIP 342; OP_SUCCESSx succeeding
-    before it, as with the element size). Signature
-    validity is not judged -- shape is necessary, not
-    sufficient. Raises ChainViewError.
+    before it, as with the element size). So is the final
+    stack where it is certain: a push-opcodes-only executed
+    script over its known initial stack must end on a true
+    top item (SCRIPT_ERR_EVAL_FALSE), exactly one true item
+    for a witnessScript or tapscript (BIP 141/342,
+    SCRIPT_ERR_CLEANSTACK), and a witness program whose
+    CastToBool value is zero fails at every version
+    (BIP 141). Signature validity is not judged -- shape is
+    necessary, not sufficient. Raises ChainViewError.
     """
     script = bytes.fromhex(prev_script_hex)
     if len(script) > MAX_SCRIPT_SIZE:
@@ -2176,6 +2274,11 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
             _check_stack_limit(len(pushes) - 1, redeem,
                                "redeemScript", prev_script_hex,
                                txid, what)
+            redeem_items = _push_opcode_items(redeem)
+            if redeem_items is not None:
+                _check_final_stack(
+                    pushes[:-1] + redeem_items, "redeemScript",
+                    prev_script_hex, txid, what)
         else:
             _check_stack_limit(0, script_sig, "scriptSig",
                                prev_script_hex, txid, what)
@@ -2186,9 +2289,31 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 _check_stack_limit(sig_pushes, script,
                                    "scriptPubKey",
                                    prev_script_hex, txid, what)
+            sig_items = _push_opcode_items(script_sig)
+            script_items = _push_opcode_items(script)
+            if sig_items is not None \
+                    and script_items is not None:
+                _check_final_stack(
+                    sig_items + script_items, "scriptPubKey",
+                    prev_script_hex, txid, what)
+            elif script_items:
+                # A push-only scriptPubKey ending in a false
+                # item leaves that item on top whatever the
+                # scriptSig left below it.
+                _check_final_stack(
+                    script_items[-1:], "scriptPubKey",
+                    prev_script_hex, txid, what)
         return
     version, program_bytes = program
     program_len = len(program_bytes)
+    if not _cast_to_bool(program_bytes):
+        raise ChainViewError(
+            f"{what} {txid} spends witness program "
+            f"{prev_script_hex} whose program bytes read "
+            "false under CastToBool; BIP 141 fails every "
+            "witness program (versions 0 to 16, nested "
+            "included) whose CastToBool value is zero, so "
+            "this transaction is in no block")
     if not nested and script_sig:
         raise ChainViewError(
             f"{what} {txid} spends witness program "
@@ -2234,6 +2359,11 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
         _check_stack_limit(len(sizes) - 1, items[-1],
                            "witnessScript", prev_script_hex,
                            txid, what)
+        ws_items = _push_opcode_items(items[-1])
+        if ws_items is not None:
+            _check_final_stack(
+                items[:-1] + ws_items, "witnessScript",
+                prev_script_hex, txid, what, clean=True)
     elif version == 0:
         raise ChainViewError(
             f"{what} {txid} spends version-0 witness program "
@@ -2309,9 +2439,15 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                     items[-2], "tapscript", prev_script_hex,
                     txid, what, count_ops=False,
                     tapscript=True)
+                ts_items = _push_opcode_items(items[-2])
+                if ts_items is not None:
+                    _check_final_stack(
+                        items[:-2] + ts_items, "tapscript",
+                        prev_script_hex, txid, what,
+                        clean=True)
     # Other versions/lengths are anyone-can-spend by design
-    # (future soft forks); only the empty-scriptSig rule above
-    # binds them today.
+    # (future soft forks); only the empty-scriptSig and
+    # CastToBool rules above bind them today.
 
 
 def _bind_raw_tx(view, raw_hex, txid):

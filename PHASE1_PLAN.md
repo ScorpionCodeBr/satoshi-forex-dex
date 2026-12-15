@@ -1181,6 +1181,38 @@ SFD wallets still at 0 sats (mempool.space timed out on
 this read), exit 3 -- distribution of the faucet coins into
 the WP5 wallets is still pending.
 
+Final-stack binding landed 2026-12-14 (spend-shape test
+extended, 98 WP4 total): stack-size binding still did not
+judge the stack a spend ends with -- a legacy prevout whose
+scriptPubKey is OP_0, an empty scriptPubKey under an empty
+scriptSig, a P2WSH spend whose empty witnessScript sits
+over two initial items (or whose OP_1 witnessScript sits
+over one), a Taproot script-path spend whose tapscript
+OP_1 sits over one initial item, and a future-version
+witness program of all zero bytes all read ready.
+Consensus ends every spend on a true top item
+(`SCRIPT_ERR_EVAL_FALSE`, negative zero reading false),
+BIP 141/342 require SegWit-v0 and tapscript execution to
+leave exactly one true item (`SCRIPT_ERR_CLEANSTACK`), and
+BIP 141 fails every witness program whose CastToBool value
+is zero. Every bound spend is now judged where the final
+stack is certain without executing: a push-opcodes-only
+scriptSig, scriptPubKey, redeemScript, witnessScript, or
+tapscript over its known initial stack, and the witness
+program's own CastToBool value; a script carrying any
+other opcode is not judged, an OP_SUCCESSx tapscript and a
+non-tapscript leaf stay unencumbered, and a legacy spend
+may leave extra items under a true top. Fixtures that only
+passed through the gap (an OP_1 witnessScript over one
+item, a 10,000-byte scriptPubKey ending in OP_0 pushes, a
+520-byte tapscript initial item under OP_1, 998 P2WSH
+items under a push-only witnessScript) now end on exactly
+one true item or refuse under cleanstack. Live check
+2026-12-14: blockstream.info reported tip 335208 with both
+SFD wallets still at 0 sats (mempool.space timed out on
+this read), exit 3 -- distribution of the faucet coins into
+the WP5 wallets is still pending.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

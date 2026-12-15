@@ -1315,6 +1315,41 @@ deu timeout nesta leitura), exit 3 — a distribuição das
 moedas de faucet para as carteiras do WP5 ainda está
 pendente.
 
+Amarração de pilha final entregue em 2026-12-14 (teste de
+forma de gasto estendido, 98 WP4 no total): a amarração de
+tamanho de pilha ainda não julgava a pilha com que um gasto
+termina — um prevout legado cujo scriptPubKey é OP_0, um
+scriptPubKey vazio sob um scriptSig vazio, um gasto P2WSH
+cujo witnessScript vazio fica sobre dois itens iniciais (ou
+cujo witnessScript OP_1 fica sobre um), um gasto Taproot
+por caminho de script cujo tapscript OP_1 fica sobre um
+item inicial, e um programa witness de versão futura só de
+bytes zero liam todos prontos. O consenso termina todo
+gasto num item de topo verdadeiro
+(`SCRIPT_ERR_EVAL_FALSE`, zero negativo lendo falso), os
+BIP 141/342 exigem que a execução SegWit-v0 e tapscript
+deixe exatamente um item verdadeiro
+(`SCRIPT_ERR_CLEANSTACK`), e o BIP 141 faz falhar todo
+programa witness cujo valor CastToBool é zero. Todo gasto
+amarrado agora é julgado onde a pilha final é certa sem
+executar: um scriptSig, scriptPubKey, redeemScript,
+witnessScript ou tapscript só de opcodes de push sobre sua
+pilha inicial conhecida, e o próprio valor CastToBool do
+programa witness; um script carregando qualquer outro
+opcode não é julgado, um tapscript OP_SUCCESSx e uma folha
+não-tapscript ficam sem encargo, e um gasto legado pode
+deixar itens extras sob um topo verdadeiro. Fixtures que só
+passavam pela lacuna (um witnessScript OP_1 sobre um item,
+um scriptPubKey de 10.000 bytes terminando em pushes OP_0,
+um item inicial de tapscript de 520 bytes sob OP_1, 998
+itens P2WSH sob um witnessScript só de pushes) agora
+terminam em exatamente um item verdadeiro ou recusam sob
+cleanstack. Checagem ao vivo em 2026-12-14:
+blockstream.info reportou a ponta 335208 com as duas
+carteiras do SFD ainda com 0 sats (mempool.space deu
+timeout nesta leitura), exit 3 — a distribuição das moedas
+de faucet para as carteiras do WP5 ainda está pendente.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
