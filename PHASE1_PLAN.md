@@ -2741,6 +2741,39 @@ WP5/WP6 on chain plus a second operator repeating them.
   operator remains in-memory only. Remaining: a real carrier
   with phase timing/liveness and the stress-tier booking
   rule. 3 new tests.
+- Phase 2 emulated carrier with phase timing/liveness
+  (2026-12-15): the carrier item above is done as emulated code
+  (new `prototype/oracle/carrier.py`), per the only-us-and-code
+  rule -- seven independent operators on a real network are a
+  post-v1.0 deployment limit, never a v1.0 gate. Until now the
+  only carrier was test-harness code delivering instantly, in
+  order, exactly once. The emulated carrier routes the signed
+  envelopes on a deterministic virtual clock (forward only):
+  `run_phase` opens a deadline window, routes everything the
+  operators produce, advances to the deadline, then runs the
+  protocol phase closes, and reports who submitted, who stayed
+  silent, what was dropped, and what is still in flight past
+  the deadline. Fault injection is deterministic: per-link
+  delay (reordering falls out of unequal delays), dropped
+  links, duplicated deliveries, and partitions held until a
+  heal time or an explicit heal. A delivery past its window is
+  logged late and lands on an operator that already closed the
+  phase, so a slow commitment disqualifies its dealer in that
+  view and the announcement diverges visibly instead of
+  silently agreeing (tested); a refused delivery is logged
+  with its error and blocks nobody; per-operator liveness
+  counters (submissions, deliveries, refusals, last-seen)
+  report silence as evidence, never as a verdict. The full
+  tier lifecycle -- key ceremony, event DKG, announcement
+  signing with two operators silent in the share phase,
+  attestation -- runs over it under delay/duplicate/reorder.
+  Honest limits: one process, one shared virtual clock (no
+  clock skew between operators), no sockets or TLS/Noise, no
+  bandwidth limits, fault parameters chosen by the test rather
+  than measured; a production carrier substitutes sockets and
+  an audited secure channel under the same envelope binding
+  and deadline contract. Remaining: the stress-tier booking
+  rule. 5 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

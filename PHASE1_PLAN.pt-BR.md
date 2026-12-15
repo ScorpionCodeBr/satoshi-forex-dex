@@ -3063,6 +3063,41 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   memória. Restam: uma portadora real com temporização de
   fases/liveness e a regra de registro do tier de estresse.
   3 testes novos.
+- Fase 2 portadora emulada com temporização de fases/liveness
+  (2026-12-15): o item da portadora acima está feito como
+  código emulado (novo `prototype/oracle/carrier.py`), pela
+  regra só-nós-e-código -- sete operadores independentes numa
+  rede real são limite de implantação pós-v1.0, nunca trava da
+  v1.0. Até aqui a única portadora era código de harness de
+  teste entregando instantaneamente, em ordem, exatamente uma
+  vez. A portadora emulada roteia os envelopes assinados num
+  relógio virtual determinístico (só para frente): `run_phase`
+  abre uma janela com prazo, roteia tudo que os operadores
+  produzem, avança até o prazo, então roda os fechamentos de
+  fase do protocolo, e reporta quem submeteu, quem ficou em
+  silêncio, o que foi derrubado e o que ainda está em trânsito
+  além do prazo. A injeção de falhas é determinística: atraso
+  por enlace (reordenação cai de atrasos desiguais), enlaces
+  derrubados, entregas duplicadas e partições seguradas até um
+  tempo de cura ou uma cura explícita. Uma entrega além da sua
+  janela é registrada como atrasada e pousa num operador que
+  já fechou a fase, então um compromisso lento desqualifica
+  seu dealer naquela visão e o anúncio diverge visivelmente em
+  vez de concordar em silêncio (testado); uma entrega recusada
+  é registrada com seu erro e não bloqueia ninguém; contadores
+  de liveness por operador (submissões, entregas, recusas,
+  último visto) reportam silêncio como evidência, nunca como
+  veredito. O ciclo de vida completo do tier -- cerimônia de
+  chave, DKG do evento, assinatura do anúncio com dois
+  operadores em silêncio na fase de shares, atestação -- roda
+  sobre ela sob atraso/duplicação/reordenação. Limites
+  honestos: um processo, um relógio virtual compartilhado (sem
+  desvio de relógio entre operadores), sem sockets nem
+  TLS/Noise, sem limites de banda, parâmetros de falha
+  escolhidos pelo teste em vez de medidos; uma portadora de
+  produção substitui sockets e um canal seguro auditado sob o
+  mesmo vínculo de envelope e contrato de prazos. Resta: a
+  regra de registro do tier de estresse. 5 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
