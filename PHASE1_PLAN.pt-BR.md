@@ -145,6 +145,57 @@ protótipo para US$ 10 / €10 (0,00023111 BTC de colateral por carteira
 — 4 pedidos a 10.000 sats). A matemática de pagamento é invariante à
 escala (verificado no `simulate.py`); só os valores mudam.
 
+- Fase 2 backstop de mint/redeem ligado ao AMM vinculado
+  (2026-12-15): a entrega é assumida (novo
+  `prototype/router.py`), enquanto as rolagens WP6 na cadeia
+  esperam o vencimento de 2026-12-22. O roteador é dono de
+  um pool vinculado mais um engine e cota as duas rotas de
+  uma troca EUR/USD: o AMM no seu último centro registrado,
+  e o backstop da seção 4.1 composto de dois cofres
+  pré-abertos -- resgatar o cofre de entrada inteiro (os
+  cofres do engine têm tamanho de mint fixo; não existe
+  resgate parcial) e cunhar um cofre de saída pré-aberto e
+  ainda não cunhado, cujo tamanho fixo de mint é a saída
+  líquida da rota, financiável só se os proventos do
+  resgate (perna do usuário na CET mais próxima menos a
+  taxa de resgate de 0,10%) cobrirem o colateral de saída
+  por lado mais a taxa de mint de 0,10%, com os sats
+  restantes registrados como BTC do usuário e fora do
+  líquido. Vence o melhor líquido (empate para o AMM);
+  quando o AMM não consegue preencher ou entrega abaixo do
+  mínimo do chamador -- ou não há pool algum -- o backstop
+  executa em vez de a troca falhar. Não existe preço
+  fornecido pelo chamador: os valores do backstop são
+  cotados das duas rodadas assinadas apresentadas
+  (distintas, uma por perna) e valem se e somente se as
+  duas se registrarem. A atomicidade vem de pré-checagens
+  mais um ensaio da rota inteira num clone do engine: uma
+  perna recusada (pausa de mint, nível normal durante
+  breaker, replay) é registrada sozinha como evidência, a
+  outra perna nunca é apresentada, nada mais muda e nenhuma
+  rodada é queimada; falhas de pré-checagem (estado errado
+  do cofre, valor diferente do tamanho de mint do cofre,
+  CET fora da faixa, proventos que não financiam a saída,
+  líquido abaixo do mínimo em todas as rotas) não registram
+  nada. Uma recusa de registro do backstop não cai
+  silenciosamente para a rota AMM pior -- essa escolha de
+  política não está feita. O journal registra as duas
+  rodadas, as duas cotações ou recusas exatas, a rota e cada
+  valor; `from_dict` rejulga os dois subsistemas,
+  reconstrói o estado deles no momento da cotação a partir
+  de prefixos dos journals e recalcula as duas cotações e a
+  escolha, de modo que valor, cotação, recusa ou rota
+  forjados falham ao carregar mesmo com as cadeias de hash
+  recalculadas. Limites honestos: emulação em um processo,
+  sem rollup/token/fundos reais, sem saldos de carteira do
+  usuário modelados, só denominações de cofre inteiro,
+  cofre de saída pré-aberto e pré-dimensionado pelo
+  chamador, registro é política do keeper, não trava de L1;
+  divisão de taxas, A/faixa, cotas de LP e pausa de swaps
+  durante breaker seguem abertos e nenhum é decidido aqui.
+  Resta: forwards e as decisões de divisão de
+  taxas/A/faixa. 14 testes novos.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

@@ -30,7 +30,7 @@
 #   caller's minimum, AmmError is raised and nothing mutates
 #   (no partial fill). That refusal is the handoff point to
 #   the mint/redeem backstop; wiring the engine in as that
-#   backstop is a later slice, not done here.
+#   backstop is router.py, not this module.
 # - The swap fee is 0.05% (5 bps, section 4.2), taken from the
 #   gross output, floored, and credited to a recorded fee
 #   balance in the output currency. How fees split between
@@ -79,9 +79,10 @@
 # parameters, not adopted values; the fee-recipient split is
 # open; LP shares and deposit/withdraw do not exist yet, so a
 # drained sub-pool cannot be refilled here; the mint/redeem
-# backstop is not wired in -- refusal is where it would take
-# over. The stableswap leg refuses only when its output would
-# drain the output reserve; short of that it degrades by
+# backstop is wired in router.py, not here -- refusal is
+# where it takes over. The stableswap leg refuses only when
+# its output would drain the output reserve; short of that
+# it degrades by
 # draining exactly as section 4.5 describes, so the caller's
 # minimum output is the practical guard. Signet/test design
 # only: no mainnet, no token, no real funds.

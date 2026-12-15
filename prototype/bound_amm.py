@@ -69,7 +69,7 @@
 #   booking, so those refusals ARE recorded.
 # - Swaps delegate to the pool unchanged (atomic refusal is
 #   still the mint/redeem backstop handoff). The backstop is
-#   NOT wired in this slice.
+#   wired in router.py, not in this layer.
 #
 # The journal is self-contained evidence like engine.py's:
 # genesis and each recentre store the booking seq and round
@@ -93,7 +93,8 @@
 # centre this pool on one). One keeper, no consensus or
 # persistence discipline (to_dict/from_dict is the
 # serialization boundary). The mint/redeem backstop is not
-# wired: a swap the pools cannot fill still just refuses.
+# wired in this layer: a swap the pools cannot fill refuses
+# here, and router.py takes that handoff.
 # Whether swaps pause during a breaker is undecided -- the
 # whitepaper pauses minting and raises the settlement tier,
 # and says nothing about AMM swaps -- so no pause is invented

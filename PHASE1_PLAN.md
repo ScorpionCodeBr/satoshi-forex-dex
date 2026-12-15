@@ -136,6 +136,49 @@ satoshi-forex/
 sats). The payout math is scale-invariant (verified in
 `simulate.py`); only the amounts change.
 
+- Phase 2 mint/redeem backstop wired to the bound AMM
+  (2026-12-15): the handoff is taken (new
+  `prototype/router.py`), while WP6 on-chain rolls wait for
+  the 2026-12-22 maturity. The router owns one bound pool
+  plus one engine and quotes both routes for a EUR/USD swap:
+  the AMM at its last booked centre, and the section 4.1
+  backstop composed from two pre-opened vaults -- redeem the
+  input vault whole (engine vaults have fixed mint sizes; no
+  partial redeem exists) and mint a pre-opened unminted
+  output vault whose fixed mint size is the route's net
+  output, fundable only if the redeem proceeds (nearest-CET
+  user leg minus the 0.10% redeem fee) cover the output
+  collateral per side plus the 0.10% mint fee, leftover sats
+  recorded as the user's BTC and not counted in the net. The
+  better net wins (tie to the AMM); when the AMM cannot fill
+  or nets below the caller's minimum -- or there is no pool
+  at all -- the backstop executes instead of the swap
+  failing. No caller-supplied price exists: backstop amounts
+  are quoted from the two presented signed rounds (distinct,
+  one per leg) and apply iff both book. Atomicity is by
+  pre-checks plus a whole-route trial on an engine clone: a
+  rejected leg (mint pause, normal tier during a breaker,
+  replay) is recorded alone as evidence, the other leg is
+  never presented, nothing else changes and no round is
+  burned; pre-check failures (wrong vault state, amount not
+  the vault's mint size, CET out of range, proceeds cannot
+  fund the output, net below minimum on every route) book
+  nothing. A backstop booking rejection does not silently
+  fall back to the worse AMM route -- that policy choice is
+  not made. The journal records both rounds, both quotes or
+  exact refusals, the route and every amount; `from_dict`
+  re-judges both subsystems, reconstructs their state at
+  quote time from journal prefixes, and recomputes both
+  quotes and the choice, so a forged amount, quote, refusal
+  or route fails to load even with hash chains recomputed.
+  Honest limits: one-process emulation, no rollup/token/real
+  funds, no user wallet balances modelled, whole-vault
+  denominations only, output vault pre-opened and pre-sized
+  by the caller, booking is keeper policy not an L1 lock;
+  fee split, A/range, LP shares and swap-pause-in-breaker
+  remain open and none is decided here. Remaining: forwards
+  and the fee-split/A/range decisions. 14 new tests.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.
