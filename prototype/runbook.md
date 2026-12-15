@@ -158,9 +158,12 @@ Coins landed (§2) and the corroborated chain view is green
 (preflight exit 0, 2026-12-15 -- see §0). Acceptance started
 2026-12-15: SATUSD funding tx
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
-verified and ready (P0 44,609.87, mint US$ 49.56, 111,096
-sats/side); broadcast POST pending the operator approval
-card. Never trust /tx/<txid>/status alone for broadcast: it
+verified (P0 44,609.87, mint US$ 49.56, 111,096 sats/side)
+and broadcast 2026-12-15 07:35 -03 via blockstream.info
+(recorded in state, already-known false); the bound
+corroborated read saw it in the mempool, unconfirmed, so
+`confirm-funding` is the next step once a block lands. Never
+trust /tx/<txid>/status alone for broadcast: it
 answers confirmed:false for nonexistent txids too. SATEUR
 setup follows against the funding change once it confirms.
 

@@ -1409,11 +1409,14 @@ against the agreed setup (`wp5.py record-funding`, Rust
 witness; the runbook named that gate but no operator command
 reached it, reproduced) funding txid
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
-ready to broadcast; the broadcast POST itself is pending the
-operator approval card (attempts so far, tx not on chain -- an
+broadcast 2026-12-15 07:35 -03 via blockstream.info
+(`wp5.py broadcast --currency USD --what funding`, recorded in
+state, already-known false); the bound corroborated chain read
+then saw it in the mempool (confirmed:false, corroborated:true)
+and `confirm-funding` refused until a block confirms it -- an
 Esplora /status read answers confirmed:false even for a
 nonexistent txid, so only the bound chain-tx read proves
-broadcast). While waiting, `wp5.py complete` gained the missing
+broadcast. While waiting, `wp5.py complete` gained the missing
 ordering gate: it refused nothing before attesting, so a CET
 could be completed (burning the oracle nonce for one outcome)
 before the funding tx was even signed/verified, stranding the

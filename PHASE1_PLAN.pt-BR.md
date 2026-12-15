@@ -1572,11 +1572,14 @@ entradas/saídas/taxas exatas e cada witness; o runbook nomeava
 esse gate mas nenhum comando do operador o alcançava,
 reproduzido) txid de financiamento
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
-pronto para transmitir; o POST de transmissão em si aguarda o
-cartão de aprovação do operador (tentativas até aqui, transação
-fora da rede -- uma leitura /status do Esplora responde
-confirmed:false até para txid inexistente, então só a leitura
-vinculada chain-tx prova a transmissão). Enquanto aguarda, o
+transmitido em 2026-12-15 07:35 -03 via blockstream.info
+(`wp5.py broadcast --currency USD --what funding`, registrado
+no estado, already-known false); a leitura vinculada e
+corroborada da chain então o viu no mempool
+(confirmed:false, corroborated:true) e o `confirm-funding`
+recusou até um bloco confirmá-lo -- uma leitura /status do
+Esplora responde confirmed:false até para txid inexistente,
+então só a leitura vinculada chain-tx prova a transmissão. Enquanto aguarda, o
 `wp5.py complete` ganhou o gate de ordem que faltava: ele não
 recusava nada antes de atestar, então uma CET podia ser
 completada (queimando o nonce do oráculo para um resultado)
