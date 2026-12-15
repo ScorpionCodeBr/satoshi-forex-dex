@@ -173,9 +173,20 @@ before building, and `wp5.py discard` recovers a
 never-broadcast setup): P0 BTC/EUR 42,139.01, mint EUR 50.56,
 119,983 sats/side, funding txid
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776
-broadcast via blockstream.info, in the mempool on the bound
-read; `confirm-funding --currency EUR` is the next step once
-a block lands, then settle both on one oracle round.
+broadcast via blockstream.info and confirmed in Signet block
+335267 (`confirm-funding --currency EUR`, three sources
+agreeing). Both vaults then settled on one oracle round
+(2026-12-15T113553Z: BTC/USD TWAP 45,323.66, EUR/USD
+1.073320, derived BTC/EUR 42,227.54, cross divergence
+0.66 bps): SATUSD step 103 paying user 109,455 / HP 112,537
+sats net (CET
+c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
+SATEUR step 100 paying user 119,984 / HP 119,782 sats net
+(CET
+54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0),
+both broadcast via blockstream.info and in the mempool on
+the bound corroborated read; `confirm-cet` each is the next
+step once a block lands, then the manual roll.
 
 Driver (2026-12-15, `prototype/wp5.py` +
 `sfd-vault/src/bin/wp5_setup.rs`): the design-rate scale

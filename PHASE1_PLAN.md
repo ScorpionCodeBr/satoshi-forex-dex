@@ -1502,11 +1502,28 @@ UTXOs, signed by both wallets, verified by `record-funding`
 and broadcast via blockstream.info (funding txid
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776,
 already-known false; bound read sees it in the mempool,
-`confirm-funding` refuses until a block lands).
+`confirm-funding` refuses until a block lands). SATEUR funding
+then confirmed in Signet block 335267 (`confirm-funding`, 1
+confirmation, three sources agreeing), and both vaults settled
+on one oracle round (2026-12-15T113553Z: BTC/USD TWAP
+45,323.66, EUR/USD 1.073320, derived BTC/EUR 42,227.54,
+spot-implied cross divergence 0.66 bps, inside the 0.5% WP6
+threshold): SATUSD at grid step 103 (+1.50%, grid price
+45,279.02) paying user 109,455 / HP 112,537 sats net of the
+200-sat CET fee (CET txid
+c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
+SATEUR at grid step 100 (par, grid price 42,139.01) paying
+user 119,984 / HP 119,782 sats net (CET txid
+54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0);
+both CETs broadcast via blockstream.info (already-known
+false) and seen in the mempool on the bound corroborated
+read, `confirm-cet` refusing until a block lands. User
+payouts are the mint value in BTC at the grid price rounded
+up to the next satoshi (US$ 49.56 at 45,279.02 = 109,454.67
+sats; EUR 50.56 at 42,139.01 = 119,983.83 sats), inside the
+1-satoshi acceptance tolerance.
 Next:
-confirm-funding EUR, settle
-both on one oracle round, confirm-cet each, WP6 cross check,
-manual roll.
+confirm-cet each once mined, then the manual roll.
 The refund transaction is also built 2026-12-13
 (`tx.rs::refund_tx` + `sign_refund_tx`, 4 tests — 45 Rust total):
 the DLC liveness leg. If the oracle never attests, the CETs can

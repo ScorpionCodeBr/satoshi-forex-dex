@@ -1676,11 +1676,30 @@ carteiras, verificado pelo `record-funding` e transmitido via
 blockstream.info (txid de financiamento
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776,
 already-known false; a leitura vinculada o vê na mempool, o
-`confirm-funding` recusa até um bloco pousar).
+`confirm-funding` recusa até um bloco pousar). O financiamento
+do SATEUR então confirmou no bloco Signet 335267
+(`confirm-funding`, 1 confirmação, três fontes concordando),
+e os dois cofres liquidaram numa única rodada do oráculo
+(2026-12-15T113553Z: TWAP BTC/USD 45.323,66, EUR/USD
+1,073320, BTC/EUR derivado 42.227,54, divergência do cross
+implícito no spot de 0,66 bps, dentro do limiar WP6 de
+0,5%): SATUSD no step 103 da grade (+1,50%, preço de grade
+45.279,02) pagando usuário 109.455 / HP 112.537 sats líquidos
+da taxa CET de 200 sats (txid da CET
+c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
+SATEUR no step 100 (par, preço de grade 42.139,01) pagando
+usuário 119.984 / HP 119.782 sats líquidos (txid da CET
+54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0);
+as duas CETs transmitidas via blockstream.info (already-known
+false) e vistas na mempool na leitura vinculada e
+corroborada, com o `confirm-cet` recusando até um bloco
+pousar. Os payouts do usuário são o valor do mint em BTC ao
+preço de grade arredondado para cima ao próximo satoshi
+(US$ 49,56 a 45.279,02 = 109.454,67 sats; EUR 50,56 a
+42.139,01 = 119.983,83 sats), dentro da tolerância de
+aceitação de 1 satoshi.
 Próximo:
-confirm-funding EUR, liquidar os dois numa rodada do oráculo,
-confirm-cet em cada um, cross
-check WP6, roll manual. A transação de reembolso
+confirm-cet em cada um quando minerar, depois o roll manual. A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.
 Se o oráculo nunca atestar, as CETs nunca podem ser completadas,
 então cada cofre é co-assinado na montagem com um reembolso MuSig2
