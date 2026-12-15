@@ -2836,6 +2836,41 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   de `threshold` shares. Restam: transporte entre operadores, o
   anúncio sem assinatura e o tier de estresse como regra de
   registro e não trava em L1.
+- Fase 2 anúncio assinado (2026-12-15): o anúncio era o último
+  objeto da Fase 2 sem assinatura -- as partes fixavam as duas
+  chaves de tier e os nonces de evento nos termos do cofre, mas
+  nada provava que os operadores de um tier tinham endossado os
+  pontos fixados, então um anúncio substituído era
+  indistinguível de um real até a atestação falhar. Agora cada
+  tier assina o próprio anúncio via FROST em
+  `prototype/oracle/threshold_dlc.py` (`sign_announcement` /
+  `sign_oracle_set`, `verify_signed_announcement` /
+  `verify_signed_oracle_set`): JSON canônico com separação de
+  domínio (mesma canonização do `oracle_set_id`), só nonces de
+  assinatura frescos -- as shares do nonce do evento ficam sem
+  queimar e a única atestação continua funcionando depois da
+  assinatura, testado -- verificação por share com aborto
+  identificável, conjuntos de assinantes abaixo do limiar ou
+  malformados recusados antes de abrir qualquer sessão, e
+  assinatura fechada depois que qualquer participante atesta. O
+  invólucro não carrega lista de assinantes, porque um agregado
+  não consegue provar uma (a rodada v2 rejeita `signer_count`
+  pelo mesmo motivo); ele prova que pelo menos `threshold`
+  operadores endossaram exatamente estes pontos e termos. Uma
+  assinatura cujo R é igual a um ponto chave/nonce fixado é
+  recusada dos dois lados (R == nonce do evento vazaria a chave
+  do tier contra a atestação, R == chave do tier diretamente), e
+  o portão do conjunto também recusa colisões de R entre tiers e
+  R de assinatura compartilhado. Termos adulterados, assinaturas
+  ou anúncios trocados entre tiers, anúncios sem assinatura e
+  listas de assinantes alegadas falham na verificação. Limites
+  honestos: em processo, sem transporte entre operadores; a
+  assinatura torna o anúncio autocertificável, mas não substitui
+  a fixação nos termos do cofre (um limiar poderia assinar dois
+  anúncios para um evento; só o fixado financia); o tier de
+  estresse continua regra de registro, não trava em L1. Restam:
+  transporte entre operadores e a regra de registro do tier de
+  estresse. 4 testes novos (13 no DLC de limiar no total).
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

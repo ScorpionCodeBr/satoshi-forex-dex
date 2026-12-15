@@ -2537,6 +2537,38 @@ WP5/WP6 on chain plus a second operator repeating them.
   leaks fewer than `threshold` shares. Remaining: operator
   transport, the unsigned announcement, and the stress tier as
   a booking rule rather than an L1 lock.
+- Phase 2 signed announcement (2026-12-15): the announcement was
+  the last unsigned Phase 2 object -- parties pinned both tier
+  keys and event nonces in the vault terms, but nothing proved a
+  tier's operators had endorsed the pinned points, so a substituted
+  announcement was indistinguishable from a real one until
+  attestation failed. Each tier now FROST-signs its own
+  announcement in `prototype/oracle/threshold_dlc.py`
+  (`sign_announcement` / `sign_oracle_set`,
+  `verify_signed_announcement` / `verify_signed_oracle_set`):
+  domain-separated canonical JSON (same canonicalisation as
+  `oracle_set_id`), fresh signing nonces only -- the event nonce
+  shares stay unburned and the one attestation still works after
+  signing, tested -- per-share verification with identifiable
+  abort, below-threshold/malformed signer sets refused before any
+  session opens, and signing closed once any participant has
+  attested. The wrapper carries no signer list, because an
+  aggregate cannot prove one (the v2 round rejects `signer_count`
+  for the same reason); it proves at least `threshold` operators
+  endorsed exactly these points and terms. A signature whose R
+  equals a pinned key/nonce point is refused on both sides
+  (R == event nonce would leak the tier key against the
+  attestation, R == tier key directly), and the set gate also
+  refuses cross-tier R collisions and shared signature R.
+  Tampered terms, swapped signatures or announcements between
+  tiers, unsigned announcements and claimed signer lists all fail
+  verification. Honest limits: in-process, no operator transport;
+  the signature makes the announcement self-certifying but does
+  not replace pinning in the vault terms (a threshold could sign
+  two announcements for one event; only the pinned one funds);
+  the stress tier remains a booking rule, not an L1 lock.
+  Remaining: operator transport and the stress-tier booking rule.
+  4 new tests (13 threshold-DLC total).
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

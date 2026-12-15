@@ -50,18 +50,34 @@
 # to defeat) must never be opened; there is one event, one
 # outcome, one share per signer.
 #
+# Signed announcement: each tier FROST-signs its own announcement
+# (domain-separated canonical JSON, fresh signing nonces -- never
+# the event nonce, whose share must stay unburned until the one
+# attestation) under its tier key, the same self-certifying shape
+# as the DLC specification's announcement_signature over the
+# serialized oracle event. The aggregate proves at least
+# `threshold` operators endorsed exactly these pinned points and
+# terms; it proves no signer list, so none is carried (a claimed
+# list would be unverifiable, like the v2 round's rejected
+# signer_count). A signature whose R equals a pinned key/nonce
+# point is refused on both sides: R == event nonce would make
+# s_ann - s_attestation leak the tier key, R == tier key would
+# leak it directly.
+#
 # Honest limits: in-process participants only (no operator
 # transport; both DKGs inherit frost.py's Joint-Feldman complaint
 # round -- proof of knowledge, share repair or dealer
 # disqualification, QUAL >= threshold or abort -- with its limits:
 # unprovable missing-share claims without transport, rushing-dealer
-# selective-abort key bias, bounded revealed shares), the
-# announcement is unsigned (parties pin both tier
-# keys and both event nonces in the vault terms under
-# oracle_set_id before funding; a signed announcement can ride
-# the v2 round later), and the stress tier remains a booking
-# rule, not an L1 lock (attestation_v2.py): the normal grid is
-# spendable by any five colluding oracles even during a breaker.
+# selective-abort key bias, bounded revealed shares), and the
+# stress tier remains a booking rule, not an L1 lock
+# (attestation_v2.py): the normal grid is spendable by any five
+# colluding oracles even during a breaker. Parties still pin both
+# tier keys and both event nonces in the vault terms under
+# oracle_set_id before funding; the signature makes the
+# announcement self-certifying, it does not replace pinning (a
+# threshold could sign two announcements for one event, and only
+# the pinned one funds).
 # Not wired into Phase 1 signing. The Rust crate now carries both
 # tier grids (sfd-vault/src/oracle_set.rs: pinned announcement
 # pair, oracle_set_id byte-identical to this module's, per-tier
@@ -93,6 +109,11 @@ ANNOUNCEMENT_FIELDS = {
     "event_id", "vault_id", "currency", "maturity",
     "announced_at", "oracle_pubkey", "nonce_pubkey", "grid",
 }
+SIGNED_ANNOUNCEMENT_FIELDS = {"announcement", "announcement_signature"}
+# Domain separation from the attestation outcome message and the
+# v2 price round: an announcement signature can never be replayed
+# as either, even though all three verify under the tier key.
+ANNOUNCEMENT_SIGNING_DOMAIN = b"sfd-threshold-oracle-announcement/v0\n"
 
 
 class ThresholdDlcError(Exception):
@@ -387,6 +408,211 @@ def verify_oracle_set(announcements):
         if len(set(keys)) != 4:
             failures.append(
                 "tier keys/event nonces are not four distinct points")
+    return failures
+
+
+def announcement_signing_bytes(announcement):
+    """Domain-separated canonical JSON of one announcement -- the
+    exact bytes a tier FROST-signs. Canonicalisation matches
+    oracle_set_id (sorted keys, compact separators, ensure_ascii),
+    so the signed bytes and the pinned set id commit to the same
+    announcement."""
+    failures = verify_announcement(announcement)
+    if failures:
+        raise ThresholdDlcError(f"unusable announcement: {failures}")
+    canonical = json.dumps(announcement, sort_keys=True,
+                           separators=(",", ":"),
+                           allow_nan=False).encode()
+    return ANNOUNCEMENT_SIGNING_DOMAIN + canonical
+
+
+def sign_announcement(event, signer_ids):
+    """FROST-sign one tier event's announcement with its key shares.
+
+    Fresh signing nonces only: the event nonce shares are not
+    touched and stay unburned for the one attestation. Refuses
+    below-threshold or malformed signer sets before any session is
+    opened, a tampered announcement whose oracle_pubkey is not
+    this event's tier key, signing after any participant has
+    attested (the announcement precedes funding; after attestation
+    it certifies nothing), a signature share that fails per-share
+    verification (identifiable abort), and an aggregate whose R
+    collides with a pinned point (see the module header)."""
+    announcement = event.announcement
+    message = announcement_signing_bytes(announcement)
+    if _even_compressed(event._key_shares[1].group_pubkey) \
+            != announcement["oracle_pubkey"]:
+        raise ThresholdDlcError(
+            "announcement oracle_pubkey is not this event's tier key")
+    if any(p.burned for p in event.participants.values()):
+        raise ThresholdDlcError(
+            "a participant already attested; announcement signing "
+            "is closed for this event")
+    signer_ids = list(signer_ids)
+    if len(set(signer_ids)) != len(signer_ids) or any(
+            not isinstance(i, int) or isinstance(i, bool)
+            or i not in event.participants for i in signer_ids):
+        raise ThresholdDlcError(
+            "signer ids must be distinct participant ids")
+    if len(signer_ids) < announcement["threshold"]:
+        raise ThresholdDlcError(
+            f"{len(signer_ids)} signers below the "
+            f"{announcement['tier']} threshold "
+            f"{announcement['threshold']}; refusing before opening "
+            "any signing session")
+    signer_ids = sorted(signer_ids)
+    sessions = {i: frost.SigningSession(event._key_shares[i])
+                for i in signer_ids}
+    commitments = {i: s.commitment for i, s in sessions.items()}
+    shares = {i: s.sign_share(message, commitments)
+              for i, s in sessions.items()}
+    group_pubkey = event._key_shares[1].group_pubkey
+    for i in signer_ids:
+        if not frost.verify_signature_share(
+                i, shares[i], message, commitments,
+                event._key_shares[i].verification_share,
+                group_pubkey):
+            raise ThresholdDlcError(
+                f"announcement signature share from signer {i} does "
+                "not verify; identifiable abort, nothing aggregated")
+    signature = frost.aggregate(message, commitments, shares,
+                                group_pubkey)
+    pinned_x = {bytes.fromhex(announcement[field])[1:]
+                for field in ("oracle_pubkey", "nonce_pubkey")}
+    if signature[:32] in pinned_x:
+        raise ThresholdDlcError(
+            "announcement signature R collides with a pinned point; "
+            "refusing to release it, retry with fresh sessions")
+    signed = {"announcement": announcement,
+              "announcement_signature": signature.hex()}
+    failures = verify_signed_announcement(signed)
+    if failures:
+        raise ThresholdDlcError(
+            f"signed announcement does not verify: {failures}")
+    return signed
+
+
+def verify_signed_announcement(signed):
+    """Failure strings; empty = self-certifying. Exact wrapper
+    shape (no claimed signer list -- the aggregate cannot prove
+    one), announcement valid, signature canonical 64-byte hex
+    verifying under the announcement's own tier key over the
+    domain-separated canonical bytes, and R distinct from both
+    pinned points."""
+    failures = []
+    if not isinstance(signed, dict):
+        return [f"signed announcement is not an object "
+                f"({type(signed).__name__})"]
+    if set(signed) != SIGNED_ANNOUNCEMENT_FIELDS:
+        failures.append(
+            f"signed announcement fields {sorted(signed)} are not "
+            f"the writer's {sorted(SIGNED_ANNOUNCEMENT_FIELDS)}")
+    announcement = signed.get("announcement")
+    ann_failures = verify_announcement(announcement)
+    failures.extend(ann_failures)
+    signature_hex = signed.get("announcement_signature")
+    try:
+        signature = bytes.fromhex(signature_hex) \
+            if isinstance(signature_hex, str) else b""
+    except ValueError:
+        signature = b""
+    if len(signature) != 64 or signature.hex() != signature_hex:
+        failures.append(
+            "announcement_signature is not canonical lowercase "
+            "64-byte hex")
+        return failures
+    if ann_failures:
+        return failures
+    pinned_x = {bytes.fromhex(announcement[field])[1:]: field
+                for field in ("oracle_pubkey", "nonce_pubkey")}
+    if signature[:32] in pinned_x:
+        failures.append(
+            f"announcement signature R equals the pinned "
+            f"{pinned_x[signature[:32]]}; releasing it would leak "
+            "the tier key against the attestation")
+    oracle_x = bytes.fromhex(announcement["oracle_pubkey"])[1:]
+    message = announcement_signing_bytes(announcement)
+    if not schnorr_verify(oracle_x, hashlib.sha256(message).digest(),
+                          signature):
+        failures.append(
+            "announcement signature does not verify under the "
+            "announcement's tier key")
+    return failures
+
+
+def sign_oracle_set(events, signer_ids):
+    """Sign both tiers' announcements. `events` and `signer_ids`
+    are {tier: TierEvent} / {tier: [ids]} with exactly the normal
+    and stress tiers; the result is verified as a set before it
+    is returned."""
+    if not isinstance(events, dict) \
+            or set(events) != {"normal", "stress"}:
+        raise ThresholdDlcError(
+            "oracle set must carry exactly normal and stress events")
+    if not isinstance(signer_ids, dict) \
+            or set(signer_ids) != {"normal", "stress"}:
+        raise ThresholdDlcError(
+            "signer ids must carry exactly normal and stress tiers")
+    signed = {tier: sign_announcement(events[tier], signer_ids[tier])
+              for tier in ("normal", "stress")}
+    failures = verify_signed_oracle_set(signed)
+    if failures:
+        raise ThresholdDlcError(
+            f"signed oracle set does not verify: {failures}")
+    return signed
+
+
+def verify_signed_oracle_set(signed_set):
+    """Both tiers self-certifying, the inner announcements a valid
+    oracle set (same event/vault/currency/maturity, four distinct
+    pinned points), and neither signature R colliding with any
+    pinned point or the other tier's signature R -- a shared R
+    across tiers is signing-nonce reuse and is refused even though
+    two equations alone would not yet leak a key."""
+    if not isinstance(signed_set, dict) \
+            or set(signed_set) != {"normal", "stress"}:
+        return ["signed oracle set must carry exactly normal and "
+                "stress"]
+    failures = []
+    for tier, signed in signed_set.items():
+        for failure in verify_signed_announcement(signed):
+            failures.append(f"{tier}: {failure}")
+        if isinstance(signed, dict) \
+                and isinstance(signed.get("announcement"), dict) \
+                and signed["announcement"].get("tier") != tier:
+            failures.append(
+                f"{tier}: announcement labels itself "
+                f"{signed['announcement'].get('tier')!r}")
+    announcements = {
+        tier: signed.get("announcement")
+        if isinstance(signed, dict) else None
+        for tier, signed in signed_set.items()}
+    if all(isinstance(a, dict) for a in announcements.values()):
+        failures.extend(verify_oracle_set(announcements))
+        pinned_x = {bytes.fromhex(a[field])[1:]
+                    for a in announcements.values()
+                    for field in ("oracle_pubkey", "nonce_pubkey")
+                    if _parse_even_pubkey(a.get(field, "")) is not None}
+        signature_r = {}
+        for tier, signed in signed_set.items():
+            signature_hex = signed.get("announcement_signature") \
+                if isinstance(signed, dict) else None
+            try:
+                signature = bytes.fromhex(signature_hex) \
+                    if isinstance(signature_hex, str) else b""
+            except ValueError:
+                signature = b""
+            if len(signature) == 64:
+                signature_r[tier] = signature[:32]
+                if signature[:32] in pinned_x:
+                    failures.append(
+                        f"{tier}: announcement signature R collides "
+                        "with a pinned point of the oracle set")
+        if len(signature_r) == 2 \
+                and signature_r["normal"] == signature_r["stress"]:
+            failures.append(
+                "tier announcement signatures share one R; "
+                "signing-nonce reuse across tiers")
     return failures
 
 

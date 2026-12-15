@@ -243,5 +243,115 @@ class ThresholdAttestationTest(unittest.TestCase):
             "c7b4d9fa7dab33c")
 
 
+class SignedAnnouncementTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.events = make_set()
+        cls.signed = td.sign_oracle_set(
+            cls.events, {"normal": [1, 2, 3, 4, 5],
+                         "stress": [2, 3, 4, 5, 6, 7]})
+
+    def test_below_threshold_and_bad_ids_refused(self):
+        with self.assertRaisesRegex(td.ThresholdDlcError, "below"):
+            td.sign_announcement(self.events["stress"],
+                                 [1, 2, 3, 4, 5])
+        with self.assertRaises(td.ThresholdDlcError):
+            td.sign_announcement(self.events["normal"],
+                                 [1, 2, 3, 4, 4])
+        with self.assertRaises(td.ThresholdDlcError):
+            td.sign_announcement(self.events["normal"],
+                                 [1, 2, 3, 4, 8])
+        with self.assertRaises(td.ThresholdDlcError):
+            td.sign_oracle_set(self.events, {"normal": [1, 2, 3, 4, 5]})
+
+    def test_forged_r_collision_refused(self):
+        # A signature whose R is the pinned event nonce would leak
+        # the tier key against the attestation; refused by name
+        # before any verification outcome matters.
+        forged = copy.deepcopy(self.signed["normal"])
+        nonce_x = forged["announcement"]["nonce_pubkey"][2:]
+        forged["announcement_signature"] = nonce_x + "01" * 32
+        failures = td.verify_signed_announcement(forged)
+        self.assertTrue(any("equals the pinned nonce_pubkey" in f
+                            for f in failures))
+
+    def test_tampered_or_swapped_signed_set_refused(self):
+        tampered = copy.deepcopy(self.signed)
+        tampered["normal"]["announcement"]["maturity"] += 1
+        self.assertTrue(any("does not verify" in f for f in
+                            td.verify_signed_oracle_set(tampered)))
+        swapped_sig = copy.deepcopy(self.signed)
+        swapped_sig["normal"]["announcement_signature"], \
+            swapped_sig["stress"]["announcement_signature"] = \
+            swapped_sig["stress"]["announcement_signature"], \
+            swapped_sig["normal"]["announcement_signature"]
+        self.assertTrue(td.verify_signed_oracle_set(swapped_sig))
+        swapped_ann = copy.deepcopy(self.signed)
+        swapped_ann["normal"]["announcement"] = copy.deepcopy(
+            self.signed["stress"]["announcement"])
+        self.assertTrue(td.verify_signed_oracle_set(swapped_ann))
+        # Unsigned announcement and a claimed signer list (which an
+        # aggregate cannot prove) are both refused by shape.
+        self.assertTrue(td.verify_signed_announcement(
+            self.signed["normal"]["announcement"]))
+        claimed = copy.deepcopy(self.signed["normal"])
+        claimed["signer_ids"] = [1, 2, 3, 4, 5]
+        self.assertTrue(td.verify_signed_announcement(claimed))
+        truncated = copy.deepcopy(self.signed["normal"])
+        truncated["announcement_signature"] = \
+            truncated["announcement_signature"][:-2]
+        self.assertTrue(td.verify_signed_announcement(truncated))
+
+    def test_z_signed_set_verifies_and_nonce_stays_unburned(self):
+        # Named to run last: it attests, which burns normal shares.
+        self.assertEqual(td.verify_signed_oracle_set(self.signed), [])
+        for tier in ("normal", "stress"):
+            self.assertEqual(
+                td.verify_signed_announcement(self.signed[tier]), [])
+            self.assertEqual(
+                self.signed[tier]["announcement"],
+                self.events[tier].announcement)
+        # Signing pinned the same announcements oracle_set_id does.
+        anns = {t: s["announcement"] for t, s in self.signed.items()}
+        self.assertEqual(td.oracle_set_id(anns),
+                         td.oracle_set_id(
+                             {t: ev.announcement
+                              for t, ev in self.events.items()}))
+        # The announcement signature is not an attestation: its R
+        # is a fresh signing nonce, not the pinned event nonce.
+        for tier in ("normal", "stress"):
+            sig = bytes.fromhex(
+                self.signed[tier]["announcement_signature"])
+            nonce_x = bytes.fromhex(
+                anns[tier]["nonce_pubkey"])[1:]
+            self.assertNotEqual(sig[:32], nonce_x)
+            self.assertFalse(td.verify_attestation(
+                anns[tier], sig[32:].hex(), step=STEP,
+                user_sats=USER_SATS, hp_sats=HP_SATS))
+        # Nobody burned an event nonce share to sign, so the one
+        # attestation still works afterwards.
+        self.assertFalse(any(
+            p.burned for ev in self.events.values()
+            for p in ev.participants.values()))
+        event = self.events["normal"]
+        signer_ids = [1, 2, 3, 4, 5]
+        shares = {
+            i: event.participants[i].attestation_share(
+                event.announcement, step=STEP, user_sats=USER_SATS,
+                hp_sats=HP_SATS, signer_ids=signer_ids)
+            for i in signer_ids
+        }
+        secret = td.aggregate_attestation(
+            event.announcement, shares, step=STEP,
+            user_sats=USER_SATS, hp_sats=HP_SATS,
+            verification_shares=event.verification_shares())
+        self.assertTrue(td.verify_attestation(
+            event.announcement, secret, step=STEP,
+            user_sats=USER_SATS, hp_sats=HP_SATS))
+        # And announcement signing is closed once attestation began.
+        with self.assertRaisesRegex(td.ThresholdDlcError, "closed"):
+            td.sign_announcement(event, signer_ids)
+
+
 if __name__ == "__main__":
     unittest.main()
