@@ -2140,6 +2140,199 @@ def _check_final_stack(final, label, prev_script_hex,
             "is in no block")
 
 
+def _script_num(item):
+    """CScriptNum value of an item, or None over 4 bytes.
+
+    Little-endian sign-magnitude; an operand over the
+    4-byte default cap throws in every context
+    (SCRIPT_ERR_SCRIPTNUM), minimality aside.
+    """
+    if len(item) > 4:
+        return None
+    if not item:
+        return 0
+    value = int.from_bytes(item, "little") \
+        & ((1 << (8 * len(item) - 1)) - 1)
+    return -value if item[-1] & 0x80 else value
+
+
+def _encode_script_num(value):
+    """Minimal CScriptNum encoding (OP_DEPTH / OP_SIZE)."""
+    if value == 0:
+        return b""
+    out = bytearray()
+    rest = abs(value)
+    while rest:
+        out.append(rest & 0xFF)
+        rest >>= 8
+    if out[-1] & 0x80:
+        out.append(0x80 if value < 0 else 0x00)
+    elif value < 0:
+        out[-1] |= 0x80
+    return bytes(out)
+
+
+def _simulate_stack(initial, data, label, prev_script_hex,
+                    txid, what):
+    """Final stack of a deterministic script, else None.
+
+    Pushes, OP_NOP, the stack/altstack operations,
+    OP_DEPTH, OP_SIZE, OP_EQUAL, OP_VERIFY, and
+    OP_EQUALVERIFY have outcomes certain over a known
+    initial stack, so a failure among them -- an operation
+    on a stack too short for it
+    (SCRIPT_ERR_INVALID_STACK_OPERATION, the altstack's
+    own error), OP_VERIFY on a false top
+    (SCRIPT_ERR_VERIFY), OP_EQUALVERIFY on unequal items
+    (SCRIPT_ERR_EQUALVERIFY), an OP_PICK/OP_ROLL index
+    over 4 bytes (SCRIPT_ERR_SCRIPTNUM) or outside the
+    stack, a stack over MAX_STACK_SIZE after an opcode --
+    is consensus's verdict however exact the hashes read.
+    Any other opcode (a conditional, a signature or hash
+    operation) ends the judgement: None, and the final
+    stack is execution's business. A failure reached
+    before such an opcode still refuses. Raises
+    ChainViewError.
+    """
+    stack = list(initial)
+    altstack = []
+
+    def refuse(detail):
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex} under a {label} {detail}, "
+            "so this transaction is in no block")
+
+    def need(count, opcode):
+        if len(stack) < count:
+            refuse(
+                f"running opcode 0x{opcode:02x} on a stack "
+                f"of {len(stack)} item(s); consensus "
+                "refuses an operation the stack is too "
+                "short for "
+                "(SCRIPT_ERR_INVALID_STACK_OPERATION)")
+
+    for step in _walk_script(data):
+        if step is None:
+            return None
+        opcode, push = step
+        if push is not None:
+            stack.append(push)
+        elif opcode == 0x00:
+            stack.append(b"")
+        elif opcode == 0x4F:
+            stack.append(b"\x81")
+        elif 0x51 <= opcode <= 0x60:
+            stack.append(bytes([opcode - 0x50]))
+        elif opcode == 0x61:  # OP_NOP
+            pass
+        elif opcode == 0x69:  # OP_VERIFY
+            need(1, opcode)
+            if not _cast_to_bool(stack.pop()):
+                refuse(
+                    "whose OP_VERIFY pops a false top item; "
+                    "consensus fails that spend "
+                    "(SCRIPT_ERR_VERIFY)")
+        elif opcode == 0x6B:  # OP_TOALTSTACK
+            need(1, opcode)
+            altstack.append(stack.pop())
+        elif opcode == 0x6C:  # OP_FROMALTSTACK
+            if not altstack:
+                refuse(
+                    "whose OP_FROMALTSTACK runs on an empty "
+                    "altstack; consensus refuses that "
+                    "(SCRIPT_ERR_INVALID_ALTSTACK_OPERATION)")
+            stack.append(altstack.pop())
+        elif opcode == 0x6D:  # OP_2DROP
+            need(2, opcode)
+            del stack[-2:]
+        elif opcode == 0x6E:  # OP_2DUP
+            need(2, opcode)
+            stack += stack[-2:]
+        elif opcode == 0x6F:  # OP_3DUP
+            need(3, opcode)
+            stack += stack[-3:]
+        elif opcode == 0x70:  # OP_2OVER
+            need(4, opcode)
+            stack += stack[-4:-2]
+        elif opcode == 0x71:  # OP_2ROT
+            need(6, opcode)
+            stack[-6:] = stack[-4:] + stack[-6:-4]
+        elif opcode == 0x72:  # OP_2SWAP
+            need(4, opcode)
+            stack[-4:] = stack[-2:] + stack[-4:-2]
+        elif opcode == 0x73:  # OP_IFDUP
+            need(1, opcode)
+            if _cast_to_bool(stack[-1]):
+                stack.append(stack[-1])
+        elif opcode == 0x74:  # OP_DEPTH
+            stack.append(_encode_script_num(len(stack)))
+        elif opcode == 0x75:  # OP_DROP
+            need(1, opcode)
+            stack.pop()
+        elif opcode == 0x76:  # OP_DUP
+            need(1, opcode)
+            stack.append(stack[-1])
+        elif opcode == 0x77:  # OP_NIP
+            need(2, opcode)
+            del stack[-2]
+        elif opcode == 0x78:  # OP_OVER
+            need(2, opcode)
+            stack.append(stack[-2])
+        elif opcode in (0x79, 0x7A):  # OP_PICK / OP_ROLL
+            need(1, opcode)
+            index = _script_num(stack.pop())
+            if index is None:
+                refuse(
+                    "whose OP_PICK/OP_ROLL index is over 4 "
+                    "bytes; a script number operand caps at "
+                    "4 bytes (SCRIPT_ERR_SCRIPTNUM)")
+            if index < 0 or index >= len(stack):
+                refuse(
+                    f"whose OP_PICK/OP_ROLL index {index} "
+                    f"names no item of its {len(stack)}-item "
+                    "stack; consensus refuses that "
+                    "(SCRIPT_ERR_INVALID_STACK_OPERATION)")
+            item = stack[-1 - index]
+            if opcode == 0x7A:
+                del stack[-1 - index]
+            stack.append(item)
+        elif opcode == 0x7B:  # OP_ROT
+            need(3, opcode)
+            stack[-3:] = stack[-2:] + stack[-3:-2]
+        elif opcode == 0x7C:  # OP_SWAP
+            need(2, opcode)
+            stack[-2:] = stack[-1:] + stack[-2:-1]
+        elif opcode == 0x7D:  # OP_TUCK
+            need(2, opcode)
+            stack.insert(-2, stack[-1])
+        elif opcode == 0x82:  # OP_SIZE
+            need(1, opcode)
+            stack.append(
+                _encode_script_num(len(stack[-1])))
+        elif opcode == 0x87:  # OP_EQUAL
+            need(2, opcode)
+            top = stack.pop()
+            stack.append(
+                b"\x01" if stack.pop() == top else b"")
+        elif opcode == 0x88:  # OP_EQUALVERIFY
+            need(2, opcode)
+            if stack.pop() != stack.pop():
+                refuse(
+                    "whose OP_EQUALVERIFY compares unequal "
+                    "items; consensus fails that spend "
+                    "(SCRIPT_ERR_EQUALVERIFY)")
+        else:
+            return None
+        if len(stack) + len(altstack) > MAX_STACK_SIZE:
+            refuse(
+                f"leaving {len(stack) + len(altstack)} "
+                "items on stack plus altstack; consensus "
+                f"caps them at {MAX_STACK_SIZE} elements "
+                "(SCRIPT_ERR_STACK_SIZE)")
+    return stack
+
+
 def _check_spend_shape(entry, prev_script_hex, txid, what):
     """scriptSig + witness must be the shape the prevout demands.
 
@@ -2274,10 +2467,12 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
             _check_stack_limit(len(pushes) - 1, redeem,
                                "redeemScript", prev_script_hex,
                                txid, what)
-            redeem_items = _push_opcode_items(redeem)
-            if redeem_items is not None:
+            redeem_final = _simulate_stack(
+                pushes[:-1], redeem, "redeemScript",
+                prev_script_hex, txid, what)
+            if redeem_final is not None:
                 _check_final_stack(
-                    pushes[:-1] + redeem_items, "redeemScript",
+                    redeem_final, "redeemScript",
                     prev_script_hex, txid, what)
         else:
             _check_stack_limit(0, script_sig, "scriptSig",
@@ -2289,12 +2484,18 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 _check_stack_limit(sig_pushes, script,
                                    "scriptPubKey",
                                    prev_script_hex, txid, what)
-            sig_items = _push_opcode_items(script_sig)
+            sig_final = _simulate_stack(
+                [], script_sig, "scriptSig",
+                prev_script_hex, txid, what)
             script_items = _push_opcode_items(script)
-            if sig_items is not None \
-                    and script_items is not None:
+            script_final = None
+            if sig_final is not None:
+                script_final = _simulate_stack(
+                    sig_final, script, "scriptPubKey",
+                    prev_script_hex, txid, what)
+            if script_final is not None:
                 _check_final_stack(
-                    sig_items + script_items, "scriptPubKey",
+                    script_final, "scriptPubKey",
                     prev_script_hex, txid, what)
             elif script_items:
                 # A push-only scriptPubKey ending in a false
@@ -2359,10 +2560,12 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
         _check_stack_limit(len(sizes) - 1, items[-1],
                            "witnessScript", prev_script_hex,
                            txid, what)
-        ws_items = _push_opcode_items(items[-1])
-        if ws_items is not None:
+        ws_final = _simulate_stack(
+            items[:-1], items[-1], "witnessScript",
+            prev_script_hex, txid, what)
+        if ws_final is not None:
             _check_final_stack(
-                items[:-1] + ws_items, "witnessScript",
+                ws_final, "witnessScript",
                 prev_script_hex, txid, what, clean=True)
     elif version == 0:
         raise ChainViewError(
@@ -2439,10 +2642,12 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                     items[-2], "tapscript", prev_script_hex,
                     txid, what, count_ops=False,
                     tapscript=True)
-                ts_items = _push_opcode_items(items[-2])
-                if ts_items is not None:
+                ts_final = _simulate_stack(
+                    items[:-2], items[-2], "tapscript",
+                    prev_script_hex, txid, what)
+                if ts_final is not None:
                     _check_final_stack(
-                        items[:-2] + ts_items, "tapscript",
+                        ts_final, "tapscript",
                         prev_script_hex, txid, what,
                         clean=True)
     # Other versions/lengths are anyone-can-spend by design

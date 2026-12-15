@@ -1213,6 +1213,37 @@ SFD wallets still at 0 sats (mempool.space timed out on
 this read), exit 3 -- distribution of the faucet coins into
 the WP5 wallets is still pending.
 
+Deterministic-execution binding landed 2026-12-14
+(spend-shape test extended, 98 WP4 total): final-stack
+binding judged only push-opcodes-only scripts, so a
+legacy OP_DROP scriptPubKey over an empty stack, OP_0
+OP_VERIFY OP_1, OP_1 OP_2 OP_EQUALVERIFY OP_1, an
+OP_SWAP over one item, and a P2WSH OP_DROP witnessScript
+over no initial item all read ready. Pushes, stack and
+altstack operations, OP_DEPTH, OP_SIZE, OP_EQUAL,
+OP_VERIFY, and OP_EQUALVERIFY are certain over a known
+initial stack, so every bound spend now simulates them
+outright: an operation on a stack too short for it
+(`SCRIPT_ERR_INVALID_STACK_OPERATION`, the altstack's
+own error), OP_VERIFY on a false top
+(`SCRIPT_ERR_VERIFY`), OP_EQUALVERIFY on unequal items
+(`SCRIPT_ERR_EQUALVERIFY`), an OP_PICK/OP_ROLL index
+outside the stack or over 4 bytes, a stack over the
+1,000-element cap mid-script, and the certain final
+stack all refuse; any other opcode -- a conditional, a
+signature operation -- ends the judgement, and a
+deterministic script that succeeds reads ready. Fixtures
+that only passed through the gap (P2PKH prevouts spent
+under empty scriptSigs, 201-OP_NOP scripts ending on an
+empty or false stack, 1,000 OP_0 pushes under a P2PKH
+OP_DUP) now carry the pushes or ending a real spend
+carries. Live check 2026-12-14: blockstream.info
+reported tip 335211 and both WP5 wallets now hold
+241,111 confirmed sats each, exactly the funding need
+-- the faucet distribution has landed; mempool.space
+timed out on this read, so the funding view is not yet
+corroborated by the second endpoint.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

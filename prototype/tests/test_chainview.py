@@ -2175,15 +2175,17 @@ class TxStatusTest(unittest.TestCase):
         # Two distinct inputs of one real previous transaction,
         # together covering the output (value conservation).
         # The prevouts are P2PKH, so the legacy serialization
-        # with empty scriptSigs is a shape consensus accepts
-        # (a P2WPKH prevout would demand a two-item witness).
+        # with signature/public-key pushes is a shape
+        # consensus accepts (a P2WPKH prevout would demand a
+        # two-item witness).
         p2pkh = bytes.fromhex("76a914" + "33" * 20 + "88ac")
         prev_raw = build(
             [(b"\x00" * 32, 0xFFFFFFFF, b"\x01\x64")],
             [(need, p2pkh), (need, p2pkh)])
         prev_txid = _dsha(prev_raw)[::-1].hex()
         prev_hash = bytes.fromhex(prev_txid)[::-1]
-        raw = build([(prev_hash, 0, b""), (prev_hash, 1, b"")],
+        raw = build([(prev_hash, 0, b"\x01\x01\x01\x01"),
+                     (prev_hash, 1, b"\x01\x01\x01\x01")],
                     [(need, script)])
         self.assertTrue(utxo_view(
             raw, prev_txs=[(prev_txid, prev_raw.hex())])["ready"])
@@ -2493,7 +2495,8 @@ class TxStatusTest(unittest.TestCase):
                 [(chainview.MAX_MONEY_SATS, p2pkh)])
             prevs.append((_dsha(prev_raw)[::-1].hex(), prev_raw))
         raw = build(
-            [(bytes.fromhex(t)[::-1], 0, b"") for t, _ in prevs],
+            [(bytes.fromhex(t)[::-1], 0, b"\x01\x01\x01\x01")
+             for t, _ in prevs],
             [(need, script)])
         txid = _dsha(raw)[::-1].hex()
         height, block_time = 335_000, 1_766_000_000
@@ -2922,12 +2925,12 @@ class TxStatusTest(unittest.TestCase):
         refuses(b"\x61" * 202, "scriptPubKey carrying more "
                 "than 201", script_sig=b"\x01\x00")
         view = utxo_view(*build(b"\x61" * 201,
-                                script_sig=b"\x01\x00"))
+                                script_sig=b"\x51"))
         self.assertTrue(view["ready"])
         refuses(p2pkh, "scriptSig carrying more than 201",
                 script_sig=b"\x61" * 202)
-        view = utxo_view(*build(p2pkh,
-                                script_sig=b"\x61" * 201))
+        view = utxo_view(*build(
+            p2pkh, script_sig=b"\x61" * 201 + b"\x51"))
         self.assertTrue(view["ready"])
         trunc_redeem = b"\x4d\x58\x51"
         trunc_p2sh = bytes.fromhex(
@@ -2954,7 +2957,8 @@ class TxStatusTest(unittest.TestCase):
         ok_ws = b"\x61" * 201
         ok_p2wsh = bytes.fromhex(
             "0020" + hashlib.sha256(ok_ws).hexdigest())
-        view = utxo_view(*build(ok_p2wsh, witness=[ok_ws]))
+        view = utxo_view(*build(
+            ok_p2wsh, witness=[b"\x01", ok_ws]))
         self.assertTrue(view["ready"])
         refuses(taproot, "tapscript pushing 600 bytes",
                 witness=[pushdata(b"\x11" * 600) + b"\x51",
@@ -3042,7 +3046,7 @@ class TxStatusTest(unittest.TestCase):
         # carrying a dropping opcode is not counted.
         refuses(p2pkh, "push-only scriptSig adding 1001",
                 script_sig=b"\x00" * 1001)
-        view = utxo_view(*build(p2pkh,
+        view = utxo_view(*build(b"\x75\x51",
                                 script_sig=b"\x00" * 1000))
         self.assertTrue(view["ready"])
         view = utxo_view(*build(
@@ -3174,6 +3178,52 @@ class TxStatusTest(unittest.TestCase):
             "a914" + _hash160(zero_v1).hex() + "87")
         refuses(zero_v1_p2sh, "CastToBool value is zero",
                 script_sig=bytes([len(zero_v1)]) + zero_v1)
+
+        # Deterministic execution: final-stack binding judged
+        # only push-opcodes-only scripts, so a legacy OP_DROP
+        # scriptPubKey over an empty stack, OP_0 OP_VERIFY
+        # OP_1, OP_1 OP_2 OP_EQUALVERIFY OP_1, an OP_SWAP
+        # over one item, and a P2WSH OP_DROP witnessScript
+        # over no initial item all read ready (reproduced
+        # 2026-12-14). Pushes, stack/altstack operations,
+        # OP_DEPTH, OP_SIZE, OP_EQUAL, OP_VERIFY, and
+        # OP_EQUALVERIFY are certain over a known initial
+        # stack, so they are simulated outright: a stack too
+        # short for the operation
+        # (SCRIPT_ERR_INVALID_STACK_OPERATION, the
+        # altstack's own error), OP_VERIFY on a false top
+        # (SCRIPT_ERR_VERIFY), OP_EQUALVERIFY on unequal
+        # items (SCRIPT_ERR_EQUALVERIFY), an OP_PICK index
+        # outside the stack, and the certain final stack
+        # refuse. Any other opcode -- a conditional, a
+        # signature operation -- ends the judgement, and a
+        # deterministic script that succeeds reads ready.
+        refuses(b"\x75", "INVALID_STACK_OPERATION")
+        refuses(b"\x00\x69\x51", "SCRIPT_ERR_VERIFY")
+        refuses(b"\x51\x52\x88\x51", "EQUALVERIFY")
+        refuses(b"\x7c", "INVALID_STACK_OPERATION",
+                script_sig=b"\x51")
+        refuses(b"\x52\x79\x51", "INVALID_STACK_OPERATION")
+        refuses(b"\x6c\x51", "INVALID_ALTSTACK_OPERATION")
+        drop_ws = b"\x75"
+        drop_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(drop_ws).hexdigest())
+        refuses(drop_p2wsh, "INVALID_STACK_OPERATION",
+                witness=[drop_ws])
+        refuses(taproot, "INVALID_STACK_OPERATION",
+                witness=[b"\x75", control])
+        drop_redeem = b"\x75"
+        drop_p2sh = bytes.fromhex(
+            "a914" + _hash160(drop_redeem).hex() + "87")
+        refuses(drop_p2sh, "INVALID_STACK_OPERATION",
+                script_sig=b"\x01\x75")
+        for ok_script in (b"\x51\x76\x88\x51",
+                          b"\x51\x52\x00\x79\x88\x51",
+                          b"\x51\x6b\x6c",
+                          b"\x00\x63\x75\x68\x51",
+                          b"\xac"):
+            view = utxo_view(*build(ok_script))
+            self.assertTrue(view["ready"])
 
         # A P2SH-wrapped v1 program is unencumbered under
         # BIP 341 (only the native form carries the rules):

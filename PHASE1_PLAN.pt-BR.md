@@ -1350,6 +1350,39 @@ carteiras do SFD ainda com 0 sats (mempool.space deu
 timeout nesta leitura), exit 3 — a distribuição das moedas
 de faucet para as carteiras do WP5 ainda está pendente.
 
+Amarração de execução determinística entregue em
+2026-12-14 (teste de forma de gasto estendido, 98 WP4 no
+total): a amarração de pilha final julgava só scripts só
+de opcodes de push, então um scriptPubKey legado OP_DROP
+sobre pilha vazia, OP_0 OP_VERIFY OP_1, OP_1 OP_2
+OP_EQUALVERIFY OP_1, um OP_SWAP sobre um item e um
+witnessScript P2WSH OP_DROP sem item inicial liam todos
+prontos. Pushes, operações de pilha e altstack,
+OP_DEPTH, OP_SIZE, OP_EQUAL, OP_VERIFY e
+OP_EQUALVERIFY são certos sobre uma pilha inicial
+conhecida, então todo gasto amarrado agora os simula de
+vez: uma operação numa pilha curta demais para ela
+(`SCRIPT_ERR_INVALID_STACK_OPERATION`, o erro próprio
+da altstack), OP_VERIFY num topo falso
+(`SCRIPT_ERR_VERIFY`), OP_EQUALVERIFY em itens
+desiguais (`SCRIPT_ERR_EQUALVERIFY`), um índice de
+OP_PICK/OP_ROLL fora da pilha ou acima de 4 bytes, uma
+pilha acima do teto de 1.000 elementos no meio do script
+e a pilha final certa recusam todos; qualquer outro
+opcode — um condicional, uma operação de assinatura —
+encerra o julgamento, e um script determinístico que
+passa lê pronto. Fixtures que só passavam pela lacuna
+(prevouts P2PKH gastos sob scriptSigs vazios, scripts de
+201 OP_NOP terminando em pilha vazia ou falsa, 1.000
+pushes OP_0 sob um OP_DUP de P2PKH) agora carregam os
+pushes ou o final que um gasto real carrega. Checagem ao
+vivo em 2026-12-14: blockstream.info reportou a ponta
+335211 e as duas carteiras do WP5 agora têm 241.111 sats
+confirmados cada, exatamente a necessidade de funding —
+a distribuição do faucet chegou; mempool.space deu
+timeout nesta leitura, então a visão de funding ainda
+não está corroborada pelo segundo endpoint.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
