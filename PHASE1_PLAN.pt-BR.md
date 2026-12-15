@@ -3098,6 +3098,46 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   produção substitui sockets e um canal seguro auditado sob o
   mesmo vínculo de envelope e contrato de prazos. Resta: a
   regra de registro do tier de estresse. 5 testes novos.
+- Fase 2 regra de registro do tier de estresse (2026-12-15):
+  o item de registro acima está feito (novo
+  `prototype/oracle/booking.py`). Até aqui
+  `attestation_v2.validate_round_v2` conseguia julgar uma
+  rodada v2 assinada, mas nada registrava contra o veredito.
+  O livro-razão do keeper primeiro fixa o conjunto de
+  oráculos de cada cofre (as chaves públicas dos dois tiers
+  sob `oracle_set_id`; refixar idêntico é idempotente,
+  termos diferentes recusam, registrar contra cofre não
+  fixado levanta erro e não grava nada), depois julga cada
+  tentativa contra as chaves fixadas -- nunca chaves
+  fornecidas pelo chamador -- e a acrescenta encadeada por
+  hash, registrada ou rejeitada, de modo que uma liquidação
+  de tier normal apresentada durante um breaker fica
+  preservada como evidência de auditoria, com as leituras de
+  estresse/breaker do keeper e a lista de falhas, em vez de
+  ser descartada em silêncio. Regras impostas: o
+  `oracle_set_id` da rodada precisa igualar o fixado;
+  durante um breaker, liquidação/roll-check de tier normal
+  é rejeitada, mint é rejeitado em qualquer tier, e uma
+  liquidação de tier de estresse registra; uma rodada
+  registra uma vez no livro inteiro (replay entre cofre ou
+  propósito recusa; uma tentativa rejeitada não queima a
+  rodada); mint e liquidação registram no máximo uma vez
+  por cofre, enquanto roll_check repete com rodadas
+  distintas. As entradas guardam a rodada inteira, e
+  `from_dict` re-deriva os hashes da cadeia, a unicidade
+  dos pins e a avaliação inteira de registro por entrada,
+  de modo que um rótulo "booked"/"rejected" forjado falha
+  ao carregar mesmo com hashes recalculados. Limites
+  honestos: regra de política para keepers honestos, não
+  trava de L1 (a grade normal de CETs continua gastável por
+  cinco oráculos em conluio); as leituras de
+  estresse/breaker são contexto fornecido pelo keeper,
+  registrado para auditoria, não provado pelo livro-razão;
+  livro-razão de um só keeper, em memória, sem consenso,
+  replicação ou disciplina de persistência, e o pin não é
+  conferido contra os termos do cofre on-chain; ainda não
+  ligado a um motor de mint/redeem. Resta: essa ligação
+  (próxima fatia da Fase 2). 13 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

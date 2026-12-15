@@ -2774,6 +2774,39 @@ WP5/WP6 on chain plus a second operator repeating them.
   an audited secure channel under the same envelope binding
   and deadline contract. Remaining: the stress-tier booking
   rule. 5 new tests.
+- Phase 2 stress-tier booking rule (2026-12-15): the booking
+  item above is done (new `prototype/oracle/booking.py`).
+  Until now `attestation_v2.validate_round_v2` could judge a
+  signed v2 round, but nothing booked against the verdict.
+  The keeper ledger pins each vault's oracle set first (both
+  tier public keys under `oracle_set_id`; identical re-pin
+  idempotent, different terms refused, booking against an
+  unpinned vault raises and records nothing), then judges
+  every attempt against the pinned keys -- never
+  caller-supplied keys -- and appends it hash-chained, booked
+  or rejected, so a normal-tier settlement presented during a
+  breaker is preserved as audit evidence with the keeper's
+  stress/breaker readings and failure list, not silently
+  dropped. Rules enforced: the round's `oracle_set_id` must
+  match the pin; during a breaker, normal-tier
+  settlement/roll-check is rejected, minting is rejected at
+  either tier, and a stress-tier settlement books; a round
+  books once ledger-wide (replay across vault or purpose
+  refused; a rejected attempt does not burn the round); mint
+  and settlement each book at most once per vault, while
+  roll_check repeats with distinct rounds. Entries store the
+  full round, and `from_dict` re-derives the chain hashes,
+  pin uniqueness and the whole booking evaluation per entry,
+  so a forged "booked"/"rejected" label fails to load even
+  with recomputed hashes. Honest limits: a policy rule for
+  honest keepers, not an L1 lock (the normal CET grid stays
+  spendable by five colluding oracles); stress/breaker
+  readings are keeper-supplied context recorded for audit,
+  not proven by the ledger; single-keeper in-memory ledger
+  with no consensus, replication or persistence discipline,
+  and the pin is not checked against on-chain vault terms;
+  not yet wired into a mint/redeem engine. Remaining: that
+  wiring (next Phase 2 slice). 13 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.
