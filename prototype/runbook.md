@@ -184,9 +184,11 @@ c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
 SATEUR step 100 paying user 119,984 / HP 119,782 sats net
 (CET
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0),
-both broadcast via blockstream.info and in the mempool on
-the bound corroborated read; `confirm-cet` each is the next
-step once a block lands, then the manual roll.
+both broadcast via blockstream.info, seen in the mempool on
+the bound corroborated read, and confirmed in Signet block
+335268 (`confirm-cet` each, 2 confirmations, three sources
+agreeing; both vaults `cet-confirmed`). The WP5 round trip
+is closed on chain; next is the manual roll.
 
 Driver (2026-12-15, `prototype/wp5.py` +
 `sfd-vault/src/bin/wp5_setup.rs`): the design-rate scale

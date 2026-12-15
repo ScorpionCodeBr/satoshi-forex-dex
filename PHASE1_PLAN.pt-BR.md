@@ -1509,9 +1509,11 @@ partir dos próprios registros.
 
 ### WP5 — Execução de aceite de ponta a ponta na Signet
 
-**Estado: ainda não executado, sem bloqueio -- as moedas
-chegaram em 2026-12-14 e o preflight corroborado sai com
-código 0 (2026-12-15, ver WP4);
+**Estado: executado e fechado na Signet em 2026-12-15 — os
+dois cofres financiados, liquidados numa única rodada do
+oráculo e `cet-confirmed` no bloco 335268 (ver abaixo); as
+moedas chegaram em 2026-12-14 e o preflight corroborado sai
+com código 0 (2026-12-15, ver WP4);
 construtor do PSBT de financiamento concluído em 2026-12-13
 (`sfd-vault/src/tx.rs::funding_psbt`, 5 testes; transação de
 reembolso `tx.rs::refund_tx` + `sign_refund_tx`, 4 testes — 45
@@ -1691,15 +1693,21 @@ SATEUR no step 100 (par, preço de grade 42.139,01) pagando
 usuário 119.984 / HP 119.782 sats líquidos (txid da CET
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0);
 as duas CETs transmitidas via blockstream.info (already-known
-false) e vistas na mempool na leitura vinculada e
-corroborada, com o `confirm-cet` recusando até um bloco
-pousar. Os payouts do usuário são o valor do mint em BTC ao
-preço de grade arredondado para cima ao próximo satoshi
+false), vistas na mempool na leitura vinculada e
+corroborada, e então confirmadas no bloco Signet 335268: o
+`confirm-cet` marcou os dois cofres como `cet-confirmed`
+(2 confirmações na leitura, três fontes concordando),
+fechando o round trip do WP5 on chain — financiamento,
+atestação do oráculo e liquidação via CET, nas duas moedas
+numa única rodada do oráculo. Os payouts do usuário são o
+valor do mint em BTC ao preço de grade arredondado para
+cima ao próximo satoshi
 (US$ 49,56 a 45.279,02 = 109.454,67 sats; EUR 50,56 a
 42.139,01 = 119.983,83 sats), dentro da tolerância de
 aceitação de 1 satoshi.
-Próximo:
-confirm-cet em cada um quando minerar, depois o roll manual. A transação de reembolso
+Próximo: o roll manual (aceitação do cross WP6 sobre os
+payouts liquidados, depois um cofre rolado com o aporte
+do HP). A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.
 Se o oráculo nunca atestar, as CETs nunca podem ser completadas,
 então cada cofre é co-assinado na montagem com um reembolso MuSig2
@@ -2441,8 +2449,11 @@ da WHITEPAPER.md §3.3 e §4.2 se reproduz na Signet.
 
 ### WP6 — Demonstração de taxa cruzada e rolagem
 
-**Estado: não executado na Signet (travado nas moedas da faucet do
-WP1); a perna da rolagem foi ensaiada em regtest em 2026-12-13**
+**Estado: ainda não executado na Signet (o WP5 fechou em
+2026-12-15, então os payouts liquidados e a divergência de
+cross de 0,66 bps estão on chain; a rolagem em si é o
+próximo passo); a perna da rolagem foi ensaiada em regtest
+em 2026-12-13**
 (`prototype/regtest/rehearse_wp5.py`, perna 3, 25 verificações no
 total): o SATEUR liquida no passo 40 da grade (−30%, P1 =
 €58.333,33) pagando 171.429 sats ao usuário e 68.371 ao HP,

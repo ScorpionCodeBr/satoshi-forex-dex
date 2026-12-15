@@ -1355,7 +1355,9 @@ its own records.
 
 ### WP5 — End-to-end acceptance run on Signet
 
-**Status: not run yet, no longer blocked -- coins landed
+**Status: run and closed on Signet 2026-12-15 -- both
+vaults funded, settled on one oracle round and
+`cet-confirmed` in block 335268 (see below); coins landed
 2026-12-14 and the corroborated preflight exits 0
 (2026-12-15, see WP4); funding PSBT
 builder done 2026-12-13 (`sfd-vault/src/tx.rs::funding_psbt`, 5
@@ -1516,14 +1518,18 @@ SATEUR at grid step 100 (par, grid price 42,139.01) paying
 user 119,984 / HP 119,782 sats net (CET txid
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0);
 both CETs broadcast via blockstream.info (already-known
-false) and seen in the mempool on the bound corroborated
-read, `confirm-cet` refusing until a block lands. User
+false), seen in the mempool on the bound corroborated read,
+and then confirmed in Signet block 335268: `confirm-cet`
+marked both vaults `cet-confirmed` (2 confirmations at the
+read, three sources agreeing), closing the WP5 round trip
+on chain -- funding, oracle attestation, CET settlement,
+for both currencies on one oracle round. User
 payouts are the mint value in BTC at the grid price rounded
 up to the next satoshi (US$ 49.56 at 45,279.02 = 109,454.67
 sats; EUR 50.56 at 42,139.01 = 119,983.83 sats), inside the
 1-satoshi acceptance tolerance.
-Next:
-confirm-cet each once mined, then the manual roll.
+Next: the manual roll (WP6 cross acceptance on the settled
+payouts, then a rolled vault with the HP top-up).
 The refund transaction is also built 2026-12-13
 (`tx.rs::refund_tx` + `sign_refund_tx`, 4 tests — 45 Rust total):
 the DLC liveness leg. If the oracle never attests, the CETs can
@@ -2186,7 +2192,9 @@ WHITEPAPER.md §3.3 and §4.2 reproduces on Signet.
 
 ### WP6 — Cross-rate and roll demonstration
 
-**Status: not run on Signet (blocked on WP1 faucet coins); the roll
+**Status: not run on Signet yet (WP5 closed 2026-12-15, so
+the settled payouts and the 0.66 bps cross divergence are
+on chain; the roll itself is next); the roll
 leg is rehearsed on regtest 2026-12-13** (`prototype/regtest/
 rehearse_wp5.py` leg 3, 25 checks total): SATEUR settles at grid
 step 40 (−30%, P1 = €58,333.33) paying user 171,429 / HP 68,371
