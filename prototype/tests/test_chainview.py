@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import unittest
+import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -826,6 +827,76 @@ class ChainViewTest(unittest.TestCase):
             chainview.utxo_status(
                 fetch=make_fetch(hp_utxos=[user_a[0]]))
 
+    def test_agreement_plus_one_bound_view_corroborates(self):
+        # 2026-12-15 live: both wallets funded at exactly the
+        # need, mempool.space timing out on every read, and
+        # rbitcoin.space answering address/utxo/tip/block-height
+        # in under a second while every /tx/* route hung past
+        # 60 s -- so no second endpoint could complete the
+        # binding reads and the quorum never formed, although
+        # blockstream.info bound the set fully and rbitcoin.space
+        # agreed on stats, UTXO set, tip, and block ancestry.
+        # A transport failure in the binding reads now downgrades
+        # that endpoint to agreement-only; readiness still needs
+        # a quorum agreeing AND at least one bound view of the
+        # agreed set, and a binding validation failure (the
+        # endpoint's tx data contradicting its list) still kills
+        # the endpoint instead of downgrading it.
+        need = chainview.FUNDING_NEED_SATS
+        (entries,), serve = make_utxo_txs([[(ADDR, need)]])
+        block_hash = entries[0]["status"]["block_hash"]
+
+        def make_fetch(binding_down=(), binding_bad=()):
+            def fetch(url):
+                host = next(h for h in ("blockstream", "mempool",
+                                        "rbitcoin") if h in url)
+                if host == "mempool":
+                    raise OSError("timed out")
+                if "/tx/" in url or "/block/" in url:
+                    if host in binding_down:
+                        raise OSError("read timed out")
+                    if host in binding_bad:
+                        return "00" * 32
+                    return serve(url)
+                if url.endswith("/blocks/tip/height"):
+                    return 335_100
+                if "/block-height/" in url:
+                    return block_hash
+                if url.endswith("/utxo"):
+                    return entries
+                return payload(chain=(need, 0, 1))
+            return fetch
+
+        # One bound + one agreement-only: corroborated and ready,
+        # bound counts from the bound view, downgrade named.
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(binding_down=("rbitcoin",)))
+        self.assertTrue(view["ready"])
+        self.assertTrue(view["corroborated"])
+        self.assertEqual(view["bound_sources"], ["blockstream.info"])
+        self.assertEqual(set(view["sources"]),
+                         {"blockstream.info", "rbitcoin.space"})
+        self.assertEqual(view["utxos_bound"], 1)
+        self.assertTrue(any("agreement only" in e
+                            for e in view["endpoint_errors"]))
+
+        # Agreement with no bound view at all never reads ready.
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(
+                binding_down=("blockstream", "rbitcoin")))
+        self.assertFalse(view["ready"])
+        self.assertFalse(view["corroborated"])
+        self.assertEqual(view["bound_sources"], [])
+        self.assertEqual(view["confirmed_sats"], need)
+
+        # Binding data that contradicts the list is not a
+        # transport failure: that endpoint is out, leaving a lone
+        # bound answer that never reads ready.
+        view = chainview.address_utxos(
+            ADDR, fetch=make_fetch(binding_bad=("rbitcoin",)))
+        self.assertFalse(view["ready"])
+        self.assertEqual(set(view["sources"]), {"blockstream.info"})
+
     def test_utxo_confirmed_above_the_tip_never_reads_ready(self):
         # The UTXO read never asked for the tip, so a "confirmed"
         # faucet UTXO at height 999,999,999 summed and counted
@@ -1121,7 +1192,12 @@ class ChainViewTest(unittest.TestCase):
                     try:
                         return serve_tx(url)
                     except KeyError as exc:
-                        raise OSError("404") from exc
+                        # A real 404 is an answer, not a transport
+                        # failure: it must kill the endpoint, not
+                        # downgrade it to agreement-only.
+                        raise urllib.error.HTTPError(
+                            url, 404, "not found", None,
+                            None) from exc
                 if url.endswith("/utxo"):
                     return utxos
                 return payload(chain=(total, 0, 1))

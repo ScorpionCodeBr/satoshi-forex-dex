@@ -52,6 +52,8 @@ def funding(ready, confirmed=0):
                          "utxos_value_bound": len(utxos),
                          "utxos_spend_shape_bound": len(utxos),
                          "corroborated": True,
+                         "bound_sources": ["blockstream.info",
+                                           "mempool.space"],
                          "endpoint_errors": [],
                          "ready": ready}
     return {"wallets": wallets, "ready": ready}
@@ -184,6 +186,7 @@ class PreflightTest(unittest.TestCase):
         for wallet in result["wallets"].values():
             wallet["sources"] = {"blockstream.info": 241_111}
             wallet["tip_heights"] = {"blockstream.info": 101}
+            wallet["bound_sources"] = ["blockstream.info"]
         check = preflight.check_funding(lambda: result)
         self.assertFalse(check["ok"])
         self.assertEqual(
@@ -242,6 +245,69 @@ class PreflightTest(unittest.TestCase):
             check["detail"]["sfd-user"]["confirmed_utxo_count"], 1)
         self.assertEqual(
             check["detail"]["sfd-user"]["utxo_inclusions_bound"], 1)
+
+    def test_bound_sources_and_endpoint_errors_rederived(self):
+        # 2026-12-15 live: the funding detail dropped
+        # endpoint_errors, so a not-ready verdict at exactly the
+        # need showed one source and no reason the other two did
+        # not answer. The errors now travel in the detail, and
+        # corroboration re-derives bound_sources: agreement
+        # between two endpoints neither of which bound the set
+        # (all counts zero) reports but never passes, counts
+        # claimed with no bound source are inconsistent, and one
+        # bound source plus one agreement-only source passes.
+        result = funding(True, 241_111)
+        for wallet in result["wallets"].values():
+            wallet["bound_sources"] = ["blockstream.info"]
+            wallet["endpoint_errors"] = [
+                "mempool.space: timed out",
+                "rbitcoin.space: binding reads unavailable "
+                "(timed out); agreement only"]
+        check = preflight.check_funding(lambda: result)
+        self.assertTrue(check["ok"])
+        detail = check["detail"]["sfd-user"]
+        self.assertEqual(detail["bound_sources"],
+                         ["blockstream.info"])
+        self.assertEqual(len(detail["endpoint_errors"]), 2)
+
+        # No bound source, counts honestly zero: reported, not
+        # ready, errors still visible.
+        result = funding(True, 241_111)
+        for wallet in result["wallets"].values():
+            wallet["bound_sources"] = []
+            wallet["endpoint_errors"] = ["binding reads down"]
+            for key in ("utxos_bound", "utxo_inclusions_bound",
+                        "utxos_unspent_bound", "utxos_mature_bound",
+                        "utxos_final_bound", "utxos_value_bound",
+                        "utxos_spend_shape_bound"):
+                wallet[key] = 0
+        check = preflight.check_funding(lambda: result)
+        self.assertFalse(check["ok"])
+        self.assertEqual(
+            check["detail"]["sfd-user"]["endpoint_errors"],
+            ["binding reads down"])
+
+        # Counts claimed with no bound source, a bound source
+        # outside sources, duplicates, and malformed errors are
+        # inconsistent figures, never a pass.
+        def variant(mutate):
+            result = funding(True, 241_111)
+            mutate(result["wallets"]["sfd-user"])
+            return result
+
+        for bad in (
+                variant(lambda w: w.update(bound_sources=[])),
+                variant(lambda w: w.update(
+                    bound_sources=["rbitcoin.space"])),
+                variant(lambda w: w.update(
+                    bound_sources=["blockstream.info",
+                                   "blockstream.info"])),
+                variant(lambda w: w.update(
+                    endpoint_errors="mempool.space: timed out")),
+                variant(lambda w: w.update(
+                    endpoint_errors=[42]))):
+            check = preflight.check_funding(lambda bad=bad: bad)
+            self.assertFalse(check["ok"], bad)
 
     def test_offline_is_never_ready(self):
         result = preflight.run(ledger_path=self.ledger, offline=True,

@@ -1310,6 +1310,36 @@ mempool.space retry timeouts and was not repeated, so
 corroborated readiness is not yet claimed and WP5 has
 not started.
 
+Agreement-plus-one-bound-view corroboration landed
+2026-12-15 (2 more WP4 tests, 103 total): the full
+preflight then ran and still exited 3 with one source --
+and hid why, because its funding detail dropped
+`endpoint_errors`. Probing showed mempool.space timing
+out on every read and rbitcoin.space answering
+address/utxo/tip/block-height in under a second while
+every `/tx/*` route hung past 15 s and past 60 s, so no
+second endpoint could complete the binding reads and the
+quorum could never form, although blockstream.info bound
+the set fully and rbitcoin.space agreed on stats, UTXO
+set, tip, and block ancestry. A transport failure in the
+binding reads now downgrades that endpoint to
+agreement-only (its light reads still had to be
+internally consistent; a 404 or any validation failure
+still kills the endpoint), readiness requires a quorum
+agreeing plus at least one fully bound view of the
+agreed set (`bound_sources`, re-derived by the
+preflight, which also surfaces `endpoint_errors`), and
+agreement with no bound view never reads ready. The
+assurance is unchanged: the binding proofs are
+cryptographic given the ancestry hash both endpoints
+confirmed, so an invented set still needs two endpoints
+to list it. Live check 2026-12-15: preflight exits 0,
+`ready_for_wp5: true` -- both wallets 241,111 confirmed
+sats in one bound UTXO each, blockstream.info bound,
+rbitcoin.space agreeing (tip 335238 both), mempool.space
+timed out. WP5 itself has not started; the next step is
+the on-chain acceptance run.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
@@ -1325,7 +1355,9 @@ its own records.
 
 ### WP5 — End-to-end acceptance run on Signet
 
-**Status: not run (blocked on WP1 faucet coins); funding PSBT
+**Status: not run yet, no longer blocked -- coins landed
+2026-12-14 and the corroborated preflight exits 0
+(2026-12-15, see WP4); funding PSBT
 builder done 2026-12-13 (`sfd-vault/src/tx.rs::funding_psbt`, 5
 tests — 41 Rust total, clippy + fmt clean).** The unsigned funding
 transaction is built offline as a BIP 174 PSBT: user inputs first,

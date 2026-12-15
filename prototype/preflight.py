@@ -35,9 +35,17 @@
 #                 Readiness also re-derives corroboration:
 #                 "sources" must name at least
 #                 MIN_CORROBORATING_SOURCES known endpoints (the
-#                 two-of-three quorum), so lone-endpoint figures
+#                 two-of-three quorum) and "bound_sources" at
+#                 least one of them that completed the binding
+#                 reads, so lone-endpoint figures
 #                 at the full need report their balance but do
-#                 not pass. (Figures for the
+#                 not pass, and neither does agreement between
+#                 endpoints none of which bound the set. The
+#                 per-wallet "endpoint_errors" travel in the
+#                 detail: a not-ready verdict that hid why the
+#                 other endpoints did not answer (2026-12-15:
+#                 mempool.space timing out, rbitcoin.space /tx/*
+#                 hanging) left the operator blind. (Figures for the
 #                 same address in both roles, from an invented
 #                 source, hiding a lower endpoint figure behind a
 #                 higher confirmed, or standing on one endpoint
@@ -208,6 +216,31 @@ def check_funding(utxo_status=chainview.utxo_status):
             shortfall = w["shortfall_sats"]
             sources = w.get("sources")
             tips = w.get("tip_heights")
+            bound_sources = w.get("bound_sources")
+            endpoint_errors = w.get("endpoint_errors")
+            # Bound counts are either the full proofs for the
+            # reported set (the conservative source completed the
+            # binding reads) or all zero with no bound source at
+            # all (agreement only -- reported, never ready). A
+            # partial count, or counts claimed with no bound
+            # source, is a view no chain read produces.
+            count_keys = ("utxos_bound", "utxo_inclusions_bound",
+                          "utxos_unspent_bound",
+                          "utxos_mature_bound", "utxos_final_bound",
+                          "utxos_value_bound",
+                          "utxos_spend_shape_bound")
+            counts_full = \
+                w.get("utxo_inclusions_bound") \
+                == len(confirmed_utxos) \
+                and w.get("utxos_final_bound") \
+                == len(confirmed_utxos) \
+                and all(_is_int(w.get(k), 0, chainview.MAX_UTXOS)
+                        and w[k] >= len(confirmed_utxos)
+                        + len(mempool_utxos)
+                        for k in count_keys
+                        if k not in ("utxo_inclusions_bound",
+                                     "utxos_final_bound"))
+            counts_none = all(w.get(k) == 0 for k in count_keys)
             if not _is_int(confirmed, 0, chainview.MAX_MONEY_SATS) \
                     or confirmed != sum(
                         u["value_sats"] for u in confirmed_utxos) \
@@ -235,31 +268,16 @@ def check_funding(utxo_status=chainview.utxo_status):
                     or any(u["block_height"] > t
                            for u in confirmed_utxos
                            for t in tips.values()) \
-                    or w.get("utxo_inclusions_bound") \
-                    != len(confirmed_utxos) \
-                    or not _is_int(w.get("utxos_bound"), 0,
-                                   chainview.MAX_UTXOS) \
-                    or w["utxos_bound"] < len(confirmed_utxos) \
-                    + len(mempool_utxos) \
-                    or not _is_int(w.get("utxos_unspent_bound"), 0,
-                                   chainview.MAX_UTXOS) \
-                    or w["utxos_unspent_bound"] \
-                    < len(confirmed_utxos) + len(mempool_utxos) \
-                    or not _is_int(w.get("utxos_mature_bound"), 0,
-                                   chainview.MAX_UTXOS) \
-                    or w["utxos_mature_bound"] \
-                    < len(confirmed_utxos) + len(mempool_utxos) \
-                    or w.get("utxos_final_bound") \
-                    != len(confirmed_utxos) \
-                    or not _is_int(w.get("utxos_value_bound"), 0,
-                                   chainview.MAX_UTXOS) \
-                    or w["utxos_value_bound"] \
-                    < len(confirmed_utxos) + len(mempool_utxos) \
-                    or not _is_int(
-                        w.get("utxos_spend_shape_bound"), 0,
-                        chainview.MAX_UTXOS) \
-                    or w["utxos_spend_shape_bound"] \
-                    < len(confirmed_utxos) + len(mempool_utxos):
+                    or not isinstance(bound_sources, list) \
+                    or len(bound_sources) != len(set(bound_sources)) \
+                    or not set(bound_sources) <= set(sources) \
+                    or not isinstance(endpoint_errors, list) \
+                    or len(endpoint_errors) > 16 \
+                    or any(not isinstance(e, str) or len(e) > 512
+                           for e in endpoint_errors) \
+                    or not (counts_full and bound_sources
+                            and w.get("source") in bound_sources
+                            or counts_none and not bound_sources):
                 raise ValueError(f"inconsistent figures for {name}")
             detail[name] = {"address": w["address"],
                             "confirmed_sats": confirmed,
@@ -281,6 +299,9 @@ def check_funding(utxo_status=chainview.utxo_status):
                             "shortfall_sats": shortfall,
                             "source": w["source"],
                             "sources": dict(sources),
+                            "bound_sources": list(bound_sources),
+                            "endpoint_errors":
+                                list(endpoint_errors),
                             "tip_heights": dict(tips)}
         chainview._check_block_identity(
             identity_records, "both wallets' confirmed utxos")
@@ -289,6 +310,7 @@ def check_funding(utxo_status=chainview.utxo_status):
     ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS
                 and len(w["sources"])
                 >= chainview.MIN_CORROBORATING_SOURCES
+                and w["bound_sources"]
                 for w in detail.values())
     return _check("funding", ready, detail)
 

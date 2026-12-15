@@ -27,13 +27,19 @@ answer or any disagreement does not. Every read carries an
 explicit User-Agent (`sfd-prototype/0.1 (Signet chain view)`):
 rbitcoin.space answers HTTP 403 to urllib's default
 Python-urllib agent and 200 to an identified client
-(2026-12-15). As of 2026-12-15 both wallets hold exactly
-241,111 confirmed sats each (faucet distribution confirmed in
-Signet block 335210); after the User-Agent fix,
-blockstream.info and rbitcoin.space both answer tip 335228
-through the chain view, but a full preflight re-run exceeded
-its 180 s bound on mempool.space retry timeouts, so the
-corroborated verdict is not yet re-confirmed. Everything else
+(2026-12-15). An endpoint whose binding routes (`/tx/*`) fail
+in transport still corroborates by agreement -- rbitcoin.space
+serves address/utxo/tip/block-height but its `/tx/*` routes
+hang (2026-12-15) -- provided at least one quorum member
+completed the binding reads (`bound_sources`); agreement with
+no bound view never reads ready, and the funding detail names
+every `endpoint_errors` entry. As of 2026-12-15 both wallets
+hold exactly 241,111 confirmed sats each (faucet distribution
+confirmed in Signet block 335210) and the full preflight exits
+0 (`ready_for_wp5: true`, tip 335238: blockstream.info bound,
+rbitcoin.space agreeing, mempool.space timed out). Note the
+run takes ~200 s while mempool.space and the rbitcoin.space
+binding routes time out through their retries. Everything else
 is green.
 
 ## 1. Environment (WP1)
@@ -148,8 +154,9 @@ refused explicitly.
 
 ## 5. On-chain acceptance (WP5/WP6, **PENDING**)
 
-Coins landed (§2); blocked on a corroborated chain view (preflight
-exit 0 -- see §0). When preflight exits 0: fund both
+Coins landed (§2) and the corroborated chain view is green
+(preflight exit 0, 2026-12-15 -- see §0); the acceptance run
+itself is the next step. Fund both
 vaults from the two wallets, settle both on one oracle round,
 compare on-chain payouts with `simulate.py` (tolerance 1 satoshi
 plus documented fees), verify every txid through the public API,

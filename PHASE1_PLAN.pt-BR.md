@@ -1457,6 +1457,42 @@ do limite de 180 s nos timeouts de retry do
 mempool.space e não foi repetida, então prontidão
 corroborada ainda não é afirmada e o WP5 não começou.
 
+Corroboração por concordância mais uma visão vinculada
+entregue em 2026-12-15 (mais 2 testes WP4, 103 no
+total): o preflight completo então rodou e ainda saiu
+com código 3 e uma só fonte -- e escondia o motivo,
+porque o detalhe de financiamento descartava
+`endpoint_errors`. A sondagem mostrou o mempool.space
+dando timeout em toda leitura e o rbitcoin.space
+respondendo address/utxo/tip/block-height em menos de
+um segundo enquanto toda rota `/tx/*` travava além de
+15 s e além de 60 s, ou seja, nenhum segundo endpoint
+conseguia completar as leituras de vínculo e o quórum
+nunca se formava, embora o blockstream.info vinculasse
+o conjunto por completo e o rbitcoin.space concordasse
+em estatísticas, conjunto de UTXOs, ponta e ancestralidade
+do bloco. Uma falha de transporte nas leituras de
+vínculo agora rebaixa esse endpoint a somente
+concordância (as leituras leves dele ainda precisaram
+ser internamente consistentes; um 404 ou qualquer falha
+de validação ainda elimina o endpoint), a prontidão
+exige quórum concordando mais pelo menos uma visão
+totalmente vinculada do conjunto concordado
+(`bound_sources`, re-derivado pelo preflight, que
+também expõe `endpoint_errors`), e concordância sem
+nenhuma visão vinculada nunca lê pronta. A garantia não
+muda: as provas de vínculo são criptográficas dado o
+hash de ancestralidade que ambos os endpoints
+confirmaram, então um conjunto inventado ainda precisa
+de dois endpoints listando-o. Checagem ao vivo em
+2026-12-15: o preflight sai com código 0,
+`ready_for_wp5: true` -- ambas as carteiras com 241.111
+sats confirmados em um UTXO vinculado cada,
+blockstream.info vinculado, rbitcoin.space concordando
+(ponta 335238 em ambos), mempool.space em timeout. O
+WP5 em si ainda não começou; o próximo passo é a
+execução de aceite on-chain.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),
@@ -1473,7 +1509,9 @@ partir dos próprios registros.
 
 ### WP5 — Execução de aceite de ponta a ponta na Signet
 
-**Estado: não executado (bloqueado nas moedas da faucet do WP1);
+**Estado: ainda não executado, sem bloqueio -- as moedas
+chegaram em 2026-12-14 e o preflight corroborado sai com
+código 0 (2026-12-15, ver WP4);
 construtor do PSBT de financiamento concluído em 2026-12-13
 (`sfd-vault/src/tx.rs::funding_psbt`, 5 testes; transação de
 reembolso `tx.rs::refund_tx` + `sign_refund_tx`, 4 testes — 45

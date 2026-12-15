@@ -1238,7 +1238,11 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     Readiness requires
     a quorum of MIN_CORROBORATING_SOURCES endpoints to answer and
     every answering endpoint to agree on the confirmed
-    set exactly -- a lone
+    set exactly, with at least one of them having completed the
+    binding reads for that set ("bound_sources"): an endpoint
+    whose binding routes fail in transport (rbitcoin.space /tx/*
+    hangs, 2026-12-15) still corroborates by agreement, but
+    agreement with no bound view, a lone
     or disagreeing answer still reports the conservative
     (lowest-sum) set, but never reads ready. Mempool UTXOs are
     the intersection of what answering endpoints see and never
@@ -1292,23 +1296,76 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
                 fetch, base, label,
                 [(u["block_height"], u["block_hash"])
                  for u in utxos["confirmed"]])
+        except Exception as exc:  # network, HTTP, JSON, shape
+            errors.append(f"{label}: {exc}")
+            continue
+        # Binding reads (/tx/<txid>/hex, merkle proof, header,
+        # outspends, prevout hexes) are the expensive half, and an
+        # endpoint can serve the light reads while its tx routes
+        # hang: rbitcoin.space answers address/utxo/tip/block-height
+        # in under a second but /tx/* timed out at 15 s and at 60 s
+        # (2026-12-15), so requiring every quorum member to bind
+        # made corroboration wait on routes one endpoint does not
+        # serve. A transport failure here downgrades this endpoint
+        # to agreement-only -- its stats, UTXO set, tip, and block
+        # ancestry above still had to be internally consistent --
+        # while a validation failure (the endpoint's own tx data
+        # contradicting its UTXO list) still kills the endpoint.
+        # Readiness below requires at least one fully bound view of
+        # the agreed set: the binding proofs are cryptographic
+        # (raw tx hashes to the txid, merkle proof folds to the
+        # header whose hash both endpoints' ancestry confirmed),
+        # so one bound source plus one independent agreeing source
+        # is the same two-source assurance as two bound sources;
+        # an invented set still needs both endpoints to list it.
+        try:
             bound = _bind_utxos(utxos, address, fetch, base, tip)
             views.append({"source": label, "utxos": utxos,
                           "confirmed_sats": total,
-                          "tip_height": tip, **bound})
-        except Exception as exc:  # network, HTTP, JSON, shape
-            errors.append(f"{label}: {exc}")
+                          "tip_height": tip, "bound": True, **bound})
+        except Exception as exc:
+            # _is_transient_fetch_error is the exact split: timeouts,
+            # resets, and HTTP 429/5xx downgrade; a 404 or any other
+            # answer (HTTPError is an OSError subclass, so a plain
+            # OSError check would downgrade answers too) and every
+            # validation failure kill the endpoint.
+            if not _is_transient_fetch_error(exc):
+                errors.append(f"{label}: {exc}")
+                continue
+            errors.append(
+                f"{label}: binding reads unavailable ({exc}); "
+                f"agreement only")
+            views.append({"source": label, "utxos": utxos,
+                          "confirmed_sats": total,
+                          "tip_height": tip, "bound": False,
+                          "utxos_bound": 0,
+                          "utxo_inclusions_bound": 0,
+                          "utxos_unspent_bound": 0,
+                          "utxos_mature_bound": 0,
+                          "utxos_final_bound": 0,
+                          "utxos_value_bound": 0,
+                          "utxos_spend_shape_bound": 0})
     if not views:
         raise ChainViewError(
             f"no Signet API answered utxos for {address} "
             f"({'; '.join(errors)})")
-    conservative = min(views, key=lambda v: v["confirmed_sats"])
+    # Lowest confirmed sum wins; on a tie the fully bound view is
+    # the conservative one, so the reported bound counts are the
+    # proofs actually checked for the reported set.
+    conservative = min(views, key=lambda v: (v["confirmed_sats"],
+                                             not v["bound"]))
     agree = all(v["utxos"]["confirmed"]
                 == views[0]["utxos"]["confirmed"] for v in views)
+    bound_sources = [v["source"] for v in views if v["bound"]]
     corroborated = agree \
-        and len(views) >= MIN_CORROBORATING_SOURCES
+        and len(views) >= MIN_CORROBORATING_SOURCES \
+        and bool(bound_sources)
     if not agree:
         errors.append("endpoints disagree on the confirmed utxo set")
+    elif not bound_sources:
+        errors.append(
+            "no endpoint completed the binding reads; agreement "
+            "without one bound view never reads ready")
     mempool_sets = [{(u["txid"], u["vout"]): u
                      for u in v["utxos"]["mempool"]} for v in views]
     common = set(mempool_sets[0])
@@ -1340,6 +1397,7 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
         "utxos_spend_shape_bound":
             conservative["utxos_spend_shape_bound"],
         "corroborated": corroborated,
+        "bound_sources": bound_sources,
         "endpoint_errors": errors,
         "ready": corroborated and confirmed_sats >= FUNDING_NEED_SATS,
     }
