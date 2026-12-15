@@ -158,14 +158,24 @@ Coins landed (§2) and the corroborated chain view is green
 (preflight exit 0, 2026-12-15 -- see §0). Acceptance started
 2026-12-15: SATUSD funding tx
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
-verified (P0 44,609.87, mint US$ 49.56, 111,096 sats/side)
-and broadcast 2026-12-15 07:35 -03 via blockstream.info
-(recorded in state, already-known false); the bound
-corroborated read saw it in the mempool, unconfirmed, so
-`confirm-funding` is the next step once a block lands. Never
+verified (P0 44,609.87, mint US$ 49.56, 111,096 sats/side),
+broadcast 2026-12-15 07:35 -03 via blockstream.info
+(recorded in state, already-known false) and confirmed in
+Signet block 335263 (`confirm-funding`, three sources
+agreeing). Never
 trust /tx/<txid>/status alone for broadcast: it
 answers confirmed:false for nonexistent txids too. SATEUR
-setup follows against the funding change once it confirms.
+was then built against the funding change (129,815 sats per
+side -- a first attempt asserting 129,915 passed setup,
+signing and record-funding and was rejected by the network
+at broadcast, so setup now verifies each UTXO spec on chain
+before building, and `wp5.py discard` recovers a
+never-broadcast setup): P0 BTC/EUR 42,139.01, mint EUR 50.56,
+119,983 sats/side, funding txid
+03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776
+broadcast via blockstream.info, in the mempool on the bound
+read; `confirm-funding --currency EUR` is the next step once
+a block lands, then settle both on one oracle round.
 
 Driver (2026-12-15, `prototype/wp5.py` +
 `sfd-vault/src/bin/wp5_setup.rs`): the design-rate scale
@@ -188,11 +198,19 @@ python3 wp5.py setup --currency USD --p0-cents <twap> \
     --user-utxo <txid:vout:value:script> --hp-utxo <...> \
     --user-change-script <hex> --hp-change-script <hex>
 # state, keys, announcement, setup file: ~/.config/sfd-wp5-run (0600)
+# setup first verifies both UTXO specs on chain (bound
+# corroborated read: prev tx confirmed, that vout paying exactly
+# the asserted script/value, unspent) -- never copy a UTXO value
+# by hand from a tx hex/explorer: a value wrong by 100 sats
+# signs fine and only fails at broadcast
 # a refused setup (e.g. UTXO below collateral + fee share)
 # removes the per-vault files it created, so fix the input and
 # re-run setup; orphaned partial-setup files refuse by name --
 # inspect/remove them by hand, never overwrite a nonce whose
 # announcement may already have been shared
+# a built setup that was never broadcast (wrong input, stale
+# price) is recovered explicitly, never by hand-editing state:
+python3 wp5.py discard --currency EUR   # refuses once broadcast
 python3 wp5.py status   # read-only summary + next operator step;
 # allowlisted fields only -- never prints tx hex, the funding
 # PSBT, scripts or the attestation secret held in state.json, so

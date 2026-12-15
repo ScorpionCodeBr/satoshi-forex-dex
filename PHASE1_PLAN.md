@@ -1475,10 +1475,36 @@ recorded or broadcast yet -- so fixing the input and
 retrying builds the vault with a fresh nonce; orphaned
 partial-setup files from an interrupted run refuse by name
 instead of being silently overwritten, since that
-announcement may already have been shared (20 WP5 tests).
+announcement may already have been shared. The funding UTXO
+spec itself was still operator-asserted, and every gate
+verified against the assertion: building SATEUR against the
+SATUSD change with the value misread by 100 sats (129,915
+asserted, 129,815 on chain) passed setup, both wallet
+signatures and `record-funding`, and only the network rejected
+it at broadcast (`mempool-script-verify-flag-failed` -- the
+wallets had signed the BIP 143 sighash over the wrong amount),
+stranding a vault that setup then refused to replace
+(reproduced 2026-12-15). Setup now proves each UTXO spec on
+chain first (bound corroborated read: previous tx confirmed,
+output at that vout paying exactly the asserted script and
+value, still unspent) before any per-vault file exists, and
+`wp5.py discard` is the explicit recovery for a
+never-broadcast setup (removes record + nonce/announcement/
+setup files; refuses once a broadcast is recorded, since that
+funding may still confirm) (21 WP5 tests). Live 2026-12-15:
+SATUSD funding confirmed in Signet block 335263
+(`confirm-funding`, 1 confirmation, three sources agreeing);
+the bad SATEUR setup was discarded, the wrong-value setup then
+refused on the chain check, and SATEUR was rebuilt at attested
+BTC/EUR 42,139.01 (mint EUR 50.56, 119,983 sats/side, vault
+1f695c50...e400d5) against the verified 129,815-sat change
+UTXOs, signed by both wallets, verified by `record-funding`
+and broadcast via blockstream.info (funding txid
+03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776,
+already-known false; bound read sees it in the mempool,
+`confirm-funding` refuses until a block lands).
 Next:
-broadcast, confirm-funding, build SATEUR against
-the funding change, settle
+confirm-funding EUR, settle
 both on one oracle round, confirm-cet each, WP6 cross check,
 manual roll.
 The refund transaction is also built 2026-12-13

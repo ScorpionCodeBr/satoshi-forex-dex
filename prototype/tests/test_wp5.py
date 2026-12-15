@@ -19,6 +19,11 @@ HP_SCRIPT = "0014" + "22" * 20
 ORACLE_SECRET = (7).to_bytes(32, "big")
 
 
+def _ready_read(*args, **kwargs):
+    """Stand-in bound chain read: UTXO confirmed/unspent/exact."""
+    return {"ready": True}
+
+
 class ScaledMintTests(unittest.TestCase):
     def test_design_rate_reproduces_prototype_scale(self):
         # At the design rates the scaled mint is the plan's
@@ -67,7 +72,7 @@ class SetupCompleteTests(unittest.TestCase):
             hp_utxo=f"{'bb' * 32}:1:241111:{HP_SCRIPT}",
             user_change_script=USER_SCRIPT,
             hp_change_script=HP_SCRIPT,
-            created_at=self.created, oracle_secret=ORACLE_SECRET)
+            created_at=self.created, oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -115,7 +120,7 @@ class SetupCompleteTests(unittest.TestCase):
                 hp_utxo=f"{'dd' * 32}:1:241111:{HP_SCRIPT}",
                 user_change_script=USER_SCRIPT,
                 hp_change_script=HP_SCRIPT,
-                created_at=self.created, oracle_secret=ORACLE_SECRET)
+                created_at=self.created, oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
         for name in ("oracle-nonce-eur.key", "announcement-eur.json",
                      "setup-eur.bin"):
             self.assertFalse((self.run_dir / name).exists(), name)
@@ -127,7 +132,7 @@ class SetupCompleteTests(unittest.TestCase):
             hp_utxo=f"{'dd' * 32}:1:241111:{HP_SCRIPT}",
             user_change_script=USER_SCRIPT,
             hp_change_script=HP_SCRIPT,
-            created_at=self.created, oracle_secret=ORACLE_SECRET)
+            created_at=self.created, oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
         self.assertEqual(record["status"],
                          "setup-built-not-broadcast")
         # Orphans from an interrupted/older run (files, no vault
@@ -144,7 +149,7 @@ class SetupCompleteTests(unittest.TestCase):
                 hp_utxo=f"{'bb' * 32}:1:241111:{HP_SCRIPT}",
                 user_change_script=USER_SCRIPT,
                 hp_change_script=HP_SCRIPT,
-                created_at=self.created, oracle_secret=ORACLE_SECRET)
+                created_at=self.created, oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
         self.assertEqual(
             (orphan_dir / "oracle-nonce-usd.key").read_text(), "00\n")
 
@@ -156,7 +161,73 @@ class SetupCompleteTests(unittest.TestCase):
                 hp_utxo=f"{'bb' * 32}:1:241111:{HP_SCRIPT}",
                 user_change_script=USER_SCRIPT,
                 hp_change_script=HP_SCRIPT,
-                created_at=self.created, oracle_secret=ORACLE_SECRET)
+                created_at=self.created, oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
+
+    def test_setup_verifies_utxos_on_chain_and_discard_recovers(self):
+        # The UTXO spec is operator-asserted and every later gate
+        # verifies against the assertion, so a value wrong by
+        # 100 sats passed setup/signing/record-funding and was
+        # only rejected by the network at broadcast (2026-12-15,
+        # SATEUR against the SATUSD change), stranding the vault:
+        # setup refused a duplicate and recovery meant hand-
+        # editing state. Setup now proves each spec on chain
+        # (confirmed, exact script/value, unspent) before any
+        # per-vault file exists, and discard is the explicit
+        # recovery for a never-broadcast setup -- never after a
+        # broadcast is recorded.
+        import json
+        seen = []
+
+        def not_ready(txid, require_unspent_vout=None,
+                      expected_output=None):
+            seen.append((txid, require_unspent_vout,
+                         expected_output))
+            return {"ready": False, "corroborated": True,
+                    "status": {"confirmed": True},
+                    "endpoint_errors": {}}
+
+        with self.assertRaisesRegex(wp5.Wp5Error, "user UTXO"):
+            wp5.setup_vault(
+                self.run_dir, currency="EUR", p0_cents=4_146_623,
+                user_utxo=f"{'cc' * 32}:0:129915:{USER_SCRIPT}",
+                hp_utxo=f"{'dd' * 32}:1:241111:{HP_SCRIPT}",
+                user_change_script=USER_SCRIPT,
+                hp_change_script=HP_SCRIPT,
+                created_at=self.created, oracle_secret=ORACLE_SECRET,
+                tx_status_fn=not_ready)
+        self.assertEqual(seen, [("cc" * 32, 0,
+                                 (0, USER_SCRIPT, 129915))])
+        for name in ("oracle-nonce-eur.key", "announcement-eur.json",
+                     "setup-eur.bin"):
+            self.assertFalse((self.run_dir / name).exists(), name)
+        # A built-but-never-broadcast vault discards cleanly and
+        # setup can then be redone; a broadcast one refuses.
+        result = wp5.discard_vault(self.run_dir, currency="USD")
+        self.assertEqual(result["discarded_status"],
+                         "setup-built-not-broadcast")
+        self.assertEqual(sorted(result["removed_files"]),
+                         ["announcement-usd.json",
+                          "oracle-nonce-usd.key", "setup-usd.bin"])
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertNotIn("USD", state["vaults"])
+        record = wp5.setup_vault(
+            self.run_dir, currency="USD", p0_cents=4_477_543,
+            user_utxo=f"{'aa' * 32}:0:241111:{USER_SCRIPT}",
+            hp_utxo=f"{'bb' * 32}:1:241111:{HP_SCRIPT}",
+            user_change_script=USER_SCRIPT,
+            hp_change_script=HP_SCRIPT,
+            created_at=self.created, oracle_secret=ORACLE_SECRET,
+            tx_status_fn=_ready_read)
+        self.assertEqual(record["status"],
+                         "setup-built-not-broadcast")
+        state = json.loads((self.run_dir / "state.json").read_text())
+        state["vaults"]["USD"]["status"] = \
+            "funding-verified-awaiting-broadcast"
+        state["vaults"]["USD"]["funding_broadcast_at"] = 1
+        (self.run_dir / "state.json").write_text(json.dumps(state))
+        with self.assertRaisesRegex(wp5.Wp5Error, "cannot be discarded"):
+            wp5.discard_vault(self.run_dir, currency="USD")
+        self.assertTrue((self.run_dir / "setup-usd.bin").exists())
 
     def _mark_status(self, status):
         import json

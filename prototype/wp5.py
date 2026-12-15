@@ -163,10 +163,53 @@ def _save_state(state_path, state):
     os.replace(tmp, state_path)
 
 
+def _verify_utxo_on_chain(spec, what, tx_status_fn):
+    """Bound corroborated read of one funding UTXO spec.
+
+    The UTXO spec (txid:vout:value:script) is operator-asserted,
+    and every later gate verifies against that assertion: the
+    PSBT carries the asserted value, the wallets sign the BIP 143
+    sighash over it, and `record-funding` checks the finalized
+    tx against the setup built from it. A value wrong by even
+    100 sats therefore passes setup, signing and record-funding
+    and is only rejected by the network at broadcast
+    (mempool-script-verify-flag-failed, reproduced 2026-12-15
+    building SATEUR against the SATUSD change: 129,915 asserted,
+    129,815 on chain), stranding a vault whose funding can never
+    broadcast. So setup first proves each spec against the chain:
+    the previous transaction confirmed, its output at that vout
+    paying exactly the asserted script and value, and that output
+    still unspent."""
+    prev_txid, prev_vout, value, script = _parse_utxo_spec(spec, what)
+    read = tx_status_fn or chainview.tx_status
+    try:
+        view = read(prev_txid, require_unspent_vout=prev_vout,
+                    expected_output=(prev_vout, script, value))
+    except chainview.ChainViewError as exc:
+        raise Wp5Error(
+            f"{what} UTXO {spec!r} does not verify on chain: "
+            f"{exc}") from exc
+    if not view.get("ready"):
+        raise Wp5Error(
+            f"{what} UTXO {spec!r} is not a confirmed, unspent "
+            "output paying the asserted script and value on the "
+            "corroborated view (confirmed="
+            f"{view.get('status', {}).get('confirmed')}, "
+            f"corroborated={view.get('corroborated')}, "
+            f"errors={view.get('endpoint_errors')}); refusing to "
+            "build a setup against an unverified UTXO -- check "
+            "the value/script against the chain view, not by hand")
+
+
 def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 user_change_script, hp_change_script,
-                created_at=None, oracle_secret=None):
-    """Build one vault's setup and record it in run_dir/state.json."""
+                created_at=None, oracle_secret=None,
+                tx_status_fn=None):
+    """Build one vault's setup and record it in run_dir/state.json.
+
+    Both funding UTXO specs are verified on chain first
+    (`_verify_utxo_on_chain`); a spec the chain does not confirm
+    exactly refuses before any nonce/announcement file exists."""
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_path = run_dir / "state.json"
@@ -191,6 +234,8 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             f"orphaned partial {currency} setup files {orphans} "
             f"in {run_dir} with no vault in state; inspect and "
             "remove them manually before retrying setup")
+    _verify_utxo_on_chain(user_utxo, "user", tx_status_fn)
+    _verify_utxo_on_chain(hp_utxo, "hp", tx_status_fn)
     created_at = int(time.time()) if created_at is None else created_at
     mint, collateral = scaled_mint(p0_cents, currency)
     keys = _ensure_party_keys(run_dir)
@@ -273,6 +318,54 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
     return record
 
 
+def discard_vault(run_dir, *, currency):
+    """Discard a vault whose funding was never broadcast.
+
+    A setup built against a wrong input (or at a stale price)
+    could not be replaced: setup refuses a duplicate, and the
+    only recovery was hand-editing state.json and deleting the
+    nonce/announcement/setup files -- exactly the files whose
+    careless deletion the orphan check guards. Discard is the
+    explicit recovery, and it is narrow: only a vault still
+    `setup-built-not-broadcast`, or `funding-verified-awaiting-
+    broadcast` with no broadcast recorded, may go. Once a
+    broadcast is recorded the funding may still confirm, and
+    discarding would orphan a live vault and destroy the oracle
+    nonce its CET grid needs; that refuses. The per-vault files
+    are removed with the record (the announcement may have been
+    shared, but with the nonce secret destroyed it can never be
+    attested under); party keys stay, they are reused."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    if record.get("funding_broadcast_at") or record.get(
+            "status") not in ("setup-built-not-broadcast",
+                              "funding-verified-awaiting-broadcast"):
+        raise Wp5Error(
+            f"{currency} vault cannot be discarded (status "
+            f"{record.get('status')}, funding broadcast "
+            f"{'recorded' if record.get('funding_broadcast_at') else 'not recorded'}); "
+            "only a never-broadcast setup may be discarded -- a "
+            "broadcast funding may still confirm")
+    del state["vaults"][currency]
+    _save_state(state_path, state)
+    removed = []
+    for name in (f"oracle-nonce-{currency.lower()}.key",
+                 f"announcement-{currency.lower()}.json",
+                 f"setup-{currency.lower()}.bin"):
+        path = run_dir / name
+        if path.exists():
+            path.unlink()
+            removed.append(name)
+    return {"currency": currency, "discarded_status":
+            record.get("status"), "vault_id": record.get("vault_id"),
+            "funding_txid": record.get("funding_txid"),
+            "removed_files": removed}
+
+
 def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
                    hp_utxo=None, user_change_script=None,
                    hp_change_script=None):
@@ -333,7 +426,7 @@ def _parse_utxo_spec(spec, what):
     parts = str(spec).split(":")
     if len(parts) != 4 or len(parts[0]) != 64 \
             or not parts[1].isdigit() or not parts[2].isdigit():
-        raise Wp5Error(f"recorded {what} UTXO is malformed: {spec!r}")
+        raise Wp5Error(f"{what} UTXO spec is malformed: {spec!r}")
     return parts[0], int(parts[1]), int(parts[2]), parts[3]
 
 
@@ -942,6 +1035,11 @@ def main(argv=None):
     s.add_argument("--hp-utxo", required=True)
     s.add_argument("--user-change-script", required=True)
     s.add_argument("--hp-change-script", required=True)
+    d = sub.add_parser(
+        "discard",
+        help="discard a never-broadcast vault setup (wrong input/"
+             "stale price recovery; refuses once broadcast)")
+    d.add_argument("--currency", choices=["USD", "EUR"], required=True)
     r = sub.add_parser("record-funding",
                        help="verify + record signed funding tx "
                             "(pre-broadcast gate)")
@@ -992,6 +1090,9 @@ def main(argv=None):
                 hp_utxo=args.hp_utxo,
                 user_change_script=args.user_change_script,
                 hp_change_script=args.hp_change_script)
+        elif args.cmd == "discard":
+            result = discard_vault(args.run_dir,
+                                   currency=args.currency)
         elif args.cmd == "record-funding":
             result = record_funding(
                 args.run_dir, currency=args.currency,

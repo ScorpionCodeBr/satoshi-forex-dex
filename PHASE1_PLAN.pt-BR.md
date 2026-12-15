@@ -1645,12 +1645,40 @@ setup que falha agora remove os arquivos por cofre que criou
 corrigir a entrada e tentar de novo constrói o cofre com um
 nonce novo; arquivos órfãos de um setup parcial interrompido
 recusam pelo nome em vez de serem sobrescritos em silêncio,
-já que esse announcement pode já ter sido compartilhado (20
-testes WP5).
+já que esse announcement pode já ter sido compartilhado. A
+própria especificação do UTXO de financiamento ainda era
+assertada pelo operador, e todo gate verificava contra a
+asserção: construir o SATEUR contra o troco do SATUSD com o
+valor lido errado por 100 sats (129.915 assertados, 129.815
+na chain) passou pelo setup, pelas duas assinaturas das
+carteiras e pelo `record-funding`, e só a rede o rejeitou na
+transmissão (`mempool-script-verify-flag-failed` -- as
+carteiras tinham assinado o sighash BIP 143 sobre o valor
+errado), encalhando um cofre que o setup então recusava
+substituir (reproduzido em 2026-12-15). O setup agora prova
+cada especificação de UTXO na chain primeiro (leitura
+vinculada e corroborada: tx anterior confirmada, saída
+naquele vout pagando exatamente o script e o valor
+assertados, ainda não gasta) antes de qualquer arquivo por
+cofre existir, e o `wp5.py discard` é a recuperação explícita
+para um setup nunca transmitido (remove registro + arquivos
+de nonce/announcement/setup; recusa depois que uma
+transmissão é registrada, já que esse financiamento ainda
+pode confirmar) (21 testes WP5). Ao vivo em 2026-12-15:
+financiamento do SATUSD confirmado no bloco Signet 335263
+(`confirm-funding`, 1 confirmação, três fontes concordando);
+o setup ruim do SATEUR foi descartado, o setup com valor
+errado então recusou na checagem de chain, e o SATEUR foi
+reconstruído a BTC/EUR 42.139,01 atestado (mint EUR 50,56,
+119.983 sats/lado, cofre 1f695c50...e400d5) contra os UTXOs
+de troco verificados de 129.815 sats, assinado pelas duas
+carteiras, verificado pelo `record-funding` e transmitido via
+blockstream.info (txid de financiamento
+03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776,
+already-known false; a leitura vinculada o vê na mempool, o
+`confirm-funding` recusa até um bloco pousar).
 Próximo:
-transmitir, confirm-funding, construir o SATEUR contra o
-troco do
-financiamento, liquidar os dois numa rodada do oráculo,
+confirm-funding EUR, liquidar os dois numa rodada do oráculo,
 confirm-cet em cada um, cross
 check WP6, roll manual. A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.
