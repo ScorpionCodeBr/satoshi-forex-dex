@@ -843,6 +843,36 @@ class DkgOperator:
                 f"{self.operator_id}")
         key_share = frost.KeyShare(self.operator_id, secret,
                                    group_point, verification)
+        # Every participant's verification share is public: it is
+        # the qualified dealers' commitment evaluations at that
+        # id, with the same even-y flip as the group key. Any
+        # operator (or coordinator) can therefore check FROST /
+        # attestation shares per signer -- identifiable abort --
+        # from broadcasts alone, without trusting the signer to
+        # state its own verification share.
+        # Sum commitments per coefficient first (C_j = sum over
+        # qualified dealers), then evaluate that one polynomial
+        # of points at each id: identical points, far fewer
+        # scalar multiplications than evaluating every dealer
+        # at every id.
+        coeff_points = []
+        for j in range(self.threshold):
+            point = None
+            for dealer in qualified:
+                point = frost._point_add(
+                    point, self._commitments[dealer][j])
+            coeff_points.append(point)
+        verification_shares = {}
+        for i in ids:
+            point = None
+            for j, c_point in enumerate(coeff_points):
+                if c_point is not None:
+                    point = frost._point_add(
+                        point, frost._point_mul(pow(i, j, _N),
+                                                 c_point))
+            if flip != 1 and point is not None:
+                point = (point[0], (-point[1]) % _P)
+            verification_shares[str(i)] = _encode_point(point)
         transcript = {
             "threshold": self.threshold,
             "participants": self.participants,
@@ -857,6 +887,8 @@ class DkgOperator:
                                 key=lambda r: (r["complainer"],
                                                r["dealer"]))],
             "equivocations": list(self.equivocations),
+            "group_pubkey": group_point[0].to_bytes(32, "big").hex(),
+            "verification_shares": verification_shares,
         }
         self._final = (key_share, transcript)
         return self._final

@@ -2666,6 +2666,45 @@ WP5/WP6 on chain plus a second operator repeating them.
   event-nonce DKGs plus announcement signing onto this
   per-operator state end to end, and the stress-tier booking
   rule. 15 new tests.
+- Phase 2 tier operator end to end (2026-12-15): the wiring
+  item above is done (new `prototype/oracle/tier_operator.py`),
+  so no object holds another operator's secret anywhere in the
+  tier lifecycle. Each operator runs the tier-key DKG once per
+  key epoch over transport and reuses that key share across
+  events; per event it runs a fresh event-nonce DKG whose
+  session context binds the full event terms and its finalized
+  tier pubkey, then builds the announcement locally from its
+  own two group keys -- identical announcements are the
+  agreement check, and a dropped broadcast makes announcements
+  (and therefore signing sessions) diverge visibly instead of
+  silently agreeing (tested). Announcement signing is FROST
+  over broadcast envelopes bound to announcement hash, signer
+  set and attempt number: any operator aggregates with
+  per-share verification against the DKG transcripts' public
+  verification shares (now exposed by `dkg_transport.py`
+  finalization, derivable from broadcasts alone), a bad share
+  aborts identifiably, a failed attempt retries under a new
+  attempt number with fresh nonces and dead shares replay into
+  nothing, and conflicting payloads from one signer poison the
+  session with the sender named rather than picking a winner.
+  Attestation is one session per event bound to the signed
+  announcement, outcome and signer set before anyone reveals;
+  attesting before the announcement is signed locally, or with
+  a below-threshold set, is refused without burning the nonce
+  share, shares are broadcast so any operator aggregates the
+  secret (a coordinator cannot withhold it), and an event_id
+  is used at most once per operator. Both tiers run the full
+  lifecycle in tests (normal 5-of-7, stress 6-of-7), including
+  key reuse across two events with distinct event nonces.
+  Honest limits: still no carrier/relay/liveness (envelopes go
+  to the caller), broadcast is addressed-to-all not Byzantine
+  agreement, and operator state is in-memory only -- nothing
+  persists a key share, a burned nonce or a used event id
+  across restarts, so persistence with burn-before-reveal
+  ordering is required before any real deployment and is not
+  claimed. Remaining: a real carrier with phase
+  timing/liveness, operator-state persistence, and the
+  stress-tier booking rule. 8 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

@@ -64,8 +64,13 @@
 # s_ann - s_attestation leak the tier key, R == tier key would
 # leak it directly.
 #
-# Honest limits: in-process participants only (no operator
-# transport; both DKGs inherit frost.py's Joint-Feldman complaint
+# Honest limits: this module's own TierEvent still holds every
+# participant in one process; tier_operator.py wires the same
+# construction onto per-operator state over the transport
+# envelopes (key ceremony reused across events, per-event nonce
+# DKG, announcement signing and attestation as broadcast
+# envelopes any operator can aggregate). Both DKGs inherit
+# frost.py's Joint-Feldman complaint
 # round -- proof of knowledge, share repair or dealer
 # disqualification, QUAL >= threshold or abort -- with its limits:
 # unprovable missing-share claims without transport, rushing-dealer

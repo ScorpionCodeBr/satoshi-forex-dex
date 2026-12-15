@@ -2980,6 +2980,50 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   assinatura do anúncio a esse estado por operador de ponta a
   ponta, e a regra de registro do tier de estresse. 15 testes
   novos.
+- Fase 2 operador do tier de ponta a ponta (2026-12-15): o item
+  de ligação acima está feito (novo
+  `prototype/oracle/tier_operator.py`), então nenhum objeto
+  guarda o segredo de outro operador em nenhum ponto do ciclo
+  de vida do tier. Cada operador roda o DKG da chave do tier
+  uma vez por época de chave sobre o transporte e reutiliza
+  essa share de chave entre eventos; por evento, roda um DKG
+  novo do nonce do evento cuja sessão vincula os termos
+  completos do evento e a sua pubkey do tier finalizada, e
+  então constrói o anúncio localmente a partir das suas duas
+  chaves de grupo -- anúncios idênticos são a checagem de
+  acordo, e um broadcast descartado faz os anúncios (e portanto
+  as sessões de assinatura) divergirem visivelmente em vez de
+  concordarem em silêncio (testado). A assinatura do anúncio é
+  FROST sobre envelopes broadcast vinculados ao hash do
+  anúncio, ao conjunto de assinantes e ao número da tentativa:
+  qualquer operador agrega com verificação por share contra as
+  verification shares públicas dos transcripts do DKG (agora
+  expostas pela finalização do `dkg_transport.py`, deriváveis
+  só dos broadcasts), uma share ruim aborta de forma
+  identificável, uma tentativa falha repete sob novo número de
+  tentativa com nonces novos e shares mortas não fazem replay
+  para nada, e payloads conflitantes de um assinante envenenam
+  a sessão com o remetente nomeado em vez de escolher um
+  vencedor. A atestação é uma sessão por evento vinculada ao
+  anúncio assinado, ao resultado e ao conjunto de assinantes
+  antes de qualquer revelação; atestar antes de o anúncio estar
+  assinado localmente, ou com conjunto abaixo do threshold, é
+  recusado sem queimar a share do nonce, as shares são
+  broadcast para qualquer operador agregar o segredo (um
+  coordenador não consegue retê-lo), e um event_id é usado no
+  máximo uma vez por operador. Os dois tiers rodam o ciclo
+  completo nos testes (normal 5-de-7, estresse 6-de-7),
+  incluindo reutilização da chave entre dois eventos com
+  nonces de evento distintos. Limites honestos: ainda sem
+  portadora/relay/liveness (os envelopes vão para o chamador),
+  broadcast é endereçado a todos, não acordo bizantino, e o
+  estado do operador é só em memória -- nada persiste share de
+  chave, nonce queimado ou event_id usado entre reinícios,
+  então persistência com ordenação queimar-antes-de-revelar é
+  exigida antes de qualquer implantação real e não é alegada.
+  Restam: uma portadora real com temporização de
+  fases/liveness, persistência do estado do operador, e a
+  regra de registro do tier de estresse. 8 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
