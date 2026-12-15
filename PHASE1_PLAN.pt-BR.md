@@ -1407,6 +1407,37 @@ o retry remove o cara-ou-coroa quando o endpoint está só
 instável, ele não fabrica corroboração enquanto ele está
 fora.
 
+Quórum de corroboração dois-de-três entregue em
+2026-12-15 (mais 1 teste WP4, 100 no total): o retry não
+curou um host simplesmente inalcançável -- o
+mempool.space deu timeout em todas as tentativas de novo
+com as duas carteiras financiadas exatamente na
+necessidade, e a regra de todos-os-endpoints manteve o
+WP5 esperando esse único host instável. A visão da
+cadeia agora pergunta a três endpoints Esplora
+independentes (blockstream.info, mempool.space e
+rbitcoin.space, cuja API Signet foi verificada no mesmo
+dia servindo o mesmo bloco genesis e a mesma ponta que
+o blockstream.info) e a corroboração exige um quórum de
+dois respondendo validamente e concordando
+(`MIN_CORROBORATING_SOURCES`); o preflight re-deriva o
+mesmo quórum das fontes registradas. A garantia não
+muda -- duas fontes independentes concordando, uma
+resposta solitária nunca pronta, qualquer discordância
+de quem responde ainda bloqueando -- sem a falha de
+disponibilidade de um único host. Checagem ao vivo em
+2026-12-15: blockstream.info na ponta 335227, as duas
+carteiras com 241.111 sats confirmados cada em um UTXO
+vinculado cada; o mempool.space deu timeout e o
+rbitcoin.space falhou nas leituras de vinculação nesta
+rodada (leitura do merkle-proof com timeout; HTTP 403
+na leitura chain-utxos), então a visão de financiamento
+segue sem corroboração, o preflight sai com código 3 e
+o WP5 ainda não começou. O quórum remove o veto de um
+único host assim que qualquer segundo endpoint responder
+por completo; ele não fabrica corroboração enquanto dois
+de três estão fora.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

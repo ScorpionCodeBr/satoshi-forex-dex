@@ -32,10 +32,12 @@
 #                 wallets, one block identity across both, and
 #                 no confirmed UTXO above any answering tip --
 #                 never from the claimed "ready" flag alone.
-#                 Readiness also re-derives full corroboration:
-#                 "sources" must cover every known endpoint, so
-#                 lone-endpoint figures at the full need report
-#                 their balance but do not pass. (Figures for the
+#                 Readiness also re-derives corroboration:
+#                 "sources" must name at least
+#                 MIN_CORROBORATING_SOURCES known endpoints (the
+#                 two-of-three quorum), so lone-endpoint figures
+#                 at the full need report their balance but do
+#                 not pass. (Figures for the
 #                 same address in both roles, from an invented
 #                 source, hiding a lower endpoint figure behind a
 #                 higher confirmed, or standing on one endpoint
@@ -285,7 +287,8 @@ def check_funding(utxo_status=chainview.utxo_status):
     except Exception as exc:  # API down / malformed: fail closed
         return _check("funding", False, f"chain view failed: {exc}")
     ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS
-                and set(w["sources"]) == known_sources
+                and len(w["sources"])
+                >= chainview.MIN_CORROBORATING_SOURCES
                 for w in detail.values())
     return _check("funding", ready, detail)
 

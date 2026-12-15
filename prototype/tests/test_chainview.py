@@ -279,13 +279,14 @@ class ChainViewTest(unittest.TestCase):
 
         view = chainview.address_status(ADDR, fetch=fetch)
         self.assertEqual(view["source"], "mempool.space")
-        # The lone answer still reports its balance, but one
-        # endpoint alone never reads ready (see the lone-endpoint
-        # gate test below).
+        # One endpoint down no longer blocks: the two answering
+        # endpoints form the corroboration quorum (a lone answer
+        # still never reads ready -- see the lone-endpoint gate
+        # test below).
         self.assertEqual(view["confirmed_sats"], 241_111)
-        self.assertFalse(view["corroborated"])
-        self.assertFalse(view["ready"])
-        self.assertEqual(len(calls), 2)
+        self.assertTrue(view["corroborated"])
+        self.assertTrue(view["ready"])
+        self.assertEqual(len(calls), 3)
 
     def test_all_endpoints_down_raises_never_fabricates_zero(self):
         def fetch(url):
@@ -424,17 +425,17 @@ class ChainViewTest(unittest.TestCase):
                                else (0, 0, 0))
 
             view = chainview.address_status(ADDR, fetch=fetch)
-            self.assertEqual(len(calls), 2)
+            self.assertEqual(len(calls), 3)
             self.assertEqual(view["confirmed_sats"], 0)
             self.assertEqual(view["shortfall_sats"], need)
             self.assertFalse(view["ready"])
             self.assertEqual(
-                sorted(view["sources"].values()), [0, need])
+                sorted(view["sources"].values()), [0, 0, need])
             self.assertEqual(view["sources"][view["source"]], 0)
 
     def test_agreeing_endpoints_still_read_ready(self):
-        # Corroboration is not a new blocker when both endpoints
-        # answer: both at the need read ready, both figures
+        # Corroboration is not a new blocker when every endpoint
+        # answers: all at the need read ready, all figures
         # recorded.
         need = chainview.FUNDING_NEED_SATS
         view = chainview.address_status(
@@ -444,19 +445,23 @@ class ChainViewTest(unittest.TestCase):
         self.assertEqual(view["endpoint_errors"], [])
         self.assertEqual(view["sources"],
                          {"blockstream.info": need,
-                          "mempool.space": need})
+                          "mempool.space": need,
+                          "rbitcoin.space": need})
 
     def test_lone_endpoint_cannot_green_light_wp5(self):
         # Disagreement blocked, but silence did not: one endpoint
-        # claiming the full 241,111 while the other errored read
+        # claiming the full 241,111 while the others errored read
         # ready for both wallets, against the plan's "never
         # depend on one" mitigation. The lone figure is still
         # reported (balance, zero shortfall); readiness waits for
-        # every endpoint to answer.
+        # a quorum of two agreeing endpoints, whichever pairing
+        # survives.
         need = chainview.FUNDING_NEED_SATS
-        for down_host in ("blockstream", "mempool"):
-            def fetch(url, down_host=down_host):
-                if down_host in url:
+        for down_hosts in (("blockstream", "mempool"),
+                           ("blockstream", "rbitcoin"),
+                           ("mempool", "rbitcoin")):
+            def fetch(url, down_hosts=down_hosts):
+                if any(host in url for host in down_hosts):
                     raise OSError("timed out")
                 return payload(address=url.rsplit("/", 1)[-1],
                                chain=(need, 0, 1))
@@ -469,6 +474,29 @@ class ChainViewTest(unittest.TestCase):
                 self.assertFalse(wallet["corroborated"])
                 self.assertFalse(wallet["ready"])
                 self.assertEqual(len(wallet["sources"]), 1)
+                self.assertEqual(len(wallet["endpoint_errors"]), 2)
+
+    def test_quorum_of_two_agreeing_endpoints_reads_ready(self):
+        # 2026-12-15: both wallets funded at exactly the need,
+        # mempool.space timing out repeatedly from this VM, and
+        # the every-endpoint rule kept WP5 waiting on one flaky
+        # host while two independent endpoints agreed exactly.
+        # Any two agreeing endpoints now form the quorum --
+        # whichever host is silent -- while the lone-endpoint
+        # test above keeps one answer from ever reading ready.
+        need = chainview.FUNDING_NEED_SATS
+        for down_host in ("blockstream", "mempool", "rbitcoin"):
+            def fetch(url, down_host=down_host):
+                if down_host in url:
+                    raise OSError("timed out")
+                return payload(address=url.rsplit("/", 1)[-1],
+                               chain=(need, 0, 1))
+
+            status = chainview.funding_status(fetch=fetch)
+            self.assertTrue(status["ready"], down_host)
+            for wallet in status["wallets"].values():
+                self.assertTrue(wallet["corroborated"])
+                self.assertEqual(len(wallet["sources"]), 2)
                 self.assertEqual(len(wallet["endpoint_errors"]), 1)
 
     def test_duplicate_endpoints_are_not_corroboration(self):
@@ -676,7 +704,9 @@ class ChainViewTest(unittest.TestCase):
         def make_fetch(user=user_set, hp_utxos=hp_set, down=None,
                        user_stats=None):
             def fetch(url):
-                if down and down in url:
+                if down and any(host in url for host in
+                                (down if isinstance(down, tuple)
+                                 else (down,))):
                     raise OSError("timed out")
                 if url.endswith("/blocks/tip/height"):
                     return 335_100
@@ -740,7 +770,7 @@ class ChainViewTest(unittest.TestCase):
 
         # A lone answering endpoint reports but never reads ready.
         view = chainview.address_utxos(
-            ADDR, fetch=make_fetch(down="mempool"))
+            ADDR, fetch=make_fetch(down=("mempool", "rbitcoin")))
         self.assertEqual(view["confirmed_sats"], need)
         self.assertFalse(view["ready"])
 
@@ -799,7 +829,8 @@ class ChainViewTest(unittest.TestCase):
                 if url.endswith("/blocks/tip/height"):
                     if tip_by_host:
                         return tip_by_host[
-                            "mempool" if "mempool" in url
+                            "mempool" if ("mempool" in url
+                                          or "rbitcoin" in url)
                             else "blockstream"]
                     return tip
                 if url.endswith("/utxo"):
@@ -814,7 +845,8 @@ class ChainViewTest(unittest.TestCase):
         self.assertTrue(view["ready"])
         self.assertEqual(view["tip_heights"],
                          {"blockstream.info": 335_100,
-                          "mempool.space": 335_100})
+                          "mempool.space": 335_100,
+                          "rbitcoin.space": 335_100})
 
         # Above both tips: no endpoint answers validly.
         with self.assertRaisesRegex(chainview.ChainViewError,
@@ -990,7 +1022,8 @@ class ChainViewTest(unittest.TestCase):
                 if "/block-height/" in url:
                     if best_by_host:
                         return best_by_host[
-                            "mempool" if "mempool" in url
+                            "mempool" if ("mempool" in url
+                                          or "rbitcoin" in url)
                             else "blockstream"]
                     return claimed
                 if "/tx/" in url or "/block/" in url:
@@ -1168,7 +1201,8 @@ class ChainViewTest(unittest.TestCase):
         # One endpoint reporting the spend: it does not answer,
         # the lone survivor never reads ready.
         def one_bad(url):
-            if "mempool" in url and url.endswith("/outspends"):
+            if ("mempool" in url or "rbitcoin" in url) \
+                    and url.endswith("/outspends"):
                 return [{"spent": True, "txid": "e" * 64,
                          "vin": 0, "status": {"confirmed": False}}]
             return make_fetch([{"spent": False}])(url)
@@ -1446,7 +1480,9 @@ def tx_fetch(tx=None, outspends=None, tip=105, down=None,
                                    status["block_height"])
 
     def fetch(url):
-        if down and down in url:
+        if down and any(host in url for host in
+                        (down if isinstance(down, tuple)
+                         else (down,))):
             raise OSError("timed out")
         if url.endswith("/blocks/tip/height"):
             return tip
@@ -1495,7 +1531,8 @@ class TxStatusTest(unittest.TestCase):
         self.assertEqual(view["confirmations"], 6)  # 105-100+1
         self.assertEqual(view["fee_sats"], 1_000)
         self.assertEqual(view["sources"],
-                         {"blockstream.info": 6, "mempool.space": 6})
+                         {"blockstream.info": 6, "mempool.space": 6,
+                          "rbitcoin.space": 6})
         # A mempool spend against the funding output is spent.
         spent = [{"spent": True, "txid": SPENDER_TXID, "vin": 0,
                   "status": {"confirmed": False}},
@@ -1752,7 +1789,7 @@ class TxStatusTest(unittest.TestCase):
 
     def test_lone_or_disagreeing_endpoint_never_ready(self):
         view = chainview.tx_status(TXID,
-                                   fetch=tx_fetch(down="mempool"))
+                                   fetch=tx_fetch(down=("mempool", "rbitcoin")))
         self.assertEqual(view["confirmations"], 6)
         self.assertFalse(view["ready"])
         # One endpoint still sees it in mempool: conservative view
@@ -1886,7 +1923,8 @@ class TxStatusTest(unittest.TestCase):
         # One endpoint's proof fails: it does not answer, the
         # lone survivor reports but never reads ready.
         def one_bad(url):
-            if "mempool" in url and url.endswith("/merkle-proof"):
+            if ("mempool" in url or "rbitcoin" in url) \
+                    and url.endswith("/merkle-proof"):
                 return {"block_height": 100,
                         "merkle": ["e" * 64], "pos": 0}
             return tx_fetch()(url)
@@ -1963,7 +2001,8 @@ class TxStatusTest(unittest.TestCase):
         # One endpoint inventing the prevout: it does not
         # answer, the lone survivor never reads ready.
         def one_bad(url):
-            if "mempool" in url and url.endswith(
+            if ("mempool" in url or "rbitcoin" in url) \
+                    and url.endswith(
                     f"/tx/{PREV_TXID}/hex"):
                 raise OSError("timed out")
             return tx_fetch()(url)
@@ -2022,7 +2061,8 @@ class TxStatusTest(unittest.TestCase):
         # it does not answer, the lone survivor never reads
         # ready.
         def one_bad(url):
-            if "mempool" in url and url.endswith(
+            if ("mempool" in url or "rbitcoin" in url) \
+                    and url.endswith(
                     f"/tx/{SPENDER_TXID}/hex"):
                 raise OSError("timed out")
             return tx_fetch(

@@ -2,8 +2,10 @@
 #
 # The local node cannot sync on this VM (P2P egress blocked, see
 # WP1_ENVIRONMENT.md), so the chain view comes from a public Esplora
-# API: blockstream.info first, mempool.space as fallback (both serve
-# the same /address/<addr> shape). This module only reads: it builds,
+# API: blockstream.info, mempool.space, and rbitcoin.space (all serve
+# the same Esplora shape; rbitcoin.space's Signet API was verified
+# 2026-12-15 to serve the same genesis block and tip as
+# blockstream.info). This module only reads: it builds,
 # signs, and broadcasts nothing. Its job is to answer the WP1/WP5
 # funding question -- have faucet coins arrived, and are they enough
 # for the two prototype vaults? -- without trusting a single endpoint
@@ -45,9 +47,18 @@
 # other endpoint erroring instead of disagreeing, one claim of
 # 241,111 still green-lit WP5 (reproduced 2026-12-13), against
 # the plan's "never depend on one" mitigation. Readiness requires
-# every configured endpoint to answer validly; duplicate labels or
-# bases are refused, so one endpoint listed twice is not
-# corroboration either.
+# a quorum of MIN_CORROBORATING_SOURCES independent endpoints to
+# answer validly and agree; duplicate labels or bases are refused,
+# so one endpoint listed twice is not corroboration either. The
+# quorum is two of the three configured endpoints (2026-12-15):
+# with both wallets funded at exactly the need, mempool.space
+# timed out repeatedly from this VM and the old every-endpoint
+# rule kept WP5 waiting on one flaky host even though two
+# independent endpoints agreed exactly. Silence from one endpoint
+# no longer blocks; disagreement from any answering endpoint
+# still does, and a lone answer still never reads ready -- the
+# assurance is the same two agreeing sources as before, without
+# the single-host availability failure.
 #
 # And the read itself is bounded and pinned to the endpoint asked:
 # the fetch used to follow redirects and read the body unbounded, so
@@ -72,7 +83,7 @@
 # slow-drip body, and a wrong final URL never retry, because those
 # are answers, not accidents. Every attempt is pinned, capped, and
 # deadline-bound exactly as before, and readiness still requires
-# every endpoint to answer and agree: retry can only turn "did not
+# a quorum to answer and agree: retry can only turn "did not
 # answer" into an answer that must still corroborate.
 #
 # Balances alone cannot build the WP5 funding PSBT: funding_psbt
@@ -515,7 +526,16 @@ import urllib.request
 ENDPOINTS = (
     ("blockstream.info", "https://blockstream.info/signet/api"),
     ("mempool.space", "https://mempool.space/signet/api"),
+    ("rbitcoin.space", "https://rbitcoin.space/signet/api"),
 )
+
+# Corroboration quorum: at least this many independent endpoints
+# must answer validly (and agree, where agreement is judged) before
+# any view reads corroborated/ready. Two agreeing sources is the
+# assurance the gate always required; with three configured
+# endpoints, one silent host no longer blocks WP5, while a lone
+# answer or any disagreement still does.
+MIN_CORROBORATING_SOURCES = 2
 
 # Public Signet addresses from WP1_ENVIRONMENT.md (testnet only, no
 # value, no private material). Overridable from the CLI.
@@ -870,8 +890,9 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     endpoint claiming funds the others do not see cannot green-light
     WP5 on its own. "source" names that conservative endpoint and
     "sources" carries every answering endpoint's confirmed figure
-    for re-derivation. "ready" additionally requires every
-    configured endpoint to have answered validly ("corroborated"):
+    for re-derivation. "ready" additionally requires a quorum of
+    MIN_CORROBORATING_SOURCES endpoints to have answered validly
+    ("corroborated"):
     a lone answer reports balance and shortfall but never reads
     ready, and "endpoint_errors" names who did not answer. Raises
     ChainViewError listing every failure when none answers validly
@@ -897,7 +918,8 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     conservative = min(views, key=lambda v: v["confirmed_sats"])
     conservative["sources"] = {v["source"]: v["confirmed_sats"]
                                for v in views}
-    conservative["corroborated"] = len(views) == len(endpoints)
+    conservative["corroborated"] = \
+        len(views) >= MIN_CORROBORATING_SOURCES
     conservative["endpoint_errors"] = errors
     conservative["ready"] = conservative["corroborated"] \
         and conservative["confirmed_sats"] >= FUNDING_NEED_SATS
@@ -1199,7 +1221,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     under the scriptSig/witness shape and consensus size caps
     those prevout scripts demand (BIP 16/141/341/342).
     Readiness requires
-    every endpoint to answer and all to agree on the confirmed
+    a quorum of MIN_CORROBORATING_SOURCES endpoints to answer and
+    every answering endpoint to agree on the confirmed
     set exactly -- a lone
     or disagreeing answer still reports the conservative
     (lowest-sum) set, but never reads ready. Mempool UTXOs are
@@ -1267,7 +1290,8 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     conservative = min(views, key=lambda v: v["confirmed_sats"])
     agree = all(v["utxos"]["confirmed"]
                 == views[0]["utxos"]["confirmed"] for v in views)
-    corroborated = agree and len(views) == len(endpoints)
+    corroborated = agree \
+        and len(views) >= MIN_CORROBORATING_SOURCES
     if not agree:
         errors.append("endpoints disagree on the confirmed utxo set")
     mempool_sets = [{(u["txid"], u["vout"]): u
@@ -3115,8 +3139,10 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
     endpoint's best chain has at that height; per endpoint
     confirmations re-derive as
     tip - block_height + 1 (a tip below the block fails that
-    endpoint). "ready" requires every endpoint to answer and all
-    to agree on the canonical view exactly, the transaction
+    endpoint). "ready" requires a quorum of
+    MIN_CORROBORATING_SOURCES endpoints to answer and every
+    answering endpoint to agree on the canonical view exactly,
+    the transaction
     confirmed, and -- when require_unspent_vout names an output
     (0 for a vault funding output) -- that output unspent on the
     agreed view. When expected_output is (vout, scriptpubkey_hex,
@@ -3373,7 +3399,8 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                                "confirmations")}
                  for view in views]
     agree = all(c == canonical[0] for c in canonical)
-    corroborated = agree and len(views) == len(endpoints)
+    corroborated = agree \
+        and len(views) >= MIN_CORROBORATING_SOURCES
     if not agree:
         errors.append("endpoints disagree on the transaction view")
     conservative = min(views, key=lambda v: v["confirmations"])

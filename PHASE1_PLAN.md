@@ -1265,6 +1265,33 @@ started -- the retry removes the coin flip when the
 endpoint is merely flaky, it does not manufacture
 corroboration while it is down.
 
+Two-of-three corroboration quorum landed 2026-12-15
+(1 more WP4 test, 100 total): retry did not cure a host
+that is simply unreachable -- mempool.space timed out on
+every attempt again with both wallets funded at exactly
+the need, and the every-endpoint rule kept WP5 waiting on
+that one flaky host. The chain view now asks three
+independent Esplora endpoints (blockstream.info,
+mempool.space, and rbitcoin.space, whose Signet API was
+verified the same day to serve the same genesis block
+and tip as blockstream.info) and corroboration requires
+a quorum of two answering validly and agreeing
+(`MIN_CORROBORATING_SOURCES`); the preflight re-derives
+the same quorum from the recorded sources. The assurance
+is unchanged -- two independent agreeing sources, a lone
+answer never ready, any answering disagreement still
+blocking -- without the single-host availability
+failure. Live check 2026-12-15: blockstream.info tip
+335227, both wallets 241,111 confirmed sats each in one
+bound UTXO apiece; mempool.space timed out and
+rbitcoin.space failed its binding reads this round
+(merkle-proof read timed out; HTTP 403 on the
+chain-utxos read), so the funding view is still
+uncorroborated, preflight exits 3, and WP5 has not
+started. The quorum removes the one-host veto once any
+second endpoint answers fully; it does not manufacture
+corroboration while two of three are down.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

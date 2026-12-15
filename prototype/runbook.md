@@ -20,9 +20,15 @@ python3 preflight.py        # exit 0 = ready, exit 3 = not ready
 Checks tools (`bitcoind`/`bitcoin-cli`/`cargo`/`rustc`), the
 funding gate (both wallets >= 241,111 confirmed sats via public
 API; mempool never counts), ledger replay, and oracle-key presence
-(mode 0600, secret never read). As of 2026-12-12 the verdict is
-not-ready for exactly one reason: both wallets hold 0 confirmed
-sats (shortfall 241,111 each). Everything else is green.
+(mode 0600, secret never read). Corroboration is a two-of-three
+quorum over blockstream.info, mempool.space, and rbitcoin.space
+(2026-12-15): any two answering validly and agreeing pass, a lone
+answer or any disagreement does not. As of 2026-12-15 both wallets
+hold exactly 241,111 confirmed sats each (faucet distribution
+confirmed in Signet block 335210), but the verdict is still
+not-ready: mempool.space times out from this VM and
+rbitcoin.space failed its binding reads, leaving one answering
+endpoint. Everything else is green.
 
 ## 1. Environment (WP1)
 
@@ -49,14 +55,14 @@ wallets are unloaded; `bitcoind -daemon` then `loadwallet` restores
 both (wallet loading can take minutes — RPC error -28 "Loading
 wallet…" means wait, not failure).
 
-## 2. Funding (WP1, **PENDING — the blocker**)
+## 2. Funding (WP1, **done 2026-12-14**)
 
 Each wallet needs 241,111 sats (231,111 collateral: 111,111 SATUSD
-+ 120,000 SATEUR, plus a 10,000-sat fee budget). Faucet options and
-the Turnstile failure history are in `WP1_ENVIRONMENT.md`: the
-automated attempts failed repeatedly on 2026-12-10 and must not be
-retried as-is; this step needs a human in his own browser, or a
-retry when `signetfaucet.com` is back up. Check arrival with:
++ 120,000 SATEUR, plus a 10,000-sat fee budget) and now holds
+exactly that, one confirmed UTXO per wallet from the distribution
+transaction confirmed in block 335210. Faucet options and the
+Turnstile failure history are in `WP1_ENVIRONMENT.md`. Check the
+corroborated view with:
 
 ```bash
 python3 cli.py chain-status   # exit 0 only when both wallets ready
@@ -136,7 +142,8 @@ refused explicitly.
 
 ## 5. On-chain acceptance (WP5/WP6, **PENDING**)
 
-Blocked on §2 faucet coins. When preflight exits 0: fund both
+Coins landed (§2); blocked on a corroborated chain view (preflight
+exit 0 -- see §0). When preflight exits 0: fund both
 vaults from the two wallets, settle both on one oracle round,
 compare on-chain payouts with `simulate.py` (tolerance 1 satoshi
 plus documented fees), verify every txid through the public API,
