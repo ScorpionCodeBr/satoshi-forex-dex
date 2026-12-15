@@ -2569,6 +2569,48 @@ WP5/WP6 on chain plus a second operator repeating them.
   the stress tier remains a booking rule, not an L1 lock.
   Remaining: operator transport and the stress-tier booking rule.
   4 new tests (13 threshold-DLC total).
+- Phase 2 operator transport (2026-12-15): RFC 9591 assumes FROST
+  runs over authenticated channels and the DKG needs an
+  authenticated, confidential channel per operator pair plus a
+  broadcast channel, but every Phase 2 object still moved inside
+  one process, so none of those assumptions existed in code. New
+  `prototype/oracle/transport.py` is the envelope layer over an
+  untrusted relay: a pinned roster maps operator ids to BIP340
+  identity keys (`roster_id` hashes the whole roster), a session
+  binds one protocol run to roster + purpose + context (for
+  example the `oracle_set_id`), and every envelope is signed by
+  the sender identity key over domain-separated canonical JSON
+  covering roster, session, kind, phase, sender, recipient,
+  sequence number, previous-envelope hash and payload -- a relay
+  can delay, duplicate, reorder or drop, but cannot forge,
+  retarget or alter, and a share cannot be attributed to an
+  operator who did not send it. Identical redelivery is an
+  idempotent duplicate; the same (sender, seq) or chain slot with
+  different bytes is equivocation, recorded with both envelope
+  hashes as evidence and refused. Confidential kinds (DKG
+  private shares) must be encrypted to exactly one recipient --
+  ephemeral secp256k1 ECDH, tagged-hash key derivation bound to
+  the header, ChaCha20 (RFC 8439 block vector pinned in tests),
+  encrypt-then-MAC HMAC-SHA256 verified before decryption -- and
+  are refused in plaintext or as broadcast; broadcast kinds (DKG
+  commitments, complaints, responses) are refused addressed to
+  one recipient, so a dealer cannot show different commitments
+  to different operators through this layer. End to end in tests:
+  five operators broadcast FROST nonce commitments, collect them
+  through their inboxes, send signature shares to the
+  coordinator, and the aggregate verifies as BIP340. Honest
+  limits: an envelope layer, not a network -- no sockets, relay,
+  liveness or drop defence (FROST is not robust against
+  non-cooperation anyway); identity keys are long-term with no
+  rotation/revocation defined; the encryption composition is
+  prototype-grade pure Python, not an audited Noise/TLS stack,
+  which production should substitute as carrier while keeping
+  the envelope binding; broadcast means addressed-to-all, not
+  Byzantine agreement, with equivocation evidence as the
+  complaint material. Remaining: wiring the DKG rounds
+  themselves onto per-operator state (today the DKG still runs
+  in-process and only signing is exercised over transport), a
+  real carrier, and the stress-tier booking rule. 10 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

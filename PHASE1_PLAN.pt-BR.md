@@ -2871,6 +2871,54 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   estresse continua regra de registro, não trava em L1. Restam:
   transporte entre operadores e a regra de registro do tier de
   estresse. 4 testes novos (13 no DLC de limiar no total).
+- Fase 2 transporte entre operadores (2026-12-15): a RFC 9591
+  assume que o FROST roda sobre canais autenticados e o DKG
+  precisa de um canal autenticado e confidencial por par de
+  operadores mais um canal de broadcast, mas todo objeto da
+  Fase 2 ainda se movia dentro de um único processo, então
+  nenhuma dessas premissas existia em código. O novo
+  `prototype/oracle/transport.py` é a camada de envelopes sobre
+  um relay não confiável: um roster fixado mapeia ids de
+  operadores para chaves de identidade BIP340 (`roster_id` é o
+  hash do roster inteiro), uma sessão vincula uma execução do
+  protocolo a roster + propósito + contexto (por exemplo o
+  `oracle_set_id`), e cada envelope é assinado pela chave de
+  identidade do remetente sobre JSON canônico com separação de
+  domínio cobrindo roster, sessão, tipo, fase, remetente,
+  destinatário, número de sequência, hash do envelope anterior
+  e payload -- um relay pode atrasar, duplicar, reordenar ou
+  descartar, mas não forjar, redirecionar nem alterar, e uma
+  share não pode ser atribuída a um operador que não a enviou.
+  Reentrega idêntica é duplicata idempotente; o mesmo
+  (remetente, seq) ou elo da cadeia com bytes diferentes é
+  equivocação, registrada com os dois hashes de envelope como
+  evidência e recusada. Tipos confidenciais (shares privadas do
+  DKG) precisam ser cifrados para exatamente um destinatário --
+  ECDH efêmero em secp256k1, derivação de chaves por hash com
+  tag vinculada ao cabeçalho, ChaCha20 (vetor de bloco da
+  RFC 8439 fixado nos testes), HMAC-SHA256 encrypt-then-MAC
+  verificado antes de decifrar -- e são recusados em texto
+  claro ou como broadcast; tipos de broadcast (compromissos,
+  reclamações e respostas do DKG) são recusados endereçados a
+  um único destinatário, então um dealer não consegue mostrar
+  compromissos diferentes a operadores diferentes por esta
+  camada. Ponta a ponta nos testes: cinco operadores fazem
+  broadcast dos compromissos de nonce do FROST, coletam uns dos
+  outros pelas suas caixas de entrada, enviam shares de
+  assinatura ao coordenador, e o agregado verifica como BIP340.
+  Limites honestos: uma camada de envelopes, não uma rede -- sem
+  sockets, relay, liveness nem defesa contra descarte (o FROST
+  não é robusto contra não-cooperação de qualquer forma);
+  chaves de identidade são de longo prazo, sem rotação/revogação
+  definida; a composição de cifra é Python puro em grau de
+  protótipo, não uma pilha Noise/TLS auditada, que produção deve
+  substituir como portadora mantendo a vinculação do envelope;
+  broadcast significa endereçado a todos, não acordo bizantino,
+  com a evidência de equivocação como material de reclamação.
+  Restam: ligar as próprias rodadas do DKG a estado por operador
+  (hoje o DKG ainda roda em processo e só a assinatura é
+  exercitada sobre o transporte), uma portadora real, e a regra
+  de registro do tier de estresse. 10 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
