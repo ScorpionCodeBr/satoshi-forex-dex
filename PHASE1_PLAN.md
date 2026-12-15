@@ -1128,6 +1128,32 @@ endpoints corroborated tip 335196, both SFD wallets at
 0 sats with 0 bound UTXOs, exit 3 -- the faucet blocker is
 unchanged.
 
+Never-executable-script binding landed 2026-12-14
+(spend-shape test extended, 98 WP4 total): executed-script
+binding judged only sizes, not whether the script can
+execute at all -- a scriptSig carrying OP_CAT, a prevout
+scriptPubKey carrying a lone OP_ENDIF or a top-level
+OP_RETURN/OP_RESERVED, and a witnessScript carrying
+OP_VERIF all read ready. EvalScript refuses the fifteen
+disabled opcodes (`SCRIPT_ERR_DISABLED_OPCODE`) and
+OP_VERIF/OP_VERNOTIF (`SCRIPT_ERR_BAD_OPCODE`) before it
+asks whether the branch executes, refuses an
+OP_ELSE/OP_ENDIF with no open conditional and a
+conditional left open at the end
+(`SCRIPT_ERR_UNBALANCED_CONDITIONAL`), and fails a
+top-level -- therefore certainly executed -- OP_RETURN or
+reserved word; in tapscript the disabled and reserved
+opcodes are OP_SUCCESSx and succeed first, while
+OP_VERIF/OP_VERNOTIF, unbalanced conditionals, and a
+top-level OP_CHECKMULTISIG(VERIFY) (disabled there by
+BIP 342) still refuse. The same opcode inside a
+conditional branch is not judged, since whether that
+branch executes is the stack's business. Live check
+2026-12-14: both endpoints corroborated tip 335201, both
+SFD wallets still at 0 sats, exit 3 -- faucet coins have
+been received at a separate address and their
+distribution into the WP5 wallets is still pending.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

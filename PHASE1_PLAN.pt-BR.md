@@ -1257,6 +1257,34 @@ endpoints corroboraram a ponta 335196, as duas carteiras
 do SFD com 0 sats e 0 UTXOs amarrados, exit 3 — o
 bloqueio do faucet continua o mesmo.
 
+Amarração de script nunca-executável entregue em
+2026-12-14 (teste de forma de gasto estendido, 98 WP4 no
+total): a amarração dos scripts executados julgava só
+tamanhos, não se o script pode executar de todo — um
+scriptSig carregando OP_CAT, um scriptPubKey de prevout
+carregando um OP_ENDIF sozinho ou um
+OP_RETURN/OP_RESERVED no nível superior, e um
+witnessScript carregando OP_VERIF liam todos prontos. O
+EvalScript recusa os quinze opcodes desativados
+(`SCRIPT_ERR_DISABLED_OPCODE`) e OP_VERIF/OP_VERNOTIF
+(`SCRIPT_ERR_BAD_OPCODE`) antes de perguntar se o branch
+executa, recusa um OP_ELSE/OP_ENDIF sem condicional
+aberta e uma condicional deixada aberta no fim
+(`SCRIPT_ERR_UNBALANCED_CONDITIONAL`), e falha um
+OP_RETURN ou palavra reservada no nível superior —
+portanto certamente executado; no tapscript os opcodes
+desativados e reservados são OP_SUCCESSx e vencem antes,
+enquanto OP_VERIF/OP_VERNOTIF, condicionais
+desbalanceadas e um OP_CHECKMULTISIG(VERIFY) no nível
+superior (desativado ali pelo BIP 342) ainda recusam. O
+mesmo opcode dentro de um branch condicional não é
+julgado, pois se esse branch executa é assunto da pilha.
+Checagem ao vivo em 2026-12-14: os dois endpoints
+corroboraram a ponta 335201, as duas carteiras do SFD
+ainda com 0 sats, exit 3 — moedas de faucet foram
+recebidas num endereço separado e a distribuição delas
+para as carteiras do WP5 ainda está pendente.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

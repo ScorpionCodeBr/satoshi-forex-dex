@@ -2953,6 +2953,60 @@ class TxStatusTest(unittest.TestCase):
             taproot, witness=[b"\x61" * 5_000, control]))
         self.assertTrue(view["ready"])
 
+        # Never-executable scripts: size binding still let
+        # a scriptSig carrying OP_CAT, a scriptPubKey
+        # carrying a lone OP_ENDIF or a top-level
+        # OP_RETURN/OP_RESERVED, and a witnessScript
+        # carrying OP_VERIF read ready (reproduced
+        # 2026-12-14). Disabled opcodes and
+        # OP_VERIF/OP_VERNOTIF refuse executed branch or
+        # not, conditionals must balance, and a top-level
+        # fail-if-executed opcode certainly executes; the
+        # same opcode inside a conditional branch, a
+        # balanced conditional, and an OP_SUCCESSx tapscript
+        # still read ready.
+        refuses(p2pkh, "OP_CAT.*disabled",
+                script_sig=b"\x7e")
+        refuses(p2pkh, "OP_MUL.*disabled",
+                script_sig=b"\x00\x63\x95\x68")
+        refuses(b"\x68", "OP_ENDIF with no open conditional",
+                script_sig=b"\x51")
+        refuses(b"\x67", "OP_ELSE with no open conditional",
+                script_sig=b"\x51")
+        refuses(p2pkh, "conditional\\(s\\) open at the end",
+                script_sig=b"\x51\x63\x51")
+        refuses(b"\x6a", "top-level OP_RETURN",
+                script_sig=b"\x51")
+        refuses(b"\x50", "top-level OP_RESERVED",
+                script_sig=b"\x51")
+        view = utxo_view(*build(
+            b"\x00\x63\x6a\x68\x51", script_sig=b"\x51"))
+        self.assertTrue(view["ready"])
+        verif_ws = b"\x65\x51"
+        verif_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(verif_ws).hexdigest())
+        refuses(verif_p2wsh, "OP_VERIF.*invalid",
+                witness=[verif_ws])
+        balanced_ws = b"\x51\x63\x51\x67\x52\x68"
+        balanced_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(balanced_ws).hexdigest())
+        view = utxo_view(*build(balanced_p2wsh,
+                                witness=[balanced_ws]))
+        self.assertTrue(view["ready"])
+        refuses(taproot, "OP_VERNOTIF.*invalid",
+                witness=[b"\x66\x51", control])
+        refuses(taproot, "conditional\\(s\\) open at the end",
+                witness=[b"\x51\x63\x51", control])
+        refuses(taproot, "top-level OP_CHECKMULTISIG",
+                witness=[b"\xae\x51", control])
+        view = utxo_view(*build(
+            taproot,
+            witness=[b"\x00\x63\xae\x68\x51", control]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot, witness=[b"\x7e\x51", control]))
+        self.assertTrue(view["ready"])
+
         # A P2SH-wrapped v1 program is unencumbered under
         # BIP 341 (only the native form carries the rules):
         # an empty witness reads ready, where the shape

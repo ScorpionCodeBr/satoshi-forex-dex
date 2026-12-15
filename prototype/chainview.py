@@ -415,6 +415,27 @@
 # of these checks). Every executed script of a bound spend
 # is now judged on exactly those terms.
 #
+# Executed-script binding still judged only sizes, not
+# whether the script can execute at all: a scriptSig
+# carrying OP_CAT, a scriptPubKey carrying a lone OP_ENDIF
+# or a top-level OP_RETURN/OP_RESERVED, and a witnessScript
+# carrying OP_VERIF all read ready (reproduced 2026-12-14).
+# EvalScript refuses the fifteen disabled opcodes and
+# OP_VERIF/OP_VERNOTIF before it asks whether the branch
+# executes, refuses an OP_ELSE/OP_ENDIF with no open
+# conditional and a conditional left open at the end
+# (SCRIPT_ERR_UNBALANCED_CONDITIONAL), and fails a
+# top-level -- therefore certainly executed -- OP_RETURN,
+# OP_RESERVED, OP_VER, or OP_RESERVED1/2. In tapscript the
+# disabled and reserved opcodes are OP_SUCCESSx and succeed
+# before any of this (the caller already sets such a leaf
+# aside), OP_VERIF/OP_VERNOTIF and the unbalanced-
+# conditional rule still bind, and OP_CHECKMULTISIG(VERIFY)
+# is disabled there (BIP 342), so a top-level one fails.
+# The same opcode inside a conditional branch is not
+# judged: whether that branch executes is the stack's
+# business, and shape stays necessary, not sufficient.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -1796,22 +1817,58 @@ def _tapscript_has_op_success(script):
     return False
 
 
+# The fifteen opcodes disabled since 2010 (splice, bitwise,
+# multiplication): EvalScript refuses them before the
+# execution test, in an unexecuted branch too. In tapscript
+# every one is an OP_SUCCESSx opcode instead.
+_DISABLED_OPCODES = {
+    0x7E: "OP_CAT", 0x7F: "OP_SUBSTR", 0x80: "OP_LEFT",
+    0x81: "OP_RIGHT", 0x83: "OP_INVERT", 0x84: "OP_AND",
+    0x85: "OP_OR", 0x86: "OP_XOR", 0x8D: "OP_2MUL",
+    0x8E: "OP_2DIV", 0x95: "OP_MUL", 0x96: "OP_DIV",
+    0x97: "OP_MOD", 0x98: "OP_LSHIFT", 0x99: "OP_RSHIFT",
+}
+
+# Opcodes that fail the script when executed, harmless in a
+# branch that is not: judged only at conditional depth zero,
+# where execution is certain if the script is reached at all
+# (and a confirmed spend reached every top-level opcode or
+# failed earlier -- either way it is in no block). The
+# reserved four are OP_SUCCESSx in tapscript.
+_FAIL_IF_EXECUTED = {
+    0x50: "OP_RESERVED", 0x62: "OP_VER", 0x6A: "OP_RETURN",
+    0x89: "OP_RESERVED1", 0x8A: "OP_RESERVED2",
+}
+
+
 def _check_executed_script(data, label, prev_script_hex,
-                           txid, what, count_ops=True):
+                           txid, what, count_ops=True,
+                           tapscript=False):
     """One script consensus executes, judged as EvalScript does.
 
     Decoding is unconditional: a truncated push fails
     (SCRIPT_ERR_BAD_OPCODE) and a push over
     MAX_SCRIPT_ELEMENT_SIZE fails (SCRIPT_ERR_PUSH_SIZE)
     whether or not its branch executes, because both checks
-    precede the execution test. A legacy/SegWit-v0 script
-    also caps at MAX_OPS_PER_SCRIPT non-push operations --
-    opcodes above OP_16, counted the same unconditional way
+    precede the execution test. So do the disabled opcodes
+    (SCRIPT_ERR_DISABLED_OPCODE, legacy/SegWit-v0 only --
+    tapscript renames them OP_SUCCESSx) and OP_VERIF /
+    OP_VERNOTIF (SCRIPT_ERR_BAD_OPCODE). Conditionals must
+    balance: OP_ELSE/OP_ENDIF with none open, or one left
+    open at the end, fails
+    (SCRIPT_ERR_UNBALANCED_CONDITIONAL). A fail-if-executed
+    opcode (OP_RETURN, the reserved words, and in tapscript
+    OP_CHECKMULTISIG/VERIFY) is judged at conditional depth
+    zero only, where execution is certain. A
+    legacy/SegWit-v0 script also caps at
+    MAX_OPS_PER_SCRIPT non-push operations -- opcodes above
+    OP_16, counted the same unconditional way
     (SCRIPT_ERR_OP_COUNT); tapscript is exempt from the op
-    count, so its caller passes count_ops=False. Raises
-    ChainViewError.
+    count, so its caller passes count_ops=False and
+    tapscript=True. Raises ChainViewError.
     """
     ops = 0
+    depth = 0
     for step in _walk_script(data):
         if step is None:
             raise ChainViewError(
@@ -1842,6 +1899,73 @@ def _check_executed_script(data, label, prev_script_hex,
                     "(SCRIPT_ERR_OP_COUNT), executed branch "
                     "or not, so this transaction is in no "
                     "block")
+        if push is not None:
+            continue
+        if not tapscript and opcode in _DISABLED_OPCODES:
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {label} carrying "
+                f"{_DISABLED_OPCODES[opcode]}; that opcode is "
+                "disabled and EvalScript refuses it executed "
+                "branch or not (SCRIPT_ERR_DISABLED_OPCODE), "
+                "so this transaction is in no block")
+        if opcode in (0x65, 0x66):
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {label} carrying "
+                f"{'OP_VERIF' if opcode == 0x65 else 'OP_VERNOTIF'}"
+                "; that opcode is invalid even in an "
+                "unexecuted branch (SCRIPT_ERR_BAD_OPCODE), "
+                "so this transaction is in no block")
+        if opcode in (0x63, 0x64):  # OP_IF / OP_NOTIF
+            depth += 1
+        elif opcode == 0x67:  # OP_ELSE
+            if depth == 0:
+                raise ChainViewError(
+                    f"{what} {txid} spends prevout script "
+                    f"{prev_script_hex} under a {label} "
+                    "carrying OP_ELSE with no open "
+                    "conditional; EvalScript refuses it "
+                    "(SCRIPT_ERR_UNBALANCED_CONDITIONAL), so "
+                    "this transaction is in no block")
+        elif opcode == 0x68:  # OP_ENDIF
+            if depth == 0:
+                raise ChainViewError(
+                    f"{what} {txid} spends prevout script "
+                    f"{prev_script_hex} under a {label} "
+                    "carrying OP_ENDIF with no open "
+                    "conditional; EvalScript refuses it "
+                    "(SCRIPT_ERR_UNBALANCED_CONDITIONAL), so "
+                    "this transaction is in no block")
+            depth -= 1
+        elif depth == 0 and opcode in _FAIL_IF_EXECUTED \
+                and not (tapscript and opcode != 0x6A):
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {label} carrying "
+                f"a top-level {_FAIL_IF_EXECUTED[opcode]}; "
+                "that opcode fails the script when executed "
+                "and a top-level one certainly executes, so "
+                "this transaction is in no block")
+        elif tapscript and depth == 0 \
+                and opcode in (0xAE, 0xAF):
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {label} carrying "
+                "a top-level "
+                f"{'OP_CHECKMULTISIG' if opcode == 0xAE else 'OP_CHECKMULTISIGVERIFY'}"
+                "; BIP 342 disables it in tapscript "
+                "(SCRIPT_ERR_TAPSCRIPT_CHECKMULTISIG) and a "
+                "top-level one certainly executes, so this "
+                "transaction is in no block")
+    if depth:
+        raise ChainViewError(
+            f"{what} {txid} spends prevout script "
+            f"{prev_script_hex} under a {label} leaving "
+            f"{depth} conditional(s) open at the end; "
+            "EvalScript refuses it "
+            "(SCRIPT_ERR_UNBALANCED_CONDITIONAL), so this "
+            "transaction is in no block")
 
 
 def _check_spend_shape(entry, prev_script_hex, txid, what):
@@ -1872,6 +1996,9 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
     legacy/SegWit-v0 one carrying over MAX_OPS_PER_SCRIPT
     non-push operations (tapscript exempt, and an
     OP_SUCCESSx opcode in it succeeds before all of these).
+    A disabled opcode or OP_VERIF/OP_VERNOTIF anywhere in
+    one, an unbalanced conditional, and a top-level
+    fail-if-executed opcode fail execution the same way.
     Signature validity is not judged -- shape is necessary,
     not sufficient. Raises ChainViewError.
     """
@@ -2068,7 +2195,8 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                         "this transaction is in no block")
                 _check_executed_script(
                     items[-2], "tapscript", prev_script_hex,
-                    txid, what, count_ops=False)
+                    txid, what, count_ops=False,
+                    tapscript=True)
     # Other versions/lengths are anyone-can-spend by design
     # (future soft forks); only the empty-scriptSig rule above
     # binds them today.
