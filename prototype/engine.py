@@ -1,0 +1,561 @@
+# SFD Phase 2 emulated mint/redeem engine (booking wiring).
+#
+# Why this module exists. booking.BookingLedger can judge and
+# record a signed v2 round against a pinned vault -- stress tier
+# during a breaker, mint pause, round replay, single-use mint and
+# settlement -- but booking a round moved no coins, issued no
+# SATX and paid nobody: the verdict had no engine behind it.
+# This engine is that wiring, emulated in one process under the
+# only-us-and-code rule: it owns one BookingLedger plus its own
+# hash-chained journal, and a state transition happens if and
+# only if the booking for it booked. A rejected attempt (normal
+# tier during a breaker, mint during the pause, replayed round)
+# changes no balance and issues nothing; the booking entry stays
+# as the audit evidence, exactly as booking.py designed it.
+#
+# The transitions, priced by the booked round and nothing else:
+# - open_vault pins the vault's oracle set in the booking ledger
+#   and records the terms (currency, mint size, user/HP keys) in
+#   the journal. Terms never change under a live engine.
+# - mint books purpose "mint"; on booked, P0 is the round's
+#   attested price for the currency (BTC/USD TWAP, or the derived
+#   BTC/EUR cross), collateral per side is lifecycle's
+#   floor(mint * 1e8 / P0), the 0.10% mint fee is recorded, and
+#   mint_cents of SATX supply is issued to the user.
+# - redeem books purpose "settlement"; on booked, the payout is
+#   the nearest CET on the 301-step grid (lifecycle.cet_for_price,
+#   the split a DLC would enforce, not the exact-price split),
+#   the 0.10% redeem fee comes off the user's leg, the supply is
+#   burned, and user/HP are credited in sats.
+# - roll_check books purpose "roll_check" and records the price
+#   and whether a roll is due (+-30% trigger or maturity); it
+#   moves nothing -- executing the roll (successor vault, HP
+#   top-up) is the next slice, and WP6's on-chain roll is the
+#   Phase 1 path.
+#
+# Two pre-checks run BEFORE booking, so a round is never burned
+# by an attempt the engine could not apply: settling or
+# roll-checking a vault that is not minted-and-open raises
+# EngineError and books nothing (booking alone would happily
+# book a settlement for an unminted vault -- single-use is not
+# state), and a settlement price outside the CET range
+# [0.5x, 2.0x] of P0 raises and books nothing, leaving the round
+# presentable again if the price returns into range within
+# freshness. Everything the booking rule itself judges --
+# tier, breaker, pause, replay, single-use -- is left to the
+# booking, so those refusals ARE recorded.
+#
+# The journal is self-contained evidence like the booking
+# ledger: every applied transition stores the booking seq and
+# round hash it consumed, and from_dict re-derives the booking
+# ledger (which re-judges every round), replays the journal
+# recomputing every amount from the consumed round's price and
+# the pinned terms, and requires every booked booking entry to
+# be consumed by exactly one journal entry -- a booking made by
+# bypassing the engine, a forged payout, or a flipped outcome
+# fails to load even with both hash chains recomputed.
+#
+# Honest limits. Emulation in one process: balances are ledger
+# numbers, no CET is completed, no transaction is built or
+# broadcast, and the booking rule remains policy for honest
+# keepers, not an L1 lock (five colluding oracles can still
+# spend the normal grid during a breaker). One keeper, no
+# consensus or persistence discipline (to_dict/from_dict is the
+# serialization boundary). Fees accrue to a recorded fee balance
+# with no recipient split (the LP/HP split is an open Phase 2
+# decision, as lifecycle.py already states). Roll execution,
+# forwards and the AMM are not here. Signet/test design only:
+# no mainnet, no token, no real funds.
+
+import copy
+import hashlib
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
+
+import booking  # noqa: E402
+import lifecycle  # noqa: E402
+
+ENGINE_VERSION = 1
+ENGINE_KIND = "sfd_engine"
+GENESIS_PREV_HASH = "0" * 64
+_ENTRY_DOMAIN = b"sfd-engine-v1\n"
+
+_OPEN_FIELDS = {"seq", "prev_hash", "kind", "vault_id", "currency",
+                "mint_cents", "user_pubkey", "hp_pubkey",
+                "booking_pin_seq", "entry_hash"}
+_MINT_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                "booking_seq", "round_hash", "p0_cents",
+                "collateral_sats_per_side", "total_sats",
+                "mint_fee_sats", "issued_cents", "created_at",
+                "maturity", "entry_hash"}
+_REDEEM_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                  "booking_seq", "round_hash", "p1_cents",
+                  "cet_step", "cet_price_cents", "user_sats",
+                  "hp_sats", "redeem_fee_sats", "user_net_sats",
+                  "burned_cents", "entry_hash"}
+_ROLL_CHECK_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                      "booking_seq", "round_hash", "price_cents",
+                      "roll_due", "entry_hash"}
+_FIELDS = {"open": _OPEN_FIELDS, "mint": _MINT_FIELDS,
+           "redeem": _REDEEM_FIELDS, "roll_check": _ROLL_CHECK_FIELDS}
+# Journal kind -> booking purpose it must consume.
+_PURPOSE = {"mint": "mint", "redeem": "settlement",
+            "roll_check": "roll_check"}
+
+
+class EngineError(Exception):
+    """Caller error or unloadable engine state (never a booking
+    verdict: a well-formed attempt the booking rule refuses is
+    returned as a rejected EngineResult, not raised)."""
+
+
+@dataclass(frozen=True)
+class EngineResult:
+    """Outcome of one attempted transition."""
+
+    applied: bool
+    failures: tuple
+    booking_seq: int
+    journal_seq: int | None   # None when nothing was applied
+    entry: dict | None        # journal entry when applied
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False).encode()
+
+
+def _entry_hash(entry):
+    body = {k: v for k, v in entry.items() if k != "entry_hash"}
+    return hashlib.sha256(_ENTRY_DOMAIN + _canonical(body)).hexdigest()
+
+
+def _price_cents(currency, rnd):
+    # USD settles on the attested BTC/USD TWAP; EUR on the derived
+    # BTC/EUR cross (whitepaper section 3.4), as in lifecycle.py.
+    return rnd["btc_usd_twap_cents"] if currency == "USD" \
+        else rnd["btc_eur_derived_cents"]
+
+
+class Engine:
+    """Emulated mint/redeem engine over one booking ledger."""
+
+    def __init__(self):
+        self._booking = booking.BookingLedger()
+        self._journal = []
+        self._vaults = {}   # vault_id -> state dict
+        self._supply = {}   # currency -> issued cents outstanding
+        self._fees_sats = 0
+
+    @property
+    def booking_ledger(self):
+        return self._booking
+
+    @property
+    def journal(self):
+        return copy.deepcopy(self._journal)
+
+    def vault(self, vault_id):
+        state = self._vaults.get(vault_id)
+        return copy.deepcopy(state) if state is not None else None
+
+    def supply_cents(self, currency):
+        return self._supply.get(currency, 0)
+
+    @property
+    def fees_sats(self):
+        return self._fees_sats
+
+    # -- opening -----------------------------------------------------
+
+    def open_vault(self, vault_id, *, currency, mint_cents,
+                   user_pubkey, hp_pubkey, oracle_set_id,
+                   tier_pubkeys):
+        """Pin terms + oracle set; returns the journal entry.
+        Identical re-open is idempotent; different terms refuse."""
+        if currency not in lifecycle.CURRENCIES:
+            raise EngineError(
+                f"currency {currency!r} is not one of "
+                f"{sorted(lifecycle.CURRENCIES)}")
+        if not isinstance(mint_cents, int) \
+                or isinstance(mint_cents, bool) or mint_cents <= 0:
+            raise EngineError("mint_cents is not a positive integer")
+        try:
+            lifecycle._check_party_keys(user_pubkey, hp_pubkey)
+        except lifecycle.LifecycleError as exc:
+            raise EngineError(str(exc)) from exc
+        terms = {"currency": currency, "mint_cents": mint_cents,
+                 "user_pubkey": user_pubkey.hex(),
+                 "hp_pubkey": hp_pubkey.hex()}
+        existing = self._vaults.get(vault_id)
+        if existing is not None:
+            if all(existing[k] == v for k, v in terms.items()):
+                # Booking pin re-check: identical oracle terms are
+                # idempotent there too, different ones refuse.
+                self._booking.pin_vault(
+                    vault_id, f"SAT{currency}", oracle_set_id,
+                    tier_pubkeys)
+                return copy.deepcopy(existing["open_entry"])
+            raise EngineError(
+                f"vault {vault_id!r} is already open with different "
+                "terms; terms do not change under a live engine")
+        try:
+            pin_seq = self._booking.pin_vault(
+                vault_id, f"SAT{currency}", oracle_set_id,
+                tier_pubkeys)
+        except booking.BookingError as exc:
+            raise EngineError(str(exc)) from exc
+        entry = self._append({"kind": "open", "vault_id": vault_id,
+                              **terms, "booking_pin_seq": pin_seq})
+        self._vaults[vault_id] = {
+            **terms, "status": "unminted", "open_entry": entry,
+            "p0_cents": None, "collateral_sats_per_side": None,
+            "total_sats": None, "created_at": None,
+            "maturity": None, "user_sats": 0, "hp_sats": 0}
+        return copy.deepcopy(entry)
+
+    # -- transitions ---------------------------------------------------
+
+    def mint(self, vault_id, rnd, *, stress_fired, breaker_active,
+             now):
+        """Book a mint round; issue supply iff it books."""
+        state = self._require_vault(vault_id)
+        # Same pre-booking discipline as the CET range check: a
+        # mint whose collateral rounds to 0 sats must not burn
+        # its single booking on an issuance the engine refuses.
+        if isinstance(rnd, dict):
+            price = rnd.get("btc_usd_twap_cents"
+                            if state["currency"] == "USD"
+                            else "btc_eur_derived_cents")
+            if isinstance(price, int) \
+                    and not isinstance(price, bool) and price > 0 \
+                    and lifecycle.collateral_sats(
+                        price, state["mint_cents"]) == 0:
+                raise EngineError(
+                    "collateral rounds to 0 sats; mint too small -- "
+                    "refusing before booking so the round is not "
+                    "burned")
+        result = self._book(vault_id, rnd, purpose="mint",
+                            stress_fired=stress_fired,
+                            breaker_active=breaker_active, now=now)
+        if not result.booked:
+            return EngineResult(False, result.failures, result.seq,
+                                None, None)
+        entry = self._apply_mint(state, vault_id, result, rnd, now)
+        return EngineResult(True, (), result.seq, entry["seq"],
+                            copy.deepcopy(entry))
+
+    def redeem(self, vault_id, rnd, *, stress_fired, breaker_active,
+               now):
+        """Book a settlement round; pay the CET split iff it books."""
+        state = self._require_open(vault_id, "redeem")
+        self._require_cet_in_range(state, rnd)
+        result = self._book(vault_id, rnd, purpose="settlement",
+                            stress_fired=stress_fired,
+                            breaker_active=breaker_active, now=now)
+        if not result.booked:
+            return EngineResult(False, result.failures, result.seq,
+                                None, None)
+        entry = self._apply_redeem(state, vault_id, result, rnd)
+        return EngineResult(True, (), result.seq, entry["seq"],
+                            copy.deepcopy(entry))
+
+    def roll_check(self, vault_id, rnd, *, stress_fired,
+                   breaker_active, now):
+        """Book a roll-check round; record price + due iff it books."""
+        state = self._require_open(vault_id, "roll-check")
+        result = self._book(vault_id, rnd, purpose="roll_check",
+                            stress_fired=stress_fired,
+                            breaker_active=breaker_active, now=now)
+        if not result.booked:
+            return EngineResult(False, result.failures, result.seq,
+                                None, None)
+        entry = self._apply_roll_check(state, vault_id, result, rnd)
+        return EngineResult(True, (), result.seq, entry["seq"],
+                            copy.deepcopy(entry))
+
+    # -- application (shared by live path and replay) ----------------
+
+    def _apply_mint(self, state, vault_id, booked, rnd, now):
+        p0 = _price_cents(state["currency"], rnd)
+        coll = lifecycle.collateral_sats(p0, state["mint_cents"])
+        if coll == 0:
+            raise EngineError(
+                "collateral rounds to 0 sats; mint too small")
+        fee = lifecycle.fee_sats(coll, lifecycle.MINT_FEE_BPS)
+        entry = self._append({
+            "kind": "mint", "vault_id": vault_id,
+            "booking_seq": booked.seq, "round_hash": booked.round_hash,
+            "p0_cents": p0, "collateral_sats_per_side": coll,
+            "total_sats": 2 * coll, "mint_fee_sats": fee,
+            "issued_cents": state["mint_cents"], "created_at": now,
+            "maturity": now + lifecycle.MATURITY_SECONDS})
+        state.update(status="open", p0_cents=p0,
+                     collateral_sats_per_side=coll,
+                     total_sats=2 * coll, created_at=now,
+                     maturity=entry["maturity"])
+        self._supply[state["currency"]] = \
+            self.supply_cents(state["currency"]) + state["mint_cents"]
+        self._fees_sats += fee
+        return entry
+
+    def _apply_redeem(self, state, vault_id, booked, rnd):
+        p1 = _price_cents(state["currency"], rnd)
+        cet = lifecycle.cet_for_price(state["p0_cents"],
+                                      state["mint_cents"],
+                                      state["total_sats"], p1)
+        if cet is None:
+            raise EngineError(
+                "settlement price outside the CET range; no CET "
+                "exists for this round")
+        fee = lifecycle.fee_sats(cet["user_sats"],
+                                 lifecycle.REDEEM_FEE_BPS)
+        entry = self._append({
+            "kind": "redeem", "vault_id": vault_id,
+            "booking_seq": booked.seq, "round_hash": booked.round_hash,
+            "p1_cents": p1, "cet_step": cet["step"],
+            "cet_price_cents": cet["price_cents"],
+            "user_sats": cet["user_sats"], "hp_sats": cet["hp_sats"],
+            "redeem_fee_sats": fee,
+            "user_net_sats": cet["user_sats"] - fee,
+            "burned_cents": state["mint_cents"]})
+        state.update(status="settled",
+                     user_sats=state["user_sats"] + entry["user_net_sats"],
+                     hp_sats=state["hp_sats"] + cet["hp_sats"])
+        self._supply[state["currency"]] -= state["mint_cents"]
+        self._fees_sats += fee
+        return entry
+
+    def _apply_roll_check(self, state, vault_id, booked, rnd):
+        price = _price_cents(state["currency"], rnd)
+        return self._append({
+            "kind": "roll_check", "vault_id": vault_id,
+            "booking_seq": booked.seq, "round_hash": booked.round_hash,
+            "price_cents": price,
+            "roll_due": lifecycle.roll_due(
+                state["p0_cents"], price, rnd["signed_at"],
+                state["maturity"])})
+
+    # -- guards --------------------------------------------------------
+
+    def _require_vault(self, vault_id):
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None:
+            raise EngineError(
+                f"vault {vault_id!r} is not open in this engine; "
+                "open it (pinning its oracle set) first")
+        return state
+
+    def _require_open(self, vault_id, action):
+        state = self._require_vault(vault_id)
+        if state["status"] != "open":
+            raise EngineError(
+                f"vault {vault_id!r} is {state['status']}, not "
+                f"open; refusing to {action} and booking nothing "
+                "(the round is not burned)")
+        return state
+
+    def _require_cet_in_range(self, state, rnd):
+        # Pre-booking range check on the presented round's price:
+        # an out-of-range round must not burn its single booking
+        # on a settlement the engine cannot pay. A malformed round
+        # has no readable price; leave it to the booking judge,
+        # which records the refusal.
+        if not isinstance(rnd, dict):
+            return
+        price = rnd.get("btc_usd_twap_cents"
+                        if state["currency"] == "USD"
+                        else "btc_eur_derived_cents")
+        if not isinstance(price, int) or isinstance(price, bool):
+            return
+        if lifecycle.cet_for_price(state["p0_cents"],
+                                   state["mint_cents"],
+                                   state["total_sats"], price) is None:
+            raise EngineError(
+                f"attested price {price} cents is outside the CET "
+                f"range [0.5x, 2.0x] of P0 {state['p0_cents']}; "
+                "refusing before booking so the round is not burned")
+
+    def _book(self, vault_id, rnd, *, purpose, stress_fired,
+              breaker_active, now):
+        try:
+            return self._booking.book(
+                rnd, vault_id=vault_id, purpose=purpose,
+                stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now)
+        except booking.BookingError as exc:
+            raise EngineError(str(exc)) from exc
+
+    def _append(self, body):
+        entry = {"seq": len(self._journal),
+                 "prev_hash": self._journal[-1]["entry_hash"]
+                 if self._journal else GENESIS_PREV_HASH,
+                 **body}
+        entry["entry_hash"] = _entry_hash(entry)
+        self._journal.append(entry)
+        return entry
+
+    # -- serialization -------------------------------------------------
+
+    def to_dict(self):
+        return {"version": ENGINE_VERSION, "kind": ENGINE_KIND,
+                "booking": self._booking.to_dict(),
+                "journal": copy.deepcopy(self._journal)}
+
+    @classmethod
+    def from_dict(cls, data):
+        """Strict load: booking ledger re-judged by its own loader,
+        journal replayed with every amount recomputed from the
+        consumed round and pinned terms, and every booked booking
+        entry consumed exactly once. Anything a live engine could
+        not have produced raises EngineError."""
+        if not isinstance(data, dict) or set(data) != {
+                "version", "kind", "booking", "journal"}:
+            raise EngineError("engine state is not the exact writer shape")
+        if data["version"] != ENGINE_VERSION \
+                or isinstance(data["version"], bool) \
+                or data["kind"] != ENGINE_KIND:
+            raise EngineError("engine version/kind mismatch")
+        if not isinstance(data["journal"], list):
+            raise EngineError("engine journal is not a list")
+        engine = cls()
+        try:
+            engine._booking = booking.BookingLedger.from_dict(
+                data["booking"])
+        except booking.BookingError as exc:
+            raise EngineError(f"booking ledger does not load: {exc}") \
+                from exc
+        booked = {e["seq"]: e for e in engine._booking.entries
+                  if e["kind"] == "booking" and e["outcome"] == "booked"}
+        consumed = set()
+        for raw in data["journal"]:
+            engine._load_entry(raw, booked, consumed)
+        if consumed != set(booked):
+            raise EngineError(
+                "booked booking entries not consumed by the journal "
+                f"(seqs {sorted(set(booked) - consumed)}): a booking "
+                "made by bypassing the engine does not load")
+        return engine
+
+    def _load_entry(self, raw, booked, consumed):
+        if not isinstance(raw, dict):
+            raise EngineError("journal entry is not an object")
+        fields = _FIELDS.get(raw.get("kind"))
+        if fields is None or set(raw) != fields:
+            raise EngineError(
+                "journal entry kind/fields are not the writer's "
+                f"({raw.get('kind')!r})")
+        try:
+            entry = json.loads(_canonical(raw))
+        except (TypeError, ValueError) as exc:
+            raise EngineError(
+                f"journal entry does not canonicalize: {exc}") from exc
+        if entry["seq"] != len(self._journal) \
+                or isinstance(entry["seq"], bool):
+            raise EngineError("journal seq breaks the chain order")
+        expected_prev = self._journal[-1]["entry_hash"] \
+            if self._journal else GENESIS_PREV_HASH
+        if entry["prev_hash"] != expected_prev:
+            raise EngineError("journal prev_hash breaks the chain")
+        if entry["entry_hash"] != _entry_hash(entry):
+            raise EngineError("journal entry_hash does not recompute")
+        if entry["kind"] == "open":
+            self._load_open(entry)
+        else:
+            self._load_transition(entry, booked, consumed)
+        if self._journal[-1] != entry:
+            raise EngineError(
+                "journal entry does not recompute from the consumed "
+                "round and pinned terms: the label was forged or "
+                "tampered with")
+
+    def _load_open(self, entry):
+        vault_id = entry["vault_id"]
+        if vault_id in self._vaults:
+            raise EngineError("stored journal opens one vault twice")
+        pins = [e for e in self._booking.entries
+                if e["kind"] == "pin" and e["vault_id"] == vault_id]
+        if len(pins) != 1 \
+                or pins[0]["seq"] != entry["booking_pin_seq"] \
+                or pins[0]["currency"] != f"SAT{entry['currency']}":
+            raise EngineError(
+                "stored open does not match its booking pin")
+        try:
+            user = bytes.fromhex(entry["user_pubkey"])
+            hp = bytes.fromhex(entry["hp_pubkey"])
+            lifecycle._check_party_keys(user, hp)
+        except (ValueError, TypeError,
+                lifecycle.LifecycleError) as exc:
+            raise EngineError(f"stored open keys malformed: {exc}") \
+                from exc
+        if entry["currency"] not in lifecycle.CURRENCIES \
+                or not isinstance(entry["mint_cents"], int) \
+                or isinstance(entry["mint_cents"], bool) \
+                or entry["mint_cents"] <= 0:
+            raise EngineError("stored open terms malformed")
+        # Rebuild through the live writer shape, then let the
+        # caller's equality check judge every field.
+        rebuilt = self._append({
+            "kind": "open", "vault_id": vault_id,
+            "currency": entry["currency"],
+            "mint_cents": entry["mint_cents"],
+            "user_pubkey": entry["user_pubkey"],
+            "hp_pubkey": entry["hp_pubkey"],
+            "booking_pin_seq": entry["booking_pin_seq"]})
+        self._vaults[vault_id] = {
+            "currency": entry["currency"],
+            "mint_cents": entry["mint_cents"],
+            "user_pubkey": entry["user_pubkey"],
+            "hp_pubkey": entry["hp_pubkey"],
+            "status": "unminted", "open_entry": rebuilt,
+            "p0_cents": None, "collateral_sats_per_side": None,
+            "total_sats": None, "created_at": None, "maturity": None,
+            "user_sats": 0, "hp_sats": 0}
+
+    def _load_transition(self, entry, booked, consumed):
+        vault_id = entry["vault_id"]
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None:
+            raise EngineError(
+                "stored transition names a vault with no earlier open")
+        seq = entry["booking_seq"]
+        booking_entry = booked.get(seq) if isinstance(seq, int) \
+            and not isinstance(seq, bool) else None
+        if booking_entry is None or seq in consumed:
+            raise EngineError(
+                "stored transition consumes no unconsumed booked "
+                "booking entry")
+        if booking_entry["vault_id"] != vault_id \
+                or booking_entry["purpose"] != _PURPOSE[entry["kind"]] \
+                or booking_entry["round_hash"] != entry["round_hash"]:
+            raise EngineError(
+                "stored transition does not match the booking entry "
+                "it claims to consume")
+        consumed.add(seq)
+        rnd = booking_entry["round"]
+        booked_result = booking.BookingResult(
+            booked=True, failures=(), seq=seq,
+            entry_hash=booking_entry["entry_hash"],
+            tier=booking_entry["tier"],
+            window_seconds=booking_entry["window_seconds"],
+            round_hash=booking_entry["round_hash"])
+        if entry["kind"] == "mint":
+            if state["status"] != "unminted":
+                raise EngineError("stored mint on a non-unminted vault")
+            self._apply_mint(state, vault_id, booked_result, rnd,
+                             booking_entry["booked_at"])
+        elif entry["kind"] == "redeem":
+            if state["status"] != "open":
+                raise EngineError("stored redeem on a non-open vault")
+            self._apply_redeem(state, vault_id, booked_result, rnd)
+        else:
+            if state["status"] != "open":
+                raise EngineError(
+                    "stored roll_check on a non-open vault")
+            self._apply_roll_check(state, vault_id, booked_result, rnd)

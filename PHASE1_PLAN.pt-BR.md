@@ -3138,6 +3138,41 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   conferido contra os termos do cofre on-chain; ainda não
   ligado a um motor de mint/redeem. Resta: essa ligação
   (próxima fatia da Fase 2). 13 testes novos.
+- Fase 2 motor emulado de mint/redeem (2026-12-15): a
+  ligação acima está feita (novo `prototype/engine.py`). O
+  motor detém um livro-razão de registro e seu próprio
+  diário encadeado por hash, e uma transição só se aplica
+  se o registro dela foi aceito, precificada pela rodada
+  registrada e nada mais: mint emite oferta SATX contra
+  colateral floor(mint * 1e8 / P0) por lado com a taxa de
+  mint de 0,10% registrada, redeem paga a divisão do CET
+  mais próximo com a taxa de redeem de 0,10% saindo da
+  perna do usuário e queima a oferta, roll_check registra
+  preço e se a rolagem é devida e não move nada. Uma
+  tentativa rejeitada (tier normal durante breaker, mint
+  durante a pausa, rodada repetida) não muda saldo nenhum;
+  a entrada de registro é a evidência de auditoria. Duas
+  pré-checagens rodam antes do registro para uma rodada
+  nunca ser queimada por uma tentativa que o motor não
+  pode aplicar: redeem/roll-check de cofre não aberto e
+  preço de liquidação fora da faixa de CET levantam erro e
+  não registram nada. O diário guarda o seq de registro e
+  o hash da rodada que cada transição consumiu; `from_dict`
+  rejulga o livro-razão de registro, repete o diário
+  recalculando cada valor a partir da rodada consumida e
+  dos termos fixados, e exige que cada entrada registrada
+  seja consumida exatamente uma vez, de modo que um
+  registro feito contornando o motor ou um pagamento
+  forjado falha ao carregar mesmo com as duas cadeias de
+  hash recalculadas. Limites honestos: emulação num
+  processo (saldos são números de livro-razão, nenhum CET
+  completado, nada transmitido), o registro continua
+  política e não trava de L1, um só keeper sem consenso ou
+  disciplina de persistência, taxas acumulam sem divisão
+  de destinatário (decisão aberta da Fase 2), execução da
+  rolagem, forwards e o AMM ainda não ligados. Resta:
+  execução da rolagem contra o roll_check registrado
+  (próxima fatia da Fase 2). 12 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

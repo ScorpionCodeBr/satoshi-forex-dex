@@ -2807,6 +2807,37 @@ WP5/WP6 on chain plus a second operator repeating them.
   and the pin is not checked against on-chain vault terms;
   not yet wired into a mint/redeem engine. Remaining: that
   wiring (next Phase 2 slice). 13 new tests.
+- Phase 2 emulated mint/redeem engine (2026-12-15): the
+  wiring above is done (new `prototype/engine.py`). The
+  engine owns one booking ledger plus its own hash-chained
+  journal, and a transition applies if and only if its
+  booking booked, priced by the booked round and nothing
+  else: mint issues SATX supply against
+  floor(mint * 1e8 / P0) collateral per side with the 0.10%
+  mint fee recorded, redeem pays the nearest CET split with
+  the 0.10% redeem fee off the user's leg and burns the
+  supply, roll_check records price and roll-due and moves
+  nothing. A rejected attempt (normal tier during a breaker,
+  mint during the pause, replayed round) changes no balance;
+  the booking entry is the audit evidence. Two pre-checks run
+  before booking so a round is never burned by an attempt the
+  engine cannot apply: redeem/roll-check of a non-open vault
+  and a settlement price outside the CET range raise and book
+  nothing. The journal stores the booking seq and round hash
+  each transition consumed; `from_dict` re-judges the booking
+  ledger, replays the journal recomputing every amount from
+  the consumed round and pinned terms, and requires every
+  booked booking entry to be consumed exactly once, so a
+  booking made by bypassing the engine or a forged payout
+  fails to load even with both hash chains recomputed.
+  Honest limits: emulation in one process (balances are
+  ledger numbers, no CET completed, nothing broadcast),
+  booking remains policy not an L1 lock, one keeper with no
+  consensus or persistence discipline, fees accrue with no
+  recipient split (open Phase 2 decision), roll execution,
+  forwards and the AMM not yet wired. Remaining: roll
+  execution against the booked roll_check (next Phase 2
+  slice). 12 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.
