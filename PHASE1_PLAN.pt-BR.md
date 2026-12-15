@@ -1438,6 +1438,25 @@ o WP5 ainda não começou. O quórum remove o veto de um
 por completo; ele não fabrica corroboração enquanto dois
 de três estão fora.
 
+User-Agent explícito no fetch entregue em 2026-12-15
+(mais 1 teste WP4, 101 no total): o HTTP 403 do
+rbitcoin.space acima não era o endpoint fora do ar --
+ele responde 403 ao agente padrão Python-urllib do
+urllib e 200 a um cliente identificado na mesma URL no
+mesmo minuto (reproduzido ao vivo), ou seja, o terceiro
+endpoint estava sendo removido silenciosamente do
+quórum pelo formato da nossa própria requisição. Toda
+leitura da cadeia agora carrega `FETCH_USER_AGENT`
+(`sfd-prototype/0.1 (Signet chain view)`, sem dado
+pessoal); fixação de URL, limites, prazos, retry e
+regras de concordância não mudam. Checagem ao vivo após
+a correção: blockstream.info e rbitcoin.space respondem
+ambos na ponta 335228 pela própria visão da cadeia. Uma
+nova execução completa do preflight nesta rodada passou
+do limite de 180 s nos timeouts de retry do
+mempool.space e não foi repetida, então prontidão
+corroborada ainda não é afirmada e o WP5 não começou.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

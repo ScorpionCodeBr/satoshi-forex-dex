@@ -23,12 +23,18 @@ API; mempool never counts), ledger replay, and oracle-key presence
 (mode 0600, secret never read). Corroboration is a two-of-three
 quorum over blockstream.info, mempool.space, and rbitcoin.space
 (2026-12-15): any two answering validly and agreeing pass, a lone
-answer or any disagreement does not. As of 2026-12-15 both wallets
-hold exactly 241,111 confirmed sats each (faucet distribution
-confirmed in Signet block 335210), but the verdict is still
-not-ready: mempool.space times out from this VM and
-rbitcoin.space failed its binding reads, leaving one answering
-endpoint. Everything else is green.
+answer or any disagreement does not. Every read carries an
+explicit User-Agent (`sfd-prototype/0.1 (Signet chain view)`):
+rbitcoin.space answers HTTP 403 to urllib's default
+Python-urllib agent and 200 to an identified client
+(2026-12-15). As of 2026-12-15 both wallets hold exactly
+241,111 confirmed sats each (faucet distribution confirmed in
+Signet block 335210); after the User-Agent fix,
+blockstream.info and rbitcoin.space both answer tip 335228
+through the chain view, but a full preflight re-run exceeded
+its 180 s bound on mempool.space retry timeouts, so the
+corroborated verdict is not yet re-confirmed. Everything else
+is green.
 
 ## 1. Environment (WP1)
 

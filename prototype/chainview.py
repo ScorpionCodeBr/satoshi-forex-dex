@@ -86,6 +86,15 @@
 # a quorum to answer and agree: retry can only turn "did not
 # answer" into an answer that must still corroborate.
 #
+# The fetch also names itself: rbitcoin.space answers HTTP 403 to
+# urllib's default Python-urllib User-Agent while serving the same
+# URL to an identified client (reproduced 2026-12-15: 403 with no
+# header, 200 with one, same minute), which silently removed the
+# third endpoint from the quorum and left WP5 waiting on the two
+# flaky hosts. Every read now carries an explicit User-Agent; it
+# identifies the prototype, carries no personal data, and changes
+# nothing about pinning, caps, or agreement.
+#
 # Balances alone cannot build the WP5 funding PSBT: funding_psbt
 # takes explicit wallet UTXOs (outpoint, value, script) and its
 # receiving gate is explicit that those inputs must come from the
@@ -712,6 +721,10 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
+# Explicit client identity for every read (see the header note):
+# rbitcoin.space 403s urllib's default Python-urllib agent.
+FETCH_USER_AGENT = "sfd-prototype/0.1 (Signet chain view)"
+
 # Bounded retry for transient transport failures only (see the
 # header note): mempool.space times out intermittently from this
 # VM, and one timed-out read must not fail the whole endpoint.
@@ -741,7 +754,9 @@ def _is_transient_fetch_error(exc):
 
 def _fetch_bytes_once(url, timeout, max_bytes):
     deadline = time.monotonic() + timeout
-    with _OPENER.open(url, timeout=timeout) as resp:
+    request = urllib.request.Request(
+        url, headers={"User-Agent": FETCH_USER_AGENT})
+    with _OPENER.open(request, timeout=timeout) as resp:
         if resp.geturl() != url:
             raise ChainViewError(
                 f"endpoint answered from {resp.geturl()!r}, "

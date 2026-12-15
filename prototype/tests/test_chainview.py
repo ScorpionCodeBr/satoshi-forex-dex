@@ -208,13 +208,17 @@ class stub_opener:
 
     def __init__(self, handler):
         self.handler = handler
+        self.requests = []
 
     def __enter__(self):
         self.real = chainview._OPENER
         handler = self.handler
+        requests = self.requests
 
         class Opener:
-            def open(self, url, timeout=15):
+            def open(self, request, timeout=15):
+                requests.append(request)
+                url = getattr(request, "full_url", request)
                 return handler(url)
 
         chainview._OPENER = Opener()
@@ -661,6 +665,22 @@ class ChainViewTest(unittest.TestCase):
                 self.assertEqual(len(calls), 1)
         finally:
             chainview.FETCH_BACKOFF_SECONDS = real_backoff
+
+    def test_fetch_names_itself_with_explicit_user_agent(self):
+        # rbitcoin.space answers 403 to urllib's default
+        # Python-urllib agent and 200 to an identified client
+        # (reproduced live 2026-12-15), which silently dropped
+        # the third endpoint from the quorum. Every read must
+        # carry the explicit agent, on the URL asked.
+        url = f"{chainview.ENDPOINTS[2][1]}/blocks/tip/height"
+        with stub_opener(lambda u: Resp(b"335228", u)) as stub:
+            self.assertEqual(chainview._fetch_text(url), "335228")
+        self.assertEqual(len(stub.requests), 1)
+        request = stub.requests[0]
+        self.assertEqual(request.full_url, url)
+        self.assertEqual(request.get_header("User-agent"),
+                         chainview.FETCH_USER_AGENT)
+        self.assertNotIn("Python-urllib", chainview.FETCH_USER_AGENT)
 
     def test_corroborated_utxos_are_the_funding_psbt_inputs(self):
         # funding_psbt's gate says inputs must come from the party's

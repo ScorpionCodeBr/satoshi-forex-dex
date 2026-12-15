@@ -1292,6 +1292,24 @@ started. The quorum removes the one-host veto once any
 second endpoint answers fully; it does not manufacture
 corroboration while two of three are down.
 
+Explicit fetch User-Agent landed 2026-12-15 (1 more WP4
+test, 101 total): the rbitcoin.space HTTP 403 above was
+not the endpoint being down -- it answers 403 to urllib's
+default Python-urllib agent and 200 to an identified
+client on the same URL in the same minute (reproduced
+live), so the third endpoint was being silently removed
+from the quorum by our own request shape. Every chain
+read now carries `FETCH_USER_AGENT`
+(`sfd-prototype/0.1 (Signet chain view)`, no personal
+data); pinning, caps, deadlines, retry, and agreement
+rules are unchanged. Live check after the fix:
+blockstream.info and rbitcoin.space both answer tip
+335228 through the chain view itself. A full preflight
+re-run this round exceeded its 180 s bound on
+mempool.space retry timeouts and was not repeated, so
+corroborated readiness is not yet claimed and WP5 has
+not started.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
