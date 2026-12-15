@@ -1378,7 +1378,7 @@ funding fee stays the caller's explicit per-side shares, not a
 default. Signing, broadcast, and settlement still wait for coins.
 
 The acceptance driver now exists (2026-12-15,
-`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 9 tests).
+`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 10 tests).
 Premise finding: the prototype scale above (mint US$ 100 / EUR 100
 at the design rates) cannot run at a real attested price far from
 the design rate -- at BTC/USD ~44,775 the US$ 100 mint needs
@@ -1410,10 +1410,18 @@ witness; the runbook named that gate but no operator command
 reached it, reproduced) funding txid
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
 ready to broadcast; the broadcast POST itself is pending the
-operator approval card (two attempts, tx not on chain -- an
+operator approval card (attempts so far, tx not on chain -- an
 Esplora /status read answers confirmed:false even for a
 nonexistent txid, so only the bound chain-tx read proves
-broadcast). Next: broadcast, confirm, build SATEUR against
+broadcast). While waiting, `wp5.py complete` gained the missing
+ordering gate: it refused nothing before attesting, so a CET
+could be completed (burning the oracle nonce for one outcome)
+before the funding tx was even signed/verified, stranding the
+vault on that outcome if funding then never broadcast; it now
+refuses until `record-funding` has verified the funding,
+records the completed CET in state, returns the recording on a
+same-price repeat, and refuses a different settlement price
+(10 WP5 tests). Next: broadcast, confirm, build SATEUR against
 the funding change, settle
 both on one oracle round, WP6 cross check, manual roll.
 The refund transaction is also built 2026-12-13

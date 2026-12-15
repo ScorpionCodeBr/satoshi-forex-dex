@@ -190,11 +190,14 @@ bitcoin-cli -signet -rpcwallet=sfd-hp walletprocesspsbt <psbt>
 bitcoin-cli -signet combinepsbt '[...]'   # then finalizepsbt
 python3 wp5.py record-funding --currency USD --tx-hex <finalized hex>
 # verifies the finalized tx against the agreed setup (exact
-# inputs/outputs/fees, every witness) and marks it broadcast;
-# then broadcast via public API and verify with
-# cli.py chain-tx --expect-output/--expect-input
+# inputs/outputs/fees, every witness) and marks it verified/
+# awaiting broadcast (not broadcast); then broadcast via public
+# API and verify with cli.py chain-tx --expect-output/--expect-input
 python3 wp5.py complete --currency USD --p1-cents <settlement twap>
-# prints the completed CET hex; broadcast + chain-tx verify
+# refuses before record-funding (attesting burns the oracle
+# nonce); records the completed CET in state, same-price repeat
+# returns the recording, different price refuses; prints the
+# completed CET hex; broadcast + chain-tx verify
 ``` Fund both
 vaults from the two wallets, settle both on one oracle round,
 compare on-chain payouts with `simulate.py` (tolerance 1 satoshi

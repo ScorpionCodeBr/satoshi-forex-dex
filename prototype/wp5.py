@@ -296,12 +296,37 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
 
 
 def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
-    """Attest the settled step and complete its CET; returns hex."""
+    """Attest the settled step and complete its CET; returns hex.
+
+    Refuses before the funding transaction is verified
+    (`record-funding`): attesting burns the oracle nonce for one
+    outcome forever, so completing against a setup whose funding
+    was never signed/verified could strand the vault on that CET
+    (or the refund) if the funding then never broadcasts. The
+    completed CET is recorded in state; repeating with the same
+    settlement price returns the recording, a different price
+    refuses instead of attempting a second outcome."""
     run_dir = Path(run_dir)
-    state = json.loads((run_dir / "state.json").read_text())
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
     record = state["vaults"].get(currency)
     if record is None:
         raise Wp5Error(f"no {currency} vault in {run_dir}/state.json")
+    if record.get("status") == "cet-completed-awaiting-broadcast":
+        if record.get("settlement_p1_cents") != p1_cents:
+            raise Wp5Error(
+                f"{currency} CET already completed at settlement "
+                f"{record.get('settlement_p1_cents')} cents; the "
+                "oracle nonce is burned for that outcome, refusing "
+                f"a second completion at {p1_cents} cents")
+        return {"attestation": record["attestation"],
+                "cet": record["cet"], "payout": record["payout"]}
+    if record.get("status") != "funding-verified-awaiting-broadcast":
+        raise Wp5Error(
+            f"{currency} funding is not verified (status "
+            f"{record.get('status')}); sign the funding PSBT and "
+            "run record-funding before completing a CET -- "
+            "attesting burns the oracle nonce")
     total = 2 * record["collateral_sats_per_side"]
     payout = lifecycle.cet_for_price(record["p0_cents"],
                                      record["mint_cents"], total,
@@ -336,6 +361,18 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     if int(out["user_sats"]) != payout["user_sats"] or \
             int(out["hp_sats"]) != payout["hp_sats"] - CET_FEE_SATS:
         raise Wp5Error("completed CET payouts disagree with the grid")
+    record.update({
+        "settlement_p1_cents": p1_cents,
+        "attestation": attestation,
+        "cet": out,
+        "payout": payout,
+        "cet_completed_at": int(time.time()),
+        "status": "cet-completed-awaiting-broadcast",
+    })
+    tmp = state_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path)
     return {"attestation": attestation, "cet": out, "payout": payout}
 
 
@@ -356,7 +393,8 @@ def main(argv=None):
     s.add_argument("--user-change-script", required=True)
     s.add_argument("--hp-change-script", required=True)
     r = sub.add_parser("record-funding",
-                       help="verify + record broadcast funding tx")
+                       help="verify + record signed funding tx "
+                            "(pre-broadcast gate)")
     r.add_argument("--currency", choices=["USD", "EUR"], required=True)
     r.add_argument("--tx-hex", required=True)
     r.add_argument("--user-utxo")

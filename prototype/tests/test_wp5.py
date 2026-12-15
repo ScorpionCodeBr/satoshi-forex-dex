@@ -108,7 +108,44 @@ class SetupCompleteTests(unittest.TestCase):
                 hp_change_script=HP_SCRIPT,
                 created_at=self.created, oracle_secret=ORACLE_SECRET)
 
+    def _mark_funding_verified(self):
+        # Stand-in for record-funding (covered separately): the
+        # signed funding tx was verified against the setup.
+        import json
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        state["vaults"]["USD"]["status"] = \
+            "funding-verified-awaiting-broadcast"
+        path.write_text(json.dumps(state))
+
+    def test_complete_before_funding_verified_refuses_unburned(self):
+        # Attesting burns the oracle nonce for one outcome; with
+        # funding never signed/verified that could strand the
+        # vault. Refusal must leave the nonce usable.
+        p1 = int(self.record["p0_cents"] * 1.10)
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(self.run_dir, currency="USD", p1_cents=p1,
+                         oracle_secret=ORACLE_SECRET)
+        self.assertFalse((self.run_dir / "used-nonces.json").exists())
+        self._mark_funding_verified()
+        result = wp5.complete(self.run_dir, currency="USD",
+                              p1_cents=p1,
+                              oracle_secret=ORACLE_SECRET)
+        self.assertIn("cet_tx_hex", result["cet"])
+        # Recorded: same price returns the recording, a different
+        # price refuses instead of a second outcome.
+        again = wp5.complete(self.run_dir, currency="USD",
+                             p1_cents=p1,
+                             oracle_secret=ORACLE_SECRET)
+        self.assertEqual(again["cet"]["cet_txid"],
+                         result["cet"]["cet_txid"])
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(self.run_dir, currency="USD",
+                         p1_cents=self.record["p0_cents"],
+                         oracle_secret=ORACLE_SECRET)
+
     def test_complete_at_plus_ten_percent(self):
+        self._mark_funding_verified()
         p1 = int(self.record["p0_cents"] * 1.10)
         result = wp5.complete(self.run_dir, currency="USD",
                               p1_cents=p1,
@@ -122,6 +159,7 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertGreater(len(result["cet"]["cet_tx_hex"]), 154 * 2)
 
     def test_floor_settlement_refuses_before_the_burn(self):
+        self._mark_funding_verified()
         p1 = self.record["p0_cents"] // 2
         with self.assertRaises(wp5.Wp5Error):
             wp5.complete(self.run_dir, currency="USD", p1_cents=p1,

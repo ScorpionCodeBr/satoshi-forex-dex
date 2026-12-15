@@ -1537,7 +1537,7 @@ por lado de quem chama, não um padrão. Assinatura, transmissão e
 liquidação ainda esperam pelas moedas.
 
 O driver de aceite agora existe (2026-12-15,
-`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 9 testes).
+`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 10 testes).
 Achado de premissa: a escala do protótipo acima (cunhar US$ 100 /
 EUR 100 às taxas de projeto) não roda a um preço real atestado
 longe da taxa de projeto -- a BTC/USD ~44.775 a cunhagem de
@@ -1573,10 +1573,20 @@ esse gate mas nenhum comando do operador o alcançava,
 reproduzido) txid de financiamento
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
 pronto para transmitir; o POST de transmissão em si aguarda o
-cartão de aprovação do operador (duas tentativas, transação
+cartão de aprovação do operador (tentativas até aqui, transação
 fora da rede -- uma leitura /status do Esplora responde
 confirmed:false até para txid inexistente, então só a leitura
-vinculada chain-tx prova a transmissão). Próximo: transmitir,
+vinculada chain-tx prova a transmissão). Enquanto aguarda, o
+`wp5.py complete` ganhou o gate de ordem que faltava: ele não
+recusava nada antes de atestar, então uma CET podia ser
+completada (queimando o nonce do oráculo para um resultado)
+antes mesmo de a transação de financiamento ser
+assinada/verificada, prendendo o cofre àquele resultado se o
+financiamento depois nunca transmitisse; agora ele recusa até o
+`record-funding` verificar o financiamento, registra a CET
+completada no estado, devolve o registro numa repetição com o
+mesmo preço e recusa um preço de liquidação diferente
+(10 testes WP5). Próximo: transmitir,
 confirmar, construir o SATEUR contra o troco do
 financiamento, liquidar os dois numa rodada do oráculo, cross
 check WP6, roll manual. A transação de reembolso
