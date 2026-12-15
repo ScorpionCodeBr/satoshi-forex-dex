@@ -400,6 +400,21 @@
 # consensus-valid, only spending it fails, and the spend is
 # what this view binds.
 #
+# Size binding still judged only the containers, not the
+# scripts consensus executes: a prevout scriptPubKey pushing
+# 600 bytes (or carrying a truncated push, or 202 non-push
+# operations), a scriptSig of 202 OP_NOPs, a P2WSH
+# witnessScript pushing 600 bytes, and a tapscript pushing
+# 600 bytes all read ready (reproduced 2026-12-14), although
+# EvalScript refuses a push over 520 bytes and a truncated
+# push in every script it runs -- scriptSig, scriptPubKey,
+# redeemScript, witnessScript, tapscript -- executed branch
+# or not, and caps a legacy/SegWit-v0 script at 201 non-push
+# operations (SCRIPT_ERR_OP_COUNT; tapscript is exempt, and
+# an OP_SUCCESSx opcode anywhere in it succeeds before any
+# of these checks). Every executed script of a bound spend
+# is now judged on exactly those terms.
+#
 # The payload bytes must also determine one balance: the endpoint
 # JSON was parsed last-wins on duplicate names, so a payload
 # carrying an empty "chain_stats" first and a funded one second
@@ -453,12 +468,16 @@ MAX_BLOCK_WEIGHT = 4_000_000
 
 # Consensus script limits (legacy / SegWit v0 execution, and
 # the Tapscript initial stack): a script over MAX_SCRIPT_SIZE
-# fails before executing (SCRIPT_ERR_SCRIPT_SIZE), and no
-# stack element -- a scriptSig push, a P2SH redeemScript, a
-# witness stack item -- exceeds MAX_SCRIPT_ELEMENT_SIZE
-# (SCRIPT_ERR_PUSH_SIZE).
+# fails before executing (SCRIPT_ERR_SCRIPT_SIZE), no stack
+# element -- a scriptSig push, a P2SH redeemScript, a witness
+# stack item -- and no push inside an executed script exceeds
+# MAX_SCRIPT_ELEMENT_SIZE (SCRIPT_ERR_PUSH_SIZE), and a
+# legacy/SegWit-v0 script carries at most MAX_OPS_PER_SCRIPT
+# non-push operations, opcodes above OP_16
+# (SCRIPT_ERR_OP_COUNT; tapscript exempt).
 MAX_SCRIPT_SIZE = 10_000
 MAX_SCRIPT_ELEMENT_SIZE = 520
+MAX_OPS_PER_SCRIPT = 201
 
 
 class ChainViewError(Exception):
@@ -1777,6 +1796,54 @@ def _tapscript_has_op_success(script):
     return False
 
 
+def _check_executed_script(data, label, prev_script_hex,
+                           txid, what, count_ops=True):
+    """One script consensus executes, judged as EvalScript does.
+
+    Decoding is unconditional: a truncated push fails
+    (SCRIPT_ERR_BAD_OPCODE) and a push over
+    MAX_SCRIPT_ELEMENT_SIZE fails (SCRIPT_ERR_PUSH_SIZE)
+    whether or not its branch executes, because both checks
+    precede the execution test. A legacy/SegWit-v0 script
+    also caps at MAX_OPS_PER_SCRIPT non-push operations --
+    opcodes above OP_16, counted the same unconditional way
+    (SCRIPT_ERR_OP_COUNT); tapscript is exempt from the op
+    count, so its caller passes count_ops=False. Raises
+    ChainViewError.
+    """
+    ops = 0
+    for step in _walk_script(data):
+        if step is None:
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {label} carrying "
+                "a truncated push; script decoding fails "
+                "there (SCRIPT_ERR_BAD_OPCODE), so this "
+                "transaction is in no block")
+        opcode, push = step
+        if push is not None \
+                and len(push) > MAX_SCRIPT_ELEMENT_SIZE:
+            raise ChainViewError(
+                f"{what} {txid} spends prevout script "
+                f"{prev_script_hex} under a {label} pushing "
+                f"{len(push)} bytes; consensus caps a stack "
+                f"element at {MAX_SCRIPT_ELEMENT_SIZE} bytes "
+                "(SCRIPT_ERR_PUSH_SIZE), executed branch or "
+                "not, so this transaction is in no block")
+        if count_ops and opcode > 0x60:
+            ops += 1
+            if ops > MAX_OPS_PER_SCRIPT:
+                raise ChainViewError(
+                    f"{what} {txid} spends prevout script "
+                    f"{prev_script_hex} under a {label} "
+                    f"carrying more than {MAX_OPS_PER_SCRIPT} "
+                    "non-push operations; consensus caps a "
+                    "legacy/SegWit-v0 script there "
+                    "(SCRIPT_ERR_OP_COUNT), executed branch "
+                    "or not, so this transaction is in no "
+                    "block")
+
+
 def _check_spend_shape(entry, prev_script_hex, txid, what):
     """scriptSig + witness must be the shape the prevout demands.
 
@@ -1797,9 +1864,16 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
     truncated scriptSig push, and a Taproot script-path
     initial stack item over MAX_SCRIPT_ELEMENT_SIZE under a
     tapscript leaf with no OP_SUCCESSx opcode all fail
-    execution however exact their hashes read. Signature
-    validity is not judged -- shape is necessary, not
-    sufficient. Raises ChainViewError.
+    execution however exact their hashes read. So does every
+    script consensus executes for the input -- scriptSig,
+    prevout scriptPubKey, a non-witness redeemScript, the
+    witnessScript, the tapscript -- carrying a truncated
+    push or a push over MAX_SCRIPT_ELEMENT_SIZE, and every
+    legacy/SegWit-v0 one carrying over MAX_OPS_PER_SCRIPT
+    non-push operations (tapscript exempt, and an
+    OP_SUCCESSx opcode in it succeeds before all of these).
+    Signature validity is not judged -- shape is necessary,
+    not sufficient. Raises ChainViewError.
     """
     script = bytes.fromhex(prev_script_hex)
     if len(script) > MAX_SCRIPT_SIZE:
@@ -1809,12 +1883,18 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
             f"consensus caps a script at {MAX_SCRIPT_SIZE} "
             "bytes (SCRIPT_ERR_SCRIPT_SIZE), so this "
             "transaction is in no block")
+    # The prevout scriptPubKey is executed for every spend
+    # (a witness program's single push and a P2SH script's
+    # hash push pass trivially).
+    _check_executed_script(script, "scriptPubKey",
+                           prev_script_hex, txid, what)
     script_sig = bytes.fromhex(entry["script_sig"])
     sizes = entry["witness_sizes"] or []
     items = [bytes.fromhex(item)
              for item in entry.get("witness") or []]
     program = _witness_program(script)
     nested = False
+    redeem = None
     if program is None and len(script) == 23 \
             and script[0] == 0xA9 and script[1] == 0x14 \
             and script[22] == 0x87:
@@ -1866,25 +1946,14 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "witness; a non-witness-program input must "
                 "carry an empty witness field (BIP 141), so "
                 "this transaction is in no block")
-        for step in _walk_script(script_sig):
-            if step is None:
-                raise ChainViewError(
-                    f"{what} {txid} spends prevout script "
-                    f"{prev_script_hex} under a scriptSig "
-                    "carrying a truncated push; script "
-                    "decoding fails there, so this "
-                    "transaction is in no block")
-            if step[1] is not None \
-                    and len(step[1]) > MAX_SCRIPT_ELEMENT_SIZE:
-                raise ChainViewError(
-                    f"{what} {txid} spends prevout script "
-                    f"{prev_script_hex} under a scriptSig "
-                    f"pushing {len(step[1])} bytes; consensus "
-                    f"caps a stack element at "
-                    f"{MAX_SCRIPT_ELEMENT_SIZE} bytes "
-                    "(SCRIPT_ERR_PUSH_SIZE), executed branch "
-                    "or not, so this transaction is in no "
-                    "block")
+        # The scriptSig is executed, and so is a non-witness
+        # redeemScript (a witness-program redeem takes the
+        # nested branch below instead).
+        _check_executed_script(script_sig, "scriptSig",
+                               prev_script_hex, txid, what)
+        if redeem is not None:
+            _check_executed_script(redeem, "redeemScript",
+                                   prev_script_hex, txid, what)
         return
     version, program_bytes = program
     program_len = len(program_bytes)
@@ -1928,6 +1997,8 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                 "SHA256 is not the witness program; BIP 141 "
                 "binds the script by that hash, so this "
                 "transaction is in no block")
+        _check_executed_script(items[-1], "witnessScript",
+                               prev_script_hex, txid, what)
     elif version == 0:
         raise ChainViewError(
             f"{what} {txid} spends version-0 witness program "
@@ -1977,22 +2048,27 @@ def _check_spend_shape(entry, prev_script_hex, txid, what):
                     "33 + 32m bytes with m at most 128, so "
                     "this transaction is in no block")
             # BIP 342 resource limits bind the initial stack
-            # of a tapscript leaf (0xc0/0xc1) -- unless the
+            # of a tapscript leaf (0xc0/0xc1), and EvalScript
+            # binds the tapscript's own pushes -- unless the
             # tapscript carries an OP_SUCCESSx opcode, which
-            # succeeds while decoding, before the size check.
-            # Other leaf versions are unencumbered.
-            if control[0] & 0xFE == 0xC0 and any(
-                    len(item) > MAX_SCRIPT_ELEMENT_SIZE
-                    for item in items[:-2]) \
+            # succeeds while decoding, before either check.
+            # Other leaf versions are unencumbered, and
+            # tapscript carries no op-count cap.
+            if control[0] & 0xFE == 0xC0 \
                     and not _tapscript_has_op_success(items[-2]):
-                raise ChainViewError(
-                    f"{what} {txid} spends Taproot prevout "
-                    f"{prev_script_hex} under a script-path "
-                    "witness whose initial stack carries a "
-                    f"{max(len(i) for i in items[:-2])}-byte "
-                    f"item; BIP 342 caps a stack element at "
-                    f"{MAX_SCRIPT_ELEMENT_SIZE} bytes, so "
-                    "this transaction is in no block")
+                if any(len(item) > MAX_SCRIPT_ELEMENT_SIZE
+                       for item in items[:-2]):
+                    raise ChainViewError(
+                        f"{what} {txid} spends Taproot prevout "
+                        f"{prev_script_hex} under a script-path "
+                        "witness whose initial stack carries a "
+                        f"{max(len(i) for i in items[:-2])}-byte "
+                        f"item; BIP 342 caps a stack element at "
+                        f"{MAX_SCRIPT_ELEMENT_SIZE} bytes, so "
+                        "this transaction is in no block")
+                _check_executed_script(
+                    items[-2], "tapscript", prev_script_hex,
+                    txid, what, count_ops=False)
     # Other versions/lengths are anyone-can-spend by design
     # (future soft forks); only the empty-scriptSig rule above
     # binds them today.

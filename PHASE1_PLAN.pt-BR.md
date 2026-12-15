@@ -1232,6 +1232,31 @@ corroboraram a ponta 335194, as duas carteiras do SFD com
 0 sats e 0 UTXOs amarrados, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
+Amarração dos scripts executados entregue em 2026-12-14
+(teste de forma de gasto estendido, 98 WP4 no total): a
+amarração de tamanho julgava só os contêineres, não os
+scripts que o consenso executa — um scriptPubKey de
+prevout empurrando 600 bytes (ou carregando um push
+truncado, ou 202 operações não-push), um scriptSig de 202
+OP_NOPs, um witnessScript P2WSH empurrando 600 bytes e um
+tapscript empurrando 600 bytes liam todos prontos, embora
+o EvalScript recuse um push truncado
+(`SCRIPT_ERR_BAD_OPCODE`) e um push acima de 520 bytes
+(`SCRIPT_ERR_PUSH_SIZE`) em todo script que roda —
+scriptSig, scriptPubKey, redeemScript, witnessScript,
+tapscript — branch executado ou não, e limite um script
+legado/SegWit-v0 a 201 operações não-push
+(`SCRIPT_ERR_OP_COUNT`). Todo script executado de um
+gasto amarrado agora é julgado exatamente nesses termos; o
+tapscript não tem limite de operações, e um opcode
+OP_SUCCESSx em qualquer ponto dele vence antes de todas
+essas checagens (um push truncado antes desse opcode
+ainda recusa, um depois não), assim como outras versões
+de folha. Checagem ao vivo em 2026-12-14: os dois
+endpoints corroboraram a ponta 335196, as duas carteiras
+do SFD com 0 sats e 0 UTXOs amarrados, exit 3 — o
+bloqueio do faucet continua o mesmo.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

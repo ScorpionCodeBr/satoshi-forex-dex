@@ -1105,6 +1105,29 @@ consensus-valid, only spending it fails. Live check
 SFD wallets at 0 sats with 0 bound UTXOs, exit 3 -- the
 faucet blocker is unchanged.
 
+Executed-script binding landed 2026-12-14 (spend-shape
+test extended, 98 WP4 total): size binding judged only the
+containers, not the scripts consensus executes -- a prevout
+scriptPubKey pushing 600 bytes (or carrying a truncated
+push, or 202 non-push operations), a scriptSig of 202
+OP_NOPs, a P2WSH witnessScript pushing 600 bytes, and a
+tapscript pushing 600 bytes all read ready, although
+EvalScript refuses a truncated push
+(`SCRIPT_ERR_BAD_OPCODE`) and a push over 520 bytes
+(`SCRIPT_ERR_PUSH_SIZE`) in every script it runs --
+scriptSig, scriptPubKey, redeemScript, witnessScript,
+tapscript -- executed branch or not, and caps a
+legacy/SegWit-v0 script at 201 non-push operations
+(`SCRIPT_ERR_OP_COUNT`). Every executed script of a bound
+spend is now judged on exactly those terms; tapscript
+carries no op cap, and an OP_SUCCESSx opcode anywhere in
+it succeeds before all of these checks (a truncated push
+before that opcode still refuses, one after it does not),
+as do other leaf versions. Live check 2026-12-14: both
+endpoints corroborated tip 335196, both SFD wallets at
+0 sats with 0 bound UTXOs, exit 3 -- the faucet blocker is
+unchanged.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the

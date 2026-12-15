@@ -2596,7 +2596,19 @@ class TxStatusTest(unittest.TestCase):
         # ready too (reproduced 2026-12-14), although no
         # stack element exceeds 520 bytes
         # (SCRIPT_ERR_PUSH_SIZE) and no script exceeds
-        # 10,000 (SCRIPT_ERR_SCRIPT_SIZE).
+        # 10,000 (SCRIPT_ERR_SCRIPT_SIZE). Size binding
+        # still judged only the containers, not the scripts
+        # consensus executes: a prevout scriptPubKey pushing
+        # 600 bytes (or carrying a truncated push, or 202
+        # non-push operations), a scriptSig of 202 OP_NOPs,
+        # a witnessScript pushing 600 bytes, and a tapscript
+        # pushing 600 bytes all read ready too (reproduced
+        # 2026-12-14), although EvalScript refuses a push
+        # over 520 and a truncated push in every script it
+        # runs, executed branch or not, and caps a
+        # legacy/SegWit-v0 script at 201 non-push operations
+        # (SCRIPT_ERR_OP_COUNT; tapscript exempt, OP_SUCCESSx
+        # succeeding before all of it).
         need = chainview.FUNDING_NEED_SATS
         wallet = bytes.fromhex(chainview.script_pubkey_hex(ADDR))
         p2wpkh = bytes.fromhex(KEY_SCRIPT_HEX)
@@ -2867,6 +2879,78 @@ class TxStatusTest(unittest.TestCase):
             taproot,
             witness=[b"\x11" * 600, b"\x51",
                      b"\xc2" + b"\x22" * 32]))
+        self.assertTrue(view["ready"])
+
+        # Executed scripts: every script consensus runs for
+        # the input -- scriptSig, prevout scriptPubKey,
+        # redeemScript, witnessScript, tapscript -- refuses
+        # a truncated push and a push over 520 bytes, and
+        # every legacy/SegWit-v0 one refuses over 201
+        # non-push operations; the boundaries read ready,
+        # tapscript carries no op cap, and an OP_SUCCESSx
+        # opcode in it succeeds before the push check (a
+        # truncated push before that opcode still refuses).
+        refuses(pushdata(b"\x11" * 600) + b"\x51",
+                "scriptPubKey pushing 600 bytes",
+                script_sig=b"\x01\x00")
+        view = utxo_view(*build(
+            pushdata(b"\x11" * 520) + b"\x51",
+            script_sig=b"\x01\x00"))
+        self.assertTrue(view["ready"])
+        refuses(b"\x4d\x58", "scriptPubKey carrying a "
+                "truncated push", script_sig=b"\x01\x00")
+        refuses(b"\x61" * 202, "scriptPubKey carrying more "
+                "than 201", script_sig=b"\x01\x00")
+        view = utxo_view(*build(b"\x61" * 201,
+                                script_sig=b"\x01\x00"))
+        self.assertTrue(view["ready"])
+        refuses(p2pkh, "scriptSig carrying more than 201",
+                script_sig=b"\x61" * 202)
+        view = utxo_view(*build(p2pkh,
+                                script_sig=b"\x61" * 201))
+        self.assertTrue(view["ready"])
+        trunc_redeem = b"\x4d\x58\x51"
+        trunc_p2sh = bytes.fromhex(
+            "a914" + _hash160(trunc_redeem).hex() + "87")
+        refuses(trunc_p2sh, "redeemScript carrying a "
+                "truncated push",
+                script_sig=bytes([len(trunc_redeem)])
+                + trunc_redeem)
+        ops_redeem = b"\x61" * 202
+        ops_p2sh = bytes.fromhex(
+            "a914" + _hash160(ops_redeem).hex() + "87")
+        refuses(ops_p2sh, "redeemScript carrying more "
+                "than 201", script_sig=pushdata(ops_redeem))
+        big_ws = pushdata(b"\x11" * 600) + b"\x51"
+        big_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(big_ws).hexdigest())
+        refuses(big_p2wsh, "witnessScript pushing 600 bytes",
+                witness=[sig_item, big_ws])
+        ops_ws = b"\x61" * 202
+        ops_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(ops_ws).hexdigest())
+        refuses(ops_p2wsh, "witnessScript carrying more "
+                "than 201", witness=[ops_ws])
+        ok_ws = b"\x61" * 201
+        ok_p2wsh = bytes.fromhex(
+            "0020" + hashlib.sha256(ok_ws).hexdigest())
+        view = utxo_view(*build(ok_p2wsh, witness=[ok_ws]))
+        self.assertTrue(view["ready"])
+        refuses(taproot, "tapscript pushing 600 bytes",
+                witness=[pushdata(b"\x11" * 600) + b"\x51",
+                         control])
+        view = utxo_view(*build(
+            taproot,
+            witness=[pushdata(b"\x11" * 600) + b"\x50",
+                     control]))
+        self.assertTrue(view["ready"])
+        refuses(taproot, "tapscript carrying a truncated "
+                "push", witness=[b"\x4d\x58", control])
+        view = utxo_view(*build(
+            taproot, witness=[b"\x50\x4d\x58", control]))
+        self.assertTrue(view["ready"])
+        view = utxo_view(*build(
+            taproot, witness=[b"\x61" * 5_000, control]))
         self.assertTrue(view["ready"])
 
         # A P2SH-wrapped v1 program is unencumbered under
