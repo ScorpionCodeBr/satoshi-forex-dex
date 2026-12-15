@@ -2611,6 +2611,61 @@ WP5/WP6 on chain plus a second operator repeating them.
   themselves onto per-operator state (today the DKG still runs
   in-process and only signing is exercised over transport), a
   real carrier, and the stress-tier booking rule. 10 new tests.
+- Phase 2 DKG over transport (2026-12-15): the DKG rounds now
+  run on per-operator state over the transport envelopes (new
+  `prototype/oracle/dkg_transport.py`), closing the previous
+  bullet's remaining wiring item. Each operator holds only its
+  own polynomial, its identity secret and the shares addressed
+  to it; everything else arrives through its inbox: phase 1
+  broadcast Feldman commitments plus the proof of knowledge,
+  phase 2 one confidential share envelope per recipient,
+  phase 3 broadcast complaints carrying the received share (or
+  none for a missing, malformed or misdirected share), phase 4
+  broadcast dealer responses. Phase closes are local deadlines,
+  and finalization mirrors `frost.py` exactly from the messages
+  that operator actually received: invalid proof of knowledge,
+  identity/invalid commitment or wrong commitment count
+  disqualifies the dealer publicly, a complaint whose carried
+  share verifies is provably false and disqualifies the
+  complainer as dealer, an unrepaired complaint disqualifies
+  the dealer with its whole contribution excluded, fewer than
+  `threshold` qualified dealers aborts, and a disqualified
+  dealer stays a participant signer. Conflicting broadcasts --
+  including a dealer equivocating commitments, caught as
+  transport sequence/chain evidence -- disqualify the sender on
+  signed evidence. Equivalence is pinned in tests: the same
+  polynomials through the in-process DKG and through transport
+  give the same group key and the same secret shares, and the
+  resulting shares sign as ordinary BIP340. Adversarial tests
+  cover bad-share repair, invalid and absent responses, false
+  versus forged complaints, tampered and misdirected share
+  envelopes, replay across tier sessions and into the wrong
+  inbox, duplicate redelivery, and abort below threshold.
+  Honest limits: absence cannot be proven -- a missing
+  commitment, share, complaint or response at a deadline is
+  indistinguishable from a relay drop, so repair and
+  no-response disqualification are deadline rules, not proof of
+  who lied, and a complaint carrying an invalid share is not
+  proof the dealer sent it (the broadcast repair, with revealed
+  shares bounded as before, is the bound). Broadcast is still
+  addressed-to-all, not reliable broadcast or Byzantine
+  agreement: a broadcast dropped to a subset makes operator
+  views diverge (tested: a dropped complaint splits the
+  qualified set) rather than silently agreeing on a wrong key,
+  equivocation only disqualifies for operators who receive
+  both envelopes, and an operator that never complains about a
+  bad share cannot finalize instead of deriving a wrong share.
+  Joint-Feldman selective-abort key bias remains, and there is
+  still no carrier, relay or liveness. Enabling change:
+  `bip340.py` scalar multiplication moved to Jacobian
+  coordinates (as in `frost.py`, identical results, pinned by
+  the BIP340 vector test), because affine inversion per step
+  made one envelope verification take over a second and a
+  DKG-over-transport run impractical to test. Remaining: a real
+  carrier with phase timing/liveness, wiring the tier-key and
+  event-nonce DKGs plus announcement signing onto this
+  per-operator state end to end, and the stress-tier booking
+  rule. 15 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

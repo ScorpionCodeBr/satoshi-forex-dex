@@ -52,19 +52,75 @@ def _point_add(a, b):
     return (x3, y3)
 
 
+# Jacobian coordinates (X, Y, Z) for scalar multiplication, as in
+# frost.py: affine _point_add inverts mod _P on every step, which
+# made one schnorr_verify take over a second and a DKG run over
+# transport envelopes (a signature per envelope, a verification
+# per delivery, ECDH per share) impractical to test. Results are
+# identical; only the coordinate representation differs.
+def _to_jac(p):
+    return None if p is None else (p[0], p[1], 1)
+
+
+def _to_affine(p):
+    if p is None:
+        return None
+    x, y, z = p
+    if z == 0:
+        return None
+    zi = pow(z, _P - 2, _P)
+    zi2 = zi * zi % _P
+    return (x * zi2 % _P, y * zi2 % _P * zi % _P)
+
+
+def _jac_double(p):
+    if p is None or p[1] == 0:
+        return None
+    x, y, z = p
+    yy = y * y % _P
+    s = 4 * x * yy % _P
+    m = 3 * x * x % _P
+    x3 = (m * m - 2 * s) % _P
+    y3 = (m * (s - x3) - 8 * yy * yy) % _P
+    return (x3, y3, 2 * y * z % _P)
+
+
+def _jac_add(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    x1, y1, z1 = a
+    x2, y2, z2 = b
+    z1z1 = z1 * z1 % _P
+    z2z2 = z2 * z2 % _P
+    u1 = x1 * z2z2 % _P
+    u2 = x2 * z1z1 % _P
+    s1 = y1 * z2 % _P * z2z2 % _P
+    s2 = y2 * z1 % _P * z1z1 % _P
+    if u1 == u2:
+        return _jac_double(a) if s1 == s2 else None
+    h = (u2 - u1) % _P
+    r = (s2 - s1) % _P
+    hh = h * h % _P
+    hhh = h * hh % _P
+    x3 = (r * r - hhh - 2 * u1 * hh) % _P
+    y3 = (r * (u1 * hh - x3) - s1 * hhh) % _P
+    return (x3, y3, h * z1 % _P * z2 % _P)
+
+
 def _point_mul(k: int, point=_G):
     if k % _N == 0 or point is None:
         return None
     if k < 0:
         return _point_mul(-k, (point[0], (-point[1]) % _P))
-    result = None
-    addend = point
+    result, addend = None, _to_jac(point)
     while k:
         if k & 1:
-            result = _point_add(result, addend)
-        addend = _point_add(addend, addend)
+            result = _jac_add(result, addend)
+        addend = _jac_double(addend)
         k >>= 1
-    return result
+    return _to_affine(result)
 
 
 def _lift_x(x: int):

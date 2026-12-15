@@ -2919,6 +2919,67 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   (hoje o DKG ainda roda em processo e só a assinatura é
   exercitada sobre o transporte), uma portadora real, e a regra
   de registro do tier de estresse. 10 testes novos.
+- Fase 2 DKG sobre o transporte (2026-12-15): as rodadas do DKG
+  agora rodam sobre estado por operador, usando os envelopes de
+  transporte (novo `prototype/oracle/dkg_transport.py`),
+  fechando o item de ligação que restava do bullet anterior.
+  Cada operador guarda só o próprio polinômio, o próprio segredo
+  de identidade e as shares endereçadas a ele; todo o resto
+  chega pela sua caixa de entrada: fase 1, broadcast dos
+  compromissos de Feldman mais a prova de conhecimento; fase 2,
+  um envelope confidencial de share por destinatário; fase 3,
+  broadcast das reclamações carregando a share recebida (ou
+  nenhuma, para share ausente, malformada ou endereçada a outro
+  operador); fase 4, broadcast das respostas dos dealers. Os
+  fechamentos de fase são prazos locais, e a finalização espelha
+  o `frost.py` exatamente, a partir das mensagens que aquele
+  operador realmente recebeu: prova de conhecimento inválida,
+  compromisso identidade/inválido ou contagem errada de
+  compromissos desqualifica o dealer publicamente; reclamação
+  cuja share carregada verifica é comprovadamente falsa e
+  desqualifica o reclamante como dealer; reclamação sem reparo
+  desqualifica o dealer, com toda a sua contribuição excluída;
+  menos de `threshold` dealers qualificados aborta; e dealer
+  desqualificado continua participante e signatário. Broadcasts
+  conflitantes -- inclusive dealer equivocando compromissos,
+  detectado como evidência de sequência/cadeia do transporte --
+  desqualificam o remetente com base em evidência assinada. A
+  equivalência está fixada em testes: os mesmos polinômios pelo
+  DKG em processo e pelo transporte dão a mesma chave de grupo
+  e as mesmas shares secretas, e as shares resultantes assinam
+  como BIP340 comum. Os testes adversariais cobrem reparo de
+  share ruim, respostas inválidas e ausentes, reclamações
+  falsas versus forjadas, envelopes de share adulterados e
+  endereçados ao operador errado, replay entre sessões de tier
+  e para a caixa de entrada errada, reentrega duplicada e
+  aborto abaixo do threshold. Limites honestos: ausência não
+  pode ser provada -- compromisso, share, reclamação ou resposta
+  ausente no prazo é indistinguível de descarte pelo relay,
+  então reparo e desqualificação por falta de resposta são
+  regras de prazo, não prova de quem mentiu, e reclamação
+  carregando share inválida não prova que o dealer a enviou (o
+  reparo por broadcast, com shares reveladas limitadas como
+  antes, é o limite). Broadcast continua sendo endereçado a
+  todos, não broadcast confiável nem acordo bizantino: broadcast
+  descartado para um subconjunto faz as visões dos operadores
+  divergirem (testado: reclamação descartada divide o conjunto
+  qualificado) em vez de concordarem em silêncio com uma chave
+  errada; equivocação só desqualifica para operadores que
+  recebem os dois envelopes; e operador que nunca reclama de uma
+  share ruim não consegue finalizar, em vez de derivar uma share
+  errada. O viés de chave por aborto seletivo do Joint-Feldman
+  permanece, e ainda não há portadora, relay nem liveness.
+  Mudança viabilizadora: a multiplicação escalar do `bip340.py`
+  passou para coordenadas Jacobianas (como no `frost.py`,
+  resultados idênticos, fixados pelo teste de vetor BIP340),
+  porque a inversão afim a cada passo fazia uma verificação de
+  envelope levar mais de um segundo e uma execução do DKG sobre
+  o transporte impraticável de testar. Restam: uma portadora
+  real com temporização de fases/liveness,
+  ligar os DKGs da chave do tier e do nonce do evento mais a
+  assinatura do anúncio a esse estado por operador de ponta a
+  ponta, e a regra de registro do tier de estresse. 15 testes
+  novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
