@@ -3173,6 +3173,43 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   rolagem, forwards e o AMM ainda não ligados. Resta:
   execução da rolagem contra o roll_check registrado
   (próxima fatia da Fase 2). 12 testes novos.
+- Fase 2 execução emulada da rolagem (2026-12-15): o motor
+  agora rola. `Engine.roll` registra propósito "settlement"
+  contra o cofre antigo (ele liquida uma vez, então o uso
+  único encaixa) e, se o registro for aceito, fecha-o na
+  divisão do CET mais próximo e reabre um cofre sucessor --
+  mesma moeda, tamanho de mint, partes e conjunto de
+  oráculos fixado, id novo e vencimento novo de 7 dias -- no
+  preço atestado com colateral floor(mint * 1e8 / P1) por
+  lado, espelhando lifecycle.roll/WP6. A parcela do CET de
+  cada lado financia seu lado novo: o que falta é o top-up
+  daquele lado (o top-up do HP que o WP6 verifica on-chain),
+  o que sobra é excesso creditado de volta, de modo que
+  total antigo + top-ups = total novo + excessos exatamente.
+  A oferta não muda (continuação, sem queima/reemissão); as
+  taxas que seriam cobradas nas duas pernas (redeem/mint)
+  são registradas e nenhuma é cobrada, porque se a rolagem
+  cobra essas taxas continua sendo a decisão aberta da
+  Fase 2. Durante um breaker a rolagem segue a regra de
+  liquidação (tier de estresse exigido, tier normal recusado
+  e registrado, nenhum sucessor ou pin criado); ela não
+  emite oferta nova, então a pausa de mint não se aplica à
+  perna de reabertura -- política registrada da emulação,
+  não citação do whitepaper. Pré-checagens antes do registro
+  (cofre não aberto, id de sucessor existente, preço fora da
+  faixa de CET, rolagem não devida no gatilho de +-30% nem
+  no vencimento, colateral de reabertura zero) levantam erro
+  e não queimam nem a rodada nem o uso único da liquidação.
+  `from_dict` repete as rolagens recalculando cada valor e
+  exige que o pin do sucessor case com o conjunto de
+  oráculos fixado do cofre antigo. Limites honestos:
+  top-ups/excessos são números de livro-razão (nenhuma parte
+  é provada como tendo pago, nenhuma transação de CET/roll
+  construída -- o WP6 on-chain continua Fase 1), o registro
+  continua política e não trava de L1, um só keeper,
+  forwards e o AMM ainda não ligados. Resta: fatias de
+  forwards/AMM e as decisões de destinatário das taxas e de
+  taxa da rolagem. 6 testes novos.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.

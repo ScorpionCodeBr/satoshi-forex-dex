@@ -2838,6 +2838,37 @@ WP5/WP6 on chain plus a second operator repeating them.
   forwards and the AMM not yet wired. Remaining: roll
   execution against the booked roll_check (next Phase 2
   slice). 12 new tests.
+- Phase 2 emulated roll execution (2026-12-15): the engine
+  now rolls. `Engine.roll` books purpose "settlement" against
+  the old vault (it settles once, so single-use fits) and, iff
+  booked, closes it at the nearest CET split and reopens a
+  successor vault -- same currency, mint size, parties and
+  pinned oracle set, fresh id and 7-day maturity -- at the
+  attested price with floor(mint * 1e8 / P1) collateral per
+  side, mirroring lifecycle.roll/WP6. Each side's CET share
+  funds its new side: shortfall is that side's top-up (the HP
+  top-up WP6 verifies on chain), surplus is excess credited
+  back, so old total + top-ups = new total + excesses exactly.
+  Supply is unchanged (continuation, no burn/reissue); both
+  legs' would-be redeem/mint fees are recorded and neither is
+  charged, because whether a roll charges them is still the
+  open Phase 2 decision. During a breaker the roll follows
+  the settlement rule (stress tier required, normal tier
+  refused and recorded, no successor or pin created); it
+  issues no new supply, so the mint pause is not applied to
+  the reopening leg -- the emulation's recorded policy, not a
+  whitepaper quote. Pre-checks before booking (non-open vault,
+  existing successor id, price outside the CET range, roll
+  not due at the +-30% trigger or maturity, zero reopening
+  collateral) raise and burn neither the round nor the
+  settlement single-use. `from_dict` replays rolls recomputing
+  every amount and requires the successor pin to match the old
+  vault's pinned oracle set. Honest limits: top-ups/excesses
+  are ledger numbers (no party is proven to have paid, no
+  CET/roll transaction built -- WP6 on chain stays Phase 1),
+  booking stays policy not an L1 lock, one keeper, forwards
+  and the AMM still not wired. Remaining: forwards/AMM slices
+  and the fee-recipient/roll-fee decisions. 6 new tests.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

@@ -29,21 +29,43 @@
 #   burned, and user/HP are credited in sats.
 # - roll_check books purpose "roll_check" and records the price
 #   and whether a roll is due (+-30% trigger or maturity); it
-#   moves nothing -- executing the roll (successor vault, HP
-#   top-up) is the next slice, and WP6's on-chain roll is the
-#   Phase 1 path.
+#   moves nothing.
+# - roll executes the roll, mirroring lifecycle.roll (WP6): it
+#   books purpose "settlement" against the old vault (the old
+#   vault settles once, so single-use is exactly right), and on
+#   booked the old vault closes at the nearest CET split and a
+#   successor vault -- same currency, mint size, parties and
+#   pinned oracle set, new caller-chosen id -- reopens at the
+#   attested price with floor(mint * 1e8 / P1) collateral per
+#   side and a fresh 7-day maturity. Each side's CET share
+#   funds its new side: the shortfall is that side's top-up
+#   (the HP top-up WP6 verifies on chain), the surplus is
+#   excess credited back to that side, so old total + top-ups
+#   = new total + excesses exactly and no satoshi appears or
+#   vanishes silently. Supply is unchanged (continuation, no
+#   burn/reissue). Whether a roll charges redeem+mint fees is
+#   still an open Phase 2 decision (lifecycle.py), so both
+#   legs' would-be fees are recorded and neither is charged;
+#   the top-up math uses the gross CET shares, matching WP6.
+#   During a breaker a roll follows the settlement rule
+#   (stress tier required); it issues no new supply, so the
+#   mint pause is not applied to the reopening leg -- recorded
+#   here as the emulation's policy, not a whitepaper quote.
 #
-# Two pre-checks run BEFORE booking, so a round is never burned
-# by an attempt the engine could not apply: settling or
-# roll-checking a vault that is not minted-and-open raises
-# EngineError and books nothing (booking alone would happily
-# book a settlement for an unminted vault -- single-use is not
-# state), and a settlement price outside the CET range
+# Pre-checks run BEFORE booking, so a round is never burned
+# by an attempt the engine could not apply: settling,
+# roll-checking or rolling a vault that is not minted-and-open
+# raises EngineError and books nothing (booking alone would
+# happily book a settlement for an unminted vault -- single-use
+# is not state), a settlement price outside the CET range
 # [0.5x, 2.0x] of P0 raises and books nothing, leaving the round
 # presentable again if the price returns into range within
-# freshness. Everything the booking rule itself judges --
-# tier, breaker, pause, replay, single-use -- is left to the
-# booking, so those refusals ARE recorded.
+# freshness, and a roll that is not due (+-30% trigger or
+# maturity), names an existing successor id, or would reopen
+# with zero collateral likewise raises and books nothing.
+# Everything the booking rule itself judges -- tier, breaker,
+# pause, replay, single-use -- is left to the booking, so those
+# refusals ARE recorded.
 #
 # The journal is self-contained evidence like the booking
 # ledger: every applied transition stores the booking seq and
@@ -63,9 +85,12 @@
 # consensus or persistence discipline (to_dict/from_dict is the
 # serialization boundary). Fees accrue to a recorded fee balance
 # with no recipient split (the LP/HP split is an open Phase 2
-# decision, as lifecycle.py already states). Roll execution,
-# forwards and the AMM are not here. Signet/test design only:
-# no mainnet, no token, no real funds.
+# decision, as lifecycle.py already states), and roll fees are
+# recorded would-be only until that decision lands. Top-ups and
+# excesses are ledger numbers: no party is proven to have paid
+# a top-up, and no CET/roll transaction is built (WP6's on-chain
+# roll is the Phase 1 path). Forwards and the AMM are not here.
+# Signet/test design only: no mainnet, no token, no real funds.
 
 import copy
 import hashlib
@@ -100,11 +125,23 @@ _REDEEM_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
 _ROLL_CHECK_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "booking_seq", "round_hash", "price_cents",
                       "roll_due", "entry_hash"}
+_ROLL_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                "successor_vault_id", "booking_seq", "round_hash",
+                "p1_cents", "cet_step", "cet_price_cents",
+                "user_sats", "hp_sats",
+                "new_collateral_sats_per_side", "new_total_sats",
+                "user_top_up_sats", "user_excess_sats",
+                "hp_top_up_sats", "hp_excess_sats",
+                "would_be_redeem_fee_sats",
+                "would_be_mint_fee_sats", "created_at",
+                "maturity", "successor_pin_seq", "entry_hash"}
 _FIELDS = {"open": _OPEN_FIELDS, "mint": _MINT_FIELDS,
-           "redeem": _REDEEM_FIELDS, "roll_check": _ROLL_CHECK_FIELDS}
-# Journal kind -> booking purpose it must consume.
+           "redeem": _REDEEM_FIELDS, "roll_check": _ROLL_CHECK_FIELDS,
+           "roll": _ROLL_FIELDS}
+# Journal kind -> booking purpose it must consume. A roll
+# consumes the old vault's single settlement booking.
 _PURPOSE = {"mint": "mint", "redeem": "settlement",
-            "roll_check": "roll_check"}
+            "roll_check": "roll_check", "roll": "settlement"}
 
 
 class EngineError(Exception):
@@ -278,6 +315,58 @@ class Engine:
         return EngineResult(True, (), result.seq, entry["seq"],
                             copy.deepcopy(entry))
 
+    def roll(self, vault_id, successor_vault_id, rnd, *,
+             stress_fired, breaker_active, now):
+        """Book a settlement round; close + reopen iff it books.
+
+        The successor inherits currency, mint size, parties and
+        the pinned oracle set. A rejected booking changes
+        nothing and creates no successor (its pin is only made
+        once the roll applies)."""
+        state = self._require_open(vault_id, "roll")
+        if not isinstance(successor_vault_id, str) \
+                or not successor_vault_id \
+                or successor_vault_id == vault_id \
+                or successor_vault_id in self._vaults:
+            raise EngineError(
+                f"successor vault {successor_vault_id!r} is not a "
+                "fresh vault id; refusing before booking so the "
+                "round is not burned")
+        pin = self._pin_for(vault_id)
+        stray = self._pin_for(successor_vault_id)
+        if stray is not None and (
+                stray["currency"] != pin["currency"]
+                or stray["oracle_set_id"] != pin["oracle_set_id"]
+                or stray["tier_pubkeys"] != pin["tier_pubkeys"]):
+            raise EngineError(
+                f"successor vault {successor_vault_id!r} is "
+                "already pinned to different oracle terms; "
+                "refusing before booking")
+        self._require_cet_in_range(state, rnd)
+        self._require_roll_due(state, rnd)
+        result = self._book(vault_id, rnd, purpose="settlement",
+                            stress_fired=stress_fired,
+                            breaker_active=breaker_active, now=now)
+        if not result.booked:
+            return EngineResult(False, result.failures, result.seq,
+                                None, None)
+        # Pin the successor only now: a refused roll leaves no
+        # successor pin behind. Pre-checked above, so this
+        # cannot conflict under a single keeper.
+        try:
+            pin_seq = self._booking.pin_vault(
+                successor_vault_id, pin["currency"],
+                pin["oracle_set_id"],
+                {t: bytes.fromhex(k)
+                 for t, k in pin["tier_pubkeys"].items()})
+        except booking.BookingError as exc:
+            raise EngineError(str(exc)) from exc
+        entry = self._apply_roll(state, vault_id,
+                                 successor_vault_id, result, rnd,
+                                 now, pin_seq)
+        return EngineResult(True, (), result.seq, entry["seq"],
+                            copy.deepcopy(entry))
+
     # -- application (shared by live path and replay) ----------------
 
     def _apply_mint(self, state, vault_id, booked, rnd, now):
@@ -340,6 +429,66 @@ class Engine:
                 state["p0_cents"], price, rnd["signed_at"],
                 state["maturity"])})
 
+    def _apply_roll(self, state, vault_id, successor_vault_id,
+                    booked, rnd, now, pin_seq):
+        p1 = _price_cents(state["currency"], rnd)
+        if not lifecycle.roll_due(state["p0_cents"], p1,
+                                  rnd["signed_at"],
+                                  state["maturity"]):
+            raise EngineError(
+                "roll not due: attested price is within +-30% of "
+                "P0 and the vault has not matured")
+        cet = lifecycle.cet_for_price(state["p0_cents"],
+                                      state["mint_cents"],
+                                      state["total_sats"], p1)
+        if cet is None:
+            raise EngineError(
+                "settlement price outside the CET range; no CET "
+                "exists for this round")
+        new_coll = lifecycle.collateral_sats(p1, state["mint_cents"])
+        if new_coll == 0:
+            raise EngineError(
+                "new collateral rounds to 0 sats; mint too small "
+                "to reopen")
+        entry = self._append({
+            "kind": "roll", "vault_id": vault_id,
+            "successor_vault_id": successor_vault_id,
+            "booking_seq": booked.seq, "round_hash": booked.round_hash,
+            "p1_cents": p1, "cet_step": cet["step"],
+            "cet_price_cents": cet["price_cents"],
+            "user_sats": cet["user_sats"], "hp_sats": cet["hp_sats"],
+            "new_collateral_sats_per_side": new_coll,
+            "new_total_sats": 2 * new_coll,
+            "user_top_up_sats": max(0, new_coll - cet["user_sats"]),
+            "user_excess_sats": max(0, cet["user_sats"] - new_coll),
+            "hp_top_up_sats": max(0, new_coll - cet["hp_sats"]),
+            "hp_excess_sats": max(0, cet["hp_sats"] - new_coll),
+            # Would-be legs only: charging them is the open
+            # Phase 2 roll-fee decision, not taken here.
+            "would_be_redeem_fee_sats": lifecycle.fee_sats(
+                cet["user_sats"], lifecycle.REDEEM_FEE_BPS),
+            "would_be_mint_fee_sats": lifecycle.fee_sats(
+                new_coll, lifecycle.MINT_FEE_BPS),
+            "created_at": now,
+            "maturity": now + lifecycle.MATURITY_SECONDS,
+            "successor_pin_seq": pin_seq})
+        state.update(
+            status="rolled", rolled_into=successor_vault_id,
+            user_sats=state["user_sats"] + entry["user_excess_sats"],
+            hp_sats=state["hp_sats"] + entry["hp_excess_sats"])
+        self._vaults[successor_vault_id] = {
+            "currency": state["currency"],
+            "mint_cents": state["mint_cents"],
+            "user_pubkey": state["user_pubkey"],
+            "hp_pubkey": state["hp_pubkey"],
+            "status": "open", "open_entry": entry,
+            "rolled_from": vault_id,
+            "p0_cents": p1, "collateral_sats_per_side": new_coll,
+            "total_sats": 2 * new_coll, "created_at": now,
+            "maturity": entry["maturity"],
+            "user_sats": 0, "hp_sats": 0}
+        return entry
+
     # -- guards --------------------------------------------------------
 
     def _require_vault(self, vault_id):
@@ -380,6 +529,44 @@ class Engine:
                 f"attested price {price} cents is outside the CET "
                 f"range [0.5x, 2.0x] of P0 {state['p0_cents']}; "
                 "refusing before booking so the round is not burned")
+
+    def _pin_for(self, vault_id):
+        for entry in self._booking.entries:
+            if entry["kind"] == "pin" \
+                    and entry["vault_id"] == vault_id:
+                return entry
+        return None
+
+    def _require_roll_due(self, state, rnd):
+        # Pre-booking due check, same discipline as the CET
+        # range check: a not-due roll must not burn the vault's
+        # single settlement booking. A malformed round has no
+        # readable price/signed_at; leave it to the booking
+        # judge, which records the refusal.
+        if not isinstance(rnd, dict):
+            return
+        price = rnd.get("btc_usd_twap_cents"
+                        if state["currency"] == "USD"
+                        else "btc_eur_derived_cents")
+        signed_at = rnd.get("signed_at")
+        if not isinstance(price, int) or isinstance(price, bool) \
+                or not isinstance(signed_at, int) \
+                or isinstance(signed_at, bool):
+            return
+        if price > 0 and lifecycle.collateral_sats(
+                price, state["mint_cents"]) == 0:
+            raise EngineError(
+                "new collateral rounds to 0 sats; refusing "
+                "before booking so the round is not burned")
+        if not lifecycle.roll_due(state["p0_cents"], price,
+                                  signed_at, state["maturity"]):
+            raise EngineError(
+                f"roll not due: attested price {price} cents is "
+                f"within +-30% of P0 {state['p0_cents']} and the "
+                f"vault matures at {state['maturity']} (attested "
+                f"{signed_at}); refusing before booking so the "
+                "round and the settlement single-use are not "
+                "burned -- redeem stays available anytime")
 
     def _book(self, vault_id, rnd, *, purpose, stress_fired,
               breaker_active, now):
@@ -554,6 +741,29 @@ class Engine:
             if state["status"] != "open":
                 raise EngineError("stored redeem on a non-open vault")
             self._apply_redeem(state, vault_id, booked_result, rnd)
+        elif entry["kind"] == "roll":
+            if state["status"] != "open":
+                raise EngineError("stored roll on a non-open vault")
+            successor = entry["successor_vault_id"]
+            if not isinstance(successor, str) or not successor \
+                    or successor == vault_id \
+                    or successor in self._vaults:
+                raise EngineError(
+                    "stored roll successor is not a fresh vault id")
+            old_pin = self._pin_for(vault_id)
+            pin = self._pin_for(successor)
+            if pin is None or old_pin is None \
+                    or pin["seq"] != entry["successor_pin_seq"] \
+                    or pin["currency"] != old_pin["currency"] \
+                    or pin["oracle_set_id"] \
+                    != old_pin["oracle_set_id"] \
+                    or pin["tier_pubkeys"] != old_pin["tier_pubkeys"]:
+                raise EngineError(
+                    "stored roll successor pin does not match the "
+                    "old vault's pinned oracle set")
+            self._apply_roll(state, vault_id, successor,
+                             booked_result, rnd,
+                             booking_entry["booked_at"], pin["seq"])
         else:
             if state["status"] != "open":
                 raise EngineError(

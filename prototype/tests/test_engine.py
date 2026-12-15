@@ -197,6 +197,143 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(eng.supply_cents("USD"), supply_before)
         self.assertEqual(eng.vault("vault-1")["status"], "open")
 
+    def test_maturity_roll_reopens_successor_supply_unchanged(self):
+        eng = minted()
+        fees_before = eng.fees_sats
+        later = NOW + lifecycle.MATURITY_SECONDS
+        result = eng.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=later, now=later,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=later)
+        self.assertTrue(result.applied, result.failures)
+        entry = result.entry
+        old = eng.vault("vault-1")
+        new = eng.vault("vault-2")
+        self.assertEqual(old["status"], "rolled")
+        self.assertEqual(old["rolled_into"], "vault-2")
+        self.assertEqual(new["status"], "open")
+        self.assertEqual(new["rolled_from"], "vault-1")
+        self.assertEqual(new["p0_cents"], entry["p1_cents"])
+        self.assertEqual(new["maturity"],
+                         later + lifecycle.MATURITY_SECONDS)
+        self.assertEqual(eng.supply_cents("USD"), MINT_CENTS)
+        # Roll fees are would-be only until the open decision.
+        self.assertEqual(eng.fees_sats, fees_before)
+        self.assertGreater(entry["would_be_redeem_fee_sats"], 0)
+        self.assertGreater(entry["would_be_mint_fee_sats"], 0)
+        # Conservation: old total + top-ups = new total + excesses.
+        self.assertEqual(
+            old["total_sats"] + entry["user_top_up_sats"]
+            + entry["hp_top_up_sats"],
+            entry["new_total_sats"] + entry["user_excess_sats"]
+            + entry["hp_excess_sats"])
+        # The successor is a live vault: it can redeem.
+        redeem = eng.redeem(
+            "vault-2",
+            signed(twap_end=later - 60, now=later,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=later)
+        self.assertTrue(redeem.applied, redeem.failures)
+        self.assertEqual(eng.supply_cents("USD"), 0)
+
+    def test_crash_roll_hp_top_up_exact(self):
+        eng = minted()
+        before = eng.vault("vault-1")
+        result = eng.roll(
+            "vault-1", "vault-2",
+            signed(selection(stress=True, breaker=True),
+                   tier="stress"),
+            stress_fired=True, breaker_active=True, now=NOW)
+        self.assertTrue(result.applied, result.failures)
+        entry = result.entry
+        # Stress selection attests the last-15-minute TWAP.
+        self.assertEqual(entry["p1_cents"], 4_646_250)
+        cet = lifecycle.cet_for_price(
+            before["p0_cents"], MINT_CENTS, before["total_sats"],
+            entry["p1_cents"])
+        new_coll = lifecycle.collateral_sats(entry["p1_cents"],
+                                             MINT_CENTS)
+        self.assertEqual(entry["user_sats"], cet["user_sats"])
+        self.assertEqual(entry["hp_sats"], cet["hp_sats"])
+        self.assertEqual(entry["new_collateral_sats_per_side"],
+                         new_coll)
+        self.assertEqual(entry["hp_top_up_sats"],
+                         max(0, new_coll - cet["hp_sats"]))
+        self.assertGreater(entry["hp_top_up_sats"], 0)
+        self.assertEqual(entry["hp_excess_sats"], 0)
+        self.assertEqual(
+            before["total_sats"] + entry["user_top_up_sats"]
+            + entry["hp_top_up_sats"],
+            entry["new_total_sats"] + entry["user_excess_sats"]
+            + entry["hp_excess_sats"])
+        self.assertEqual(eng.supply_cents("USD"), MINT_CENTS)
+
+    def test_breaker_normal_roll_refused_no_successor(self):
+        eng = minted()
+        result = eng.roll(
+            "vault-1", "vault-2",
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=True, now=NOW)
+        self.assertFalse(result.applied)
+        self.assertTrue(any("6-of-7" in f for f in result.failures))
+        self.assertEqual(eng.vault("vault-1")["status"], "open")
+        self.assertIsNone(eng.vault("vault-2"))
+        pins = [e for e in eng.booking_ledger.entries
+                if e["kind"] == "pin"
+                and e["vault_id"] == "vault-2"]
+        self.assertEqual(pins, [])
+
+    def test_roll_not_due_raises_and_burns_nothing(self):
+        eng = minted()
+        before = len(eng.booking_ledger)
+        with self.assertRaises(engine.EngineError):
+            eng.roll("vault-1", "vault-2",
+                     signed(twap_end=NOW - 60),
+                     stress_fired=False, breaker_active=False,
+                     now=NOW)
+        self.assertEqual(len(eng.booking_ledger), before)
+        self.assertIsNone(eng.vault("vault-2"))
+        # Settlement single-use intact: redeem still books.
+        redeem = eng.redeem("vault-1", signed(twap_end=NOW - 120),
+                            stress_fired=False,
+                            breaker_active=False, now=NOW)
+        self.assertTrue(redeem.applied, redeem.failures)
+
+    def test_roll_existing_successor_id_raises_before_booking(self):
+        eng = minted()
+        before = len(eng.booking_ledger)
+        later = NOW + lifecycle.MATURITY_SECONDS
+        with self.assertRaises(engine.EngineError):
+            eng.roll("vault-1", "vault-1",
+                     signed(twap_end=later, now=later,
+                            ecb_date="2026-12-17"),
+                     stress_fired=False, breaker_active=False,
+                     now=later)
+        self.assertEqual(len(eng.booking_ledger), before)
+
+    def test_roll_roundtrip_and_tamper_refusal(self):
+        eng = minted()
+        later = NOW + lifecycle.MATURITY_SECONDS
+        eng.roll("vault-1", "vault-2",
+                 signed(twap_end=later, now=later,
+                        ecb_date="2026-12-17"),
+                 stress_fired=False, breaker_active=False,
+                 now=later)
+        loaded = engine.Engine.from_dict(copy.deepcopy(eng.to_dict()))
+        self.assertEqual(loaded.vault("vault-1")["status"], "rolled")
+        self.assertEqual(loaded.vault("vault-2")["status"], "open")
+        self.assertEqual(loaded.supply_cents("USD"), MINT_CENTS)
+        data = copy.deepcopy(eng.to_dict())
+        data["journal"][-1]["hp_top_up_sats"] += 1
+        prev = engine.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = engine._entry_hash(entry)
+            prev = entry["entry_hash"]
+        with self.assertRaises(engine.EngineError):
+            engine.Engine.from_dict(data)
+
     def test_round_replay_across_vaults_rejected(self):
         eng = minted()
         eng.open_vault("vault-2", currency="USD",
