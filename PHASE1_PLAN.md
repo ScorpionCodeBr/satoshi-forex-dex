@@ -2396,8 +2396,23 @@ WP5/WP6 on chain plus a second operator repeating them.
   oracles); no fallback 4-of-7 tier is defined for SFD — the
   whitepaper does not specify one, so adopting it stays an
   explicit design decision. A v2 round fails v1 verification and
-  the reverse. Not wired into Phase 1 signing; FROST DKG/signing
-  and per-tier CET grids are the remaining wiring.
+  the reverse. Not wired into Phase 1 signing; per-tier CET grids
+  are the remaining wiring.
+- Phase 2 FROST DKG/signing (2026-12-15): `prototype/oracle/frost.py`
+  is the signing half of the v2 wiring — a Feldman-VSS DKG (every
+  participant deals, no trusted dealer, nobody holds the group
+  secret; a bad deal aborts, there is no complaint round yet) and
+  two-round signing with binding factors whose aggregate is an
+  ordinary BIP340 signature under the tier's x-only group key over
+  the SHA-256 of the round bytes, so CET adaptor points and v2
+  verification need no threshold-aware code. Per-share verification
+  gives identifiable abort; nonce pairs are single-use and burned
+  after round two (reuse across challenges would leak the share).
+  Any 5 of the normal tier and any 6 of the stress tier sign; the
+  two tiers hold distinct keys and a stress aggregate proves
+  nothing under the normal key; below-threshold shares cannot
+  aggregate into a verifying signature. In-process prototype only:
+  no network transport between oracle operators yet.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

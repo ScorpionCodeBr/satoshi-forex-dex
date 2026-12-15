@@ -2677,8 +2677,25 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   fallback 4-de-7 é definido para o SFD — o whitepaper não o
   especifica, então adotá-lo continua sendo decisão de desenho
   explícita. Uma rodada v2 falha na verificação v1 e vice-versa.
-  Não está ligado à assinatura da Fase 1; DKG/assinatura FROST e
-  grades de CET por tier são a ligação que resta.
+  Não está ligado à assinatura da Fase 1; grades de CET por tier
+  são a ligação que resta.
+- DKG/assinatura FROST da Fase 2 (2026-12-15):
+  `prototype/oracle/frost.py` é a metade de assinatura da ligação
+  v2 — um DKG Feldman-VSS (todo participante distribui, sem dealer
+  confiável, ninguém detém o segredo do grupo; distribuição ruim
+  aborta, ainda não há rodada de reclamação) e assinatura em duas
+  rodadas com fatores de ligação cujo agregado é uma assinatura
+  BIP340 comum sob a chave de grupo x-only do tier, sobre o
+  SHA-256 dos bytes da rodada, então pontos adaptadores de CET e a
+  verificação v2 não precisam de código ciente de limiar. A
+  verificação por share dá abort identificável; pares de nonce são
+  de uso único e queimados após a segunda rodada (reuso entre
+  desafios vazaria o share). Quaisquer 5 do tier normal e quaisquer
+  6 do tier de estresse assinam; os dois tiers têm chaves distintas
+  e um agregado de estresse nada prova sob a chave normal; shares
+  abaixo do limiar não agregam em assinatura que verifica.
+  Protótipo só em processo: ainda sem transporte de rede entre
+  operadores de oráculo.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
