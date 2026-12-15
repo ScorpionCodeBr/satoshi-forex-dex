@@ -1452,7 +1452,17 @@ maturity+grace), records when/via/already-known without
 changing the vault status (only the bound reads confirm), stops
 on any HTTP answer instead of rerouting around a rejection or
 pending approval, and moves to the next endpoint only on a
-transport failure (17 WP5 tests). Next:
+transport failure. The refund exit still had no terminal
+recording: posting it left the vault `funding-confirmed`
+forever, indistinguishable from a live vault, and `complete`
+could still burn the oracle nonce on a CET whose input the
+refund had spent. `wp5.py confirm-refund` now runs the bound
+corroborated chain read (funding outpoint in, collateral minus
+fee share to each payout script out, locktime maturity+grace,
+sequence `0xFFFFFFFE`) and marks the vault `refund-confirmed`;
+`complete` refuses once the refund is posted, and whichever of
+CET/refund confirms first closes the other path (18 WP5 tests).
+Next:
 broadcast, confirm-funding, build SATEUR against
 the funding change, settle
 both on one oracle round, confirm-cet each, WP6 cross check,

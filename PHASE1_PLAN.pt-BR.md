@@ -1619,8 +1619,19 @@ passou (reembolso em/depois de maturidade+carência), registra
 quando/via/already-known sem mudar o status do cofre (só as
 leituras vinculadas confirmam), para em qualquer resposta HTTP
 em vez de contornar uma rejeição ou aprovação pendente, e só
-muda para o próximo endpoint numa falha de transporte (17
-testes WP5).
+muda para o próximo endpoint numa falha de transporte. A saída
+por reembolso ainda não tinha registro terminal: transmiti-lo
+deixava o cofre em `funding-confirmed` para sempre,
+indistinguível de um cofre vivo, e o `complete` ainda podia
+queimar o nonce do oráculo numa CET cuja entrada o reembolso
+já tinha gasto. O `wp5.py confirm-refund` agora executa a
+leitura vinculada e corroborada da chain (outpoint de
+financiamento na entrada, colateral menos parcela de taxa
+para cada script de pagamento na saída, locktime
+maturidade+carência, sequence `0xFFFFFFFE`) e marca o cofre
+como `refund-confirmed`; o `complete` recusa depois que o
+reembolso é transmitido, e o que confirmar primeiro entre
+CET/reembolso fecha o outro caminho (18 testes WP5).
 Próximo:
 transmitir, confirm-funding, construir o SATEUR contra o
 troco do

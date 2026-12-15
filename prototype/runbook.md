@@ -215,7 +215,14 @@ python3 wp5.py confirm-cet --currency USD
 # refund exit (oracle never attests / price outside the grid):
 # broadcast --what refund refuses before maturity + 1 day
 # (the refund locktime) and against an unconfirmed or settled
-# vault
+# vault; once posted, complete refuses (no nonce burn against a
+# conflicting spend), and confirm-refund records the terminal
+# exit by the same bound read (funding outpoint in, collateral
+# minus fee share to each payout script out, locktime
+# maturity+grace, sequence 0xfffffffe) -> refund-confirmed;
+# whichever of CET/refund confirms first is the exit and the
+# other confirm then refuses
+python3 wp5.py confirm-refund --currency USD
 # bound corroborated chain read (quorum, confirmed, the single
 # funding outpoint in, user/HP payout scripts and grid amounts
 # out -- HP share minus the CET fee -- header/sequence exact;

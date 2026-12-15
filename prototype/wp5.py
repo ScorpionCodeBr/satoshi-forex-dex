@@ -234,6 +234,7 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
         "refund_txid": out["refund_txid"],
         "refund_tx_hex": out["refund_tx_hex"],
         "cet_fee_sats": CET_FEE_SATS,
+        "refund_fee_each_sats": REFUND_FEE_EACH_SATS,
         "funding_fee_each_sats": FUNDING_FEE_EACH_SATS,
         "user_utxo": user_utxo, "hp_utxo": hp_utxo,
         "user_change_script_hex": user_change_script,
@@ -334,7 +335,7 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
         raise Wp5Error(f"no {currency} vault in {state_path}")
     if record.get("status") in ("funding-confirmed",
                                 "cet-completed-awaiting-broadcast",
-                                "cet-confirmed"):
+                                "cet-confirmed", "refund-confirmed"):
         return record
     if record.get("status") != "funding-verified-awaiting-broadcast":
         raise Wp5Error(
@@ -427,6 +428,14 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
             f"(status {record.get('status')}); broadcast the "
             "verified funding tx and run confirm-funding before "
             "completing a CET -- attesting burns the oracle nonce")
+    if record.get("refund_broadcast_at"):
+        raise Wp5Error(
+            f"{currency} refund was already broadcast "
+            f"(at {record['refund_broadcast_at']} via "
+            f"{record.get('refund_broadcast_via')}); completing a "
+            "CET now would burn the oracle nonce for a settlement "
+            "that conflicts with the refund spend -- run "
+            "confirm-refund instead")
     total = 2 * record["collateral_sats_per_side"]
     payout = lifecycle.cet_for_price(record["p0_cents"],
                                      record["mint_cents"], total,
@@ -499,6 +508,10 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
         raise Wp5Error(f"no {currency} vault in {state_path}")
     if record.get("status") == "cet-confirmed":
         return record
+    if record.get("status") == "refund-confirmed":
+        raise Wp5Error(
+            f"{currency} vault already exited via refund "
+            "(refund-confirmed); the CET can never confirm")
     if record.get("status") != "cet-completed-awaiting-broadcast":
         raise Wp5Error(
             f"{currency} CET is not completed (status "
@@ -550,6 +563,95 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
     return record
 
 
+def confirm_refund(run_dir, *, currency, tx_status_fn=None):
+    """Record corroborated on-chain confirmation of the refund.
+
+    The refund was the one exit with no terminal recording:
+    `broadcast --what refund` recorded the POST but left the
+    vault `funding-confirmed` forever, so a refunded vault was
+    indistinguishable from a live one and `complete` could still
+    burn the oracle nonce completing a CET whose input the
+    refund had already spent. This step runs the bound
+    corroborated chain read (`chainview.tx_status`: quorum
+    agreement, confirmed, complete input/output sets, header
+    and sequence exact) with every expectation derived from the
+    recorded setup -- the single input is the funding outpoint
+    paying the vault script 2*C, outputs pay each payout script
+    its collateral minus its refund fee share, locktime is
+    maturity+grace, sequence 0xFFFFFFFE -- and only then marks
+    the vault `refund-confirmed` (terminal). Allowed from
+    `funding-confirmed` and from
+    `cet-completed-awaiting-broadcast` (the refund can win the
+    race against a completed-but-unconfirmed CET; whichever
+    confirms first is the exit, and the other confirm then
+    refuses). A not-ready view refuses and leaves the state
+    untouched; repeating after confirmation returns the
+    recording."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    if record.get("status") == "refund-confirmed":
+        return record
+    if record.get("status") == "cet-confirmed":
+        raise Wp5Error(
+            f"{currency} vault already settled via CET "
+            "(cet-confirmed); the refund can never confirm")
+    if record.get("status") not in (
+            "funding-confirmed",
+            "cet-completed-awaiting-broadcast"):
+        raise Wp5Error(
+            f"{currency} refund needs a confirmed funding "
+            f"(status {record.get('status')}); run "
+            "confirm-funding before confirm-refund")
+    collateral = record["collateral_sats_per_side"]
+    fee_each = record.get("refund_fee_each_sats",
+                          REFUND_FEE_EACH_SATS)
+    if fee_each <= 0 or fee_each >= collateral:
+        raise Wp5Error(
+            "recorded refund fee share does not leave a positive "
+            "payout per side; refusing to confirm against it")
+    read = tx_status_fn or chainview.tx_status
+    try:
+        view = read(
+            record["refund_txid"],
+            expected_outputs=[
+                (0, record["user_payout_script_hex"],
+                 collateral - fee_each),
+                (1, record["hp_payout_script_hex"],
+                 collateral - fee_each)],
+            expected_inputs=[
+                (0, record["funding_txid"], 0,
+                 record["vault_script_hex"], 2 * collateral)],
+            expected_version=2,
+            expected_locktime=record["maturity"]
+            + REFUND_GRACE_SECONDS,
+            expected_sequences=[0xFFFFFFFE])
+    except chainview.ChainViewError as exc:
+        raise Wp5Error(
+            f"refund is not confirmed on chain: {exc}") from exc
+    if not view.get("ready"):
+        raise Wp5Error(
+            "refund is not confirmed on the corroborated view "
+            "(confirmed="
+            f"{view.get('status', {}).get('confirmed')}, "
+            f"corroborated={view.get('corroborated')}, "
+            f"errors={view.get('endpoint_errors')}); state "
+            "unchanged, broadcast/wait and retry")
+    record.update({
+        "refund_confirmed_at": int(time.time()),
+        "refund_confirmations": view["confirmations"],
+        "refund_block_height": view["status"]["block_height"],
+        "refund_block_hash": view["status"]["block_hash"],
+        "refund_sources": view["sources"],
+        "status": "refund-confirmed",
+    })
+    _save_state(state_path, state)
+    return record
+
+
 # Core's answers when the same signed tx is POSTed again -- the
 # documented resolution after a broadcast whose outcome is unknown
 # (timeout, dropped connection): the node already has it, in its
@@ -596,7 +698,7 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
     maturity+grace against a confirmed funding), and records
     when/via which endpoint -- but never changes the vault
     status: only the bound corroborated reads (`confirm-funding`
-    / `confirm-cet`) prove confirmation, a lying or mistaken
+    / `confirm-cet` / `confirm-refund`) prove confirmation, a lying or mistaken
     endpoint can record a broadcast, never settle a vault. An
     HTTP answer stops the attempt (a rejection or a pending
     approval on one endpoint is not rerouted around); only a
@@ -615,7 +717,7 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
     if what == "funding":
         if status in ("funding-confirmed",
                       "cet-completed-awaiting-broadcast",
-                      "cet-confirmed"):
+                      "cet-confirmed", "refund-confirmed"):
             return record
         if status != "funding-verified-awaiting-broadcast" \
                 or not record.get("funding_tx_hex"):
@@ -634,6 +736,8 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
         txid = record["cet"]["cet_txid"]
         tx_hex = record["cet"]["cet_tx_hex"]
     elif what == "refund":
+        if status == "refund-confirmed":
+            return record
         if status not in ("funding-confirmed",
                           "cet-completed-awaiting-broadcast"):
             raise Wp5Error(
@@ -721,6 +825,11 @@ def main(argv=None):
         help="record corroborated on-chain CET confirmation "
              "(settled)")
     k.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    g = sub.add_parser(
+        "confirm-refund",
+        help="record corroborated on-chain refund confirmation "
+             "(terminal exit)")
+    g.add_argument("--currency", choices=["USD", "EUR"], required=True)
     b = sub.add_parser(
         "broadcast",
         help="broadcast a recorded funding/CET/refund tx "
@@ -755,6 +864,9 @@ def main(argv=None):
         elif args.cmd == "confirm-cet":
             result = confirm_cet(args.run_dir,
                                  currency=args.currency)
+        elif args.cmd == "confirm-refund":
+            result = confirm_refund(args.run_dir,
+                                    currency=args.currency)
         else:
             result = broadcast(args.run_dir, currency=args.currency,
                                what=args.what)

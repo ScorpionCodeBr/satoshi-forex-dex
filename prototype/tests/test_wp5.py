@@ -405,7 +405,22 @@ class SetupCompleteTests(unittest.TestCase):
             now=locktime)
         self.assertEqual(seen, [self.record["refund_tx_hex"]])
         self.assertIn("refund_broadcast_at", record)
-        # CET posts only after complete, with the recorded hex.
+        # Once the refund is posted, complete refuses before
+        # burning the oracle nonce on a conflicting CET.
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(
+                self.run_dir, currency="USD",
+                p1_cents=int(self.record["p0_cents"] * 1.10),
+                oracle_secret=ORACLE_SECRET)
+        # CET posts only after complete, with the recorded hex
+        # (fresh vault state: clear the refund posting).
+        import json
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        for key in list(state["vaults"]["USD"]):
+            if key.startswith("refund_broadcast_"):
+                del state["vaults"]["USD"][key]
+        path.write_text(json.dumps(state))
         result = wp5.complete(
             self.run_dir, currency="USD",
             p1_cents=int(self.record["p0_cents"] * 1.10),
@@ -416,6 +431,78 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertIn("cet_broadcast_at", record)
         self.assertEqual(record["status"],
                          "cet-completed-awaiting-broadcast")
+
+    def test_confirm_refund_binds_records_and_is_terminal(self):
+        import json
+        # Before funding-confirmed it refuses without any read.
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_refund(self.run_dir, currency="USD",
+                               tx_status_fn=lambda *a, **k: 1 / 0)
+        self._mark_funding_confirmed()
+        # Not-ready view refuses, state unchanged.
+        view = {"ready": False, "corroborated": True,
+                "status": {"confirmed": False},
+                "endpoint_errors": []}
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_refund(self.run_dir, currency="USD",
+                               tx_status_fn=lambda *a, **k: view)
+        seen = {}
+
+        def fake_read(txid, **kwargs):
+            seen["txid"] = txid
+            seen.update(kwargs)
+            return {"ready": True, "confirmations": 3,
+                    "status": {"confirmed": True,
+                               "block_height": 335_500,
+                               "block_hash": "ef" * 32},
+                    "sources": {"blockstream.info": 3,
+                                "rbitcoin.space": 3}}
+
+        record = wp5.confirm_refund(self.run_dir, currency="USD",
+                                    tx_status_fn=fake_read)
+        self.assertEqual(record["status"], "refund-confirmed")
+        self.assertEqual(record["refund_block_height"], 335_500)
+        self.assertEqual(seen["txid"], self.record["refund_txid"])
+        collateral = self.record["collateral_sats_per_side"]
+        self.assertEqual(seen["expected_inputs"], [
+            (0, self.record["funding_txid"], 0,
+             self.record["vault_script_hex"], 2 * collateral)])
+        self.assertEqual(seen["expected_outputs"], [
+            (0, self.record["user_payout_script_hex"],
+             collateral - wp5.REFUND_FEE_EACH_SATS),
+            (1, self.record["hp_payout_script_hex"],
+             collateral - wp5.REFUND_FEE_EACH_SATS)])
+        self.assertEqual(seen["expected_version"], 2)
+        self.assertEqual(
+            seen["expected_locktime"],
+            self.record["maturity"] + wp5.REFUND_GRACE_SECONDS)
+        self.assertEqual(seen["expected_sequences"], [0xFFFFFFFE])
+        # Terminal and idempotent: repeats return the recording
+        # without posting/reading; the CET path is closed.
+        again = wp5.confirm_refund(
+            self.run_dir, currency="USD",
+            tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(again["status"], "refund-confirmed")
+        for what in ("funding", "refund"):
+            rec = wp5.broadcast(self.run_dir, currency="USD",
+                                what=what,
+                                post_fn=lambda *a: 1 / 0,
+                                now=2_000_000_000)
+            self.assertEqual(rec["status"], "refund-confirmed")
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(self.run_dir, currency="USD",
+                         p1_cents=self.record["p0_cents"],
+                         oracle_secret=ORACLE_SECRET)
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_cet(self.run_dir, currency="USD",
+                            tx_status_fn=lambda *a, **k: 1 / 0)
+        funded = wp5.confirm_funding(
+            self.run_dir, currency="USD",
+            tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(funded["status"], "refund-confirmed")
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertEqual(state["vaults"]["USD"]["status"],
+                         "refund-confirmed")
 
     def test_floor_settlement_refuses_before_the_burn(self):
         self._mark_funding_confirmed()
