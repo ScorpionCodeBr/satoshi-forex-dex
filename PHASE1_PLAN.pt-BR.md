@@ -195,6 +195,57 @@ escala (verificado no `simulate.py`); só os valores mudam.
   durante breaker seguem abertos e nenhum é decidido aqui.
   Resta: forwards e as decisões de divisão de
   taxas/A/faixa. 14 testes novos.
+- Fase 2 keeper de rolagem automática sobre o engine
+  emulado (2026-12-15): a rolagem automática do roadmap,
+  enquanto as rolagens WP6 na cadeia esperam o vencimento
+  de 2026-12-22 (novo `prototype/autoroll.py`). O keeper é
+  dono de um engine entregue já montado (o formato de posse
+  do roteador: abrir/cunhar por `keeper.engine`), observa um
+  cofre aberto existente na geração 0 e avança uma rodada
+  assinada por passo. Sem flag de vencimento, a rodada se
+  registra como roll_check; um check registrado que atesta o
+  gatilho de +-30% ou o vencimento marca a linhagem como
+  devida, com a evidência de preço/vencimento registrada, e
+  espera uma rodada de liquidação nova -- a rodada do check
+  se registrou uma vez no ledger inteiro e não pode também
+  liquidar. Com a flag devida, a rodada seguinte rola pelo
+  engine para o sucessor determinístico
+  `f"{root}#r{generation+1}"`, que vira automaticamente o
+  cofre observado (mesma linhagem, geração+1, flag limpa,
+  top-ups/excedentes expostos exatamente como o engine os
+  calculou, oferta inalterada). Pré-checagens recusam antes
+  do registro para nenhuma rodada ser queimada, cada uma
+  registrada no journal: colisão do id do sucessor com
+  cofre estranho ou pin do ledger de registros
+  (roll_refused, continua devido, sem renomear em silêncio),
+  preço fora da faixa CET [0,5x, 2,0x] de P0
+  (blocked_out_of_range, devido mas não liquidável,
+  continua devido), preço revertido para dentro de +-30%
+  antes do vencimento (due_lapsed, flag limpa, a mesma
+  rodada apresentável de novo como check; cofre vencido não
+  caduca e rola dentro da faixa) e colateral de reabertura
+  zero. Recusas de registro (nível normal durante breaker,
+  replay da rodada do check, rodada malformada) ficam
+  registradas como evidência, com a flag inalterada e a
+  rodada não queimada. Nenhuma política é inventada: sem
+  taxa de rolagem cobrada (a decisão aberta), sem recompensa
+  ao keeper, sem cadência imposta -- o chamador apresenta
+  as rodadas, e a vivacidade é dele. O journal encadeado
+  por hash guarda cada rodada apresentada, os seqs de
+  registro/engine consumidos, flags e geração antes/depois,
+  sucessor e cada valor; `from_dict` rejulga o engine,
+  reconstrói o estado dele em cada passo a partir de
+  prefixos do journal e recalcula ação, flags, sucessor e
+  valores, de modo que flag, ação, valor ou sucessor
+  forjados falham ao carregar mesmo com as cadeias de hash
+  recalculadas. Limites honestos: emulação em um processo,
+  registro é política do keeper, não trava de L1, a rolagem
+  WP6 na cadeia continua Fase 1, top-ups são números de
+  ledger, não pagamentos provados, o nome do sucessor é
+  local ao keeper, sem deixar de observar nesta fatia, e
+  contornar o keeper num cofre observado encalha a
+  observação. Resta: forwards e as decisões de divisão de
+  taxas/A/faixa. 15 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -178,6 +178,51 @@ sats). The payout math is scale-invariant (verified in
   fee split, A/range, LP shares and swap-pause-in-breaker
   remain open and none is decided here. Remaining: forwards
   and the fee-split/A/range decisions. 14 new tests.
+- Phase 2 auto-roll keeper over the emulated engine
+  (2026-12-15): the roadmap's auto-roll, while WP6 on-chain
+  rolls wait for the 2026-12-22 maturity (new
+  `prototype/autoroll.py`). The keeper owns one engine handed
+  in already set up (the router's ownership shape: open/mint
+  through `keeper.engine`), watches an existing open vault at
+  generation 0, and advances one signed round per step. Not
+  flagged due, the round books as a roll_check; a booked
+  check that attests the +-30% trigger or maturity flags the
+  lineage due with the price/maturity evidence recorded and
+  awaits a fresh settlement round -- the check round booked
+  once ledger-wide and cannot also settle. Flagged due, the
+  next round rolls via the engine into the deterministic
+  successor `f"{root}#r{generation+1}"`, which automatically
+  becomes the watched vault (same lineage, generation+1, due
+  flag cleared, top-ups/excesses surfaced exactly as the
+  engine computed them, supply unchanged). Pre-checks refuse
+  before booking so no round is burned, each journaled:
+  successor-id collision with a foreign vault or booking pin
+  (roll_refused, still due, no silent rename), price outside
+  the CET range [0.5x, 2.0x] of P0 (blocked_out_of_range,
+  due but unsettleable, still due), price reverted inside
+  +-30% before maturity (due_lapsed, flag cleared, the same
+  round presentable again as a check; a matured vault cannot
+  lapse and rolls inside the band), and zero reopening
+  collateral. Booking refusals (normal tier during a
+  breaker, replay of the check round, malformed round) are
+  recorded as evidence with the flag unchanged and the round
+  unburned. No policy is invented: no roll fee charged (the
+  open decision), no keeper reward, no cadence imposed --
+  the caller presents rounds, and liveness is the caller's.
+  The hash-chained journal stores each presented round, the
+  booking/engine seqs consumed, flags and generation
+  before/after, successor and every amount; `from_dict`
+  re-judges the engine, rebuilds its state at each step from
+  journal prefixes, and recomputes action, flags, successor
+  and amounts, so a forged flag, action, amount or successor
+  fails to load even with hash chains recomputed. Honest
+  limits: one-process emulation, booking is keeper policy
+  not an L1 lock, the WP6 on-chain roll is still Phase 1,
+  top-ups are ledger numbers not proven payments, successor
+  naming is keeper-local, no unwatch in this slice, and
+  bypassing the keeper for a watched vault strands the
+  watch. Remaining: forwards and the fee-split/A/range
+  decisions. 15 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
