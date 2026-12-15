@@ -60,6 +60,21 @@
 # slow-drip could hold the funding gate open indefinitely), and
 # invalid UTF-8 refuses instead of replacement-decoding.
 #
+# A transient transport failure is not a disagreement, though:
+# mempool.space is flaky from this VM (timed out twice, then
+# answered, 2026-12-10; repeated timeouts beside a funded
+# blockstream.info view, 2026-12-14), and one timed-out read used
+# to fail the whole endpoint, so corroboration -- and WP5 -- waited
+# on a coin flip even with both wallets funded at exactly the
+# need (reproduced 2026-12-14). Each read now retries a bounded
+# number of times on transient failures only (timeout, connection
+# reset, HTTP 429/5xx); a redirect, another 4xx, an oversized or
+# slow-drip body, and a wrong final URL never retry, because those
+# are answers, not accidents. Every attempt is pinned, capped, and
+# deadline-bound exactly as before, and readiness still requires
+# every endpoint to answer and agree: retry can only turn "did not
+# answer" into an answer that must still corroborate.
+#
 # Balances alone cannot build the WP5 funding PSBT: funding_psbt
 # takes explicit wallet UTXOs (outpoint, value, script) and its
 # receiving gate is explicit that those inputs must come from the
@@ -491,8 +506,10 @@
 # use; the endpoint counts as not answering, never as funded.
 
 import hashlib
+import http.client
 import json
 import time
+import urllib.error
 import urllib.request
 
 ENDPOINTS = (
@@ -675,8 +692,34 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
 
+# Bounded retry for transient transport failures only (see the
+# header note): mempool.space times out intermittently from this
+# VM, and one timed-out read must not fail the whole endpoint.
+# Three attempts total, short backoff between them; the per-attempt
+# timeout, body cap, and URL pinning are unchanged, so the worst
+# case for one read is attempts * timeout plus the backoffs.
+FETCH_ATTEMPTS = 3
+FETCH_BACKOFF_SECONDS = (0.5, 1.5)
+# 429 (rate-limited) and 5xx (the endpoint or its proxy is having
+# a moment) may answer on a retry; every other HTTP status --
+# including the 3xx a refused redirect surfaces as -- is an answer
+# and never retries.
+_TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 
-def _fetch_bytes(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
+
+def _is_transient_fetch_error(exc):
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in _TRANSIENT_HTTP_CODES
+    # URLError covers DNS/connect/TLS failures; OSError covers
+    # socket timeouts and resets mid-body; HTTPException covers a
+    # connection dropped or truncated mid-response. ChainViewError
+    # (pinning, cap, slow-drip deadline) is deliberately absent:
+    # those are answers, not accidents.
+    return isinstance(exc, (urllib.error.URLError, OSError,
+                            http.client.HTTPException))
+
+
+def _fetch_bytes_once(url, timeout, max_bytes):
     deadline = time.monotonic() + timeout
     with _OPENER.open(url, timeout=timeout) as resp:
         if resp.geturl() != url:
@@ -700,6 +743,26 @@ def _fetch_bytes(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):
                     "refusing")
             chunks.append(chunk)
     return b"".join(chunks)
+
+
+def _fetch_bytes(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES,
+                 attempts=FETCH_ATTEMPTS):
+    if not isinstance(attempts, int) or isinstance(attempts, bool) \
+            or attempts < 1:
+        raise ChainViewError(
+            f"fetch attempts must be a positive integer, "
+            f"got {attempts!r}")
+    for attempt in range(attempts):
+        try:
+            return _fetch_bytes_once(url, timeout, max_bytes)
+        except Exception as exc:
+            if attempt + 1 >= attempts \
+                    or not _is_transient_fetch_error(exc):
+                raise
+            backoff = FETCH_BACKOFF_SECONDS[
+                min(attempt, len(FETCH_BACKOFF_SECONDS) - 1)]
+            if backoff > 0:
+                time.sleep(backoff)
 
 
 def _fetch_text(url, timeout=15, max_bytes=MAX_RESPONSE_BYTES):

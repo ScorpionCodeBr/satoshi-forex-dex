@@ -554,6 +554,86 @@ class ChainViewTest(unittest.TestCase):
                                         "slow-drip"):
                 chainview._fetch_json(url, timeout=0.01)
 
+    def test_fetch_retries_transient_failures_only(self):
+        # mempool.space times out intermittently from this VM, and
+        # one timed-out read failed the whole endpoint, so a funded
+        # wallet could not corroborate (reproduced 2026-12-14).
+        # Transient failures (timeout, reset, HTTP 429/5xx) retry a
+        # bounded number of times; answers (redirect/4xx, oversized,
+        # wrong final URL) never do, and a permanently down
+        # endpoint still fails after exactly FETCH_ATTEMPTS tries.
+        import urllib.error
+        url = f"{chainview.ENDPOINTS[1][1]}/blocks/tip/height"
+        real_backoff = chainview.FETCH_BACKOFF_SECONDS
+        chainview.FETCH_BACKOFF_SECONDS = (0, 0)
+        try:
+            for failure in (
+                    TimeoutError("The read operation timed out"),
+                    ConnectionResetError("reset by peer"),
+                    urllib.error.URLError("timed out"),
+                    urllib.error.HTTPError(url, 503, "unavailable",
+                                           None, None),
+                    urllib.error.HTTPError(url, 429, "slow down",
+                                           None, None)):
+                calls = []
+
+                def flaky(u, failure=failure, calls=calls):
+                    calls.append(u)
+                    if len(calls) < chainview.FETCH_ATTEMPTS:
+                        raise failure
+                    return Resp(b"335215", u)
+
+                with stub_opener(flaky):
+                    self.assertEqual(chainview._fetch_text(url),
+                                     "335215")
+                self.assertEqual(len(calls),
+                                 chainview.FETCH_ATTEMPTS)
+            # Permanently down: bounded, then the error surfaces.
+            calls = []
+
+            def down(u):
+                calls.append(u)
+                raise TimeoutError("The read operation timed out")
+
+            with stub_opener(down):
+                with self.assertRaises(TimeoutError):
+                    chainview._fetch_text(url)
+            self.assertEqual(len(calls), chainview.FETCH_ATTEMPTS)
+            # Answers never retry: 404, a refused redirect (302),
+            # oversized body, wrong final URL -- one call each.
+            for failure in (
+                    urllib.error.HTTPError(url, 404, "nope",
+                                           None, None),
+                    urllib.error.HTTPError(url, 302, "elsewhere",
+                                           None, None)):
+                calls = []
+
+                def answering(u, failure=failure, calls=calls):
+                    calls.append(u)
+                    raise failure
+
+                with stub_opener(answering):
+                    with self.assertRaises(
+                            urllib.error.HTTPError):
+                        chainview._fetch_text(url)
+                self.assertEqual(len(calls), 1)
+            big = b"A" * (chainview.MAX_RESPONSE_BYTES + 1)
+            for body, final in ((big, url),
+                                (b"335215",
+                                 "https://example.invalid/tip")):
+                calls = []
+
+                def bad_body(u, b=body, f=final, calls=calls):
+                    calls.append(u)
+                    return Resp(b, f)
+
+                with stub_opener(bad_body):
+                    with self.assertRaises(chainview.ChainViewError):
+                        chainview._fetch_text(url)
+                self.assertEqual(len(calls), 1)
+        finally:
+            chainview.FETCH_BACKOFF_SECONDS = real_backoff
+
     def test_corroborated_utxos_are_the_funding_psbt_inputs(self):
         # funding_psbt's gate says inputs must come from the party's
         # own wallet or the corroborated chain view, but the view

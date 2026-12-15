@@ -1383,6 +1383,30 @@ a distribuição do faucet chegou; mempool.space deu
 timeout nesta leitura, então a visão de funding ainda
 não está corroborada pelo segundo endpoint.
 
+Retry de leitura transitória entregue em 2026-12-14
+(mais 1 teste WP4, 99 no total): uma falha transitória
+de transporte não é uma discordância, mas uma única
+leitura com timeout derrubava o endpoint inteiro, então,
+com as duas carteiras financiadas exatamente na
+necessidade, a corroboração — e o WP5 — esperava o
+mempool.space responder de primeira de uma VM onde ele
+é intermitentemente inalcançável (reproduzido). Cada
+leitura da visão da cadeia agora tenta até três vezes
+só em falhas transitórias (timeout, reset de conexão,
+HTTP 429/5xx, espera curta entre tentativas); redirect,
+outro 4xx, corpo grande demais ou slow-drip e URL final
+errada são respostas e nunca repetem, cada tentativa
+continua fixada, limitada e com prazo, e a prontidão
+ainda exige que todos os endpoints respondam e
+concordem. Checagem ao vivo em 2026-12-14:
+blockstream.info na ponta 335216, as duas carteiras com
+241.111 sats confirmados cada; mempool.space deu timeout
+em todas as tentativas nesta leitura, então a visão de
+funding continua sem corroboração e o WP5 não começou —
+o retry remove o cara-ou-coroa quando o endpoint está só
+instável, ele não fabrica corroboração enquanto ele está
+fora.
+
 Comandos: `mint` (construir + financiar os dois cofres), `status`
 (estados dos cofres a partir do livro-razão + visão da cadeia pela API
 pública), `settle` (fechar um cofre no preço atestado pelo oráculo),

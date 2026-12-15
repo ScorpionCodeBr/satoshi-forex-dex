@@ -1244,6 +1244,27 @@ reported tip 335211 and both WP5 wallets now hold
 timed out on this read, so the funding view is not yet
 corroborated by the second endpoint.
 
+Transient-fetch retry landed 2026-12-14 (1 more WP4 test,
+99 total): a transient transport failure is not a
+disagreement, but one timed-out read failed the whole
+endpoint, so with both wallets funded at exactly the
+need, corroboration -- and WP5 -- waited on mempool.space
+answering first try from a VM where it is intermittently
+unreachable (reproduced). Each chain-view read now
+retries up to three attempts on transient failures only
+(timeout, connection reset, HTTP 429/5xx, short backoff);
+a redirect, another 4xx, an oversized or slow-drip body,
+and a wrong final URL are answers and never retry, every
+attempt stays pinned, capped, and deadline-bound, and
+readiness still requires every endpoint to answer and
+agree. Live check 2026-12-14: blockstream.info tip
+335216, both wallets 241,111 confirmed sats each;
+mempool.space timed out on all attempts this read, so
+the funding view is still uncorroborated and WP5 has not
+started -- the retry removes the coin flip when the
+endpoint is merely flaky, it does not manufacture
+corroboration while it is down.
+
 Commands: `mint` (build + fund both vaults), `status` (vault states
 from the ledger + chain view via the public API), `settle` (close a
 vault at the oracle's attested price), `roll` (close + reopen at the
