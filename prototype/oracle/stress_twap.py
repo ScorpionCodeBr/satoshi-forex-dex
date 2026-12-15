@@ -3,10 +3,11 @@
 # Pure, deterministic selection of the attested BTC/USD price for one
 # hour. This module is NOT wired into signing: Phase 1 keeps the
 # plain 1-hour TWAP, and oracle.build_round / verify_round still
-# require twap_window_seconds == 3600, so a 900-second round cannot
-# be signed or verified today. The rule arrives with the Phase 2
-# threshold oracle, together with the attestation-format change that
-# lets verifiers accept the signed window length (3600 or 900).
+# require twap_window_seconds == 3600. The Phase 2 attestation
+# format that carries the signed window length (3600 or 900) now
+# exists as attestation_v2.py (builder + validator, judged against
+# this module's stress/breaker readings); wiring it into FROST
+# signing is the remaining Phase 2 step.
 #
 # Two different 20% triggers, kept apart on purpose (DECISIONS.md
 # section 3):

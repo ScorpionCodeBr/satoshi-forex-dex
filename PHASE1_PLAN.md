@@ -2371,9 +2371,33 @@ WP5/WP6 on chain plus a second operator repeating them.
   linear -30% hour $90,000 → $63,000 attests $66,375 over 900s,
   breaker not tripped until a second such hour). Not wired into
   signing: Phase 1 keeps the plain 1-hour TWAP, and wiring waits
-  for the Phase 2 threshold oracle plus the attestation-format
-  change that lets verifiers accept a signed 900-second window
-  (today `verify_round` rejects any window but 3600s).
+  for the Phase 2 threshold oracle (the attestation format below
+  now exists; `verify_round` still rejects any window but 3600s).
+- Phase 2 attestation format v2 (2026-12-15):
+  `prototype/oracle/attestation_v2.py` is the pure builder +
+  validator for the threshold-oracle round. Premise: the v1 round
+  cannot carry the decided Phase 2 rules — a signed 900-second
+  stress window is rejected by v1, and a FROST aggregate under one
+  group key proves nothing about signer count, so the whitepaper
+  section 5 breaker rule (6-of-7 settlement) was unverifiable
+  text. Each tier therefore gets its own FROST group key (normal
+  5-of-7, stress 6-of-7, pinned in the vault terms under
+  `oracle_set_id`, each with its own CET grid and outcome nonce);
+  the tier is proven by which pinned key verifies, the label must
+  match it, and a claimed `signer_count` is rejected. The window
+  is judged against the keeper's own stress reading (900s exactly
+  when stress fired, 3600s exactly when it did not — neither a
+  calm-hour 900s nor a stress-hour 3600s books), the breaker
+  pauses minting at any tier and requires the stress tier for
+  settlement/roll-check, and the EUR/USD leg, derived cross, ECB
+  anchor, source minimums and 0.5% halt carry over from Phase 1.
+  Honest limits: the stress tier is a booking rule, not an L1
+  lock (the normal grid stays spendable by five colluding
+  oracles); no fallback 4-of-7 tier is defined for SFD — the
+  whitepaper does not specify one, so adopting it stays an
+  explicit design decision. A v2 round fails v1 verification and
+  the reverse. Not wired into Phase 1 signing; FROST DKG/signing
+  and per-tier CET grids are the remaining wiring.
 
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.

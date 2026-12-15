@@ -2649,10 +2649,36 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   hora linear de -30%, US$ 90.000 → US$ 63.000, atesta US$ 66.375
   em 900s, breaker só dispara numa segunda hora dessas). Não está
   ligado à assinatura: a Fase 1 mantém o TWAP pleno de 1 hora, e a
-  ligação espera o oráculo de limiar da Fase 2 mais a mudança no
-  formato do atestado que permita ao verificador aceitar uma janela
-  assinada de 900 segundos (hoje o `verify_round` rejeita qualquer
-  janela que não seja 3600s).
+  ligação espera o oráculo de limiar da Fase 2 (o formato do
+  atestado abaixo já existe; o `verify_round` ainda rejeita
+  qualquer janela que não seja 3600s).
+- Formato de atestado v2 da Fase 2 (2026-12-15):
+  `prototype/oracle/attestation_v2.py` é o construtor + validador
+  puro da rodada do oráculo de limiar. Premissa: a rodada v1 não
+  carrega as regras já decididas da Fase 2 — uma janela assinada
+  de estresse de 900 segundos é rejeitada pela v1, e um agregado
+  FROST sob uma única chave de grupo não prova quantos assinaram,
+  então a regra do breaker da seção 5 do whitepaper (liquidação
+  6-de-7) era texto inverificável. Cada tier ganha, portanto, sua
+  própria chave de grupo FROST (normal 5-de-7, estresse 6-de-7,
+  fixadas nos termos do cofre sob `oracle_set_id`, cada uma com
+  sua grade de CETs e seu nonce de outcome); o tier é provado por
+  qual chave fixada verifica, o rótulo precisa coincidir com ela,
+  e um `signer_count` declarado é rejeitado. A janela é julgada
+  contra a leitura de estresse do próprio keeper (900s exatamente
+  quando o estresse disparou, 3600s exatamente quando não — nem
+  900s em hora calma nem 3600s em hora de estresse registra), o
+  breaker pausa o mint em qualquer tier e exige o tier de
+  estresse para liquidação/roll-check, e a perna EUR/USD, o
+  cruzamento derivado, a âncora do BCE, os mínimos de fontes e a
+  parada de 0,5% vêm da Fase 1. Limites honestos: o tier de
+  estresse é regra de registro, não trava em L1 (a grade normal
+  continua gastável por cinco oráculos em conluio); nenhum tier
+  fallback 4-de-7 é definido para o SFD — o whitepaper não o
+  especifica, então adotá-lo continua sendo decisão de desenho
+  explícita. Uma rodada v2 falha na verificação v1 e vice-versa.
+  Não está ligado à assinatura da Fase 1; DKG/assinatura FROST e
+  grades de CET por tier são a ligação que resta.
 
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
