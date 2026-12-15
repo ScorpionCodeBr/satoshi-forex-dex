@@ -787,6 +787,118 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
         "recorded -- re-posting the same signed tx is safe")
 
 
+# Fields `status` may print. State also holds raw transaction hex,
+# the funding PSBT, scripts, file paths and the attestation (whose
+# secret completes the CET); an operator summary must never echo
+# those into a terminal log, so the summary is an allowlist, never
+# a denylist over the record.
+_STATUS_FIELDS = (
+    "currency", "status", "vault_id", "p0_cents", "mint_cents",
+    "collateral_sats_per_side", "created_at", "maturity",
+    "vault_address", "funding_txid", "refund_txid",
+    "funding_verified_at", "funding_broadcast_at",
+    "funding_broadcast_via", "funding_broadcast_already_known",
+    "funding_confirmed_at", "funding_confirmations",
+    "funding_block_height", "funding_block_hash",
+    "settlement_p1_cents", "cet_completed_at",
+    "cet_broadcast_at", "cet_broadcast_via",
+    "cet_broadcast_already_known", "cet_confirmed_at",
+    "cet_confirmations", "cet_block_height", "cet_block_hash",
+    "refund_broadcast_at", "refund_broadcast_via",
+    "refund_broadcast_already_known", "refund_confirmed_at",
+    "refund_confirmations", "refund_block_height",
+    "refund_block_hash",
+)
+
+
+def _next_step(record):
+    status = record.get("status")
+    currency = record.get("currency")
+    if status == "setup-built-not-broadcast":
+        return ("sign the funding PSBT in both wallets, combine and "
+                f"finalize, then record-funding --currency {currency}")
+    if status == "funding-verified-awaiting-broadcast":
+        if record.get("funding_broadcast_at"):
+            return ("funding broadcast recorded; wait for "
+                    f"confirmation, then confirm-funding "
+                    f"--currency {currency}")
+        return f"broadcast --currency {currency} --what funding"
+    if status == "funding-confirmed":
+        if record.get("refund_broadcast_at"):
+            return ("refund broadcast recorded; wait for "
+                    f"confirmation, then confirm-refund "
+                    f"--currency {currency} (do not complete a CET "
+                    "against the conflicting spend)")
+        return (f"complete --currency {currency} at the settlement "
+                "price, or broadcast --what refund at/after the "
+                "refund locktime if the oracle never attests")
+    if status == "cet-completed-awaiting-broadcast":
+        if record.get("cet_broadcast_at") \
+                and record.get("refund_broadcast_at"):
+            return ("both CET and refund broadcast; whichever "
+                    "confirms first is the exit -- confirm-cet or "
+                    f"confirm-refund --currency {currency}")
+        if record.get("cet_broadcast_at"):
+            return ("CET broadcast recorded; wait for confirmation, "
+                    f"then confirm-cet --currency {currency}")
+        if record.get("refund_broadcast_at"):
+            return ("refund broadcast recorded against a completed "
+                    "CET; wait for confirmation, then confirm-refund "
+                    f"--currency {currency}")
+        return f"broadcast --currency {currency} --what cet"
+    if status == "cet-confirmed":
+        return "settled; nothing left for this vault"
+    if status == "refund-confirmed":
+        return "refund confirmed; terminal, nothing left"
+    return (f"unknown status {status!r}; do not act on this vault "
+            "until the state is understood")
+
+
+def status_summary(run_dir, *, currency=None):
+    """Read-only operator summary of the recorded vault(s).
+
+    Until now the only way to see where a vault stood was reading
+    state.json by hand -- the file that also holds raw tx hex, the
+    funding PSBT and the attestation secret, exactly what should
+    not be pasted into a terminal log -- or guessing which command
+    to run next from the runbook. This prints an allowlisted
+    summary per vault (status, txids, amounts, broadcast and
+    confirmation recordings, refund locktime) plus the next
+    operator step derived from the status and the broadcast
+    recordings. It writes nothing and reads no secret file; a
+    missing state file is an empty run, not an error, so a second
+    operator can check before setup."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    if not state_path.exists():
+        return {"vaults": {}, "next_step":
+                "no vault set up yet; run setup (runbook section 5)"}
+    state = json.loads(state_path.read_text())
+    vaults = state.get("vaults") or {}
+    if currency is not None and currency not in vaults:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    summary = {}
+    for name in sorted(vaults):
+        if currency is not None and name != currency:
+            continue
+        record = vaults[name]
+        entry = {field: record[field] for field in _STATUS_FIELDS
+                 if field in record}
+        if isinstance(record.get("maturity"), int):
+            entry["refund_locktime"] = (record["maturity"]
+                                         + REFUND_GRACE_SECONDS)
+        cet = record.get("cet") or {}
+        if cet.get("cet_txid"):
+            entry["cet_txid"] = cet["cet_txid"]
+        payout = record.get("payout") or {}
+        for field in ("step", "user_sats", "hp_sats"):
+            if field in payout:
+                entry[f"payout_{field}"] = payout[field]
+        entry["next_step"] = _next_step(record)
+        summary[name] = entry
+    return {"vaults": summary}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="SFD WP5 Signet acceptance driver")
@@ -837,6 +949,11 @@ def main(argv=None):
     b.add_argument("--currency", choices=["USD", "EUR"], required=True)
     b.add_argument("--what", choices=["funding", "cet", "refund"],
                    required=True)
+    t = sub.add_parser(
+        "status",
+        help="read-only vault summary + next operator step "
+             "(allowlisted; never prints tx hex/PSBT/secrets)")
+    t.add_argument("--currency", choices=["USD", "EUR"])
     args = parser.parse_args(argv)
     try:
         if args.cmd == "plan":
@@ -866,6 +983,9 @@ def main(argv=None):
                                  currency=args.currency)
         elif args.cmd == "confirm-refund":
             result = confirm_refund(args.run_dir,
+                                    currency=args.currency)
+        elif args.cmd == "status":
+            result = status_summary(args.run_dir,
                                     currency=args.currency)
         else:
             result = broadcast(args.run_dir, currency=args.currency,

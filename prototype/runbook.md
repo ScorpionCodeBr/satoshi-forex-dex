@@ -185,6 +185,11 @@ python3 wp5.py setup --currency USD --p0-cents <twap> \
     --user-utxo <txid:vout:value:script> --hp-utxo <...> \
     --user-change-script <hex> --hp-change-script <hex>
 # state, keys, announcement, setup file: ~/.config/sfd-wp5-run (0600)
+python3 wp5.py status   # read-only summary + next operator step;
+# allowlisted fields only -- never prints tx hex, the funding
+# PSBT, scripts or the attestation secret held in state.json, so
+# it is safe to paste into a log; check it before guessing which
+# command comes next
 bitcoin-cli -signet -rpcwallet=sfd-user walletprocesspsbt <psbt>
 bitcoin-cli -signet -rpcwallet=sfd-hp walletprocesspsbt <psbt>
 bitcoin-cli -signet combinepsbt '[...]'   # then finalizepsbt

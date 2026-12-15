@@ -504,6 +504,54 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertEqual(state["vaults"]["USD"]["status"],
                          "refund-confirmed")
 
+    def test_status_summary_allowlisted_and_next_step(self):
+        import json
+        # Fresh setup: summary names the signing step and never
+        # echoes the PSBT, tx hex, scripts or paths from state.
+        summary = wp5.status_summary(self.run_dir)
+        entry = summary["vaults"]["USD"]
+        self.assertEqual(entry["status"],
+                         "setup-built-not-broadcast")
+        self.assertIn("record-funding", entry["next_step"])
+        self.assertEqual(entry["refund_locktime"],
+                         entry["maturity"] + wp5.REFUND_GRACE_SECONDS)
+        blob = json.dumps(summary)
+        for forbidden in ("funding_psbt", "refund_tx_hex",
+                          "vault_script_hex", "setup_file",
+                          self.record["funding_psbt"],
+                          self.record["refund_tx_hex"]):
+            self.assertNotIn(forbidden, blob)
+        # Verified but not broadcast -> broadcast is next; once the
+        # broadcast is recorded, confirmation is next.
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        record = state["vaults"]["USD"]
+        record["status"] = "funding-verified-awaiting-broadcast"
+        record["funding_tx_hex"] = "deadbeef"
+        record["attestation"] = {"secret": "cafe"}
+        path.write_text(json.dumps(state))
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("broadcast --currency USD --what funding",
+                      entry["next_step"])
+        record["funding_broadcast_at"] = 1_800_000_100
+        path.write_text(json.dumps(state))
+        entry = wp5.status_summary(self.run_dir)["vaults"]["USD"]
+        self.assertIn("confirm-funding", entry["next_step"])
+        blob = json.dumps(entry)
+        self.assertNotIn("deadbeef", blob)
+        self.assertNotIn("cafe", blob)
+        # Unknown status never invents an action; a missing vault
+        # refuses; a missing state file is an empty run.
+        record["status"] = "mystery"
+        path.write_text(json.dumps(state))
+        entry = wp5.status_summary(self.run_dir)["vaults"]["USD"]
+        self.assertIn("do not act", entry["next_step"])
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.status_summary(self.run_dir, currency="EUR")
+        empty = wp5.status_summary(self.run_dir / "nope")
+        self.assertEqual(empty["vaults"], {})
+
     def test_floor_settlement_refuses_before_the_burn(self):
         self._mark_funding_confirmed()
         p1 = self.record["p0_cents"] // 2
