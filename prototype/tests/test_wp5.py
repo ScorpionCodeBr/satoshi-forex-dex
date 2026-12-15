@@ -687,6 +687,102 @@ class SetupCompleteTests(unittest.TestCase):
             oracle_secret=ORACLE_SECRET)
         self.assertIn("cet_tx_hex", result["cet"])
 
+    def test_roll_plan_and_roll_setup_gates(self):
+        import json
+        # Settle the fixture vault on paper at the -30% trigger
+        # (step 40): the roll is due early and is the top-up shape.
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        record = state["vaults"]["USD"]
+        total = 2 * record["collateral_sats_per_side"]
+        payout = lifecycle.cet_payout(record["p0_cents"],
+                                      record["mint_cents"],
+                                      total, 40)
+        record.update({
+            "status": "cet-confirmed", "payout": payout,
+            "cet": {"cet_txid": "cd" * 32},
+            "settlement_p1_cents": payout["price_cents"],
+        })
+        path.write_text(json.dumps(state))
+        plan = wp5.roll_plan(self.run_dir, currency="USD",
+                             now=self.created)
+        self.assertEqual(plan["shape"], "top-up")
+        self.assertTrue(plan["trigger"])
+        self.assertTrue(plan["due"])
+        # Exact arithmetic: payouts + top-up = reopened + fee.
+        self.assertEqual(
+            plan["user_payout_sats"] + plan["hp_payout_net_sats"]
+            + plan["hp_top_up_sats"],
+            plan["reopened_total_sats"] + plan["roll_fee_sats"])
+        hp_script = record["hp_payout_script_hex"]
+        # A top-up one satoshi short refuses before any roll file
+        # exists; so does the right amount to the wrong script.
+        for bad in (f"{'ee' * 32}:0:{plan['hp_top_up_sats'] - 1}:"
+                    f"{hp_script}",
+                    f"{'ee' * 32}:0:{plan['hp_top_up_sats']}:"
+                    f"{USER_SCRIPT}"):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.roll_setup(
+                    self.run_dir, currency="USD", topup_utxo=bad,
+                    reopened_created_at=self.created + 3600,
+                    oracle_secret=ORACLE_SECRET,
+                    tx_status_fn=_ready_read)
+        for name in ("roll-oracle-nonce-usd.key",
+                     "roll-announcement-usd.json",
+                     "roll-setup-usd.bin"):
+            self.assertFalse((self.run_dir / name).exists(), name)
+        roll = wp5.roll_setup(
+            self.run_dir, currency="USD",
+            topup_utxo=f"{'ee' * 32}:0:{plan['hp_top_up_sats']}:"
+                       f"{hp_script}",
+            reopened_created_at=self.created + 3600,
+            oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
+        self.assertEqual(roll["status"],
+                         "roll-setup-built-not-broadcast")
+        self.assertEqual(roll["hp_top_up_sats"],
+                         plan["hp_top_up_sats"])
+        self.assertEqual(len(roll["roll_txid"]), 64)
+        self.assertNotEqual(roll["reopened_vault_id"],
+                            record["vault_id"])
+        for name in ("roll-oracle-nonce-usd.key",
+                     "roll-setup-usd.bin"):
+            mode = os.stat(self.run_dir / name).st_mode
+            self.assertEqual(mode & 0o077, 0, name)
+        # A second roll setup refuses; status names the roll
+        # without echoing its tx hex.
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.roll_setup(
+                self.run_dir, currency="USD",
+                topup_utxo=f"{'ee' * 32}:0:{plan['hp_top_up_sats']}:"
+                           f"{hp_script}",
+                reopened_created_at=self.created + 7200,
+                oracle_secret=ORACLE_SECRET,
+                tx_status_fn=_ready_read)
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertEqual(entry["roll_roll_txid"], roll["roll_txid"])
+        self.assertNotIn(roll["roll_tx_hex"], json.dumps(entry))
+        # Inside the band (par, step 100) the roll is not due
+        # before maturity, in plan and in setup alike.
+        state = json.loads(path.read_text())
+        record = state["vaults"]["USD"]
+        del record["roll"]
+        record["payout"] = lifecycle.cet_payout(
+            record["p0_cents"], record["mint_cents"], total, 100)
+        path.write_text(json.dumps(state))
+        plan = wp5.roll_plan(self.run_dir, currency="USD",
+                             now=self.created)
+        self.assertFalse(plan["due"])
+        self.assertEqual(plan["due_at"], record["maturity"])
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.roll_setup(
+                self.run_dir, currency="USD",
+                topup_utxo=f"{'ee' * 32}:0:{plan['hp_top_up_sats']}:"
+                           f"{hp_script}",
+                reopened_created_at=self.created + 3600,
+                oracle_secret=ORACLE_SECRET,
+                tx_status_fn=_ready_read)
+
 
 if __name__ == "__main__":
     unittest.main()

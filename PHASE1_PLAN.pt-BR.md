@@ -2449,10 +2449,22 @@ da WHITEPAPER.md §3.3 e §4.2 se reproduz na Signet.
 
 ### WP6 — Demonstração de taxa cruzada e rolagem
 
-**Estado: ainda não executado na Signet (o WP5 fechou em
-2026-12-15, então os payouts liquidados e a divergência de
-cross de 0,66 bps estão on chain; a rolagem em si é o
-próximo passo); a perna da rolagem foi ensaiada em regtest
+**Estado: perna do cross feita na Signet em 2026-12-15
+(0,66 bps, dentro de 0,5%); rolagem ainda não devida -- os
+dois cofres liquidaram dentro da banda de +-30% (SATEUR
+passo 100, par; SATUSD passo 103), então as rolagens só
+vencem na maturidade (SATEUR epoch 1797938074, SATUSD
+1797918628). O caminho do operador agora existe, 2026-12-15:
+`wp5.py roll-plan` deriva o aporte exato do HP (SATEUR: 500
+sats = reaberto 239.966 + 300 de taxa de rolagem - usuário
+119.984 - HP líquido 119.782; o SATUSD é o formato de saque,
+excesso do HP de 2.784 sats) e `wp5.py roll-setup` (Rust
+`wp5_setup roll-setup`) constrói a rolagem assinada mais a
+grade de CETs/reembolso pré-assinados do cofre reaberto sob
+anúncio fresco do oráculo, com trava de vencimento e aporte
+verificado on chain antes de qualquer arquivo existir (22
+testes WP5). Transmissão/confirmação da rolagem restam, na
+maturidade; a perna da rolagem foi ensaiada em regtest
 em 2026-12-13**
 (`prototype/regtest/rehearse_wp5.py`, perna 3, 25 verificações no
 total): o SATEUR liquida no passo 40 da grade (−30%, P1 =

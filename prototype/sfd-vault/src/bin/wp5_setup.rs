@@ -29,6 +29,17 @@
 //!   wp5_setup complete <usd|eur> <p0_cents> <mint_cents>
 //!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
 //!       <setup-file> <step>   (attestation secret hex on stdin)
+//!   wp5_setup roll-setup <usd|eur> <p0_cents> <mint_cents>
+//!       <created_at> <user-secret-file> <hp-secret-file>
+//!       <oracle-pubkey33-hex> <oracle-nonce-pubkey33-hex>
+//!       <cet-fee-sats> <step> <cet-txid>
+//!       <topup-utxo txid:vout:value_sats:script_hex>
+//!       <reopened-created-at> <roll-fee-sats>
+//!       <refund-locktime> <refund-fee-each-sats> <setup-out-file>
+//!       (WP6 manual roll: signed roll tx spending both CET payouts
+//!       plus the exact HP top-up into the reopened vault, whose
+//!       CET grid + refund are pre-signed under a fresh oracle
+//!       announcement before the roll is broadcast)
 //!
 //! Secret files hold one 64-char hex secret, mode 0600, outside the
 //! repo; keygen creates them exclusively and never overwrites. The
@@ -47,7 +58,8 @@ use std::str::FromStr;
 use sfd_vault::{
     aggregate_internal_key, complete_cet, complete_signed_refund, decode_presigned_setup,
     encode_presigned_setup, funding_address, funding_psbt, funding_txout, payout_script_pubkey,
-    presign_all_cets, sign_refund_tx, verify_final_funding_tx, Currency, FundingInput, VaultTerms,
+    presign_all_cets, sign_refund_tx, sign_roll_tx, verify_final_funding_tx, verify_signed_roll,
+    Currency, FundingInput, VaultTerms,
 };
 
 fn fail(msg: &str) -> ! {
@@ -185,7 +197,7 @@ fn nonce_seed(sk: &SecretKey, purpose: &str) -> [u8; 32] {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete ...");
+        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|roll-setup ...");
     }
     match args[0].as_str() {
         "keygen" => {
@@ -460,6 +472,166 @@ fn main() {
             println!("user_sats={}", target.payout.user_sats);
             println!("hp_sats={}", target.payout.hp_sats - target.fee_sats);
             println!("fee_sats={}", target.fee_sats);
+        }
+
+        "roll-setup" => {
+            if args.len() != 18 {
+                fail(
+                    "usage: wp5_setup roll-setup <usd|eur> <p0> <mint> <created_at> \
+                      <user-secret> <hp-secret> <oracle-pk> <nonce-pk> <cet-fee> \
+                      <step> <cet-txid> <topup-utxo> <reopened-created-at> \
+                      <roll-fee> <refund-locktime> <refund-fee-each> <setup-out>",
+                );
+            }
+            let user_sk = load_secret(&args[5]);
+            let hp_sk = load_secret(&args[6]);
+            let user_pk = pubkey(&user_sk);
+            let hp_pk = pubkey(&hp_sk);
+            let terms = VaultTerms::new(
+                user_pk.serialize(),
+                hp_pk.serialize(),
+                currency(&args[1]),
+                parse_u64(&args[2], "p0_cents"),
+                parse_u64(&args[3], "mint_cents"),
+                parse_u64(&args[4], "created_at"),
+            )
+            .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
+            let oracle_pk = parse_pubkey33(&args[7], "oracle pubkey");
+            let nonce_pk = parse_pubkey33(&args[8], "oracle nonce pubkey");
+            let cet_fee = parse_u64(&args[9], "cet fee");
+            let step: u32 = args[10]
+                .parse()
+                .unwrap_or_else(|_| fail("step is not an unsigned integer"));
+            let cet_txid = Txid::from_str(&args[11])
+                .unwrap_or_else(|_| fail("cet txid is malformed"));
+            let topup = parse_utxo(&args[12], "topup utxo");
+            let reopened_created_at = parse_u64(&args[13], "reopened created_at");
+            let roll_fee = parse_u64(&args[14], "roll fee");
+            let refund_locktime: u32 = args[15]
+                .parse()
+                .unwrap_or_else(|_| fail("refund locktime is not a u32"));
+            let refund_fee_each = parse_u64(&args[16], "refund fee each");
+
+            // The roll builder re-derives the reopened terms and the
+            // exact top-up and refuses a roll that is not due
+            // (inside the +-30% band before maturity), a top-up one
+            // satoshi short/over, or the withdrawal shape. The
+            // signed roll then passes the secret-free received-roll
+            // gate before anything is written, as a receiving party
+            // would check it before broadcast.
+            let (roll_tx, reopened) = sign_roll_tx(
+                &user_sk,
+                &hp_sk,
+                &terms,
+                step,
+                cet_txid,
+                cet_fee,
+                &topup,
+                reopened_created_at,
+                roll_fee,
+            )
+            .unwrap_or_else(|e| fail(&format!("roll signing refused: {e}")));
+            let verified = verify_signed_roll(
+                &roll_tx,
+                &terms,
+                step,
+                cet_txid,
+                cet_fee,
+                &topup,
+                reopened_created_at,
+                roll_fee,
+            )
+            .unwrap_or_else(|e| fail(&format!("signed roll refused by verify gate: {e}")));
+            if verified.vault_id != reopened.vault_id {
+                fail("verify gate reopened vault id disagrees with signer");
+            }
+            let roll_txid = roll_tx.compute_txid();
+            let funding_outpoint = OutPoint {
+                txid: roll_txid,
+                vout: 0,
+            };
+            let internal = aggregate_internal_key(&user_pk, &hp_pk)
+                .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
+            let funding = funding_txout(&reopened, &internal)
+                .unwrap_or_else(|e| fail(&format!("funding txout failed: {e}")));
+            if roll_tx.output.len() != 1 || roll_tx.output[0] != funding {
+                fail("roll output is not the reopened funding output");
+            }
+            // Pre-sign the reopened vault's whole CET grid and its
+            // refund under the fresh announcement before the roll
+            // broadcasts, exactly as setup does before funding: a
+            // party that has not co-signed can refuse afterwards
+            // and strand the reopened vault on the refund timelock.
+            let presigned = presign_all_cets(
+                &user_sk,
+                &hp_sk,
+                &oracle_pk,
+                &nonce_pk,
+                &reopened,
+                funding_outpoint,
+                &funding,
+                cet_fee,
+                nonce_seed(&user_sk, "cet"),
+                nonce_seed(&hp_sk, "cet"),
+            )
+            .unwrap_or_else(|e| fail(&format!("CET pre-signing refused: {e}")));
+            let (refund_tx, refund_sig) = sign_refund_tx(
+                &user_sk,
+                &hp_sk,
+                &reopened,
+                funding_outpoint,
+                &funding,
+                refund_locktime,
+                refund_fee_each,
+                refund_fee_each,
+                nonce_seed(&user_sk, "refund"),
+                nonce_seed(&hp_sk, "refund"),
+            )
+            .unwrap_or_else(|e| fail(&format!("refund signing refused: {e}")));
+            let refund_done = complete_signed_refund(
+                &refund_tx,
+                &refund_sig,
+                &reopened,
+                funding_outpoint,
+                &funding,
+                refund_locktime,
+                refund_fee_each,
+                refund_fee_each,
+            )
+            .unwrap_or_else(|e| fail(&format!("refund completion refused: {e}")));
+            let setup = encode_presigned_setup(
+                &reopened,
+                &oracle_pk,
+                &nonce_pk,
+                funding_outpoint,
+                cet_fee,
+                refund_locktime,
+                refund_fee_each,
+                refund_fee_each,
+                &presigned,
+                &refund_sig,
+            )
+            .unwrap_or_else(|e| fail(&format!("setup encoding refused: {e}")));
+            write_exclusive_0600(&args[17], &setup, "setup file");
+
+            let vault_address = funding_address(&internal, Network::Signet)
+                .unwrap_or_else(|e| fail(&format!("funding address failed: {e}")));
+            println!("reopened_vault_id={}", hex_string(&reopened.vault_id));
+            println!("reopened_p0_cents={}", reopened.p0_cents);
+            println!("reopened_collateral_sats={}", reopened.collateral_sats);
+            println!("reopened_maturity={}", reopened.maturity);
+            println!("roll_txid={roll_txid}");
+            println!("roll_tx_hex={}", serialize_hex(&roll_tx));
+            println!("topup_sats={}", topup.txout.value.to_sat());
+            println!("roll_fee_sats={roll_fee}");
+            println!("vault_address={vault_address}");
+            println!(
+                "vault_script_hex={}",
+                hex_string(funding.script_pubkey.as_bytes())
+            );
+            println!("refund_txid={}", refund_done.compute_txid());
+            println!("refund_tx_hex={}", serialize_hex(&refund_done));
+            println!("cet_count={}", presigned.len());
         }
         other => fail(&format!("unknown command {other}")),
     }

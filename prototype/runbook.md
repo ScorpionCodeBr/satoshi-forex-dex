@@ -266,6 +266,17 @@ python3 wp5.py confirm-cet --currency USD
 # maturity+grace, sequence 0xfffffffe) -> refund-confirmed;
 # whichever of CET/refund confirms first is the exit and the
 # other confirm then refuses
+python3 wp5.py roll-plan --currency EUR
+# WP6 (2026-12-15): read-only exact HP top-up + shape + due
+# date for a cet-confirmed vault (SATEUR: 500 sats to the HP
+# payout script at the 300-sat roll fee, due only at maturity
+# epoch 1797938074 -- settled at par, inside the +-30% band;
+# SATUSD is the withdrawal shape, HP excess 2,784 sats). Fund
+# that exact output, then at maturity:
+python3 wp5.py roll-setup --currency EUR --topup-utxo <txid:vout:500:hp-payout-script>
+# due-gated; top-up verified on chain first; fresh oracle
+# announcement, reopened CET grid + refund pre-signed, signed
+# roll recorded in state (broadcast/confirm still separate)
 python3 wp5.py confirm-refund --currency USD
 # bound corroborated chain read (quorum, confirmed, the single
 # funding outpoint in, user/HP payout scripts and grid amounts

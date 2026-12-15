@@ -2192,9 +2192,20 @@ WHITEPAPER.md §3.3 and §4.2 reproduces on Signet.
 
 ### WP6 — Cross-rate and roll demonstration
 
-**Status: not run on Signet yet (WP5 closed 2026-12-15, so
-the settled payouts and the 0.66 bps cross divergence are
-on chain; the roll itself is next); the roll
+**Status: cross leg done on Signet 2026-12-15 (0.66 bps,
+inside 0.5%); roll not due yet -- both vaults settled inside
+the +-30% band (SATEUR step 100 par, SATUSD step 103), so
+their rolls are due only at maturity (SATEUR epoch
+1797938074, SATUSD 1797918628). The operator path now exists
+2026-12-15: `wp5.py roll-plan` derives the exact HP top-up
+(SATEUR: 500 sats = reopened 239,966 + 300 roll fee - user
+119,984 - HP net 119,782; SATUSD is the withdrawal shape,
+HP excess 2,784 sats) and `wp5.py roll-setup` (Rust
+`wp5_setup roll-setup`) builds the signed roll plus the
+reopened vault's pre-signed CET grid/refund under a fresh
+oracle announcement, due-gated, top-up verified on chain
+before any file exists (22 WP5 tests). Broadcast/confirm of
+the roll remain, at maturity; the roll
 leg is rehearsed on regtest 2026-12-13** (`prototype/regtest/
 rehearse_wp5.py` leg 3, 25 checks total): SATEUR settles at grid
 step 40 (−30%, P1 = €58,333.33) paying user 171,429 / HP 68,371
