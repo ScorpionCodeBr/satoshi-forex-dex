@@ -155,8 +155,14 @@ refused explicitly.
 ## 5. On-chain acceptance (WP5/WP6, **PENDING**)
 
 Coins landed (§2) and the corroborated chain view is green
-(preflight exit 0, 2026-12-15 -- see §0); the acceptance run
-itself is the next step.
+(preflight exit 0, 2026-12-15 -- see §0). Acceptance started
+2026-12-15: SATUSD funding tx
+4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
+verified and ready (P0 44,609.87, mint US$ 49.56, 111,096
+sats/side); broadcast POST pending the operator approval
+card. Never trust /tx/<txid>/status alone for broadcast: it
+answers confirmed:false for nonexistent txids too. SATEUR
+setup follows against the funding change once it confirms.
 
 Driver (2026-12-15, `prototype/wp5.py` +
 `sfd-vault/src/bin/wp5_setup.rs`): the design-rate scale
@@ -182,8 +188,11 @@ python3 wp5.py setup --currency USD --p0-cents <twap> \
 bitcoin-cli -signet -rpcwallet=sfd-user walletprocesspsbt <psbt>
 bitcoin-cli -signet -rpcwallet=sfd-hp walletprocesspsbt <psbt>
 bitcoin-cli -signet combinepsbt '[...]'   # then finalizepsbt
-# verify the finalized tx (below), broadcast via public API,
-# verify with cli.py chain-tx --expect-output/--expect-input
+python3 wp5.py record-funding --currency USD --tx-hex <finalized hex>
+# verifies the finalized tx against the agreed setup (exact
+# inputs/outputs/fees, every witness) and marks it broadcast;
+# then broadcast via public API and verify with
+# cli.py chain-tx --expect-output/--expect-input
 python3 wp5.py complete --currency USD --p1-cents <settlement twap>
 # prints the completed CET hex; broadcast + chain-tx verify
 ``` Fund both

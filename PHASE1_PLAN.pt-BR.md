@@ -1537,7 +1537,7 @@ por lado de quem chama, não um padrão. Assinatura, transmissão e
 liquidação ainda esperam pelas moedas.
 
 O driver de aceite agora existe (2026-12-15,
-`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 8 testes).
+`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 9 testes).
 Achado de premissa: a escala do protótipo acima (cunhar US$ 100 /
 EUR 100 às taxas de projeto) não roda a um preço real atestado
 longe da taxa de projeto -- a BTC/USD ~44.775 a cunhagem de
@@ -1560,8 +1560,26 @@ queima do nonce. Os dois cofres compartilham um UTXO de carteira
 cada, então financiam em sequência: o segundo setup é construído
 contra o UTXO de troco do primeiro financiamento depois que ele
 confirma. Transmissão e assinatura nas carteiras seguem passos
-explícitos do operador (runbook seção 5); o WP5 on-chain ainda
-não começou. A transação de reembolso
+explícitos do operador (runbook seção 5). O WP5 começou on-chain
+em 2026-12-15: P0 atestado BTC/USD 44.609,87 / BTC/EUR
+41.564,83 (rodada do oráculo 2026-12-15T054748Z), plano
+US$ 49,56 / EUR 49,87, setup SATUSD construído (cofre
+2103958e...f2af, colateral 111.096 sats/lado), PSBT de
+financiamento assinado pelas duas carteiras, transação
+finalizada verificada contra o setup acordado
+(`wp5.py record-funding`, `verify_final_funding_tx` em Rust --
+entradas/saídas/taxas exatas e cada witness; o runbook nomeava
+esse gate mas nenhum comando do operador o alcançava,
+reproduzido) txid de financiamento
+4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
+pronto para transmitir; o POST de transmissão em si aguarda o
+cartão de aprovação do operador (duas tentativas, transação
+fora da rede -- uma leitura /status do Esplora responde
+confirmed:false até para txid inexistente, então só a leitura
+vinculada chain-tx prova a transmissão). Próximo: transmitir,
+confirmar, construir o SATEUR contra o troco do
+financiamento, liquidar os dois numa rodada do oráculo, cross
+check WP6, roll manual. A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.
 Se o oráculo nunca atestar, as CETs nunca podem ser completadas,
 então cada cofre é co-assinado na montagem com um reembolso MuSig2

@@ -222,9 +222,72 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
         "refund_txid": out["refund_txid"],
         "refund_tx_hex": out["refund_tx_hex"],
         "cet_fee_sats": CET_FEE_SATS,
+        "funding_fee_each_sats": FUNDING_FEE_EACH_SATS,
+        "user_utxo": user_utxo, "hp_utxo": hp_utxo,
+        "user_change_script_hex": user_change_script,
+        "hp_change_script_hex": hp_change_script,
         "status": "setup-built-not-broadcast",
     }
     state["vaults"][currency] = record
+    tmp = state_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, state_path)
+    return record
+
+
+def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
+                   hp_utxo=None, user_change_script=None,
+                   hp_change_script=None):
+    """Verify the finalized funding tx against the agreed setup
+    (Rust verify_final_funding_tx: exact inputs/outputs/fees and
+    every witness) and mark it verified/ready in state. This is
+    the pre-broadcast gate: it does not claim the tx reached the
+    network (an Esplora /tx/<txid>/status read answers
+    confirmed:false even for a txid that does not exist, so only
+    a bound chain-tx read proves broadcast). Refuses a second
+    recording; the txid must be the setup's."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    if record["status"] != "setup-built-not-broadcast":
+        raise Wp5Error(
+            f"{currency} funding already recorded "
+            f"(status {record['status']}); refusing to replace it")
+    user_utxo = user_utxo or record.get("user_utxo")
+    hp_utxo = hp_utxo or record.get("hp_utxo")
+    user_change_script = (user_change_script
+                          or record.get("user_change_script_hex"))
+    hp_change_script = (hp_change_script
+                        or record.get("hp_change_script_hex"))
+    if not all((user_utxo, hp_utxo, user_change_script,
+                hp_change_script)):
+        raise Wp5Error(
+            "setup predates UTXO/change recording; pass "
+            "--user-utxo/--hp-utxo/--user-change-script/"
+            "--hp-change-script from the corroborated chain view")
+    out = _run_rust([
+        "verify-funding", currency.lower(), str(record["p0_cents"]),
+        str(record["mint_cents"]), str(record["created_at"]),
+        record["user_pubkey"], record["hp_pubkey"],
+        str(record.get("funding_fee_each_sats",
+                       FUNDING_FEE_EACH_SATS)),
+        user_utxo, hp_utxo, user_change_script, hp_change_script,
+        tx_hex.strip()])
+    if out.get("verified") != "true" \
+            or out["funding_txid"] != record["funding_txid"]:
+        raise Wp5Error("verified funding txid disagrees with setup")
+    record.update({
+        "user_utxo": user_utxo, "hp_utxo": hp_utxo,
+        "user_change_script_hex": user_change_script,
+        "hp_change_script_hex": hp_change_script,
+        "funding_tx_hex": tx_hex.strip(),
+        "funding_verified_at": int(time.time()),
+        "status": "funding-verified-awaiting-broadcast",
+    })
     tmp = state_path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(state, indent=2, sort_keys=True))
     os.chmod(tmp, 0o600)
@@ -292,6 +355,14 @@ def main(argv=None):
     s.add_argument("--hp-utxo", required=True)
     s.add_argument("--user-change-script", required=True)
     s.add_argument("--hp-change-script", required=True)
+    r = sub.add_parser("record-funding",
+                       help="verify + record broadcast funding tx")
+    r.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    r.add_argument("--tx-hex", required=True)
+    r.add_argument("--user-utxo")
+    r.add_argument("--hp-utxo")
+    r.add_argument("--user-change-script")
+    r.add_argument("--hp-change-script")
     c = sub.add_parser("complete", help="attest + complete the CET")
     c.add_argument("--currency", choices=["USD", "EUR"], required=True)
     c.add_argument("--p1-cents", type=int, required=True)
@@ -303,6 +374,13 @@ def main(argv=None):
             result = setup_vault(
                 args.run_dir, currency=args.currency,
                 p0_cents=args.p0_cents, user_utxo=args.user_utxo,
+                hp_utxo=args.hp_utxo,
+                user_change_script=args.user_change_script,
+                hp_change_script=args.hp_change_script)
+        elif args.cmd == "record-funding":
+            result = record_funding(
+                args.run_dir, currency=args.currency,
+                tx_hex=args.tx_hex, user_utxo=args.user_utxo,
                 hp_utxo=args.hp_utxo,
                 user_change_script=args.user_change_script,
                 hp_change_script=args.hp_change_script)

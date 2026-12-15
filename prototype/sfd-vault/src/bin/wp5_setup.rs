@@ -19,6 +19,13 @@
 //!       <hp-utxo txid:vout:value_sats:script_hex>
 //!       <user-change-script-hex> <hp-change-script-hex>
 //!       <setup-out-file>
+//!   wp5_setup verify-funding <usd|eur> <p0_cents> <mint_cents>
+//!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
+//!       <funding-fee-each-sats>
+//!       <user-utxo txid:vout:value_sats:script_hex>
+//!       <hp-utxo txid:vout:value_sats:script_hex>
+//!       <user-change-script-hex> <hp-change-script-hex>
+//!       <finalized-tx-hex>
 //!   wp5_setup complete <usd|eur> <p0_cents> <mint_cents>
 //!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
 //!       <setup-file> <step>   (attestation secret hex on stdin)
@@ -29,7 +36,8 @@
 //! exclusively at mode 0600: it carries no secrets, but a swapped
 //! setup must fail loudly, not silently replace the agreed one.
 
-use bitcoin::consensus::encode::serialize_hex;
+use bitcoin::consensus::encode::{deserialize, serialize_hex};
+use bitcoin::Transaction;
 use bitcoin::{Amount, Network, OutPoint, ScriptBuf, TxOut, Txid};
 use secp256k1::{PublicKey, Secp256k1, SecretKey};
 use sha2::{Digest, Sha256};
@@ -39,7 +47,7 @@ use std::str::FromStr;
 use sfd_vault::{
     aggregate_internal_key, complete_cet, complete_signed_refund, decode_presigned_setup,
     encode_presigned_setup, funding_address, funding_psbt, funding_txout, payout_script_pubkey,
-    presign_all_cets, sign_refund_tx, Currency, FundingInput, VaultTerms,
+    presign_all_cets, sign_refund_tx, verify_final_funding_tx, Currency, FundingInput, VaultTerms,
 };
 
 fn fail(msg: &str) -> ! {
@@ -177,7 +185,7 @@ fn nonce_seed(sk: &SecretKey, purpose: &str) -> [u8; 32] {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        fail("usage: wp5_setup keygen|pubkey|setup|complete ...");
+        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete ...");
     }
     match args[0].as_str() {
         "keygen" => {
@@ -346,6 +354,52 @@ fn main() {
             println!("refund_txid={}", refund_done.compute_txid());
             println!("refund_tx_hex={}", serialize_hex(&refund_done));
             println!("cet_count={}", presigned.len());
+        }
+        "verify-funding" => {
+            if args.len() != 13 {
+                fail(
+                    "usage: wp5_setup verify-funding <usd|eur> <p0> <mint> \
+                      <created_at> <user-pk> <hp-pk> <funding-fee-each> \
+                      <user-utxo> <hp-utxo> <user-change-script> \
+                      <hp-change-script> <finalized-tx-hex>",
+                );
+            }
+            let user_pk = parse_pubkey33(&args[5], "user pubkey");
+            let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
+            let terms = VaultTerms::new(
+                user_pk.serialize(),
+                hp_pk.serialize(),
+                currency(&args[1]),
+                parse_u64(&args[2], "p0_cents"),
+                parse_u64(&args[3], "mint_cents"),
+                parse_u64(&args[4], "created_at"),
+            )
+            .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
+            let funding_fee_each = parse_u64(&args[7], "funding fee each");
+            let user_input = parse_utxo(&args[8], "user utxo");
+            let hp_input = parse_utxo(&args[9], "hp utxo");
+            let user_change =
+                ScriptBuf::from_bytes(hex_bytes(&args[10], "user change script"));
+            let hp_change =
+                ScriptBuf::from_bytes(hex_bytes(&args[11], "hp change script"));
+            let tx: Transaction = deserialize(&hex_bytes(&args[12], "finalized tx"))
+                .unwrap_or_else(|e| fail(&format!("finalized tx does not parse: {e}")));
+            let internal = aggregate_internal_key(&user_pk, &hp_pk)
+                .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
+            verify_final_funding_tx(
+                &tx,
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_input),
+                std::slice::from_ref(&hp_input),
+                &user_change,
+                &hp_change,
+                funding_fee_each,
+                funding_fee_each,
+            )
+            .unwrap_or_else(|e| fail(&format!("final funding tx refused: {e}")));
+            println!("funding_txid={}", tx.compute_txid());
+            println!("verified=true");
         }
         "complete" => {
             if args.len() != 9 {

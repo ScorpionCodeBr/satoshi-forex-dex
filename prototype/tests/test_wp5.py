@@ -84,6 +84,20 @@ class SetupCompleteTests(unittest.TestCase):
             mode = os.stat(self.run_dir / name).st_mode
             self.assertEqual(mode & 0o077, 0, name)
 
+    def test_record_funding_refuses_wrong_tx(self):
+        # Garbage hex and a valid-but-wrong tx (the refund) both
+        # refuse through verify_final_funding_tx, state untouched.
+        for bad in ("00", self.record["refund_tx_hex"]):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.record_funding(self.run_dir, currency="USD",
+                                   tx_hex=bad)
+        import json
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertEqual(state["vaults"]["USD"]["status"],
+                         "setup-built-not-broadcast")
+        self.assertEqual(self.record["user_change_script_hex"],
+                         USER_SCRIPT)
+
     def test_duplicate_setup_refuses(self):
         with self.assertRaises(wp5.Wp5Error):
             wp5.setup_vault(

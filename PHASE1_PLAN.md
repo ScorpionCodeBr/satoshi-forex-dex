@@ -1378,7 +1378,7 @@ funding fee stays the caller's explicit per-side shares, not a
 default. Signing, broadcast, and settlement still wait for coins.
 
 The acceptance driver now exists (2026-12-15,
-`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 8 tests).
+`prototype/wp5.py` + `sfd-vault/src/bin/wp5_setup.rs`, 9 tests).
 Premise finding: the prototype scale above (mint US$ 100 / EUR 100
 at the design rates) cannot run at a real attested price far from
 the design rate -- at BTC/USD ~44,775 the US$ 100 mint needs
@@ -1399,7 +1399,23 @@ settlement before the nonce burn. Both vaults share one wallet
 UTXO each, so they fund sequentially: the second setup is built
 against the first funding's change UTXO after it confirms.
 Broadcast and wallet signing remain explicit operator steps
-(runbook section 5); WP5 on chain has still not started.
+(runbook section 5). WP5 started on chain 2026-12-15: attested
+P0 BTC/USD 44,609.87 / BTC/EUR 41,564.83 (oracle round
+2026-12-15T054748Z), plan US$ 49.56 / EUR 49.87, SATUSD setup
+built (vault 2103958e...f2af, collateral 111,096 sats/side),
+funding PSBT signed by both wallets, finalized tx verified
+against the agreed setup (`wp5.py record-funding`, Rust
+`verify_final_funding_tx` -- exact inputs/outputs/fees and every
+witness; the runbook named that gate but no operator command
+reached it, reproduced) funding txid
+4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
+ready to broadcast; the broadcast POST itself is pending the
+operator approval card (two attempts, tx not on chain -- an
+Esplora /status read answers confirmed:false even for a
+nonexistent txid, so only the bound chain-tx read proves
+broadcast). Next: broadcast, confirm, build SATEUR against
+the funding change, settle
+both on one oracle round, WP6 cross check, manual roll.
 The refund transaction is also built 2026-12-13
 (`tx.rs::refund_tx` + `sign_refund_tx`, 4 tests — 45 Rust total):
 the DLC liveness leg. If the oracle never attests, the CETs can
