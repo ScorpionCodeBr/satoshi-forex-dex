@@ -2757,6 +2757,46 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   formatos de fio da sessão de duas partes/configuração ainda
   carregam uma grade só (forma da Fase 1).
 
+- Configuração de duas partes do conjunto de oráculos da Fase 2 /
+  formatos de fio (2026-12-15): as duas grades por tier agora
+  podem ser co-assinadas do jeito que a configuração real roda —
+  cada parte detém só o próprio segredo e o conjunto de
+  oráculos fixado. `begin_oracle_set_signing` /
+  `OracleSetSigningSession::sign` /
+  `aggregate_oracle_set_signatures` compõem duas sessões da
+  Fase 1, uma por tier, cada uma iniciada a partir da semente do
+  tier separada por domínio e vinculada ao id do conjunto de
+  oráculos e ao tier (assinar as duas grades a partir da
+  semente mestra crua reusaria todo nonce secreto MuSig2 em
+  assinaturas adaptadoras e vazaria a chave da parte); o
+  reembolso é assinado exatamente uma vez (nonce e parcial de
+  reembolso da sessão normal, a parcial de reembolso embutida
+  da sessão de estresse descartada sem publicação), cópias ou
+  repetições de nonce da contraparte em qualquer grade ou no
+  reembolso são recusadas na assinatura e na agregação, e
+  conjuntos ou parciais normal/estresse trocados da contraparte
+  falham na agregação em vez de produzir um agregado válido
+  para os tiers alegados. As grades agregadas são
+  byte-idênticas às de `presign_oracle_set_cets` para as mesmas
+  sementes mestras, e a agregação só retorna depois que
+  `verify_presigned_oracle_set_cets` e `verify_signed_refund`
+  aceitam. Os kinds de fio/armazenamento 4-6 sob o magic SFD1
+  existente (nonces públicos, assinaturas parciais,
+  configuração pré-assinada carregando as duas grades) vinculam
+  vault id e `oracle_set_id` no cabeçalho (mais o papel da
+  parte nos kinds 4-5), decodificam com comprimento exato e
+  falha fechada (magic/kind/vault/id do conjunto/papel errados,
+  truncado ou longo demais, nonce inválido ou repetido entre
+  tiers, escalar inválido, grades ou chaves de tier trocadas,
+  assinatura corrompida), e bytes dos kinds 1-3 da Fase 1 são
+  recusados pelos novos decodificadores e vice-versa. 4 novos
+  testes Rust (108 testes Rust no total). Limites honestos
+  atualizados: os formatos de fio da sessão de duas
+  partes/configuração agora carregam as duas grades; restam o
+  transporte entre operadores e a rodada de reclamação no DKG,
+  o anúncio sem assinatura e o tier de estresse como regra de
+  registro e não trava em L1.
+
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
 

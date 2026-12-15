@@ -4024,6 +4024,14 @@ const SETUP_MAGIC: &[u8; 4] = b"SFD1";
 const SETUP_KIND_PUBNONCES: u8 = 1;
 const SETUP_KIND_PARTIALS: u8 = 2;
 const SETUP_KIND_PRESIGNED: u8 = 3;
+// Phase 2 oracle-set kinds, under the same SFD1 magic: the kind
+// byte already discriminates every message shape, so a new magic
+// would add a second family for decoders to confuse. Phase 1
+// decoders refuse kinds 4-6 (kind and exact-length checks) and
+// the oracle-set decoders refuse kinds 1-3 the same way.
+const SETUP_KIND_ORACLE_SET_PUBNONCES: u8 = 4;
+const SETUP_KIND_ORACLE_SET_PARTIALS: u8 = 5;
+const SETUP_KIND_ORACLE_SET_PRESIGNED: u8 = 6;
 
 fn party_tag(party: RollParty) -> u8 {
     match party {
@@ -4431,6 +4439,928 @@ pub fn decode_presigned_setup(bytes: &[u8], terms: &VaultTerms) -> Result<Presig
         refund_sig,
         oracle_pk,
         oracle_nonce_pk,
+        funding_outpoint,
+        fee_sats,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    })
+}
+
+/// One party's public MuSig2 nonces for the Phase 2 oracle-set
+/// setup: one per CET step in EACH tier grid (301 normal + 301
+/// stress, in grid order) plus one for the refund. The round-1
+/// message of the oracle-set exchange; no secret material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OracleSetPubNonces {
+    pub normal: Vec<[u8; 66]>,
+    pub stress: Vec<[u8; 66]>,
+    pub refund: [u8; 66],
+}
+
+/// One party's partial signatures for the oracle-set setup: one
+/// adaptor partial per CET step in each tier grid plus one plain
+/// partial for the refund. The round-2 message; 32 bytes each.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OracleSetPartialSignatures {
+    pub normal: Vec<[u8; 32]>,
+    pub stress: Vec<[u8; 32]>,
+    pub refund: [u8; 32],
+}
+
+/// Validate a received oracle-set public-nonce set as ONE set:
+/// both grids complete, every nonce a valid pair of points, and
+/// no nonce repeated anywhere across the two grids and the
+/// refund. The cross-tier repeat is the new failure shape Phase 2
+/// adds: a nonce repeated between the normal and stress grids is
+/// the same MuSig2 key-leak shape as a repeat inside one grid,
+/// because the two grids share vault, steps and CET transactions
+/// and differ only in the adaptor point.
+fn parse_oracle_set_pubnonces(
+    nonces: &OracleSetPubNonces,
+    whose: &str,
+) -> Result<(), TxError> {
+    let mut seen = std::collections::HashSet::new();
+    for (tier, grid) in [("normal", &nonces.normal), ("stress", &nonces.stress)] {
+        if grid.len() != crate::cet::CET_COUNT {
+            return Err(TxError::InvalidTransaction(format!(
+                "{whose} oracle-set public nonces hold {} {tier} CET nonces, \
+                 the grid needs {}",
+                grid.len(),
+                crate::cet::CET_COUNT
+            )));
+        }
+        for (step, bytes) in grid.iter().enumerate() {
+            if !seen.insert(*bytes) {
+                return Err(TxError::InvalidKeys(format!(
+                    "{whose} oracle-set public nonce at {tier} step {step} \
+                     repeats an earlier nonce (cross-tier repeats included)"
+                )));
+            }
+            PubNonce::from_bytes(bytes).map_err(|e| {
+                TxError::InvalidKeys(format!(
+                    "{whose} oracle-set public nonce at {tier} step {step} \
+                     is invalid: {e}"
+                ))
+            })?;
+        }
+    }
+    if !seen.insert(nonces.refund) {
+        return Err(TxError::InvalidKeys(format!(
+            "{whose} oracle-set refund public nonce repeats a CET nonce"
+        )));
+    }
+    PubNonce::from_bytes(&nonces.refund).map_err(|e| {
+        TxError::InvalidKeys(format!(
+            "{whose} oracle-set refund public nonce is invalid: {e}"
+        ))
+    })?;
+    Ok(())
+}
+
+fn check_oracle_set_partial_scalars(
+    whose: &str,
+    partials: &OracleSetPartialSignatures,
+) -> Result<(), TxError> {
+    for (tier, grid) in [("normal", &partials.normal), ("stress", &partials.stress)] {
+        if grid.len() != crate::cet::CET_COUNT {
+            return Err(TxError::InvalidTransaction(format!(
+                "{whose} oracle-set partial signatures hold {} {tier} CET \
+                 partials, the grid needs {}",
+                grid.len(),
+                crate::cet::CET_COUNT
+            )));
+        }
+        for (step, bytes) in grid.iter().enumerate() {
+            MaybeScalar::from_slice(bytes).map_err(|e| {
+                TxError::InvalidKeys(format!(
+                    "{whose} oracle-set {tier} step {step} partial signature \
+                     is invalid: {e}"
+                ))
+            })?;
+        }
+    }
+    MaybeScalar::from_slice(&partials.refund).map_err(|e| {
+        TxError::InvalidKeys(format!(
+            "{whose} oracle-set refund partial signature is invalid: {e}"
+        ))
+    })?;
+    Ok(())
+}
+
+/// One party's half of the Phase 2 oracle-set co-signing: the
+/// two-party flow for BOTH tier grids plus the refund, where each
+/// side holds only its own secret and the pinned
+/// [`crate::oracle_set::OracleSet`]. Until now the two tier grids
+/// could only be pre-signed by `presign_oracle_set_cets`, which
+/// holds both party secrets in one process; the real setup had
+/// no code path.
+///
+/// Construction: two Phase 1 `VaultSigningSession`s, one per
+/// tier, each begun from the domain-separated tier seed
+/// ([`crate::oracle_set::OracleSet::tier_seed`] bound to the
+/// oracle set id and tier). That separation is load-bearing, not
+/// hygiene: the grids share vault, steps and CET transactions,
+/// so signing both from the raw master seed would reuse every
+/// MuSig2 secret nonce across two adaptor signatures and leak
+/// the party key. Because the tier sessions derive their CET
+/// nonces exactly as `presign_oracle_set_cets` does, aggregating
+/// this exchange reproduces that function's grids byte for byte
+/// for the same master seeds (pinned by test).
+///
+/// Refund: signed exactly once. The refund nonce and partial
+/// exposed by this session are the normal-tier session's (its
+/// refund seed derives from the normal tier seed, so it cannot
+/// collide with either grid's nonce stream or with a Phase 1
+/// refund from the raw seed); the stress session's bundled
+/// refund partial is computed only because the Phase 1 session
+/// shape bundles one, and is dropped here -- it never leaves
+/// this process, and the oracle-set types and wire kinds carry
+/// exactly one refund nonce and one refund partial, so no second
+/// refund partial exists for a counterparty to combine with the
+/// first. `sign` consumes the session, so its secret nonces can
+/// never sign twice; the master seed must still be fresh secret
+/// randomness per vault/session.
+pub struct OracleSetSigningSession {
+    normal: VaultSigningSession,
+    stress: VaultSigningSession,
+    own_pubnonces: OracleSetPubNonces,
+}
+
+/// Begin one party's oracle-set signing session (see
+/// `OracleSetSigningSession`). The set must announce this vault
+/// and its grids must be disjoint, checked before any nonce is
+/// generated; the secret must be the terms' key for the claimed
+/// role and the refund parameters must build a valid refund
+/// (both inherited from `begin_vault_signing` per tier).
+#[allow(clippy::too_many_arguments)]
+pub fn begin_oracle_set_signing(
+    party: RollParty,
+    sk: &SecretKey,
+    set: &crate::oracle_set::OracleSet,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    seed: [u8; 32],
+) -> Result<(OracleSetSigningSession, OracleSetPubNonces), TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    set.verify_grids_disjoint(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    let mut sessions = Vec::with_capacity(2);
+    for tier in [
+        crate::oracle_set::OracleTier::Normal,
+        crate::oracle_set::OracleTier::Stress,
+    ] {
+        let ann = set.announcement(tier);
+        let oracle_pk = PublicKey::from_slice(&ann.oracle_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
+        let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
+        let (session, _pubnonces) = begin_vault_signing(
+            party,
+            sk,
+            terms,
+            &oracle_pk,
+            &nonce_pk,
+            funding_outpoint,
+            funding_txout,
+            fee_sats,
+            refund_locktime,
+            user_fee_sats,
+            hp_fee_sats,
+            set.tier_seed(&seed, tier),
+        )?;
+        sessions.push(session);
+    }
+    let stress = sessions.pop().expect("two tier sessions begun");
+    let normal = sessions.pop().expect("two tier sessions begun");
+    let own_pubnonces = OracleSetPubNonces {
+        normal: normal.pubnonces().cet,
+        stress: stress.pubnonces().cet,
+        // The single refund nonce: the normal session's (see the
+        // session docs). The stress session's refund nonce is
+        // never published.
+        refund: normal.pubnonces().refund,
+    };
+    // Fail closed if the two nonce streams ever collide (they
+    // derive from domain-separated seeds, so this is a guard
+    // against a future derivation change, not an expected path).
+    parse_oracle_set_pubnonces(&own_pubnonces, "own")?;
+    let session = OracleSetSigningSession {
+        normal,
+        stress,
+        own_pubnonces: own_pubnonces.clone(),
+    };
+    Ok((session, own_pubnonces))
+}
+
+impl OracleSetSigningSession {
+    /// This party's public nonces for both grids and the refund,
+    /// as sent to the counterparty.
+    pub fn pubnonces(&self) -> OracleSetPubNonces {
+        self.own_pubnonces.clone()
+    }
+
+    /// Produce this party's partial signatures for both grids
+    /// and the refund against the counterparty's public nonces,
+    /// consuming the session. The counterparty set is judged as
+    /// one set first: complete in both grids, valid, no repeat
+    /// across either grid or the refund, and no nonce copied
+    /// from this party's own set in ANY tier (a copy across
+    /// tiers is refused here, where the per-tier sessions alone
+    /// could not see it). Each tier then signs through its
+    /// Phase 1 session, which re-derives every sighash and
+    /// outcome point from the bound terms and set.
+    pub fn sign(
+        self,
+        counterparty: &OracleSetPubNonces,
+    ) -> Result<OracleSetPartialSignatures, TxError> {
+        parse_oracle_set_pubnonces(counterparty, "counterparty")?;
+        let own_set: std::collections::HashSet<[u8; 66]> = self
+            .own_pubnonces
+            .normal
+            .iter()
+            .chain(self.own_pubnonces.stress.iter())
+            .copied()
+            .chain([self.own_pubnonces.refund])
+            .collect();
+        for (tier, grid) in [
+            ("normal", &counterparty.normal),
+            ("stress", &counterparty.stress),
+        ] {
+            for (step, bytes) in grid.iter().enumerate() {
+                if own_set.contains(bytes) {
+                    return Err(TxError::InvalidKeys(format!(
+                        "counterparty oracle-set public nonce at {tier} step \
+                         {step} copies this party's own nonce"
+                    )));
+                }
+            }
+        }
+        if own_set.contains(&counterparty.refund) {
+            return Err(TxError::InvalidKeys(
+                "counterparty oracle-set refund public nonce copies this \
+                 party's own nonce"
+                    .to_string(),
+            ));
+        }
+        let normal_partials = self.normal.sign(&VaultPubNonces {
+            cet: counterparty.normal.clone(),
+            refund: counterparty.refund,
+        })?;
+        let stress_partials = self.stress.sign(&VaultPubNonces {
+            cet: counterparty.stress.clone(),
+            refund: counterparty.refund,
+        })?;
+        Ok(OracleSetPartialSignatures {
+            normal: normal_partials.cet,
+            stress: stress_partials.cet,
+            // Signed once: the normal session's refund partial.
+            // `stress_partials.refund` is dropped unpublished
+            // (see the session docs).
+            refund: normal_partials.refund,
+        })
+    }
+}
+
+/// Aggregate both parties' oracle-set partial signatures into
+/// the two pre-signed tier grids and the co-signed refund, with
+/// no secrets at all. Both nonce sets are judged as single sets
+/// (complete, valid, unrepeated across tiers) and must be
+/// disjoint from each other across BOTH grids and the refund --
+/// an HP nonce copied from a user nonce in the other tier is
+/// refused, where per-tier aggregation alone would miss it.
+/// Each grid then aggregates through `aggregate_vault_signatures`
+/// (every partial verified against its party key and nonce, so
+/// normal/stress counterparty sets or partials presented swapped
+/// fail partial verification instead of producing a valid
+/// aggregate for the claimed tiers), the refund aggregates
+/// identically from the single refund nonce/partial pair, and
+/// the result is returned only after
+/// `verify_presigned_oracle_set_cets` and `verify_signed_refund`
+/// accept it.
+#[allow(clippy::too_many_arguments)]
+pub fn aggregate_oracle_set_signatures(
+    set: &crate::oracle_set::OracleSet,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    user_pubnonces: &OracleSetPubNonces,
+    hp_pubnonces: &OracleSetPubNonces,
+    user_partials: &OracleSetPartialSignatures,
+    hp_partials: &OracleSetPartialSignatures,
+) -> Result<(Vec<PresignedCet>, Vec<PresignedCet>, Transaction, LiftedSignature), TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    set.verify_grids_disjoint(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    parse_oracle_set_pubnonces(user_pubnonces, "user")?;
+    parse_oracle_set_pubnonces(hp_pubnonces, "HP")?;
+    let user_set: std::collections::HashSet<[u8; 66]> = user_pubnonces
+        .normal
+        .iter()
+        .chain(user_pubnonces.stress.iter())
+        .copied()
+        .chain([user_pubnonces.refund])
+        .collect();
+    for bytes in hp_pubnonces
+        .normal
+        .iter()
+        .chain(hp_pubnonces.stress.iter())
+        .chain([&hp_pubnonces.refund])
+    {
+        if user_set.contains(bytes) {
+            return Err(TxError::InvalidKeys(
+                "HP oracle-set public nonce copies a user public nonce \
+                 (cross-tier copies included)"
+                    .to_string(),
+            ));
+        }
+    }
+    check_oracle_set_partial_scalars("user", user_partials)?;
+    check_oracle_set_partial_scalars("HP", hp_partials)?;
+
+    let mut grids = Vec::with_capacity(2);
+    let mut refunds = Vec::with_capacity(2);
+    for tier in [
+        crate::oracle_set::OracleTier::Normal,
+        crate::oracle_set::OracleTier::Stress,
+    ] {
+        let ann = set.announcement(tier);
+        let oracle_pk = PublicKey::from_slice(&ann.oracle_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
+        let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
+        let (user_grid, hp_grid, user_grid_partials, hp_grid_partials) = match tier {
+            crate::oracle_set::OracleTier::Normal => (
+                &user_pubnonces.normal,
+                &hp_pubnonces.normal,
+                &user_partials.normal,
+                &hp_partials.normal,
+            ),
+            crate::oracle_set::OracleTier::Stress => (
+                &user_pubnonces.stress,
+                &hp_pubnonces.stress,
+                &user_partials.stress,
+                &hp_partials.stress,
+            ),
+        };
+        let (grid, refund, refund_sig) = aggregate_vault_signatures(
+            terms,
+            &oracle_pk,
+            &nonce_pk,
+            funding_outpoint,
+            funding_txout,
+            fee_sats,
+            refund_locktime,
+            user_fee_sats,
+            hp_fee_sats,
+            &VaultPubNonces {
+                cet: user_grid.clone(),
+                refund: user_pubnonces.refund,
+            },
+            &VaultPubNonces {
+                cet: hp_grid.clone(),
+                refund: hp_pubnonces.refund,
+            },
+            &VaultPartialSignatures {
+                cet: user_grid_partials.clone(),
+                refund: user_partials.refund,
+            },
+            &VaultPartialSignatures {
+                cet: hp_grid_partials.clone(),
+                refund: hp_partials.refund,
+            },
+        )
+        .map_err(|e| match e {
+            TxError::InvalidKeys(m) => {
+                TxError::InvalidKeys(format!("{} grid: {m}", tier.name()))
+            }
+            TxError::InvalidTransaction(m) => {
+                TxError::InvalidTransaction(format!("{} grid: {m}", tier.name()))
+            }
+            TxError::SigningFailed(m) => {
+                TxError::SigningFailed(format!("{} grid: {m}", tier.name()))
+            }
+        })?;
+        grids.push(grid);
+        refunds.push((refund, refund_sig));
+    }
+    // One refund nonce/partial pair aggregates deterministically
+    // to one refund; the two per-tier aggregations must agree.
+    let (stress_refund, stress_refund_sig) = refunds.pop().expect("two aggregations");
+    let (refund, refund_sig) = refunds.pop().expect("two aggregations");
+    if refund != stress_refund || refund_sig.to_bytes() != stress_refund_sig.to_bytes() {
+        return Err(TxError::SigningFailed(
+            "oracle-set refund aggregated differently per tier".to_string(),
+        ));
+    }
+    let stress = grids.pop().expect("two grids aggregated");
+    let normal = grids.pop().expect("two grids aggregated");
+    verify_presigned_oracle_set_cets(
+        &normal,
+        &stress,
+        set,
+        terms,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+    )?;
+    verify_signed_refund(
+        &refund,
+        &refund_sig,
+        terms,
+        funding_outpoint,
+        funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    Ok((normal, stress, refund, refund_sig))
+}
+
+/// Wire/storage encoding for the Phase 2 oracle-set exchange,
+/// kinds 4-6 under the existing SFD1 magic (the kind byte
+/// discriminates; see the kind constants). Same shape as kinds
+/// 1-3 -- exact length, no optional or trailing fields, records
+/// in grid order (normal grid, stress grid, refund) -- with the
+/// header binding the bytes to one vault AND one oracle set
+/// (`oracle_set_id`, so nonces/partials/grids for a different
+/// announcement pair cannot be replayed into this setup), plus
+/// the party role for kinds 4-5. Decoding is fail-closed: wrong
+/// magic/kind, another vault id, another oracle set id, the
+/// other party's role, truncated or over-long buffers, invalid
+/// or repeated nonces (cross-tier repeats included), and
+/// out-of-range partial scalars are all refused by name. Kind 6
+/// stores only what cannot be re-derived -- both grids' adaptor
+/// signatures and the refund signature -- plus the public
+/// parameters needed to rebuild (both tiers' announcement keys,
+/// checked against the pinned set so swapped tier keys in the
+/// header are refused by name, funding outpoint, CET fee,
+/// refund locktime and fee shares); the decoded setup is
+/// returned only after `verify_presigned_oracle_set_cets` and
+/// `verify_signed_refund` accept it, so swapped grids or a
+/// corrupted signature are refused at load. No secret material.
+
+/// The shared header of a kind-4/5 oracle-set message: magic,
+/// kind, vault id, oracle set id, party role. 70 bytes.
+fn oracle_set_party_header(
+    kind: u8,
+    party: RollParty,
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(70);
+    out.extend_from_slice(SETUP_MAGIC);
+    out.push(kind);
+    out.extend_from_slice(&terms.vault_id);
+    out.extend_from_slice(&set.oracle_set_id());
+    out.push(party_tag(party));
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_oracle_set_party_header(
+    bytes: &[u8],
+    kind: u8,
+    what: &str,
+    party: RollParty,
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+    expected_len: usize,
+) -> Result<(), TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    if bytes.len() != expected_len {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is {} bytes, the exact encoding is {expected_len}",
+            bytes.len()
+        )));
+    }
+    if &bytes[..4] != SETUP_MAGIC {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message does not start with the SFD1 magic"
+        )));
+    }
+    if bytes[4] != kind {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message carries kind byte {}, expected {kind}",
+            bytes[4]
+        )));
+    }
+    if bytes[5..37] != terms.vault_id {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is bound to a different vault id"
+        )));
+    }
+    if bytes[37..69] != set.oracle_set_id() {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is bound to a different oracle set id"
+        )));
+    }
+    if bytes[69] != party_tag(party) {
+        return Err(TxError::InvalidTransaction(format!(
+            "{what} message is bound to the other party's role, not the {}",
+            party_name(party)
+        )));
+    }
+    Ok(())
+}
+
+/// Encode one party's oracle-set public nonces (kind 4, the
+/// round-1 message for both grids plus the refund), bound to
+/// this vault, oracle set and party role. Refuses a nonce set
+/// `sign`/aggregation would refuse rather than encoding garbage
+/// for the counterparty to reject.
+pub fn encode_oracle_set_pubnonces(
+    party: RollParty,
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+    nonces: &OracleSetPubNonces,
+) -> Result<Vec<u8>, TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    parse_oracle_set_pubnonces(nonces, party_name(party))?;
+    let mut out = oracle_set_party_header(SETUP_KIND_ORACLE_SET_PUBNONCES, party, terms, set);
+    for nonce in nonces
+        .normal
+        .iter()
+        .chain(nonces.stress.iter())
+        .chain([&nonces.refund])
+    {
+        out.extend_from_slice(nonce);
+    }
+    Ok(out)
+}
+
+/// Decode a received kind-4 message. The caller states which
+/// vault, oracle set and party it expects; bytes bound to
+/// another vault, set or role, or carrying an invalid/repeated
+/// nonce (cross-tier repeats included), are refused before they
+/// can reach `OracleSetSigningSession::sign`.
+pub fn decode_oracle_set_pubnonces(
+    bytes: &[u8],
+    party: RollParty,
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+) -> Result<OracleSetPubNonces, TxError> {
+    let expected_len = 70 + (2 * crate::cet::CET_COUNT + 1) * 66;
+    check_oracle_set_party_header(
+        bytes,
+        SETUP_KIND_ORACLE_SET_PUBNONCES,
+        "oracle-set public-nonce",
+        party,
+        terms,
+        set,
+        expected_len,
+    )?;
+    let record = |i: usize| -> [u8; 66] {
+        let start = 70 + i * 66;
+        bytes[start..start + 66]
+            .try_into()
+            .expect("66-byte nonce slice")
+    };
+    let nonces = OracleSetPubNonces {
+        normal: (0..crate::cet::CET_COUNT).map(record).collect(),
+        stress: (0..crate::cet::CET_COUNT)
+            .map(|i| record(crate::cet::CET_COUNT + i))
+            .collect(),
+        refund: record(2 * crate::cet::CET_COUNT),
+    };
+    parse_oracle_set_pubnonces(&nonces, party_name(party))?;
+    Ok(nonces)
+}
+
+/// Encode one party's oracle-set partial signatures (kind 5,
+/// the round-2 message for both grids plus the refund), bound
+/// to this vault, oracle set and party role.
+pub fn encode_oracle_set_partial_signatures(
+    party: RollParty,
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+    partials: &OracleSetPartialSignatures,
+) -> Result<Vec<u8>, TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    check_oracle_set_partial_scalars(party_name(party), partials)?;
+    let mut out = oracle_set_party_header(SETUP_KIND_ORACLE_SET_PARTIALS, party, terms, set);
+    for partial in partials
+        .normal
+        .iter()
+        .chain(partials.stress.iter())
+        .chain([&partials.refund])
+    {
+        out.extend_from_slice(partial);
+    }
+    Ok(out)
+}
+
+/// Decode a received kind-5 message, with the same binding and
+/// fail-closed checks as `decode_oracle_set_pubnonces`. A
+/// decoded partial is only a well-formed scalar; that it is
+/// this party's signature over the agreed CETs is still proven
+/// by `aggregate_oracle_set_signatures`.
+pub fn decode_oracle_set_partial_signatures(
+    bytes: &[u8],
+    party: RollParty,
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+) -> Result<OracleSetPartialSignatures, TxError> {
+    let expected_len = 70 + (2 * crate::cet::CET_COUNT + 1) * 32;
+    check_oracle_set_party_header(
+        bytes,
+        SETUP_KIND_ORACLE_SET_PARTIALS,
+        "oracle-set partial-signature",
+        party,
+        terms,
+        set,
+        expected_len,
+    )?;
+    let record = |i: usize| -> [u8; 32] {
+        let start = 70 + i * 32;
+        bytes[start..start + 32]
+            .try_into()
+            .expect("32-byte partial slice")
+    };
+    let partials = OracleSetPartialSignatures {
+        normal: (0..crate::cet::CET_COUNT).map(record).collect(),
+        stress: (0..crate::cet::CET_COUNT)
+            .map(|i| record(crate::cet::CET_COUNT + i))
+            .collect(),
+        refund: record(2 * crate::cet::CET_COUNT),
+    };
+    check_oracle_set_partial_scalars(party_name(party), &partials)?;
+    Ok(partials)
+}
+
+/// A decoded oracle-set pre-signed setup (kind 6): both verified
+/// tier grids and the co-signed refund, plus the public
+/// parameters they were rebuilt from.
+#[derive(Debug, Clone)]
+pub struct OracleSetPresignedSetup {
+    pub normal: Vec<PresignedCet>,
+    pub stress: Vec<PresignedCet>,
+    pub refund: Transaction,
+    pub refund_sig: LiftedSignature,
+    pub oracle_set_id: [u8; 32],
+    pub funding_outpoint: OutPoint,
+    pub fee_sats: u64,
+    pub refund_locktime: u32,
+    pub user_fee_sats: u64,
+    pub hp_fee_sats: u64,
+}
+
+/// Encode the aggregated oracle-set pre-signed setup (kind 6)
+/// for storage or for handing both grids to the counterparty
+/// before the funding transaction is broadcast. Both grids and
+/// the refund are verified first: an unverified set is refused
+/// rather than persisted as if it were the agreed exit.
+#[allow(clippy::too_many_arguments)]
+pub fn encode_oracle_set_presigned_setup(
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+    funding_outpoint: OutPoint,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    normal: &[PresignedCet],
+    stress: &[PresignedCet],
+    refund_sig: &LiftedSignature,
+) -> Result<Vec<u8>, TxError> {
+    let funding_txout = expected_funding_txout(terms)?;
+    verify_presigned_oracle_set_cets(
+        normal,
+        stress,
+        set,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        fee_sats,
+    )?;
+    let refund = refund_tx(
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    verify_signed_refund(
+        &refund,
+        refund_sig,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    let mut out = Vec::new();
+    out.extend_from_slice(SETUP_MAGIC);
+    out.push(SETUP_KIND_ORACLE_SET_PRESIGNED);
+    out.extend_from_slice(&terms.vault_id);
+    out.extend_from_slice(&set.oracle_set_id());
+    for tier in [
+        crate::oracle_set::OracleTier::Normal,
+        crate::oracle_set::OracleTier::Stress,
+    ] {
+        let ann = set.announcement(tier);
+        out.extend_from_slice(&ann.oracle_pubkey);
+        out.extend_from_slice(&ann.nonce_pubkey);
+    }
+    out.extend_from_slice(&funding_outpoint.txid.to_byte_array());
+    out.extend_from_slice(&funding_outpoint.vout.to_be_bytes());
+    out.extend_from_slice(&fee_sats.to_be_bytes());
+    out.extend_from_slice(&refund_locktime.to_be_bytes());
+    out.extend_from_slice(&user_fee_sats.to_be_bytes());
+    out.extend_from_slice(&hp_fee_sats.to_be_bytes());
+    for cet in normal.iter().chain(stress.iter()) {
+        out.extend_from_slice(&cet.adaptor_sig.to_bytes());
+    }
+    out.extend_from_slice(&refund_sig.to_bytes());
+    Ok(out)
+}
+
+/// Decode a stored kind-6 oracle-set pre-signed setup for this
+/// vault and pinned oracle set. Everything re-derivable is
+/// rebuilt from the terms, the set and the header parameters,
+/// and the result is returned only after
+/// `verify_presigned_oracle_set_cets` and `verify_signed_refund`
+/// accept both grids and the refund: swapped grids, swapped
+/// tier keys in the header, a corrupted or foreign signature, a
+/// tampered fee/locktime/outpoint, another vault or oracle set
+/// id, and a truncated or over-long buffer are all refused
+/// here, while the funding transaction can still be withheld.
+pub fn decode_oracle_set_presigned_setup(
+    bytes: &[u8],
+    terms: &VaultTerms,
+    set: &crate::oracle_set::OracleSet,
+) -> Result<OracleSetPresignedSetup, TxError> {
+    // Header: magic 4 + kind 1 + vault id 32 + oracle set id 32
+    // + tier keys (33+33) x2 + funding txid 32 + vout 4 + fee 8
+    // + locktime 4 + fee shares 8+8.
+    const HEADER_LEN: usize = 4 + 1 + 32 + 32 + 2 * (33 + 33) + 32 + 4 + 8 + 4 + 8 + 8;
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    let expected_len = HEADER_LEN + 2 * crate::cet::CET_COUNT * 65 + 64;
+    if bytes.len() != expected_len {
+        return Err(TxError::InvalidTransaction(format!(
+            "oracle-set pre-signed setup is {} bytes, the exact encoding \
+             is {expected_len}",
+            bytes.len()
+        )));
+    }
+    if &bytes[..4] != SETUP_MAGIC {
+        return Err(TxError::InvalidTransaction(
+            "oracle-set pre-signed setup does not start with the SFD1 magic"
+                .to_string(),
+        ));
+    }
+    if bytes[4] != SETUP_KIND_ORACLE_SET_PRESIGNED {
+        return Err(TxError::InvalidTransaction(format!(
+            "oracle-set pre-signed setup carries kind byte {}, expected \
+             {SETUP_KIND_ORACLE_SET_PRESIGNED}",
+            bytes[4]
+        )));
+    }
+    if bytes[5..37] != terms.vault_id {
+        return Err(TxError::InvalidTransaction(
+            "oracle-set pre-signed setup is bound to a different vault id"
+                .to_string(),
+        ));
+    }
+    if bytes[37..69] != set.oracle_set_id() {
+        return Err(TxError::InvalidTransaction(
+            "oracle-set pre-signed setup is bound to a different oracle set id"
+                .to_string(),
+        ));
+    }
+    // Header tier keys must be the pinned set's, tier by tier:
+    // swapped normal/stress keys are refused by name here rather
+    // than surfacing as 602 signature failures below.
+    for (i, tier) in [
+        crate::oracle_set::OracleTier::Normal,
+        crate::oracle_set::OracleTier::Stress,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ann = set.announcement(tier);
+        let start = 69 + i * 66;
+        if bytes[start..start + 33] != ann.oracle_pubkey
+            || bytes[start + 33..start + 66] != ann.nonce_pubkey
+        {
+            return Err(TxError::InvalidKeys(format!(
+                "oracle-set pre-signed setup header {} tier keys differ \
+                 from the pinned oracle set",
+                tier.name()
+            )));
+        }
+    }
+    let txid_bytes: [u8; 32] = bytes[201..233].try_into().expect("32-byte txid slice");
+    let funding_outpoint = OutPoint {
+        txid: bitcoin::Txid::from_byte_array(txid_bytes),
+        vout: u32::from_be_bytes(bytes[233..237].try_into().expect("4-byte vout slice")),
+    };
+    let fee_sats = u64::from_be_bytes(bytes[237..245].try_into().expect("8-byte fee slice"));
+    let refund_locktime =
+        u32::from_be_bytes(bytes[245..249].try_into().expect("4-byte locktime slice"));
+    let user_fee_sats = u64::from_be_bytes(bytes[249..257].try_into().expect("8-byte fee slice"));
+    let hp_fee_sats = u64::from_be_bytes(bytes[257..265].try_into().expect("8-byte fee slice"));
+    debug_assert_eq!(HEADER_LEN, 265);
+
+    let funding_txout = expected_funding_txout(terms)?;
+    let mut grids = Vec::with_capacity(2);
+    for (grid_index, tier) in [
+        crate::oracle_set::OracleTier::Normal,
+        crate::oracle_set::OracleTier::Stress,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ann = set.announcement(tier);
+        let oracle_pk = PublicKey::from_slice(&ann.oracle_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
+        let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
+            .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
+        let inputs = cet_signing_inputs(
+            terms,
+            &oracle_pk,
+            &nonce_pk,
+            funding_outpoint,
+            &funding_txout,
+            fee_sats,
+        )?;
+        let mut grid = Vec::with_capacity(inputs.len());
+        for (i, (payout, tx, _sighash, adaptor_point, fee)) in inputs.into_iter().enumerate() {
+            let start = HEADER_LEN + (grid_index * crate::cet::CET_COUNT + i) * 65;
+            let adaptor_sig =
+                AdaptorSignature::from_bytes(&bytes[start..start + 65]).map_err(|e| {
+                    TxError::InvalidKeys(format!(
+                        "stored {} adaptor signature at step {} is malformed: {e:?}",
+                        tier.name(),
+                        payout.step
+                    ))
+                })?;
+            grid.push(PresignedCet {
+                payout,
+                tx,
+                adaptor_sig,
+                adaptor_point,
+                fee_sats: fee,
+            });
+        }
+        grids.push(grid);
+    }
+    let stress = grids.pop().expect("two grids rebuilt");
+    let normal = grids.pop().expect("two grids rebuilt");
+    let refund_sig_start = HEADER_LEN + 2 * crate::cet::CET_COUNT * 65;
+    let refund_sig = LiftedSignature::from_bytes(&bytes[refund_sig_start..]).map_err(|e| {
+        TxError::InvalidKeys(format!("stored refund signature is malformed: {e:?}"))
+    })?;
+    let refund = refund_tx(
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    verify_presigned_oracle_set_cets(
+        &normal,
+        &stress,
+        set,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        fee_sats,
+    )?;
+    verify_signed_refund(
+        &refund,
+        &refund_sig,
+        terms,
+        funding_outpoint,
+        &funding_txout,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+    )?;
+    Ok(OracleSetPresignedSetup {
+        normal,
+        stress,
+        refund,
+        refund_sig,
+        oracle_set_id: set.oracle_set_id(),
         funding_outpoint,
         fee_sats,
         refund_locktime,
@@ -9035,6 +9965,714 @@ mod tests {
             &wrong_sig,
         )
         .is_err());
+    }
+
+    /// Run the oracle-set two-party exchange in memory: each
+    /// session holds only its own secret and the pinned set.
+    #[allow(clippy::type_complexity)]
+    fn oracle_set_two_party(
+        terms: &VaultTerms,
+        set: &crate::oracle_set::OracleSet,
+    ) -> (
+        Vec<PresignedCet>,
+        Vec<PresignedCet>,
+        Transaction,
+        LiftedSignature,
+        TxOut,
+        OracleSetPubNonces,
+        OracleSetPubNonces,
+        OracleSetPartialSignatures,
+        OracleSetPartialSignatures,
+    ) {
+        let funding = funding_for(terms);
+        let (user_session, user_nonces) = begin_oracle_set_signing(
+            RollParty::User,
+            &secret(1),
+            set,
+            terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc1; 32],
+        )
+        .expect("user oracle-set session begins");
+        let (hp_session, hp_nonces) = begin_oracle_set_signing(
+            RollParty::Hp,
+            &secret(2),
+            set,
+            terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc2; 32],
+        )
+        .expect("HP oracle-set session begins");
+        assert_eq!(user_session.pubnonces(), user_nonces);
+        let user_partials = user_session.sign(&hp_nonces).expect("user partials");
+        let hp_partials = hp_session.sign(&user_nonces).expect("HP partials");
+        let (normal, stress, refund, refund_sig) = aggregate_oracle_set_signatures(
+            set,
+            terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            &user_nonces,
+            &hp_nonces,
+            &user_partials,
+            &hp_partials,
+        )
+        .expect("oracle-set aggregation passes the receiving gates");
+        (
+            normal,
+            stress,
+            refund,
+            refund_sig,
+            funding,
+            user_nonces,
+            hp_nonces,
+            user_partials,
+            hp_partials,
+        )
+    }
+
+    #[test]
+    fn oracle_set_pubnonces_are_domain_separated_per_tier() {
+        // Same party, same master seed: the normal and stress
+        // nonce streams must differ at every step (signing both
+        // grids from one stream would reuse secret nonces across
+        // adaptor signatures and leak the party key), the single
+        // refund nonce must collide with neither grid, and each
+        // tier's stream is exactly the Phase 1 session begun
+        // from that tier's domain-separated seed -- with the
+        // refund taken from the normal session only.
+        let terms = satusd_prototype();
+        let set = crate::oracle_set::tests::vector_set();
+        let funding = funding_for(&terms);
+        let (_session, nonces) = begin_oracle_set_signing(
+            RollParty::User,
+            &secret(1),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc1; 32],
+        )
+        .expect("oracle-set session begins");
+        for step in 0..crate::cet::CET_COUNT {
+            assert_ne!(nonces.normal[step], nonces.stress[step], "step {step}");
+        }
+        assert!(!nonces.normal.contains(&nonces.refund));
+        assert!(!nonces.stress.contains(&nonces.refund));
+
+        for (tier, grid) in [
+            (crate::oracle_set::OracleTier::Normal, &nonces.normal),
+            (crate::oracle_set::OracleTier::Stress, &nonces.stress),
+        ] {
+            let ann = set.announcement(tier);
+            let (_phase1, phase1_nonces) = begin_vault_signing(
+                RollParty::User,
+                &secret(1),
+                &terms,
+                &PublicKey::from_slice(&ann.oracle_pubkey).expect("tier oracle key"),
+                &PublicKey::from_slice(&ann.nonce_pubkey).expect("tier nonce key"),
+                funding_outpoint(),
+                &funding,
+                1_000,
+                1_700_691_200,
+                100,
+                100,
+                set.tier_seed(&[0xc1; 32], tier),
+            )
+            .expect("tier session begins");
+            assert_eq!(&phase1_nonces.cet, grid, "{} grid stream", tier.name());
+            if tier == crate::oracle_set::OracleTier::Normal {
+                assert_eq!(phase1_nonces.refund, nonces.refund);
+            } else {
+                assert_ne!(phase1_nonces.refund, nonces.refund);
+            }
+        }
+    }
+
+    #[test]
+    fn oracle_set_two_party_exchange_crosses_as_bytes_only() {
+        // The whole Phase 2 setup crosses as bytes only, as it
+        // would between two machines: kind-4 nonces, kind-5
+        // partials, aggregation, then kind-6 storage and reload
+        // before each tier's attestation completes its own CET.
+        let terms = satusd_prototype();
+        let set = crate::oracle_set::tests::vector_set();
+        let funding = funding_for(&terms);
+        let (user_session, user_nonces) = begin_oracle_set_signing(
+            RollParty::User,
+            &secret(1),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc1; 32],
+        )
+        .expect("user session begins");
+        let (hp_session, hp_nonces) = begin_oracle_set_signing(
+            RollParty::Hp,
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc2; 32],
+        )
+        .expect("HP session begins");
+
+        let user_nonce_bytes =
+            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &user_nonces)
+                .expect("encode user nonces");
+        let hp_nonce_bytes = encode_oracle_set_pubnonces(RollParty::Hp, &terms, &set, &hp_nonces)
+            .expect("encode HP nonces");
+        assert_eq!(user_nonce_bytes.len(), 70 + 603 * 66);
+        assert_eq!(&user_nonce_bytes[..4], b"SFD1");
+        assert_eq!(user_nonce_bytes[4], 4);
+        let user_nonces_rx =
+            decode_oracle_set_pubnonces(&user_nonce_bytes, RollParty::User, &terms, &set)
+                .expect("decode user nonces");
+        let hp_nonces_rx =
+            decode_oracle_set_pubnonces(&hp_nonce_bytes, RollParty::Hp, &terms, &set)
+                .expect("decode HP nonces");
+        assert_eq!(user_nonces_rx, user_nonces);
+        assert_eq!(hp_nonces_rx, hp_nonces);
+
+        let user_partials = user_session.sign(&hp_nonces_rx).expect("user partials");
+        let hp_partials = hp_session.sign(&user_nonces_rx).expect("HP partials");
+        let user_partial_bytes = encode_oracle_set_partial_signatures(
+            RollParty::User,
+            &terms,
+            &set,
+            &user_partials,
+        )
+        .expect("encode user partials");
+        let hp_partial_bytes =
+            encode_oracle_set_partial_signatures(RollParty::Hp, &terms, &set, &hp_partials)
+                .expect("encode HP partials");
+        assert_eq!(user_partial_bytes.len(), 70 + 603 * 32);
+        assert_eq!(user_partial_bytes[4], 5);
+        let user_partials_rx = decode_oracle_set_partial_signatures(
+            &user_partial_bytes,
+            RollParty::User,
+            &terms,
+            &set,
+        )
+        .expect("decode user partials");
+        let hp_partials_rx =
+            decode_oracle_set_partial_signatures(&hp_partial_bytes, RollParty::Hp, &terms, &set)
+                .expect("decode HP partials");
+        assert_eq!(user_partials_rx, user_partials);
+        assert_eq!(hp_partials_rx, hp_partials);
+
+        let (normal, stress, refund, refund_sig) = aggregate_oracle_set_signatures(
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            &user_nonces_rx,
+            &hp_nonces_rx,
+            &user_partials_rx,
+            &hp_partials_rx,
+        )
+        .expect("aggregation from decoded bytes");
+        assert_eq!(normal.len(), crate::cet::CET_COUNT);
+        assert_eq!(stress.len(), crate::cet::CET_COUNT);
+        verify_signed_refund(
+            &refund,
+            &refund_sig,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_700_691_200,
+            100,
+            100,
+        )
+        .expect("single refund verifies");
+
+        // The two-party aggregate is byte-identical to the
+        // both-secrets pre-signing for the same master seeds:
+        // the tier sessions derive nonces exactly as
+        // `presign_oracle_set_cets` does.
+        let (presigned_normal, presigned_stress) = presign_oracle_set_cets(
+            &secret(1),
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            [0xc1; 32],
+            [0xc2; 32],
+        )
+        .expect("both-secrets pre-signing");
+        for (aggregated, presigned) in normal
+            .iter()
+            .zip(presigned_normal.iter())
+            .chain(stress.iter().zip(presigned_stress.iter()))
+        {
+            assert_eq!(aggregated.tx, presigned.tx);
+            assert_eq!(aggregated.adaptor_point, presigned.adaptor_point);
+            assert_eq!(
+                aggregated.adaptor_sig.to_bytes(),
+                presigned.adaptor_sig.to_bytes()
+            );
+        }
+
+        let stored = encode_oracle_set_presigned_setup(
+            &terms,
+            &set,
+            funding_outpoint(),
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            &normal,
+            &stress,
+            &refund_sig,
+        )
+        .expect("encode oracle-set pre-signed setup");
+        assert_eq!(stored.len(), 265 + 602 * 65 + 64);
+        assert_eq!(stored[4], 6);
+        let loaded = decode_oracle_set_presigned_setup(&stored, &terms, &set)
+            .expect("reload stored oracle-set setup");
+        assert_eq!(loaded.oracle_set_id, set.oracle_set_id());
+        assert_eq!(loaded.normal.len(), crate::cet::CET_COUNT);
+        assert_eq!(loaded.stress.len(), crate::cet::CET_COUNT);
+        for (reloaded, original) in loaded
+            .normal
+            .iter()
+            .zip(normal.iter())
+            .chain(loaded.stress.iter().zip(stress.iter()))
+        {
+            assert_eq!(reloaded.tx, original.tx);
+            assert_eq!(
+                reloaded.adaptor_sig.to_bytes(),
+                original.adaptor_sig.to_bytes()
+            );
+        }
+
+        // Each tier's attestation secret completes only its own
+        // reloaded CET (vector tier secrets 3/4 normal, 5/7
+        // stress, as in the presign test).
+        let payout = cet_payout(&terms, 100).expect("step 100 exists");
+        let normal_secret =
+            crate::adaptor::oracle_attestation_secret(&secret(3), &secret(4), &terms, &payout)
+                .expect("normal attestation secret");
+        let stress_secret =
+            crate::adaptor::oracle_attestation_secret(&secret(5), &secret(7), &terms, &payout)
+                .expect("stress attestation secret");
+        complete_cet(
+            &loaded.normal[100],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            1_000,
+            &normal_secret,
+        )
+        .expect("normal reveal completes the normal CET");
+        complete_cet(
+            &loaded.stress[100],
+            &terms,
+            &pubkey_of(&secret(5)),
+            &pubkey_of(&secret(7)),
+            funding_outpoint(),
+            &funding,
+            1_000,
+            &stress_secret,
+        )
+        .expect("stress reveal completes the stress CET");
+        assert!(
+            complete_cet(
+                &loaded.stress[100],
+                &terms,
+                &pubkey_of(&secret(5)),
+                &pubkey_of(&secret(7)),
+                funding_outpoint(),
+                &funding,
+                1_000,
+                &normal_secret,
+            )
+            .is_err(),
+            "normal reveal completes no stress CET"
+        );
+        assert!(
+            complete_cet(
+                &loaded.normal[100],
+                &terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                funding_outpoint(),
+                &funding,
+                1_000,
+                &stress_secret,
+            )
+            .is_err(),
+            "stress reveal completes no normal CET"
+        );
+        let completed_refund = complete_signed_refund(
+            &loaded.refund,
+            &loaded.refund_sig,
+            &terms,
+            loaded.funding_outpoint,
+            &funding,
+            loaded.refund_locktime,
+            loaded.user_fee_sats,
+            loaded.hp_fee_sats,
+        )
+        .expect("refund completes from stored bytes");
+        assert_eq!(completed_refund.lock_time.to_consensus_u32(), 1_700_691_200);
+    }
+
+    #[test]
+    fn oracle_set_session_and_aggregate_refuse_copy_repeat_and_swaps() {
+        let terms = satusd_prototype();
+        let set = crate::oracle_set::tests::vector_set();
+        let funding = funding_for(&terms);
+        let begin_user = || {
+            begin_oracle_set_signing(
+                RollParty::User,
+                &secret(1),
+                &set,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                1_000,
+                1_700_691_200,
+                100,
+                100,
+                [0xc1; 32],
+            )
+            .expect("user session begins")
+        };
+        // Wrong role secret, and a set announcing another vault.
+        assert!(begin_oracle_set_signing(
+            RollParty::User,
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc1; 32],
+        )
+        .is_err());
+        let mut foreign = set.clone();
+        foreign.vault_id = [0x42; 32];
+        assert!(begin_oracle_set_signing(
+            RollParty::User,
+            &secret(1),
+            &foreign,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            [0xc1; 32],
+        )
+        .is_err());
+
+        let (_n, _s, _r, _rs, _f, user_nonces, hp_nonces, user_partials, hp_partials) =
+            oracle_set_two_party(&terms, &set);
+
+        // Counterparty nonce copied across tiers from this
+        // party's own set (HP normal slot carries the user's
+        // stress nonce): refused at sign, where a per-tier
+        // session alone could not see it.
+        let (session, _own) = begin_user();
+        let mut copied = hp_nonces.clone();
+        copied.normal[0] = user_nonces.stress[0];
+        let err = session.sign(&copied).expect_err("cross-tier copy refused");
+        assert!(err.to_string().contains("copies"), "{err}");
+        // Counterparty repeat across its own tiers.
+        let (session, _own) = begin_user();
+        let mut repeated = hp_nonces.clone();
+        repeated.stress[0] = repeated.normal[0];
+        assert!(session.sign(&repeated).is_err());
+        // Counterparty refund nonce copying a CET nonce of ours.
+        let (session, _own) = begin_user();
+        let mut refund_copy = hp_nonces.clone();
+        refund_copy.refund = user_nonces.stress[5];
+        assert!(session.sign(&refund_copy).is_err());
+        // Truncated stress grid.
+        let (session, _own) = begin_user();
+        let mut truncated = hp_nonces.clone();
+        truncated.stress.pop();
+        assert!(session.sign(&truncated).is_err());
+
+        let aggregate = |un: &OracleSetPubNonces,
+                         hn: &OracleSetPubNonces,
+                         up: &OracleSetPartialSignatures,
+                         hp: &OracleSetPartialSignatures| {
+            aggregate_oracle_set_signatures(
+                &set,
+                &terms,
+                funding_outpoint(),
+                &funding,
+                1_000,
+                1_700_691_200,
+                100,
+                100,
+                un,
+                hn,
+                up,
+                hp,
+            )
+        };
+        // Swapped normal/stress counterparty nonce sets: the
+        // partials were made against the unswapped sets, so
+        // aggregation must not produce a valid aggregate for
+        // the claimed tiers.
+        let mut swapped_nonces = hp_nonces.clone();
+        std::mem::swap(&mut swapped_nonces.normal, &mut swapped_nonces.stress);
+        assert!(
+            aggregate(&user_nonces, &swapped_nonces, &user_partials, &hp_partials).is_err(),
+            "swapped counterparty nonce sets refused at aggregation"
+        );
+        // Swapped normal/stress partial sets.
+        let mut swapped_partials = hp_partials.clone();
+        std::mem::swap(&mut swapped_partials.normal, &mut swapped_partials.stress);
+        assert!(
+            aggregate(&user_nonces, &hp_nonces, &user_partials, &swapped_partials).is_err(),
+            "swapped partial sets refused at aggregation"
+        );
+        // HP nonce copied from a user nonce in the other tier.
+        let mut cross_copy = hp_nonces.clone();
+        cross_copy.stress[0] = user_nonces.normal[0];
+        assert!(
+            aggregate(&user_nonces, &cross_copy, &user_partials, &hp_partials).is_err(),
+            "cross-tier nonce copy refused at aggregation"
+        );
+        // The user's partials presented as the HP's.
+        assert!(aggregate(&user_nonces, &hp_nonces, &user_partials, &user_partials).is_err());
+    }
+
+    #[test]
+    fn oracle_set_wire_decode_refuses_tampering_and_phase1_confusion() {
+        let terms = satusd_prototype();
+        let set = crate::oracle_set::tests::vector_set();
+        let (normal, stress, _refund, refund_sig, _f, user_nonces, _hn, user_partials, _hp) =
+            oracle_set_two_party(&terms, &set);
+        let nonce_bytes =
+            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &user_nonces)
+                .expect("encode nonces");
+        let partial_bytes = encode_oracle_set_partial_signatures(
+            RollParty::User,
+            &terms,
+            &set,
+            &user_partials,
+        )
+        .expect("encode partials");
+        let stored = encode_oracle_set_presigned_setup(
+            &terms,
+            &set,
+            funding_outpoint(),
+            1_000,
+            1_700_691_200,
+            100,
+            100,
+            &normal,
+            &stress,
+            &refund_sig,
+        )
+        .expect("encode pre-signed setup");
+        assert!(decode_oracle_set_pubnonces(&nonce_bytes, RollParty::User, &terms, &set).is_ok());
+        assert!(
+            decode_oracle_set_partial_signatures(&partial_bytes, RollParty::User, &terms, &set)
+                .is_ok()
+        );
+        assert!(decode_oracle_set_presigned_setup(&stored, &terms, &set).is_ok());
+
+        // Wrong role.
+        assert!(decode_oracle_set_pubnonces(&nonce_bytes, RollParty::Hp, &terms, &set).is_err());
+        assert!(
+            decode_oracle_set_partial_signatures(&partial_bytes, RollParty::Hp, &terms, &set)
+                .is_err()
+        );
+        // Wrong oracle set: same vault, different announcement
+        // event, so a different oracle_set_id.
+        let mut other_set = set.clone();
+        other_set.event_id = "sfd-phase2-vector-other".to_string();
+        let err = decode_oracle_set_pubnonces(&nonce_bytes, RollParty::User, &terms, &other_set)
+            .expect_err("wrong oracle set refused");
+        assert!(err.to_string().contains("oracle set id"), "{err}");
+        assert!(decode_oracle_set_presigned_setup(&stored, &terms, &other_set).is_err());
+        // Tampered header bindings: vault id byte, set id byte,
+        // kind byte, magic.
+        let mut vault_tampered = nonce_bytes.clone();
+        vault_tampered[5] ^= 1;
+        assert!(
+            decode_oracle_set_pubnonces(&vault_tampered, RollParty::User, &terms, &set).is_err()
+        );
+        let mut set_tampered = stored.clone();
+        set_tampered[37] ^= 1;
+        let err = decode_oracle_set_presigned_setup(&set_tampered, &terms, &set)
+            .expect_err("tampered set id refused");
+        assert!(err.to_string().contains("oracle set id"), "{err}");
+        let mut kind_tampered = nonce_bytes.clone();
+        kind_tampered[4] = 5;
+        assert!(
+            decode_oracle_set_pubnonces(&kind_tampered, RollParty::User, &terms, &set).is_err()
+        );
+        let mut magic_tampered = partial_bytes.clone();
+        magic_tampered[0] = b'X';
+        assert!(decode_oracle_set_partial_signatures(
+            &magic_tampered,
+            RollParty::User,
+            &terms,
+            &set
+        )
+        .is_err());
+        // Truncated and over-long, all three kinds.
+        for bytes in [&nonce_bytes, &partial_bytes, &stored] {
+            assert!(decode_oracle_set_pubnonces(
+                &bytes[..bytes.len() - 1],
+                RollParty::User,
+                &terms,
+                &set
+            )
+            .is_err());
+        }
+        let mut over_long = stored.clone();
+        over_long.push(0);
+        assert!(decode_oracle_set_presigned_setup(&over_long, &terms, &set).is_err());
+        // Cross-tier repeated nonce inside the bytes: normal
+        // step 0 copied over stress step 0.
+        let mut repeated = nonce_bytes.clone();
+        let first: Vec<u8> = repeated[70..70 + 66].to_vec();
+        let stress0 = 70 + crate::cet::CET_COUNT * 66;
+        repeated[stress0..stress0 + 66].copy_from_slice(&first);
+        let err = decode_oracle_set_pubnonces(&repeated, RollParty::User, &terms, &set)
+            .expect_err("cross-tier repeated nonce refused");
+        assert!(err.to_string().contains("repeats"), "{err}");
+        // Garbage nonce point, out-of-range partial scalar.
+        let mut garbage = nonce_bytes.clone();
+        garbage[70..70 + 66].copy_from_slice(&[0xff; 66]);
+        assert!(decode_oracle_set_pubnonces(&garbage, RollParty::User, &terms, &set).is_err());
+        let mut bad_scalar = partial_bytes.clone();
+        let stress_partial0 = 70 + crate::cet::CET_COUNT * 32;
+        bad_scalar[stress_partial0..stress_partial0 + 32].copy_from_slice(&[0xff; 32]);
+        assert!(decode_oracle_set_partial_signatures(
+            &bad_scalar,
+            RollParty::User,
+            &terms,
+            &set
+        )
+        .is_err());
+        // Swapped grids in storage, swapped tier keys in the
+        // header, one corrupted adaptor-signature byte, and a
+        // tampered CET fee in the header.
+        let grid_len = crate::cet::CET_COUNT * 65;
+        let mut swapped_grids = stored.clone();
+        let normal_block: Vec<u8> = swapped_grids[265..265 + grid_len].to_vec();
+        let stress_block: Vec<u8> = swapped_grids[265 + grid_len..265 + 2 * grid_len].to_vec();
+        swapped_grids[265..265 + grid_len].copy_from_slice(&stress_block);
+        swapped_grids[265 + grid_len..265 + 2 * grid_len].copy_from_slice(&normal_block);
+        assert!(
+            decode_oracle_set_presigned_setup(&swapped_grids, &terms, &set).is_err(),
+            "swapped grids refused at load"
+        );
+        let mut swapped_keys = stored.clone();
+        let normal_keys: Vec<u8> = swapped_keys[69..135].to_vec();
+        let stress_keys: Vec<u8> = swapped_keys[135..201].to_vec();
+        swapped_keys[69..135].copy_from_slice(&stress_keys);
+        swapped_keys[135..201].copy_from_slice(&normal_keys);
+        assert!(decode_oracle_set_presigned_setup(&swapped_keys, &terms, &set).is_err());
+        let mut corrupted = stored.clone();
+        corrupted[265 + 100 * 65 + 40] ^= 1;
+        assert!(decode_oracle_set_presigned_setup(&corrupted, &terms, &set).is_err());
+        let mut fee_tampered = stored.clone();
+        fee_tampered[244] ^= 1;
+        assert!(decode_oracle_set_presigned_setup(&fee_tampered, &terms, &set).is_err());
+        // Encoding refuses what decoding would.
+        let mut truncated = user_nonces.clone();
+        truncated.stress.pop();
+        assert!(
+            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &truncated).is_err()
+        );
+        let mut repeat_encode = user_nonces.clone();
+        repeat_encode.stress[0] = repeat_encode.normal[0];
+        assert!(
+            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &repeat_encode).is_err()
+        );
+
+        // Phase 1 confusion, both directions: kinds 1-3 bytes
+        // are refused by the oracle-set decoders and kinds 4-6
+        // bytes by the Phase 1 decoders.
+        let (phase1, _r, phase1_refund_sig, _f, phase1_nonces, _hn, phase1_partials, _hp) =
+            two_party_setup(&terms);
+        let phase1_nonce_bytes =
+            encode_vault_pubnonces(RollParty::User, &terms, &phase1_nonces).expect("encode");
+        let phase1_partial_bytes =
+            encode_vault_partial_signatures(RollParty::User, &terms, &phase1_partials)
+                .expect("encode");
+        let phase1_stored = encode_presigned_setup(
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            200,
+            1_700_691_200,
+            100,
+            100,
+            &phase1,
+            &phase1_refund_sig,
+        )
+        .expect("encode Phase 1 setup");
+        assert!(decode_oracle_set_pubnonces(
+            &phase1_nonce_bytes,
+            RollParty::User,
+            &terms,
+            &set
+        )
+        .is_err());
+        assert!(decode_oracle_set_partial_signatures(
+            &phase1_partial_bytes,
+            RollParty::User,
+            &terms,
+            &set
+        )
+        .is_err());
+        assert!(decode_oracle_set_presigned_setup(&phase1_stored, &terms, &set).is_err());
+        assert!(decode_vault_pubnonces(&nonce_bytes, RollParty::User, &terms).is_err());
+        assert!(
+            decode_vault_partial_signatures(&partial_bytes, RollParty::User, &terms).is_err()
+        );
+        assert!(decode_presigned_setup(&stored, &terms).is_err());
     }
 
     #[test]

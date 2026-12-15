@@ -2467,6 +2467,40 @@ WP5/WP6 on chain plus a second operator repeating them.
   DKG complaint round, and the two-party session/setup wire
   formats still carry one grid (Phase 1 shape).
 
+- Phase 2 two-party oracle-set setup / wire formats (2026-12-15):
+  the two tier grids can now be co-signed the way the real setup
+  runs -- each party holds only its own secret and the pinned
+  oracle set. `begin_oracle_set_signing` /
+  `OracleSetSigningSession::sign` /
+  `aggregate_oracle_set_signatures` compose two Phase 1 sessions,
+  one per tier, each begun from the domain-separated tier seed
+  bound to the oracle set id and tier (signing both grids from
+  the raw master seed would reuse every MuSig2 secret nonce
+  across adaptor signatures and leak the party key); the refund
+  is signed exactly once (the normal session's refund nonce and
+  partial, the stress session's bundled refund partial dropped
+  unpublished), counterparty nonce copies or repeats across
+  either grid or the refund are refused at sign and aggregation,
+  and swapped normal/stress counterparty sets or partials fail
+  aggregation instead of producing a valid aggregate for the
+  claimed tiers. The aggregated grids are byte-identical to
+  `presign_oracle_set_cets` for the same master seeds, and
+  aggregation returns only after
+  `verify_presigned_oracle_set_cets` and `verify_signed_refund`
+  accept. Wire/storage kinds 4-6 under the existing SFD1 magic
+  (public nonces, partial signatures, pre-signed setup carrying
+  both grids) bind vault id and `oracle_set_id` in the header
+  (plus party role for kinds 4-5), decode exact-length and
+  fail-closed (wrong magic/kind/vault/set id/role, truncated or
+  over-long, invalid or cross-tier repeated nonce, bad scalar,
+  swapped grids or tier keys, corrupted signature), and Phase 1
+  kinds 1-3 bytes are refused by the new decoders and vice
+  versa. 4 new Rust tests (108 Rust total). Honest limits
+  updated: the two-party session/setup wire formats now carry
+  both grids; remaining are operator transport and the DKG
+  complaint round, the unsigned announcement, and the stress
+  tier as a booking rule rather than an L1 lock.
+
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.
 

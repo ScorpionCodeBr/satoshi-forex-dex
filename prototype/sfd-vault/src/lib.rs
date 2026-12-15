@@ -31,9 +31,13 @@ pub use keys::{aggregate_keys, KeyAggError};
 pub use oracle_set::{OracleSet, OracleTier, TierAnnouncement, ORACLE_PARTICIPANTS};
 pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 pub use tx::{
-    aggregate_internal_key, aggregate_vault_signatures, begin_vault_signing, cet_sighash, cet_tx,
-    complete_cet, complete_signed_refund, decode_presigned_setup, decode_vault_partial_signatures,
-    decode_vault_pubnonces, encode_presigned_setup, encode_vault_partial_signatures,
+    aggregate_internal_key, aggregate_oracle_set_signatures, aggregate_vault_signatures,
+    begin_oracle_set_signing, begin_vault_signing, cet_sighash, cet_tx, complete_cet,
+    complete_signed_refund, decode_oracle_set_partial_signatures,
+    decode_oracle_set_presigned_setup, decode_oracle_set_pubnonces, decode_presigned_setup,
+    decode_vault_partial_signatures, decode_vault_pubnonces,
+    encode_oracle_set_partial_signatures, encode_oracle_set_presigned_setup,
+    encode_oracle_set_pubnonces, encode_presigned_setup, encode_vault_partial_signatures,
     encode_vault_pubnonces, funding_address, funding_psbt, funding_txout, p2tr_script_pubkey,
     payout_script_pubkey, presign_all_cets, presign_oracle_set_cets, refund_tx, roll_tx,
     roll_withdraw_tx,
@@ -49,7 +53,9 @@ pub use tx::{
     verify_presigned_setup_pair_fresh, verify_pubnonce_pair, verify_pubnonce_pair_fresh,
     verify_signed_refund, verify_signed_roll, verify_signed_roll_pair,
     verify_signed_roll_setup_pair, verify_signed_roll_setup_pair_fresh,
-    verify_signed_roll_withdraw, FundingInput, PresignedCet, PresignedSetup, RollParty, TxError,
-    VaultCetPlan, VaultFundingPlan, VaultPartialSignatures, VaultPubNonces, VaultRefundPlan,
+    verify_signed_roll_withdraw, FundingInput, OracleSetPartialSignatures,
+    OracleSetPresignedSetup, OracleSetPubNonces, OracleSetSigningSession, PresignedCet,
+    PresignedSetup, RollParty, TxError, VaultCetPlan, VaultFundingPlan, VaultPartialSignatures,
+    VaultPubNonces, VaultRefundPlan,
     VaultRollPlan, VaultSigningSession, P2TR_DUST_SATS,
 };
