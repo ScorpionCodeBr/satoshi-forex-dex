@@ -221,6 +221,82 @@ class SetupCompleteTests(unittest.TestCase):
             wp5.confirm_funding(self.run_dir, currency="USD",
                                 tx_status_fn=lambda *a, **k: 1 / 0)
 
+    def test_confirm_cet_binds_and_records(self):
+        self._mark_funding_confirmed()
+        p1 = int(self.record["p0_cents"] * 1.10)
+        result = wp5.complete(self.run_dir, currency="USD",
+                              p1_cents=p1,
+                              oracle_secret=ORACLE_SECRET)
+        seen = {}
+
+        def fake_read(txid, **kwargs):
+            seen["txid"] = txid
+            seen.update(kwargs)
+            return {"ready": True, "confirmations": 2,
+                    "status": {"confirmed": True,
+                               "block_height": 335_400,
+                               "block_hash": "cd" * 32},
+                    "sources": {"blockstream.info": 2,
+                                "rbitcoin.space": 2}}
+
+        record = wp5.confirm_cet(self.run_dir, currency="USD",
+                                 tx_status_fn=fake_read)
+        self.assertEqual(record["status"], "cet-confirmed")
+        self.assertEqual(record["cet_block_height"], 335_400)
+        self.assertEqual(seen["txid"], result["cet"]["cet_txid"])
+        collateral = self.record["collateral_sats_per_side"]
+        payout = result["payout"]
+        self.assertEqual(seen["expected_inputs"], [
+            (0, self.record["funding_txid"], 0,
+             self.record["vault_script_hex"], 2 * collateral)])
+        self.assertEqual(seen["expected_outputs"], [
+            (0, self.record["user_payout_script_hex"],
+             payout["user_sats"]),
+            (1, self.record["hp_payout_script_hex"],
+             payout["hp_sats"] - wp5.CET_FEE_SATS)])
+        self.assertEqual(seen["expected_version"], 2)
+        self.assertEqual(seen["expected_locktime"], 0)
+        self.assertEqual(seen["expected_sequences"], [0xFFFFFFFF])
+        # Idempotent, and earlier gates stay idempotent after
+        # settlement: no re-read, no second outcome.
+        again = wp5.confirm_cet(
+            self.run_dir, currency="USD",
+            tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(again["status"], "cet-confirmed")
+        repeat = wp5.complete(self.run_dir, currency="USD",
+                              p1_cents=p1,
+                              oracle_secret=ORACLE_SECRET)
+        self.assertEqual(repeat["cet"]["cet_txid"],
+                         result["cet"]["cet_txid"])
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(self.run_dir, currency="USD",
+                         p1_cents=self.record["p0_cents"],
+                         oracle_secret=ORACLE_SECRET)
+        funded = wp5.confirm_funding(
+            self.run_dir, currency="USD",
+            tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(funded["status"], "cet-confirmed")
+
+    def test_confirm_cet_not_ready_refuses_unchanged(self):
+        import json
+        # Before complete it refuses without any chain read.
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_cet(self.run_dir, currency="USD",
+                            tx_status_fn=lambda *a, **k: 1 / 0)
+        self._mark_funding_confirmed()
+        wp5.complete(self.run_dir, currency="USD",
+                     p1_cents=int(self.record["p0_cents"] * 1.10),
+                     oracle_secret=ORACLE_SECRET)
+        view = {"ready": False, "corroborated": True,
+                "status": {"confirmed": False},
+                "endpoint_errors": []}
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.confirm_cet(self.run_dir, currency="USD",
+                            tx_status_fn=lambda *a, **k: view)
+        state = json.loads((self.run_dir / "state.json").read_text())
+        self.assertEqual(state["vaults"]["USD"]["status"],
+                         "cet-completed-awaiting-broadcast")
+
     def test_floor_settlement_refuses_before_the_burn(self):
         self._mark_funding_confirmed()
         p1 = self.record["p0_cents"] // 2

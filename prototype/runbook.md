@@ -203,7 +203,15 @@ python3 wp5.py complete --currency USD --p1-cents <settlement twap>
 # nonce; verified-but-never-broadcast is not enough); records
 # the completed CET in state, same-price repeat
 # returns the recording, different price refuses; prints the
-# completed CET hex; broadcast + chain-tx verify
+# completed CET hex; broadcast it, wait for confirmation, and
+# record settlement -- a completed-but-never-broadcast CET (or a
+# refund spend instead) is not settled:
+python3 wp5.py confirm-cet --currency USD
+# bound corroborated chain read (quorum, confirmed, the single
+# funding outpoint in, user/HP payout scripts and grid amounts
+# out -- HP share minus the CET fee -- header/sequence exact;
+# expectations derived from the setup + payout) ->
+# cet-confirmed; a not-ready view refuses, state unchanged
 ``` Fund both
 vaults from the two wallets, settle both on one oracle round,
 compare on-chain payouts with `simulate.py` (tolerance 1 satoshi

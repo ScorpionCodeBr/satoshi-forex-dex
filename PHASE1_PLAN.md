@@ -1429,10 +1429,22 @@ confirm-funding` now runs the bound corroborated chain read
 (quorum, confirmed, complete input/output sets, header and
 sequences exact, funding output 0 unspent; every expectation
 derived from the recorded setup) and `complete` requires the
-resulting `funding-confirmed` status (12 WP5 tests). Next:
+resulting `funding-confirmed` status. The settlement end had
+the same gap: `complete` proved the attested CET was built,
+but nothing recorded its confirmation, so a
+completed-but-never-broadcast CET (or a refund spend instead)
+was indistinguishable from a settled vault. `wp5.py
+confirm-cet` now runs the bound corroborated chain read
+(quorum, confirmed, the single funding outpoint in, user/HP
+payout scripts and grid amounts out -- HP share minus the CET
+fee -- header/sequence exact; expectations derived from the
+setup and payout) and only then marks the vault
+`cet-confirmed`; `complete`/`confirm-funding` repeats stay
+idempotent after settlement (14 WP5 tests). Next:
 broadcast, confirm-funding, build SATEUR against
 the funding change, settle
-both on one oracle round, WP6 cross check, manual roll.
+both on one oracle round, confirm-cet each, WP6 cross check,
+manual roll.
 The refund transaction is also built 2026-12-13
 (`tx.rs::refund_tx` + `sign_refund_tx`, 4 tests — 45 Rust total):
 the DLC liveness leg. If the oracle never attests, the CETs can

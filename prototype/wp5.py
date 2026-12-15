@@ -328,7 +328,9 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
     record = state["vaults"].get(currency)
     if record is None:
         raise Wp5Error(f"no {currency} vault in {state_path}")
-    if record.get("status") == "funding-confirmed":
+    if record.get("status") in ("funding-confirmed",
+                                "cet-completed-awaiting-broadcast",
+                                "cet-confirmed"):
         return record
     if record.get("status") != "funding-verified-awaiting-broadcast":
         raise Wp5Error(
@@ -405,7 +407,8 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     record = state["vaults"].get(currency)
     if record is None:
         raise Wp5Error(f"no {currency} vault in {run_dir}/state.json")
-    if record.get("status") == "cet-completed-awaiting-broadcast":
+    if record.get("status") in ("cet-completed-awaiting-broadcast",
+                                "cet-confirmed"):
         if record.get("settlement_p1_cents") != p1_cents:
             raise Wp5Error(
                 f"{currency} CET already completed at settlement "
@@ -466,6 +469,83 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     return {"attestation": attestation, "cet": out, "payout": payout}
 
 
+def confirm_cet(run_dir, *, currency, tx_status_fn=None):
+    """Record corroborated on-chain confirmation of the CET.
+
+    `complete` proves the attested CET was built; it does not
+    prove the CET reached the network, let alone confirmed --
+    a completed CET that was never broadcast (or whose funding
+    output was spent by the refund instead) leaves the vault
+    unsettled while looking identical in state. This step runs
+    the bound corroborated chain read (`chainview.tx_status`:
+    quorum agreement, confirmed, complete input/output sets,
+    header and sequence exact) with every expectation derived
+    from the recorded setup and payout -- the single input is
+    the funding outpoint paying the vault script 2*C, output 0
+    pays the user payout script the grid's user share, output 1
+    pays the HP payout script its share minus the CET fee --
+    and only then marks the vault `cet-confirmed` (settled).
+    A not-ready view refuses and leaves the state untouched;
+    repeating after confirmation returns the recording."""
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = json.loads(state_path.read_text())
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    if record.get("status") == "cet-confirmed":
+        return record
+    if record.get("status") != "cet-completed-awaiting-broadcast":
+        raise Wp5Error(
+            f"{currency} CET is not completed (status "
+            f"{record.get('status')}); run complete before "
+            "confirm-cet")
+    collateral = record["collateral_sats_per_side"]
+    payout = record["payout"]
+    fee = record.get("cet_fee_sats", CET_FEE_SATS)
+    if payout["user_sats"] + payout["hp_sats"] != 2 * collateral \
+            or payout["hp_sats"] <= fee:
+        raise Wp5Error(
+            "recorded payout does not conserve the vault total "
+            "minus a positive HP share after the CET fee; "
+            "refusing to confirm against it")
+    read = tx_status_fn or chainview.tx_status
+    try:
+        view = read(
+            record["cet"]["cet_txid"],
+            expected_outputs=[
+                (0, record["user_payout_script_hex"],
+                 payout["user_sats"]),
+                (1, record["hp_payout_script_hex"],
+                 payout["hp_sats"] - fee)],
+            expected_inputs=[
+                (0, record["funding_txid"], 0,
+                 record["vault_script_hex"], 2 * collateral)],
+            expected_version=2, expected_locktime=0,
+            expected_sequences=[0xFFFFFFFF])
+    except chainview.ChainViewError as exc:
+        raise Wp5Error(
+            f"CET is not confirmed on chain: {exc}") from exc
+    if not view.get("ready"):
+        raise Wp5Error(
+            "CET is not confirmed on the corroborated view "
+            "(confirmed="
+            f"{view.get('status', {}).get('confirmed')}, "
+            f"corroborated={view.get('corroborated')}, "
+            f"errors={view.get('endpoint_errors')}); state "
+            "unchanged, broadcast/wait and retry")
+    record.update({
+        "cet_confirmed_at": int(time.time()),
+        "cet_confirmations": view["confirmations"],
+        "cet_block_height": view["status"]["block_height"],
+        "cet_block_hash": view["status"]["block_hash"],
+        "cet_sources": view["sources"],
+        "status": "cet-confirmed",
+    })
+    _save_state(state_path, state)
+    return record
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="SFD WP5 Signet acceptance driver")
@@ -499,6 +579,11 @@ def main(argv=None):
     c = sub.add_parser("complete", help="attest + complete the CET")
     c.add_argument("--currency", choices=["USD", "EUR"], required=True)
     c.add_argument("--p1-cents", type=int, required=True)
+    k = sub.add_parser(
+        "confirm-cet",
+        help="record corroborated on-chain CET confirmation "
+             "(settled)")
+    k.add_argument("--currency", choices=["USD", "EUR"], required=True)
     args = parser.parse_args(argv)
     try:
         if args.cmd == "plan":
@@ -520,9 +605,12 @@ def main(argv=None):
         elif args.cmd == "confirm-funding":
             result = confirm_funding(args.run_dir,
                                      currency=args.currency)
-        else:
+        elif args.cmd == "complete":
             result = complete(args.run_dir, currency=args.currency,
                               p1_cents=args.p1_cents)
+        else:
+            result = confirm_cet(args.run_dir,
+                                 currency=args.currency)
     except (Wp5Error, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1

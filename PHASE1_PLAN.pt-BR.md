@@ -1595,10 +1595,24 @@ vinculada e corroborada da chain (quórum, confirmada,
 conjuntos completos de entradas/saídas, cabeçalho e sequences
 exatos, saída 0 do financiamento não gasta; cada expectativa
 derivada do setup registrado) e o `complete` exige o status
-resultante `funding-confirmed` (12 testes WP5). Próximo:
+resultante `funding-confirmed`. A ponta da liquidação tinha o
+mesmo buraco: o `complete` provava que a CET atestada foi
+construída, mas nada registrava sua confirmação, então uma CET
+completada mas nunca transmitida (ou um gasto de reembolso no
+lugar) era indistinguível de um cofre liquidado. O `wp5.py
+confirm-cet` agora executa a leitura vinculada e corroborada
+da chain (quórum, confirmada, o único outpoint de
+financiamento na entrada, scripts de pagamento do usuário/HP
+e valores da grade na saída -- parcela do HP menos a taxa da
+CET -- cabeçalho/sequence exatos; expectativas derivadas do
+setup e do payout) e só então marca o cofre como
+`cet-confirmed`; repetições de `complete`/`confirm-funding`
+seguem idempotentes depois da liquidação (14 testes WP5).
+Próximo:
 transmitir, confirm-funding, construir o SATEUR contra o
 troco do
-financiamento, liquidar os dois numa rodada do oráculo, cross
+financiamento, liquidar os dois numa rodada do oráculo,
+confirm-cet em cada um, cross
 check WP6, roll manual. A transação de reembolso
 também foi construída em 2026-12-13: a perna de vivacidade do DLC.
 Se o oráculo nunca atestar, as CETs nunca podem ser completadas,
