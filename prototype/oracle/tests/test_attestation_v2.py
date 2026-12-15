@@ -152,6 +152,24 @@ class BreakerTierTest(unittest.TestCase):
         self.assertTrue(stress.ok, stress.failures)
         self.assertEqual(stress.tier, "stress")
 
+    def test_breaker_amm_rate_requires_stress_tier(self):
+        # The AMM centre moves on amm_rate rounds; during a
+        # breaker that is stress-tier-only, like settlement,
+        # and the failure names the purpose.
+        sel = selection(stress=True, breaker=True)
+        normal = validate(signed(sel), purpose="amm_rate",
+                          stress=True, breaker=True)
+        self.assertFalse(normal.ok)
+        self.assertTrue(any("amm_rate" in f and "6-of-7" in f
+                            for f in normal.failures))
+        stress = validate(signed(sel, tier="stress"),
+                          purpose="amm_rate", stress=True,
+                          breaker=True)
+        self.assertTrue(stress.ok, stress.failures)
+        # Outside a breaker the normal tier centres the pool.
+        calm = validate(signed(), purpose="amm_rate")
+        self.assertTrue(calm.ok, calm.failures)
+
     def test_breaker_pauses_mint_at_any_tier(self):
         sel = selection(breaker=True)
         for tier in ("normal", "stress"):

@@ -3258,6 +3258,43 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   rodadas registradas, ligar o backstop, forwards e as
   decisões de divisão de taxas/A/faixa. 18 testes novos.
 
+- Fase 2 taxa do AMM ligada às rodadas (2026-12-15): o
+  centro do pool não é mais afirmado pelo chamador. O novo
+  `prototype/bound_amm.py` é dono de um livro de registros
+  (booking) e de um pool híbrido, e a gênese e cada
+  recentramento tiram sua taxa de uma rodada registrada para
+  o novo propósito de atestação `amm_rate` -- durante um
+  circuit breaker esse propósito exige o nível de estresse
+  (6-de-7), como settlement/roll_check, de modo que o centro
+  não se move sobre a atestação mais fraca justamente quando
+  o breaker desconfia dela. A taxa é o racional exato dos
+  preços de liquidação da rodada (EUR/USD:
+  `btc_usd_twap_cents` / `btc_eur_derived_cents`, par
+  inverso trocado), de modo que o centro do AMM é
+  consistente com a liquidação das CETs por construção; só
+  existem pools EUR/USD e USD/EUR (uma rodada v2 não
+  precifica nada além disso, a largura segue congelada). Um
+  registro recusado -- nível normal durante breaker, rodada
+  repetida/velha, conjunto de oráculos errado, assinatura
+  ruim -- deixa o pool completamente inalterado e fica
+  registrado como evidência; `amm_rate` não é de uso único,
+  mas uma rodada ainda se registra uma vez no livro inteiro.
+  Reservas, A e a faixa do CL seguem obrigatórios, sem
+  padrões. `from_dict` rejulga o livro de registros, repete
+  o journal recalculando a taxa de cada rodada consumida e
+  cada valor, e exige cada entrada `amm_rate` registrada
+  consumida exatamente uma vez, de modo que taxa/valor
+  forjados falham ao carregar mesmo com as cadeias de hash
+  recalculadas. Limites honestos: emulação em um processo,
+  o registro é política do keeper, não trava de L1, um só
+  keeper, sem rollup/token/fundos reais; o backstop de
+  mint/redeem ainda não está ligado, e se os swaps pausam
+  durante um breaker está indecidido (os swaps continuam no
+  último centro registrado; nenhuma pausa inventada). Resta:
+  ligar o backstop, forwards e as decisões de divisão de
+  taxas/A/faixa. 15 testes novos do AMM ligado mais 1 teste
+  do propósito de atestação.
+
 **Aceite:** um leitor que não construiu o protótipo consegue
 financiar, liquidar e rolar um cofre seguindo só o runbook.
 

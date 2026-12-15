@@ -43,9 +43,13 @@
 # BTC/EUR cross, and the 0.5% cross-divergence halt are unchanged
 # from Phase 1 (DECISIONS.md section 3, SFD specifics).
 #
-# Purpose is also caller context: "settlement" and "roll_check"
-# may use either window under the rule above and require the
-# stress tier while the breaker is active; "mint" is refused
+# Purpose is also caller context: "settlement", "roll_check"
+# and "amm_rate" (the rate a bound AMM pool centres on,
+# bound_amm.py) may use either window under the rule above and
+# require the stress tier while the breaker is active -- an AMM
+# re-centring on a normal-tier round during a breaker would
+# move the pool centre on exactly the weaker attestation the
+# breaker exists to distrust; "mint" is refused
 # outright while the breaker is active (whitepaper section 5
 # pauses minting for 1 hour) at any tier, and in a stress hour a
 # mint still attests the shortened window, so a new vault's P0 is
@@ -90,7 +94,7 @@ STRESS_WINDOW_SECONDS = 900
 # FROST, 6-of-7 in stress). Each tier is its own group key.
 TIER_THRESHOLDS = {"normal": 5, "stress": 6}
 ORACLE_COUNT = 7
-PURPOSES = ("settlement", "roll_check", "mint")
+PURPOSES = ("settlement", "roll_check", "mint", "amm_rate")
 
 # Exact writer shape of a signed v2 round: the v1 fields plus the
 # tier label and the oracle-set commitment that pins both tier
@@ -308,14 +312,15 @@ def validate_round_v2(rnd, tier_pubkeys, *, purpose, stress_fired,
                             f"{FRESHNESS_SECONDS}s freshness bound")
 
     # Breaker policy (whitepaper section 5): minting pauses at any
-    # tier; settlement/roll-check require the stress (6-of-7) tier.
+    # tier; every other purpose (settlement, roll-check, AMM rate)
+    # requires the stress (6-of-7) tier.
     # The stress tier outside a breaker is accepted -- a stronger
     # threshold is never weaker -- and books against its own grid.
     if breaker_active and purpose == "mint":
         failures.append("circuit breaker active: minting is paused "
                         "(whitepaper section 5), at any tier")
     if breaker_active and purpose != "mint" and tier != "stress":
-        failures.append("circuit breaker active: settlement/roll-check "
+        failures.append(f"circuit breaker active: {purpose} "
                         "requires the stress (6-of-7) tier")
 
     signed_at = rnd.get("signed_at")

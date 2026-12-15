@@ -39,7 +39,8 @@
 #   outputs floor in the pool's favour and never exceed
 #   reserves. A leg that would take input and pay zero cents
 #   (dust) refuses the whole swap rather than eating the dust.
-# - recentre(new rate) is the explicit re-centring action: the
+# - recentre(new rate) is the explicit re-centring action
+#   (bound_amm.py supplies the rate from a booked round): the
 #   CL range re-centres on the new oracle rate (the stableswap
 #   peg scaling follows the same rate) and the CL reserves
 #   rebalance to the new centre preserving pool value at the
@@ -69,9 +70,12 @@
 # Honest limits. Emulation in one process: balances are ledger
 # numbers, there is no rollup, no token and no real funds. The
 # CL side is a single position; real fragmented liquidity
-# across many ranges is worse (the section 4.5 caveat). The
-# oracle rate is caller-supplied, not yet bound to booked
-# attestation rounds (the next slice). A and the CL range are
+# across many ranges is worse (the section 4.5 caveat). At
+# this low level the oracle rate is caller-supplied; the
+# binding to booked attestation rounds is bound_amm.py, which
+# owns a pool and takes its genesis and every re-centring rate
+# from a booked amm_rate round -- direct use of this module
+# remains unbound. A and the CL range are
 # parameters, not adopted values; the fee-recipient split is
 # open; LP shares and deposit/withdraw do not exist yet, so a
 # drained sub-pool cannot be refilled here; the mint/redeem

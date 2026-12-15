@@ -2911,6 +2911,39 @@ WP5/WP6 on chain plus a second operator repeating them.
   rate to booked rounds, wire the backstop, forwards, and
   the fee-split/A/range decisions. 18 new tests.
 
+- Phase 2 bound AMM rate (2026-12-15): the pool centre is no
+  longer caller-asserted. New `prototype/bound_amm.py` owns
+  one booking ledger plus one hybrid pool, and genesis and
+  every re-centring take their rate from a round booked for
+  the new attestation purpose `amm_rate` -- during a breaker
+  that purpose requires the stress (6-of-7) tier like
+  settlement/roll_check, so the centre cannot move on the
+  weaker attestation exactly when the breaker distrusts it.
+  The rate is the exact rational of the round's settlement
+  prices (EUR/USD: `btc_usd_twap_cents` /
+  `btc_eur_derived_cents`, inverse pair swapped), so the AMM
+  centre is consistent with CET settlement by construction;
+  only EUR/USD and USD/EUR pools exist (a v2 round prices
+  nothing else, width stays frozen). A rejected booking --
+  normal tier during a breaker, replayed/stale round, wrong
+  oracle set, bad signature -- leaves the pool completely
+  unchanged and stays recorded as evidence; `amm_rate` is
+  not single-use but a round still books once ledger-wide.
+  Reserves, A and the CL range remain required with no
+  defaults. `from_dict` re-judges the booking ledger,
+  replays the journal recomputing the rate from each
+  consumed round and every amount, and requires every booked
+  `amm_rate` entry consumed exactly once, so a forged
+  rate/amount fails to load even with hash chains recomputed.
+  Honest limits: one-process emulation, booking is keeper
+  policy not an L1 lock, single keeper, no rollup/token/real
+  funds; the mint/redeem backstop is still not wired, and
+  whether swaps pause during a breaker is undecided (swaps
+  continue at the last booked centre; no pause invented).
+  Remaining: wire the backstop, forwards, and the
+  fee-split/A/range decisions. 15 new bound-AMM tests plus 1
+  attestation-purpose test.
+
 **Acceptance:** a reader who did not build the prototype can fund,
 settle, and roll a vault by following the runbook alone.
 

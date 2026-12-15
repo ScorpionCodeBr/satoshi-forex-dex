@@ -3,7 +3,7 @@
 # Why this module exists. attestation_v2.validate_round_v2 can
 # judge one signed v2 round -- normal (5-of-7) vs stress (6-of-7)
 # tier proven by which pinned key verifies, 900s window exactly in
-# a stress hour, minting paused and settlement/roll-check
+# a stress hour, minting paused and every other purpose
 # stress-tier-only while the circuit breaker is active -- but a
 # verdict nobody books against enforces nothing. Until now no
 # keeper-side record said "this vault settled under this round",
@@ -31,9 +31,9 @@
 #   round must pass validate_round_v2 under the pinned tier keys
 #   for the stated purpose and the keeper's stress/breaker
 #   readings. That is where the stress-tier rule bites: during a
-#   breaker a normal-tier settlement/roll-check is rejected, a
-#   mint is rejected at either tier, and a stress-tier
-#   settlement books.
+#   breaker a normal-tier settlement/roll-check/amm_rate is
+#   rejected, a mint is rejected at either tier, and a
+#   stress-tier settlement books.
 # - A round books once, period. The hash of the full canonical
 #   round (signature included) may appear in at most one booked
 #   entry in the whole ledger -- same vault or another, same
@@ -41,9 +41,10 @@
 #   round: a mint refused by the breaker pause may book when
 #   presented again after the pause, freshness permitting.
 # - Mint and settlement each book at most once per vault (a
-#   vault is minted once and settles once); roll_check may book
-#   repeatedly, with a distinct round each time. A rejected
-#   attempt does not consume the single use.
+#   vault is minted once and settles once); roll_check and
+#   amm_rate may book repeatedly, with a distinct round each
+#   time (a pool re-centres on many rounds over its life). A
+#   rejected attempt does not consume the single use.
 #
 # Entries store the full round, so the ledger is self-contained
 # audit evidence and from_dict does not trust labels: it
@@ -75,10 +76,15 @@
 # from_dict is the serialization boundary; storing it safely is
 # the caller's problem), and no defence against a keeper that
 # forks or truncates its own ledger -- the hash chain detects
-# tampering with a presented copy, it does not anchor one. Not
-# yet wired into a mint/redeem engine: booking a round here
-# moves no coins and completes no CET; that wiring is the next
-# Phase 2 slice.
+# tampering with a presented copy, it does not anchor one.
+# Booking a round here moves no coins and completes no CET by
+# itself; the consumers are engine.py (mint/redeem/roll) and
+# bound_amm.py (AMM genesis/re-centring), each of which owns a
+# ledger and requires every booked entry to be consumed by its
+# own journal. The pin is vault-shaped (vault_id + currency):
+# bound_amm.py pins its pool under that shape (pool id as
+# vault_id, pair label as currency) rather than forking the
+# ledger format, which keeps one stored shape for both.
 #
 # Signet/test design only. No mainnet, no token, no real funds.
 
@@ -93,7 +99,8 @@ import attestation_v2
 LEDGER_VERSION = 1
 LEDGER_KIND = "sfd_booking_ledger"
 GENESIS_PREV_HASH = "0" * 64
-# Purposes that book at most once per vault; roll_check repeats.
+# Purposes that book at most once per vault; roll_check and
+# amm_rate repeat with distinct rounds.
 SINGLE_USE_PURPOSES = ("mint", "settlement")
 
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
