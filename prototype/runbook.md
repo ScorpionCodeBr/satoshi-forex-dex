@@ -312,9 +312,22 @@ python3 wp5.py confirm-topup --currency EUR
 # 1797938074, when roll-setup consumes the confirmed spec by
 # default (pass --topup-utxo only to override explicitly):
 python3 wp5.py roll-setup --currency EUR
-# due-gated; top-up re-verified on chain first; fresh oracle
-# announcement, reopened CET grid + refund pre-signed, signed
-# roll recorded in state (broadcast/confirm still separate)
+# due-gated; top-up and both CET payout outputs re-verified
+# confirmed/unspent on chain first; fresh oracle announcement,
+# reopened CET grid + refund pre-signed, signed roll recorded
+# in state. The SATUSD leg settled at step 103 is the
+# withdrawal shape (HP excess 2,784 sats, no top-up to fund):
+python3 wp5.py roll-setup --currency USD
+# same due gate and payout verification; Rust
+# roll-withdraw-setup returns the exact excess as output 1
+# to the HP payout script. Then, either shape:
+python3 wp5.py broadcast --currency EUR --what roll
+python3 wp5.py confirm-roll --currency EUR
+# bound corroborated chain read (exact inputs per shape --
+# both CET payouts, plus the top-up -- exact outputs --
+# reopened vault, plus the HP withdrawal -- header/sequences
+# exact, reopened output unspent) -> roll-confirmed, the
+# reopened vault is live
 python3 wp5.py confirm-refund --currency USD
 # bound corroborated chain read (quorum, confirmed, the single
 # funding outpoint in, user/HP payout scripts and grid amounts

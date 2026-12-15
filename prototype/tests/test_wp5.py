@@ -1103,5 +1103,140 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertNotIn("utxo_spec", stored)
 
 
+    def test_withdrawal_roll_setup_broadcast_confirm(self):
+        # WP6 SATUSD leg: settled at step 103, the roll is the
+        # withdrawal shape (HP excess after the fee). roll-setup
+        # used to refuse it by name, stranding the maturity roll;
+        # now it builds through roll-withdraw-setup, verifying
+        # both CET payouts unspent on chain first, and broadcast
+        # --what roll + confirm-roll close the operator path.
+        import json
+        record = self._settle(103)
+        plan = wp5.roll_plan(self.run_dir, currency="USD",
+                             now=self.created)
+        self.assertEqual(plan["shape"], "withdrawal")
+        self.assertGreater(plan["hp_excess_sats"], 330)
+        self.assertEqual(
+            plan["user_payout_sats"] + plan["hp_payout_net_sats"],
+            plan["reopened_total_sats"] + plan["roll_fee_sats"]
+            + plan["hp_excess_sats"])
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("roll-setup --currency USD",
+                      entry["next_step"])
+        # A top-up UTXO for a withdrawal roll refuses by name;
+        # not due before maturity refuses; a CET payout the
+        # chain view does not prove unspent refuses before any
+        # roll file exists.
+        with self.assertRaisesRegex(wp5.Wp5Error, "withdrawal"):
+            wp5.roll_setup(
+                self.run_dir, currency="USD",
+                topup_utxo=f"{'ee' * 32}:0:500:"
+                           f"{record['hp_payout_script_hex']}",
+                reopened_created_at=record["maturity"],
+                oracle_secret=ORACLE_SECRET,
+                tx_status_fn=_ready_read)
+        with self.assertRaisesRegex(wp5.Wp5Error, "not due"):
+            wp5.roll_setup(
+                self.run_dir, currency="USD",
+                reopened_created_at=self.created + 3600,
+                oracle_secret=ORACLE_SECRET,
+                tx_status_fn=_ready_read)
+        not_ready = {"ready": False, "corroborated": True,
+                     "status": {"confirmed": True},
+                     "endpoint_errors": {}}
+        with self.assertRaisesRegex(wp5.Wp5Error,
+                                    "user CET payout"):
+            wp5.roll_setup(
+                self.run_dir, currency="USD",
+                reopened_created_at=record["maturity"],
+                oracle_secret=ORACLE_SECRET,
+                tx_status_fn=lambda *a, **k: not_ready)
+        for name in ("roll-oracle-nonce-usd.key",
+                     "roll-announcement-usd.json",
+                     "roll-setup-usd.bin"):
+            self.assertFalse((self.run_dir / name).exists(), name)
+        seen = []
+
+        def verifying_read(txid, require_unspent_vout=None,
+                           expected_output=None):
+            seen.append((txid, require_unspent_vout,
+                         expected_output))
+            return {"ready": True}
+
+        roll = wp5.roll_setup(
+            self.run_dir, currency="USD",
+            reopened_created_at=record["maturity"],
+            oracle_secret=ORACLE_SECRET,
+            tx_status_fn=verifying_read)
+        self.assertEqual(seen, [
+            ("cd" * 32, 0, (0, record["user_payout_script_hex"],
+                            plan["user_payout_sats"])),
+            ("cd" * 32, 1, (1, record["hp_payout_script_hex"],
+                            plan["hp_payout_net_sats"]))])
+        self.assertEqual(roll["shape"], "withdrawal")
+        self.assertEqual(roll["hp_excess_sats"],
+                         plan["hp_excess_sats"])
+        self.assertEqual(roll["hp_top_up_sats"], 0)
+        self.assertIsNone(roll["topup_utxo"])
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertEqual(entry["roll_shape"], "withdrawal")
+        self.assertIn("broadcast --currency USD --what roll",
+                      entry["next_step"])
+        self.assertNotIn(roll["roll_tx_hex"], json.dumps(entry))
+        posted = []
+        broadcast = wp5.broadcast(
+            self.run_dir, currency="USD", what="roll",
+            post_fn=lambda url, tx: posted.append(tx) or
+            (200, roll["roll_txid"]))
+        self.assertEqual(posted, [roll["roll_tx_hex"]])
+        self.assertEqual(broadcast["broadcast_via"],
+                         "blockstream.info")
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("confirm-roll", entry["next_step"])
+        seen = {}
+
+        def fake_read(txid, **kwargs):
+            seen["txid"] = txid
+            seen.update(kwargs)
+            return {"ready": True, "confirmations": 1,
+                    "status": {"confirmed": True,
+                               "block_height": 335_900,
+                               "block_hash": "ab" * 32},
+                    "sources": {"blockstream.info": 1,
+                                "rbitcoin.space": 1}}
+
+        confirmed = wp5.confirm_roll(self.run_dir, currency="USD",
+                                      tx_status_fn=fake_read)
+        self.assertEqual(confirmed["status"], "roll-confirmed")
+        self.assertEqual(seen["txid"], roll["roll_txid"])
+        self.assertEqual(seen["require_unspent_vout"], 0)
+        self.assertEqual(seen["expected_inputs"], [
+            (0, "cd" * 32, 0, record["user_payout_script_hex"],
+             plan["user_payout_sats"]),
+            (1, "cd" * 32, 1, record["hp_payout_script_hex"],
+             plan["hp_payout_net_sats"])])
+        self.assertEqual(seen["expected_outputs"], [
+            (0, roll["vault_script_hex"],
+             2 * roll["reopened_collateral_sats_per_side"]),
+            (1, record["hp_payout_script_hex"],
+             plan["hp_excess_sats"])])
+        self.assertEqual(seen["expected_sequences"],
+                         [0xFFFFFFFF, 0xFFFFFFFF])
+        # Idempotent after confirmation: no re-read, no re-post.
+        again = wp5.confirm_roll(self.run_dir, currency="USD",
+                                  tx_status_fn=lambda *a, **k: 1 / 0)
+        self.assertEqual(again["status"], "roll-confirmed")
+        again = wp5.broadcast(self.run_dir, currency="USD",
+                              what="roll",
+                              post_fn=lambda *a: 1 / 0)
+        self.assertEqual(again["status"], "roll-confirmed")
+        entry = wp5.status_summary(self.run_dir,
+                                   currency="USD")["vaults"]["USD"]
+        self.assertIn("roll confirmed", entry["next_step"])
+
+
 if __name__ == "__main__":
     unittest.main()

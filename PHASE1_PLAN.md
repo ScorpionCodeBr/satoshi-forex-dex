@@ -2218,9 +2218,19 @@ of the EUR funding tx (9,632 sats), signed by the sfd-hp
 wallet, recorded and broadcast via blockstream.info (txid
 1096648d46e2bd131da24b3f6f04cd01a4395a18afc0725321704f2900e6b7e2,
 fee 200 sats, change 8,932 sats back to the HP wallet;
-corroborated in the mempool, `confirm-topup` awaiting a
-Signet block). Broadcast/confirm of
-the roll remain, at maturity; the roll
+corroborated in the mempool; `confirm-topup` recorded it
+confirmed in Signet block 335277, 3 confirmations, three
+sources agreeing). The withdrawal leg is operator code too,
+2026-12-15: `roll-setup` used to refuse the SATUSD shape by
+name, which would have stranded its maturity roll -- the
+Rust driver gained `roll-withdraw-setup` (no top-up input,
+exact HP excess back as output 1, secret-free verify gate),
+`roll-setup` builds either shape and first proves both CET
+payout outputs confirmed and unspent on chain, and
+`broadcast --what roll` + `confirm-roll` close the path
+(bound read: exact inputs/outputs per shape, reopened vault
+output unspent; 26 WP5 tests). Only the maturity rolls
+themselves remain (2026-12-22); the roll
 leg is rehearsed on regtest 2026-12-13** (`prototype/regtest/
 rehearse_wp5.py` leg 3, 25 checks total): SATEUR settles at grid
 step 40 (−30%, P1 = €58,333.33) paying user 171,429 / HP 68,371

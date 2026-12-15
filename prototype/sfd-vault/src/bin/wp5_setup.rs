@@ -40,6 +40,15 @@
 //!       plus the exact HP top-up into the reopened vault, whose
 //!       CET grid + refund are pre-signed under a fresh oracle
 //!       announcement before the roll is broadcast)
+//!   wp5_setup roll-withdraw-setup <usd|eur> <p0_cents> <mint_cents>
+//!       <created_at> <user-secret-file> <hp-secret-file>
+//!       <oracle-pubkey33-hex> <oracle-nonce-pubkey33-hex>
+//!       <cet-fee-sats> <step> <cet-txid>
+//!       <reopened-created-at> <roll-fee-sats>
+//!       <refund-locktime> <refund-fee-each-sats> <setup-out-file>
+//!       (WP6 withdrawal shape: no top-up input; the HP excess
+//!       after the roll fee returns as output 1 to the HP payout
+//!       script, exact amount re-derived, never folded into fee)
 //!
 //! Secret files hold one 64-char hex secret, mode 0600, outside the
 //! repo; keygen creates them exclusively and never overwrites. The
@@ -58,8 +67,8 @@ use std::str::FromStr;
 use sfd_vault::{
     aggregate_internal_key, complete_cet, complete_signed_refund, decode_presigned_setup,
     encode_presigned_setup, funding_address, funding_psbt, funding_txout, payout_script_pubkey,
-    presign_all_cets, sign_refund_tx, sign_roll_tx, verify_final_funding_tx, verify_signed_roll,
-    Currency, FundingInput, VaultTerms,
+    presign_all_cets, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, verify_final_funding_tx,
+    verify_signed_roll, verify_signed_roll_withdraw, Currency, FundingInput, VaultTerms,
 };
 
 fn fail(msg: &str) -> ! {
@@ -197,7 +206,7 @@ fn nonce_seed(sk: &SecretKey, purpose: &str) -> [u8; 32] {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|roll-setup ...");
+        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|roll-setup|roll-withdraw-setup ...");
     }
     match args[0].as_str() {
         "keygen" => {
@@ -390,10 +399,8 @@ fn main() {
             let funding_fee_each = parse_u64(&args[7], "funding fee each");
             let user_input = parse_utxo(&args[8], "user utxo");
             let hp_input = parse_utxo(&args[9], "hp utxo");
-            let user_change =
-                ScriptBuf::from_bytes(hex_bytes(&args[10], "user change script"));
-            let hp_change =
-                ScriptBuf::from_bytes(hex_bytes(&args[11], "hp change script"));
+            let user_change = ScriptBuf::from_bytes(hex_bytes(&args[10], "user change script"));
+            let hp_change = ScriptBuf::from_bytes(hex_bytes(&args[11], "hp change script"));
             let tx: Transaction = deserialize(&hex_bytes(&args[12], "finalized tx"))
                 .unwrap_or_else(|e| fail(&format!("finalized tx does not parse: {e}")));
             let internal = aggregate_internal_key(&user_pk, &hp_pk)
@@ -474,13 +481,15 @@ fn main() {
             println!("fee_sats={}", target.fee_sats);
         }
 
-        "roll-setup" => {
-            if args.len() != 18 {
+        "roll-setup" | "roll-withdraw-setup" => {
+            let withdrawal = args[0] == "roll-withdraw-setup";
+            if args.len() != if withdrawal { 17 } else { 18 } {
                 fail(
-                    "usage: wp5_setup roll-setup <usd|eur> <p0> <mint> <created_at> \
-                      <user-secret> <hp-secret> <oracle-pk> <nonce-pk> <cet-fee> \
-                      <step> <cet-txid> <topup-utxo> <reopened-created-at> \
-                      <roll-fee> <refund-locktime> <refund-fee-each> <setup-out>",
+                    "usage: wp5_setup roll-setup|roll-withdraw-setup <usd|eur> <p0> \
+                      <mint> <created_at> <user-secret> <hp-secret> <oracle-pk> \
+                      <nonce-pk> <cet-fee> <step> <cet-txid> [<topup-utxo>] \
+                      <reopened-created-at> <roll-fee> <refund-locktime> \
+                      <refund-fee-each> <setup-out>",
                 );
             }
             let user_sk = load_secret(&args[5]);
@@ -502,15 +511,21 @@ fn main() {
             let step: u32 = args[10]
                 .parse()
                 .unwrap_or_else(|_| fail("step is not an unsigned integer"));
-            let cet_txid = Txid::from_str(&args[11])
-                .unwrap_or_else(|_| fail("cet txid is malformed"));
-            let topup = parse_utxo(&args[12], "topup utxo");
-            let reopened_created_at = parse_u64(&args[13], "reopened created_at");
-            let roll_fee = parse_u64(&args[14], "roll fee");
-            let refund_locktime: u32 = args[15]
+            let cet_txid =
+                Txid::from_str(&args[11]).unwrap_or_else(|_| fail("cet txid is malformed"));
+            let shift = if withdrawal { 0 } else { 1 };
+            let topup = if withdrawal {
+                None
+            } else {
+                Some(parse_utxo(&args[12], "topup utxo"))
+            };
+            let reopened_created_at = parse_u64(&args[12 + shift], "reopened created_at");
+            let roll_fee = parse_u64(&args[13 + shift], "roll fee");
+            let refund_locktime: u32 = args[14 + shift]
                 .parse()
                 .unwrap_or_else(|_| fail("refund locktime is not a u32"));
-            let refund_fee_each = parse_u64(&args[16], "refund fee each");
+            let refund_fee_each = parse_u64(&args[15 + shift], "refund fee each");
+            let setup_out = &args[16 + shift];
 
             // The roll builder re-derives the reopened terms and the
             // exact top-up and refuses a roll that is not due
@@ -519,28 +534,51 @@ fn main() {
             // signed roll then passes the secret-free received-roll
             // gate before anything is written, as a receiving party
             // would check it before broadcast.
-            let (roll_tx, reopened) = sign_roll_tx(
-                &user_sk,
-                &hp_sk,
-                &terms,
-                step,
-                cet_txid,
-                cet_fee,
-                &topup,
-                reopened_created_at,
-                roll_fee,
-            )
+            let (roll_tx, reopened) = match &topup {
+                Some(topup) => sign_roll_tx(
+                    &user_sk,
+                    &hp_sk,
+                    &terms,
+                    step,
+                    cet_txid,
+                    cet_fee,
+                    topup,
+                    reopened_created_at,
+                    roll_fee,
+                ),
+                None => sign_roll_withdraw_tx(
+                    &user_sk,
+                    &hp_sk,
+                    &terms,
+                    step,
+                    cet_txid,
+                    cet_fee,
+                    reopened_created_at,
+                    roll_fee,
+                ),
+            }
             .unwrap_or_else(|e| fail(&format!("roll signing refused: {e}")));
-            let verified = verify_signed_roll(
-                &roll_tx,
-                &terms,
-                step,
-                cet_txid,
-                cet_fee,
-                &topup,
-                reopened_created_at,
-                roll_fee,
-            )
+            let verified = match &topup {
+                Some(topup) => verify_signed_roll(
+                    &roll_tx,
+                    &terms,
+                    step,
+                    cet_txid,
+                    cet_fee,
+                    topup,
+                    reopened_created_at,
+                    roll_fee,
+                ),
+                None => verify_signed_roll_withdraw(
+                    &roll_tx,
+                    &terms,
+                    step,
+                    cet_txid,
+                    cet_fee,
+                    reopened_created_at,
+                    roll_fee,
+                ),
+            }
             .unwrap_or_else(|e| fail(&format!("signed roll refused by verify gate: {e}")));
             if verified.vault_id != reopened.vault_id {
                 fail("verify gate reopened vault id disagrees with signer");
@@ -554,9 +592,28 @@ fn main() {
                 .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
             let funding = funding_txout(&reopened, &internal)
                 .unwrap_or_else(|e| fail(&format!("funding txout failed: {e}")));
-            if roll_tx.output.len() != 1 || roll_tx.output[0] != funding {
-                fail("roll output is not the reopened funding output");
+            if roll_tx.output.is_empty() || roll_tx.output[0] != funding {
+                fail("roll output 0 is not the reopened funding output");
             }
+            // Withdrawal shape: exactly one more output, the exact
+            // HP excess to the HP payout script (the verify gate
+            // already re-derived it; name it for the driver).
+            let withdrawal_sats = if withdrawal {
+                if roll_tx.output.len() != 2 {
+                    fail("withdrawal roll must have exactly 2 outputs");
+                }
+                let hp_script = payout_script_pubkey(&terms.hp_pubkey)
+                    .unwrap_or_else(|e| fail(&format!("HP payout script failed: {e}")));
+                if roll_tx.output[1].script_pubkey != hp_script {
+                    fail("withdrawal output does not pay the HP payout script");
+                }
+                roll_tx.output[1].value.to_sat()
+            } else {
+                if roll_tx.output.len() != 1 {
+                    fail("top-up roll must have exactly 1 output");
+                }
+                0
+            };
             // Pre-sign the reopened vault's whole CET grid and its
             // refund under the fresh announcement before the roll
             // broadcasts, exactly as setup does before funding: a
@@ -612,7 +669,7 @@ fn main() {
                 &refund_sig,
             )
             .unwrap_or_else(|e| fail(&format!("setup encoding refused: {e}")));
-            write_exclusive_0600(&args[17], &setup, "setup file");
+            write_exclusive_0600(setup_out, &setup, "setup file");
 
             let vault_address = funding_address(&internal, Network::Signet)
                 .unwrap_or_else(|e| fail(&format!("funding address failed: {e}")));
@@ -622,7 +679,12 @@ fn main() {
             println!("reopened_maturity={}", reopened.maturity);
             println!("roll_txid={roll_txid}");
             println!("roll_tx_hex={}", serialize_hex(&roll_tx));
-            println!("topup_sats={}", topup.txout.value.to_sat());
+            println!(
+                "topup_sats={}",
+                topup.as_ref().map_or(0, |t| t.txout.value.to_sat())
+            );
+            println!("shape={}", if withdrawal { "withdrawal" } else { "top-up" });
+            println!("withdrawal_sats={withdrawal_sats}");
             println!("roll_fee_sats={roll_fee}");
             println!("vault_address={vault_address}");
             println!(

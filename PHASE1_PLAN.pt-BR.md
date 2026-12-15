@@ -2478,9 +2478,21 @@ sats), assinado pela carteira sfd-hp, registrado e
 transmitido via blockstream.info (txid
 1096648d46e2bd131da24b3f6f04cd01a4395a18afc0725321704f2900e6b7e2,
 taxa de 200 sats, troco de 8.932 sats de volta à carteira do
-HP; corroborado no mempool, `confirm-topup` aguardando um
-bloco Signet). Transmissão/confirmação da rolagem restam, na
-maturidade; a perna da rolagem foi ensaiada em regtest
+HP; corroborado no mempool; o `confirm-topup` o registrou
+confirmado no bloco Signet 335277, 3 confirmações, três
+fontes concordando). A perna de saque também é código do
+operador, 2026-12-15: o `roll-setup` recusava o formato do
+SATUSD pelo nome, o que travaria sua rolagem na maturidade
+-- o driver Rust ganhou `roll-withdraw-setup` (sem entrada
+de aporte, excesso exato do HP de volta como saída 1, porta
+de verificação sem segredos), o `roll-setup` constrói
+qualquer um dos formatos e primeiro prova as duas saídas de
+pagamento da CET confirmadas e não gastas on chain, e
+`broadcast --what roll` + `confirm-roll` fecham o caminho
+(leitura vinculada: entradas/saídas exatas por formato,
+saída do cofre reaberto não gasta; 26 testes WP5). Restam
+só as rolagens na maturidade (2026-12-22); a perna da
+rolagem foi ensaiada em regtest
 em 2026-12-13**
 (`prototype/regtest/rehearse_wp5.py`, perna 3, 25 verificações no
 total): o SATEUR liquida no passo 40 da grade (−30%, P1 =
