@@ -377,12 +377,25 @@ não existe argumento de valor, então nenhum claim
 parcial, cadência ou política de pagamento é inventado;
 claims de moeda desconhecida e com nada a reivindicar
 recusam inteiros e um claim em bypass falha no replay
-do composed). O que continua
-fatias nomeadas posteriores: a fatia do LP da metade sem
-destinação (continua sem pagamento -- o destinatário
-para fluxo que nunca usou a pool continua a objeção em
-aberto); converter os centavos em
-espécie para sats ou contá-los para cobertura/meta (as
+do composed). A fatia do LP da metade sem destinação
+das taxas de mint/redeem agora também pode ser
+reivindicada para fora do accrual para um livro-razão
+coletivo de pagos (`claim_unallocated_lp` do
+`insurance.py`, exposto pelo `composed.py` registrado
+por fatia como o `draw`: a divisão decidida 80/20/0 da
+metade sem destinação acumulada já creditada menos o
+total já pago se move para `unallocated_lp_paid_sats`,
+alocação == reivindicável + pago, a divisão em aberto
+somando exatamente o saldo sem destinação qualquer que
+seja a ordem dos claims, quem chama não recebe nada e
+não existe argumento de valor, então nenhum claim
+parcial, cadência ou política de pagamento é inventado
+e nada é distribuído aos detentores da pool; claims de
+moeda desconhecida e com nada a reivindicar recusam
+inteiros e um claim em bypass falha no replay do
+composed). O que continua fatias nomeadas posteriores:
+converter os centavos em espécie
+para sats ou contá-los para cobertura/meta (as
 unidades diferem, nenhum preço nem política
 inventados); um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
@@ -399,7 +412,15 @@ de estabilidade do hedge provider a hedge providers
 individuais (nenhuma identidade individual do hedge
 provider é registrada por cofre ou redeem, então o
 livro-razão de pagos é coletivo -- a autorização e a
-cadência desse claim também não estão especificadas). A janela do amm_rate agora está
+cadência desse claim também não estão
+especificadas); e atribuir a fatia agrupada do LP da
+metade sem destinação a LPs individuais (nenhum LP
+individual é registrado contra o fluxo de mint/redeem,
+e a quais LPs pertence o fluxo que nunca usou a pool
+continua a objeção em aberto registrada, então o
+livro-razão de pagos é coletivo -- a autorização e a
+cadência desse claim também não estão especificadas).
+A janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito
 `amm_rate` no attestation_v2, em calma ou estresse,

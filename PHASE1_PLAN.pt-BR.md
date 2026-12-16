@@ -2162,6 +2162,83 @@ escala (verificado no `simulate.py`); só os valores mudam.
   (18 + 23 + 19 + 17 + 34 + 14 + 25 + 27 + 12 + 12 + 45
   + 18 = 264 testes) e o `simulate.py` sai com 0.
 
+- Claim da fatia do LP da metade sem destinação da
+  Fase 2 (2026-12-16): a fatia do LP (80%) da metade
+  sem destinação das taxas de mint/redeem (seção 8 do
+  DECISIONS.md, 80/20/0 para as duas pilhas de taxas)
+  -- até agora só contabilidade, enquanto a fatia do
+  seguro já podia ser reivindicada para o fundo -- agora
+  pode ser reivindicada para fora do accrual para um
+  livro-razão coletivo de pagos, enquanto as rolagens
+  WP6 na cadeia esperam o vencimento de 2026-12-22.
+  Nenhuma economia nova e nenhuma atribuição
+  individual, autorização, cadência ou política de
+  pagamento inventada, e nada distribuído aos detentores
+  da pool: o `claim_unallocated_lp(currency)` do
+  `insurance.py` move exatamente toda a fatia do LP em
+  aberto daquela moeda (a divisão decidida da metade
+  sem destinação acumulada já creditada menos o total
+  já pago) para o livro-razão acumulado
+  `unallocated_lp_paid_sats` (o reivindicável cai a
+  zero, alocação == reivindicável + pago por moeda,
+  conservação exata; o total pago é derivado pelo
+  replay, então journals antigos carregam sem
+  mudanças), quem chama não recebe nada e não existe
+  argumento de valor, então nenhum claim parcial é
+  desenhado -- como no `claim_keeper_fees` e no
+  `claim_hp_fees`, o claim só move sats já alocados
+  pela divisão decidida. O `unallocated_split_sats`
+  agora é a alocação em aberto nas duas fatias (lp e
+  seguro cada um ainda reivindicável, protocolo 0),
+  somando exatamente o saldo sem destinação qualquer
+  que seja a ordem dos claims e idêntico antes de
+  qualquer claim. Claims de moeda desconhecida e com
+  nada a reivindicar (nenhuma taxa ainda, ou um segundo
+  claim sem novas taxas) recusam inteiros, sem alterar
+  nem registrar nada; um claim depois de mais taxas de
+  mint/redeem paga só o incremento novo, e intercalar
+  com o `claim_unallocated_insurance` em qualquer ordem
+  conserva exatamente. Os claims são registrados como
+  entradas `unallocated_lp_claim` que o replay
+  recalcula, então um valor/alocação/saldo forjado -- e
+  um claim gravado quando nada há a reivindicar --
+  falha mesmo com hashes recalculados. O `composed.py`
+  expõe `claim_unallocated_lp` registrado por fatia
+  como o `draw` (além dos acessores
+  `unallocated_lp_claimable_sats` e
+  `unallocated_lp_paid_sats`), então um claim em bypass
+  direto no objeto do seguro falha na carga do composed.
+  Limites honestos: o accrual é agrupado por moeda e
+  nenhum LP individual é registrado contra o fluxo de
+  mint/redeem, então o livro-razão de pagos é coletivo
+  -- atribuí-lo a LPs individuais (quais LPs, para fluxo
+  que nunca usou a pool, continua a objeção em aberto
+  registrada), quem pode disparar o claim e em que
+  cadência continuam não especificados e nada aqui os
+  inventa; a fatia do protocolo continua 0% decidida,
+  sem mecanismo, a conversão/contagem em espécie
+  continua sem desenho, decisão 4 intocada; emulação em
+  um processo, sem rollup/token/dinheiro real. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada), a cadência de recentragem do amm_rate e
+  quem paga o keeper, a
+  atribuição/autorização/cadência por keeper individual
+  do claim da taxa de rolagem, a
+  atribuição/autorização/cadência por hedge provider
+  individual do claim de estabilidade, a
+  atribuição/autorização/cadência por LP individual
+  deste claim, a política de conversão/contagem em
+  espécie para cobertura, o pagamento do protocolo se
+  um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de 2026-12-22.
+  10 novos testes (7 insurance, 3 composed); suítes
+  amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/
+  composed_forwards/insurance/pool_params passam
+  (18 + 23 + 19 + 17 + 34 + 14 + 28 + 27 + 12 + 12 + 52
+  + 18 = 274 testes) e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

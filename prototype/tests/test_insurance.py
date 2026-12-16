@@ -1573,5 +1573,295 @@ class HpFeeClaimTest(unittest.TestCase):
         with self.assertRaises(insurance.InsuranceError):
             insurance.InsuranceKeeper.from_dict(data)
 
+
+class UnallocatedLpClaimTest(unittest.TestCase):
+    """claim_unallocated_lp: the LP slice of the
+    unallocated mint/redeem half moves out of accrual
+    into the collective LP-paid ledger (insurance.py
+    header; DECISIONS.md section 8). No individual LP
+    is credited: attribution stays unspecified."""
+
+    @staticmethod
+    def rechain(journal):
+        prev = insurance.GENESIS_PREV_HASH
+        for entry in journal:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = insurance._entry_hash(entry)
+            prev = entry["entry_hash"]
+
+    def test_claim_moves_exact_slice_and_conserves(self):
+        # Default mint + redeem: fee 111 sats each way, so
+        # the unallocated half credited is 56 + 56 = 112;
+        # split(112) = lp 89 / insurance 23 / protocol 0.
+        keeper, _ = minted_keeper()
+        redeemed = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        balances = keeper.balances("USD")
+        self.assertEqual(balances["unallocated_credited_sats"],
+                         112)
+        self.assertEqual(balances["unallocated_lp_paid_sats"],
+                         0)
+        self.assertEqual(keeper.unallocated_sats("USD"), 112)
+        self.assertEqual(
+            keeper.unallocated_lp_claimable_sats("USD"), 89)
+        self.assertEqual(keeper.unallocated_lp_paid_sats("USD"),
+                         0)
+        split = keeper.unallocated_split_sats("USD")
+        self.assertEqual(split, {"lp": 89, "insurance": 23,
+                                 "protocol": 0})
+        self.assertEqual(sum(split.values()),
+                         keeper.unallocated_sats("USD"))
+        fund_before = keeper.fund_sats("USD")
+        total_before = 112 + keeper.unallocated_lp_paid_sats(
+            "USD")
+        entry = keeper.claim_unallocated_lp("USD")
+        self.assertEqual(entry["kind"], "unallocated_lp_claim")
+        self.assertEqual(entry["amount_sats"], 89)
+        self.assertEqual(entry["lp_allocation_sats"], 89)
+        self.assertEqual(entry["unallocated_balance_after"], 23)
+        self.assertEqual(entry["lp_paid_after"], 89)
+        self.assertEqual(keeper.unallocated_sats("USD"), 23)
+        self.assertEqual(keeper.unallocated_lp_paid_sats("USD"),
+                         89)
+        self.assertEqual(
+            keeper.unallocated_lp_claimable_sats("USD"), 0)
+        # Conservation: unallocated + paid is unchanged, and
+        # the fund does not move.
+        self.assertEqual(keeper.unallocated_sats("USD")
+                         + keeper.unallocated_lp_paid_sats(
+                             "USD"),
+                         total_before)
+        self.assertEqual(keeper.fund_sats("USD"), fund_before)
+        # Outstanding split now sums to the reduced balance:
+        # the claimed LP slice has left it, insurance stays.
+        split = keeper.unallocated_split_sats("USD")
+        self.assertEqual(split, {"lp": 0, "insurance": 23,
+                                 "protocol": 0})
+        self.assertEqual(sum(split.values()),
+                         keeper.unallocated_sats("USD"))
+        # The other currency is untouched.
+        self.assertEqual(keeper.unallocated_sats("EUR"), 0)
+        self.assertEqual(keeper.unallocated_lp_paid_sats("EUR"),
+                         0)
+
+    def test_claim_after_more_fees_pays_only_increment(self):
+        keeper, _ = minted_keeper()
+        # One mint: credited 56, split lp 44 / insurance 12.
+        self.assertEqual(keeper.unallocated_split_sats("USD"),
+                         {"lp": 44, "insurance": 12,
+                          "protocol": 0})
+        first = keeper.claim_unallocated_lp("USD")
+        self.assertEqual(first["amount_sats"], 44)
+        self.assertEqual(keeper.unallocated_sats("USD"), 12)
+        # A second mint credits another 56 (cumulative 112,
+        # LP allocation 89): only the 45-sat increment is
+        # new claimable.
+        open_vault(keeper, "vault-2")
+        self.assertTrue(mint(keeper, "vault-2",
+                             twap_end=NOW - 360).applied)
+        self.assertEqual(keeper.unallocated_sats("USD"), 68)
+        self.assertEqual(
+            keeper.unallocated_lp_claimable_sats("USD"), 45)
+        split = keeper.unallocated_split_sats("USD")
+        self.assertEqual(split, {"lp": 45, "insurance": 23,
+                                 "protocol": 0})
+        self.assertEqual(sum(split.values()), 68)
+        second = keeper.claim_unallocated_lp("USD")
+        self.assertEqual(second["amount_sats"], 45)
+        self.assertEqual(second["lp_allocation_sats"], 89)
+        self.assertEqual(second["lp_paid_after"], 89)
+        self.assertEqual(keeper.unallocated_sats("USD"), 23)
+        self.assertEqual(keeper.unallocated_split_sats("USD"),
+                         {"lp": 0, "insurance": 23,
+                          "protocol": 0})
+        # Journal claims sum to the cumulative paid.
+        self.assertEqual(
+            sum(e["amount_sats"] for e in keeper.journal
+                if e["kind"] == "unallocated_lp_claim"),
+            keeper.unallocated_lp_paid_sats("USD"))
+
+    def test_interleaved_claims_conserve_in_either_order(self):
+        # Insurance-then-LP and LP-then-insurance both end
+        # with the whole credited half claimed out, the
+        # split summing to the balance at every step.
+        for order in (("insurance", "lp"), ("lp", "insurance")):
+            keeper, _ = minted_keeper()
+            redeemed = keeper.redeem(
+                "vault-1", signed_at(NOW + 30 * DAY),
+                stress_fired=False, breaker_active=False,
+                now=NOW + 30 * DAY)
+            self.assertTrue(redeemed.applied,
+                            redeemed.failures)
+            fund_before = keeper.fund_sats("USD")
+            claims = {
+                "insurance":
+                    keeper.claim_unallocated_insurance,
+                "lp": keeper.claim_unallocated_lp}
+            amounts = {}
+            for name in order:
+                entry = claims[name]("USD")
+                amounts[name] = entry["amount_sats"]
+                split = keeper.unallocated_split_sats("USD")
+                self.assertEqual(
+                    sum(split.values()),
+                    keeper.unallocated_sats("USD"),
+                    msg=str(order))
+            self.assertEqual(amounts, {"insurance": 23,
+                                       "lp": 89})
+            self.assertEqual(keeper.unallocated_sats("USD"), 0)
+            self.assertEqual(
+                keeper.unallocated_split_sats("USD"),
+                {"lp": 0, "insurance": 0, "protocol": 0})
+            self.assertEqual(keeper.fund_sats("USD"),
+                             fund_before + 23)
+            self.assertEqual(
+                keeper.unallocated_lp_paid_sats("USD"), 89)
+            # Conservation over the whole half: fund gain +
+            # LP paid == credited.
+            self.assertEqual(
+                keeper.fund_sats("USD") - fund_before
+                + keeper.unallocated_lp_paid_sats("USD"), 112)
+            loaded = insurance.InsuranceKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+            self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_claim_refusals_mutate_and_journal_nothing(self):
+        # Zero fees: nothing claimable anywhere, and
+        # malformed currencies refuse the same way.
+        keeper = make_keeper()
+        before = keeper.to_dict()
+        for currency in ("USD", "EUR", "GBP", "usd", None, 123,
+                         True):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.claim_unallocated_lp(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        # Dust mint (100 cents): credited 1, split lp 0 /
+        # insurance 1 -- the LP claimable is zero even
+        # though the unallocated balance is not.
+        keeper, _ = minted_keeper(mint_cents=100)
+        self.assertEqual(keeper.unallocated_sats("USD"), 1)
+        self.assertEqual(
+            keeper.unallocated_lp_claimable_sats("USD"), 0)
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.claim_unallocated_lp("USD")
+        self.assertEqual(keeper.to_dict(), before)
+        # Unknown currency refuses even with fees present,
+        # and the other currency's zero claimable refuses
+        # without touching this currency's slice.
+        keeper, _ = minted_keeper()
+        before = keeper.to_dict()
+        for currency in ("EUR", "GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.claim_unallocated_lp(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        for currency in ("GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.unallocated_lp_claimable_sats(currency)
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.unallocated_lp_paid_sats(currency)
+        # Second claim with no new fees refuses whole.
+        keeper.claim_unallocated_lp("USD")
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.claim_unallocated_lp("USD")
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_round_trip_and_old_journal_loads_unchanged(self):
+        keeper, _ = minted_keeper()
+        keeper.claim_unallocated_lp("USD")
+        open_vault(keeper, "vault-2")
+        self.assertTrue(mint(keeper, "vault-2",
+                             twap_end=NOW - 360).applied)
+        keeper.claim_unallocated_lp("USD")
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.balances("USD"),
+                         keeper.balances("USD"))
+        self.assertEqual(
+            loaded.unallocated_lp_claimable_sats("USD"), 0)
+        self.assertEqual(loaded.unallocated_lp_paid_sats("USD"),
+                         89)
+        # A journal with no LP claim entry (pre-claim shape)
+        # loads unchanged, claimable derived by replay.
+        old, _ = minted_keeper()
+        loaded_old = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(old.to_dict()))
+        self.assertEqual(loaded_old.to_dict(), old.to_dict())
+        self.assertEqual(
+            loaded_old.unallocated_lp_claimable_sats("USD"),
+            44)
+        self.assertEqual(
+            loaded_old.unallocated_lp_paid_sats("USD"), 0)
+        self.assertEqual(
+            loaded_old.balances("USD")
+            ["unallocated_credited_sats"], 56)
+
+    def test_forged_claim_fails_load_even_rechained(self):
+        keeper, _ = minted_keeper()
+        keeper.claim_unallocated_lp("USD")
+        index = len(keeper.journal) - 1
+        for field, value in (
+                ("amount_sats", 45),
+                ("amount_sats", 0),
+                ("lp_allocation_sats", 45),
+                ("unallocated_balance_after", 11),
+                ("lp_paid_after", 45),
+                ("currency", "EUR")):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][index][field] = value
+            self.rechain(data["journal"])
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=field):
+                insurance.InsuranceKeeper.from_dict(data)
+        # Internally consistent forgery (amount, allocation
+        # and both balances shifted together, hashes
+        # recomputed) still fails: replay recomputes the
+        # claimable slice.
+        data = copy.deepcopy(keeper.to_dict())
+        claim = data["journal"][index]
+        claim["amount_sats"] += 1
+        claim["lp_allocation_sats"] += 1
+        claim["unallocated_balance_after"] -= 1
+        claim["lp_paid_after"] += 1
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
+    def test_stored_zero_claim_fails_load(self):
+        # A stored claim when nothing is claimable -- here
+        # a second claim with no new fees, balances
+        # unchanged and hashes recomputed -- is one no live
+        # keeper produced and fails replay.
+        keeper, _ = minted_keeper()
+        keeper.claim_unallocated_lp("USD")
+        data = copy.deepcopy(keeper.to_dict())
+        second = copy.deepcopy(data["journal"][-1])
+        second["seq"] = len(data["journal"])
+        second["amount_sats"] = 0
+        data["journal"].append(second)
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+        # Same with no fees at all.
+        data = copy.deepcopy(make_keeper().to_dict())
+        data["journal"].append({
+            "seq": 0, "prev_hash": insurance.GENESIS_PREV_HASH,
+            "kind": "unallocated_lp_claim",
+            "currency": "USD", "amount_sats": 0,
+            "lp_allocation_sats": 0,
+            "unallocated_balance_after": 0,
+            "lp_paid_after": 0, "entry_hash": "0" * 64})
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
+
 if __name__ == "__main__":
     unittest.main()

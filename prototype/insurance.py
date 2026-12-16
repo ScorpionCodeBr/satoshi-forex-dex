@@ -48,11 +48,16 @@
 #   on both sides and the fund is the recipient, so no
 #   price, policy or caller authorization is invented
 #   (the caller receives nothing, like the pool's
-#   claim_insurance_fees). The LP slice is still only an
-#   accounting claim, and it is on fees from flow that
-#   never used the pool -- recorded as decided, with the
-#   adversarial objection in section 7; who its recipient
-#   is remains the open objection (honest limits).
+#   claim_insurance_fees). The LP slice (80%) is likewise
+#   claimable out of accrual by claim_unallocated_lp
+#   below, into the collective cumulative
+#   unallocated_lp_paid_sats ledger -- and it is on fees
+#   from flow that never used the pool, recorded as
+#   decided, with the adversarial objection in section 7;
+#   which LPs it belongs to remains the open objection
+#   for attribution (honest limits): no individual LP is
+#   credited or paid here, and no distribution to pool
+#   holders is designed.
 #   AMM swap fees are NOT routed to the fund here; the pool
 #   allocates its own insurance claim in amm.py and pays
 #   it out in kind on claim_insurance_fees; that payout is
@@ -177,6 +182,33 @@
 #   allocated by the decided split, and reopening that
 #   split at the target (section 8) is governance, not
 #   something a claim decides (honest limits).
+# - claim_unallocated_lp(currency) moves exactly the
+#   outstanding LP slice of the unallocated half out of
+#   accrual: claimable = split(cumulative unallocated
+#   ever credited) lp minus cumulative already paid, so
+#   a claim after more mint/redeem fees pays only the
+#   increment. unallocated falls and
+#   unallocated_lp_paid_sats (cumulative claimed) rises
+#   by the same sats, exact conservation, and the
+#   outstanding split keeps summing exactly to the
+#   unallocated balance whichever of this claim and
+#   claim_unallocated_insurance runs first. The caller
+#   receives nothing and no amount argument exists, so
+#   no partial claim, cadence or pay policy is invented:
+#   like claim_keeper_fees, the claim only moves sats
+#   already allocated by the decided split (DECISIONS.md
+#   section 8). An unknown currency or a zero claimable
+#   (no fees yet -- including a dust half whose whole
+#   split is the insurance remainder -- or a second
+#   claim with no new fees) refuses whole, mutating and
+#   journaling nothing. The accrual is pooled per
+#   currency and no individual LP is recorded against
+#   mint/redeem flow, so the paid ledger is collective:
+#   attributing it to individual LPs (which LPs, for
+#   flow that never used the pool), who may trigger the
+#   claim and on what cadence remain unspecified
+#   (honest limits) -- nothing here invents them, and
+#   nothing is distributed to pool holders.
 # - claim_keeper_fees(currency) moves exactly the whole
 #   accrued roll-fee remainder for that currency out of
 #   accrual: keeper_claimable_sats falls to zero and
@@ -221,7 +253,8 @@
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
 #   unallocated (with its outstanding decided-split
-#   allocation and claimable insurance slice),
+#   allocation, claimable insurance slice, and claimable
+#   and cumulative paid LP slice),
 #   HP-claimable and cumulative HP-paid sats,
 #   keeper-claimable and cumulative keeper-paid sats,
 #   draw count, target_cents (floor 5%
@@ -251,8 +284,8 @@
 #
 # The journal is self-contained evidence like the engine's:
 # every fee routing, accrual, settlement, carry, draw,
-# unallocated-insurance claim, keeper-fee claim and
-# HP-fee claim is
+# unallocated-insurance claim, unallocated-LP claim,
+# keeper-fee claim and HP-fee claim is
 # hash-chained with its amounts, balances after, and the
 # engine journal seq it consumed. from_dict loads the engine
 # strictly (its loader re-judges every booking and
@@ -285,16 +318,23 @@
 #   decided), so in-kind cents sit segregated per currency
 #   until that slice exists. Of the unallocated 50% of
 # mint/redeem fees, allocated 80/20/0 by DECISIONS.md
-# section 8, only the insurance slice is paid out (into
-# the fund itself, above); the LP slice is still not
-# paid out -- the recipient for flow that never used the
-# pool remains the open objection -- and the protocol
+# section 8, the insurance slice is paid out into the
+# fund itself (above) and the LP slice is claimable out
+# of accrual (claim_unallocated_lp above) into the
+# collective unallocated_lp_paid_sats ledger, but the
+# accrual is pooled per currency and no individual LP
+# is recorded against mint/redeem flow, so paying
+# individual LPs -- which LPs, for flow that never used
+# the pool (the recorded open objection), attribution,
+# authorization, cadence -- is not designed and nothing
+# here invents it or distributes anything to pool
+# holders; the caller receives nothing. The protocol
 # slice is 0% decided with no mechanism. Who triggers
-# the unallocated-insurance claim in production (keeper
-# cadence and pay) is unspecified, and the claim does not
+# the unallocated claims in production (keeper
+# cadence and pay) is unspecified, and the claims do not
 # gate on the 5% target: the split reopens at the target
 # per section 8, and that reopening is governance; the
-# claim only moves the slice already allocated. The
+# claims only move slices already allocated. The
 # keeper roll-fee remainder is claimable out of accrual
 # (claim_keeper_fees above) into the collective
 # keeper_paid_sats ledger, but the accrual is pooled per
@@ -410,6 +450,10 @@ _UNALLOCATED_INSURANCE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "insurance_allocation_sats", "unallocated_balance_after",
     "fund_balance_after", "entry_hash"}
+_UNALLOCATED_LP_CLAIM_FIELDS = {
+    "seq", "prev_hash", "kind", "currency", "amount_sats",
+    "lp_allocation_sats", "unallocated_balance_after",
+    "lp_paid_after", "entry_hash"}
 _KEEPER_FEE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "keeper_claimable_balance_after", "keeper_paid_after",
@@ -427,6 +471,8 @@ _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "in_kind_draw": _IN_KIND_DRAW_FIELDS,
            "unallocated_insurance_claim":
                _UNALLOCATED_INSURANCE_CLAIM_FIELDS,
+           "unallocated_lp_claim":
+               _UNALLOCATED_LP_CLAIM_FIELDS,
            "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
            "hp_fee_claim": _HP_FEE_CLAIM_FIELDS}
 # Keeper kind -> engine journal kind it must consume.
@@ -525,7 +571,8 @@ class InsuranceKeeper:
                        "in_kind_credited_cents": 0,
                        "in_kind_drawn_cents": 0,
                        "unallocated_credited_sats": 0,
-                       "unallocated_insurance_claimed_sats": 0}
+                       "unallocated_insurance_claimed_sats": 0,
+                       "unallocated_lp_paid_sats": 0}
             for currency in lifecycle.CURRENCIES}
 
     @property
@@ -588,23 +635,47 @@ class InsuranceKeeper:
         return (allocation["insurance"]
                 - balances["unallocated_insurance_claimed_sats"])
 
+    def unallocated_lp_claimable_sats(self, currency):
+        """LP slice of the unallocated half not yet claimed
+        out of accrual (header): the decided split
+        (DECISIONS.md section 8; amm.split_fee_amount) of
+        the cumulative unallocated half ever credited,
+        minus the cumulative already paid. Collective
+        slice: individual LP attribution is not modelled."""
+        balances = self._require_currency(currency)
+        allocation = amm.split_fee_amount(
+            balances["unallocated_credited_sats"])
+        return (allocation["lp"]
+                - balances["unallocated_lp_paid_sats"])
+
+    def unallocated_lp_paid_sats(self, currency):
+        """Cumulative LP slice of the unallocated half
+        claimed out of accrual by claim_unallocated_lp;
+        the cumulative LP allocation == claimable + paid
+        per currency (header). Collective ledger:
+        individual LP attribution is not modelled."""
+        return self._require_currency(
+            currency)["unallocated_lp_paid_sats"]
+
     def unallocated_split_sats(self, currency):
         """{lp, insurance, protocol} OUTSTANDING allocation
         of the unallocated half of mint/redeem fees on the
         decided split (DECISIONS.md section 8;
         amm.split_fee_amount on the cumulative credited
-        half): lp and protocol are their cumulative split
-        amounts, insurance is the still-claimable slice
-        (already-claimed sats have left the unallocated
-        balance for the fund), and the three sum exactly
-        to the current unallocated_sats balance. Identical
-        to splitting the balance while nothing is claimed.
-        The LP slice is a claim only -- no payout designed
-        (header)."""
+        half): lp and insurance are their still-claimable
+        slices (already-claimed sats have left the
+        unallocated balance, for the fund and for the
+        collective LP-paid ledger respectively), protocol
+        is its cumulative split amount (0% decided), and
+        the three sum exactly to the current
+        unallocated_sats balance, whichever claim ran
+        first. Identical to splitting the balance while
+        nothing is claimed."""
         balances = self._require_currency(currency)
         allocation = amm.split_fee_amount(
             balances["unallocated_credited_sats"])
-        return {"lp": allocation["lp"],
+        return {"lp": self.unallocated_lp_claimable_sats(
+                    currency),
                 "insurance":
                     self.unallocated_insurance_claimable_sats(
                         currency),
@@ -845,6 +916,28 @@ class InsuranceKeeper:
                 f"for {currency}; refusing the claim whole")
         entry = self._apply_unallocated_insurance_claim(
             currency)
+        return copy.deepcopy(entry)
+
+    def claim_unallocated_lp(self, currency):
+        """Move the outstanding LP slice of the
+        unallocated half of mint/redeem fees out of
+        accrual (header): exactly
+        unallocated_lp_claimable_sats into the cumulative
+        unallocated_lp_paid_sats ledger, sats on both
+        sides, the caller receives nothing and no amount
+        argument exists, so no partial claim, cadence, pay
+        policy or caller authorization is invented, and
+        nothing is distributed to pool holders. An unknown
+        currency or a zero claimable (no fees yet, or a
+        second claim with no new fees) raises
+        InsuranceError mutating and journaling nothing.
+        Returns the journal entry."""
+        self._require_currency(currency)
+        if self.unallocated_lp_claimable_sats(currency) == 0:
+            raise InsuranceError(
+                f"no unallocated LP slice is claimable "
+                f"for {currency}; refusing the claim whole")
+        entry = self._apply_unallocated_lp_claim(currency)
         return copy.deepcopy(entry)
 
     def claim_keeper_fees(self, currency):
@@ -1131,6 +1224,29 @@ class InsuranceKeeper:
             "unallocated_balance_after":
                 balances["unallocated_sats"],
             "fund_balance_after": balances["fund_sats"]})
+
+    def _apply_unallocated_lp_claim(self, currency):
+        balances = self._balances[currency]
+        allocation = amm.split_fee_amount(
+            balances["unallocated_credited_sats"])["lp"]
+        amount = allocation - balances["unallocated_lp_paid_sats"]
+        if amount == 0:
+            # Shared by live path and replay: a stored claim
+            # when nothing is claimable is one no live
+            # keeper produced, even rechained.
+            raise InsuranceError(
+                f"no unallocated LP slice is claimable "
+                f"for {currency}")
+        balances["unallocated_sats"] -= amount
+        balances["unallocated_lp_paid_sats"] += amount
+        return self._append({
+            "kind": "unallocated_lp_claim",
+            "currency": currency, "amount_sats": amount,
+            "lp_allocation_sats": allocation,
+            "unallocated_balance_after":
+                balances["unallocated_sats"],
+            "lp_paid_after":
+                balances["unallocated_lp_paid_sats"]})
 
     def _apply_keeper_fee_claim(self, currency):
         balances = self._balances[currency]
@@ -1436,6 +1552,10 @@ class InsuranceKeeper:
         elif kind == "unallocated_insurance_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_unallocated_insurance_claim(
+                entry["currency"])
+        elif kind == "unallocated_lp_claim":
+            self._require_currency(entry["currency"])
+            rebuilt = self._apply_unallocated_lp_claim(
                 entry["currency"])
         elif kind == "keeper_fee_claim":
             self._require_currency(entry["currency"])

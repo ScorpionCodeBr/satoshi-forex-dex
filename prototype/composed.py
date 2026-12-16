@@ -20,17 +20,19 @@
 #
 # - mint, redeem, manual roll, accrue, draw,
 #   draw_in_kind, claim_unallocated_insurance,
-#   claim_keeper_fees and claim_hp_fees go through the
-#   insurance keeper (fees routed, stability accrued,
-#   settled at redeem, carried at roll, in-kind cents
-#   drawn only in the same currency, the insurance slice
-#   of the unallocated mint/redeem half claimed into that
-#   currency's fund, the accrued roll-fee keeper
+#   claim_unallocated_lp, claim_keeper_fees and
+#   claim_hp_fees go through the insurance keeper (fees
+#   routed, stability accrued, settled at redeem,
+#   carried at roll, in-kind cents drawn only in the
+#   same currency, the insurance slice of the
+#   unallocated mint/redeem half claimed into that
+#   currency's fund, the LP slice of that half claimed
+#   out of accrual into the collective LP-paid ledger,
+#   the accrued roll-fee keeper remainder claimed out
+#   of accrual into the collective keeper-paid ledger,
+#   and the accrued hedge-provider stability-fee
 #   remainder claimed out of accrual into the collective
-#   keeper-paid ledger, and the accrued hedge-provider
-#   stability-fee remainder claimed out of accrual into
-#   the collective HP-paid ledger, exactly as
-#   insurance.py defines);
+#   HP-paid ledger, exactly as insurance.py defines);
 # - watch, unwatch and step go through the auto-roll keeper
 #   (due flagging on the +-30% trigger or maturity,
 #   deterministic successor, exactly as autoroll.py
@@ -317,7 +319,16 @@
 # attribution, authorization and cadence are not
 # designed (the accrual is pooled per currency and no
 # individual hedge-provider identity is recorded per
-# vault or redeem), and no pool closure,
+# vault or redeem), the LP slice of the unallocated
+# mint/redeem half is claimable out of accrual
+# (claim_unallocated_lp) into the collective LP-paid
+# ledger but individual-LP attribution, authorization
+# and cadence are not designed (the accrual is pooled
+# per currency, no individual LP is recorded against
+# mint/redeem flow, and which LPs flow that never used
+# the pool belongs to remains the recorded open
+# objection; nothing is distributed to pool holders),
+# and no pool closure,
 # swap-pause-in-breaker rule, roll/keeper fee, premium
 # model or forward-points model is invented.
 # EUR/USD only, width frozen. Signet/test design only: no
@@ -388,6 +399,10 @@ _BASE_FIELDS = {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "unallocated_balance_after",
         "fund_balance_after", "entry_hash"} | _RANGES,
+    "claim_unallocated_lp": {
+        "seq", "prev_hash", "kind", "currency",
+        "amount_sats", "unallocated_balance_after",
+        "lp_paid_after", "entry_hash"} | _RANGES,
     "claim_keeper_fees": {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "keeper_claimable_balance_after",
@@ -586,8 +601,8 @@ class ComposedKeeper:
     one engine (see header). Open vaults through
     keeper.engine, then mint, watch, unwatch, step,
     redeem, roll, accrue, draw, draw_in_kind,
-    claim_unallocated_insurance, claim_keeper_fees,
-    claim_hp_fees, swap and the forward
+    claim_unallocated_insurance, claim_unallocated_lp,
+    claim_keeper_fees, claim_hp_fees, swap and the forward
     operations through here so no keeper bypasses
     another."""
 
@@ -866,6 +881,21 @@ class ComposedKeeper:
             self._insurance
             .unallocated_insurance_claimable_sats, currency)
 
+    def unallocated_lp_claimable_sats(self, currency):
+        """LP slice of the unallocated half not yet
+        claimed out of accrual (insurance.py)."""
+        return self._report(
+            self._insurance
+            .unallocated_lp_claimable_sats, currency)
+
+    def unallocated_lp_paid_sats(self, currency):
+        """Cumulative LP slice of the unallocated half
+        claimed out of accrual (insurance.py collective
+        ledger)."""
+        return self._report(
+            self._insurance.unallocated_lp_paid_sats,
+            currency)
+
     def keeper_claimable_sats(self, currency):
         """Roll-fee remainder owed to executing keepers,
         still in accrual (insurance.py)."""
@@ -1134,6 +1164,30 @@ class ComposedKeeper:
             "unallocated_balance_after":
                 entry["unallocated_balance_after"],
             "fund_balance_after": entry["fund_balance_after"]})
+        return entry
+
+    def claim_unallocated_lp(self, currency):
+        """Claim the LP slice of the unallocated half of
+        mint/redeem fees out of accrual (insurance.py
+        claim_unallocated_lp), journaled here by slice
+        like draw. Refusals -- unknown currency, or
+        nothing claimable (no fees yet, or a second claim
+        with no new fees) -- raise ComposedError and
+        mutate and record nothing. The caller receives
+        nothing, so no caller authorization, cadence or
+        pay policy is invented and nothing is distributed
+        to pool holders; individual-LP attribution is not
+        modelled (insurance.py)."""
+        before = self._lens()
+        entry = self._call(
+            self._insurance.claim_unallocated_lp, currency)
+        self._append(before, {
+            "kind": "claim_unallocated_lp",
+            "currency": currency,
+            "amount_sats": entry["amount_sats"],
+            "unallocated_balance_after":
+                entry["unallocated_balance_after"],
+            "lp_paid_after": entry["lp_paid_after"]})
         return entry
 
     def claim_keeper_fees(self, currency):
@@ -2472,6 +2526,25 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored claim_unallocated_insurance does not "
                 "match its unallocated insurance claim")
+
+    def _check_claim_unallocated_lp(
+            self, entry, insurance_slice, autoroll_slice,
+            bookings, tracked, watched):
+        self._require_slice_kinds(
+            autoroll_slice, [], "claim_unallocated_lp")
+        self._require_slice_kinds(
+            insurance_slice, ["unallocated_lp_claim"],
+            "claim_unallocated_lp")
+        sub = insurance_slice[0]
+        if sub["currency"] != entry["currency"] \
+                or sub["amount_sats"] != entry["amount_sats"] \
+                or sub["unallocated_balance_after"] \
+                != entry["unallocated_balance_after"] \
+                or sub["lp_paid_after"] \
+                != entry["lp_paid_after"]:
+            raise ComposedError(
+                "stored claim_unallocated_lp does not match "
+                "its unallocated LP claim")
 
     def _check_claim_keeper_fees(
             self, entry, insurance_slice, autoroll_slice,

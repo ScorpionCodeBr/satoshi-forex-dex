@@ -350,10 +350,22 @@ claimable + paid, the caller receives nothing and no
 amount argument exists, so no partial claim, cadence or
 pay policy is invented; unknown-currency and
 zero-claimable claims refuse whole and a bypass claim
-fails composed replay). What remains named
-later slices: the LP slice of the unallocated half (still
-not paid out -- the recipient for flow that never used
-the pool remains the open objection); converting the
+fails composed replay). The LP slice of the
+unallocated half of mint/redeem fees is now likewise
+claimable out of accrual into a collective paid ledger
+(`insurance.py` `claim_unallocated_lp`, exposed by
+`composed.py` journaled by slice like `draw`: the
+decided 80/20/0 split of the cumulative unallocated
+half ever credited minus the cumulative already paid
+moves into `unallocated_lp_paid_sats`, allocation ==
+claimable + paid, the outstanding split summing exactly
+to the unallocated balance whichever claim ran first,
+the caller receives nothing and no amount argument
+exists, so no partial claim, cadence or pay policy is
+invented and nothing is distributed to pool holders;
+unknown-currency and zero-claimable claims refuse whole
+and a bypass claim fails composed replay). What remains
+named later slices: converting the
 in-kind cents into sats or
 counting them toward coverage/target (units differ, no
 price or policy invented); a protocol payout
@@ -370,7 +382,13 @@ hedge-provider stability-fee accrual to individual
 hedge providers (no individual hedge-provider identity
 is recorded per vault or redeem, so the paid ledger is
 collective -- authorization and cadence for that claim
-are likewise unspecified).
+are likewise unspecified); and attributing the pooled
+LP slice of the unallocated half to individual LPs
+(no individual LP is recorded against mint/redeem flow,
+and which LPs flow that never used the pool belongs to
+remains the recorded open objection, so the paid ledger
+is collective -- authorization and cadence for that
+claim are likewise unspecified).
 The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or

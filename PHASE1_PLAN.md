@@ -1938,6 +1938,77 @@ sats). The payout math is scale-invariant (verified in
   25 + 27 + 12 + 12 + 45 + 18 = 264 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 LP slice of the unallocated half claim
+  (2026-12-16): the LP slice (80%) of the unallocated
+  half of mint/redeem fees (DECISIONS.md section 8,
+  80/20/0 for both fee stacks) -- until now accounting
+  only, while the insurance slice was already claimable
+  into the fund -- is now claimable out of accrual into
+  a collective paid ledger, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity. No new economics
+  and no invented individual attribution, authorization,
+  cadence or pay policy, and nothing distributed to
+  pool holders: `insurance.py`
+  `claim_unallocated_lp(currency)` moves exactly the
+  whole outstanding LP slice for that currency (the
+  decided split of the cumulative unallocated half ever
+  credited minus the cumulative already paid) into the
+  cumulative `unallocated_lp_paid_sats` ledger
+  (claimable falls to zero, allocation == claimable +
+  paid per currency, exact conservation; the paid total
+  is derived by replay, so old journals load
+  unchanged), the caller receives nothing and no amount
+  argument exists, so no partial claim is designed --
+  like `claim_keeper_fees` and `claim_hp_fees`, the
+  claim only moves sats already allocated by the
+  decided split. `unallocated_split_sats` is now the
+  outstanding allocation on both slices (lp and
+  insurance each still-claimable, protocol 0), summing
+  exactly to the unallocated balance whichever claim
+  ran first and identical before any claim.
+  Unknown-currency and zero-claimable claims (no fees
+  yet, or a second claim with no new fees) refuse
+  whole, mutating and journaling nothing; a claim after
+  more mint/redeem fees pays only the new increment,
+  and interleaving with `claim_unallocated_insurance`
+  in either order conserves exactly. Claims journal as
+  `unallocated_lp_claim` entries replay recomputes, so
+  a forged amount/allocation/balance -- and a stored
+  claim when nothing is claimable -- fails even with
+  hashes recomputed. `composed.py` exposes
+  `claim_unallocated_lp` journaled by slice like `draw`
+  (plus the `unallocated_lp_claimable_sats` and
+  `unallocated_lp_paid_sats` accessors), so a bypass
+  claim directly on the insurance object fails composed
+  load. Honest limits: the accrual is pooled per
+  currency and no individual LP is recorded against
+  mint/redeem flow, so the paid ledger is collective --
+  attributing it to individual LPs (which LPs, for flow
+  that never used the pool, stays the recorded open
+  objection), who may trigger the claim and on what
+  cadence remain unspecified and nothing here invents
+  them; the protocol slice stays 0% decided with no
+  mechanism, in-kind conversion/counting stays
+  undesigned, decision 4 untouched; one-process
+  emulation, no rollup/token/real funds. Remaining: the
+  breaker swap-pause decision (owner, not delegated),
+  the amm_rate re-centring cadence and keeper pay,
+  individual-keeper attribution/authorization/cadence
+  for the roll-fee claim, individual hedge-provider
+  attribution/authorization/cadence for the stability
+  claim, individual-LP attribution/authorization/
+  cadence for this claim, in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim
+  keeper cadence/pay, and WP6 on-chain rolls at the
+  2026-12-22 maturity. 10 new tests (7 insurance,
+  3 composed); amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  28 + 27 + 12 + 12 + 52 + 18 = 274 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.
