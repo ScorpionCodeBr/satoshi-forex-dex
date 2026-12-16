@@ -711,6 +711,50 @@ sats). The payout math is scale-invariant (verified in
   channel under the same envelope binding -- no peer discovery,
   no clock synchronisation, one envelope per client connection.
   Remaining: the fee-split/A/range decisions. 11 new tests.
+- Phase 2 authenticated bulletin board (2026-12-16):
+  transport broadcast meant "addressed to all", not Byzantine
+  agreement -- a dealer could show different commitments to
+  different subsets, and equivocation evidence existed only
+  for an operator who received both versions, the common-view
+  assumption the DKG/resharing inherited. New
+  `prototype/oracle/bulletin_board.py` removes it for posted
+  rounds: an append-only hash-chained board bound to the
+  pinned roster and a caller context (the DKG session), each
+  entry signed by the author's roster identity key over
+  domain-separated canonical JSON binding roster, context,
+  sequence, author, write-once slot, payload and the previous
+  entry hash, the first entry chaining to the board id.
+  Identical re-post is idempotent; a conflicting post to the
+  same slot is refused and yields both signed entries as
+  equivocation evidence verifiable from the pinned roster
+  alone (a different author's conflict is slot squatting,
+  refused the same way, not equivocation). Snapshots are
+  portable JSON re-verified entry by entry on import --
+  forged, tampered, reordered or dropped-entry snapshots
+  fail -- and `check_common_view` compares two snapshots,
+  naming the first divergent sequence of a fork while
+  prefix-compatible views pass. Wired into the DKG commitment
+  round behind an optional caller-supplied board (no board,
+  byte-for-byte the old behaviour): the dealer posts before
+  the envelope is sent, a recipient accepts a commitment
+  envelope only when it matches the board entry for that
+  dealer's slot, a conflicting pre-posted entry aborts the
+  broadcast and disqualifies on the signed evidence, an
+  unposted commitment is not recorded and is missing at the
+  phase deadline, and a split-view dealer is caught by every
+  board holder, not only by one who received both envelopes;
+  an honest board round finalizes the DKG. Complaints and
+  responses are not board-posted yet. Honest limits:
+  in-process emulation, no consensus, board operator,
+  availability, replication or deadlines invented -- the
+  caller syncs the board before delivering envelopes
+  (post-before-delivery), withholding stays possible as
+  absence, forking stays possible and is detectable only by
+  comparing snapshots between operators, payloads are public
+  by design (never a private share), and a real replicated
+  board run by mutually distrusting operators is a post-v1.0
+  deployment limit. Remaining: the fee-split/A/range
+  decisions. 13 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

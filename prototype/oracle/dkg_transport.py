@@ -42,6 +42,23 @@
 # slot, different signed bytes) disqualify that sender as dealer
 # on signed evidence any operator who sees both can check.
 #
+# With a caller-supplied bulletin board (bulletin_board.py,
+# context = this session), the commitment round additionally
+# removes the common-view assumption for commitments: the
+# dealer posts its commitment to the board before the envelope
+# is sent, and a recipient accepts a commitment envelope only
+# when it matches the board entry for that dealer's
+# write-once slot. A conflicting pre-posted entry, or an
+# envelope that differs from the board entry, disqualifies
+# the dealer on signed evidence every board holder can check,
+# not only an operator who received both envelopes; an
+# envelope with no board entry is not recorded (the caller
+# syncs the board before delivering envelopes -- post-before-
+# delivery is the contract), so the dealer is missing at the
+# phase deadline. Without a board, behaviour is exactly the
+# addressed-to-all semantics below. Complaints and responses
+# are not board-posted yet.
+#
 # Honest limits: absence cannot be proven. A missing commitment,
 # share, complaint or response at a phase deadline is
 # indistinguishable from a relay that dropped or delayed it, so
@@ -56,9 +73,12 @@
 # operator before its phase deadline, and a relay that drops a
 # broadcast to a subset makes views diverge (different qualified
 # sets, or an honest operator that cannot finalize) rather than
-# silently agreeing on a wrong key; equivocation evidence only
-# disqualifies for operators who actually receive both
-# envelopes. Joint-Feldman selective-abort key bias remains (not
+# silently agreeing on a wrong key; without a board,
+# equivocation evidence only disqualifies for operators who
+# actually receive both envelopes, and with one, a board
+# that withholds or forks is detectable only by comparing
+# snapshots between operators (bulletin_board.py states
+# those limits). Joint-Feldman selective-abort key bias remains (not
 # GJKR, group key not claimed uniform), identity keys are
 # long-term with no rotation defined, and the transport crypto
 # is prototype-grade pure Python over an unspecified carrier --
@@ -68,7 +88,7 @@
 
 import json
 
-from . import frost, transport
+from . import bulletin_board, frost, transport
 from .bip340 import _N, _P, _bytes_from_int, _has_even_y, _lift_x
 
 PHASE_COMMITMENT = 1
@@ -86,6 +106,16 @@ _KIND_PHASE = {
 
 class DkgTransportError(frost.FrostError):
     pass
+
+
+def commitment_slot(dealer):
+    """Write-once bulletin-board slot for one dealer's commitment.
+
+    The board context is the DKG session, which already binds
+    roster, purpose and tier/event, so the slot only names the
+    round and the dealer whose identity key must sign it.
+    """
+    return f"dkg_commitment:{dealer}"
 
 
 def _canonical(obj) -> bytes:
@@ -177,7 +207,7 @@ class DkgOperator:
     """
 
     def __init__(self, roster, session, operator_id, identity_secret,
-                 threshold, *, coeffs=None):
+                 threshold, *, coeffs=None, board=None):
         participants = len(roster.pubkeys)
         if sorted(roster.pubkeys) != list(range(1, participants + 1)):
             raise DkgTransportError(
@@ -198,6 +228,19 @@ class DkgOperator:
         self.threshold = threshold
         self.participants = participants
         self._coeffs = [c % _N for c in coeffs]
+        if board is not None:
+            if not isinstance(board, bulletin_board.BulletinBoard) \
+                    or board.roster.roster_id != roster.roster_id \
+                    or board.context != session:
+                raise DkgTransportError(
+                    "bulletin board must be bound to this roster "
+                    "and session (board context is the session id)")
+        self._board = board
+        # Retained only to sign this operator's own board
+        # post; without a board the secret stays inside the
+        # transport sender/inbox as before.
+        self._identity_secret = (bytes(identity_secret)
+                                 if board is not None else None)
         self._sender = transport.Sender(
             roster, session, operator_id, identity_secret)
         self._inbox = transport.Inbox(
@@ -320,11 +363,109 @@ class DkgOperator:
             "pok": {"r": _encode_point(r_point),
                     "s": _encode_scalar(s)},
         })
+        if self._board is not None:
+            self._post_commitment_to_board(payload)
         env = self._sender.send("dkg_commitment", transport.BROADCAST,
                                 payload, phase=PHASE_COMMITMENT)
         self._record_commitment(self.operator_id, payload,
                                 transport.envelope_hash(env))
         return env
+
+    def _post_commitment_to_board(self, payload):
+        # Post before the envelope exists, so a recipient
+        # holding this board view can judge the envelope
+        # against the standing entry. A conflicting pre-posted
+        # entry aborts this broadcast: signed by this dealer,
+        # it is equivocation evidence and disqualifies the
+        # dealer here as it will for every board holder;
+        # signed by another operator, it is slot squatting --
+        # the squatter is disqualified on the same evidence
+        # and this dealer still cannot post, so the round
+        # proceeds without its commitment rather than with an
+        # unposted one.
+        try:
+            self._board.post(self.operator_id,
+                             commitment_slot(self.operator_id),
+                             payload, self._identity_secret)
+        except bulletin_board.SlotConflictError as exc:
+            evidence = exc.evidence
+            self.equivocations.append({
+                "sender": evidence["first"]["author"],
+                "kind": "dkg_commitment",
+                "first": bulletin_board.entry_hash(
+                    evidence["first"]),
+                "second": bulletin_board.entry_hash(
+                    evidence["second"]),
+                "board_evidence": evidence})
+            if evidence["first"]["author"] == self.operator_id:
+                self._disqualify(
+                    self.operator_id,
+                    "equivocating commitment broadcasts "
+                    "(bulletin board evidence)")
+                raise DkgTransportError(
+                    "commitment slot already holds a different "
+                    "commitment signed by this dealer; broadcast "
+                    "aborted on bulletin-board equivocation "
+                    "evidence") from exc
+            self._disqualify(
+                evidence["first"]["author"],
+                "squatted another dealer's commitment slot "
+                "(bulletin board evidence)")
+            raise DkgTransportError(
+                "commitment slot was squatted by another "
+                "operator; broadcast aborted, no unposted "
+                "commitment is sent") from exc
+
+    def _check_commitment_board(self, dealer, payload, env_hash):
+        # Board-mode acceptance gate for a received commitment
+        # envelope. Returns None when the envelope may be
+        # recorded normally, else the receive() status to
+        # report. Nothing here weakens the no-board checks:
+        # a matching envelope still goes through
+        # _record_commitment exactly as before.
+        entry = self._board.get(commitment_slot(dealer))
+        if entry is None:
+            # Post-before-delivery is the contract; an
+            # unposted commitment is not recorded, so the
+            # dealer is missing at the phase deadline. A
+            # redelivery after the board syncs is an inbox
+            # duplicate and does not resurrect it.
+            return "unposted"
+        if entry["author"] != dealer:
+            self.equivocations.append({
+                "sender": entry["author"],
+                "kind": "dkg_commitment",
+                "first": bulletin_board.entry_hash(entry),
+                "second": env_hash,
+                "board_entry": entry})
+            self._disqualify(
+                entry["author"],
+                "squatted another dealer's commitment slot "
+                "(bulletin board evidence)")
+            return "ignored"
+        if entry["payload"] != payload.hex():
+            # The board entry stands as the first-seen
+            # commitment (mirroring the two-envelope
+            # equivocation path); the differing envelope is
+            # signed evidence against the dealer for every
+            # board holder, including one who never receives
+            # the other version.
+            self.equivocations.append({
+                "sender": dealer, "kind": "dkg_commitment",
+                "first": bulletin_board.entry_hash(entry),
+                "second": env_hash,
+                "board_entry": entry})
+            self._disqualify(
+                dealer,
+                "commitment envelope differs from bulletin "
+                "board entry (equivocation evidence)")
+            if ("dkg_commitment", dealer) \
+                    not in self._broadcast_hash:
+                self._record_commitment(
+                    dealer, bytes.fromhex(entry["payload"]),
+                    bulletin_board.entry_hash(entry))
+            return "equivocation"
+        return None
 
     def _record_commitment(self, dealer, payload, env_hash):
         slot = ("dkg_commitment", dealer)
@@ -677,7 +818,9 @@ class DkgOperator:
         """Take delivery of one envelope through the inbox.
 
         Returns {"status": ..., "kind": ..., "sender": ...} with
-        status accepted/duplicate/ignored/equivocation.
+        status accepted/duplicate/ignored/equivocation (plus
+        unposted in bulletin-board mode: a commitment
+        envelope with no matching board entry yet).
         TransportError propagates for anything unverifiable
         (forgery, tampering, replay across sessions/tiers,
         envelope addressed to another operator) and changes no
@@ -710,6 +853,12 @@ class DkgOperator:
                     "sender": sender}
         env_hash = transport.envelope_hash(env)
         if kind == "dkg_commitment":
+            if self._board is not None:
+                gated = self._check_commitment_board(
+                    sender, got["payload"], env_hash)
+                if gated is not None:
+                    return {"status": gated, "kind": kind,
+                            "sender": sender}
             status = self._record_commitment(
                 sender, got["payload"], env_hash)
         elif kind == "dkg_share":

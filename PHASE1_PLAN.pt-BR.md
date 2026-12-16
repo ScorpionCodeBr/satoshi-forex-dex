@@ -801,6 +801,54 @@ escala (verificado no `simulate.py`); só os valores mudam.
   envelope -- sem descoberta de pares, sem sincronização de
   relógio, um envelope por conexão de cliente. Resta: as
   decisões de divisão de taxas/A/faixa. 11 testes novos.
+- Fase 2 quadro de avisos autenticado (2026-12-16): o
+  broadcast do transporte significava "endereçado a todos",
+  não acordo bizantino -- um dealer podia mostrar
+  compromissos diferentes a subconjuntos diferentes, e a
+  evidência de equivocação só existia para o operador que
+  recebesse as duas versões, a suposição de visão comum que
+  o DKG/resharing herdava. O novo
+  `prototype/oracle/bulletin_board.py` a remove para as
+  rodadas postadas: um quadro append-only encadeado por hash,
+  vinculado ao roster fixado e a um contexto do chamador (a
+  sessão do DKG), cada entrada assinada pela chave de
+  identidade do autor no roster sobre JSON canônico com
+  separação de domínio vinculando roster, contexto,
+  sequência, autor, slot write-once, payload e o hash da
+  entrada anterior, a primeira entrada encadeando no id do
+  quadro. Repostagem idêntica é idempotente; postagem
+  conflitante no mesmo slot é recusada e produz as duas
+  entradas assinadas como evidência de equivocação
+  verificável só a partir do roster fixado (conflito de outro
+  autor é ocupação indevida de slot, recusada do mesmo modo,
+  não equivocação). Snapshots são JSON portátil reverificado
+  entrada a entrada na importação -- snapshots forjados,
+  adulterados, reordenados ou com entrada removida falham --
+  e `check_common_view` compara dois snapshots, nomeando a
+  primeira sequência divergente de um fork, enquanto visões
+  compatíveis por prefixo passam. Ligado à rodada de
+  compromissos do DKG atrás de um quadro opcional fornecido
+  pelo chamador (sem quadro, o comportamento antigo byte a
+  byte): o dealer posta antes de o envelope ser enviado, o
+  receptor aceita um envelope de compromisso só quando ele
+  confere com a entrada do quadro para o slot daquele dealer,
+  uma entrada conflitante pré-postada aborta o broadcast e
+  desqualifica sobre a evidência assinada, um compromisso não
+  postado não é registrado e está ausente no prazo da fase, e
+  um dealer de visão dividida é pego por todo detentor do
+  quadro, não só por quem recebeu os dois envelopes; uma
+  rodada honesta com quadro finaliza o DKG. Reclamações e
+  respostas ainda não são postadas no quadro. Limites
+  honestos: emulação em um processo, sem consenso, operador
+  do quadro, disponibilidade, replicação ou prazos
+  inventados -- o chamador sincroniza o quadro antes de
+  entregar envelopes (postar antes de entregar), a retenção
+  segue possível como ausência, o fork segue possível e só é
+  detectável comparando snapshots entre operadores, payloads
+  são públicos por desenho (nunca uma share privada), e um
+  quadro real replicado, operado por partes que desconfiam
+  umas das outras, é limite de implantação pós-v1.0. Resta:
+  as decisões de divisão de taxas/A/faixa. 13 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
