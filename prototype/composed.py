@@ -60,12 +60,16 @@
 #   route is unchanged and its swap fee stays in the pool,
 #   allocated on the decided split as claims (DECISIONS.md
 #   section 8): the LP slice is paid out only on an LP fee
-#   claim through here (below), the insurance/protocol
-#   slices stay outstanding, and none of it is routed to
-#   the insurance keeper. The pool is optional: without
-#   one there is no router and
-#   swap/quote_swap/open_pool/recentre_pool
-#   refuse, while every other operation is exactly the
+#   claim through here (below), the insurance slice only
+#   on an insurance fee claim through here (below; in
+#   kind to insurance-fund custody, never routed to or
+#   credited in the insurance keeper -- converting it
+#   into the sats-denominated fund is not designed), the
+#   protocol slice is 0% decided and stays outstanding
+#   at zero with no claim mechanism. The pool is
+#   optional: without one there is no router and
+#   swap/quote_swap/open_pool/recentre_pool refuse, while
+#   every other operation is exactly the
 #   insurance + auto-roll composition. A handed-in pool
 #   must be unopened with an empty journal (composition
 #   starts clean, below); open it through open_pool
@@ -75,26 +79,32 @@
 #   booking and journal entry is evidenced here. An
 #   unopened pool still routes: the AMM refuses and the
 #   backstop executes (section 4.1). LP deposit/withdraw
-#   and the LP fee claim are exposed here too
-#   (deposit_pool/withdraw_pool/claim_pool_lp_fees, plus
-#   the optional genesis_lp_holder on open_pool and the LP
+#   and both fee claims are exposed here too
+#   (deposit_pool/withdraw_pool/claim_pool_lp_fees/
+#   claim_pool_insurance_fees, plus the optional
+#   genesis_lp_holder on open_pool and the LP/insurance
 #   accessors), delegating to the bound layer unchanged
 #   and journaled here by slice like every other subsystem
 #   transition, so an LP transition or fee claim inside a
 #   composed system is evidenced rather than a bypass
 #   that fails replay; the router still deliberately does
-#   not expose LP transitions or the claim (bound_amm.py
+#   not expose LP transitions or the claims (bound_amm.py
 #   header: no route to choose, a router entry would
 #   duplicate the evidence). Withdraw pays the
 #   proportional reserve slice and never fees; the accrued
 #   LP fee claim is separate and claim_pool_lp_fees pays
 #   it in kind (amm.py/bound_amm.py accrual and payout,
-#   delegated unchanged, claimable after a full exit),
-#   while the insurance/protocol slices still have no
-#   payout designed and stay outstanding. No LP or claim
-#   breaker gate is invented either, for the bound
-#   layer's stated reasons (a claim only pays fees already
-#   accrued, so refusing it would trap earned fees);
+#   delegated unchanged, claimable after a full exit), and
+#   claim_pool_insurance_fees pays the outstanding
+#   insurance allocation in kind to insurance-fund
+#   custody (the caller receives nothing, so no caller
+#   authorization is invented or needed; crediting the
+#   sats-denominated insurance.py fund is not designed),
+#   while the protocol slice is 0% decided and has no
+#   claim mechanism. No LP or claim breaker gate is
+#   invented either, for the bound layer's stated reasons
+#   (a claim only pays fees already accrued, so refusing
+#   it would trap earned fees -- the fund's included);
 #   whether swaps (and then LP transitions and claims)
 #   pause during a breaker stays the owner's undecided
 #   question. The swap's input vault must be tracked
@@ -263,17 +273,23 @@
 # redeem, roll or roll-check, a retained auto-roll
 # reference to watch, unwatch or step, a retained pool
 # reference to open, re-centre, swap, deposit, withdraw
-# or claim LP fees, or a retained forwards-book
-# reference to open, check, settle or roll a forward,
-# bypasses the composition and the state then fails to
-# load, exactly as bypassing any keeper alone did. The
-# fee split and A/range genesis defaults are the council
-# decision recorded in DECISIONS.md section 8 (amm.py),
-# mirrored here, not invented; LP shares and the LP fee
-# claim are the pool's (amm.py/bound_amm.py), exposed
-# here unchanged, and no insurance/protocol payout, pool
-# closure, swap-pause-in-breaker rule, roll/keeper fee,
-# premium model or forward-points model is invented.
+# or claim LP or insurance fees, or a retained
+# forwards-book reference to open, check, settle or roll
+# a forward, bypasses the composition and the state then
+# fails to load, exactly as bypassing any keeper alone
+# did. The fee split and A/range genesis defaults are
+# the council decision recorded in DECISIONS.md
+# section 8 (amm.py), mirrored here, not invented; LP
+# shares and both fee claims are the pool's
+# (amm.py/bound_amm.py), exposed here unchanged, the
+# insurance payout leaves in kind and its conversion
+# into / crediting of the sats-denominated insurance.py
+# fund is not designed, the protocol slice is 0%
+# decided with no claim mechanism, who triggers the
+# insurance claim in production (keeper cadence and
+# pay) is unspecified, and no pool closure,
+# swap-pause-in-breaker rule, roll/keeper fee, premium
+# model or forward-points model is invented.
 # EUR/USD only, width frozen. Signet/test design only: no
 # mainnet, no token, no real funds.
 
@@ -360,6 +376,13 @@ _BASE_FIELDS = {
                            "holder_shares", "total_shares",
                            "bound_journal_seq", "entry_hash"}
     | _RANGES | _ROUTER_RANGES,
+    "pool_claim_insurance_fees": {
+        "seq", "prev_hash", "kind", "base_payout_cents",
+        "quote_payout_cents",
+        "base_insurance_allocation_cents",
+        "quote_insurance_allocation_cents",
+        "bound_journal_seq", "entry_hash"}
+    | _RANGES | _ROUTER_RANGES,
     "pool_recentre": {"seq", "prev_hash", "kind", "round_hash",
                       "now", "stress_fired", "breaker_active",
                       "booking_seq", "applied", "failures",
@@ -435,7 +458,8 @@ _BASE_FIELDS = {
 # serializes exactly as before those slices.
 _ROUTER_KINDS = {"pool_open", "pool_recentre", "swap",
                  "pool_deposit", "pool_withdraw",
-                 "pool_claim_lp_fees"}
+                 "pool_claim_lp_fees",
+                 "pool_claim_insurance_fees"}
 _FORWARD_KINDS = {"forward_open", "forward_check",
                   "forward_settle", "forward_roll"}
 
@@ -627,8 +651,8 @@ class ComposedKeeper:
 
     def pool_fee_balances(self):
         """AMM swap fees accumulated in the pool (allocated
-        on the decided split, header; the LP slice leaves
-        only on an LP fee claim)."""
+        on the decided split, header; the LP and insurance
+        slices leave only on their fee claims)."""
         self._require_router("reading pool fees")
         try:
             return self._router.bound_amm.fee_balances
@@ -691,8 +715,8 @@ class ComposedKeeper:
 
     def pool_fee_claim_balances(self):
         """Paid/outstanding view of the pool's decided fee
-        split (bound_amm.py); the insurance/protocol payout
-        is still not designed."""
+        split (bound_amm.py); the protocol slice is 0%
+        decided and has no claim mechanism."""
         try:
             return self._pool_lp(
                 "reading pool fees").fee_claim_balances
@@ -707,6 +731,16 @@ class ComposedKeeper:
             return self._pool_lp(
                 "reading pool LP fee claims").lp_claimable(
                     holder)
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_insurance_claimable(self):
+        """{currency: cents} claim_pool_insurance_fees
+        would pay now (bound_amm.py)."""
+        try:
+            return self._pool_lp(
+                "reading pool insurance fee claims"
+            ).insurance_claimable
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 
@@ -1104,6 +1138,37 @@ class ComposedKeeper:
             "quote_payout_cents": result.quote_payout_cents,
             "holder_shares": result.holder_shares,
             "total_shares": result.total_shares,
+            "bound_journal_seq": result.journal_seq})
+        return result
+
+    def claim_pool_insurance_fees(self):
+        """Pay the pool's outstanding insurance allocation
+        in kind per currency (bound_amm.py, delegated
+        unchanged). The caller receives nothing -- the
+        payout is to the insurance fund, so no caller
+        authorization is invented or needed -- and it is
+        not routed to or credited in the insurance keeper
+        (header). Returns the bound layer's
+        ClaimInsuranceFeesResult. Zero outstanding, a
+        second claim after payout, or an unopened/absent
+        pool raises ComposedError and mutates and records
+        nothing; no round is presented, so nothing books.
+        No breaker gate is invented here (header)."""
+        bound = self._require_router(
+            "claiming pool insurance fees").bound_amm
+        before = self._lens()
+        try:
+            result = bound.claim_insurance_fees()
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+        self._append(before, {
+            "kind": "pool_claim_insurance_fees",
+            "base_payout_cents": result.base_payout_cents,
+            "quote_payout_cents": result.quote_payout_cents,
+            "base_insurance_allocation_cents":
+                result.base_insurance_allocation_cents,
+            "quote_insurance_allocation_cents":
+                result.quote_insurance_allocation_cents,
             "bound_journal_seq": result.journal_seq})
         return result
 
@@ -2295,6 +2360,15 @@ class ComposedKeeper:
             ("holder", "base_payout_cents",
              "quote_payout_cents", "holder_shares",
              "total_shares"))
+
+    def _check_pool_claim_insurance_fees(
+            self, entry, slices, bookings, bound_bookings,
+            tracked, watched, pool):
+        self._check_pool_lp(
+            entry, slices, pool, "claim_insurance_fees",
+            ("base_payout_cents", "quote_payout_cents",
+             "base_insurance_allocation_cents",
+             "quote_insurance_allocation_cents"))
 
     def _check_swap(self, entry, slices, bookings,
                     bound_bookings, tracked, watched, pool):

@@ -45,9 +45,13 @@
 #   sum, rounding remainder to the insurance fund); the
 #   recentre rounding dust in the fee balance is not a swap
 #   fee and stays unallocated. The LP slice is paid out at
-#   pool level (claim_lp_fees, below); the insurance and
-#   protocol slices have no payout designed yet and stay
-#   in the pool as outstanding claims (fee_claim_balances).
+#   pool level (claim_lp_fees, below) and so is the
+#   insurance slice (claim_insurance_fees, below); the
+#   protocol slice is 0% by the same decision, so it has
+#   no claim mechanism -- one would always refuse -- and
+#   stays an outstanding balance of zero until a nonzero
+#   protocol budget is decided, whose payout would then
+#   be a later slice (fee_claim_balances).
 #   All balances and amounts are integer cents; outputs
 #   floor in the pool's favour and never exceed
 #   reserves. A leg that would take input and pay zero cents
@@ -109,19 +113,52 @@
 #   and the recentre dust are untouched -- journaled as a
 #   claim_lp_fees entry. An unknown holder, or a known
 #   holder whose total claimable is zero, refuses whole
-#   and mutates and journals nothing. Conservation, per
-#   currency at all times: fee balance = unallocated
-#   recentre dust + insurance allocation + protocol
-#   allocation + LP allocation - LP paid; accumulator
+#   and mutates and journals nothing. Accumulator
 #   rounding dust stays inside LP outstanding, never
 #   created or lost. This is the pool-level mechanism;
 #   bound_amm.py exposes it as claim_lp_fees and the
 #   composed keeper as claim_pool_lp_fees, delegating
 #   unchanged and journaling by mirror/slice (the router
 #   deliberately does not expose it -- no route to
-#   choose), while any insurance/protocol payout is still
-#   a named later slice, and no new economics is decided
-#   here -- the split itself is DECISIONS.md section 8.
+#   choose), and no new economics is decided here -- the
+#   split itself is DECISIONS.md section 8.
+# - Insurance fee claims: claim_insurance_fees() pays the
+#   outstanding insurance allocation -- the cumulative
+#   split insurance minus insurance already paid, per
+#   currency -- in kind (cents of each SAT currency),
+#   reducing the fee balances by exactly the payout; the
+#   LP slice, the protocol slice and the recentre dust
+#   are untouched. It is journaled as a
+#   claim_insurance_fees entry recording the payouts, the
+#   cumulative insurance allocation they were computed
+#   from and the post fee balances, which replay
+#   recomputes exactly. Zero outstanding in both
+#   currencies refuses whole and mutates and journals
+#   nothing, so a second claim refuses until new swap
+#   fees accrue (split rounding gives the insurance fund
+#   the remainder, so even a 1-cent cumulative fee yields
+#   a positive insurance allocation -- split_fee_amount
+#   exactly, no threshold invented). The caller receives
+#   nothing: the payout is to the insurance fund, so no
+#   caller authorization is invented or needed -- anyone
+#   may trigger it and no one can divert it, because the
+#   amount and destination are fixed by the split.
+#   bound_amm.py exposes it as claim_insurance_fees and
+#   the composed keeper as claim_pool_insurance_fees,
+#   delegating unchanged and journaling by mirror/slice;
+#   the router deliberately does not expose it either
+#   (no route to choose). Honest limit: the payout leaves
+#   the pool in kind to insurance-fund custody;
+#   converting it into, or crediting it to, the
+#   sats-denominated per-currency fund in insurance.py
+#   is NOT designed -- the units differ and no price is
+#   invented here -- and remains a named later slice, as
+#   does who triggers the claim in production (keeper
+#   cadence and pay, unspecified, like the recentre
+#   keeper). Conservation, per currency at all times:
+#   fee balance = unallocated recentre dust + insurance
+#   allocation - insurance paid + protocol allocation
+#   + LP allocation - LP paid.
 # - recentre(new rate) is the explicit re-centring action
 #   (bound_amm.py supplies the rate from a booked round): the
 #   CL range re-centres on the new oracle rate (the stableswap
@@ -170,8 +207,8 @@
 # The journal is self-contained evidence like engine.py's:
 # a genesis entry records every constructor term (the genesis
 # LP holder, null when locked, and the genesis share count),
-# each applied swap/recentre/deposit/withdraw/claim_lp_fees
-# is hash-chained with its inputs, every amount
+# each applied swap/recentre/deposit/withdraw/claim_lp_fees/
+# claim_insurance_fees is hash-chained with its inputs, every amount
 # and the post-state reserves and fee balances, and from_dict
 # replays the journal recomputing every amount from the
 # genesis terms -- a forged amount or fee fails to load even
@@ -189,13 +226,19 @@
 # decided major-pair genesis defaults (DECISIONS.md
 # section 8), not measured optima; the fee split allocates
 # swap fees 80/20/0 (LP/insurance/protocol), the LP slice
-# is claimable through claim_lp_fees above and through
-# the bound layer and composed keeper, the
-# insurance/protocol slices have no payout designed and
-# stay outstanding, the locked genesis portion of LP
+# is claimable through claim_lp_fees and the insurance
+# slice through claim_insurance_fees, both above and
+# through the bound layer and composed keeper, the
+# protocol slice is 0% decided and has no claim
+# mechanism (a nonzero budget's payout is a later
+# slice), the insurance payout leaves in kind and its
+# conversion into / crediting of the sats-denominated
+# insurance.py fund is not designed, the locked genesis
+# portion of LP
 # fees accrues to nobody and stays stranded in the fee
 # balance, and withdraw does not pay fees; LP
-# deposit/withdraw and the LP fee claim are exposed
+# deposit/withdraw, the LP fee claim and the insurance
+# fee claim are exposed
 # through bound_amm.py, the pool-owning layer, and
 # through the composed keeper (the router routes swaps
 # only and deliberately does not expose them), with no
@@ -404,10 +447,17 @@ _CLAIM_LP_FEES_FIELDS = {"seq", "prev_hash", "kind", "holder",
                          "quote_payout_cents", "holder_shares",
                          "total_shares", "fee_base_cents",
                          "fee_quote_cents", "entry_hash"}
+_CLAIM_INSURANCE_FEES_FIELDS = {
+    "seq", "prev_hash", "kind", "base_payout_cents",
+    "quote_payout_cents", "base_insurance_allocation_cents",
+    "quote_insurance_allocation_cents", "fee_base_cents",
+    "fee_quote_cents", "entry_hash"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "swap": _SWAP_FIELDS,
            "recentre": _RECENTRE_FIELDS, "deposit": _DEPOSIT_FIELDS,
            "withdraw": _WITHDRAW_FIELDS,
-           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS}
+           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS,
+           "claim_insurance_fees":
+               _CLAIM_INSURANCE_FEES_FIELDS}
 
 
 class AmmError(Exception):
@@ -541,6 +591,7 @@ class HybridAmm:
         # so the accrued claim stays claimable.
         self._lp_fee_per_share = [0, 0]
         self._lp_fees_paid = [0, 0]
+        self._insurance_fees_paid = [0, 0]
         self._lp_claimable_stored = {}
         self._lp_reward_debt = {}
         if genesis_lp_holder is not None:
@@ -609,8 +660,8 @@ class HybridAmm:
         allocation of the cumulative swap fees on the
         decided split (DECISIONS.md section 8). Derived
         from the journaled fee totals, so replay recomputes
-        it. Cumulative means paid LP claims are not
-        subtracted here; fee_claim_balances is the
+        it. Cumulative means paid LP/insurance claims are
+        not subtracted here; fee_claim_balances is the
         paid/outstanding view (module header)."""
         return {currency: split_fee_amount(total)
                 for currency, total
@@ -648,16 +699,20 @@ class HybridAmm:
     @property
     def fee_claim_balances(self):
         """{currency: {lp_paid, lp_outstanding,
-        insurance_outstanding, protocol_outstanding}}: the
-        paid/outstanding view of the fee split. lp_paid is
-        what claim_lp_fees has paid out in that currency;
-        lp_outstanding is the cumulative LP allocation
-        minus lp_paid (it includes every holder's unclaimed
-        accrual, the stranded locked-genesis portion and
-        accumulator rounding dust); the insurance and
-        protocol outstanding balances are their cumulative
-        allocations, since no payout is designed for them
-        yet (module header)."""
+        insurance_paid, insurance_outstanding,
+        protocol_outstanding}}: the paid/outstanding view
+        of the fee split. lp_paid is what claim_lp_fees
+        has paid out in that currency; lp_outstanding is
+        the cumulative LP allocation minus lp_paid (it
+        includes every holder's unclaimed accrual, the
+        stranded locked-genesis portion and accumulator
+        rounding dust); insurance_paid is what
+        claim_insurance_fees has paid out and
+        insurance_outstanding the cumulative insurance
+        allocation minus insurance_paid; the protocol
+        outstanding balance is its cumulative allocation
+        (0% decided, no claim mechanism -- module
+        header)."""
         balances = {}
         for currency, split in self.fee_split_balances.items():
             idx = 0 if currency == self._base_currency else 1
@@ -665,9 +720,22 @@ class HybridAmm:
                 "lp_paid": self._lp_fees_paid[idx],
                 "lp_outstanding":
                     split["lp"] - self._lp_fees_paid[idx],
-                "insurance_outstanding": split["insurance"],
+                "insurance_paid":
+                    self._insurance_fees_paid[idx],
+                "insurance_outstanding":
+                    split["insurance"]
+                    - self._insurance_fees_paid[idx],
                 "protocol_outstanding": split["protocol"]}
         return balances
+
+    @property
+    def insurance_claimable(self):
+        """{currency: cents} claim_insurance_fees would pay
+        now: the cumulative insurance allocation minus
+        insurance already paid, per currency."""
+        return {currency: claims["insurance_outstanding"]
+                for currency, claims
+                in self.fee_claim_balances.items()}
 
     def lp_claimable(self, holder):
         """{currency: cents} the holder could claim now:
@@ -1161,6 +1229,48 @@ class HybridAmm:
             "fee_quote_cents": self._fees[1]})
         return payout[0], payout[1]
 
+    # -- insurance fee claims ------------------------------------------
+
+    def claim_insurance_fees(self):
+        """Pay the outstanding insurance allocation in kind;
+        return (base_cents, quote_cents). The payout is
+        the cumulative split insurance minus insurance
+        already paid, per currency; the fee balances drop
+        by exactly the payout -- the LP slice, the
+        protocol slice and the recentre dust are untouched
+        -- and the claim is journaled with the cumulative
+        allocation it was computed from (module header).
+        The caller receives nothing: the payout is to the
+        insurance fund, so no caller authorization is
+        invented or needed. Zero outstanding in both
+        currencies refuses whole and mutates and journals
+        nothing, so a second claim refuses until new swap
+        fees accrue. The payout leaves the pool in kind to
+        insurance-fund custody; crediting the
+        sats-denominated insurance.py fund is not designed
+        here (module header)."""
+        allocation = [split_fee_amount(total)["insurance"]
+                      for total in self._swap_fees]
+        payout = [allocation[idx]
+                  - self._insurance_fees_paid[idx]
+                  for idx in (0, 1)]
+        if payout == [0, 0]:
+            raise AmmError(
+                "no insurance fees outstanding; refusing the "
+                "zero claim whole")
+        for idx in (0, 1):
+            self._fees[idx] -= payout[idx]
+            self._insurance_fees_paid[idx] += payout[idx]
+        self._append({
+            "kind": "claim_insurance_fees",
+            "base_payout_cents": payout[0],
+            "quote_payout_cents": payout[1],
+            "base_insurance_allocation_cents": allocation[0],
+            "quote_insurance_allocation_cents": allocation[1],
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+        return payout[0], payout[1]
+
     @staticmethod
     def _check_rate(rate_num, rate_den):
         if not _is_int(rate_num) or rate_num <= 0 \
@@ -1310,6 +1420,8 @@ class HybridAmm:
                 self.withdraw(entry["holder"], entry["shares"])
             elif entry["kind"] == "claim_lp_fees":
                 self.claim_lp_fees(entry["holder"])
+            elif entry["kind"] == "claim_insurance_fees":
+                self.claim_insurance_fees()
             else:
                 self._check_rate(entry["new_rate_num"],
                                  entry["new_rate_den"])

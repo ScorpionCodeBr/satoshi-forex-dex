@@ -42,7 +42,11 @@
 #   fees from flow that never used the pool -- recorded as
 #   decided, with the adversarial objection in section 7.
 #   AMM swap fees are NOT routed to the fund here; the pool
-#   allocates its own insurance claim in amm.py.
+#   allocates its own insurance claim in amm.py and pays
+#   it out in kind on claim_insurance_fees, to
+#   insurance-fund custody -- converting that payout into
+#   or crediting it to this sats-denominated fund is not
+#   designed (units differ, no price invented).
 # - Protocol roll fee (DECISIONS.md section 5, decided
 #   2026-12-15): 1 bp of the successor collateral per side,
 #   paid by the user side, split floor-50% to that

@@ -95,10 +95,21 @@
 #   pool unchanged, mirroring the pool entry into this
 #   journal, BoundAmmError on refusal mutating and
 #   journaling nothing, lp_claimable / fee_claim_balances
-#   as the read views. The insurance and protocol slices
-#   still have no payout designed and stay outstanding.
+#   as the read views. The insurance slice's payout is
+#   designed at pool level too (amm.py
+#   claim_insurance_fees: outstanding cumulative split
+#   insurance paid in kind, caller receives nothing so
+#   no caller authorization is invented or needed), and
+#   claim_insurance_fees() here exposes it the same way,
+#   with insurance_claimable as its read view; the
+#   payout leaves the pool in kind to insurance-fund
+#   custody and crediting the sats-denominated
+#   insurance.py fund is not designed (amm.py header).
+#   The protocol slice is 0% decided, so it has no claim
+#   mechanism; a nonzero budget's payout is a later
+#   slice.
 #   The router does not expose deposit/withdraw, and does
-#   not expose the claim either, for the same reason: it
+#   not expose the claims either, for the same reason: it
 #   routes swaps between the pool and the mint/redeem
 #   backstop, and an LP transition or fee claim has no
 #   route to choose, no vault legs and no rounds to book
@@ -115,11 +126,11 @@
 # genesis and each recentre store the booking seq and round
 # hash they consumed plus every pool amount (genesis also
 # records the LP holder, null when locked, and the genesis
-# share count), swaps, LP deposit/withdraw and LP fee
-# claims store every amount, and from_dict re-judges the
-# booking ledger (its own loader re-runs every booking
-# evaluation), replays this journal recomputing the rate
-# from each consumed round and
+# share count), swaps, LP deposit/withdraw and LP and
+# insurance fee claims store every amount, and from_dict
+# re-judges the booking ledger (its own loader re-runs
+# every booking evaluation), replays this journal
+# recomputing the rate from each consumed round and
 # every amount from the pool, requires every booked amm_rate
 # entry to be consumed exactly once (genesis or recentre), and
 # requires the stored pool state to equal the replayed pool --
@@ -143,7 +154,7 @@
 # and says nothing about AMM swaps -- so no pause is invented
 # here; swaps continue at the last booked centre, which is
 # recorded as an open question, not a decision. Deposit,
-# withdraw and the LP fee claim follow the same status
+# withdraw and both fee claims follow the same status
 # quo, deliberately: this layer holds no breaker state
 # (breaker_active is per-booking context for rounds), so
 # pausing LP transitions would mean inventing a new gate
@@ -152,12 +163,13 @@
 # reserves behind exactly the event that makes exit
 # matter, while a deposit only adds reserves priced at the
 # same last booked centre swaps already trade at. No gate
-# is invented for the claim either, for the same reasoning
-# as withdraw: a claim only pays fees already accrued to
-# the holder, so refusing it would trap earned fees behind
-# the breaker without protecting reserves, pricing or
-# anyone else. If the owner later pauses swaps during a
-# breaker, whether LP transitions and claims pause with
+# is invented for the claims either, for the same
+# reasoning as withdraw: a claim only pays fees already
+# accrued (to the holder, or to the insurance fund), so
+# refusing it would trap earned fees behind the breaker
+# without protecting reserves, pricing or anyone else.
+# If the owner later pauses swaps during a breaker,
+# whether LP transitions and claims pause with
 # them is part of that same decision and must be revisited
 # then; nothing here pre-decides it.
 # The fee split (80/20/0 LP/insurance/protocol until the
@@ -168,16 +180,22 @@
 # mirrors them and decides nothing itself. The recentre
 # fees-exceed-cost guard remains open. Fee balances are
 # allocated as claims across deposit/withdraw; the LP
-# slice is paid out on claim_lp_fees, while the
-# insurance/protocol slices have no payout designed and
-# stay outstanding. The composed keeper
-# (composed.py) exposes LP transitions and the LP fee
-# claim through deposit_pool/withdraw_pool/
-# claim_pool_lp_fees (and genesis_lp_holder on
-# open_pool), journaling them by slice like every other
-# subsystem transition; a bound deposit/withdraw/claim
-# made by bypassing it still surfaces in the next
-# composed entry's bound slice and fails its replay.
+# slice is paid out on claim_lp_fees and the insurance
+# slice on claim_insurance_fees (in kind, to
+# insurance-fund custody; crediting the
+# sats-denominated insurance.py fund is not designed),
+# while the protocol slice is 0% decided and has no
+# claim mechanism. Who triggers the insurance claim in
+# production (keeper cadence and pay) is unspecified,
+# like the recentre keeper. The composed keeper
+# (composed.py) exposes LP transitions and both fee
+# claims through deposit_pool/withdraw_pool/
+# claim_pool_lp_fees/claim_pool_insurance_fees (and
+# genesis_lp_holder on open_pool), journaling them by
+# slice like every other subsystem transition; a bound
+# deposit/withdraw/claim made by bypassing it still
+# surfaces in the next composed entry's bound slice and
+# fails its replay.
 # The centre's window. An amm_rate round attests the
 # 5-minute (300s) TWAP whitepaper section 5 specifies for
 # AMM re-centring -- attestation_v2 requires exactly that
@@ -238,9 +256,9 @@ _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "net_out_cents", "cl_base_cents", "cl_quote_cents",
                 "ss_base_cents", "ss_quote_cents", "fee_base_cents",
                 "fee_quote_cents", "pool_journal_seq", "entry_hash"}
-# Deposit/withdraw and the LP fee claim mirror the pool's
-# entry fields (amm.py) plus pool_journal_seq, exactly as
-# swaps do.
+# Deposit/withdraw and the LP and insurance fee claims
+# mirror the pool's entry fields (amm.py) plus
+# pool_journal_seq, exactly as swaps do.
 _DEPOSIT_FIELDS = {"seq", "prev_hash", "kind", "holder",
                    "base_cents", "quote_cents",
                    "cl_base_deposit_cents",
@@ -269,10 +287,17 @@ _CLAIM_LP_FEES_FIELDS = {"seq", "prev_hash", "kind", "holder",
                          "total_shares", "fee_base_cents",
                          "fee_quote_cents", "pool_journal_seq",
                          "entry_hash"}
+_CLAIM_INSURANCE_FEES_FIELDS = {
+    "seq", "prev_hash", "kind", "base_payout_cents",
+    "quote_payout_cents", "base_insurance_allocation_cents",
+    "quote_insurance_allocation_cents", "fee_base_cents",
+    "fee_quote_cents", "pool_journal_seq", "entry_hash"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "recentre": _RECENTRE_FIELDS,
            "swap": _SWAP_FIELDS, "deposit": _DEPOSIT_FIELDS,
            "withdraw": _WITHDRAW_FIELDS,
-           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS}
+           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS,
+           "claim_insurance_fees":
+               _CLAIM_INSURANCE_FEES_FIELDS}
 
 
 class BoundAmmError(Exception):
@@ -338,6 +363,21 @@ class ClaimLpFeesResult:
     quote_payout_cents: int
     holder_shares: int
     total_shares: int
+    journal_seq: int
+    entry: dict
+
+
+@dataclass(frozen=True)
+class ClaimInsuranceFeesResult:
+    """One applied insurance fee claim: the in-kind payout
+    per currency to insurance-fund custody, the cumulative
+    insurance allocation it was computed from, and this
+    layer's journal entry. The caller receives nothing."""
+
+    base_payout_cents: int
+    quote_payout_cents: int
+    base_insurance_allocation_cents: int
+    quote_insurance_allocation_cents: int
     journal_seq: int
     entry: dict
 
@@ -505,9 +545,10 @@ class BoundAmm:
     @property
     def fee_claim_balances(self):
         """Paid/outstanding view of the decided fee split
-        (amm.py): lp_paid / lp_outstanding and the insurance
-        and protocol outstanding balances, whose payout is
-        still not designed."""
+        (amm.py): lp_paid / lp_outstanding, insurance_paid
+        / insurance_outstanding, and the protocol
+        outstanding balance (0% decided, no claim
+        mechanism)."""
         return self._require_pool(
             "reading fees").fee_claim_balances
 
@@ -520,6 +561,13 @@ class BoundAmm:
             return pool.lp_claimable(holder)
         except amm.AmmError as exc:
             raise BoundAmmError(str(exc)) from exc
+
+    @property
+    def insurance_claimable(self):
+        """{currency: cents} claim_insurance_fees would pay
+        now (amm.py)."""
+        return self._require_pool(
+            "reading insurance fee claims").insurance_claimable
 
     # -- genesis / re-centring -----------------------------------------
 
@@ -708,6 +756,40 @@ class BoundAmm:
             journal_seq=entry["seq"],
             entry=copy.deepcopy(entry))
 
+    def claim_insurance_fees(self):
+        """Pay the outstanding insurance allocation in kind
+        per currency (amm.py payout rules, delegated
+        unchanged): the fee balances drop by exactly the
+        payout and the LP slice, protocol slice and
+        recentre dust are untouched. The caller receives
+        nothing -- the payout is to the insurance fund, so
+        no caller authorization is invented or needed --
+        and crediting the sats-denominated insurance.py
+        fund is not designed (header). Returns a
+        ClaimInsuranceFeesResult naming this layer's
+        journal entry. Zero outstanding (including a
+        second claim after payout, until new swap fees
+        accrue) or an unopened pool raises BoundAmmError
+        and mutates and journals nothing -- no round is
+        presented, so nothing books. No breaker gate is
+        invented here (header)."""
+        pool = self._require_pool(
+            "claiming insurance fees from it")
+        try:
+            payout = pool.claim_insurance_fees()
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        entry = self._append_mirrored(pool.journal[-1])
+        return ClaimInsuranceFeesResult(
+            base_payout_cents=payout[0],
+            quote_payout_cents=payout[1],
+            base_insurance_allocation_cents=
+                entry["base_insurance_allocation_cents"],
+            quote_insurance_allocation_cents=
+                entry["quote_insurance_allocation_cents"],
+            journal_seq=entry["seq"],
+            entry=copy.deepcopy(entry))
+
     # -- application (shared by live path and replay) -------------------
 
     def _apply_genesis(self, booking_seq, round_hash, rnd, terms):
@@ -741,9 +823,10 @@ class BoundAmm:
 
     def _append_mirrored(self, pool_entry):
         """Mirror one pool transition (swap, deposit,
-        withdraw or LP fee claim) into this journal: the
-        pool entry's amounts verbatim plus the pool journal
-        seq it consumed, so the two journals stay 1:1 and
+        withdraw or LP/insurance fee claim) into this
+        journal: the pool entry's amounts verbatim plus
+        the pool journal seq it consumed, so the two
+        journals stay 1:1 and
         replay recomputes every amount from the pool."""
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
@@ -898,8 +981,10 @@ class BoundAmm:
                 self._load_deposit(entry)
             elif entry["kind"] == "withdraw":
                 self._load_withdraw(entry)
-            else:
+            elif entry["kind"] == "claim_lp_fees":
                 self._load_claim_lp_fees(entry)
+            else:
+                self._load_claim_insurance_fees(entry)
         except (amm.AmmError, KeyError, TypeError) as exc:
             raise BoundAmmError(
                 f"stored {entry['kind']} does not replay: {exc}") \
@@ -973,4 +1058,12 @@ class BoundAmm:
             raise BoundAmmError(
                 "stored claim_lp_fees before any genesis")
         self._pool.claim_lp_fees(entry["holder"])
+        self._append_mirrored(self._pool.journal[-1])
+
+    def _load_claim_insurance_fees(self, entry):
+        if self._pool is None:
+            raise BoundAmmError(
+                "stored claim_insurance_fees before any "
+                "genesis")
+        self._pool.claim_insurance_fees()
         self._append_mirrored(self._pool.journal[-1])

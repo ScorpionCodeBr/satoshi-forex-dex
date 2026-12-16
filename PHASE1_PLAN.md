@@ -1600,6 +1600,72 @@ sats). The payout math is scale-invariant (verified in
   insurance/pool_params suites pass (18 + 14 + 19 + 17 +
   29 + 14 + 15 + 15 + 12 + 12 + 17 + 18 = 200 tests) and
   `simulate.py` exits 0.
+- Phase 2 insurance fee-claim payout (2026-12-16): the
+  insurance slice of the decided 80/20/0 split
+  (DECISIONS.md section 8) now pays out, mirroring the LP
+  claim, while WP6 on-chain rolls wait for the 2026-12-22
+  maturity. No new economics: `amm.py`
+  `claim_insurance_fees()` pays the outstanding insurance
+  allocation -- cumulative split insurance minus insurance
+  already paid, per currency -- in kind (cents of each
+  SAT currency), dropping the fee balances by exactly the
+  payout (LP slice, protocol slice and recentre dust
+  untouched), journaled as a `claim_insurance_fees` entry
+  recording the payouts, the cumulative insurance
+  allocation they were computed from and the post fee
+  balances, which replay recomputes exactly, so a forged
+  payout fails even with hashes recomputed. Zero
+  outstanding refuses whole, mutating and journaling
+  nothing, as does a second claim until new swap fees
+  accrue (split rounding gives insurance the remainder,
+  so even a 1-cent cumulative fee yields a positive
+  insurance allocation). The caller receives nothing --
+  the payout is to the insurance fund, so no caller
+  authorization is invented or needed. `fee_claim_balances`
+  gains `insurance_paid`, and `insurance_outstanding`
+  becomes allocation minus paid (a deliberate shape change;
+  the one exact-shape test was updated); conservation per
+  currency: fee balance = dust + insurance allocation -
+  insurance paid + protocol allocation + LP allocation -
+  LP paid. Journals without the entry load unchanged.
+  `bound_amm.py` exposes `claim_insurance_fees()`
+  delegating unchanged and mirroring the pool entry 1:1
+  (`pool_journal_seq`), with `insurance_claimable` as the
+  read view; zero/unopened refusals raise `BoundAmmError`
+  mutating and journaling nothing. `composed.py` exposes
+  `claim_pool_insurance_fees()` journaled by slice as a
+  `pool_claim_insurance_fees` entry naming
+  `bound_journal_seq`, payouts and allocations recomputed
+  from the bound slice, with `pool_insurance_claimable`;
+  a bypass claim through a retained pool reference fails
+  composed load. The router deliberately does not expose
+  it (no route to choose, same reasoning as the LP claim),
+  and no breaker gate is invented (refusing would trap
+  fund fees; swap-pause stays the owner's undecided
+  decision 4). Honest limits: the payout leaves the pool
+  in kind to insurance-fund custody -- converting it into
+  or crediting the sats-denominated per-currency fund in
+  `insurance.py` is not designed (units differ, no price
+  invented) and remains a named later slice; the protocol
+  slice is 0% decided, so no protocol claim mechanism
+  exists (it would always refuse) and a nonzero protocol
+  budget's payout is a later slice; who triggers the
+  claim in production (keeper cadence and pay) is
+  unspecified, like the recentre keeper; one-process
+  emulation, no rollup/token/real funds. Remaining: the
+  breaker swap-pause decision (owner, not delegated),
+  the amm_rate re-centring cadence and keeper pay,
+  sats-fund crediting/conversion of the insurance payout,
+  protocol payout if a nonzero budget is decided,
+  insurance-claim keeper cadence/pay, and WP6 on-chain
+  rolls at the 2026-12-22 maturity. 20 new claim tests
+  (9 pool, 5 bound, 6 composed); amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/pool_params
+  suites pass (18 + 23 + 19 + 17 + 34 + 14 + 15 + 21 +
+  12 + 12 + 17 + 18 = 220 tests) and `simulate.py`
+  exits 0. README checked: it mentions the fee split only
+  via the DECISIONS.md row, not stale.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

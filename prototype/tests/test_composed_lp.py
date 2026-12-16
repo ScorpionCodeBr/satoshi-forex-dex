@@ -1,11 +1,12 @@
-# Offline tests for LP deposit/withdraw and the LP fee
-# claim exposed through the composed keeper (composed.py):
-# genesis holder pass-through on open_pool (locked genesis
-# by default), deposit/withdraw/claim delegating to the
-# bound layer and journaled by slice, refusals mutating
-# and recording nothing, fees paid only on claim (never on
-# withdraw), forged amounts failing replay even with
-# hashes recomputed, a bypass claim failing load, and LP
+# Offline tests for LP deposit/withdraw and the LP and
+# insurance fee claims exposed through the composed
+# keeper (composed.py): genesis holder pass-through on
+# open_pool (locked genesis by default),
+# deposit/withdraw/claims delegating to the bound layer
+# and journaled by slice, refusals mutating and recording
+# nothing, fees paid only on claim (never on withdraw),
+# forged amounts failing replay even with hashes
+# recomputed, bypass claims failing load, and LP
 # transitions and claims interleaved with composed AMM
 # swaps accounted for exactly (the router deliberately
 # exposes no deposit/withdraw/claim itself).
@@ -635,6 +636,208 @@ class ComposedClaimsTest(unittest.TestCase):
         # Claim through the retained pool reference,
         # bypassing the composed journal.
         pool.claim_lp_fees("alice")
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+
+
+class ComposedInsuranceClaimsTest(unittest.TestCase):
+    # keeper_with_fees fixture (ComposedClaimsTest): one
+    # composed AMM swap of AMOUNT base cents, fee 540 USD
+    # cents, insurance allocation 108 (20% split,
+    # remainder to insurance), LP allocation 432.
+
+    def keeper_with_fees(self):
+        return ComposedClaimsTest.keeper_with_fees(self)
+
+    @staticmethod
+    def rechain(journal, module):
+        ComposedClaimsTest.rechain(journal, module)
+
+    def test_claim_happy_path_journaled_by_slice(self):
+        keeper = self.keeper_with_fees()
+        self.assertEqual(keeper.pool_insurance_claimable(),
+                         {"EUR": 0, "USD": 108})
+        fees_before = keeper.pool_fee_balances()
+        lp_before = {h: keeper.pool_lp_claimable(h)
+                     for h in ("alice", "bob")}
+        result = keeper.claim_pool_insurance_fees()
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents), (0, 108))
+        self.assertEqual(
+            result.base_insurance_allocation_cents, 0)
+        self.assertEqual(
+            result.quote_insurance_allocation_cents, 108)
+        entry = keeper.journal[-1]
+        bound_entry = keeper.bound_journal[-1]
+        self.assertEqual(entry["kind"],
+                         "pool_claim_insurance_fees")
+        self.assertEqual(bound_entry["kind"],
+                         "claim_insurance_fees")
+        self.assertEqual(entry["bound_journal_seq"],
+                         bound_entry["seq"])
+        self.assertEqual(entry["bound_len_after"]
+                         - entry["bound_len_before"], 1)
+        self.assertEqual(entry["router_len_after"],
+                         entry["router_len_before"])
+        self.assertEqual(entry["insurance_len_after"],
+                         entry["insurance_len_before"])
+        for field in ("base_payout_cents",
+                      "quote_payout_cents",
+                      "base_insurance_allocation_cents",
+                      "quote_insurance_allocation_cents"):
+            self.assertEqual(entry[field], bound_entry[field])
+        # Fee balances drop by exactly the payout; LP
+        # claims untouched; the payout is not credited to
+        # the insurance keeper's sats fund.
+        self.assertEqual(keeper.pool_fee_balances(), {
+            "EUR": fees_before["EUR"],
+            "USD": fees_before["USD"] - 108})
+        self.assertEqual(
+            {h: keeper.pool_lp_claimable(h)
+             for h in ("alice", "bob")}, lp_before)
+        self.assertEqual(keeper.pool_insurance_claimable(),
+                         {"EUR": 0, "USD": 0})
+        claims = keeper.pool_fee_claim_balances()["USD"]
+        self.assertEqual(claims["insurance_paid"], 108)
+        self.assertEqual(claims["insurance_outstanding"], 0)
+        # A claim between composed swaps is accounted for
+        # exactly, and the whole state round-trips; the
+        # second swap accrues a fresh increment.
+        second = keeper.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                             **swap_kwargs(SWAP_AT + DAY))
+        self.assertTrue(second.applied, second.failures)
+        self.assertEqual(second.route, router.ROUTE_AMM)
+        self.assertEqual(
+            [e["kind"] for e in keeper.journal],
+            ["pool_open", "mint", "pool_deposit", "swap",
+             "pool_claim_insurance_fees", "swap"])
+        self.assertEqual(
+            [e["kind"] for e in keeper.bound_journal],
+            ["genesis", "deposit", "swap",
+             "claim_insurance_fees", "swap"])
+        self.assertGreater(
+            keeper.pool_insurance_claimable()["USD"], 0)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.pool_insurance_claimable(),
+                         keeper.pool_insurance_claimable())
+        self.assertEqual(loaded.pool_fee_claim_balances(),
+                         keeper.pool_fee_claim_balances())
+
+    def test_claim_refusals_mutate_and_record_nothing(self):
+        keeper = make_keeper(holder="alice")
+        keeper.deposit_pool("bob", *DEPOSIT)
+        before = keeper.to_dict()
+        with self.assertRaises(composed.ComposedError):
+            keeper.claim_pool_insurance_fees()
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(keeper.pool_insurance_claimable(),
+                         {"EUR": 0, "USD": 0})
+        # A second claim after a payout refuses the same
+        # way until new swap fees accrue.
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        before = keeper.to_dict()
+        with self.assertRaises(composed.ComposedError):
+            keeper.claim_pool_insurance_fees()
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_no_pool_and_unopened_pool_refuse_claim(self):
+        keeper = make_keeper(with_pool=False, open_pool=False)
+        for call in (
+                lambda: keeper.claim_pool_insurance_fees(),
+                lambda: keeper.pool_insurance_claimable()):
+            with self.assertRaises(composed.ComposedError):
+                call()
+        self.assertEqual(keeper.journal, [])
+        keeper = make_keeper(open_pool=False)
+        before = keeper.to_dict()
+        for call in (
+                lambda: keeper.claim_pool_insurance_fees(),
+                lambda: keeper.pool_insurance_claimable()):
+            with self.assertRaises(composed.ComposedError):
+                call()
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_interleaved_with_lp_claim(self):
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_lp_fees("bob")
+        self.assertEqual(keeper.pool_insurance_claimable(),
+                         {"EUR": 0, "USD": 108})
+        result = keeper.claim_pool_insurance_fees()
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents), (0, 108))
+        self.assertGreater(
+            keeper.pool_lp_claimable("alice")["USD"], 0)
+        claims = keeper.pool_fee_claim_balances()["USD"]
+        self.assertEqual(claims["insurance_paid"], 108)
+        self.assertGreater(claims["lp_paid"], 0)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_forged_claim_amounts_fail_load_even_rechained(self):
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        kinds = [e["kind"] for e in keeper.journal]
+        for field in ("base_payout_cents",
+                      "quote_payout_cents",
+                      "base_insurance_allocation_cents",
+                      "quote_insurance_allocation_cents",
+                      "bound_journal_seq"):
+            data = copy.deepcopy(keeper.to_dict())
+            index = kinds.index("pool_claim_insurance_fees")
+            data["journal"][index][field] += 1
+            self.rechain(data["journal"], composed)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=field):
+                composed.ComposedKeeper.from_dict(data)
+        # Forged bound-journal claim payout: the bound
+        # loader recomputes it from the pool replay.
+        data = copy.deepcopy(keeper.to_dict())
+        bound_journal = data["router"]["bound_amm"]["journal"]
+        claim = next(e for e in bound_journal
+                     if e["kind"] == "claim_insurance_fees")
+        claim["quote_payout_cents"] += 1
+        claim["fee_quote_cents"] -= 1
+        self.rechain(bound_journal, bound_amm)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+
+    def test_bypass_claim_fails_load(self):
+        pool = bound_amm.BoundAmm(
+            "pool-eur-usd", "EUR", "USD",
+            oracle_set_id=ORACLE_SET_ID,
+            tier_pubkeys=TIER_PUBKEYS)
+        keeper = composed.ComposedKeeper(engine.Engine(), pool)
+        opened = keeper.open_pool(
+            signed(amm=True), stress_fired=False,
+            breaker_active=False, now=NOW,
+            genesis_lp_holder="alice", **TERMS)
+        assert opened.applied, opened.failures
+        for vault_id, currency, mint_cents in (
+                ("in-vault", "EUR", AMOUNT),
+                ("out-vault", "USD", OUT_MINT)):
+            keeper.engine.open_vault(
+                vault_id, currency=currency,
+                mint_cents=mint_cents, user_pubkey=USER_KEY,
+                hp_pubkey=HP_KEY,
+                oracle_set_id=ORACLE_SET_ID,
+                tier_pubkeys=TIER_PUBKEYS)
+        minted = keeper.mint(
+            "in-vault", signed(twap_end=NOW - 300),
+            stress_fired=False, breaker_active=False, now=NOW)
+        assert minted.applied, minted.failures
+        swapped = keeper.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                              **swap_kwargs(SWAP_AT))
+        assert swapped.applied, swapped.failures
+        # Claim through the retained pool reference,
+        # bypassing the composed journal.
+        pool.claim_insurance_fees()
         with self.assertRaises(composed.ComposedError):
             composed.ComposedKeeper.from_dict(
                 copy.deepcopy(keeper.to_dict()))

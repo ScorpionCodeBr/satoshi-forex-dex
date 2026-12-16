@@ -172,8 +172,9 @@
 # fee balance); the fee-recipient split, the stableswap A, the
 # CL range and the swap-pause-in-breaker question remain
 # open exactly as amm.py/bound_amm.py state, and none
-# is decided here. LP deposit/withdraw and the LP fee
-# claim are deliberately not exposed through this layer:
+# is decided here. LP deposit/withdraw and the LP and
+# insurance fee claims are deliberately not exposed
+# through this layer:
 # they are pool management with no route to choose, no
 # vault legs and no rounds to book, so they live in
 # bound_amm.py with pool opening and re-centring (and in

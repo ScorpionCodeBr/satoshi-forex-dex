@@ -305,9 +305,30 @@ camada bound (`bound_amm.py` `claim_lp_fees`) e pelo
 keeper composto (`composed.py` `claim_pool_lp_fees`),
 registrado por espelho/fatia de modo que um claim em
 bypass falha no replay, e deliberadamente não pelo
-router (nenhuma rota para escolher); o que continua uma
-fatia nomeada posterior é o pagamento do
-seguro/protocolo; a janela do amm_rate agora está
+router (nenhuma rota para escolher); o pagamento do
+claim do seguro agora também está desenhado e
+implementado (`amm.py` `claim_insurance_fees`: seguro
+acumulado da divisão em aberto pago em espécie por
+moeda, quem chama não recebe nada então nenhuma
+autorização de quem chama é inventada nem necessária,
+claims zero/segundo recusam inteiros), exposto pela
+camada bound (`bound_amm.py` `claim_insurance_fees`) e
+pelo keeper composto (`composed.py`
+`claim_pool_insurance_fees`), registrado por
+espelho/fatia de modo que um claim em bypass falha no
+replay, e deliberadamente não pelo router (nenhuma rota
+para escolher), sem gate de breaker inventado (recusar
+prenderia taxas do fundo; a pausa de swaps continua a
+decisão 4). O que continua fatias nomeadas posteriores:
+converter o pagamento do seguro em espécie para, ou
+creditá-lo no, fundo por moeda denominado em sats do
+`insurance.py` (as unidades diferem, nenhum preço
+inventado); um pagamento do protocolo só se um
+orçamento de protocolo não zero for decidido (a fatia é
+0% hoje, então não existe mecanismo de claim); e quem
+dispara o claim do seguro em produção (cadência e
+pagamento do keeper, não especificados, como o keeper
+de recentragem). A janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito
 `amm_rate` no attestation_v2, em calma ou estresse,

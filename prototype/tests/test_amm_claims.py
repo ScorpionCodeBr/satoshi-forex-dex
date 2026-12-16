@@ -1,9 +1,12 @@
-# Offline tests for LP fee-claim payout at pool level in
-# the SFD Phase 2 emulated hybrid AMM (amm.py): pro-rata
-# accrual through the fee-per-share accumulator, settlement
-# on deposit/withdraw, claim_lp_fees payout and refusals,
-# the locked-genesis stranded portion, conservation of the
-# fee balance, and journal replay of claim entries.
+# Offline tests for LP and insurance fee-claim payout at
+# pool level in the SFD Phase 2 emulated hybrid AMM
+# (amm.py): pro-rata LP accrual through the fee-per-share
+# accumulator, settlement on deposit/withdraw,
+# claim_lp_fees payout and refusals, the locked-genesis
+# stranded portion, claim_insurance_fees payout of the
+# outstanding insurance allocation and its refusals,
+# interleaving of the two claims, conservation of the fee
+# balance, and journal replay of claim entries.
 #
 # The default pool is the test_amm_lp.py pool scaled by
 # 100 so swap fees are hundreds of cents, hand-checkable:
@@ -49,26 +52,36 @@ def swap_both_ways(state):
 class AmmClaimsTest(unittest.TestCase):
     def assert_conservation(self, state):
         # Per currency: fee balance = unallocated recentre
-        # dust + insurance + protocol + LP allocation - LP
-        # paid. Dust is fee balance minus cumulative swap
-        # fees; everything else is the split/claim views.
+        # dust + insurance allocation - insurance paid
+        # + protocol + LP allocation - LP paid. Dust is
+        # fee balance minus cumulative swap fees plus both
+        # paid amounts; everything else is the split/claim
+        # views.
         for currency in ("EUR", "USD"):
+            claims = state.fee_claim_balances[currency]
             dust = state.fee_balances[currency] \
                 - state.swap_fee_balances[currency] \
-                + state.fee_claim_balances[currency]["lp_paid"]
+                + claims["lp_paid"] \
+                + claims["insurance_paid"]
             self.assertGreaterEqual(dust, 0, currency)
             split = state.fee_split_balances[currency]
-            claims = state.fee_claim_balances[currency]
             self.assertEqual(
                 state.fee_balances[currency],
-                dust + split["insurance"] + split["protocol"]
+                dust + split["insurance"]
+                - claims["insurance_paid"]
+                + split["protocol"]
                 + split["lp"] - claims["lp_paid"],
                 currency)
             self.assertEqual(
                 claims["lp_outstanding"],
                 split["lp"] - claims["lp_paid"], currency)
-            self.assertEqual(claims["insurance_outstanding"],
-                             split["insurance"], currency)
+            self.assertEqual(
+                claims["insurance_outstanding"],
+                split["insurance"]
+                - claims["insurance_paid"], currency)
+            self.assertEqual(
+                state.insurance_claimable[currency],
+                claims["insurance_outstanding"], currency)
             self.assertEqual(claims["protocol_outstanding"],
                              split["protocol"], currency)
 
@@ -352,6 +365,247 @@ class AmmClaimsTest(unittest.TestCase):
                          state.lp_claimable("alice"))
         self.assertEqual(loaded.claim_lp_fees("alice"),
                          state.claim_lp_fees("alice"))
+
+
+class AmmInsuranceClaimsTest(unittest.TestCase):
+    # Same fixture arithmetic as above: swaps both ways
+    # leave fees EUR 1,000 / USD 999, split LP 800/799 and
+    # insurance 200/200, protocol 0. Conservation and
+    # rechaining reuse the LP-claims helpers without
+    # re-running that class's tests.
+
+    def assert_conservation(self, state):
+        AmmClaimsTest.assert_conservation(self, state)
+
+    def rechain(self, data):
+        return AmmClaimsTest.rechain(self, data)
+
+    def test_claim_pays_outstanding_both_directions(self):
+        state = two_holder_pool()
+        swap_both_ways(state)
+        self.assertEqual(state.insurance_claimable,
+                         {"EUR": 200, "USD": 200})
+        fees_before = state.fee_balances
+        split_before = state.fee_split_balances
+        lp_before = {h: state.lp_claimable(h)
+                     for h in ("alice", "bob")}
+        self.assertEqual(state.claim_insurance_fees(),
+                         (200, 200))
+        # Fee balances drop by exactly the payout; the
+        # cumulative split and every LP claim are
+        # untouched.
+        self.assertEqual(state.fee_balances, {
+            "EUR": fees_before["EUR"] - 200,
+            "USD": fees_before["USD"] - 200})
+        self.assertEqual(state.fee_split_balances,
+                         split_before)
+        self.assertEqual(
+            {h: state.lp_claimable(h) for h in ("alice", "bob")},
+            lp_before)
+        self.assertEqual(state.insurance_claimable,
+                         {"EUR": 0, "USD": 0})
+        self.assertEqual(state.fee_claim_balances, {
+            "EUR": {"lp_paid": 0, "lp_outstanding": 800,
+                    "insurance_paid": 200,
+                    "insurance_outstanding": 0,
+                    "protocol_outstanding": 0},
+            "USD": {"lp_paid": 0, "lp_outstanding": 799,
+                    "insurance_paid": 200,
+                    "insurance_outstanding": 0,
+                    "protocol_outstanding": 0}})
+        entry = state.journal[-1]
+        self.assertEqual(entry["kind"],
+                         "claim_insurance_fees")
+        self.assertEqual(entry["base_payout_cents"], 200)
+        self.assertEqual(entry["quote_payout_cents"], 200)
+        self.assertEqual(
+            entry["base_insurance_allocation_cents"], 200)
+        self.assertEqual(
+            entry["quote_insurance_allocation_cents"], 200)
+        self.assertEqual(entry["fee_base_cents"],
+                         state.fee_balances["EUR"])
+        self.assertEqual(entry["fee_quote_cents"],
+                         state.fee_balances["USD"])
+        self.assert_conservation(state)
+
+    def test_zero_and_second_claim_refuse_atomically(self):
+        state = two_holder_pool()
+        snapshot = state.to_dict()
+        with self.assertRaises(amm.AmmError):
+            state.claim_insurance_fees()
+        self.assertEqual(state.to_dict(), snapshot)
+        swap_both_ways(state)
+        state.claim_insurance_fees()
+        snapshot = state.to_dict()
+        journal_len = len(state.journal)
+        with self.assertRaises(amm.AmmError):
+            state.claim_insurance_fees()
+        self.assertEqual(state.to_dict(), snapshot)
+        self.assertEqual(len(state.journal), journal_len)
+        self.assert_conservation(state)
+
+    def test_claim_then_more_swaps_pays_only_increment(self):
+        state = pool()
+        state.swap(amm.BASE_TO_QUOTE, 2_000_000)
+        self.assertEqual(state.claim_insurance_fees(),
+                         (0, 200))
+        state.swap(amm.QUOTE_TO_BASE, 2_000_000)
+        state.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        # Expected payout recomputed from the cumulative
+        # allocation minus what was already paid.
+        expected = {
+            currency: state.fee_split_balances[currency]
+            ["insurance"]
+            - state.fee_claim_balances[currency]
+            ["insurance_paid"]
+            for currency in ("EUR", "USD")}
+        self.assertEqual(expected["EUR"], 200)
+        self.assertGreater(expected["USD"], 0)
+        self.assertEqual(state.insurance_claimable, expected)
+        self.assertEqual(state.claim_insurance_fees(),
+                         (expected["EUR"], expected["USD"]))
+        self.assertEqual(state.insurance_claimable,
+                         {"EUR": 0, "USD": 0})
+        entry = state.journal[-1]
+        self.assertEqual(
+            entry["quote_insurance_allocation_cents"],
+            state.fee_split_balances["USD"]["insurance"])
+        self.assert_conservation(state)
+
+    def test_one_cent_fee_rounding_remainder_to_insurance(self):
+        # Split rounding: insurance takes the remainder, so
+        # a 1-cent cumulative fee allocates LP 0 /
+        # insurance 1 and the claim pays that cent; no
+        # threshold is invented.
+        self.assertEqual(amm.split_fee_amount(1),
+                         {"lp": 0, "insurance": 1,
+                          "protocol": 0})
+        state = pool()
+        quoted = state.quote(amm.BASE_TO_QUOTE, 2_100)
+        self.assertEqual(quoted.fee_cents, 1)
+        state.swap(amm.BASE_TO_QUOTE, 2_100)
+        self.assertEqual(state.insurance_claimable,
+                         {"EUR": 0, "USD": 1})
+        self.assertEqual(state.lp_claimable("alice"),
+                         {"EUR": 0, "USD": 0})
+        self.assertEqual(state.claim_insurance_fees(), (0, 1))
+        self.assertEqual(state.fee_balances,
+                         {"EUR": 0, "USD": 0})
+        with self.assertRaises(amm.AmmError):
+            state.claim_insurance_fees()
+        self.assert_conservation(state)
+
+    def test_lp_and_insurance_claims_interleaved(self):
+        state = two_holder_pool()
+        swap_both_ways(state)
+        self.assertEqual(state.claim_lp_fees("alice"),
+                         (533, 532))
+        # Insurance outstanding is untouched by the LP
+        # payout, and bob's claim by the insurance payout.
+        self.assertEqual(state.insurance_claimable,
+                         {"EUR": 200, "USD": 200})
+        self.assertEqual(state.claim_insurance_fees(),
+                         (200, 200))
+        self.assertEqual(state.lp_claimable("bob"),
+                         {"EUR": 266, "USD": 266})
+        self.assertEqual(state.claim_lp_fees("bob"),
+                         (266, 266))
+        # What stays per currency is the 1 cent of
+        # accumulator dust inside LP outstanding.
+        self.assertEqual(state.fee_balances,
+                         {"EUR": 1, "USD": 1})
+        self.assertEqual(
+            state.fee_claim_balances["EUR"]["lp_outstanding"],
+            1)
+        self.assertEqual(
+            state.fee_claim_balances["USD"]["lp_outstanding"],
+            1)
+        self.assert_conservation(state)
+
+    def test_recentre_dust_and_lp_slice_untouched(self):
+        # Same small pool as the LP dust test: 1 cent of
+        # unallocated recentre dust in the USD fee balance.
+        state = amm.HybridAmm(
+            "EUR", "USD", oracle_rate_num=1, oracle_rate_den=1,
+            cl_base_cents=100_000, cl_quote_cents=100_000,
+            cl_range_bps=100, ss_base_cents=100_000,
+            ss_quote_cents=100_000, ss_amplification=100,
+            genesis_lp_holder="alice")
+        state.swap(amm.BASE_TO_QUOTE, 100)
+        entry = state.recentre(110, 100)
+        self.assertEqual(entry["dust_fee_quote_cents"], 1)
+        state.swap(amm.BASE_TO_QUOTE, 20_000)
+        split = state.fee_split_balances["USD"]
+        self.assertGreater(split["insurance"], 0)
+        self.assertEqual(state.claim_insurance_fees(),
+                         (0, split["insurance"]))
+        # What stays is exactly the LP slice plus the dust.
+        self.assertEqual(state.fee_balances["USD"],
+                         split["lp"] + 1)
+        self.assertEqual(state.lp_claimable("alice")["USD"],
+                         split["lp"])
+        claims = state.fee_claim_balances["USD"]
+        self.assertEqual(claims["insurance_paid"],
+                         split["insurance"])
+        self.assertEqual(claims["insurance_outstanding"], 0)
+        self.assert_conservation(state)
+
+    def exercised(self):
+        state = two_holder_pool()
+        swap_both_ways(state)
+        state.claim_insurance_fees()
+        state.claim_lp_fees("alice")
+        state.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        state.claim_insurance_fees()
+        return state
+
+    def test_journal_round_trip_preserves_insurance_paid(self):
+        state = self.exercised()
+        loaded = amm.HybridAmm.from_dict(state.to_dict())
+        self.assertEqual(loaded.to_dict(), state.to_dict())
+        self.assertEqual(loaded.fee_claim_balances,
+                         state.fee_claim_balances)
+        self.assertEqual(loaded.insurance_claimable,
+                         state.insurance_claimable)
+        self.assertEqual(loaded.fee_balances,
+                         state.fee_balances)
+        self.assert_conservation(loaded)
+
+    def test_forged_insurance_payout_fails_even_rechained(self):
+        for field, delta in (
+                ("base_payout_cents", 1),
+                ("quote_payout_cents", 1),
+                ("base_insurance_allocation_cents", 1),
+                ("quote_insurance_allocation_cents", -1),
+                ("fee_base_cents", -1),
+                ("fee_quote_cents", -1)):
+            data = self.exercised().to_dict()
+            claim = next(
+                e for e in data["journal"]
+                if e["kind"] == "claim_insurance_fees")
+            claim[field] += delta
+            with self.assertRaises(amm.AmmError, msg=field):
+                amm.HybridAmm.from_dict(self.rechain(data))
+
+    def test_old_journal_without_insurance_claim_loads(self):
+        # A journal with swaps and an LP claim but no
+        # insurance claim (the previous writer shape for
+        # every entry kind it contains) loads exactly, and
+        # the insurance slice is then claimable.
+        state = two_holder_pool()
+        swap_both_ways(state)
+        state.claim_lp_fees("alice")
+        data = state.to_dict()
+        self.assertNotIn(
+            "claim_insurance_fees",
+            [e["kind"] for e in data["journal"]])
+        loaded = amm.HybridAmm.from_dict(copy.deepcopy(data))
+        self.assertEqual(loaded.to_dict(), data)
+        self.assertEqual(loaded.insurance_claimable,
+                         {"EUR": 200, "USD": 200})
+        self.assertEqual(loaded.claim_insurance_fees(),
+                         state.claim_insurance_fees())
+        self.assertEqual(loaded.to_dict(), state.to_dict())
 
 
 if __name__ == "__main__":

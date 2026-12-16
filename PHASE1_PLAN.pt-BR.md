@@ -1789,6 +1789,80 @@ escala (verificado no `simulate.py`); só os valores mudam.
   pool_params passam (18 + 14 + 19 + 17 + 29 + 14 + 15 +
   15 + 12 + 12 + 17 + 18 = 200 testes) e `simulate.py`
   sai com 0.
+- Pagamento do claim de taxas do seguro da Fase 2
+  (2026-12-16): a fatia de seguro da divisão decidida
+  80/20/0 (DECISIONS.md seção 8) agora é paga,
+  espelhando o claim do LP, enquanto as rolagens WP6 na
+  cadeia esperam o vencimento de 2026-12-22. Nenhuma
+  economia nova: o `claim_insurance_fees()` do `amm.py`
+  paga a alocação de seguro em aberto -- seguro acumulado
+  da divisão menos seguro já pago, por moeda -- em
+  espécie (centavos de cada moeda SAT), reduzindo os
+  saldos de taxas exatamente pelo pagamento (fatia do LP,
+  fatia do protocolo e poeira de recentragem intactas),
+  registrado como uma entrada `claim_insurance_fees` com
+  os pagamentos, a alocação acumulada de seguro da qual
+  foram calculados e os saldos de taxas posteriores, que
+  o replay recalcula exatamente, então um pagamento
+  forjado falha mesmo com hashes recalculados. Zero em
+  aberto recusa inteiro, sem alterar nem registrar nada,
+  assim como um segundo claim até novas taxas de swap
+  acumularem (o arredondamento da divisão dá o resto ao
+  seguro, então até 1 centavo de taxa acumulada gera
+  alocação de seguro positiva). Quem chama não recebe
+  nada -- o pagamento é para o fundo de seguro, então
+  nenhuma autorização de quem chama é inventada nem
+  necessária. O `fee_claim_balances` ganha
+  `insurance_paid`, e `insurance_outstanding` vira
+  alocação menos pago (mudança deliberada de formato; o
+  único teste de formato exato foi atualizado);
+  conservação por moeda: saldo de taxas = poeira +
+  alocação de seguro - seguro pago + alocação do
+  protocolo + alocação do LP - LP pago. Journals sem a
+  entrada carregam sem mudanças. O `bound_amm.py` expõe
+  `claim_insurance_fees()` delegando sem mudanças e
+  espelhando a entrada da pool 1:1 (`pool_journal_seq`),
+  com `insurance_claimable` como visão de leitura;
+  recusas zero/não aberta levantam `BoundAmmError` sem
+  alterar nem registrar nada. O `composed.py` expõe
+  `claim_pool_insurance_fees()` registrado por fatia como
+  uma entrada `pool_claim_insurance_fees` nomeando
+  `bound_journal_seq`, pagamentos e alocações
+  recalculados a partir da fatia bound, com
+  `pool_insurance_claimable`; um claim em bypass por uma
+  referência retida à pool falha na carga do composed. O
+  router deliberadamente não o expõe (nenhuma rota para
+  escolher, mesmo raciocínio do claim do LP), e nenhum
+  gate de breaker é inventado (recusar prenderia taxas
+  do fundo; a pausa de swaps continua a decisão 4 não
+  decidida do dono). Limites honestos: o pagamento sai
+  da pool em espécie para a custódia do fundo de seguro
+  -- convertê-lo para, ou creditá-lo no, fundo por moeda
+  denominado em sats do `insurance.py` não está
+  desenhado (as unidades diferem, nenhum preço é
+  inventado) e continua uma fatia nomeada posterior; a
+  fatia do protocolo é 0% decidida, então não existe
+  mecanismo de claim do protocolo (ele sempre recusaria)
+  e o pagamento de um orçamento de protocolo não zero é
+  uma fatia posterior; quem dispara o claim em produção
+  (cadência e pagamento do keeper) não está especificado,
+  como o keeper de recentragem; emulação em um processo,
+  sem rollup/token/dinheiro real. Resta: a decisão da
+  pausa de swaps no breaker (do dono, não delegada), a
+  cadência de recentragem do amm_rate e quem paga o
+  keeper, o crédito/conversão do pagamento do seguro no
+  fundo em sats, o pagamento do protocolo se um orçamento
+  não zero for decidido, a cadência/pagamento do keeper
+  do claim de seguro e as rolagens on-chain do WP6 no
+  vencimento de 2026-12-22. 20 novos testes de claim
+  (9 pool, 5 bound, 6 composed); suítes amm/amm_claims/
+  amm_lp/bound_amm/bound_amm_lp/router/composed/
+  composed_lp/composed_router/composed_forwards/
+  insurance/pool_params passam (18 + 23 + 19 + 17 + 34 +
+  14 + 15 + 21 + 12 + 12 + 17 + 18 = 220 testes) e
+  `simulate.py` sai com 0. README conferido: menciona a
+  divisão de taxas só pela linha do DECISIONS.md, não
+  está desatualizado.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

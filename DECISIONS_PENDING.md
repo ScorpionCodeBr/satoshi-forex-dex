@@ -285,9 +285,28 @@ exposed through the bound layer (`bound_amm.py`
 `claim_lp_fees`) and the composed keeper (`composed.py`
 `claim_pool_lp_fees`), journaled by mirror/slice so a
 bypass claim fails replay, and deliberately not through
-the router (no route to choose); what remains a named
-later slice is the insurance/protocol payout; the
-amm_rate window is now implemented as specified (the
+the router (no route to choose); the insurance claim
+payout is now likewise designed and implemented
+(`amm.py` `claim_insurance_fees`: outstanding cumulative
+split insurance paid in kind per currency, caller
+receives nothing so no caller authorization is invented
+or needed, zero/second claims refuse whole), exposed
+through the bound layer (`bound_amm.py`
+`claim_insurance_fees`) and the composed keeper
+(`composed.py` `claim_pool_insurance_fees`), journaled
+by mirror/slice so a bypass claim fails replay, and
+deliberately not through the router (no route to
+choose), with no breaker gate invented (refusing would
+trap fund fees; swap-pause stays decision 4). What
+remains named later slices: converting the in-kind
+insurance payout into, or crediting it to, the
+sats-denominated per-currency fund in `insurance.py`
+(units differ, no price invented); a protocol payout
+only if a nonzero protocol budget is decided (the slice
+is 0% today, so no claim mechanism exists); and who
+triggers the insurance claim in production (keeper
+cadence and pay, unspecified, like the recentre keeper).
+The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or
 stress-fired, while settlement/roll/mint keep the
