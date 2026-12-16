@@ -22,9 +22,10 @@
 #   the insurance keeper (fees routed, stability accrued,
 #   settled at redeem, carried at roll, exactly as
 #   insurance.py defines);
-# - watch and step go through the auto-roll keeper (due
-#   flagging on the +-30% trigger or maturity, deterministic
-#   successor, exactly as autoroll.py defines), except that
+# - watch, unwatch and step go through the auto-roll keeper
+#   (due flagging on the +-30% trigger or maturity,
+#   deterministic successor, exactly as autoroll.py
+#   defines), except that
 #   a due step reaching booking rolls through
 #   InsuranceKeeper.roll via autoroll's roll_fn hook instead
 #   of engine.roll. The payable therefore accrues to the
@@ -92,7 +93,7 @@
 #   always prices the backstop against its payable; a
 #   watched input vault may swap through the backstop as
 #   exit, stranding its watch exactly as a watched redeem
-#   does, and no unwatch is invented;
+#   does, until unwatch() cleans the stranded watch up;
 # - open_forward, check_forward, settle_forward and
 #   roll_forward go through the forwards book
 #   (forwards.ForwardBook, section 4.4) when one is handed
@@ -124,10 +125,17 @@
 # redeem the successor through here. A manual roll of a
 # watched vault is refused (watched vaults roll through
 # step, so the due-flag discipline cannot be bypassed);
-# redeeming a watched vault is allowed -- exit instead of
-# rolling is the holder's choice, and no policy here forbids
-# it -- but there is still no unwatch, so that lineage's
-# watch is stranded afterwards and stepping it raises.
+# unwatch(vault_id) removes the lineage through the
+# auto-roll keeper, journaled here by slice like watch,
+# after which a manual roll of that vault is allowed
+# again. Redeeming a watched vault is allowed -- exit
+# instead of rolling is the holder's choice, and no policy
+# here forbids it -- and its then-stranded watch is
+# cleaned up by unwatch() afterwards (stepping it raises
+# until then). Unwatching discards the due flag, recorded
+# in both journals: a due vault unwatched will not
+# auto-roll, which is the caller's responsibility; no
+# cadence or policy is invented here.
 #
 # No policy is invented. The stability rate is the same
 # explicit caller/governance input insurance.py validates
@@ -140,8 +148,9 @@
 #
 # Pre-checks run before booking, as in every keeper, so a
 # caller error (bad rate, now before the accrual checkpoint,
-# unwatched or untracked vault, manual roll of a watched
-# vault, an untracked swap input vault) raises
+# unwatched or untracked vault, unwatch of an unwatched
+# vault, manual roll of a watched vault, an untracked swap
+# input vault) raises
 # ComposedError with nothing accrued, booked or journaled
 # in any journal, and the round is not burned. The
 # same holds for forwards: a caller error or pre-check
@@ -232,8 +241,8 @@
 # modelled, and the pool opens only through here with
 # caller-supplied terms. There is one
 # keeper with no consensus or persistence discipline beyond
-# to_dict/from_dict. There is no unwatch and no mid-life
-# adoption of a pool or a forwards book. The forwards
+# to_dict/from_dict. There is no mid-life adoption of a
+# pool or a forwards book. The forwards
 # booking ledger remains separate from the engine/bound
 # ledgers (the same signed round is a public attestation
 # reusable across contracts; single-use is enforced per
@@ -241,10 +250,11 @@
 # payouts are ledger numbers, not DLC custody, and
 # forwards launch stays Phase 4. The sub-keepers are not
 # exposed: reaching keeper.engine directly to mint,
-# redeem, roll or roll-check, a retained pool reference
-# to open, re-centre, swap, deposit or withdraw, or a
-# retained forwards-book reference to open, check, settle
-# or roll a forward,
+# redeem, roll or roll-check, a retained auto-roll
+# reference to watch, unwatch or step, a retained pool
+# reference to open, re-centre, swap, deposit or
+# withdraw, or a retained forwards-book reference to
+# open, check, settle or roll a forward,
 # bypasses the composition and the state then fails to
 # load, exactly as bypassing any keeper alone did. The
 # fee split and A/range genesis defaults are the council
@@ -290,6 +300,9 @@ _BASE_FIELDS = {
              "engine_journal_seq", "now", "entry_hash"} | _RANGES,
     "watch": {"seq", "prev_hash", "kind", "vault_id",
               "entry_hash"} | _RANGES,
+    "unwatch": {"seq", "prev_hash", "kind", "vault_id",
+                "root_id", "generation", "due_before",
+                "vault_status", "entry_hash"} | _RANGES,
     "step": {"seq", "prev_hash", "kind", "vault_id",
              "successor_vault_id", "watched_vault_id_after",
              "generation_after", "action", "due_after",
@@ -468,9 +481,10 @@ class ComposedKeeper:
     """Insurance + auto-roll (+ router, when a bound pool is
     handed in; + forwards book, when one is handed in) over
     one engine (see header). Open vaults through
-    keeper.engine, then mint, watch, step, redeem, roll,
-    accrue, draw, swap and the forward operations through
-    here so no keeper bypasses another."""
+    keeper.engine, then mint, watch, unwatch, step,
+    redeem, roll, accrue, draw, swap and the forward
+    operations through here so no keeper bypasses
+    another."""
 
     def __init__(self, eng, bound_pool=None, forward_book=None):
         if not isinstance(eng, engine.Engine):
@@ -755,6 +769,26 @@ class ComposedKeeper:
         self._append(before, {"kind": "watch", "vault_id": vault_id})
         return entry
 
+    def unwatch(self, vault_id):
+        """Remove a watched lineage through the auto-roll
+        keeper, journaled here by slice like watch. Works
+        for a still-open vault and for a stranded watch
+        (redeemed/settled or bypass-rolled); the discarded
+        due flag is recorded. An unwatched, unknown or
+        non-string vault refuses and mutates and records
+        nothing. After unwatch a manual roll of the vault
+        is allowed again. Returns the auto-roll journal
+        entry, as watch does."""
+        before = self._lens()
+        entry = self._call(self._autoroll.unwatch, vault_id)
+        self._append(before, {
+            "kind": "unwatch", "vault_id": vault_id,
+            "root_id": entry["root_id"],
+            "generation": entry["generation"],
+            "due_before": entry["due_before"],
+            "vault_status": entry["vault_status"]})
+        return entry
+
     def step(self, vault_id, rnd, *, stress_fired, breaker_active,
              now, rate_bps=insurance.STABILITY_DEFAULT_BPS):
         """Present one round to the auto-roll keeper. A due
@@ -796,7 +830,8 @@ class ComposedKeeper:
                rate_bps=insurance.STABILITY_DEFAULT_BPS):
         """Redeem through the insurance keeper (accrue to now,
         route the fee, settle the payable). A watched vault
-        may redeem; its watch is then stranded (header)."""
+        may redeem; its watch is then stranded until
+        unwatch() cleans it up (header)."""
         round_hash = self._round_hash(rnd)
         before = self._lens()
         result = self._call(
@@ -822,7 +857,8 @@ class ComposedKeeper:
              rate_bps=insurance.STABILITY_DEFAULT_BPS):
         """Manual roll through the insurance keeper, for an
         unwatched vault only: a watched vault rolls through
-        step() so its due-flag discipline is not bypassed."""
+        step() so its due-flag discipline is not bypassed
+        (unwatch() it first to roll manually)."""
         if isinstance(vault_id, str) \
                 and vault_id in self._autoroll.watched():
             raise ComposedError(
@@ -1752,6 +1788,8 @@ class ComposedKeeper:
         for sub in slices["autoroll"]:
             if sub["kind"] == "watch":
                 watched.add(sub["vault_id"])
+            elif sub["kind"] == "unwatch":
+                watched.discard(sub["vault_id"])
             elif sub["kind"] == "step":
                 watched.discard(sub["vault_id"])
                 watched.add(sub["watched_vault_id_after"])
@@ -1766,7 +1804,7 @@ class ComposedKeeper:
         if "rate_bps" in entry:
             self._require_rate(entry["rate_bps"])
         if kind in ("mint", "redeem", "roll", "step", "accrue",
-                    "watch") and not isinstance(
+                    "watch", "unwatch") and not isinstance(
                         entry["vault_id"], str):
             raise ComposedError("stored vault_id is not a string")
         if kind in _ROUTER_KINDS:
@@ -1872,6 +1910,30 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored watch does not match its auto-roll "
                 "watch entry")
+
+    def _check_unwatch(self, entry, insurance_slice,
+                       autoroll_slice, bookings, tracked,
+                       watched):
+        self._require_slice_kinds(insurance_slice, [],
+                                  "unwatch")
+        self._require_slice_kinds(autoroll_slice, ["unwatch"],
+                                  "unwatch")
+        # No tracked-open requirement: unwatch also cleans
+        # up a stranded watch on a settled/rolled vault.
+        # The vault must have been watched at this point,
+        # and every recorded lineage field must recompute
+        # from the auto-roll slice it claims.
+        if entry["vault_id"] not in watched:
+            raise ComposedError(
+                "stored unwatch names a vault that was not "
+                "watched at that point")
+        sub = autoroll_slice[0]
+        for field in ("vault_id", "root_id", "generation",
+                      "due_before", "vault_status"):
+            if entry[field] != sub[field]:
+                raise ComposedError(
+                    f"stored unwatch {field} does not match "
+                    "its auto-roll unwatch entry")
 
     def _check_step(self, entry, insurance_slice, autoroll_slice,
                     bookings, tracked, watched):

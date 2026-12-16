@@ -2,7 +2,9 @@
 # (composed.py): insurance + auto-roll sharing one engine,
 # so an auto-roll accrues stability to the roll time and
 # carries the payable to the successor through
-# InsuranceKeeper.roll instead of stranding it, and every
+# InsuranceKeeper.roll instead of stranding it, unwatch
+# removes a lineage (open, due, or stranded after a watched
+# redeem) so a manual roll is allowed again, and every
 # subsystem reloads strictly.
 #
 # Rounds are built and signed exactly as in test_engine.py /
@@ -573,6 +575,182 @@ class ComposedTest(unittest.TestCase):
             copy.deepcopy(plain_insurance.to_dict()))
         self.assertEqual(loaded.to_dict(),
                          plain_insurance.to_dict())
+
+
+class ComposedUnwatchTest(unittest.TestCase):
+    @staticmethod
+    def rechain(journal, module):
+        prev = module.GENESIS_PREV_HASH
+        for entry in journal:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = module._entry_hash(entry)
+            prev = entry["entry_hash"]
+
+    def test_unwatch_then_manual_roll_allowed(self):
+        keeper, _ = minted_watched()
+        # While watched, a manual roll is refused and
+        # records nothing.
+        journals_before = (keeper.journal,
+                           keeper.insurance_journal,
+                           keeper.autoroll_journal)
+        with self.assertRaises(composed.ComposedError):
+            keeper.roll(
+                "vault-1", "vault-2",
+                signed(twap_end=MATURITY, now=MATURITY,
+                       ecb_date="2026-12-17"),
+                stress_fired=False, breaker_active=False,
+                now=MATURITY)
+        self.assertEqual(
+            (keeper.journal, keeper.insurance_journal,
+             keeper.autoroll_journal), journals_before)
+        entry = keeper.unwatch("vault-1")
+        self.assertEqual(entry["kind"], "unwatch")
+        self.assertEqual(entry["vault_status"], "open")
+        self.assertFalse(entry["due_before"])
+        self.assertEqual(keeper.watched(), {})
+        composed_entry = keeper.journal[-1]
+        self.assertEqual(composed_entry["kind"], "unwatch")
+        self.assertEqual(composed_entry["vault_id"], "vault-1")
+        self.assertEqual(composed_entry["root_id"], "vault-1")
+        self.assertEqual(composed_entry["generation"], 0)
+        self.assertFalse(composed_entry["due_before"])
+        self.assertEqual(composed_entry["vault_status"], "open")
+        # The unwatch claims exactly one auto-roll entry and
+        # no insurance entry.
+        self.assertEqual(
+            composed_entry["autoroll_len_after"]
+            - composed_entry["autoroll_len_before"], 1)
+        self.assertEqual(
+            composed_entry["insurance_len_after"],
+            composed_entry["insurance_len_before"])
+        # Now the manual roll is allowed and carries the
+        # payable exactly as an unwatched roll does.
+        rolled = keeper.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY,
+            rate_bps=RATE)
+        self.assertTrue(rolled.applied, rolled.failures)
+        coll = lifecycle.collateral_sats(BASE, MINT_CENTS)
+        self.assertEqual(
+            keeper.payable_sats("vault-2"),
+            stability(coll, RATE, lifecycle.MATURITY_SECONDS))
+        self.assertEqual(keeper.engine.supply_cents("USD"),
+                         MINT_CENTS)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.watched(), {})
+
+    def test_unwatch_refusals_record_nothing(self):
+        keeper, _ = minted_watched()
+        journals_before = (keeper.journal,
+                           keeper.insurance_journal,
+                           keeper.autoroll_journal)
+        for bad in ("no-such-vault", None, 42):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(bad)):
+                keeper.unwatch(bad)
+        self.assertEqual(
+            (keeper.journal, keeper.insurance_journal,
+             keeper.autoroll_journal), journals_before)
+        self.assertIn("vault-1", keeper.watched())
+        keeper.unwatch("vault-1")
+        journals_before = (keeper.journal,
+                           keeper.autoroll_journal)
+        with self.assertRaises(composed.ComposedError):
+            keeper.unwatch("vault-1")  # already unwatched
+        self.assertEqual(
+            (keeper.journal, keeper.autoroll_journal),
+            journals_before)
+
+    def test_redeem_watched_then_unwatch_cleanup(self):
+        keeper, _ = minted_watched()
+        redeem_at = NOW + DAY
+        redeemed = keeper.redeem(
+            "vault-1", signed_at(redeem_at),
+            stress_fired=False, breaker_active=False,
+            now=redeem_at, rate_bps=RATE)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        # The stranded watch cannot step; unwatch cleans it
+        # up even though the vault is settled and no longer
+        # tracked open.
+        with self.assertRaises(composed.ComposedError):
+            step(keeper, "vault-1", signed_at(redeem_at + DAY),
+                 redeem_at + DAY)
+        entry = keeper.unwatch("vault-1")
+        self.assertEqual(entry["vault_status"], "settled")
+        self.assertEqual(keeper.journal[-1]["vault_status"],
+                         "settled")
+        self.assertEqual(keeper.watched(), {})
+        with self.assertRaises(composed.ComposedError):
+            keeper.watch("vault-1")  # settled stays unwatched
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.watched(), {})
+
+    def test_unwatch_due_discards_flag_rewatch_fresh(self):
+        keeper, _ = minted_watched()
+        flagged_due(keeper)
+        entry = keeper.unwatch("vault-1")
+        self.assertTrue(entry["due_before"])
+        self.assertTrue(keeper.journal[-1]["due_before"])
+        # No auto-roll happened and no successor exists.
+        self.assertEqual(keeper.engine.vault("vault-1")["status"],
+                         "open")
+        self.assertIsNone(keeper.engine.vault("vault-1#r1"))
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        # Re-watching starts fresh at generation 0, not due,
+        # and stepping flags due again from the check round.
+        keeper.watch("vault-1")
+        self.assertFalse(keeper.is_due("vault-1"))
+        at = NOW + 4 * DAY
+        flagged = step(keeper, "vault-1",
+                       signed_at(at, TRIGGER), at)
+        self.assertEqual(flagged.action,
+                         autoroll.ACTION_DUE_FLAGGED)
+        self.assertEqual(flagged.generation, 0)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertTrue(loaded.is_due("vault-1"))
+
+    def test_forged_and_bypass_unwatch_fail_load(self):
+        keeper, _ = minted_watched()
+        flagged_due(keeper)
+        keeper.unwatch("vault-1")
+        # Composed journal: mint, watch, step, unwatch.
+        self.assertEqual([e["kind"] for e in keeper.journal],
+                         ["mint", "watch", "step", "unwatch"])
+        for field, value in (("vault_id", "vault-9"),
+                             ("root_id", "vault-9"),
+                             ("generation", 1),
+                             ("due_before", False),
+                             ("vault_status", "settled")):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][3][field] = value
+            self.rechain(data["journal"], composed)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=f"composed {field}"):
+                composed.ComposedKeeper.from_dict(data)
+        # Forging the auto-roll unwatch entry itself fails
+        # in the auto-roll loader, hashes recomputed.
+        data = copy.deepcopy(keeper.to_dict())
+        self.assertEqual(data["autoroll"]["journal"][-1]["kind"],
+                         "unwatch")
+        data["autoroll"]["journal"][-1]["due_before"] = False
+        self.rechain(data["autoroll"]["journal"], autoroll)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+        # Unwatching through a retained auto-roll reference,
+        # bypassing the composition, breaks the tiling.
+        keeper, _ = minted_watched()
+        keeper._autoroll.unwatch("vault-1")
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
 
 
 if __name__ == "__main__":

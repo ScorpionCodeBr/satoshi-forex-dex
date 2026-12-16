@@ -1345,6 +1345,58 @@ sats). The payout math is scale-invariant (verified in
   sub-pool reserve split, the amm_rate cadence/latency
   specification, claim payout design, and WP6 on-chain
   rolls at the 2026-12-22 maturity.
+- Phase 2 auto-roll unwatch (2026-12-16): the named
+  honest limit "there is no unwatch" closes, while WP6
+  on-chain rolls wait for the 2026-12-22 maturity.
+  `AutoRollKeeper.unwatch(vault_id)` removes a currently
+  watched lineage and journals the removal hash-chained
+  like watch/step (root, generation, the discarded due
+  flag as `due_before`, currency/mint/P0/maturity, the
+  vault's engine status, and the engine/booking journal
+  lengths); unknown, unwatched or non-string vaults
+  refuse and journal and mutate nothing. It works
+  whether the vault is still open or no longer open
+  (redeemed/settled, or rolled by bypassing the keeper),
+  so a stranded watch is cleanable; engine vault records
+  persist with status and terms, so unwatch requires the
+  record to exist and records that status. Unwatching a
+  due vault discards the flag -- it will not auto-roll,
+  the caller's responsibility, no cadence or policy
+  invented -- and after unwatch `step`/`is_due` refuse
+  the vault as unwatched while re-watching the same
+  still-open vault starts a fresh lineage at generation
+  0 with root = vault_id (the successor-collision
+  pre-check still refuses a derived successor name a
+  previous lineage or a foreign vault already took,
+  before booking, round unburned). `from_dict` replay
+  recomputes the unwatch entry from the lineage state
+  and the engine prefix at its recorded lengths, so
+  forged root/generation/due/status/terms fail even with
+  hashes recomputed, a stored unwatch of an unwatched
+  vault fails, lengths stay monotonic via the existing
+  floor checks, and pre-unwatch journals (watch/step
+  only) load unchanged. The composed keeper exposes
+  `unwatch(vault_id)` delegating to the auto-roll keeper
+  and journaling by slice like watch (root, generation,
+  `due_before`, `vault_status` recorded and recomputed
+  from the auto-roll slice; refusals raise
+  `ComposedError` mutating and recording nothing):
+  after unwatch a composed manual roll of the vault is
+  allowed again, redeem-watched-then-unwatch cleanup
+  works, and a forged composed unwatch entry or an
+  unwatch made through a retained auto-roll reference
+  fails to load. Honest limits: one-process emulation,
+  no rollup/token/real funds; bypassing the keeper
+  still strands the watch until it is unwatched, and a
+  discarded due flag means no auto-roll until re-watch
+  plus a fresh check. Remaining: the breaker swap-pause
+  decision (owner, not delegated), the sub-pool reserve
+  split, and WP6 on-chain rolls at the 2026-12-22
+  maturity. 14 new tests (9 autoroll + 5 composed);
+  autoroll/composed/composed_router/composed_forwards/
+  composed_lp/insurance/engine suites pass (24 + 15 +
+  12 + 12 + 9 + 17 + 18 = 107 tests) and `simulate.py`
+  exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

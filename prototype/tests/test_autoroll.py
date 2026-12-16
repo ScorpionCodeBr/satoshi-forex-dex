@@ -1,9 +1,10 @@
 # Offline tests for the SFD Phase 2 emulated auto-roll keeper
 # (autoroll.py): watch an open vault, flag due on the +-30%
 # trigger or maturity from a booked roll_check, settle on a
-# fresh round into the deterministic successor, refusals and
-# pre-check outcomes recorded without burning rounds, and the
-# journal re-derives on load.
+# fresh round into the deterministic successor, unwatch a
+# lineage (open, due, or stranded settled/rolled) and
+# re-watch it fresh, refusals and pre-check outcomes recorded
+# without burning rounds, and the journal re-derives on load.
 #
 # Rounds are built and signed exactly as in test_engine.py
 # (attestation_v2.build_round_v2 + oracle.sign_round under the
@@ -465,6 +466,240 @@ class AutoRollTest(unittest.TestCase):
                                    msg=f"{index} {field}"):
                 autoroll.AutoRollKeeper.from_dict(
                     self.rechain(data))
+
+
+class UnwatchTest(unittest.TestCase):
+    def rechain(self, data):
+        prev = autoroll.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = autoroll._entry_hash(entry)
+            prev = entry["entry_hash"]
+        return data
+
+    def test_unwatch_open_vault_journal_shape(self):
+        keeper = make_keeper()
+        step(keeper, "vault-1", signed(twap_end=NOW - 60))
+        engine_before = keeper.engine.to_dict()
+        entry = keeper.unwatch("vault-1")
+        self.assertEqual(set(entry), autoroll._UNWATCH_FIELDS)
+        self.assertEqual(entry["kind"], "unwatch")
+        self.assertEqual(entry["vault_id"], "vault-1")
+        self.assertEqual(entry["root_id"], "vault-1")
+        self.assertEqual(entry["generation"], 0)
+        self.assertFalse(entry["due_before"])
+        self.assertEqual(entry["currency"], "USD")
+        self.assertEqual(entry["mint_cents"], MINT_CENTS)
+        self.assertEqual(entry["p0_cents"], BASE)
+        self.assertEqual(entry["maturity"], MATURITY)
+        self.assertEqual(entry["vault_status"], "open")
+        self.assertEqual(entry["engine_journal_len"],
+                         len(engine_before["journal"]))
+        self.assertEqual(entry["booking_len"],
+                         len(engine_before["booking"]["entries"]))
+        self.assertEqual(keeper.watched(), {})
+        # Unwatch moves nothing in the engine.
+        self.assertEqual(keeper.engine.to_dict(), engine_before)
+        self.assertEqual(keeper.engine.vault("vault-1")["status"],
+                         "open")
+        # Afterwards the vault is unwatched for step/is_due.
+        with self.assertRaises(autoroll.AutoRollError):
+            keeper.is_due("vault-1")
+        with self.assertRaises(autoroll.AutoRollError):
+            step(keeper, "vault-1", signed(twap_end=NOW - 120))
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.watched(), {})
+
+    def test_unwatch_refusals_mutate_nothing(self):
+        keeper = make_keeper()
+        journal_before = keeper.journal
+        for bad in ("no-such-vault", None, 42, b"vault-1"):
+            with self.assertRaises(autoroll.AutoRollError,
+                                   msg=repr(bad)):
+                keeper.unwatch(bad)
+        self.assertEqual(keeper.journal, journal_before)
+        self.assertEqual(keeper.watched(), {
+            "vault-1": {"root_id": "vault-1", "generation": 0,
+                        "due": False}})
+        keeper.unwatch("vault-1")
+        journal_before = keeper.journal
+        with self.assertRaises(autoroll.AutoRollError):
+            keeper.unwatch("vault-1")  # already unwatched
+        self.assertEqual(keeper.journal, journal_before)
+        self.assertEqual(keeper.watched(), {})
+
+    def test_unwatch_while_due_discards_flag(self):
+        keeper = make_keeper()
+        flagged_due(keeper)
+        entry = keeper.unwatch("vault-1")
+        self.assertTrue(entry["due_before"])
+        self.assertEqual(entry["vault_status"], "open")
+        # The due vault did not auto-roll and no successor
+        # was created: discarding the flag is recorded, and
+        # rolling again is the caller's choice.
+        self.assertEqual(keeper.engine.vault("vault-1")["status"],
+                         "open")
+        self.assertIsNone(keeper.engine.vault("vault-1#r1"))
+        # Re-watching starts a fresh lineage, not due.
+        keeper.watch("vault-1")
+        self.assertFalse(keeper.is_due("vault-1"))
+        flagged = step(keeper, "vault-1",
+                       signed(63_000 * USD, twap_end=NOW - 120))
+        self.assertEqual(flagged.action,
+                         autoroll.ACTION_DUE_FLAGGED)
+        self.assertEqual(flagged.generation, 0)
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertTrue(loaded.is_due("vault-1"))
+
+    def test_unwatch_stranded_redeemed_vault(self):
+        keeper = make_keeper()
+        redeemed = keeper.engine.redeem(
+            "vault-1", signed(twap_end=NOW - 60),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        # The stranded watch cannot step, but unwatch cleans
+        # it up and records the settled status.
+        with self.assertRaises(autoroll.AutoRollError):
+            step(keeper, "vault-1", signed(twap_end=NOW - 120))
+        entry = keeper.unwatch("vault-1")
+        self.assertEqual(entry["vault_status"], "settled")
+        self.assertEqual(keeper.watched(), {})
+        with self.assertRaises(autoroll.AutoRollError):
+            keeper.watch("vault-1")  # settled stays unwatched
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.watched(), {})
+
+    def test_unwatch_stranded_bypass_rolled_vault(self):
+        keeper = make_keeper()
+        flagged_due(keeper)
+        rolled = keeper.engine.roll(
+            "vault-1", "manual-1",
+            signed(63_000 * USD, twap_end=NOW - 120),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertTrue(rolled.applied, rolled.failures)
+        with self.assertRaises(autoroll.AutoRollError):
+            step(keeper, "vault-1",
+                 signed(63_000 * USD, twap_end=NOW - 180))
+        entry = keeper.unwatch("vault-1")
+        self.assertEqual(entry["vault_status"], "rolled")
+        self.assertTrue(entry["due_before"])
+        self.assertEqual(keeper.watched(), {})
+        # The bypass successor was never watched.
+        with self.assertRaises(autoroll.AutoRollError):
+            keeper.is_due("manual-1")
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_rewatch_after_unwatch_step_rolls(self):
+        keeper = make_keeper()
+        keeper.unwatch("vault-1")
+        entry = keeper.watch("vault-1")
+        self.assertEqual(entry["root_id"], "vault-1")
+        self.assertEqual(entry["generation"], 0)
+        flagged_due(keeper)
+        result = step(keeper, "vault-1",
+                      signed(63_000 * USD, twap_end=NOW - 120))
+        self.assertEqual(result.action, autoroll.ACTION_ROLLED)
+        self.assertEqual(result.watched_vault_id, "vault-1#r1")
+        self.assertEqual(result.generation, 1)
+        self.assertEqual(keeper.engine.supply_cents("USD"),
+                         MINT_CENTS)
+        # Unwatching the successor lineage records its
+        # root/generation, and the whole journal reloads.
+        entry = keeper.unwatch("vault-1#r1")
+        self.assertEqual(entry["root_id"], "vault-1")
+        self.assertEqual(entry["generation"], 1)
+        self.assertEqual(entry["p0_cents"], 63_000 * USD)
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.watched(), {})
+
+    def test_rewatch_successor_collision_refuses_at_step(self):
+        keeper = make_keeper()
+        keeper.unwatch("vault-1")
+        # A foreign vault takes the name the fresh lineage
+        # would derive for its successor.
+        keeper.engine.open_vault(
+            "vault-1#r1", currency="USD", mint_cents=MINT_CENTS,
+            user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+            oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
+        keeper.watch("vault-1")
+        flagged_due(keeper)
+        booking_before = len(keeper.engine.booking_ledger)
+        result = step(keeper, "vault-1",
+                      signed(63_000 * USD, twap_end=NOW - 120))
+        # Refused at the step pre-check, not corrupted: flag
+        # stays due, round not burned, vault still open.
+        self.assertEqual(result.action,
+                         autoroll.ACTION_ROLL_REFUSED)
+        self.assertTrue(any("already exists" in f
+                            for f in result.failures))
+        self.assertIsNone(result.booking_seq)
+        self.assertEqual(len(keeper.engine.booking_ledger),
+                         booking_before)
+        self.assertTrue(keeper.is_due("vault-1"))
+        self.assertEqual(keeper.engine.vault("vault-1")["status"],
+                         "open")
+        entry = keeper.unwatch("vault-1")
+        self.assertTrue(entry["due_before"])
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_forged_unwatch_fails_load_even_rechained(self):
+        keeper = make_keeper()
+        flagged_due(keeper)
+        redeemed = keeper.engine.redeem(
+            "vault-1", signed(63_000 * USD, twap_end=NOW - 120),
+            stress_fired=False, breaker_active=False, now=NOW)
+        assert redeemed.applied, redeemed.failures
+        keeper.unwatch("vault-1")
+        # Journal: watch, due_flagged, unwatch (due, settled).
+        self.assertEqual([e["kind"] for e in keeper.journal],
+                         ["watch", "step", "unwatch"])
+        index = 2
+        for field, value in (
+                ("vault_id", "vault-9"),
+                ("root_id", "vault-9"),
+                ("generation", 1),
+                ("due_before", False),
+                ("vault_status", "open"),
+                ("currency", "EUR"),
+                ("mint_cents", MINT_CENTS + 1),
+                ("p0_cents", BASE + 1),
+                ("maturity", MATURITY + 1)):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][index][field] = value
+            with self.assertRaises(autoroll.AutoRollError,
+                                   msg=field):
+                autoroll.AutoRollKeeper.from_dict(
+                    self.rechain(data))
+
+    def test_stored_unwatch_of_unwatched_fails_load(self):
+        keeper = make_keeper()
+        keeper.unwatch("vault-1")
+        # A second, hash-valid unwatch of the now-unwatched
+        # vault is not a journal a live keeper produces.
+        data = copy.deepcopy(keeper.to_dict())
+        duplicate = copy.deepcopy(data["journal"][-1])
+        duplicate["seq"] = len(data["journal"])
+        data["journal"].append(duplicate)
+        with self.assertRaises(autoroll.AutoRollError):
+            autoroll.AutoRollKeeper.from_dict(self.rechain(data))
+        # Nor is an unwatch with no preceding watch.
+        data = copy.deepcopy(keeper.to_dict())
+        data["journal"] = [data["journal"][-1]]
+        data["journal"][0]["seq"] = 0
+        with self.assertRaises(autoroll.AutoRollError):
+            autoroll.AutoRollKeeper.from_dict(self.rechain(data))
 
 
 if __name__ == "__main__":

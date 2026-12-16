@@ -41,6 +41,28 @@
 #   cleared -- and the top-ups/excesses are surfaced exactly
 #   as the engine computed them. Supply is unchanged, as in
 #   every engine roll.
+# - unwatch(vault_id) removes a currently watched lineage
+#   from the watch table and journals the removal (root,
+#   generation, the due flag being discarded, the vault's
+#   terms and its engine status at removal). It works
+#   whether the vault is still open or no longer open in
+#   the engine (redeemed/settled, or rolled by bypassing
+#   the keeper): cleaning up a stranded watch is the point.
+#   Engine vault records persist with their status and
+#   terms, so unwatch requires the record to exist and
+#   records that status; a vault with no engine record, an
+#   unwatched vault, or a non-string id refuses and
+#   journals/mutates nothing. Unwatching discards the due
+#   flag: a due vault that is unwatched will not auto-roll,
+#   and whether that is safe is the caller's
+#   responsibility -- no cadence or policy is invented
+#   here. After unwatch, step()/is_due() refuse the vault
+#   as unwatched, and re-watching the same still-open vault
+#   starts a fresh lineage at generation 0 with
+#   root = vault_id (the successor-collision pre-check
+#   still guards the derived successor name, so a name a
+#   previous lineage already used refuses at step time
+#   before booking rather than corrupting anything).
 #
 # Pre-checks run BEFORE booking, engine-style, so a round is
 # never burned by an attempt that cannot apply, and every
@@ -115,10 +137,11 @@
 # composed.py, never through here alone.
 #
 # The journal is self-contained evidence like router.py's:
-# watch and step entries are hash-chained and store the
-# presented round and its hash, the booking seq and engine
-# journal seq consumed (or None when a pre-check refused
-# before booking), the engine/booking journal lengths before
+# watch, unwatch and step entries are hash-chained; step
+# entries store the presented round and its hash, the
+# booking seq and engine journal seq consumed (or None
+# when a pre-check refused before booking), the
+# engine/booking journal lengths before
 # the step, due flags and generation before/after, the
 # successor id, the price/maturity evidence and every roll
 # amount. from_dict loads the engine strictly (its loader
@@ -129,7 +152,13 @@
 # the next entries after the recorded lengths with action,
 # flags, successor and amounts matching the recomputation --
 # a forged flag, action, amount or successor fails to load
-# even with every hash chain recomputed.
+# even with every hash chain recomputed. An unwatch entry
+# likewise recomputes from the lineage state and the engine
+# prefix at its recorded lengths (root, generation, the
+# discarded due flag, terms and vault status), and a stored
+# unwatch of a vault that was not watched fails; journals
+# written before unwatch existed (watch/step only) load
+# unchanged.
 #
 # Honest limits. Emulation in one process: balances are
 # ledger numbers, no CET is completed, no transaction is
@@ -142,10 +171,13 @@
 # is the caller's: a keeper that never steps never rolls, and
 # no cadence, fee or reward incentivizes stepping. The
 # successor id derivation is keeper-local naming, not a
-# protocol identifier. Watching is one-way in this slice:
-# there is no unwatch, and settling or rolling a watched
-# vault by bypassing the keeper through keeper.engine
-# strands the watch (the next step raises, booking nothing).
+# protocol identifier. Settling or rolling a watched vault
+# by bypassing the keeper through keeper.engine strands
+# the watch (the next step raises, booking nothing) until
+# unwatch() removes it; unwatching a due vault discards
+# the due flag, so that vault will not auto-roll unless it
+# is re-watched and stepped again -- the caller's
+# responsibility, recorded in the journal as due_before.
 # Composition with the insurance keeper and the swap router
 # exists only through composed.py (the roll_fn hook above
 # for this keeper). Signet/test design only: no
@@ -182,6 +214,12 @@ _WATCH_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                  "currency", "mint_cents", "p0_cents",
                  "maturity", "engine_journal_len",
                  "booking_len", "entry_hash"}
+_UNWATCH_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                   "root_id", "generation", "due_before",
+                   "currency", "mint_cents", "p0_cents",
+                   "maturity", "vault_status",
+                   "engine_journal_len", "booking_len",
+                   "entry_hash"}
 _STEP_FIELDS = {"seq", "prev_hash", "kind", "action",
                 "vault_id", "root_id", "generation_before",
                 "generation_after", "due_before", "due_after",
@@ -196,7 +234,8 @@ _STEP_FIELDS = {"seq", "prev_hash", "kind", "action",
                 "new_collateral_sats_per_side", "new_total_sats",
                 "user_top_up_sats", "user_excess_sats",
                 "hp_top_up_sats", "hp_excess_sats", "entry_hash"}
-_FIELDS = {"watch": _WATCH_FIELDS, "step": _STEP_FIELDS}
+_FIELDS = {"watch": _WATCH_FIELDS, "unwatch": _UNWATCH_FIELDS,
+           "step": _STEP_FIELDS}
 
 _AMOUNT_FIELDS = ("user_sats", "hp_sats",
                   "new_collateral_sats_per_side", "new_total_sats",
@@ -378,6 +417,46 @@ class AutoRollKeeper:
                                    "generation": 0, "due": False}
         return copy.deepcopy(entry)
 
+    def unwatch(self, vault_id):
+        """Remove a currently watched lineage from the watch
+        table, journaling the removal. Works whether the
+        vault is still open or no longer open in the engine
+        (settled/rolled by bypassing the keeper), so a
+        stranded watch can be cleaned up; the engine vault
+        record must exist (records persist with status and
+        terms) and its status is recorded. The due flag is
+        discarded and recorded as due_before: an unwatched
+        due vault will not auto-roll (header). Unknown,
+        unwatched or non-string vaults refuse and journal
+        and mutate nothing. Returns the journal entry."""
+        lineage = self._watched.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if lineage is None:
+            raise AutoRollError(
+                f"vault {vault_id!r} is not watched by this "
+                "keeper; only a currently watched vault can "
+                "be unwatched")
+        state = self._engine.vault(vault_id)
+        if state is None:
+            raise AutoRollError(
+                f"watched vault {vault_id!r} has no engine "
+                "record; refusing to unwatch without the "
+                "vault's status and terms to record")
+        entry = self._append({
+            "kind": "unwatch", "vault_id": vault_id,
+            "root_id": lineage["root_id"],
+            "generation": lineage["generation"],
+            "due_before": lineage["due"],
+            "currency": state["currency"],
+            "mint_cents": state["mint_cents"],
+            "p0_cents": state["p0_cents"],
+            "maturity": state["maturity"],
+            "vault_status": state["status"],
+            "engine_journal_len": len(self._engine.journal),
+            "booking_len": len(self._engine.booking_ledger)})
+        del self._watched[vault_id]
+        return copy.deepcopy(entry)
+
     # -- stepping --------------------------------------------------------
 
     def step(self, vault_id, rnd, *, stress_fired, breaker_active,
@@ -403,7 +482,8 @@ class AutoRollKeeper:
                 f"watched vault {vault_id!r} is {status} in the "
                 "engine, not open; it was settled or rolled by "
                 "bypassing the keeper, which strands the watch "
-                "-- booking and journaling nothing")
+                "until unwatch() removes it -- booking and "
+                "journaling nothing")
         # The round must be recordable evidence before any
         # journal entry can store it; a non-JSON round raises
         # here exactly as the booking layer would raise, and
@@ -663,8 +743,10 @@ class AutoRollKeeper:
     @classmethod
     def from_dict(cls, data, roll_fn=None):
         """Strict load (header): engine re-judged by its own
-        loader, keeper journal replayed with watch state, due
-        flags, action, successor and amounts recomputed from
+        loader, keeper journal replayed with watch state
+        (watch/unwatch lineage, root, generation, discarded
+        due flag, vault terms/status), due flags, action,
+        successor and amounts recomputed from
         the engine prefix and consumed booking/engine entries
         at each step. Anything a live keeper could not have
         produced raises AutoRollError. roll_fn rebinds the
@@ -720,6 +802,8 @@ class AutoRollKeeper:
                 "journal entry_hash does not recompute")
         if entry["kind"] == "watch":
             expected = self._replay_watch(entry, data, floor)
+        elif entry["kind"] == "unwatch":
+            expected = self._replay_unwatch(entry, data, floor)
         else:
             expected = self._replay_step(entry, data, floor)
         if {k: v for k, v in entry.items()
@@ -767,6 +851,36 @@ class AutoRollKeeper:
                 "mint_cents": state["mint_cents"],
                 "p0_cents": state["p0_cents"],
                 "maturity": state["maturity"],
+                "engine_journal_len": entry["engine_journal_len"],
+                "booking_len": entry["booking_len"]}
+
+    def _replay_unwatch(self, entry, data, floor):
+        self._check_lengths(entry["engine_journal_len"],
+                            entry["booking_len"], data, floor)
+        vault_id = entry["vault_id"]
+        lineage = self._watched.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if lineage is None:
+            raise AutoRollError(
+                "stored unwatch names a vault that was not "
+                "watched")
+        prefix = self._engine_prefix(data["engine"],
+                                     entry["engine_journal_len"])
+        state = prefix.vault(vault_id)
+        if state is None:
+            raise AutoRollError(
+                "stored unwatch names a vault with no engine "
+                "record at unwatch time")
+        del self._watched[vault_id]
+        return {"kind": "unwatch", "vault_id": vault_id,
+                "root_id": lineage["root_id"],
+                "generation": lineage["generation"],
+                "due_before": lineage["due"],
+                "currency": state["currency"],
+                "mint_cents": state["mint_cents"],
+                "p0_cents": state["p0_cents"],
+                "maturity": state["maturity"],
+                "vault_status": state["status"],
                 "engine_journal_len": entry["engine_journal_len"],
                 "booking_len": entry["booking_len"]}
 

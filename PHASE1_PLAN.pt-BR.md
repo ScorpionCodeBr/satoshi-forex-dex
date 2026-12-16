@@ -1506,6 +1506,66 @@ escala (verificado no `simulate.py`); só os valores mudam.
   de cadência/latência do amm_rate, o desenho do pagamento
   dos direitos e as rolagens on-chain do WP6 no
   vencimento de 2026-12-22.
+- Unwatch do auto-roll da Fase 2 (2026-12-16): o limite
+  honesto nomeado "não há unwatch" fecha, enquanto as
+  rolagens on-chain do WP6 aguardam o vencimento de
+  2026-12-22. `AutoRollKeeper.unwatch(vault_id)` remove
+  uma linhagem atualmente observada e registra a remoção
+  no diário com cadeia de hashes como watch/step (raiz,
+  geração, a flag de vencimento descartada como
+  `due_before`, moeda/valor de emissão/P0/vencimento, o
+  status do cofre no engine e os comprimentos dos
+  diários do engine/booking); cofres desconhecidos, não
+  observados ou com id não-string são recusados sem
+  registrar nem alterar nada. Funciona esteja o cofre
+  ainda aberto ou não (resgatado/liquidado, ou rolado
+  desviando do keeper), então uma observação presa
+  (stranded) pode ser limpa; os registros de cofre do
+  engine persistem com status e termos, então o unwatch
+  exige que o registro exista e registra esse status.
+  Dar unwatch num cofre vencido (due) descarta a flag --
+  ele não vai rolar automaticamente, responsabilidade de
+  quem chama, sem cadência ou política inventada -- e
+  depois do unwatch `step`/`is_due` recusam o cofre como
+  não observado, enquanto observar de novo o mesmo cofre
+  ainda aberto começa uma linhagem nova na geração 0 com
+  raiz = vault_id (a pré-checagem de colisão de sucessor
+  continua recusando um nome de sucessor derivado que
+  uma linhagem anterior ou um cofre estranho já tomou,
+  antes do registro, sem queimar a rodada). A repetição
+  do `from_dict` recalcula a entrada de unwatch a partir
+  do estado da linhagem e do prefixo do engine nos
+  comprimentos registrados, então raiz/geração/flag/
+  status/termos forjados não carregam mesmo com hashes
+  recalculados, um unwatch armazenado de cofre não
+  observado falha, os comprimentos seguem monotônicos
+  pelas checagens de piso existentes, e diários
+  anteriores ao unwatch (só watch/step) carregam sem
+  mudanças. O keeper composto expõe
+  `unwatch(vault_id)` delegando ao keeper de auto-roll e
+  registrando por fatia como o watch (raiz, geração,
+  `due_before`, `vault_status` registrados e
+  recalculados a partir da fatia de auto-roll; recusas
+  levantam `ComposedError` sem alterar nem registrar
+  nada): depois do unwatch uma rolagem manual composta
+  do cofre volta a ser permitida, a limpeza
+  resgatar-observado-e-depois-unwatch funciona, e uma
+  entrada de unwatch composta forjada ou um unwatch
+  feito por uma referência retida ao auto-roll não
+  carrega. Limites honestos: emulação em um processo,
+  sem rollup/token/dinheiro real; desviar do keeper
+  ainda prende a observação até o unwatch, e uma flag de
+  vencimento descartada significa sem rolagem automática
+  até observar de novo e uma checagem nova. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada), a divisão de reservas entre as sub-pools e
+  as rolagens on-chain do WP6 no vencimento de
+  2026-12-22. 14 novos testes (9 de autoroll + 5 de
+  composed); suítes
+  autoroll/composed/composed_router/composed_forwards/
+  composed_lp/insurance/engine passam (24 + 15 + 12 +
+  12 + 9 + 17 + 18 = 107 testes) e `simulate.py` sai
+  com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
