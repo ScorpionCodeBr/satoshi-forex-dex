@@ -855,8 +855,9 @@ escala (verificado no `simulate.py`); só os valores mudam.
   reclamação e resposta mostram o quadro pegando o que o
   endereçado-a-todos aceitava, e uma rodada completa de
   reclamação mais reparo finaliza sobre o quadro. Os
-  broadcasts de resharing ainda não são postados no quadro.
-  Limites honestos: emulação em um processo, sem consenso,
+  broadcasts de resharing foram postados no quadro na
+  fatia seguinte, abaixo. Limites honestos: emulação em um
+  processo, sem consenso,
   operador do quadro, disponibilidade, replicação ou prazos
   inventados -- o chamador sincroniza o quadro antes de
   entregar envelopes (postar antes de entregar), a retenção
@@ -867,6 +868,59 @@ escala (verificado no `simulate.py`); só os valores mudam.
   umas das outras, é limite de implantação pós-v1.0. Resta:
   as decisões de divisão de taxas/A/faixa. 13 testes do
   quadro mais 13 testes de reclamação/resposta no quadro.
+- Fase 2 quadro de avisos para o resharing (2026-12-16):
+  as rodadas de broadcast do resharing agora postam no
+  mesmo quadro, atrás de um quadro opcional fornecido pelo
+  chamador no `ReshareOperator` (sem quadro, o
+  comportamento antigo byte a byte; um quadro fornecido
+  precisa vincular este roster com contexto igual ao id da
+  sessão de resharing, que já vincula tier, oracle set,
+  epoch, chave do grupo e as verification shares antigas
+  fixadas, ou a construção recusa). O dealer posta o slot
+  `reshare_commitment:<dealer>`, quem reclama posta
+  `reshare_complaint:<complainer>:<dealer>` e o dealer posta
+  `reshare_response:<dealer>:<complainer>` (só ids inteiros
+  do roster, e o prefixo `reshare_` não pode colidir com os
+  slots do DKG nem num quadro reutilizado) antes de o
+  envelope ser enviado; a rodada privada `reshare_share`
+  nunca é postada. A aceitação espelha o DKG: o receptor
+  aceita só envelope que confere com o quadro, entrada
+  ausente é não-postado e não é registrada (reclamação não
+  postada não deve reparo, resposta não postada deixa a
+  reclamação sem reparo e o dealer desqualificado no
+  finalize), entrada de outro autor desqualifica quem
+  ocupou o slot, e envelope divergente é equivocação com o
+  remetente desqualificado e o payload do quadro registrado
+  como o primeiro visto pelo caminho de registro inalterado
+  -- então um C0 não-identidade postado no quadro segue
+  desqualificando como tentativa de mover a chave do grupo,
+  reclamação falsa segue desqualificando quem reclamou, e
+  subshares reveladas seguem contando para o limite de
+  revelação de threshold-1. Pré-postagem conflitante aborta
+  só aquele broadcast (assinatura própria é evidência de
+  equivocação verificável só a partir do roster, de outro
+  autor é ocupação indevida; o resto do lote de
+  reclamações/respostas ainda sai, e as reclamações devidas
+  são julgadas no snapshot do prazo, para a postagem não
+  cancelar uma reclamação pendente no mesmo lote),
+  repostagem idêntica é idempotente, e reclamações e
+  respostas atrasadas mantêm o significado do prazo. Um
+  resharing honesto completo sobre o quadro finaliza com a
+  chave do grupo imóvel, e um dealer de visão dividida é
+  pego por todo detentor do quadro. Limites honestos:
+  emulação em um processo, sem consenso, operador do
+  quadro, disponibilidade, replicação ou prazos inventados
+  -- o chamador sincroniza o quadro antes de entregar
+  envelopes (postar antes de entregar), a retenção segue
+  possível como ausência no prazo da fase, o fork segue
+  possível e só é detectável comparando snapshots entre
+  operadores, payloads são públicos por desenho (nunca uma
+  subshare privada), o `TierOperator` ainda não liga um
+  quadro nem para o DKG nem para o resharing, e um quadro
+  real replicado, operado por partes que desconfiam umas
+  das outras, é limite de implantação pós-v1.0. Resta: as
+  decisões de divisão de taxas/A/faixa. 14 testes novos de
+  quadro no resharing.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -54,14 +54,16 @@
 #
 # dkg_transport.py wires the DKG broadcast rounds --
 # commitments, complaints and responses -- onto this board
-# behind an optional caller-supplied board: the sender posts
-# its payload before the envelope is sent, and a recipient
-# accepts a broadcast envelope only when it matches the
-# board entry for that round's slot. A sender showing
-# different broadcasts to different subsets is then caught
-# by every recipient holding the board view, not only by one
-# who received both envelopes. Resharing broadcasts are not
-# board-posted yet.
+# behind an optional caller-supplied board, and
+# reshare_transport.py wires the resharing broadcast rounds
+# the same way under `reshare_`-namespaced slots that cannot
+# collide with the DKG slots: the sender posts its payload
+# before the envelope is sent, and a recipient accepts a
+# broadcast envelope only when it matches the board entry
+# for that round's slot. A sender showing different
+# broadcasts to different subsets is then caught by every
+# recipient holding the board view, not only by one who
+# received both envelopes.
 #
 # Honest limits: this is an in-process emulation of a board,
 # not a consensus protocol and not a deployment. There is no

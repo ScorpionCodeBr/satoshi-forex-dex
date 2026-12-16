@@ -760,10 +760,10 @@ sats). The payout math is scale-invariant (verified in
   split-view complaint and response tests show the board
   catching what addressed-to-all accepted, and a full
   complaint-plus-repair round finalizes over the board.
-  Resharing broadcasts are not board-posted yet. Honest
-  limits:
-  in-process emulation, no consensus, board operator,
-  availability, replication or deadlines invented -- the
+  Resharing broadcasts were board-posted in the next slice
+  below. Honest limits: in-process emulation, no consensus,
+  board operator, availability, replication or deadlines
+  invented -- the
   caller syncs the board before delivering envelopes
   (post-before-delivery), withholding stays possible as
   absence, forking stays possible and is detectable only by
@@ -773,6 +773,55 @@ sats). The payout math is scale-invariant (verified in
   deployment limit. Remaining: the fee-split/A/range
   decisions. 13 board tests plus 13 complaint/response
   board tests.
+- Phase 2 bulletin board for resharing (2026-12-16): the
+  resharing broadcast rounds now post to the same board
+  behind an optional caller-supplied board on
+  `ReshareOperator` (no board, byte-for-byte the old
+  behavior; a supplied board must bind this roster with
+  context equal to the resharing session id, which already
+  binds tier, oracle set, epoch, group key and the pinned
+  old verification shares, or construction refuses). The
+  dealer posts slot `reshare_commitment:<dealer>`, the
+  complainer `reshare_complaint:<complainer>:<dealer>` and
+  the dealer `reshare_response:<dealer>:<complainer>`
+  (integer roster ids only, and the `reshare_` prefix cannot
+  collide with the DKG slots even on a reused board) before
+  the envelope is sent; the private `reshare_share` round is
+  never posted. Acceptance mirrors the DKG: a recipient
+  accepts only a board-matching envelope, a missing entry
+  is unposted and not recorded (an unposted complaint owes
+  no repair, an unposted response leaves the complaint
+  unrepaired and the dealer disqualified at finalize),
+  another author's entry disqualifies the squatter, and a
+  divergent envelope is equivocation with the sender
+  disqualified and the board payload recorded as first-seen
+  through the unchanged record path -- so a board-posted
+  non-identity C0 still disqualifies as a group-key-move
+  attempt, a false complaint still disqualifies its
+  complainer, and revealed subshares still count toward the
+  threshold-1 reveal bound. A conflicting pre-post aborts
+  only that broadcast (own signature is equivocation
+  evidence verifiable from the roster alone, another
+  author's is squatting; the rest of a complaint/response
+  batch still goes out, and complaints owed are judged at
+  the deadline snapshot so posting cannot cancel a pending
+  complaint in the same batch), an identical re-post is
+  idempotent, and late complaints and responses keep their
+  deadline meaning. A full honest resharing over the board
+  finalizes with the group key unmoved, and a split-view
+  dealer is caught by every board holder. Honest limits:
+  one-process emulation, no consensus, board operator,
+  availability, replication or deadlines invented -- the
+  caller syncs the board before delivering envelopes
+  (post-before-delivery), withholding stays possible as
+  absence at the phase deadline, forking stays possible and
+  is detectable only by comparing snapshots between
+  operators, payloads are public by design (never a private
+  subshare), `TierOperator` does not wire a board for either
+  the DKG or resharing yet, and a real replicated board run
+  by mutually distrusting operators is a post-v1.0
+  deployment limit. Remaining: the fee-split/A/range
+  decisions. 14 new resharing bulletin tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

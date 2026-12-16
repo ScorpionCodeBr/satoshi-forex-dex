@@ -73,7 +73,9 @@
 # before, and a response arriving after
 # `close_response_phase` repairs nothing. Without a board,
 # behaviour is exactly the addressed-to-all semantics
-# below. Resharing broadcasts are not board-posted yet.
+# below. Resharing broadcasts are board-posted the same way
+# in reshare_transport.py, under `reshare_`-namespaced slots
+# that cannot collide with the DKG slots here.
 #
 # Honest limits: absence cannot be proven. A missing commitment,
 # share, complaint or response at a phase deadline is
