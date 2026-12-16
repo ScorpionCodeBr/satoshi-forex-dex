@@ -280,6 +280,67 @@ sats). The payout math is scale-invariant (verified in
   Remaining: forwards and the fee-split/A/range decisions.
   16 new tests.
 
+- Phase 4 emulated EUR/USD forwards, early (2026-12-15):
+  whitepaper section 4.4 as a one-process book (new
+  `prototype/forwards.py`); launch stays Phase 4, after
+  spot is proven -- this proves contract math and keeper
+  discipline only. EUR/USD only (width frozen; the paper's
+  EUR/BRL example is illustrative, no BRL added). The
+  hedger is the section 4.4 exporter shape, selling an EUR
+  notional at an agreed strike for the roadmap tenors
+  7/30/90 days; settlement cash-settles the difference
+  from a booked signed round (attested EUR/USD leg for
+  spot, BTC/USD TWAP to convert the profit to sats, exact
+  integer arithmetic), so spot proceeds plus forward
+  profit equal the locked strike amount for every spot
+  inside the DLC range. Premium and strike are required
+  explicit inputs with no defaults -- premium is set by HP
+  competition per maturity and no forward-points model
+  exists in the paper, so neither is invented or modelled;
+  inception terms are recorded agreements, not booked from
+  a round (booking proves oracle facts, and the contract
+  never uses inception spot), so no new booking purpose is
+  added: check/roll/settle use the existing roll_check /
+  settlement purposes with their breaker tier rules and
+  single-use settlement. Collateral is derived from the
+  engine CET range [0.5x, 2.0x] applied to both legs that
+  move the payout (spot vs strike, conversion price vs
+  inception BTC/USD): each side posts at least its bounded
+  worst case -- hedger 2x and HP 1x the locked amount in
+  sats at inception, asymmetric because the hedger is
+  short EUR -- explicit excess is validated and paid back,
+  and there are no margin calls. Outside the range the
+  payout is bounded at the boundary with the capped leg
+  and direction flagged, never silently approximated. The
+  +-30% roll is an actual re-anchoring roll: check books a
+  roll_check and records the due flag/evidence, roll books
+  settlement against the old forward and opens the
+  deterministic successor `f"{root}#f{generation+1}"` at
+  the attested spot with the same notional, parties and
+  maturity (the hedge date does not move), collateral
+  re-derived with exact top-ups/excesses and a fresh
+  explicit premium; no roll fee is invented. Pre-checks
+  (early settlement, roll inside the band or at/after
+  maturity, successor collision) raise before booking so
+  no round is burned; booking rejections (normal tier
+  during a breaker, replay) are journaled with state
+  unchanged and retryable. The hash-chained journal stores
+  terms, consumed booking seqs/round hashes, flags and
+  every amount; `from_dict` re-judges the booking ledger,
+  replays the journal recomputing collateral, flags,
+  payouts and top-ups from the consumed booked rounds, and
+  requires every ledger entry consumed exactly once in
+  order, so a forged payout/required-collateral/flag fails
+  to load even with hash chains recomputed. Honest
+  limits: one-process emulation, collateral/premium/
+  payouts are ledger numbers not DLC custody, booking is
+  keeper policy not an L1 lock, no premium or
+  forward-points pricing model, no importer direction,
+  inception inputs are recorded agreements not
+  oracle-proven, and no composition with router/auto-roll/
+  insurance yet. Remaining: the fee-split/A/range
+  decisions. 15 new tests.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

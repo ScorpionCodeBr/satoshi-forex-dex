@@ -307,6 +307,76 @@ escala (verificado no `simulate.py`); só os valores mudam.
   engine). Resta: forwards e as decisões de divisão de
   taxas/A/faixa. 16 testes novos.
 
+- Fase 4 forwards EUR/USD emulados, adiantados
+  (2026-12-15): a seção 4.4 do whitepaper como livro em um
+  processo (novo `prototype/forwards.py`); o lançamento
+  continua na Fase 4, depois que o spot estiver provado --
+  isto prova só a matemática do contrato e a disciplina do
+  keeper. Só EUR/USD (largura congelada; o exemplo
+  EUR/BRL do paper é ilustrativo, nenhum BRL adicionado).
+  O hedger é o formato exportador da seção 4.4, vendendo
+  um nocional em EUR a um strike acordado nos prazos do
+  roadmap de 7/30/90 dias; a liquidação paga a diferença
+  em dinheiro a partir de uma rodada assinada registrada
+  (perna EUR/USD atestada para o spot, TWAP BTC/USD para
+  converter o lucro a sats, aritmética inteira exata), de
+  modo que o produto do spot mais o lucro do forward
+  igualam o valor travado do strike para todo spot dentro
+  da faixa do DLC. Prêmio e strike são entradas explícitas
+  obrigatórias, sem padrão -- o prêmio é definido pela
+  competição entre HPs por vencimento e não existe modelo
+  de pontos de forward no paper, então nenhum dos dois é
+  inventado ou modelado; os termos de início são acordos
+  registrados, não registrados a partir de uma rodada
+  (registro prova fatos do oráculo, e o contrato nunca usa
+  o spot de início), então nenhum propósito novo de
+  registro é adicionado: checagem/rolagem/liquidação usam
+  os propósitos existentes roll_check / settlement, com
+  suas regras de nível no disjuntor e liquidação de uso
+  único. O colateral é derivado da faixa CET do engine
+  [0,5x, 2,0x] aplicada às duas pernas que movem o
+  pagamento (spot contra strike, preço de conversão
+  contra o BTC/USD de início): cada lado posta pelo menos
+  seu pior caso limitado -- hedger 2x e HP 1x o valor
+  travado em sats no início, assimétrico porque o hedger
+  está vendido em EUR --, excesso explícito é validado e
+  devolvido, e não há chamadas de margem. Fora da faixa o
+  pagamento é limitado na fronteira, com a perna limitada
+  e a direção sinalizadas, nunca aproximado em silêncio.
+  A rolagem de +-30% é uma rolagem real de reancoragem: a
+  checagem registra um roll_check e guarda a bandeira/
+  evidência de vencimento, a rolagem registra a
+  liquidação contra o forward antigo e abre o sucessor
+  determinístico `f"{root}#f{generation+1}"` no spot
+  atestado, com o mesmo nocional, partes e vencimento (a
+  data do hedge não se move), colateral rederivado com
+  aportes/excedentes exatos e um prêmio explícito novo;
+  nenhuma taxa de rolagem é inventada. Pré-checagens
+  (liquidação antecipada, rolagem dentro da banda ou
+  no/depois do vencimento, colisão do sucessor) levantam
+  antes do registro, de modo que nenhuma rodada é
+  queimada; recusas de registro (nível normal durante o
+  disjuntor, replay) são registradas no journal com o
+  estado inalterado e podem ser tentadas de novo. O
+  journal encadeado por hash guarda termos, seqs/hashes
+  de registro consumidos, bandeiras e cada valor;
+  `from_dict` rejulga o livro de registros, repete o
+  journal recalculando colateral, bandeiras, pagamentos e
+  aportes a partir das rodadas registradas consumidas, e
+  exige cada entrada do livro consumida exatamente uma
+  vez, em ordem, de modo que um pagamento/colateral
+  exigido/bandeira forjado falha ao carregar mesmo com as
+  cadeias de hash recalculadas. Limites honestos:
+  emulação em um processo, colateral/prêmio/pagamentos
+  são números de ledger, não custódia DLC, registro é
+  política do keeper, não trava de L1, nenhum modelo de
+  precificação de prêmio ou de pontos de forward, nenhuma
+  direção importadora, entradas de início são acordos
+  registrados, não provados pelo oráculo, e ainda não há
+  composição com roteador/rolagem automática/seguro.
+  Resta: as decisões de divisão de taxas/A/faixa. 15
+  testes novos.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.
