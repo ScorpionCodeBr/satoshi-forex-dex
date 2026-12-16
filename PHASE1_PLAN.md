@@ -2009,6 +2009,52 @@ sats). The payout math is scale-invariant (verified in
   28 + 27 + 12 + 12 + 52 + 18 = 274 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 in-kind coverage reporting (2026-12-16): the
+  segregated in-kind cents ledger (credited and drawn
+  in the same currency only) can now be sized against
+  supply, as decision material only, while WP6 on-chain
+  rolls wait for the 2026-12-22 maturity.
+  `insurance.py` `in_kind_coverage_bps(currency)` is
+  floor(in-kind cents x 10000 / that currency's supply
+  cents) -- cents against cents of the same currency,
+  so no price is needed and none is invented -- and
+  `coverage_bps_including_in_kind(currency,
+  price_cents)` is the hypothetical sum if in-kind
+  counted: floor((fund cents at that price, by
+  `coverage_bps`' existing floor conversion, plus
+  in-kind cents) x 10000 / supply), the price validated
+  exactly as `coverage_bps` (positive integer, bool
+  rejected); both report None on zero supply and raise
+  on unknown/malformed currency, and `composed.py`
+  mirrors both via `_report` (`ComposedError` on bad
+  input). Reporting only: neither accessor is used by
+  any transition, claim, draw or target gate,
+  `coverage_bps` itself is unchanged and still excludes
+  in-kind, and reporting mutates and journals nothing.
+  Honest limits: converting in-kind cents into sats
+  and whether they count toward coverage/target remain
+  undecided policy -- this slice decides neither and
+  invents no price or conversion; decision 4 untouched;
+  one-process emulation, no rollup/token/real funds.
+  Remaining: the breaker swap-pause decision (owner,
+  not delegated), the amm_rate re-centring cadence and
+  keeper pay, individual-keeper
+  attribution/authorization/cadence for the roll-fee
+  claim, individual hedge-provider
+  attribution/authorization/cadence for the stability
+  claim, individual-LP attribution/authorization/
+  cadence for the unallocated-half LP claim, the
+  in-kind conversion/coverage-counting policy itself,
+  protocol payout if a nonzero budget is decided,
+  insurance-claim keeper cadence/pay, and WP6 on-chain
+  rolls at the 2026-12-22 maturity. 7 new tests
+  (5 insurance, 2 composed); amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  30 + 27 + 12 + 12 + 57 + 18 = 281 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

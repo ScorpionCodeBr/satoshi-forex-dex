@@ -885,6 +885,118 @@ class InKindDrawTest(unittest.TestCase):
             insurance.InsuranceKeeper.from_dict(data)
 
 
+class InKindCoverageReportingTest(unittest.TestCase):
+    """in_kind_coverage_bps / coverage_bps_including_in_kind:
+    hypothetical reporting only (insurance.py header). The
+    counting/conversion policy is undecided, so these show
+    the in-kind size and gate nothing; coverage_bps itself
+    still excludes in-kind."""
+
+    def test_zero_supply_is_none_for_both(self):
+        keeper = make_keeper()
+        keeper.credit_in_kind("USD", 108)
+        self.assertIsNone(keeper.in_kind_coverage_bps("USD"))
+        self.assertIsNone(
+            keeper.coverage_bps_including_in_kind("USD", BASE))
+        self.assertIsNone(keeper.in_kind_coverage_bps("EUR"))
+        self.assertIsNone(
+            keeper.coverage_bps_including_in_kind("EUR", BASE))
+
+    def test_exact_floor_arithmetic_and_coverage_excludes(self):
+        keeper, _ = minted_keeper()
+        supply = keeper.engine.supply_cents("USD")
+        self.assertEqual(supply, MINT_CENTS)
+        fund_cents = (keeper.fund_sats("USD") * BASE
+                      // lifecycle.SATS_PER_BTC)
+        coverage_before = keeper.coverage_bps("USD", BASE)
+        self.assertEqual(coverage_before,
+                         fund_cents * 10_000 // supply)
+        self.assertEqual(keeper.in_kind_coverage_bps("USD"), 0)
+        self.assertEqual(
+            keeper.coverage_bps_including_in_kind("USD", BASE),
+            coverage_before)
+        keeper.credit_in_kind("USD", 108)
+        # Cents against cents of the same currency: exact
+        # floor, no price involved.
+        self.assertEqual(keeper.in_kind_coverage_bps("USD"),
+                         108 * 10_000 // supply)
+        # coverage_bps is unchanged and still excludes the
+        # in-kind balance; the hypothetical including
+        # variant adds exactly the in-kind cents to the
+        # fund-cents numerator before the same floor.
+        self.assertEqual(keeper.coverage_bps("USD", BASE),
+                         coverage_before)
+        including = keeper.coverage_bps_including_in_kind(
+            "USD", BASE)
+        self.assertEqual(
+            including,
+            (fund_cents + 108) * 10_000 // supply)
+        self.assertGreater(including, coverage_before)
+        self.assertEqual(
+            including - coverage_before,
+            keeper.in_kind_coverage_bps("USD"))
+        # The other currency is untouched.
+        self.assertIsNone(keeper.in_kind_coverage_bps("EUR"))
+
+    def test_draw_in_kind_reduces_reported_coverage(self):
+        keeper, _ = minted_keeper()
+        supply = keeper.engine.supply_cents("USD")
+        fund_cents = (keeper.fund_sats("USD") * BASE
+                      // lifecycle.SATS_PER_BTC)
+        keeper.credit_in_kind("USD", 108)
+        before = keeper.in_kind_coverage_bps("USD")
+        keeper.draw_in_kind("USD", 50)
+        self.assertEqual(keeper.in_kind_coverage_bps("USD"),
+                         58 * 10_000 // supply)
+        self.assertLess(keeper.in_kind_coverage_bps("USD"),
+                        before)
+        self.assertEqual(
+            keeper.coverage_bps_including_in_kind("USD", BASE),
+            (fund_cents + 58) * 10_000 // supply)
+        # Drawing everything reports zero, not None: supply
+        # still exists.
+        keeper.draw_in_kind("USD", 58)
+        self.assertEqual(keeper.in_kind_coverage_bps("USD"), 0)
+
+    def test_malformed_inputs_raise_and_mutate_nothing(self):
+        keeper, _ = minted_keeper()
+        keeper.credit_in_kind("USD", 108)
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        for currency in ("GBP", "usd", None, 123, True):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.in_kind_coverage_bps(currency)
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.coverage_bps_including_in_kind(
+                    currency, BASE)
+        for bad_price in (0, -1, True, 1.5, "9000000", None):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(bad_price)):
+                keeper.coverage_bps_including_in_kind(
+                    "USD", bad_price)
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+
+    def test_reporting_mutates_and_journals_nothing(self):
+        keeper, _ = minted_keeper()
+        keeper.credit_in_kind("USD", 108)
+        before = keeper.to_dict()
+        balances_before = {c: keeper.balances(c)
+                           for c in ("USD", "EUR")}
+        journal_len = len(keeper.journal)
+        for price in (BASE, BASE * 2, 1):
+            keeper.in_kind_coverage_bps("USD")
+            keeper.coverage_bps_including_in_kind("USD", price)
+            keeper.coverage_bps("USD", price)
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+        for currency in ("USD", "EUR"):
+            self.assertEqual(keeper.balances(currency),
+                             balances_before[currency])
+
+
 class UnallocatedInsuranceClaimTest(unittest.TestCase):
     """claim_unallocated_insurance: the insurance slice of
     the unallocated mint/redeem half moves into the fund

@@ -303,7 +303,10 @@
 # creditable and drawable in the same currency only:
 # no conversion into the sats-denominated fund and no
 # coverage/target counting is designed, since either
-# needs a price or a policy nobody has decided), the
+# needs a price or a policy nobody has decided; the
+# mirrored in_kind_coverage_bps /
+# coverage_bps_including_in_kind accessors are
+# hypothetical reporting only and gate nothing), the
 # protocol slice is 0%
 # decided with no claim mechanism, who triggers the
 # insurance claim in production (keeper cadence and
@@ -930,6 +933,25 @@ class ComposedKeeper:
     def coverage_bps(self, currency, price_cents):
         return self._report(
             self._insurance.coverage_bps, currency, price_cents)
+
+    def in_kind_coverage_bps(self, currency):
+        """In-kind balance as bps of the same currency's
+        supply, cents against cents (insurance.py).
+        Hypothetical reporting only: in-kind still never
+        counts toward coverage_bps, the target or any
+        transition; this only shows its size."""
+        return self._report(
+            self._insurance.in_kind_coverage_bps, currency)
+
+    def coverage_bps_including_in_kind(self, currency,
+                                       price_cents):
+        """Hypothetical coverage if in-kind counted
+        (insurance.py). Reporting only, decision material
+        for the undecided counting policy; never used by
+        any transition, claim, draw or target gate."""
+        return self._report(
+            self._insurance.coverage_bps_including_in_kind,
+            currency, price_cents)
 
     def stability(self, vault_id):
         return self._insurance.stability(vault_id)

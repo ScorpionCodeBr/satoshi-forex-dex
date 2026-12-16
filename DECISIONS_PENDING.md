@@ -364,11 +364,21 @@ the caller receives nothing and no amount argument
 exists, so no partial claim, cadence or pay policy is
 invented and nothing is distributed to pool holders;
 unknown-currency and zero-claimable claims refuse whole
-and a bypass claim fails composed replay). What remains
+and a bypass claim fails composed replay). Sizing that
+in-kind balance against supply is now likewise
+designed and implemented as reporting only
+(`insurance.py` `in_kind_coverage_bps` -- cents against
+cents of the same currency, no price needed -- and
+the hypothetical `coverage_bps_including_in_kind`,
+mirrored by `composed.py` via `_report`; neither gates
+any transition, claim, draw or target, and
+`coverage_bps` still excludes in-kind). What remains
 named later slices: converting the
 in-kind cents into sats or
 counting them toward coverage/target (units differ, no
-price or policy invented); a protocol payout
+price or policy invented; the reporting above is
+decision material only and the counting/conversion
+policy remains undecided); a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper

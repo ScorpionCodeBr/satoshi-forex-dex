@@ -127,10 +127,15 @@
 #   exactly amount_cents, and no sats balance moves --
 #   there is no conversion and no price is invented, so
 #   the in-kind balance never counts toward fund_sats,
-#   coverage_bps or the 5% target, and draw() cannot spend
-#   it (draw_in_kind below spends it only in the same
-#   currency; conversion is not designed, so credited ==
-#   balance + drawn, by construction).
+#   coverage_bps, the 5% target or any transition, and
+#   draw() cannot spend it (draw_in_kind below spends it
+#   only in the same currency; conversion is not
+#   designed, so credited == balance + drawn, by
+#   construction). Only the hypothetical reporting-only
+#   accessors in_kind_coverage_bps and
+#   coverage_bps_including_in_kind show its size against
+#   supply, as decision material for the undecided
+#   counting policy; they gate nothing.
 #   Zero, negative, non-integer (bool included) amounts
 #   and unknown currencies refuse whole, mutating and
 #   journaling nothing. Like draw(), it records the act
@@ -264,6 +269,14 @@
 #   reporting-only input: it never moves funds, and no
 #   caller price exists in any transition -- transitions
 #   are priced by booked rounds and recorded amounts only.
+#   in_kind_coverage_bps (in-kind cents as bps of the
+#   same currency's supply, cents against cents, so no
+#   price) and coverage_bps_including_in_kind (the
+#   hypothetical sum if in-kind counted) are likewise
+#   reporting only: decision material for the undecided
+#   in-kind conversion/coverage-counting policy, never
+#   used by any transition, claim, draw or target gate,
+#   and coverage_bps itself still excludes in-kind.
 #
 # Pre-checks run BEFORE accruing or booking, mirroring
 # engine.py/autoroll.py, so a caller error leaves keeper
@@ -316,7 +329,9 @@
 #   conversion to sats and no coverage/target counting is
 #   designed (either needs a price or a policy nobody has
 #   decided), so in-kind cents sit segregated per currency
-#   until that slice exists. Of the unallocated 50% of
+#   until that policy is decided; the hypothetical
+#   reporting accessors above only show their size and
+#   decide nothing. Of the unallocated 50% of
 # mint/redeem fees, allocated 80/20/0 by DECISIONS.md
 # section 8, the insurance slice is paid out into the
 # fund itself (above) and the LP slice is claimable out
@@ -603,8 +618,10 @@ class InsuranceKeeper:
     def in_kind_cents(self, currency):
         """In-kind insurance balance (cents of the currency),
         segregated from the sats fund: never converted, never
-        counted toward coverage/target; draw() cannot spend
-        it, draw_in_kind spends it in kind only (header)."""
+        counted toward coverage_bps/target/transitions (only
+        the hypothetical reporting accessors show its size);
+        draw() cannot spend it, draw_in_kind spends it in
+        kind only (header)."""
         return self._require_currency(currency)["in_kind_cents"]
 
     def in_kind_credited_cents(self, currency):
@@ -741,6 +758,54 @@ class InsuranceKeeper:
         fund_cents = (balances["fund_sats"] * price_cents
                       // lifecycle.SATS_PER_BTC)
         return fund_cents * 10_000 // supply
+
+    def in_kind_coverage_bps(self, currency):
+        """In-kind balance as bps of that same currency's
+        supply: floor(in_kind_cents * 10000 / supply_cents).
+        Cents against cents of the same currency, so no
+        price is needed and none is invented. Reporting
+        only, hypothetical in the same sense as
+        coverage_bps_including_in_kind below: whether
+        in-kind cents count toward coverage or the 5%
+        target is an undecided policy, so this accessor
+        only shows the size of the segregated balance --
+        it is never used by any transition, claim, draw
+        or target gate, and coverage_bps still excludes
+        in-kind entirely. None when supply is zero
+        (undefined)."""
+        balances = self._require_currency(currency)
+        supply = self._engine.supply_cents(currency)
+        if supply == 0:
+            return None
+        return balances["in_kind_cents"] * 10_000 // supply
+
+    def coverage_bps_including_in_kind(self, currency,
+                                       price_cents):
+        """Hypothetical coverage if the in-kind balance
+        counted: floor((fund_cents_at_price +
+        in_kind_cents) * 10000 / supply), where
+        fund_cents_at_price is coverage_bps' existing
+        floor conversion of fund_sats at price_cents
+        (validated exactly as coverage_bps: a positive
+        integer, bool rejected). Reporting only: this is
+        decision material for the undecided in-kind
+        conversion/coverage-counting policy, never used
+        by any transition, claim, draw or target gate --
+        coverage_bps itself is unchanged and still
+        excludes in-kind, and no conversion of in-kind
+        cents into sats is designed or implied. None
+        when supply is zero (undefined)."""
+        balances = self._require_currency(currency)
+        if not _is_int(price_cents) or price_cents <= 0:
+            raise InsuranceError(
+                "price_cents is not a positive integer")
+        supply = self._engine.supply_cents(currency)
+        if supply == 0:
+            return None
+        fund_cents = (balances["fund_sats"] * price_cents
+                      // lifecycle.SATS_PER_BTC)
+        return ((fund_cents + balances["in_kind_cents"])
+                * 10_000 // supply)
 
     def stability(self, vault_id):
         """Copy of a tracked vault's stability state, or None."""

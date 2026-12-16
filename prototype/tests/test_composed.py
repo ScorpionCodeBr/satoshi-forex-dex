@@ -1282,5 +1282,75 @@ class ComposedUnallocatedLpClaimTest(unittest.TestCase):
             composed.ComposedKeeper.from_dict(data)
 
 
+class ComposedInKindCoverageReportingTest(unittest.TestCase):
+    """in_kind_coverage_bps / coverage_bps_including_in_kind
+    mirrored via _report (composed.py; insurance.py
+    header): hypothetical reporting only, gating nothing."""
+
+    def test_mirror_returns_insurance_values(self):
+        keeper = make_keeper()
+        # Zero supply: both mirrors report None.
+        self.assertIsNone(keeper.in_kind_coverage_bps("USD"))
+        self.assertIsNone(
+            keeper.coverage_bps_including_in_kind("USD", BASE))
+        open_vault(keeper)
+        result = mint(keeper)
+        self.assertTrue(result.applied, result.failures)
+        # Credit through the insurance object directly:
+        # composed crediting happens only via the pool
+        # insurance claim (test_composed_lp.py), and this
+        # test exercises the reporting mirror, not a
+        # transition, so no composed load is asserted on
+        # this state.
+        keeper._insurance.credit_in_kind("USD", 108)
+        supply = keeper.engine.supply_cents("USD")
+        fund_cents = (keeper.fund_sats("USD") * BASE
+                      // lifecycle.SATS_PER_BTC)
+        self.assertEqual(keeper.in_kind_coverage_bps("USD"),
+                         108 * 10_000 // supply)
+        self.assertEqual(
+            keeper.in_kind_coverage_bps("USD"),
+            keeper._insurance.in_kind_coverage_bps("USD"))
+        self.assertEqual(
+            keeper.coverage_bps_including_in_kind("USD", BASE),
+            (fund_cents + 108) * 10_000 // supply)
+        self.assertEqual(
+            keeper.coverage_bps_including_in_kind("USD", BASE),
+            keeper._insurance.coverage_bps_including_in_kind(
+                "USD", BASE))
+        # coverage_bps still excludes in-kind.
+        self.assertEqual(keeper.coverage_bps("USD", BASE),
+                         fund_cents * 10_000 // supply)
+        self.assertGreater(
+            keeper.coverage_bps_including_in_kind("USD", BASE),
+            keeper.coverage_bps("USD", BASE))
+        # Reporting mutates and journals nothing.
+        before = keeper.to_dict()
+        keeper.in_kind_coverage_bps("USD")
+        keeper.coverage_bps_including_in_kind("USD", BASE)
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_bad_currency_and_price_raise_composed_error(self):
+        keeper = make_keeper()
+        open_vault(keeper)
+        result = mint(keeper)
+        self.assertTrue(result.applied, result.failures)
+        before = keeper.to_dict()
+        for currency in ("GBP", "usd", None, 123, True):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.in_kind_coverage_bps(currency)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.coverage_bps_including_in_kind(
+                    currency, BASE)
+        for bad_price in (0, -1, True, 1.5, "9000000", None):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(bad_price)):
+                keeper.coverage_bps_including_in_kind(
+                    "USD", bad_price)
+        self.assertEqual(keeper.to_dict(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

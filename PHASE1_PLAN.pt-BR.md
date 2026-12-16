@@ -2239,6 +2239,59 @@ escala (verificado no `simulate.py`); só os valores mudam.
   (18 + 23 + 19 + 17 + 34 + 14 + 28 + 27 + 12 + 12 + 52
   + 18 = 274 testes) e o `simulate.py` sai com 0.
 
+- Reporting de cobertura em espécie da Fase 2
+  (2026-12-16): o livro-razão segregado de centavos em
+  espécie (creditado e sacado só na mesma moeda) agora
+  pode ser dimensionado contra a oferta, só como
+  material de decisão, enquanto as rolagens on-chain do
+  WP6 esperam o vencimento de 2026-12-22. O
+  `in_kind_coverage_bps(currency)` do `insurance.py` é
+  floor(centavos em espécie x 10000 / centavos de
+  oferta daquela moeda) -- centavos contra centavos da
+  mesma moeda, então nenhum preço é necessário e
+  nenhum é inventado -- e o
+  `coverage_bps_including_in_kind(currency,
+  price_cents)` é a soma hipotética se o saldo em
+  espécie contasse: floor((centavos do fundo àquele
+  preço, pela conversão floor existente do
+  `coverage_bps`, mais os centavos em espécie) x 10000
+  / oferta), com o preço validado exatamente como no
+  `coverage_bps` (inteiro positivo, bool rejeitado);
+  os dois reportam None com oferta zero e levantam
+  erro em moeda desconhecida/malformada, e o
+  `composed.py` espelha os dois via `_report`
+  (`ComposedError` em entrada inválida). Só reporting:
+  nenhum dos acessores é usado por qualquer transição,
+  claim, saque ou trava de meta, o próprio
+  `coverage_bps` continua inalterado e excluindo o
+  saldo em espécie, e o reporting não altera nem
+  registra nada. Limites honestos: converter centavos
+  em espécie em sats e se eles contam para
+  cobertura/meta continuam política não decidida --
+  este recorte não decide nenhuma das duas e não
+  inventa preço nem conversão; decisão 4 intocada;
+  emulação em um processo, sem rollup/token/dinheiro
+  real. Resta: a decisão da pausa de swaps no breaker
+  (do dono, não delegada), a cadência de recentragem
+  do amm_rate e quem paga o keeper, a
+  atribuição/autorização/cadência por keeper individual
+  do claim da taxa de rolagem, a
+  atribuição/autorização/cadência por hedge provider
+  individual do claim de estabilidade, a
+  atribuição/autorização/cadência por LP individual do
+  claim da fatia do LP da metade sem destinação, a
+  política de conversão/contagem em espécie em si, o
+  pagamento do protocolo se um orçamento não zero for
+  decidido, a cadência/pagamento do keeper do claim de
+  seguro e as rolagens on-chain do WP6 no vencimento
+  de 2026-12-22. 7 novos testes (5 insurance,
+  2 composed); suítes amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params passam (18 + 23 + 19 + 17 + 34 + 14 + 30
+  + 27 + 12 + 12 + 57 + 18 = 281 testes) e o
+  `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

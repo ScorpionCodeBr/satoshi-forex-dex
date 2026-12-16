@@ -393,11 +393,22 @@ parcial, cadência ou política de pagamento é inventado
 e nada é distribuído aos detentores da pool; claims de
 moeda desconhecida e com nada a reivindicar recusam
 inteiros e um claim em bypass falha no replay do
-composed). O que continua fatias nomeadas posteriores:
+composed). Dimensionar esse saldo em espécie contra a
+oferta agora também está desenhado e implementado só
+como reporting (`in_kind_coverage_bps` do
+`insurance.py` -- centavos contra centavos da mesma
+moeda, nenhum preço necessário -- e o hipotético
+`coverage_bps_including_in_kind`, espelhados pelo
+`composed.py` via `_report`; nenhum dos dois trava
+qualquer transição, claim, saque ou meta, e o
+`coverage_bps` continua excluindo o saldo em espécie).
+O que continua fatias nomeadas posteriores:
 converter os centavos em espécie
 para sats ou contá-los para cobertura/meta (as
 unidades diferem, nenhum preço nem política
-inventados); um pagamento do protocolo só se um
+inventados; o reporting acima é só material de decisão
+e a política de contagem/conversão continua não
+decidida); um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e
