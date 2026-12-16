@@ -765,6 +765,42 @@ escala (verificado no `simulate.py`); só os valores mudam.
   rollback de snapshot revive estado pré-rotação, e a
   portadora continua apenas emulada em um processo. Resta:
   as decisões de divisão de taxas/A/faixa. 6 testes novos.
+- Fase 2 portadora por socket (2026-12-16): a portadora
+  deixou de ser só uma emulação em um processo. O novo
+  `prototype/oracle/socket_carrier.py` carrega os mesmos
+  envelopes assinados sobre bytes TCP reais em loopback: um
+  frame JSON canônico com prefixo de comprimento por envelope,
+  com teto bem acima de transport.MAX_PAYLOAD (um anúncio
+  acima do teto fecha a conexão antes de o corpo ser lido),
+  decodificação estrita (chaves duplicadas, NaN/Infinity,
+  topo não-objeto e lixo no fim recusados, nunca reparados),
+  um prazo monotônico por frame inteiro para um par
+  gota-a-gota não segurar a conexão aberta byte a byte, e um
+  teto de conexões por nó com o excedente fechado no accept.
+  A portadora não autentica nada por si: o operador receptor
+  verifica a assinatura/vínculo de sessão do envelope
+  exatamente como em processo, e o ack relata só o que
+  receive() retornou ou que ele recusou, nomeando só o tipo
+  do erro. `deliver()` espelha o roteamento de
+  EmulatedCarrier.submit (broadcast para todo par exceto o
+  remetente, dirigido ao seu único destinatário); um par
+  inalcançável, que estoura o prazo ou responde lixo é
+  relatado por destinatário e nunca bloqueia os outros, e
+  nada é retransmitido -- a ausência no prazo da fase segue
+  sendo a evidência de desqualificação do protocolo. Uma
+  rodada completa de compromissos do DKG do tier roda sobre
+  sockets sem ninguém silencioso, e um envelope adulterado é
+  recusado pela verificação do próprio operador sobre o fio.
+  Limites honestos: só loopback, recusado em código para
+  qualquer bind fora de loopback (sete operadores
+  independentes numa rede real seguem limite de implantação
+  pós-v1.0), sem TLS/Noise -- os tipos confidenciais seguem
+  criptografados para um destinatário pela camada de
+  envelope, mas metadados são visíveis no fio e a produção
+  substitui um canal seguro auditado sob o mesmo vínculo de
+  envelope -- sem descoberta de pares, sem sincronização de
+  relógio, um envelope por conexão de cliente. Resta: as
+  decisões de divisão de taxas/A/faixa. 11 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

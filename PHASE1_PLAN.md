@@ -678,6 +678,39 @@ sats). The payout math is scale-invariant (verified in
   head, snapshot rollback revives a pre-rotation state, and
   the carrier is still in-process/emulated only. Remaining:
   the fee-split/A/range decisions. 6 new tests.
+- Phase 2 socket carrier (2026-12-16): the carrier stopped
+  being only an in-process emulation. New
+  `prototype/oracle/socket_carrier.py` carries the same signed
+  envelopes over real TCP bytes on loopback: one length-prefixed
+  canonical-JSON frame per envelope, capped well above
+  transport.MAX_PAYLOAD (an oversize announcement closes the
+  connection before the body is read), strict decode (duplicate
+  keys, NaN/Infinity, non-object top levels and trailing
+  garbage refused, never repaired), one monotonic deadline per
+  whole frame so a slow-drip peer cannot hold a connection
+  open byte by byte, and a per-node connection cap with excess
+  connections closed on accept. The carrier authenticates
+  nothing itself: the receiving operator verifies the
+  envelope's signature/session binding exactly as in-process,
+  and the ack reports only what receive() returned or that it
+  refused, naming the error type only. `deliver()` mirrors
+  EmulatedCarrier.submit routing (broadcast to every peer
+  except the sender, directed to its one recipient); an
+  unreachable, timing-out or garbage-answering peer is reported
+  per recipient and never blocks the others, and nothing is
+  retransmitted -- absence at the phase deadline stays the
+  protocol's disqualification evidence. A full tier DKG
+  commitment round runs over sockets with nobody silent, and a
+  tampered envelope is refused by the operator's own
+  verification over the wire. Honest limits: loopback only,
+  refused in code for any non-loopback bind (seven independent
+  operators on a real network stay a post-v1.0 deployment
+  limit), no TLS/Noise -- confidential kinds stay encrypted to
+  one recipient by the envelope layer, but metadata is visible
+  on the wire and production substitutes an audited secure
+  channel under the same envelope binding -- no peer discovery,
+  no clock synchronisation, one envelope per client connection.
+  Remaining: the fee-split/A/range decisions. 11 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
