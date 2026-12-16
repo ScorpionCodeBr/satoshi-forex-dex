@@ -2334,6 +2334,44 @@ sats). The payout math is scale-invariant (verified in
   composed_forwards/keeper_attribution/hp_attribution
   suites pass (174 tests) and `simulate.py` exits 0.
 
+- Phase 4 per-currency supply-cap ladder, advanced ahead
+  of phase (2026-12-16, while WP6 on-chain rolls wait for
+  the 2026-12-22 maturity): the ROADMAP Phase 3-4 ladder
+  (US$ 100,000 equivalent per currency, 6 clean months --
+  no insurance-fund draw, no depeg >1% for >1 hour -- to
+  US$ 1,000,000, another 6 to US$ 10,000,000, any draw
+  pausing scaling until a public post-mortem) had no code;
+  `prototype/cap_ladder.py` is that evidence engine as a
+  standalone, journaled, replay-verified local module in
+  the forwards.py shape (hash-chained journal opening with
+  a genesis entry, exact entry shapes, replay recomputing
+  every tier/clock/pause/cap so forged entries fail even
+  rechained). Currencies validate against
+  `lifecycle.CURRENCIES`; a disqualifying depeg (>100 bps
+  and >3600 s -- exactly 100 bps or exactly 3600 s stays
+  clean, journaled as observed-but-clean evidence) resets
+  the clean clock; a draw pauses and resets it, only a
+  post-mortem clears the pause; advance promotes one tier
+  per call and refuses whole, journaling nothing, when its
+  conditions are unmet; event times are monotonic per
+  currency and malformed input (bool is not an int)
+  refuses whole; `check_mint` is a pure cap check on
+  caller-supplied USD-equivalent cents. Labelled design
+  choices where the roadmap is silent: "6 months"
+  operationalised as half a 365-day year (15,768,000 s),
+  clean clock restarting at the post-mortem, one tier per
+  promotion even after two periods, failed advances not
+  journaled, and no demotion (none specified, none
+  invented -- the cap never decreases here). Honest
+  limits: standalone, NOT wired into the mint path
+  (engine/insurance/composed do not consult it; wiring is
+  a later slice), timestamps/draw/depeg facts are caller
+  assertions with no oracle authentication, post-mortem
+  existence/quality is not verified, and USD-equivalent
+  conversion is the caller's problem. 24 new tests
+  (cap_ladder, hand-computed expected values) pass and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

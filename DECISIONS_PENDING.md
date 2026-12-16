@@ -496,7 +496,15 @@ stress-fired, while settlement/roll/mint keep the
 that item is the re-centring cadence and who pays the
 keeper -- still unspecified, no SLA invented, and since
 section 10 that cadence also carries swap availability
-during breakers. Nothing here waits on the owner today.
+during breakers. The Phase 4 per-currency supply-cap
+ladder (ROADMAP.md Phases 3-4) is now likewise designed
+and implemented locally (`prototype/cap_ladder.py`,
+standalone and not wired into the mint path): its
+labelled design choices -- "6 months" as half a 365-day
+year, clean clock restarting at the post-mortem, one
+tier per promotion, no demotion -- are reopenable
+implementation choices recorded in the module, awaiting
+no one. Nothing here waits on the owner today.
 
 ## Honest limits of this material
 

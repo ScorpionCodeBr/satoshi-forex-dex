@@ -76,6 +76,15 @@
   post-mortem.
 - Forwards launch in this phase (7 / 30 / 90 days), after spot is
   proven.
+- Cap-ladder evidence engine implemented locally ahead of this
+  phase (2026-12-16, `prototype/cap_ladder.py`, 24 tests): the
+  per-currency ladder above (US$ 100,000 → 1,000,000 → 10,000,000)
+  as a standalone, journaled, replay-verified module, not yet
+  wired into the mint path. Labelled design choices where this
+  roadmap is silent: "6 months" operationalised as half a
+  365-day year, the clean clock restarts at the post-mortem, one
+  tier per promotion, and no demotion (none is specified, so none
+  is invented).
 
 ## Phase 5 — Long tail
 

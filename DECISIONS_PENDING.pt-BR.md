@@ -535,7 +535,16 @@ enquanto liquidação/rolagem/mint mantêm a regra de
 item é a cadência de recentragem e quem paga o keeper —
 ainda não especificados, nenhum SLA inventado, e desde
 a seção 10 essa cadência também carrega a
-disponibilidade dos swaps durante breakers. Nada aqui
+disponibilidade dos swaps durante breakers. A escada
+de teto de oferta por moeda da Fase 4 (ROADMAP.md Fases
+3-4) agora também está desenhada e implementada
+localmente (`prototype/cap_ladder.py`, isolada e ainda
+não ligada ao caminho de mint): suas escolhas de desenho
+rotuladas -- "6 meses" como metade de um ano de 365
+dias, relógio limpo reiniciando no post-mortem, um nível
+por promoção, sem rebaixamento -- são escolhas de
+implementação reabribíveis registradas no módulo, sem
+esperar ninguém. Nada aqui
 está esperando o dono do projeto hoje.
 
 ## Limites honestos deste material

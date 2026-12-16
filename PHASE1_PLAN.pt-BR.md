@@ -2599,6 +2599,49 @@ escala (verificado no `simulate.py`); só os valores mudam.
   hp_attribution passam (174 testes) e o `simulate.py`
   sai com 0.
 
+- Escada de teto de oferta por moeda da Fase 4, adiantada
+  (2026-12-16, enquanto as rolagens on-chain do WP6
+  aguardam o vencimento de 2026-12-22): a escada das
+  Fases 3-4 do ROADMAP (US$ 100.000 equivalentes por
+  moeda, 6 meses limpos -- sem saque do fundo de seguro,
+  sem depeg >1% por >1 hora -- até US$ 1.000.000, outros
+  6 até US$ 10.000.000, qualquer saque pausando a escala
+  até um post-mortem público) não tinha código;
+  `prototype/cap_ladder.py` é esse motor de evidência
+  como módulo local isolado, com journal e replay
+  verificado, no formato do forwards.py (journal com
+  cadeia de hashes abrindo com entrada de gênese,
+  formatos exatos por tipo, replay recalculando cada
+  nível/relógio/pausa/teto, então entradas forjadas
+  falham mesmo com hashes recalculados). As moedas são
+  validadas contra `lifecycle.CURRENCIES`; um depeg
+  desqualificante (>100 bps e >3600 s -- exatamente 100
+  bps ou exatamente 3600 s continua limpo, registrado
+  como evidência observada-mas-limpa) reinicia o relógio
+  limpo; um saque pausa e o reinicia, só um post-mortem
+  limpa a pausa; o avanço promove um nível por chamada e
+  recusa inteiro, sem registrar nada, quando suas
+  condições não são atendidas; os tempos de evento são
+  monotônicos por moeda e entrada malformada (bool não é
+  int) recusa inteira; `check_mint` é uma checagem pura
+  de teto sobre centavos equivalentes em USD fornecidos
+  por quem chama. Escolhas de desenho rotuladas onde o
+  roadmap é silencioso: "6 meses" operacionalizado como
+  metade de um ano de 365 dias (15.768.000 s), relógio
+  limpo reiniciando no post-mortem, um nível por promoção
+  mesmo após dois períodos, avanços que falham não
+  registrados e sem rebaixamento (nenhum especificado,
+  nenhum inventado -- o teto nunca diminui aqui).
+  Limites honestos: isolado, ainda NÃO ligado ao caminho
+  de mint (engine/insurance/composed não o consultam; a
+  ligação é uma fatia posterior), tempos/fatos de
+  saque/depeg são afirmações de quem chama, sem
+  autenticação de oráculo, a existência/qualidade do
+  post-mortem não é verificada e a conversão para
+  equivalente em USD é problema de quem chama. 24 novos
+  testes (cap_ladder, valores esperados calculados à
+  mão) passam e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.
