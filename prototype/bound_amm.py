@@ -100,9 +100,11 @@
 # and says nothing about AMM swaps -- so no pause is invented
 # here; swaps continue at the last booked centre, which is
 # recorded as an open question, not a decision. The fee
-# recipient split, A/range values, the recentre
-# fees-exceed-cost guard and LP shares remain open exactly as
-# amm.py states; none is decided here. Signet/test design
+# recipient split, A/range values and the recentre
+# fees-exceed-cost guard remain open exactly as amm.py
+# states; none is decided here. LP shares exist in amm.py
+# but this layer does not expose deposit/withdraw, so a
+# bound pool's genesis shares stay locked. Signet/test design
 # only: no mainnet, no token, no real funds.
 
 import copy

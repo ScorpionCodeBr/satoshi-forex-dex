@@ -170,8 +170,9 @@
 # recorded where the existing code records them (AMM 0.05% to
 # the pool fee balance, redeem/mint 0.10% each to the engine
 # fee balance); the fee-recipient split, the stableswap A, the
-# CL range, LP shares and the swap-pause-in-breaker question
-# remain open exactly as amm.py/bound_amm.py state, and none
+# CL range and the swap-pause-in-breaker question remain
+# open exactly as amm.py/bound_amm.py state (LP shares exist
+# in amm.py but are not exposed through this layer), and none
 # is decided here. Forwards are not here. A plain router's
 # backstop legs bypass the insurance keeper (fees unrouted,
 # stability unsettled, output vault untracked); composition

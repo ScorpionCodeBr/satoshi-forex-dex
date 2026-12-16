@@ -1250,6 +1250,62 @@ escala (verificado no `simulate.py`); só os valores mudam.
   dono. `simulate.py` sai com 0; suítes
   amm/bound_amm/composed passam (18 + 15 + 10 testes).
 
+- Fase 2 cotas de LP para a AMM híbrida (2026-12-16): o
+  limite nomeado "cotas de LP e depósito/saque ainda não
+  existem" se fecha em `prototype/amm.py`, enquanto as
+  rolagens WP6 na cadeia esperam o vencimento de
+  2026-12-22 e as decisões de divisão de taxas/A/faixa
+  continuam quantificadas e não decididas em
+  `DECISIONS_PENDING.pt-BR.md`. As reservas de gênese
+  cunham cotas de gênese -- piso do valor total da pool de
+  gênese em centavos da moeda de cotação à taxa do
+  oráculo, racional exato -- para o `genesis_lp_holder`
+  opcional, ou travadas/sem dono mas contadas em
+  `total_shares` quando nenhum é nomeado, de modo que
+  depósitos posteriores são precificados com justiça e
+  ninguém pode sacá-las (a camada bound não nomeia
+  titular, então as cotas de gênese de uma pool bound
+  ficam travadas; depósito/saque ainda não são expostos
+  pelas camadas bound/router). `deposit(holder, base,
+  quote)` aloca cada moeda entre as subpools CL e
+  stableswap em proporção à participação atual de cada
+  subpool no valor total da pool à taxa do oráculo (perna
+  CL com piso, poeira de arredondamento para a
+  stableswap, pernas somando exatamente o depósito) e
+  cunha cotas proporcionais ao valor adicionado sobre o
+  valor da pool antes do depósito, com piso; um depósito
+  poeira de zero cotas é recusado por inteiro, assim como
+  qualquer depósito cuja posição CL ampliada sairia da
+  faixa ou deixaria um lado da stableswap não positivo,
+  sem mutar nada. `withdraw(holder, shares)` queima as
+  cotas e paga a fatia proporcional das reservas de cada
+  subpool, com piso por subpool por moeda; titular
+  desconhecido, saque acima do saldo e pagamentos poeira
+  são recusados por inteiro. Depósito/saque são entradas
+  do diário encadeadas por hash com conjuntos exatos de
+  campos, a entrada de gênese registra
+  `genesis_lp_holder` (nulo quando travadas) e
+  `genesis_shares`, e a repetição em `from_dict`
+  recalcula cada alocação, cunhagem e pagamento, de modo
+  que valores forjados falham ao carregar mesmo com
+  hashes recalculados; um diário anterior às cotas de LP,
+  sem o campo de gênese, não carrega mais (forma estrita
+  do escritor). Limites honestos: emulação em um processo,
+  sem rollup/token/fundos reais; os saldos de taxas ficam
+  sem destinação na pool e o saque nunca paga taxas,
+  porque a divisão entre destinatários das taxas é a
+  decisão aberta do dono; sem fechamento de pool nem saída
+  total do último LP (um saque que drena um lado da
+  stableswap ou esvazia a pool CL é recusado por inteiro);
+  cotas de gênese travadas quando nenhum titular é
+  nomeado; a regra de alocação do depósito é política de
+  emulação, não regra do whitepaper. Resta: as decisões de
+  divisão de taxas/A/faixa, e expor depósito/saque pelas
+  camadas bound/router. 19 novos testes de LP; suítes
+  amm/amm_lp/bound_amm/composed/router passam
+  (18 + 19 + 15 + 10 + 12 + 12 + 14 = 100 testes) e
+  `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

@@ -1120,6 +1120,54 @@ sats). The payout math is scale-invariant (verified in
   `simulate.py` exits 0; amm/bound_amm/composed suites
   pass (18 + 15 + 10 tests).
 
+- Phase 2 LP shares for the hybrid AMM (2026-12-16): the
+  named limit "LP shares and deposit/withdraw do not exist
+  yet" closes in `prototype/amm.py`, while WP6 on-chain
+  rolls wait for the 2026-12-22 maturity and the
+  fee-split/A/range decisions stay quantified and undecided
+  in `DECISIONS_PENDING.md`. Genesis reserves mint genesis
+  shares -- floor(total genesis pool value in quote cents
+  at the oracle rate, exact rational) -- to the optional
+  `genesis_lp_holder`, or locked/unowned but counted in
+  `total_shares` when none is named, so later deposits are
+  priced fairly and no one can withdraw them (the bound
+  layer names no holder, so a bound pool's genesis shares
+  stay locked; deposit/withdraw are not exposed through
+  bound/router yet). `deposit(holder, base, quote)`
+  allocates each currency between the CL and stableswap
+  sub-pools in proportion to each sub-pool's current share
+  of total pool value at the oracle rate (CL leg floored,
+  rounding dust to stableswap, legs summing to the deposit
+  exactly) and mints shares proportional to value added
+  over pool value before the deposit, floored; a
+  zero-share dust deposit refuses whole, as does any
+  deposit whose enlarged CL position would leave its range
+  or a stableswap side non-positive, mutating nothing.
+  `withdraw(holder, shares)` burns the shares and pays the
+  proportional slice of each sub-pool's reserves, floored
+  per sub-pool per currency; unknown holder, overdraw and
+  dust payouts refuse whole. Deposit/withdraw are
+  hash-chained journal entries with exact field sets, the
+  genesis entry records `genesis_lp_holder` (null when
+  locked) and `genesis_shares`, and `from_dict` replay
+  recomputes every allocation, mint and payout, so forged
+  amounts fail to load even with hashes recomputed; a
+  pre-LP journal without the genesis field no longer loads
+  (strict writer shape). Honest limits: one-process
+  emulation, no rollup/token/real funds; fee balances stay
+  unallocated in the pool and withdraw never pays fees,
+  because the fee-recipient split is the owner's open
+  decision; no pool closure or last-LP full exit (a
+  withdrawal draining a stableswap side or emptying the CL
+  pool refuses whole); locked genesis shares when no
+  holder is named; the deposit allocation rule is emulation
+  policy, not a whitepaper rule. Remaining: the
+  fee-split/A/range decisions, and exposing deposit/withdraw
+  through the bound/router layers. 19 new LP tests;
+  amm/amm_lp/bound_amm/composed/router suites pass
+  (18 + 19 + 15 + 10 + 12 + 12 + 14 = 100 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

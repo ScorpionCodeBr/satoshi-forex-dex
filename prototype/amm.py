@@ -39,6 +39,31 @@
 #   outputs floor in the pool's favour and never exceed
 #   reserves. A leg that would take input and pay zero cents
 #   (dust) refuses the whole swap rather than eating the dust.
+# - LP shares: the genesis reserves mint genesis shares --
+#   floor(total genesis pool value in quote cents at the
+#   oracle rate, exact rational) -- to genesis_lp_holder if
+#   one is named, otherwise locked/unowned but counted in
+#   total_shares, so later deposits are priced fairly and no
+#   one can withdraw them. deposit(holder, base, quote)
+#   allocates each currency between the CL and stableswap
+#   sub-pools in proportion to each sub-pool's current share
+#   of total pool value at the oracle rate (CL leg floored,
+#   the rounding remainder -- dust -- goes to stableswap, so
+#   allocations sum to the deposit exactly and value is
+#   never created) and mints shares proportional to value
+#   added over pool value before the deposit, floored; a
+#   deposit minting zero shares refuses whole, as does one
+#   whose allocation would push the CL position out of
+#   range. withdraw(holder, shares) burns the shares and
+#   pays the proportional slice of each sub-pool's reserves,
+#   floored per sub-pool per currency (dust stays in the
+#   pool). Fee balances are never paid out here: they stay
+#   unallocated in the pool because the fee-recipient split
+#   is the owner's open decision. A withdrawal that would
+#   leave either stableswap reserve zero or both CL reserves
+#   zero refuses whole -- pool closure / last-LP full exit
+#   is not designed. The deposit allocation rule is
+#   emulation policy, not a whitepaper rule.
 # - recentre(new rate) is the explicit re-centring action
 #   (bound_amm.py supplies the rate from a booked round): the
 #   CL range re-centres on the new oracle rate (the stableswap
@@ -60,8 +85,10 @@
 # module decides none of them.
 #
 # The journal is self-contained evidence like engine.py's:
-# a genesis entry records every constructor term, each applied
-# swap/recentre is hash-chained with its inputs, every amount
+# a genesis entry records every constructor term (the genesis
+# LP holder, null when locked, and the genesis share count),
+# each applied swap/recentre/deposit/withdraw is hash-chained
+# with its inputs, every amount
 # and the post-state reserves and fee balances, and from_dict
 # replays the journal recomputing every amount from the
 # genesis terms -- a forged amount or fee fails to load even
@@ -77,8 +104,11 @@
 # from a booked amm_rate round -- direct use of this module
 # remains unbound. A and the CL range are
 # parameters, not adopted values; the fee-recipient split is
-# open; LP shares and deposit/withdraw do not exist yet, so a
-# drained sub-pool cannot be refilled here; the mint/redeem
+# open, so fee balances stay unallocated and withdraw does
+# not pay fees; LP shares exist only in this layer (the
+# bound/router layers do not expose deposit/withdraw), with
+# no pool closure or last-LP full exit and locked genesis
+# shares when no genesis holder is named; the mint/redeem
 # backstop is wired in router.py, not here -- refusal is
 # where it takes over. The stableswap leg refuses only when
 # its output would drain the output reserve; short of that
@@ -109,7 +139,8 @@ _GENESIS_FIELDS = {"seq", "prev_hash", "kind", "base_currency",
                    "oracle_rate_den", "cl_base_cents",
                    "cl_quote_cents", "cl_range_bps",
                    "ss_base_cents", "ss_quote_cents",
-                   "ss_amplification", "entry_hash"}
+                   "ss_amplification", "genesis_lp_holder",
+                   "genesis_shares", "entry_hash"}
 _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "amount_in_cents", "min_amount_out_cents",
                 "cl_in_cents", "cl_out_cents", "ss_in_cents",
@@ -123,8 +154,30 @@ _RECENTRE_FIELDS = {"seq", "prev_hash", "kind", "old_rate_num",
                     "new_cl_base_cents", "new_cl_quote_cents",
                     "dust_fee_quote_cents", "fee_base_cents",
                     "fee_quote_cents", "entry_hash"}
+_DEPOSIT_FIELDS = {"seq", "prev_hash", "kind", "holder",
+                   "base_cents", "quote_cents",
+                   "cl_base_deposit_cents",
+                   "cl_quote_deposit_cents",
+                   "ss_base_deposit_cents",
+                   "ss_quote_deposit_cents", "shares_minted",
+                   "holder_shares", "total_shares",
+                   "cl_base_cents", "cl_quote_cents",
+                   "ss_base_cents", "ss_quote_cents",
+                   "fee_base_cents", "fee_quote_cents",
+                   "entry_hash"}
+_WITHDRAW_FIELDS = {"seq", "prev_hash", "kind", "holder",
+                    "shares", "cl_base_payout_cents",
+                    "cl_quote_payout_cents",
+                    "ss_base_payout_cents",
+                    "ss_quote_payout_cents", "base_payout_cents",
+                    "quote_payout_cents", "holder_shares",
+                    "total_shares", "cl_base_cents",
+                    "cl_quote_cents", "ss_base_cents",
+                    "ss_quote_cents", "fee_base_cents",
+                    "fee_quote_cents", "entry_hash"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "swap": _SWAP_FIELDS,
-           "recentre": _RECENTRE_FIELDS}
+           "recentre": _RECENTRE_FIELDS, "deposit": _DEPOSIT_FIELDS,
+           "withdraw": _WITHDRAW_FIELDS}
 
 
 class AmmError(Exception):
@@ -187,7 +240,8 @@ class HybridAmm:
     def __init__(self, base_currency, quote_currency, *,
                  oracle_rate_num, oracle_rate_den,
                  cl_base_cents, cl_quote_cents, cl_range_bps,
-                 ss_base_cents, ss_quote_cents, ss_amplification):
+                 ss_base_cents, ss_quote_cents, ss_amplification,
+                 genesis_lp_holder=None):
         for name, currency in (("base_currency", base_currency),
                                ("quote_currency", quote_currency)):
             if not isinstance(currency, str) or not currency:
@@ -211,6 +265,11 @@ class HybridAmm:
                 "cl_range_bps is not an integer in [1, 10000)")
         if not _is_int(ss_amplification) or ss_amplification <= 0:
             raise AmmError("ss_amplification is not a positive integer")
+        if genesis_lp_holder is not None and (
+                not isinstance(genesis_lp_holder, str)
+                or not genesis_lp_holder):
+            raise AmmError(
+                "genesis_lp_holder is not None or a non-empty string")
         self._base_currency = base_currency
         self._quote_currency = quote_currency
         self._rate_num = oracle_rate_num
@@ -223,6 +282,20 @@ class HybridAmm:
         self._journal = []
         # Genesis CL position must sit inside its own range.
         self._cl_liquidity(self._cl, self._rate())
+        # Genesis shares: floor(total genesis pool value in
+        # quote cents at the oracle rate). The stableswap
+        # quote reserve is positive, so this is at least 1.
+        # Locked (unowned) when no holder is named, but always
+        # counted in total_shares (module header).
+        genesis_shares = self._value_scaled(
+            cl_base_cents + ss_base_cents,
+            cl_quote_cents + ss_quote_cents) // oracle_rate_den
+        self._genesis_lp_holder = genesis_lp_holder
+        self._locked_shares = genesis_shares \
+            if genesis_lp_holder is None else 0
+        self._lp_shares = {} if genesis_lp_holder is None \
+            else {genesis_lp_holder: genesis_shares}
+        self._total_shares = genesis_shares
         self._append({
             "kind": "genesis", "base_currency": base_currency,
             "quote_currency": quote_currency,
@@ -233,7 +306,9 @@ class HybridAmm:
             "cl_range_bps": cl_range_bps,
             "ss_base_cents": ss_base_cents,
             "ss_quote_cents": ss_quote_cents,
-            "ss_amplification": ss_amplification})
+            "ss_amplification": ss_amplification,
+            "genesis_lp_holder": genesis_lp_holder,
+            "genesis_shares": genesis_shares})
 
     # -- accessors ---------------------------------------------------
 
@@ -270,6 +345,35 @@ class HybridAmm:
     @property
     def fee_balances(self):
         return {self._base_currency: self._fees[0], self._quote_currency: self._fees[1]}
+
+    @property
+    def genesis_lp_holder(self):
+        """Named genesis LP holder, or None when the genesis
+        shares are locked/unowned."""
+        return self._genesis_lp_holder
+
+    @property
+    def total_shares(self):
+        """All LP shares, locked genesis shares included."""
+        return self._total_shares
+
+    @property
+    def locked_shares(self):
+        """Genesis shares no one owns or can withdraw (zero
+        when a genesis holder was named)."""
+        return self._locked_shares
+
+    @property
+    def lp_holders(self):
+        """{holder: shares} for holders with a positive
+        balance; locked shares appear under no holder."""
+        return dict(self._lp_shares)
+
+    def lp_shares(self, holder):
+        """Shares held by holder; zero for an unknown holder."""
+        if not isinstance(holder, str) or not holder:
+            raise AmmError("holder is not a non-empty string")
+        return self._lp_shares.get(holder, 0)
 
     @property
     def journal(self):
@@ -320,6 +424,13 @@ class HybridAmm:
             cl_out_cents=cl_out, ss_in_cents=ss_in,
             ss_out_cents=ss_out, gross_out_cents=gross,
             fee_cents=fee, net_out_cents=net)
+
+    def _value_scaled(self, base_cents, quote_cents):
+        """Exact value in quote cents times rate_den:
+        quote + base * rate_num / rate_den, scaled by rate_den
+        so every LP ratio below is exact integer arithmetic."""
+        return quote_cents * self._rate_den \
+            + base_cents * self._rate_num
 
     def _rate(self):
         with localcontext() as ctx:
@@ -511,6 +622,136 @@ class HybridAmm:
             "fee_base_cents": self._fees[0],
             "fee_quote_cents": self._fees[1]})
 
+    # -- LP shares -----------------------------------------------------
+
+    @staticmethod
+    def _check_holder(holder):
+        if not isinstance(holder, str) or not holder:
+            raise AmmError("holder is not a non-empty string")
+
+    def deposit(self, holder, base_cents, quote_cents):
+        """Deposit base/quote cents; mint and return LP shares
+        (module header for the allocation and pricing rules).
+        Any refusal mutates nothing."""
+        self._check_holder(holder)
+        for name, value in (("base_cents", base_cents),
+                            ("quote_cents", quote_cents)):
+            if not _is_int(value) or value < 0:
+                raise AmmError(f"{name} is not a non-negative integer")
+        if base_cents == 0 and quote_cents == 0:
+            raise AmmError("deposit is zero on both sides")
+        cl_value = self._value_scaled(*self._cl)
+        ss_value = self._value_scaled(*self._ss)
+        pool_value = cl_value + ss_value
+        # Each currency splits by sub-pool value share; the CL
+        # leg floors and the remainder (dust) goes to
+        # stableswap, so the legs sum to the deposit exactly.
+        cl_alloc = [base_cents * cl_value // pool_value,
+                    quote_cents * cl_value // pool_value]
+        ss_alloc = [base_cents - cl_alloc[0],
+                    quote_cents - cl_alloc[1]]
+        minted = self._total_shares \
+            * self._value_scaled(base_cents, quote_cents) \
+            // pool_value
+        if minted == 0:
+            raise AmmError(
+                "deposit would mint zero shares; refusing the "
+                "dust deposit whole")
+        new_cl = [self._cl[0] + cl_alloc[0],
+                  self._cl[1] + cl_alloc[1]]
+        new_ss = [self._ss[0] + ss_alloc[0],
+                  self._ss[1] + ss_alloc[1]]
+        # The enlarged CL position must still sit in range and
+        # the stableswap sides stay positive; checked before
+        # anything mutates.
+        self._cl_liquidity(new_cl, self._rate())
+        if new_ss[0] <= 0 or new_ss[1] <= 0:
+            raise AmmError(
+                "deposit would leave a stableswap side "
+                "non-positive; refusing whole")
+        self._cl, self._ss = new_cl, new_ss
+        self._lp_shares[holder] = \
+            self._lp_shares.get(holder, 0) + minted
+        self._total_shares += minted
+        self._append({
+            "kind": "deposit", "holder": holder,
+            "base_cents": base_cents, "quote_cents": quote_cents,
+            "cl_base_deposit_cents": cl_alloc[0],
+            "cl_quote_deposit_cents": cl_alloc[1],
+            "ss_base_deposit_cents": ss_alloc[0],
+            "ss_quote_deposit_cents": ss_alloc[1],
+            "shares_minted": minted,
+            "holder_shares": self._lp_shares[holder],
+            "total_shares": self._total_shares,
+            "cl_base_cents": self._cl[0],
+            "cl_quote_cents": self._cl[1],
+            "ss_base_cents": self._ss[0],
+            "ss_quote_cents": self._ss[1],
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+        return minted
+
+    def withdraw(self, holder, shares):
+        """Burn shares; return (base_cents, quote_cents) paid
+        out -- the proportional slice of each sub-pool's
+        reserves, floored, fees never included (module
+        header). Any refusal mutates nothing."""
+        self._check_holder(holder)
+        if not _is_int(shares) or shares <= 0:
+            raise AmmError("shares is not a positive integer")
+        held = self._lp_shares.get(holder)
+        if held is None:
+            raise AmmError(f"unknown LP holder {holder!r}")
+        if shares > held:
+            raise AmmError(
+                f"holder {holder!r} holds {held} shares, "
+                f"cannot withdraw {shares}")
+        total = self._total_shares
+        cl_pay = [reserve * shares // total for reserve in self._cl]
+        ss_pay = [reserve * shares // total for reserve in self._ss]
+        payout = (cl_pay[0] + ss_pay[0], cl_pay[1] + ss_pay[1])
+        if payout == (0, 0):
+            raise AmmError(
+                "withdrawal would pay zero on both sides; "
+                "refusing the dust withdrawal whole")
+        new_cl = [self._cl[0] - cl_pay[0],
+                  self._cl[1] - cl_pay[1]]
+        new_ss = [self._ss[0] - ss_pay[0],
+                  self._ss[1] - ss_pay[1]]
+        if new_ss[0] == 0 or new_ss[1] == 0 \
+                or new_cl == [0, 0]:
+            raise AmmError(
+                "withdrawal would drain a stableswap side or "
+                "empty the CL pool; pool closure / last-LP "
+                "full exit is not designed, refusing whole")
+        # The remaining CL position must still sit in range;
+        # checked before anything mutates.
+        self._cl_liquidity(new_cl, self._rate())
+        self._cl, self._ss = new_cl, new_ss
+        if shares == held:
+            del self._lp_shares[holder]
+        else:
+            self._lp_shares[holder] = held - shares
+        self._total_shares -= shares
+        self._append({
+            "kind": "withdraw", "holder": holder,
+            "shares": shares,
+            "cl_base_payout_cents": cl_pay[0],
+            "cl_quote_payout_cents": cl_pay[1],
+            "ss_base_payout_cents": ss_pay[0],
+            "ss_quote_payout_cents": ss_pay[1],
+            "base_payout_cents": payout[0],
+            "quote_payout_cents": payout[1],
+            "holder_shares": self._lp_shares.get(holder, 0),
+            "total_shares": self._total_shares,
+            "cl_base_cents": self._cl[0],
+            "cl_quote_cents": self._cl[1],
+            "ss_base_cents": self._ss[0],
+            "ss_quote_cents": self._ss[1],
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+        return payout
+
     @staticmethod
     def _check_rate(rate_num, rate_den):
         if not _is_int(rate_num) or rate_num <= 0 \
@@ -611,7 +852,8 @@ class HybridAmm:
                 cl_range_bps=genesis["cl_range_bps"],
                 ss_base_cents=genesis["ss_base_cents"],
                 ss_quote_cents=genesis["ss_quote_cents"],
-                ss_amplification=genesis["ss_amplification"])
+                ss_amplification=genesis["ss_amplification"],
+                genesis_lp_holder=genesis["genesis_lp_holder"])
         except AmmError as exc:
             raise AmmError(f"stored genesis does not load: {exc}") \
                 from exc
@@ -652,6 +894,11 @@ class HybridAmm:
                                      entry["amount_in_cents"],
                                      entry["min_amount_out_cents"])
                 self._apply_swap(priced, entry["min_amount_out_cents"])
+            elif entry["kind"] == "deposit":
+                self.deposit(entry["holder"], entry["base_cents"],
+                             entry["quote_cents"])
+            elif entry["kind"] == "withdraw":
+                self.withdraw(entry["holder"], entry["shares"])
             else:
                 self._check_rate(entry["new_rate_num"],
                                  entry["new_rate_den"])
