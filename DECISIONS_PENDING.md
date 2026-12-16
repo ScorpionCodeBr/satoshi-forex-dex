@@ -503,9 +503,15 @@ fees-vs-cost guard on the soft trigger only, a hard
 override at min(50, 75% of half-width) bps, and
 stress-tier-only booking during breakers; implemented
 as the pure judge `prototype/recentre_policy.py` with
-the GBM measurement reproduced in `simulate.py`, not
-yet wired into `bound_amm.py` -- wiring is the next
-named slice). What remains of that item is who pays
+the GBM measurement reproduced in `simulate.py`, now
+wired into the keeper path as an advisory judgement --
+`BoundAmm.recentre_due()`, mirrored as
+`ComposedKeeper.pool_recentre_due()`, derives the
+centre, half-width, centre age and
+booked-during-breaker flag from the pool itself; it
+journals nothing and does not gate `recentre()`,
+because cadence enforcement was not decided). What
+remains of that item is who pays
 the keeper -- still unspecified, no funding source
 invented, the 80/20/0 fee split unchanged -- and since
 section 10 that payment also carries swap availability

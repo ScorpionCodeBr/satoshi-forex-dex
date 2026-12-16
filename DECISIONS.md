@@ -1026,8 +1026,17 @@ be more than a caller assertion.
 `prototype/recentre_policy.py`, a pure judge (exact
 Fraction deviation and thresholds, strict input refusal,
 no journal) with hand-computed boundary tests, and the
-GBM reproduction in `simulate.py`. It is deliberately
-not wired into `bound_amm.py` yet -- no pool re-centres
-because of this module; wiring it into the keeper path
-and journaling its judgements is the next named slice.
+GBM reproduction in `simulate.py`. It is now wired into
+the keeper path as an advisory judgement
+(`BoundAmm.recentre_due()`, mirrored as
+`ComposedKeeper.pool_recentre_due()`): the pool derives
+the centre, half-width, centre age and
+booked-during-breaker flag itself, and the caller
+supplies only the current oracle rate, `now`, the
+breaker flag and the optional fees/cost pair. The
+wiring enforces nothing -- `recentre()` does not
+consult the judge, because refusing an early
+re-centring was not decided, and judgements are not
+journaled -- so no pool re-centres because of this
+module; enforcement and keeper pay remain open.
 Emulation only: no token, no deployment, no real funds.

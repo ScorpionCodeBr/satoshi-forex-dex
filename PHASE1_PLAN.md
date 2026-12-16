@@ -2439,16 +2439,46 @@ sats). The payout math is scale-invariant (verified in
   decision (5-minute steps, 30 days, vol 5/8/15%, no
   jumps -- labelled) is reproduced in `simulate.py`
   against the 15 bp/4 h and 50 bp/4 h alternatives.
-  Honest limits: not wired into `bound_amm.py` yet
-  (wiring into the keeper path is the next named slice;
-  no pool re-centres because of this module), every input
-  is an unauthenticated caller assertion, and who pays
-  the keeper remains open -- no funding source invented,
-  the 80/20/0 fee split unchanged. Remaining: WP6
-  on-chain rolls at the 2026-12-22 maturity and the
+  Honest limits: at that point not yet wired into
+  `bound_amm.py` (the wiring is the next bullet), every
+  input is an unauthenticated caller assertion, and who
+  pays the keeper remains open -- no funding source
+  invented, the 80/20/0 fee split unchanged. Remaining:
+  WP6 on-chain rolls at the 2026-12-22 maturity and the
   keeper-pay specification. 33 new tests
   (recentre_policy, hand-computed expected values) pass
   and `simulate.py` exits 0.
+- Phase 2 re-centring cadence judge wired into the
+  keeper path (2026-12-16, while WP6 on-chain rolls wait
+  for the 2026-12-22 maturity): the named next slice
+  closes -- `BoundAmm.recentre_due()` derives the centre
+  rate, CL half-width, centre age (`now` minus the centre
+  booking's `booked_at`) and booked-during-breaker flag
+  from the pool itself and asks `recentre_policy.judge`,
+  so a keeper can ask the pool whether a re-centring is
+  due without re-asserting facts the pool records; the
+  caller supplies only the current oracle rate, `now`
+  (required always, because the age needs it), the
+  breaker flag and the optional fees/cost pair.
+  `ComposedKeeper.pool_recentre_due()` mirrors it
+  following the `pool_*` accessor pattern. Honest
+  limits: advisory only -- it journals nothing, mutates
+  nothing and does not gate `recentre()`, because cadence
+  enforcement (refusing an early re-centring) was not
+  decided, so no pool re-centres because of the judge;
+  the oracle rate, `now`, breaker flag and fees/cost
+  figures remain unauthenticated caller assertions, and
+  who pays the keeper remains open. Malformed caller
+  input (bool `now`, `now` before the centre booking --
+  a negative age refused, not clamped -- half a fees
+  pair, non-positive oracle rate, non-bool breaker)
+  refuses whole as `BoundAmmError`/`ComposedError`,
+  journaling nothing. Remaining: WP6 on-chain rolls at
+  the 2026-12-22 maturity, cadence enforcement and the
+  keeper-pay specification. 17 new tests
+  (bound_amm_recentre_due, hand-computed expected
+  values) pass, the full prototype suite passes (603
+  tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

@@ -57,17 +57,25 @@ int >= 0, the breaker flags strict bools, and the fees
 guard figures come as a pair (both or neither) of strict
 ints >= 0 -- half a guard is a caller bug, not a policy.
 
-Honest limits. This is a pure policy judge, NOT wired
-into bound_amm.py: nothing calls it yet, so no pool
-re-centres because of this module; wiring it into the
-keeper path (and journaling its judgements) is the next
-named slice. Every input is a caller assertion: the
-centre, oracle rate, age, breaker context and fee/cost
-figures are unauthenticated here, exactly as the keeper
-context is in bound_amm.py. Who pays the keeper remains
-open (DECISIONS.md section 11): the guard compares fees
-accrued against a caller-supplied cost estimate and
-invents no funding source, and the decided 80/20/0 fee
+Honest limits. This is a pure policy judge, wired into
+bound_amm.py as an advisory judgement only:
+BoundAmm.recentre_due() (mirrored as
+ComposedKeeper.pool_recentre_due()) derives the centre,
+half-width, centre age and booked-during-breaker flag
+from the pool and asks this judge, so a keeper can ask
+the pool whether a re-centring is due. The wiring
+enforces nothing: recentre() does not consult the
+judge, because refusing an early re-centring was not
+decided, and judgements are not journaled, so no pool
+re-centres because of this module. The inputs the pool
+derives are its recorded facts, but the current oracle
+rate, now, the breaker flag and the fee/cost figures
+remain caller assertions, unauthenticated here, exactly
+as the keeper context is in bound_amm.py. Who pays the
+keeper remains open (DECISIONS.md section 11): the guard
+compares fees accrued against a caller-supplied cost
+estimate and invents no funding source, and the decided
+80/20/0 fee
 split is unchanged. The measurement behind the numbers
 is a seeded GBM simulation (simulate.py) with no jumps,
 no weekend gaps and no booking latency; real FX gaps are

@@ -132,7 +132,14 @@
 #   bound layer's stated reasons (a claim only pays fees
 #   already accrued, so refusing it would trap earned
 #   fees -- the fund's included, and withdraw prices
-#   nothing). The swap's input vault must be tracked
+#   nothing). The decided re-centring cadence
+#   (DECISIONS.md section 11) is exposed as the advisory
+#   pool_recentre_due accessor, delegating to the bound
+#   pool's recentre_due unchanged: it journals nothing
+#   here or there and gates neither recentre_pool nor
+#   anything else, because cadence enforcement was not
+#   decided and who pays the keeper remains open
+#   (bound_amm.py header). The swap's input vault must be tracked
 #   open by the insurance keeper (minted
 #   through here) even when the AMM wins, because quoting
 #   always prices the backstop against its payable; a
@@ -1128,6 +1135,34 @@ class ComposedKeeper:
             return self._pool_lp(
                 "reading pool insurance fee claims"
             ).insurance_claimable
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_recentre_due(self, oracle_rate_num,
+                          oracle_rate_den, *, now,
+                          breaker_active=False,
+                          fees_accrued_cents=None,
+                          keeper_cost_cents=None):
+        """Whether a pool re-centring is due under the
+        decided cadence (DECISIONS.md section 11),
+        judged by the bound pool, which derives the
+        centre, half-width, centre age and
+        booked-during-breaker flag itself
+        (bound_amm.py). Advisory only: it gates neither
+        recentre_pool nor anything else, journals
+        nothing, and mutates nothing; the oracle rate,
+        now, breaker flag and optional fees/cost pair
+        are caller assertions, and who pays the keeper
+        remains open. No composed pool, an unopened
+        pool, or malformed caller input raises
+        ComposedError."""
+        try:
+            return self._pool_lp(
+                "judging the pool cadence").recentre_due(
+                    oracle_rate_num, oracle_rate_den, now=now,
+                    breaker_active=breaker_active,
+                    fees_accrued_cents=fees_accrued_cents,
+                    keeper_cost_cents=keeper_cost_cents)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 

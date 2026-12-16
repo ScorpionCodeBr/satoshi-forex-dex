@@ -2718,10 +2718,9 @@ escala (verificado no `simulate.py`); só os valores mudam.
   decisão (passos de 5 minutos, 30 dias, vol 5/8/15%,
   sem saltos — rotulado) está reproduzida em
   `simulate.py` contra as alternativas 15 bps/4 h e
-  50 bps/4 h. Limites honestos: ainda não ligado ao
-  `bound_amm.py` (a ligação ao caminho do keeper é a
-  próxima fatia nomeada; nenhuma pool recentra por causa
-  deste módulo), toda entrada é afirmação não autenticada
+  50 bps/4 h. Limites honestos: naquele ponto ainda não
+  ligado ao `bound_amm.py` (a ligação é o próximo
+  bullet), toda entrada é afirmação não autenticada
   de quem chama, e quem paga o keeper continua em aberto
   — nenhuma fonte de financiamento inventada, a divisão
   de fees 80/20/0 inalterada. Restante: rolagens on-chain
@@ -2729,6 +2728,40 @@ escala (verificado no `simulate.py`); só os valores mudam.
   quem paga o keeper. 33 novos testes (recentre_policy,
   valores esperados calculados à mão) passam e o
   `simulate.py` sai com 0.
+- Juiz de cadência de recentragem da Fase 2 ligado ao
+  caminho do keeper (2026-12-16, enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22):
+  a próxima fatia nomeada fecha —
+  `BoundAmm.recentre_due()` deriva a taxa do centro, a
+  meia-largura CL, a idade do centro (`now` menos o
+  `booked_at` do booking do centro) e o flag de booking
+  durante breaker da própria pool e consulta o
+  `recentre_policy.judge`, para o keeper perguntar à
+  pool se uma recentragem é devida sem reafirmar fatos
+  que a pool já registra; quem chama fornece só a taxa
+  de oráculo atual, `now` (sempre exigido, porque a
+  idade precisa dele), o flag de breaker e o par
+  opcional fees/custo. `ComposedKeeper.pool_recentre_due()`
+  espelha seguindo o padrão dos acessores `pool_*`.
+  Limites honestos: só consultivo — não registra nada
+  em livro-razão, não muta nada e não barra o
+  `recentre()`, porque a imposição da cadência (recusar
+  uma recentragem antecipada) não foi decidida, então
+  nenhuma pool recentra por causa do juiz; a taxa de
+  oráculo, `now`, o flag de breaker e os valores de
+  fees/custo continuam afirmações não autenticadas de
+  quem chama, e quem paga o keeper continua em aberto.
+  Entrada malformada de quem chama (`now` bool, `now`
+  antes do booking do centro — idade negativa recusada,
+  não truncada — metade do par de fees, taxa de oráculo
+  não positiva, breaker não bool) recusa por inteiro
+  como `BoundAmmError`/`ComposedError`, sem registrar
+  nada. Restante: rolagens on-chain do WP6 no
+  vencimento de 2026-12-22, imposição da cadência e a
+  especificação de quem paga o keeper. 17 novos testes
+  (bound_amm_recentre_due, valores esperados calculados
+  à mão) passam, a suíte completa do protótipo passa
+  (603 testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -543,8 +543,14 @@ soft, hard override em min(50, 75% da meia-largura) bps
 e, durante breakers, só booking stress-tier;
 implementada como o juiz puro
 `prototype/recentre_policy.py`, com a medição GBM
-reproduzida em `simulate.py`, ainda não ligada ao
-`bound_amm.py` — a ligação é a próxima fatia nomeada).
+reproduzida em `simulate.py`, agora ligada ao caminho
+do keeper como julgamento consultivo —
+`BoundAmm.recentre_due()`, espelhado como
+`ComposedKeeper.pool_recentre_due()`, deriva o centro,
+a meia-largura, a idade do centro e o flag de booking
+durante breaker da própria pool; não registra nada em
+livro-razão e não barra o `recentre()`, porque a
+imposição da cadência não foi decidida).
 O que resta desse item é quem paga o keeper — ainda não
 especificado, nenhuma fonte de financiamento inventada,
 a divisão de fees 80/20/0 inalterada — e desde a seção

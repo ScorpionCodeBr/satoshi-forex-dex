@@ -192,7 +192,9 @@
 # 2026-12-16, revised the same day (DECISIONS.md
 # section 8), and live in amm.py; this layer
 # mirrors them and decides nothing itself. The recentre
-# fees-exceed-cost guard remains open. Fee balances are
+# fees-vs-cost guard is decided (section 11) and judged
+# by recentre_due() below; who pays the keeper is the
+# part that remains open. Fee balances are
 # allocated as claims across deposit/withdraw; the LP
 # slice is paid out on claim_lp_fees and the insurance
 # slice on claim_insurance_fees (in kind; composed.py
@@ -226,12 +228,21 @@
 # fees-vs-cost guard on the soft trigger only, hard
 # override at min(50, 75% of half-width) bps, stress-tier
 # booking only during breakers) and implemented as the
-# pure judge in recentre_policy.py -- but not wired into
-# this module yet: nothing here consults it, wiring it
-# into the keeper path is the next named slice, and
-# between re-centrings swaps still trade at the last
-# booked centre however old it gets. Who pays the keeper
-# remains unspecified; no funding source is invented.
+# pure judge in recentre_policy.py, now wired into this
+# module as an advisory judgement: recentre_due() derives
+# the centre rate, the CL half-width, the centre age and
+# the booked-during-breaker flag from the pool itself, so
+# a keeper can ask the pool whether a re-centring is due
+# without re-asserting facts the pool already records.
+# The wiring is advisory only: recentre_due() journals
+# nothing and recentre() does not consult it, because
+# cadence enforcement -- refusing an early re-centring --
+# was not decided; between re-centrings swaps still trade
+# at the last booked centre however old it gets. The
+# current oracle rate, now, the breaker flag and the
+# optional fees/cost pair remain caller assertions, and
+# who pays the keeper remains unspecified; no funding
+# source is invented.
 # Signet/test design only: no mainnet, no
 # token, no real funds.
 
@@ -246,6 +257,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import amm  # noqa: E402
 import booking  # noqa: E402
+import recentre_policy  # noqa: E402
 
 BOUND_AMM_VERSION = 1
 BOUND_AMM_KIND = "sfd_bound_amm"
@@ -567,6 +579,65 @@ class BoundAmm:
                 return False
             raise
         return True
+
+    def recentre_due(self, oracle_rate_num, oracle_rate_den, *,
+                     now, breaker_active=False,
+                     fees_accrued_cents=None,
+                     keeper_cost_cents=None):
+        """Whether a re-centring is due under the decided
+        cadence (DECISIONS.md section 11), judged by
+        recentre_policy.judge. Advisory only: this is the
+        keeper-facing judgement so a keeper can ask the
+        pool, and it neither gates recentre() -- cadence
+        enforcement, refusing an early re-centring, was
+        not decided -- nor journals anything, so asking
+        mutates nothing. The pool derives its own inputs:
+        the centre rate from the last booked round, the
+        half-width from the pool's CL range, the centre
+        age as now minus the centre booking's booked_at,
+        and whether that centre was booked during a
+        breaker; that derivation is the wiring's value,
+        since the keeper cannot re-assert those facts
+        differently. The caller supplies only what the
+        pool cannot know: the current oracle rate as an
+        exact rational, now (required always, because the
+        age needs it), the breaker flag, and optionally
+        the fees-accrued / keeper-cost pair for the
+        guard, passed through as a pair or not at all.
+        Those are caller assertions, unauthenticated here,
+        and who pays the keeper remains open (header).
+        Malformed caller input -- a non-positive or
+        non-int oracle rate, a non-int now, now earlier
+        than the centre booking (a negative age, refused
+        rather than clamped), a non-bool breaker flag, or
+        half a fees pair -- raises BoundAmmError and
+        mutates and journals nothing, as does an unopened
+        pool. Returns the policy's RecentreJudgement."""
+        pool = self._require_pool("judging the cadence")
+        if type(now) is not int:
+            raise BoundAmmError(
+                f"now must be a strict int, got {now!r}")
+        centre_booked_during_breaker, booked_at = \
+            self._centre_context
+        centre_age_seconds = now - booked_at
+        if centre_age_seconds < 0:
+            raise BoundAmmError(
+                f"now {now} is earlier than the centre "
+                f"booking at {booked_at}: a negative centre "
+                "age is refused, not clamped")
+        centre_num, centre_den = pool.oracle_rate
+        try:
+            return recentre_policy.judge(
+                centre_num, centre_den,
+                oracle_rate_num, oracle_rate_den,
+                pool.cl_range_bps, centre_age_seconds,
+                breaker_active=breaker_active,
+                centre_booked_during_breaker=
+                    centre_booked_during_breaker,
+                fees_accrued_cents=fees_accrued_cents,
+                keeper_cost_cents=keeper_cost_cents)
+        except recentre_policy.RecentringPolicyError as exc:
+            raise BoundAmmError(str(exc)) from exc
 
     @property
     def oracle_rate(self):
