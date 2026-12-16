@@ -1036,6 +1036,55 @@ escala (verificado no `simulate.py`); só os valores mudam.
   limite de implantação pós-v1.0. Resta: as decisões de
   divisão de taxas/A/faixa. 7 testes novos de quadro de
   assinatura/atestação.
+- Fase 2 sincronização de visão do quadro de avisos por
+  troca de snapshots (2026-12-16): toda rodada de quadro
+  acima pressupunha que o chamador mantém a visão de
+  quadro de cada operador sincronizada antes da entrega,
+  sem um jeito seguro de fazer isso;
+  `BulletinBoard.sync_from` é esse passo. O chamador
+  entrega a um quadro atrasado o snapshot de um par (dados
+  JSON simples, como cruzariam entre operadores) e cada
+  entrada recebida é reverificada a partir do roster
+  fixado -- a checagem completa de importação de snapshot:
+  vínculo de roster/contexto, participação do autor,
+  unicidade de slot write-once, sequência contígua, cadeia
+  de hashes e cada assinatura -- antes de qualquer
+  mudança, então um snapshot do roster ou contexto errado,
+  ou com entrada forjada, adulterada ou removida, é
+  recusado por inteiro e nunca aplicado parcialmente. O
+  quadro então avança (fast-forward) só quando suas
+  entradas são um prefixo exato das do par, anexando o
+  sufixo verificado; um snapshot idêntico é um no-op
+  idempotente (`already_current`) e um snapshot de prefixo
+  mais curto é um no-op que nunca faz o quadro local
+  retroceder (`peer_behind`), com o relatório nomeando o
+  estado, as entradas adicionadas e a cabeça resultante,
+  para o chamador que sincroniza antes da entrega saber
+  contra qual estado está julgando os envelopes. Um
+  snapshot em fork é recusado com o quadro local inalterado
+  e prova assinada anexada (`ForkError`: a sequência
+  divergente e as duas entradas assinadas que a reivindicam
+  após o mesmo predecessor, também carregadas por
+  `check_common_view`), verificável só a partir do roster
+  fixado por `verify_fork`; históricos divergentes nunca
+  são mesclados e nenhum vencedor é escolhido, e uma
+  extensão honesta ainda sincroniza depois de um fork
+  recusado. Um slot do sufixo não pode colidir com um slot
+  local -- o snapshot do par passou pela unicidade de
+  slots em todo o seu histórico e as entradas locais são
+  um prefixo exato dele -- e o sufixo ainda é checado antes
+  de aplicar, então uma colisão forjada seria recusada por
+  inteiro. Limites honestos: emulação em um processo, a
+  sincronização é troca de snapshots dirigida pelo
+  chamador, não replicação, consenso ou disponibilidade --
+  um par ainda pode reter entradas ou reter o próprio fork
+  por completo, a retenção segue possível como ausência, e
+  um fork só é detectável quando snapshots são de fato
+  comparados (uma tentativa de sincronização contra um
+  snapshot em fork o expõe como prova); um quadro real
+  replicado é limite de implantação pós-v1.0. Resta: as
+  decisões de divisão de taxas/A/faixa. 9 testes novos de
+  sincronização de quadro.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

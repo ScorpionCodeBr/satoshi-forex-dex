@@ -926,6 +926,50 @@ sats). The payout math is scale-invariant (verified in
   post-v1.0 deployment limit. Remaining: the
   fee-split/A/range decisions. 7 new signing/attestation
   board tests.
+- Phase 2 bulletin board view synchronization by snapshot
+  exchange (2026-12-16): every board round above assumed
+  the caller keeps each operator's board view in sync
+  before delivery, with no safe way to do it;
+  `BulletinBoard.sync_from` is that step. The caller hands
+  a lagging board a peer snapshot (plain JSON data, as it
+  would cross between operators) and every incoming entry
+  is re-verified from the pinned roster -- the full
+  snapshot-import check: roster/context binding, author
+  membership, write-once slot uniqueness, contiguous
+  sequence, hash chain and every signature -- before
+  anything changes, so a snapshot for the wrong roster or
+  context, or with a forged, tampered or dropped entry, is
+  refused whole and never partially applied. The board
+  then fast-forwards only when its entries are an exact
+  prefix of the peer's, appending the verified suffix; an
+  identical snapshot is an idempotent no-op
+  (`already_current`) and a shorter prefix snapshot is a
+  no-op that never rolls the local board back
+  (`peer_behind`), with the report naming the status,
+  entries added and the resulting head so a caller syncing
+  before delivery knows the state it is judging envelopes
+  against. A forked snapshot is refused with the local
+  board unchanged and signed evidence attached
+  (`ForkError`: the divergent sequence and both signed
+  entries claiming it after the same predecessor, also
+  carried by `check_common_view`), verifiable from the
+  pinned roster alone by `verify_fork`; divergent
+  histories are never merged and no winner is picked, and
+  an honest extension still syncs after a refused fork. A
+  suffix slot cannot collide with a local slot -- the peer
+  snapshot passed slot uniqueness over its whole history
+  and the local entries are an exact prefix of it -- and
+  the suffix is still checked before applying, so a
+  crafted collision would be refused whole. Honest limits:
+  one-process emulation, sync is caller-driven snapshot
+  exchange, not replication, consensus or availability --
+  a peer can still withhold entries or withhold its fork
+  entirely, withholding stays possible as absence, and a
+  fork is detectable only when snapshots are actually
+  compared (a sync attempt against a forked snapshot
+  surfaces it as evidence); a real replicated board is a
+  post-v1.0 deployment limit. Remaining: the
+  fee-split/A/range decisions. 9 new board sync tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

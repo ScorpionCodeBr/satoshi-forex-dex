@@ -51,6 +51,22 @@
 #   exchanging snapshots or heads; a snapshot that is a
 #   prefix of the other is compatible -- one operator simply
 #   saw fewer entries.
+# - `BulletinBoard.sync_from` is how a lagging board view
+#   catches up before delivery: the caller hands it a peer
+#   snapshot, every incoming entry is re-verified from the
+#   pinned roster (the full `from_snapshot` check) before
+#   anything changes, and the local board fast-forwards only
+#   when its entries are an exact prefix of the peer's. An
+#   identical snapshot is an idempotent no-op, a shorter
+#   prefix snapshot is a no-op that never rolls the local
+#   board back, and a forked snapshot is refused with the
+#   local board unchanged and verifiable evidence attached
+#   (`ForkError`, checked by `verify_fork` from the pinned
+#   roster alone): the divergent sequence and both signed
+#   entries claiming it after the same predecessor. Sync
+#   never picks a winner and never merges divergent
+#   histories; a forged, tampered or dropped-entry snapshot
+#   changes nothing at all.
 #
 # dkg_transport.py wires the DKG broadcast rounds --
 # commitments, complaints and responses -- onto this board
@@ -76,13 +92,19 @@
 # fresh a recipient's board view must be before it judges an
 # envelope, and what happens when the board withholds or
 # forks are caller/deployment questions, deliberately not
-# invented as policy in code. Withholding stays possible (an
+# invented as policy in code. Sync is caller-driven snapshot
+# exchange, not replication, consensus or availability: a
+# peer can still withhold entries, or withhold its fork
+# entirely, and sync only ever adopts a verified extension
+# of the view already held. Withholding stays possible (an
 # entry never shown is absence, and absence at a phase
 # deadline keeps the protocol's existing meaning); forking
-# stays possible and is detectable only by comparing
-# snapshots/heads between operators -- the board makes a
-# split view provable, it does not prevent one, and two
-# subsets that never compare views can still diverge. A
+# stays possible and is detectable only when snapshots are
+# actually compared between operators (a sync attempt
+# against a forked snapshot surfaces it as evidence) -- the
+# board makes a split view provable, it does not prevent
+# one, and two subsets that never compare views can still
+# diverge. A
 # compromised identity key signs board entries exactly as it
 # signs envelopes; rotation is roster_rotation.py's
 # certificate and revocation is not defined. Payloads are
@@ -110,6 +132,10 @@ _SNAPSHOT_FIELDS = frozenset({"v", "roster", "context", "entries"})
 _EVIDENCE_FIELDS = frozenset({
     "v", "roster", "context", "slot", "first", "second",
 })
+_FORK_EVIDENCE_FIELDS = frozenset({
+    "v", "roster", "context", "divergent_seq",
+    "common_prefix", "local", "peer",
+})
 
 
 class BulletinBoardError(transport.TransportError):
@@ -123,6 +149,22 @@ class SlotConflictError(BulletinBoardError):
     and the refused attempt) so the caller can present it;
     `verify_equivocation` checks it from the pinned roster
     alone when both entries share one author.
+    """
+
+    def __init__(self, message, evidence):
+        super().__init__(message)
+        self.evidence = evidence
+
+
+class ForkError(BulletinBoardError):
+    """A peer snapshot forks from the local board view.
+
+    `evidence` carries the divergent sequence and both
+    signed entries claiming it (the local one and the
+    peer's), so the caller can present it; `verify_fork`
+    checks it from the pinned roster alone. The local board
+    is unchanged: sync never picks a winner between
+    divergent histories.
     """
 
     def __init__(self, message, evidence):
@@ -386,6 +428,102 @@ class BulletinBoard:
             prev = entry_hash(entry)
         return board
 
+    # -- view synchronization by snapshot exchange -------------------
+
+    def sync_from(self, snapshot):
+        """Fast-forward this board from a peer snapshot.
+
+        The peer view (a snapshot, or a board whose snapshot
+        is taken) is fully re-verified from the pinned
+        roster first -- wrong roster/context, a forged,
+        tampered or dropped entry, or a duplicated slot all
+        raise before anything changes, so a bad snapshot is
+        never partially applied. Then, comparing entry by
+        entry:
+
+        - local entries an exact prefix of the peer's and
+          the peer longer: the verified suffix is appended
+          (`fast_forwarded`, with the count added);
+        - identical views: an idempotent no-op
+          (`already_current`);
+        - the peer a shorter prefix: a no-op that never
+          rolls this board back (`peer_behind`);
+        - divergence at some sequence: ForkError carrying
+          both signed entries at that sequence as evidence,
+          this board unchanged. Divergent histories are
+          never merged and no winner is picked.
+
+        A suffix slot cannot collide with a local slot: the
+        peer snapshot passed write-once slot uniqueness over
+        its whole history and the local entries are an exact
+        prefix of it, so every local slot already stands in
+        the peer's prefix and no suffix entry can reuse it.
+        The suffix is still checked against the local slots
+        before applying, so even a snapshot that somehow
+        passed verification with a collision would be
+        refused whole, never half-applied.
+
+        Returns a report dict: status, added, entries_before,
+        entries_after, peer_entries and head -- so a caller
+        syncing before delivery knows exactly which state it
+        is judging envelopes against.
+        """
+        peer = _as_board(self.roster, self.context, snapshot)
+        peer_entries = peer.entries()
+        common = 0
+        for local_entry, peer_entry in zip(
+                self._entries, peer_entries):
+            if entry_hash(local_entry) != entry_hash(peer_entry):
+                evidence = {
+                    "v": 1,
+                    "roster": self.roster.roster_id,
+                    "context": self.context,
+                    "divergent_seq": local_entry["seq"],
+                    "common_prefix": common,
+                    "local": copy.deepcopy(local_entry),
+                    "peer": copy.deepcopy(peer_entry),
+                }
+                raise ForkError(
+                    "peer board snapshot forks from the local "
+                    f"view at sequence {local_entry['seq']} "
+                    f"after a common prefix of {common}; "
+                    "refusing to merge divergent histories "
+                    "(signed fork evidence attached)", evidence)
+            common += 1
+        before = len(self._entries)
+        report = {
+            "status": None,
+            "added": 0,
+            "entries_before": before,
+            "entries_after": before,
+            "peer_entries": len(peer_entries),
+            "head": self.head,
+        }
+        if len(peer_entries) < before:
+            report["status"] = "peer_behind"
+            return report
+        if len(peer_entries) == before:
+            report["status"] = "already_current"
+            return report
+        suffix = peer_entries[before:]
+        for entry in suffix:
+            if entry["slot"] in self._slots:
+                raise BulletinBoardError(
+                    f"peer snapshot suffix reuses local slot "
+                    f"{entry['slot']!r}; refusing the whole "
+                    "sync, nothing applied")
+        for entry in suffix:
+            entry = copy.deepcopy(entry)
+            self._entries.append(entry)
+            self._slots[entry["slot"]] = entry
+        report.update({
+            "status": "fast_forwarded",
+            "added": len(suffix),
+            "entries_after": len(self._entries),
+            "head": self.head,
+        })
+        return report
+
 
 def verify_snapshot(roster, context, snapshot):
     """Verify a snapshot from the pinned roster; return the board."""
@@ -408,9 +546,11 @@ def check_common_view(roster, context, view_a, view_b):
     Both views are fully re-verified from the pinned roster
     first -- a forged view raises rather than comparing. The
     result names the first divergent sequence when the views
-    fork; a view that is a prefix of the other is compatible
-    (one operator simply saw fewer entries), as are identical
-    views.
+    fork and carries both signed entries at that sequence
+    (`entry_a`, `entry_b`), the same pair a refused
+    `sync_from` attaches as fork evidence; a view that is a
+    prefix of the other is compatible (one operator simply
+    saw fewer entries), as are identical views.
     """
     board_a = _as_board(roster, context, view_a)
     board_b = _as_board(roster, context, view_b)
@@ -424,6 +564,8 @@ def check_common_view(roster, context, view_a, view_b):
                 "common_prefix": common,
                 "entries_a": len(entries_a),
                 "entries_b": len(entries_b),
+                "entry_a": entry_a,
+                "entry_b": entry_b,
             }
         common += 1
     return {
@@ -432,6 +574,8 @@ def check_common_view(roster, context, view_a, view_b):
         "common_prefix": common,
         "entries_a": len(entries_a),
         "entries_b": len(entries_b),
+        "entry_a": None,
+        "entry_b": None,
     }
 
 
@@ -480,4 +624,66 @@ def verify_equivocation(roster, context, evidence):
         raise BulletinBoardError(
             "both entries carry the same payload; that is a "
             "re-post, not equivocation")
+    return True
+
+
+def verify_fork(roster, context, evidence):
+    """Verify signed fork evidence from the roster alone.
+
+    The evidence is the pair a refused `sync_from` yields:
+    two different entries, each signed by its author's
+    roster identity key, bound to this roster and context,
+    both claiming the same sequence after the same
+    predecessor -- two histories for one board that share
+    the prefix before that sequence and diverge there.
+    Anyone holding the pinned roster can check it; neither
+    board nor whoever carried the evidence need be trusted.
+    Returns True, or raises BulletinBoardError -- including
+    for two copies of one entry, which is agreement, not a
+    fork.
+    """
+    if not isinstance(roster, transport.Roster):
+        raise BulletinBoardError(
+            "evidence roster must be a pinned transport.Roster")
+    _check_context(context)
+    if not isinstance(evidence, dict) \
+            or set(evidence) != _FORK_EVIDENCE_FIELDS:
+        raise BulletinBoardError(
+            "fork evidence field set mismatch")
+    if evidence["v"] != 1 or isinstance(evidence["v"], bool):
+        raise BulletinBoardError(
+            "unsupported fork evidence version")
+    if evidence["roster"] != roster.roster_id:
+        raise BulletinBoardError(
+            "fork evidence is for another roster")
+    if evidence["context"] != context:
+        raise BulletinBoardError(
+            "fork evidence is for another board context")
+    seq = evidence["divergent_seq"]
+    if not transport._is_int(seq) or seq < 1:
+        raise BulletinBoardError(
+            "fork evidence divergent sequence out of range")
+    if evidence["common_prefix"] != seq - 1:
+        raise BulletinBoardError(
+            "fork evidence common prefix does not precede its "
+            "divergent sequence")
+    local = _validate_entry(roster, context, evidence["local"])
+    peer = _validate_entry(roster, context, evidence["peer"])
+    if local["seq"] != seq or peer["seq"] != seq:
+        raise BulletinBoardError(
+            "fork evidence entries do not claim its divergent "
+            "sequence")
+    if local["prev"] != peer["prev"]:
+        raise BulletinBoardError(
+            "fork evidence entries do not chain to the same "
+            "predecessor; they diverge earlier than claimed")
+    if seq == 1 and local["prev"] != _board_id(
+            roster.roster_id, context):
+        raise BulletinBoardError(
+            "fork evidence first entries do not chain to this "
+            "board")
+    if entry_hash(local) == entry_hash(peer):
+        raise BulletinBoardError(
+            "both entries are identical; that is agreement, "
+            "not a fork")
     return True

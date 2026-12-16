@@ -4,7 +4,7 @@ import json
 import unittest
 
 from prototype.oracle import bulletin_board, dkg_transport, transport
-from prototype.oracle.bip340 import pubkey_from_secret
+from prototype.oracle.bip340 import pubkey_from_secret, schnorr_sign
 
 
 def make_roster(participants=3):
@@ -168,6 +168,249 @@ class BulletinBoardTest(unittest.TestCase):
                 self.roster, self.context, a, b)
             self.assertTrue(view["compatible"])
             self.assertIsNone(view["divergent_seq"])
+
+
+class BulletinBoardSyncTest(unittest.TestCase):
+    """Snapshot-exchange sync: fast-forward, no-op, fork."""
+
+    def setUp(self):
+        self.roster, self.secrets = make_roster()
+        self.context = transport.session_id(
+            self.roster, "dkg", b"board-test-tier")
+        self.board = bulletin_board.BulletinBoard(
+            self.roster, self.context)
+
+    def post(self, board, author, slot, payload):
+        return board.post(author, slot, payload,
+                          self.secrets[author])
+
+    def peer_from(self, snapshot=None):
+        # A second operator's view, re-verified from the
+        # roster exactly as an imported snapshot would be.
+        return bulletin_board.verify_snapshot(
+            self.roster, self.context,
+            snapshot if snapshot is not None
+            else self.board.snapshot())
+
+    def assert_unchanged(self, before):
+        self.assertEqual(before, self.board.snapshot())
+
+    def test_fast_forward_then_board_usable(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        peer = self.peer_from()
+        self.post(peer, 2, "dkg_commitment:2", b"commitment-b")
+        third = self.post(peer, 3, "dkg_commitment:3",
+                          b"commitment-c")
+        # The snapshot crosses as plain JSON data, as it
+        # would between operators.
+        report = self.board.sync_from(
+            json.loads(json.dumps(peer.snapshot())))
+        self.assertEqual("fast_forwarded", report["status"])
+        self.assertEqual(2, report["added"])
+        self.assertEqual(1, report["entries_before"])
+        self.assertEqual(3, report["entries_after"])
+        self.assertEqual(3, report["peer_entries"])
+        self.assertEqual(peer.head, report["head"])
+        self.assertEqual(peer.head, self.board.head)
+        self.assertEqual(third, self.board.get("dkg_commitment:3"))
+        # The synced board keeps working: the next post
+        # continues the chain at the next sequence.
+        fourth = self.post(self.board, 1, "dkg_complaint:1:2",
+                           b"complaint")
+        self.assertEqual(4, fourth["seq"])
+        self.assertEqual(peer.head, fourth["prev"])
+        restored = bulletin_board.verify_snapshot(
+            self.roster, self.context, self.board.snapshot())
+        self.assertEqual(self.board.head, restored.head)
+
+    def test_fast_forward_from_empty_board(self):
+        peer = bulletin_board.BulletinBoard(
+            self.roster, self.context)
+        self.post(peer, 1, "dkg_commitment:1", b"commitment-a")
+        self.post(peer, 2, "dkg_commitment:2", b"commitment-b")
+        report = self.board.sync_from(peer.snapshot())
+        self.assertEqual("fast_forwarded", report["status"])
+        self.assertEqual(2, report["added"])
+        self.assertEqual(peer.head, self.board.head)
+
+    def test_identical_snapshot_is_idempotent_no_op(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        before = self.board.snapshot()
+        for _ in range(2):
+            report = self.board.sync_from(
+                json.loads(json.dumps(before)))
+            self.assertEqual("already_current", report["status"])
+            self.assertEqual(0, report["added"])
+            self.assert_unchanged(before)
+
+    def test_peer_behind_never_rolls_back(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        prefix = self.board.snapshot()
+        self.post(self.board, 2, "dkg_commitment:2",
+                  b"commitment-b")
+        before = self.board.snapshot()
+        report = self.board.sync_from(prefix)
+        self.assertEqual("peer_behind", report["status"])
+        self.assertEqual(0, report["added"])
+        self.assertEqual(1, report["peer_entries"])
+        self.assertEqual(2, report["entries_after"])
+        self.assert_unchanged(before)
+        # An empty peer view is behind too, not a reset.
+        empty = bulletin_board.BulletinBoard(
+            self.roster, self.context)
+        report = self.board.sync_from(empty.snapshot())
+        self.assertEqual("peer_behind", report["status"])
+        self.assert_unchanged(before)
+
+    def test_fork_refused_with_verifiable_evidence(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        peer = self.peer_from()
+        local_second = self.post(
+            self.board, 2, "dkg_commitment:2", b"commitment-b")
+        peer_second = self.post(
+            peer, 2, "dkg_commitment:2", b"commitment-B-fork")
+        before = self.board.snapshot()
+        with self.assertRaises(
+                bulletin_board.ForkError) as caught:
+            self.board.sync_from(peer.snapshot())
+        self.assert_unchanged(before)
+        evidence = caught.exception.evidence
+        self.assertEqual(2, evidence["divergent_seq"])
+        self.assertEqual(1, evidence["common_prefix"])
+        self.assertEqual(local_second, evidence["local"])
+        self.assertEqual(peer_second, evidence["peer"])
+        # Verifiable from the pinned roster alone, by a party
+        # who never saw either board.
+        self.assertTrue(bulletin_board.verify_fork(
+            self.roster, self.context,
+            json.loads(json.dumps(evidence))))
+        # check_common_view carries the same divergent pair.
+        view = bulletin_board.check_common_view(
+            self.roster, self.context, before, peer.snapshot())
+        self.assertFalse(view["compatible"])
+        self.assertEqual(local_second, view["entry_a"])
+        self.assertEqual(peer_second, view["entry_b"])
+        # Tampered evidence and evidence replayed into
+        # another context do not verify; neither does a pair
+        # of identical entries dressed up as a fork.
+        forged = copy.deepcopy(evidence)
+        forged["peer"]["payload"] = b"commitment-b".hex()
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            bulletin_board.verify_fork(
+                self.roster, self.context, forged)
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            bulletin_board.verify_fork(
+                self.roster, "another-session", evidence)
+        agreement = copy.deepcopy(evidence)
+        agreement["peer"] = copy.deepcopy(agreement["local"])
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            bulletin_board.verify_fork(
+                self.roster, self.context, agreement)
+        # The refused fork did not poison sync: an honest
+        # extension of the local view still fast-forwards.
+        honest = self.peer_from(before)
+        self.post(honest, 3, "dkg_commitment:3",
+                  b"commitment-c")
+        report = self.board.sync_from(honest.snapshot())
+        self.assertEqual("fast_forwarded", report["status"])
+        self.assertEqual(1, report["added"])
+
+    def test_forged_suffix_entry_refused_atomically(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        peer = self.peer_from()
+        self.post(peer, 2, "dkg_commitment:2", b"commitment-b")
+        self.post(peer, 3, "dkg_commitment:3", b"commitment-c")
+        before = self.board.snapshot()
+        snapshot = peer.snapshot()
+        sig = bytearray(
+            bytes.fromhex(snapshot["entries"][2]["sig"]))
+        sig[0] ^= 1
+        snapshot["entries"][2]["sig"] = bytes(sig).hex()
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            self.board.sync_from(snapshot)
+        # Nothing partially applied: not even the honest
+        # first suffix entry landed.
+        self.assert_unchanged(before)
+        self.assertIsNone(self.board.get("dkg_commitment:2"))
+
+    def test_tampered_and_dropped_suffix_refused_atomically(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        peer = self.peer_from()
+        self.post(peer, 2, "dkg_commitment:2", b"commitment-b")
+        self.post(peer, 3, "dkg_commitment:3", b"commitment-c")
+        before = self.board.snapshot()
+
+        tampered = peer.snapshot()
+        tampered["entries"][1]["payload"] = b"commitment-X".hex()
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            self.board.sync_from(tampered)
+        self.assert_unchanged(before)
+
+        dropped = peer.snapshot()
+        del dropped["entries"][1]
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            self.board.sync_from(dropped)
+        self.assert_unchanged(before)
+
+    def test_wrong_roster_or_context_refused_before_change(self):
+        self.post(self.board, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        before = self.board.snapshot()
+
+        other_context = bulletin_board.BulletinBoard(
+            self.roster, "another-session")
+        self.post(other_context, 1, "dkg_commitment:1",
+                  b"commitment-a")
+        self.post(other_context, 2, "dkg_commitment:2",
+                  b"commitment-b")
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            self.board.sync_from(other_context.snapshot())
+        self.assert_unchanged(before)
+
+        other_roster, other_secrets = make_roster(4)
+        foreign = bulletin_board.BulletinBoard(
+            other_roster, self.context)
+        foreign.post(1, "dkg_commitment:1", b"commitment-a",
+                     other_secrets[1])
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            self.board.sync_from(foreign.snapshot())
+        self.assert_unchanged(before)
+
+    def test_suffix_slot_collision_refused_atomically(self):
+        # A crafted but validly signed suffix entry reusing a
+        # local write-once slot. The prefix property makes
+        # this unreachable through an honest peer -- the
+        # snapshot's own slot uniqueness already refuses it,
+        # since the reused slot stands in its prefix -- and
+        # sync must refuse it whole either way.
+        first = self.post(self.board, 1, "dkg_commitment:1",
+                          b"commitment-a")
+        before = self.board.snapshot()
+        crafted = {
+            "v": 1,
+            "roster": self.roster.roster_id,
+            "context": self.context,
+            "seq": 2,
+            "author": 1,
+            "slot": "dkg_commitment:1",
+            "payload": b"commitment-DIFFERENT".hex(),
+            "prev": bulletin_board.entry_hash(first),
+            "sig": None,
+        }
+        crafted["sig"] = schnorr_sign(
+            self.secrets[1],
+            bulletin_board._entry_digest(crafted)).hex()
+        snapshot = self.board.snapshot()
+        snapshot["entries"].append(crafted)
+        with self.assertRaises(bulletin_board.BulletinBoardError):
+            self.board.sync_from(snapshot)
+        self.assert_unchanged(before)
 
 
 class DkgBoardIntegrationTest(unittest.TestCase):
