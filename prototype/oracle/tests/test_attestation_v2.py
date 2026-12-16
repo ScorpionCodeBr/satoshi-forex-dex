@@ -4,6 +4,7 @@
 # reverse, so the formats cannot be confused.
 
 import sys
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -41,6 +42,12 @@ def selection(stress=False, breaker=False):
     return stress_twap.select_attested_price(
         BASE, 92_000 * USD, 91_000 * USD, None,
         70_000 * USD if breaker else BASE)
+
+
+def amm_selection(stress=False, breaker=False):
+    # amm_rate attests the 5-minute TWAP (whitepaper section 5):
+    # same attested price as the hourly selection, 300s window.
+    return replace(selection(stress, breaker), window_seconds=300)
 
 
 def build(sel=None, tier="normal", **overrides):
@@ -140,6 +147,54 @@ class StressWindowTest(unittest.TestCase):
             self.assertTrue(verdict.ok, (purpose, verdict.failures))
 
 
+class AmmRateWindowTest(unittest.TestCase):
+    """Whitepaper section 5: AMM re-centring uses a 5-minute
+    TWAP; settlement/roll keep the 1-hour (900s stress) rule."""
+
+    def test_builder_accepts_300s_selection_spanning_300(self):
+        rnd, halts = build(amm_selection())
+        self.assertEqual(halts, [])
+        self.assertEqual(rnd["twap_window_seconds"], 300)
+        self.assertEqual(rnd["twap_end"] - rnd["twap_start"], 300)
+        self.assertEqual(attestation_v2.AMM_RATE_WINDOW_SECONDS, 300)
+
+    def test_300s_amm_rate_validates_calm_and_stress_fired(self):
+        calm = validate(signed(amm_selection()), purpose="amm_rate")
+        self.assertTrue(calm.ok, calm.failures)
+        self.assertEqual(calm.tier, "normal")
+        self.assertEqual(calm.window_seconds, 300)
+        # Stress fired does not change the amm_rate window; the
+        # breaker still raises the tier (existing rule).
+        stress = validate(
+            signed(amm_selection(stress=True, breaker=True),
+                   tier="stress"),
+            purpose="amm_rate", stress=True, breaker=True)
+        self.assertTrue(stress.ok, stress.failures)
+        self.assertEqual(stress.tier, "stress")
+
+    def test_3600s_and_900s_amm_rate_refuse(self):
+        for sel, stress in ((selection(), False),
+                            (selection(stress=True), True)):
+            verdict = validate(signed(sel), purpose="amm_rate",
+                               stress=stress)
+            self.assertFalse(verdict.ok, sel.window_seconds)
+            self.assertTrue(any("5-minute" in f and "300" in f
+                                for f in verdict.failures),
+                            verdict.failures)
+
+    def test_settlement_and_mint_window_rule_unchanged(self):
+        # 3600s calm settlement still validates; a 300s round
+        # presented for settlement or mint refuses.
+        self.assertTrue(validate(signed()).ok)
+        for purpose in ("settlement", "mint", "roll_check"):
+            verdict = validate(signed(amm_selection()),
+                               purpose=purpose)
+            self.assertFalse(verdict.ok, purpose)
+            self.assertTrue(any("3600" in f
+                                for f in verdict.failures),
+                            (purpose, verdict.failures))
+
+
 class BreakerTierTest(unittest.TestCase):
     def test_breaker_settlement_requires_stress_tier(self):
         sel = selection(stress=True, breaker=True)
@@ -156,7 +211,7 @@ class BreakerTierTest(unittest.TestCase):
         # The AMM centre moves on amm_rate rounds; during a
         # breaker that is stress-tier-only, like settlement,
         # and the failure names the purpose.
-        sel = selection(stress=True, breaker=True)
+        sel = amm_selection(stress=True, breaker=True)
         normal = validate(signed(sel), purpose="amm_rate",
                           stress=True, breaker=True)
         self.assertFalse(normal.ok)
@@ -167,7 +222,7 @@ class BreakerTierTest(unittest.TestCase):
                           breaker=True)
         self.assertTrue(stress.ok, stress.failures)
         # Outside a breaker the normal tier centres the pool.
-        calm = validate(signed(), purpose="amm_rate")
+        calm = validate(signed(amm_selection()), purpose="amm_rate")
         self.assertTrue(calm.ok, calm.failures)
 
     def test_breaker_pauses_mint_at_any_tier(self):

@@ -12,6 +12,7 @@ import stress_twap  # noqa: E402
 from stress_twap import (  # noqa: E402
     StressWindowDataMissing,
     circuit_breaker_fires,
+    select_amm_rate,
     select_attested_price,
     select_from_samples,
     stress_window_fires,
@@ -228,6 +229,34 @@ class InvalidInputTest(unittest.TestCase):
         import oracle
         self.assertEqual(oracle.TWAP_WINDOW_SECONDS, 3600)
         self.assertEqual(stress_twap.STRESS_WINDOW_SECONDS, 900)
+
+
+class AmmRateSelectionTest(unittest.TestCase):
+    """Whitepaper section 5 five-minute TWAP producer."""
+
+    def test_latest_full_5min_window_exact_twap(self):
+        # Linear $90,000 -> $96,000 over the hour: the last
+        # 5 minutes run $95,500 -> $96,000, trapezoid midpoint
+        # $95,750 exactly.
+        sel = select_amm_rate(linear_hour_samples(BASE, 96_000 * USD))
+        self.assertEqual(sel.window_seconds, 300)
+        self.assertEqual((sel.twap_start, sel.twap_end), (3300, 3600))
+        self.assertEqual(sel.attested_price_cents, 95_750 * USD)
+
+    def test_missing_minute_refuses_no_shortening(self):
+        samples = [(60 * i, BASE) for i in range(6)]  # 0..300
+        del samples[3]
+        with self.assertRaises(ValueError):
+            select_amm_rate(samples)
+        with self.assertRaises(ValueError):
+            select_amm_rate([(0, BASE), (60, BASE)])
+
+    def test_malformed_samples_refuse(self):
+        for samples in ([], [(0, BASE), (0, BASE)],
+                        [(0, BASE), (60, 90_000.0)],
+                        [(0.0, BASE), (60, BASE)]):
+            with self.assertRaises(ValueError, msg=samples):
+                select_amm_rate(samples)
 
 
 if __name__ == "__main__":

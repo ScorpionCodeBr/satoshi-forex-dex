@@ -7,7 +7,11 @@
 # format that carries the signed window length (3600 or 900) now
 # exists as attestation_v2.py (builder + validator, judged against
 # this module's stress/breaker readings); wiring it into FROST
-# signing is the remaining Phase 2 step.
+# signing is the remaining Phase 2 step. The amm_rate purpose
+# attests the whitepaper section 5 five-minute TWAP instead:
+# select_amm_rate below produces that 300s selection from the
+# same per-minute samples; how often it is called (cadence) and
+# who pays the keeper stay unspecified.
 #
 # Two different 20% triggers, kept apart on purpose (DECISIONS.md
 # section 3):
@@ -60,6 +64,7 @@ from dataclasses import dataclass
 
 NORMAL_WINDOW_SECONDS = 3600
 STRESS_WINDOW_SECONDS = 900
+AMM_RATE_WINDOW_SECONDS = 300
 # Per-minute medians are the Phase 1 sample shape (oracle.py
 # latest_full_window); a wider gap inside a window means the TWAP
 # would be interpolation across missing minutes, not data.
@@ -282,3 +287,71 @@ def select_from_samples(samples, hour_end, previous_hour_twap_cents):
     return select_attested_price(
         by_ts[hour_start], by_ts[hour_end], hour_twap_cents,
         quarter_twap_cents, previous_hour_twap_cents)
+
+
+@dataclass(frozen=True)
+class AmmRateSelection:
+    """One 5-minute TWAP selection for an amm_rate round.
+
+    Carries exactly what attestation_v2.build_round_v2 reads
+    (``attested_price_cents`` + ``window_seconds``) plus the
+    window bounds the caller passes as twap_end. No stress or
+    breaker reading rides along: those stay the keeper's own
+    hourly readings (select_attested_price), judged at booking.
+    """
+
+    attested_price_cents: int
+    window_seconds: int
+    twap_start: int
+    twap_end: int
+
+
+def select_amm_rate(samples):
+    """Select the latest full 5-minute TWAP from per-minute samples.
+
+    ``samples`` are (epoch_seconds, price_cents) per-minute
+    medians, the same shape select_from_samples takes. The
+    window is the latest fully covered 300s span on the
+    per-minute grid (oracle.latest_full_window): every minute
+    of it must be present, so the attested price is never
+    interpolation across missing minutes, and a series with no
+    complete 5-minute window refuses instead of shortening.
+    Malformed samples (non-integer or non-increasing
+    timestamps, non-positive or non-integer cent prices)
+    refuse whole, as in _validate_samples.
+    """
+    if not samples:
+        raise ValueError("sample series is empty")
+    previous_ts = None
+    for sample in samples:
+        try:
+            ts, cents = sample
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"sample {sample!r} is not a (timestamp, cents) pair"
+            ) from None
+        if not isinstance(ts, int) or isinstance(ts, bool):
+            raise ValueError(f"sample timestamp {ts!r} is not an integer")
+        _require_positive_cents("sample price", cents)
+        if previous_ts is not None and ts <= previous_ts:
+            raise ValueError(
+                "sample timestamps must be strictly increasing "
+                f"({previous_ts} then {ts})")
+        previous_ts = ts
+    try:
+        from oracle import latest_full_window, twap
+    except ImportError as exc:
+        raise ImportError(
+            "select_amm_rate needs the sibling oracle module on "
+            "sys.path (flat prototype/oracle layout)") from exc
+    dollar_samples = [(ts, cents / 100) for ts, cents in samples]
+    found = latest_full_window(dollar_samples, AMM_RATE_WINDOW_SECONDS)
+    if found is None:
+        raise ValueError(
+            "no fully covered 5-minute window in the sample series; "
+            "refusing to attest an amm_rate over missing minutes")
+    start, end, window = found
+    return AmmRateSelection(
+        attested_price_cents=int(round(twap(window, start, end) * 100)),
+        window_seconds=AMM_RATE_WINDOW_SECONDS,
+        twap_start=start, twap_end=end)

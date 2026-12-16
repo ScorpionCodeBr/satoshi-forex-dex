@@ -20,6 +20,7 @@
 import copy
 import datetime
 import sys
+from dataclasses import replace
 import unittest
 from fractions import Fraction
 from pathlib import Path
@@ -64,10 +65,12 @@ SWAP_AT = NOW + 30 * DAY
 
 
 def signed(price_cents=BASE, tier="normal", twap_end=NOW, now=NOW,
-           ecb_date="2026-12-10"):
+           ecb_date="2026-12-10", amm=False):
     """A calm signed round attesting exactly price_cents."""
     selection = stress_twap.select_attested_price(
         price_cents, price_cents, price_cents, None, price_cents)
+    if amm:  # amm_rate: 5-minute TWAP (whitepaper s.5)
+        selection = replace(selection, window_seconds=300)
     rnd, halts = attestation_v2.build_round_v2(
         selection=selection, twap_end=twap_end,
         btc_usd_spot_prices={"coinbase": 90_010.0,
@@ -100,7 +103,7 @@ def make_keeper(holder="alice", open_pool=True, with_pool=True,
     keeper = composed.ComposedKeeper(engine.Engine(), pool)
     if open_pool:
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, genesis_lp_holder=holder, **TERMS)
         assert opened.applied, opened.failures
     if mint_vault:
@@ -202,14 +205,14 @@ class ComposedLpTest(unittest.TestCase):
         for bad in ("", 123, True, ["alice"]):
             with self.assertRaises(composed.ComposedError):
                 keeper.open_pool(
-                    signed(), stress_fired=False,
+                    signed(amm=True), stress_fired=False,
                     breaker_active=False, now=NOW,
                     genesis_lp_holder=bad, **TERMS)
         self.assertEqual(keeper.journal, [])
         self.assertFalse(keeper.pool_opened)
         # The round was not burned: the same round still opens.
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, genesis_lp_holder="alice", **TERMS)
         self.assertTrue(opened.applied, opened.failures)
 
@@ -394,7 +397,7 @@ class ComposedLpTest(unittest.TestCase):
             oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
         keeper = composed.ComposedKeeper(engine.Engine(), pool)
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, genesis_lp_holder="alice", **TERMS)
         assert opened.applied, opened.failures
         # Deposit through the retained pool reference,

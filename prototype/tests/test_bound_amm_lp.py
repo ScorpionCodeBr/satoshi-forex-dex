@@ -18,6 +18,7 @@
 
 import copy
 import sys
+from dataclasses import replace
 import unittest
 from fractions import Fraction
 from pathlib import Path
@@ -55,7 +56,7 @@ TERMS = dict(cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
 DEPOSIT = (1_000_000, 1_080_100)   # 10,000 EUR + ~equal USD value
 
 
-def selection(stress=False, breaker=False):
+def hourly_selection(stress=False, breaker=False):
     if stress and breaker:
         return stress_twap.select_attested_price(
             63_000 * USD, 44_100 * USD, 53_550 * USD, 4_646_250,
@@ -66,6 +67,14 @@ def selection(stress=False, breaker=False):
     return stress_twap.select_attested_price(
         BASE, 92_000 * USD, 91_000 * USD, None,
         70_000 * USD if breaker else BASE)
+
+
+def selection(stress=False, breaker=False):
+    # amm_rate rounds attest the 5-minute TWAP (whitepaper
+    # section 5): same attested price, 300s window. Engine
+    # mint/redeem rounds use hourly_selection() unchanged.
+    return replace(hourly_selection(stress, breaker),
+                   window_seconds=300)
 
 
 def signed(sel=None, tier="normal", **overrides):
@@ -515,7 +524,8 @@ class BoundAmmLpTest(unittest.TestCase):
                        hp_pubkey=HP_KEY,
                        oracle_set_id=ORACLE_SET_ID,
                        tier_pubkeys=TIER_PUBKEYS)
-        minted = eng.mint("in-vault", signed(twap_end=NOW - 300),
+        minted = eng.mint("in-vault", signed(hourly_selection(),
+                                            twap_end=NOW - 300),
                           stress_fired=False, breaker_active=False,
                           now=NOW)
         self.assertTrue(minted.applied, minted.failures)
@@ -531,8 +541,10 @@ class BoundAmmLpTest(unittest.TestCase):
                 amm.BASE_TO_QUOTE, 1_000_000,
                 input_vault_id="in-vault",
                 output_vault_id="out-vault",
-                redeem_round=signed(twap_end=twaps[0]),
-                mint_round=signed(twap_end=twaps[1]),
+                redeem_round=signed(hourly_selection(),
+                                    twap_end=twaps[0]),
+                mint_round=signed(hourly_selection(),
+                                  twap_end=twaps[1]),
                 stress_fired=False, breaker_active=False, now=NOW)
 
         first = swap((NOW - 60, NOW - 120))

@@ -1464,6 +1464,43 @@ sats). The payout math is scale-invariant (verified in
   12 + 9 + 18 + 17 = 158 tests) and `simulate.py`
   exits 0.
 
+
+- Phase 2 amm_rate 5-minute TWAP (2026-12-16): the pool
+  centre now attests the window whitepaper section 5
+  already specified -- "Settlement and roll prices use
+  the 1-hour TWAP; the AMM re-centring uses a 5-minute
+  TWAP" -- instead of borrowing the settlement window.
+  `attestation_v2.py` gains `AMM_RATE_WINDOW_SECONDS =
+  300` and the window rule is per purpose: purpose
+  `amm_rate` requires exactly 300s, calm or stress-fired
+  (a 3600s or 900s amm_rate round refuses with a failure
+  naming the 5-minute rule), while settlement /
+  roll_check / mint keep the 3600s calm / 900s stress
+  rule unchanged; the breaker still requires the stress
+  (6-of-7) tier for amm_rate. `build_round_v2` accepts a
+  300s selection (price and window still taken together
+  from the selection, so no label/price mismatch), and
+  `stress_twap.select_amm_rate` produces one from the
+  per-minute samples -- latest fully covered 5-minute
+  window, every minute present, malformed or gapped
+  series refuse instead of shortening. At booking the
+  600s freshness bound plus half the window bounds the
+  centre midpoint age at 750s. Strict-shape change for
+  amm_rate only: a booking journaled under the old
+  3600/900 rule would now fail replay re-judging; no
+  persisted bound-AMM journal exists in the repo.
+  Honest limits: how often recentre is called (cadence)
+  and who pays the keeper remain unspecified -- no
+  cadence SLA invented -- and the breaker swap-pause
+  decision (owner, not delegated) is untouched. 9 new
+  tests (4 attestation window, 3 producer, 2 bound-AMM
+  booking); suites attestation_v2/booking/stress_twap/
+  bound_amm/bound_amm_lp/router/composed/
+  composed_router/composed_lp/composed_forwards/engine/
+  insurance/autoroll/pool_params pass (23 + 13 + 23 +
+  17 + 21 + 14 + 15 + 12 + 9 + 12 + 18 + 17 + 24 + 18
+  = 236 tests) and `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

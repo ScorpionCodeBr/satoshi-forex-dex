@@ -14,6 +14,7 @@
 # shortcut bypasses attestation_v2 validation.
 
 import sys
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -49,9 +50,11 @@ RESERVES = dict(cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
                 ss_base_cents=EUR_CENTS, ss_quote_cents=USD_CENTS)
 
 
-def signed(twap_end=NOW):
+def signed(twap_end=NOW, amm=False):
     selection = stress_twap.select_attested_price(
         BASE, BASE, BASE, None, BASE)
+    if amm:  # amm_rate attests the 5-minute TWAP (whitepaper s.5)
+        selection = replace(selection, window_seconds=300)
     rnd, halts = attestation_v2.build_round_v2(
         selection=selection, twap_end=twap_end,
         btc_usd_spot_prices={"coinbase": 90_010.0,
@@ -139,7 +142,7 @@ class GenesisDefaultsTest(unittest.TestCase):
             "pool-eur-usd", "EUR", "USD",
             oracle_set_id=ORACLE_SET_ID,
             tier_pubkeys=TIER_PUBKEYS)
-        result = pool.open(signed(), stress_fired=False,
+        result = pool.open(signed(amm=True), stress_fired=False,
                            breaker_active=False, now=NOW,
                            **RESERVES)
         self.assertTrue(result.applied, result.failures)

@@ -11,6 +11,7 @@
 
 import copy
 import sys
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -86,10 +87,17 @@ def signed(sel=None, tier="normal", **overrides):
     return oracle.sign_round(rnd, TIER_SECRETS[tier])
 
 
-def signed_at_eur_usd_110(twap_end):
+def amm_selection(stress=False, breaker=False):
+    # amm_rate: 5-minute TWAP window (whitepaper section 5).
+    return replace(selection(stress, breaker),
+                   window_seconds=300)
+
+
+def signed_at_eur_usd_110(twap_end, amm=False):
     # A distinct calm round whose EUR/USD median is 1.1001, so
     # the backstop cross beats the pool's booked centre.
     return signed(
+        amm_selection() if amm else None,
         twap_end=twap_end,
         btc_eur_spot_prices={"coinbase": 81_820.0, "kraken": 81_800.0,
                              "bitstamp": 81_810.0},
@@ -104,7 +112,7 @@ def make_router(terms=TERMS, out_mint=OUT_MINT, open_pool=True,
         "pool-eur-usd", "EUR", "USD", oracle_set_id=ORACLE_SET_ID,
         tier_pubkeys=TIER_PUBKEYS)
     if open_pool:
-        result = pool.open(signed(), stress_fired=False,
+        result = pool.open(signed(amm_selection()), stress_fired=False,
                            breaker_active=False, now=NOW, **terms)
         assert result.applied, result.failures
     eng = engine.Engine()
@@ -377,7 +385,7 @@ class RouterTest(unittest.TestCase):
         assert second.applied \
             and second.route == router.ROUTE_BACKSTOP
         recentred = r.bound_amm.recentre(
-            signed_at_eur_usd_110(NOW - 180), stress_fired=False,
+            signed_at_eur_usd_110(NOW - 180, amm=True), stress_fired=False,
             breaker_active=False, now=NOW)
         assert recentred.applied, recentred.failures
         checked = r.engine.roll_check(

@@ -11,6 +11,7 @@
 # bypasses attestation_v2 validation.
 
 import copy
+from dataclasses import replace
 import sys
 import unittest
 from pathlib import Path
@@ -41,7 +42,7 @@ TERMS = dict(cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
              ss_quote_cents=USD_CENTS, ss_amplification=100)
 
 
-def selection(stress=False, breaker=False):
+def hourly_selection(stress=False, breaker=False):
     if stress and breaker:
         return stress_twap.select_attested_price(
             63_000 * USD, 44_100 * USD, 53_550 * USD, 4_646_250,
@@ -52,6 +53,14 @@ def selection(stress=False, breaker=False):
     return stress_twap.select_attested_price(
         BASE, 92_000 * USD, 91_000 * USD, None,
         70_000 * USD if breaker else BASE)
+
+
+def selection(stress=False, breaker=False):
+    # amm_rate rounds attest the 5-minute TWAP (whitepaper
+    # section 5): same attested price, 300s window. Engine
+    # mint/redeem rounds use hourly_selection() unchanged.
+    return replace(hourly_selection(stress, breaker),
+                   window_seconds=300)
 
 
 def signed(sel=None, tier="normal", **overrides):
@@ -169,6 +178,43 @@ class BoundAmmTest(unittest.TestCase):
             pool.oracle_rate,
             (back["btc_usd_twap_cents"],
              back["btc_eur_derived_cents"]))
+
+    def test_hourly_window_amm_rate_refused_recorded_unchanged(self):
+        # Whitepaper section 5: the centre attests the
+        # 5-minute TWAP. A 3600s (calm) or 900s (stress)
+        # settlement-window round presented as amm_rate is
+        # rejected, recorded, and leaves the pool unchanged.
+        pool = opened()
+        snapshot = pool_snapshot(pool)
+        rate_before = pool.oracle_rate
+        for sel, stress in ((hourly_selection(), False),
+                            (hourly_selection(stress=True), True)):
+            refused = pool.recentre(
+                signed(sel, twap_end=NOW - 60),
+                stress_fired=stress, breaker_active=False, now=NOW)
+            self.assertFalse(refused.applied, sel.window_seconds)
+            self.assertTrue(any("5-minute" in f and "300" in f
+                                for f in refused.failures),
+                            refused.failures)
+            self.assertEqual(pool_snapshot(pool), snapshot)
+            self.assertEqual(pool.oracle_rate, rate_before)
+        bookings = [e for e in pool.booking_ledger.entries
+                    if e["kind"] == "booking"]
+        self.assertEqual([b["outcome"] for b in bookings],
+                         ["booked", "rejected", "rejected"])
+        self.assertTrue(all(b["purpose"] == "amm_rate"
+                            for b in bookings))
+
+    def test_genesis_round_attests_5min_window(self):
+        pool = bound()
+        rnd = signed()
+        self.assertEqual(rnd["twap_window_seconds"], 300)
+        result = pool.open(rnd, stress_fired=False,
+                           breaker_active=False, now=NOW, **TERMS)
+        self.assertTrue(result.applied, result.failures)
+        bookings = [e for e in pool.booking_ledger.entries
+                    if e["kind"] == "booking"]
+        self.assertEqual(bookings[0]["window_seconds"], 300)
 
     def test_breaker_normal_refused_stress_accepted(self):
         pool = opened()

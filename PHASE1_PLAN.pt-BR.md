@@ -1638,6 +1638,47 @@ escala (verificado no `simulate.py`); só os valores mudam.
   15 + 21 + 14 + 15 + 12 + 9 + 18 + 17 = 158 testes) e
   `simulate.py` sai com 0.
 
+
+- TWAP de 5 minutos do amm_rate da Fase 2 (2026-12-16):
+  o centro da pool agora atesta a janela que a seção 5
+  do whitepaper já especificava — "Settlement and roll
+  prices use the 1-hour TWAP; the AMM re-centring uses
+  a 5-minute TWAP" — em vez de pegar emprestada a
+  janela de liquidação. O `attestation_v2.py` ganha
+  `AMM_RATE_WINDOW_SECONDS = 300` e a regra de janela
+  passa a ser por propósito: o propósito `amm_rate`
+  exige exatamente 300s, em calma ou estresse (uma
+  rodada amm_rate de 3600s ou 900s é recusada com uma
+  falha nomeando a regra dos 5 minutos), enquanto
+  liquidação / roll_check / mint mantêm a regra de
+  3600s em calma / 900s em estresse sem mudança; o
+  breaker continua exigindo o nível de estresse (6 de
+  7) para o amm_rate. O `build_round_v2` aceita uma
+  seleção de 300s (preço e janela continuam vindo
+  juntos da seleção, sem desencontro rótulo/preço), e
+  o `stress_twap.select_amm_rate` produz uma a partir
+  das amostras por minuto — janela de 5 minutos
+  completa mais recente, todo minuto presente, série
+  malformada ou com buraco recusa em vez de encurtar.
+  No registro, o limite de frescor de 600s mais metade
+  da janela limita a idade do ponto médio do centro a
+  750s. Mudança estrita de forma só para o amm_rate: um
+  registro feito sob a regra velha de 3600/900 agora
+  falharia na reavaliação do replay; não existe journal
+  de AMM vinculada persistido no repositório. Limites
+  honestos: com que frequência o recentre é chamado
+  (cadência) e quem paga o keeper continuam não
+  especificados — nenhum SLA de cadência inventado — e
+  a decisão da pausa de swaps no breaker (do dono, não
+  delegada) não é tocada. 9 novos testes (4 de janela
+  de atestação, 3 do produtor, 2 de registro na AMM
+  vinculada); suítes attestation_v2/booking/
+  stress_twap/bound_amm/bound_amm_lp/router/composed/
+  composed_router/composed_lp/composed_forwards/
+  engine/insurance/autoroll/pool_params passam (23 +
+  13 + 23 + 17 + 21 + 14 + 15 + 12 + 9 + 12 + 18 + 17
+  + 24 + 18 = 236 testes) e `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

@@ -296,9 +296,15 @@ no lançamento da pool da Fase 2. A, a faixa, a divisão de
 reservas e a divisão de taxas reabrem juntos com lag do
 centro / LVR / volume medidos (revisão obrigatória a
 US$ 250k de TVL ou seis meses, seção 8, gatilho 2); o
-desenho do pagamento das reivindicações e a
-especificação de cadência/latência do amm_rate continuam
-fatias nomeadas posteriores. Nada aqui está esperando o
+desenho do pagamento das reivindicações continua uma
+fatia nomeada posterior; a janela do amm_rate agora está
+implementada como especificado (o TWAP de 5 minutos da
+seção 5 do whitepaper, exigido para o propósito
+`amm_rate` no attestation_v2, em calma ou estresse,
+enquanto liquidação/rolagem/mint mantêm a regra de
+1 hora / 15 minutos em estresse), e o que resta desse
+item é a cadência de recentragem e quem paga o keeper —
+ainda não especificados, nenhum SLA inventado. Nada aqui está esperando o
 dono do projeto hoje além da decisão 4, que é dele e
 ainda não trava nada.
 

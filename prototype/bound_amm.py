@@ -156,6 +156,18 @@
 # subsystem transition; a bound deposit/withdraw made by
 # bypassing it still surfaces in the next composed
 # entry's bound slice and fails its replay.
+# The centre's window. An amm_rate round attests the
+# 5-minute (300s) TWAP whitepaper section 5 specifies for
+# AMM re-centring -- attestation_v2 requires exactly that
+# window for this purpose, calm or stress-fired, while
+# settlement/roll/mint keep the 1-hour window (15 minutes
+# in a stress hour). The booking freshness bound still
+# applies, so at booking the window's midpoint is at most
+# 600s (twap_end age) + 150s (half the window) = 750s old.
+# How often recentre() is called (cadence) and who pays
+# the keeper remain unspecified; no cadence SLA is
+# invented here, and between re-centrings swaps trade at
+# the last booked centre however old it gets.
 # Signet/test design only: no mainnet, no
 # token, no real funds.
 

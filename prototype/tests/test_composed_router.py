@@ -16,6 +16,7 @@
 import copy
 import datetime
 import sys
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -64,10 +65,12 @@ SWAP_AT = NOW + 30 * DAY
 
 
 def signed(price_cents=BASE, tier="normal", twap_end=NOW, now=NOW,
-           ecb_date="2026-12-10"):
+           ecb_date="2026-12-10", amm=False):
     """A calm signed round attesting exactly price_cents."""
     selection = stress_twap.select_attested_price(
         price_cents, price_cents, price_cents, None, price_cents)
+    if amm:  # amm_rate: 5-minute TWAP (whitepaper s.5)
+        selection = replace(selection, window_seconds=300)
     rnd, halts = attestation_v2.build_round_v2(
         selection=selection, twap_end=twap_end,
         btc_usd_spot_prices={"coinbase": 90_010.0,
@@ -112,7 +115,7 @@ def make_keeper(terms=SMALL_TERMS, out_mint=OUT_MINT,
     keeper = composed.ComposedKeeper(engine.Engine(), pool)
     if open_pool:
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, **terms)
         assert opened.applied, opened.failures
     open_vault(keeper, "in-vault", "EUR", AMOUNT)
@@ -423,13 +426,13 @@ class ComposedRouterTest(unittest.TestCase):
         with self.assertRaises(composed.ComposedError):
             plain.swap(amm.BASE_TO_QUOTE, AMOUNT, **swap_kwargs())
         with self.assertRaises(composed.ComposedError):
-            plain.open_pool(signed(), stress_fired=False,
+            plain.open_pool(signed(amm=True), stress_fired=False,
                             breaker_active=False, now=NOW, **TERMS)
         # A pre-opened pool cannot be composed mid-life.
         pool = bound_amm.BoundAmm(
             "pool-eur-usd", "EUR", "USD",
             oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
-        opened = pool.open(signed(), stress_fired=False,
+        opened = pool.open(signed(amm=True), stress_fired=False,
                            breaker_active=False, now=NOW, **TERMS)
         self.assertTrue(opened.applied)
         with self.assertRaises(composed.ComposedError):
@@ -469,7 +472,7 @@ class ComposedRouterTest(unittest.TestCase):
             oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
         keeper = composed.ComposedKeeper(engine.Engine(), pool)
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, **SMALL_TERMS)
         self.assertTrue(opened.applied, opened.failures)
         open_vault(keeper, "usd-in", "USD", 1_080_000)
@@ -539,16 +542,16 @@ class ComposedRouterTest(unittest.TestCase):
 
         keeper, _ = make_keeper(open_pool=False)
         refused = keeper.open_pool(
-            signed(twap_end=NOW - 60), stress_fired=False,
+            signed(amm=True, twap_end=NOW - 60), stress_fired=False,
             breaker_active=True, now=NOW, **TERMS)
         self.assertFalse(refused.applied)
         self.assertFalse(keeper.pool_opened)
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, **TERMS)
         self.assertTrue(opened.applied, opened.failures)
         recentred = keeper.recentre_pool(
-            signed(twap_end=NOW - 120), stress_fired=False,
+            signed(amm=True, twap_end=NOW - 120), stress_fired=False,
             breaker_active=False, now=NOW)
         self.assertTrue(recentred.applied, recentred.failures)
         self.assertEqual(
@@ -643,7 +646,7 @@ class ComposedRouterTest(unittest.TestCase):
             "pool-eur-usd", "EUR", "USD",
             oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
         keeper = composed.ComposedKeeper(engine.Engine(), pool)
-        opened = pool.open(signed(), stress_fired=False,
+        opened = pool.open(signed(amm=True), stress_fired=False,
                            breaker_active=False, now=NOW, **TERMS)
         self.assertTrue(opened.applied)
         with self.assertRaises(composed.ComposedError):

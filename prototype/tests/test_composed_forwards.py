@@ -17,6 +17,7 @@
 import copy
 import datetime
 import sys
+from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -59,10 +60,12 @@ SMALL_TERMS = dict(cl_base_cents=925, cl_quote_cents=1_000,
 
 
 def signed(btc_cents=P0_CENTS, eur_usd=1.08, tier="normal",
-           twap_end=NOW - 60, now=NOW):
+           twap_end=NOW - 60, now=NOW, amm=False):
     """A calm signed round attesting exactly these legs."""
     selection = stress_twap.select_attested_price(
         btc_cents, btc_cents, btc_cents, None, btc_cents)
+    if amm:  # amm_rate: 5-minute TWAP (whitepaper s.5)
+        selection = replace(selection, window_seconds=300)
     btc_eur = (btc_cents / 100) / eur_usd
     ecb_date = (datetime.datetime.fromtimestamp(
         now, datetime.timezone.utc).date()
@@ -381,7 +384,7 @@ class ComposedForwardsTest(unittest.TestCase):
             tier_pubkeys=TIER_PUBKEYS)
         pooled = composed.ComposedKeeper(engine.Engine(), pool)
         opened = pooled.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, **SMALL_TERMS)
         self.assertTrue(opened.applied, opened.failures)
         self.assertNotIn("forwards", pooled.to_dict())
@@ -464,7 +467,7 @@ class ComposedForwardsTest(unittest.TestCase):
     def test_pool_and_book_composed_together_with_swap(self):
         keeper, _ = make_keeper(with_pool=True)
         opened = keeper.open_pool(
-            signed(), stress_fired=False, breaker_active=False,
+            signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, **SMALL_TERMS)
         self.assertTrue(opened.applied, opened.failures)
         mint_vault(keeper)

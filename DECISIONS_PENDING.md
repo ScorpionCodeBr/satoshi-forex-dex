@@ -277,8 +277,14 @@ becomes blocking only at Phase 2 pool launch. A, the
 range, the reserve split and the fee split reopen
 together on measured centre lag / LVR / volume (mandatory
 review at US$ 250k TVL or six months, section 8 gate 2);
-claim payout design and the amm_rate cadence/latency
-specification remain named later slices. Nothing here
+claim payout design remains a named later slice; the
+amm_rate window is now implemented as specified (the
+5-minute TWAP of whitepaper section 5, enforced for
+purpose `amm_rate` in attestation_v2, calm or
+stress-fired, while settlement/roll/mint keep the
+1-hour / 15-minute-stress rule), and what remains of
+that item is the re-centring cadence and who pays the
+keeper -- still unspecified, no SLA invented. Nothing here
 waits on the owner today beyond decision 4, which is his
 and not blocking yet.
 

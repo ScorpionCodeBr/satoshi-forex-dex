@@ -32,24 +32,38 @@
 # decision, recorded as open, not taken here.
 #
 # The window rule is judged against caller-supplied context, not
-# trusted from the round: the caller (keeper) computes stress_fired
-# and breaker_active from its own samples/TWAP history
-# (stress_twap.select_attested_price) and this validator requires
-# window 900 exactly when stress fired and 3600 exactly when it did
-# not. A signed 900s window in a calm hour (spot wearing a TWAP
-# label) and a signed 3600s window in a stress hour (the lag loss
-# DECISIONS.md section 3 removes) both refuse. The shortening
-# applies to the BTC/USD leg only; the EUR/USD leg, the derived
-# BTC/EUR cross, and the 0.5% cross-divergence halt are unchanged
-# from Phase 1 (DECISIONS.md section 3, SFD specifics).
+# trusted from the round, and it is per purpose. For
+# "settlement", "roll_check" and "mint" the caller (keeper)
+# computes stress_fired and breaker_active from its own
+# samples/TWAP history (stress_twap.select_attested_price) and
+# this validator requires window 900 exactly when stress fired
+# and 3600 exactly when it did not. A signed 900s window in a
+# calm hour (spot wearing a TWAP label) and a signed 3600s
+# window in a stress hour (the lag loss DECISIONS.md section 3
+# removes) both refuse. For "amm_rate" (the rate a bound AMM
+# pool centres on, bound_amm.py) the window is always 300s --
+# the 5-minute TWAP whitepaper section 5 specifies for AMM
+# re-centring ("Settlement and roll prices use the 1-hour TWAP;
+# the AMM re-centring uses a 5-minute TWAP") -- calm or
+# stress-fired alike; a 3600s or 900s amm_rate round refuses,
+# so the pool centre can no longer be booked off the lagged
+# settlement window. The shortening applies to the BTC/USD leg
+# only; the EUR/USD leg, the derived BTC/EUR cross, and the
+# 0.5% cross-divergence halt are unchanged from Phase 1
+# (DECISIONS.md section 3, SFD specifics). This is a strict
+# shape change for amm_rate only: an amm_rate booking journaled
+# under the old 3600/900 rule will now fail replay re-judging
+# (the strict-shape precedent); no persisted bound-AMM journal
+# exists in the repo, so nothing stored is orphaned by it.
+# What this does NOT specify: how often a re-centring round is
+# produced or booked (cadence), or who pays the keeper -- no
+# cadence SLA is invented here.
 #
 # Purpose is also caller context: "settlement", "roll_check"
-# and "amm_rate" (the rate a bound AMM pool centres on,
-# bound_amm.py) may use either window under the rule above and
-# require the stress tier while the breaker is active -- an AMM
-# re-centring on a normal-tier round during a breaker would
-# move the pool centre on exactly the weaker attestation the
-# breaker exists to distrust; "mint" is refused
+# and "amm_rate" require the stress tier while the breaker is
+# active -- an AMM re-centring on a normal-tier round during a
+# breaker would move the pool centre on exactly the weaker
+# attestation the breaker exists to distrust; "mint" is refused
 # outright while the breaker is active (whitepaper section 5
 # pauses minting for 1 hour) at any tier, and in a stress hour a
 # mint still attests the shortened window, so a new vault's P0 is
@@ -90,6 +104,9 @@ from oracle import (
 ATTESTATION_VERSION_V2 = 2
 NORMAL_WINDOW_SECONDS = 3600
 STRESS_WINDOW_SECONDS = 900
+# AMM re-centring window (whitepaper section 5): 5 minutes,
+# for purpose "amm_rate" only, calm or stress-fired alike.
+AMM_RATE_WINDOW_SECONDS = 300
 # Signer threshold per tier (whitepaper sections 5/9 table: 5-of-7
 # FROST, 6-of-7 in stress). Each tier is its own group key.
 TIER_THRESHOLDS = {"normal": 5, "stress": 6}
@@ -134,10 +151,15 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
                    threshold_tier, oracle_set_id, now=None):
     """Build one unsigned v2 round from a stress-TWAP selection.
 
-    ``selection`` is a stress_twap.StressTwapSelection: its
+    ``selection`` is a stress_twap.StressTwapSelection (3600s /
+    900s, settlement-family purposes) or an amm_rate selection
+    carrying the 300s window (stress_twap.select_amm_rate): its
     attested price and window are taken as signed facts, so the
-    builder cannot pair a 900s label with the 1-hour price or the
-    reverse. Returns (round, halt_reasons) like oracle.build_round:
+    builder cannot pair a window label with another window's
+    price. Which window a purpose requires is the validator's
+    rule, judged at booking; the builder only refuses a window
+    no purpose uses. Returns (round, halt_reasons) like
+    oracle.build_round:
     a non-empty halt list means do not sign. The tier is the
     caller's policy choice (breaker state decides it); the builder
     only refuses a tier that does not exist.
@@ -151,9 +173,11 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
             or not _ORACLE_SET_ID_RE.match(oracle_set_id):
         halts.append("oracle_set_id is not canonical lowercase 64-hex")
     window = getattr(selection, "window_seconds", None)
-    if window not in (NORMAL_WINDOW_SECONDS, STRESS_WINDOW_SECONDS):
+    if window not in (NORMAL_WINDOW_SECONDS, STRESS_WINDOW_SECONDS,
+                      AMM_RATE_WINDOW_SECONDS):
         halts.append(f"selection window {window!r} is not "
-                     f"{NORMAL_WINDOW_SECONDS} or {STRESS_WINDOW_SECONDS}")
+                     f"{NORMAL_WINDOW_SECONDS}, {STRESS_WINDOW_SECONDS} "
+                     f"or {AMM_RATE_WINDOW_SECONDS}")
     if len(btc_usd_spot_prices) < MIN_BTC_SOURCES:
         halts.append(f"btc_usd spot: {len(btc_usd_spot_prices)} sources, "
                      f"need {MIN_BTC_SOURCES}")
@@ -299,12 +323,20 @@ def validate_round_v2(rnd, tier_pubkeys, *, purpose, stress_fired,
     else:
         if end - start != window:
             failures.append(f"twap window spans {end - start}s, not {window}s")
-        expected = STRESS_WINDOW_SECONDS if stress_fired \
-            else NORMAL_WINDOW_SECONDS
-        if window != expected:
-            failures.append(
-                f"twap window is {window}s but the keeper's stress "
-                f"reading requires {expected}s (DECISIONS.md section 3)")
+        if purpose == "amm_rate":
+            if window != AMM_RATE_WINDOW_SECONDS:
+                failures.append(
+                    f"twap window is {window}s but amm_rate requires "
+                    f"the 5-minute ({AMM_RATE_WINDOW_SECONDS}s) TWAP "
+                    "(whitepaper section 5), calm or stress-fired")
+        else:
+            expected = STRESS_WINDOW_SECONDS if stress_fired \
+                else NORMAL_WINDOW_SECONDS
+            if window != expected:
+                failures.append(
+                    f"twap window is {window}s but the keeper's stress "
+                    f"reading requires {expected}s "
+                    "(DECISIONS.md section 3)")
         if end > now:
             failures.append("twap_end is in the future")
         if now - end > FRESHNESS_SECONDS:
