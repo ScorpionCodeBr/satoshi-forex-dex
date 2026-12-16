@@ -2285,6 +2285,55 @@ sats). The payout math is scale-invariant (verified in
   composed_forwards/autoroll/keeper_attribution suites
   pass (188 tests) and `simulate.py` exits 0.
 
+- Phase 2 individual hedge-provider attribution
+  (2026-12-16): the pooled hedge-provider stability-fee
+  accrual is now attributed per hedge provider.
+  `insurance.py` redeem and `composed.py` redeem/swap
+  take an optional `hp_id` (None unattributed -- every
+  pre-attribution journal entry included, loading
+  unchanged -- or a non-empty string recorded exactly as
+  given; bool, non-string, empty or whitespace-only
+  refuses whole before anything accrues, books or
+  journals; on a swap the identity is recorded and
+  unused when no backstop settlement applies, like the
+  rate, and a quote takes none because it settles
+  nothing), the insurance `redeem` entry records it with
+  the bucket balance after, and replay derives
+  per-(currency, hedge provider)
+  credited/claimable/paid buckets that plus unattributed
+  sum exactly to the collective totals.
+  `claim_hp_fees(currency, hp_id=None)` claims one
+  bucket whole into its paid ledger; naming no hedge
+  provider claims only the unattributed bucket -- no
+  collective sweep of attributed accrual, so the
+  pre-attribution behaviour is preserved exactly where
+  it applied and existing tests pass unmodified. The
+  caller receives nothing, no amount argument exists,
+  and per-hedge-provider accessors (`hp_*_sats_for`,
+  `hp_ids`) are mirrored by `composed.py` via `_report`;
+  the composed redeem/swap/claim entries record the
+  identity and replay cross-checks it against the
+  insurance slice in the same shape (legacy only against
+  legacy), so a forged identity or amount fails even
+  rechained and a bypass claim fails composed load.
+  Honest limits: the identity is an unauthenticated
+  caller assertion -- who may trigger a hedge
+  provider's claim, what proves the identity, and the
+  claim cadence remain unspecified, and settlements
+  recorded without an identity stay unattributed.
+  Remaining: the amm_rate re-centring cadence and keeper
+  pay, keeper/hedge-provider claim
+  authorization/cadence, individual
+  attribution/authorization/cadence for the
+  unallocated-LP claim, the in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim keeper
+  cadence/pay, and WP6 on-chain rolls at the 2026-12-22
+  maturity. 10 new tests (hp_attribution);
+  insurance/composed/composed_router/composed_lp/
+  composed_forwards/keeper_attribution/hp_attribution
+  suites pass (174 tests) and `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

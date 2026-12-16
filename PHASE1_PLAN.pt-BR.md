@@ -2545,6 +2545,60 @@ escala (verificado no `simulate.py`); só os valores mudam.
   composed_forwards/autoroll/keeper_attribution passam
   (188 testes) e o `simulate.py` sai com 0.
 
+- Atribuição individual de hedge provider da Fase 2
+  (2026-12-16): o accrual agrupado da taxa de
+  estabilidade do hedge provider agora é atribuído por
+  hedge provider. O redeem do `insurance.py` e o
+  redeem/swap do `composed.py` recebem um `hp_id`
+  opcional (None não atribuído -- toda entrada de
+  journal anterior à atribuição incluída, carregando
+  inalterada -- ou uma string não vazia registrada
+  exatamente como dada; bool, não-string, vazia ou só
+  espaços recusa inteira antes de qualquer accrual,
+  registro ou journal; num swap a identidade é
+  registrada e não usada quando nenhuma liquidação do
+  backstop se aplica, como a taxa, e uma cotação não
+  recebe nenhuma porque não liquida nada), a entrada
+  `redeem` do insurance a registra com o saldo do bucket
+  depois, e o replay deriva buckets de
+  creditado/reivindicável/pago por (moeda, hedge
+  provider) que mais o não atribuído somam exatamente os
+  totais coletivos. `claim_hp_fees(currency,
+  hp_id=None)` reivindica um bucket inteiro para o seu
+  livro-razão de pagos; não nomear hedge provider
+  reivindica só o bucket não atribuído -- sem varredura
+  coletiva do accrual atribuído, então o comportamento
+  anterior à atribuição é preservado exatamente onde ele
+  se aplicava e os testes existentes passam sem
+  modificação. Quem chama não recebe nada, não existe
+  argumento de valor, e os accessors por hedge provider
+  (`hp_*_sats_for`, `hp_ids`) são espelhados pelo
+  `composed.py` via `_report`; as entradas de
+  redeem/swap/claim do composed registram a identidade
+  e o replay a confere contra a fatia do insurance no
+  mesmo formato (legado só contra legado), então uma
+  identidade ou valor forjado falha mesmo com hashes
+  recalculados e um claim em bypass falha no load do
+  composed. Limites honestos: a identidade é uma
+  afirmação não autenticada de quem chama -- quem pode
+  disparar o claim de um hedge provider, o que prova a
+  identidade e a cadência do claim continuam não
+  especificados, e liquidações registradas sem
+  identidade continuam não atribuídas. Resta: a cadência
+  de recentragem do amm_rate e quem paga o keeper, a
+  autorização/cadência dos claims de keeper/hedge
+  provider, a atribuição/autorização/cadência
+  individual do claim de LP sem destinação, a política
+  de conversão/contagem em espécie, o pagamento do
+  protocolo se um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de 2026-12-22.
+  10 novos testes (hp_attribution);
+  suítes insurance/composed/composed_router/
+  composed_lp/composed_forwards/keeper_attribution/
+  hp_attribution passam (174 testes) e o `simulate.py`
+  sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

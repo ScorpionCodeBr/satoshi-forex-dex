@@ -393,19 +393,42 @@ conhecidos são accessors públicos de reporting
 `composed.py` via `_report`). A identidade é uma
 afirmação registrada de quem chama, não autenticada:
 quem pode disparar o claim de um keeper e o que prova
-a identidade continuam não especificados). O resto do hedge
-provider da taxa de estabilidade paga agora também pode
-ser reivindicado para fora do accrual
-(`claim_hp_fees` do `insurance.py`, exposto pelo
-`composed.py` registrado por fatia como o `draw`: todo
-o `hp_claimable_sats` acumulado de uma moeda se move
-para o livro-razão acumulado `hp_paid_sats`, creditado
-== reivindicável + pago, quem chama não recebe nada e
-não existe argumento de valor, então nenhum claim
-parcial, cadência ou política de pagamento é inventado;
-claims de moeda desconhecida e com nada a reivindicar
-recusam inteiros e um claim em bypass falha no replay
-do composed). A fatia do LP da metade sem destinação
+a identidade continuam não especificados). O resto do
+hedge provider da taxa de estabilidade paga agora
+também pode ser reivindicado para fora do accrual por
+hedge provider (`claim_hp_fees` do `insurance.py`,
+exposto pelo `composed.py` registrado por fatia como o
+`draw`: o redeem e um swap de backstop registram um
+`hp_id` opcional -- None ou uma string não vazia,
+qualquer outra coisa recusando inteira antes de
+qualquer accrual, registro ou journal -- e o resto
+credita o bucket desse hedge provider, sem identidade
+(toda entrada de journal anterior à atribuição
+incluída, carregando inalterada) contando como não
+atribuído; um claim move todo o resto acumulado de um
+bucket para o seu livro-razão de pagos e o
+`hp_paid_sats` acumulado, creditado == reivindicável +
+pago por bucket e por moeda, os buckets mais o não
+atribuído somando exatamente os totais coletivos, e não
+nomear hedge provider reivindica só o bucket não
+atribuído -- sem varredura coletiva do accrual
+atribuído, então o comportamento anterior à atribuição
+é preservado exatamente onde ele se aplicava. Quem
+chama não recebe nada e não existe argumento de valor,
+então nenhum claim parcial, cadência ou política de
+pagamento é inventado; claims de moeda desconhecida,
+identidade malformada e com nada a reivindicar recusam
+inteiros, uma identidade de hedge provider ou valor
+forjado falha no replay mesmo com hashes recalculados,
+e um claim em bypass falha no replay do composed.
+Creditado/reivindicável/pago por hedge provider e os
+ids de hedge provider conhecidos são accessors públicos
+de reporting (`hp_*_sats_for`, `hp_ids`, espelhados
+pelo `composed.py` via `_report`). A identidade é uma
+afirmação registrada de quem chama, não autenticada:
+quem pode disparar o claim de um hedge provider e o
+que prova a identidade continuam não especificados). A
+fatia do LP da metade sem destinação
 das taxas de mint/redeem agora também pode ser
 reivindicada para fora do accrual para um livro-razão
 coletivo de pagos (`claim_unallocated_lp` do
@@ -489,14 +512,15 @@ registrada por rolagem e autorizar o claim desse keeper
 registradas sem uma continuam não atribuídas e
 reivindicáveis só como tal, e a autorização e a
 cadência desse claim também não estão especificadas); e
-atribuir o accrual agrupado da taxa
-de estabilidade do hedge provider a hedge providers
-individuais (nenhuma identidade individual do hedge
-provider é registrada por cofre ou redeem, então o
-livro-razão de pagos é coletivo -- a autorização e a
-cadência desse claim também não estão
-especificadas); e atribuir a fatia agrupada do LP da
-metade sem destinação a LPs individuais (nenhum LP
+autenticar a identidade do hedge provider agora
+registrada por liquidação de redeem e autorizar o
+claim desse hedge provider (a identidade é uma
+afirmação de quem chama, liquidações registradas sem
+uma continuam não atribuídas e reivindicáveis só como
+tal, e a autorização e a cadência desse claim também
+não estão especificadas); e atribuir a fatia agrupada
+do LP da metade sem destinação a LPs individuais
+(nenhum LP
 individual é registrado contra o fluxo de mint/redeem,
 e a quais LPs pertence o fluxo que nunca usou a pool
 continua a objeção em aberto registrada, então o

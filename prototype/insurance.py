@@ -30,8 +30,9 @@
 #   no HP-liquidity metric is modelled. Of the stability
 #   fee actually paid at redeem, floor 20% goes to that
 #   currency's fund and the remainder accrues per currency
-#   as hp_claimable_sats, claimable out of accrual by
-#   claim_hp_fees below.
+#   as hp_claimable_sats, attributed to the hedge provider
+#   when redeem() is given an hp_id (below), and claimable
+#   out of accrual by claim_hp_fees below.
 # - The other 50% of mint/redeem fees is allocated by the
 #   council decision of 2026-12-16, revised the same day
 #   (DECISIONS.md section 8), on the same split as the AMM
@@ -107,7 +108,9 @@
 #   50/50 as at mint and the vault's payable is settled
 #   from the redeem entry's user_net_sats: paid =
 #   min(payable, user_net), split floor 20% to the fund and
-#   the remainder HP-claimable; unpaid = payable - paid is
+#   the remainder HP-claimable (credited to hp_id's bucket
+#   when redeem() is given one, below); unpaid = payable -
+#   paid is
 #   recorded as a shortfall (a candidate for draw/haircut),
 #   and user_net_after_stability = user_net - paid is
 #   reported in the journal entry.
@@ -254,27 +257,47 @@
 #   keeper's claim, what proves the keeper's identity and
 #   on what cadence remain unspecified (honest limits)
 #   -- nothing here invents them.
-# - claim_hp_fees(currency) moves exactly the whole
-#   accrued hedge-provider remainder of the paid stability
-#   fee for that currency out of accrual:
-#   hp_claimable_sats falls to zero and hp_paid_sats
-#   (cumulative claimed) rises by the same sats, so
-#   credited == claimable + paid per currency, exact
-#   conservation. The caller receives nothing and no
-#   amount argument exists, so no partial claim, cadence
-#   or pay policy is invented: like claim_keeper_fees, the
-#   claim only moves sats already allocated by the
-#   decided split (floor 20% fund / remainder hedge
-#   provider, above). An unknown currency or a zero
-#   claimable (no stability settlement yet, or a second
-#   claim with no new settlement) refuses whole, mutating
-#   and journaling nothing. The accrual is pooled per
-#   currency and no individual hedge-provider identity is
-#   recorded per vault or redeem, so the paid ledger is
-#   collective: attributing it to individual hedge
-#   providers, who may trigger the claim and on what
-#   cadence remain unspecified (honest limits) -- nothing
-#   here invents them.
+# - redeem(..., hp_id=None) optionally records the hedge
+#   provider's identity in the redeem entry: None (the
+#   default, and every pre-attribution journal entry) is
+#   the unattributed bucket, a non-empty string names that
+#   hedge provider, and anything else (bool, non-string,
+#   empty or whitespace-only) refuses whole before any
+#   accrual, booking or journaling; the string is recorded
+#   exactly as given, never stripped or normalized. The
+#   remainder is then credited to that (currency, hp_id)
+#   bucket as well as to the collective
+#   hp_claimable_sats, and replay derives both, so the
+#   buckets plus unattributed sum exactly to the
+#   collective credited/claimable/paid at all times. The
+#   identity is a recorded caller assertion, not an
+#   authenticated one (honest limits).
+# - claim_hp_fees(currency, hp_id=None) moves exactly one
+#   bucket's whole accrued hedge-provider remainder of
+#   the paid stability fee for that currency out of
+#   accrual: that bucket's claimable falls to zero and
+#   its paid ledger (and the collective hp_paid_sats)
+#   rises by the same sats, so credited == claimable +
+#   paid per bucket and per currency, exact conservation.
+#   hp_id=None claims only the unattributed bucket -- the
+#   pre-attribution behaviour, since legacy accrual is
+#   all unattributed -- and there is deliberately no
+#   collective sweep: a claim naming no hedge provider
+#   must not move an attributed hedge provider's accrual
+#   into the collective paid ledger. The caller receives
+#   nothing and no amount argument exists, so no partial
+#   claim, cadence or pay policy is invented: like
+#   claim_keeper_fees, the claim only moves sats already
+#   allocated by the decided split (floor 20% fund /
+#   remainder hedge provider, above). An unknown
+#   currency, a malformed hp_id or a zero bucket
+#   claimable (no stability settlement yet for that
+#   bucket, or a second claim with no new settlement)
+#   refuses whole, mutating and journaling nothing. Who
+#   may trigger a hedge provider's claim, what proves the
+#   hedge provider's identity and on what cadence remain
+#   unspecified (honest limits) -- nothing here invents
+#   them.
 # - Reporting is per currency: fund, in-kind balance,
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
@@ -324,7 +347,14 @@
 #   is externally auditable; an attributed keeper the
 #   currency has never credited raises, like
 #   payable_sats on an untracked vault, rather than
-#   reading a typo as zero. The shortfall-history
+#   reading a typo as zero. The per-hedge-provider
+#   accessors (hp_credited_sats_for,
+#   hp_claimable_sats_for, hp_paid_sats_for, with
+#   hp_id=None reading the unattributed bucket, and
+#   hp_ids listing the attributed hedge providers a
+#   currency knows) are likewise reporting only, with
+#   the same bucket identity and
+#   unknown-hedge-provider rule. The shortfall-history
 #   accessors (drawn_sats, uncovered_sats,
 #   stability_unpaid_sats) are likewise reporting only:
 #   they expose the cumulative covered and uncovered
@@ -342,7 +372,8 @@
 # state unchanged: unknown or non-open tracked vault, rate
 # outside [100, 800], now before the accrual checkpoint,
 # non-boolean stress/breaker readings, a malformed
-# keeper_id on roll/claim, a round that is not
+# keeper_id on roll/claim, a malformed hp_id on
+# redeem/claim, a round that is not
 # strict JSON, a settlement price outside the CET range
 # [0.5x, 2.0x] of P0, and for roll a successor id that is
 # not fresh, a stray successor pin, a roll that is not due
@@ -423,12 +454,18 @@
 # the caller receives nothing. The
 # hedge-provider stability-fee remainder is likewise
 # claimable out of accrual (claim_hp_fees above) into
-# the collective hp_paid_sats ledger, but the accrual is
-# pooled per currency and no individual hedge-provider
-# identity is recorded per vault or redeem, so paying
-# individual hedge providers -- attribution,
-# authorization, cadence -- is not designed and nothing
-# here invents it; the caller receives nothing.
+# the collective hp_paid_sats ledger and, when redeem()
+# records an hp_id, into that hedge provider's own paid
+# bucket, but the identity is an unauthenticated caller
+# assertion -- nothing here proves the named hedge
+# provider hedged the vault or may trigger its claim,
+# settlements recorded without an identity stay in the
+# unattributed bucket claimable only as such, and
+# authorization and cadence for the claim are not
+# designed and nothing here invents them; the caller
+# receives nothing. The unallocated-LP attribution
+# above stays pooled, and in-kind conversion/counting
+# stays undecided.
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine
 # between them, routes every auto-roll through this keeper's
@@ -498,7 +535,9 @@ _REDEEM_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                   "user_net_after_stability_sats",
                   "fund_balance_after",
                   "unallocated_balance_after",
-                  "hp_claimable_balance_after", "entry_hash"}
+                  "hp_claimable_balance_after", "hp_id",
+                  "hp_claimable_for_balance_after",
+                  "entry_hash"}
 _ROLL_CARRY_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "successor_vault_id", "currency",
                       "engine_journal_seq", "booking_seq",
@@ -551,7 +590,14 @@ _KEEPER_IDENTITY_FIELDS = {
 _HP_FEE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "hp_claimable_balance_after", "hp_paid_after",
-    "entry_hash"}
+    "hp_id", "hp_paid_for_after", "entry_hash"}
+# Pre-attribution redeem / hp_fee_claim entries carry no
+# hedge-provider identity (their remainder is the
+# unattributed bucket); only that exact legacy shape
+# loads without it, unchanged.
+_HP_IDENTITY_FIELDS = {
+    "redeem": {"hp_id", "hp_claimable_for_balance_after"},
+    "hp_fee_claim": {"hp_id", "hp_paid_for_after"}}
 _FIELD_SETS = {"mint_fee": _MINT_FEE_FIELDS,
                "accrual": _ACCRUAL_FIELDS,
                "redeem": _REDEEM_FIELDS,
@@ -565,8 +611,10 @@ _FIELD_SETS = {"mint_fee": _MINT_FEE_FIELDS,
                    _UNALLOCATED_LP_CLAIM_FIELDS,
                "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
                "hp_fee_claim": _HP_FEE_CLAIM_FIELDS}
-_FIELDS = {kind: (fields, fields - _KEEPER_IDENTITY_FIELDS[kind])
-           if kind in _KEEPER_IDENTITY_FIELDS else (fields,)
+_IDENTITY_FIELDS = {**_KEEPER_IDENTITY_FIELDS,
+                    **_HP_IDENTITY_FIELDS}
+_FIELDS = {kind: (fields, fields - _IDENTITY_FIELDS[kind])
+           if kind in _IDENTITY_FIELDS else (fields,)
            for kind, fields in _FIELD_SETS.items()}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
@@ -675,6 +723,18 @@ class InsuranceKeeper:
         # totals (header). The unattributed bucket exists
         # from the start, like the balances.
         self._keeper_ledgers = {
+            currency: {None: {"credited_sats": 0,
+                              "claimable_sats": 0,
+                              "paid_sats": 0}}
+            for currency in lifecycle.CURRENCIES}
+        # currency -> hp_id (None = unattributed) ->
+        # {credited, claimable, paid} stability-fee
+        # remainder buckets, derived by the same replay as
+        # the collective hp_* balances above: the buckets
+        # plus unattributed sum exactly to those collective
+        # totals (header). The unattributed bucket exists
+        # from the start, like the balances.
+        self._hp_ledgers = {
             currency: {None: {"credited_sats": 0,
                               "claimable_sats": 0,
                               "paid_sats": 0}}
@@ -820,9 +880,9 @@ class InsuranceKeeper:
         remainder ever credited to the currency.
         Reporting only: credited == hp_claimable_sats +
         hp_paid_sats per currency (header). Collective
-        total: individual hedge-provider attribution is
-        not modelled, and no transition, claim, draw or
-        gate uses this accessor."""
+        total over every hedge-provider bucket plus
+        unattributed; no transition, claim, draw or gate
+        uses this accessor."""
         return self._require_currency(
             currency)["hp_credited_sats"]
 
@@ -831,10 +891,67 @@ class InsuranceKeeper:
         remainder claimed out of accrual by
         claim_hp_fees; credited == hp_claimable_sats +
         hp_paid_sats per currency (header). Collective
-        ledger: individual hedge-provider attribution is
-        not modelled."""
+        ledger over every hedge-provider bucket plus
+        unattributed."""
         return self._require_currency(
             currency)["hp_paid_sats"]
+
+    def _hp_bucket(self, currency, hp_id):
+        self._require_currency(currency)
+        self._require_hp_id(hp_id)
+        bucket = self._hp_ledgers[currency].get(hp_id)
+        if bucket is None:
+            raise InsuranceError(
+                f"hedge provider {hp_id!r} has never been "
+                f"credited a stability-fee remainder in "
+                f"{currency}; refusing to read an unknown "
+                "hedge provider as zero")
+        return bucket
+
+    def hp_ids(self, currency):
+        """Sorted attributed hedge-provider ids this
+        currency has credited a stability-fee remainder
+        to (a redeem settlement recorded under that
+        identity), for auditing the bucket identity in
+        the header. Reporting only."""
+        self._require_currency(currency)
+        return tuple(sorted(
+            hp_id for hp_id in self._hp_ledgers[currency]
+            if hp_id is not None))
+
+    def hp_credited_sats_for(self, currency, hp_id=None):
+        """Cumulative stability-fee remainder ever
+        credited to one hedge-provider bucket of the
+        currency; hp_id=None is the unattributed bucket
+        (settlements recorded with no identity, every
+        pre-attribution journal entry included).
+        Reporting only: credited == claimable + paid per
+        bucket, and the buckets plus unattributed sum to
+        hp_credited_sats (header). An attributed hedge
+        provider this currency has never credited raises,
+        like payable_sats on an untracked vault."""
+        return self._hp_bucket(
+            currency, hp_id)["credited_sats"]
+
+    def hp_claimable_sats_for(self, currency, hp_id=None):
+        """Stability-fee remainder owed to one
+        hedge-provider bucket of the currency, still in
+        accrual; hp_id=None is the unattributed bucket.
+        Reporting only, identity and
+        unknown-hedge-provider rule as
+        hp_credited_sats_for (header)."""
+        return self._hp_bucket(
+            currency, hp_id)["claimable_sats"]
+
+    def hp_paid_sats_for(self, currency, hp_id=None):
+        """Cumulative stability-fee remainder claimed out
+        of accrual from one hedge-provider bucket of the
+        currency by claim_hp_fees; hp_id=None is the
+        unattributed bucket. Reporting only, identity and
+        unknown-hedge-provider rule as
+        hp_credited_sats_for (header)."""
+        return self._hp_bucket(
+            currency, hp_id)["paid_sats"]
 
     def keeper_claimable_sats(self, currency):
         """Roll-fee remainder owed to executing keepers,
@@ -1090,12 +1207,16 @@ class InsuranceKeeper:
 
     def redeem(self, vault_id, rnd, *, stress_fired,
                breaker_active, now,
-               rate_bps=STABILITY_DEFAULT_BPS):
+               rate_bps=STABILITY_DEFAULT_BPS, hp_id=None):
         """Accrue to now, delegate to engine.redeem, and iff it
         applies route the redeem fee and settle the payable
-        from user_net (header). Pre-checks raise before
-        accruing; a booking rejection leaves the accrual
-        standing and settles nothing."""
+        from user_net, crediting the stability-fee
+        remainder to hp_id's bucket (None: unattributed;
+        header). Pre-checks -- a malformed hp_id included
+        -- raise before accruing; a booking rejection
+        leaves the accrual standing and settles and
+        credits nothing."""
+        self._require_hp_id(hp_id)
         state = self._precheck_settlement(
             vault_id, rnd, stress_fired, breaker_active, now,
             rate_bps, "redeem")
@@ -1107,7 +1228,8 @@ class InsuranceKeeper:
             return InsuranceResult(False, result.failures,
                                    result.booking_seq, None, None,
                                    None, None)
-        entry = self._apply_redeem(result.entry, state["currency"])
+        entry = self._apply_redeem(result.entry,
+                                   state["currency"], hp_id)
         return InsuranceResult(True, (), result.booking_seq,
                                result.journal_seq, entry["seq"],
                                copy.deepcopy(entry),
@@ -1271,25 +1393,32 @@ class InsuranceKeeper:
                                              keeper_id)
         return copy.deepcopy(entry)
 
-    def claim_hp_fees(self, currency):
-        """Move the whole accrued hedge-provider
+    def claim_hp_fees(self, currency, hp_id=None):
+        """Move one hedge-provider bucket's whole accrued
         stability-fee remainder for this currency out of
-        accrual (header): exactly hp_claimable_sats into
-        the cumulative hp_paid_sats ledger, sats on both
-        sides, the caller receives nothing and no amount
-        argument exists, so no partial claim, cadence, pay
-        policy or caller authorization is invented. An
-        unknown currency or a zero claimable (no stability
-        settlement yet, or a second claim with no new
-        settlement) raises InsuranceError mutating and
-        journaling nothing. Returns the journal entry."""
+        accrual (header): exactly that bucket's claimable
+        into its paid ledger and the collective
+        hp_paid_sats, sats on both sides, the caller
+        receives nothing and no amount argument exists, so
+        no partial claim, cadence, pay policy or caller
+        authorization is invented. hp_id=None claims only
+        the unattributed bucket (the pre-attribution
+        behaviour); there is no collective sweep of
+        attributed accrual. An unknown currency, a
+        malformed hp_id or a zero bucket claimable (no
+        stability settlement yet for that bucket, or a
+        second claim with no new settlement) raises
+        InsuranceError mutating and journaling nothing.
+        Returns the journal entry."""
         self._require_currency(currency)
-        if self.hp_claimable_sats(currency) == 0:
+        self._require_hp_id(hp_id)
+        bucket = self._hp_ledgers[currency].get(hp_id)
+        if bucket is None or bucket["claimable_sats"] == 0:
             raise InsuranceError(
                 f"no hedge-provider stability-fee remainder "
-                f"is claimable for {currency}; refusing the "
-                "claim whole")
-        entry = self._apply_hp_fee_claim(currency)
+                f"is claimable for {currency} hedge provider "
+                f"{hp_id!r}; refusing the claim whole")
+        entry = self._apply_hp_fee_claim(currency, hp_id)
         return copy.deepcopy(entry)
 
     # -- application (shared by live path and replay) ----------------
@@ -1358,7 +1487,9 @@ class InsuranceKeeper:
         state["payable_sats"] += amount
         return entry
 
-    def _apply_redeem(self, engine_entry, currency):
+    def _apply_redeem(self, engine_entry, currency,
+                      hp_id=None, *, record_hp_id=True):
+        self._require_hp_id(hp_id)
         vault_id = engine_entry["vault_id"]
         state = self._vaults.get(vault_id)
         if state is None or state["status"] != "open" \
@@ -1380,8 +1511,20 @@ class InsuranceKeeper:
             fee - fund_from_fee
         balances["hp_claimable_sats"] += hp_claimable
         balances["hp_credited_sats"] += hp_claimable
+        # Attribution (header): the same remainder credits
+        # the hedge provider's bucket (None unattributed,
+        # every legacy entry included), so the buckets plus
+        # unattributed always sum to the collective totals.
+        # record_hp_id=False is replay of a legacy entry
+        # only: it rebuilds the exact pre-attribution shape
+        # so the journal loads unchanged.
+        bucket = self._hp_ledgers[currency].setdefault(
+            hp_id, {"credited_sats": 0,
+                    "claimable_sats": 0, "paid_sats": 0})
+        bucket["credited_sats"] += hp_claimable
+        bucket["claimable_sats"] += hp_claimable
         balances["stability_unpaid_sats"] += payable - paid
-        entry = self._append({
+        body = {
             "kind": "redeem", "vault_id": vault_id,
             "currency": currency,
             "engine_journal_seq": engine_entry["seq"],
@@ -1399,7 +1542,12 @@ class InsuranceKeeper:
             "unallocated_balance_after":
                 balances["unallocated_sats"],
             "hp_claimable_balance_after":
-                balances["hp_claimable_sats"]})
+                balances["hp_claimable_sats"]}
+        if record_hp_id:
+            body["hp_id"] = hp_id
+            body["hp_claimable_for_balance_after"] = \
+                bucket["claimable_sats"]
+        entry = self._append(body)
         state["status"] = "settled"
         state["payable_sats"] = 0
         return entry
@@ -1611,24 +1759,37 @@ class InsuranceKeeper:
             body["keeper_paid_for_after"] = bucket["paid_sats"]
         return self._append(body)
 
-    def _apply_hp_fee_claim(self, currency):
+    def _apply_hp_fee_claim(self, currency, hp_id=None, *,
+                            record_hp_id=True):
+        self._require_hp_id(hp_id)
         balances = self._balances[currency]
-        amount = balances["hp_claimable_sats"]
+        bucket = self._hp_ledgers[currency].get(hp_id)
+        amount = bucket["claimable_sats"] if bucket else 0
         if amount == 0:
             # Shared by live path and replay: a stored claim
-            # when nothing is claimable is one no live
-            # keeper produced, even rechained.
+            # when nothing is claimable for that bucket is
+            # one no live keeper produced, even rechained.
             raise InsuranceError(
                 f"no hedge-provider stability-fee remainder "
-                f"is claimable for {currency}")
-        balances["hp_claimable_sats"] = 0
+                f"is claimable for {currency} hedge provider "
+                f"{hp_id!r}")
+        bucket["claimable_sats"] = 0
+        bucket["paid_sats"] += amount
+        balances["hp_claimable_sats"] -= amount
         balances["hp_paid_sats"] += amount
-        return self._append({
+        body = {
             "kind": "hp_fee_claim", "currency": currency,
             "amount_sats": amount,
             "hp_claimable_balance_after":
                 balances["hp_claimable_sats"],
-            "hp_paid_after": balances["hp_paid_sats"]})
+            "hp_paid_after": balances["hp_paid_sats"]}
+        if record_hp_id:
+            # record_hp_id=False is replay of a legacy entry
+            # only (the unattributed bucket, exact
+            # pre-attribution shape; header).
+            body["hp_id"] = hp_id
+            body["hp_paid_for_after"] = bucket["paid_sats"]
+        return self._append(body)
 
     # -- guards --------------------------------------------------------
 
@@ -1652,6 +1813,17 @@ class InsuranceKeeper:
                 or not keeper_id.strip()):
             raise InsuranceError(
                 f"keeper_id {keeper_id!r} is not None "
+                "(unattributed) or a non-empty string; "
+                "refusing whole before accruing, booking "
+                "or journaling anything")
+
+    @staticmethod
+    def _require_hp_id(hp_id):
+        if hp_id is not None and (
+                not isinstance(hp_id, str)
+                or not hp_id.strip()):
+            raise InsuranceError(
+                f"hp_id {hp_id!r} is not None "
                 "(unattributed) or a non-empty string; "
                 "refusing whole before accruing, booking "
                 "or journaling anything")
@@ -1920,7 +2092,8 @@ class InsuranceKeeper:
         elif kind == "hp_fee_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_hp_fee_claim(
-                entry["currency"])
+                entry["currency"], entry.get("hp_id"),
+                record_hp_id="hp_id" in entry)
         elif kind == "draw":
             self._require_currency(entry["currency"])
             if not _is_int(entry["shortfall_sats"]) \
@@ -1957,7 +2130,9 @@ class InsuranceKeeper:
                 rebuilt = self._apply_mint_fee(engine_entry,
                                                currency)
             elif kind == "redeem":
-                rebuilt = self._apply_redeem(engine_entry, currency)
+                rebuilt = self._apply_redeem(
+                    engine_entry, currency, entry.get("hp_id"),
+                    record_hp_id="hp_id" in entry)
             else:
                 rebuilt = self._apply_roll_carry(
                     engine_entry, currency,

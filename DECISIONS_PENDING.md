@@ -367,15 +367,36 @@ caller assertion, not an authenticated one: who may
 trigger a keeper's claim and what proves the identity
 remain unspecified). The hedge-provider remainder of
 the paid stability fee is now likewise claimable out
-of accrual (`insurance.py` `claim_hp_fees`, exposed by
-`composed.py` journaled by slice like `draw`: the
-whole accrued `hp_claimable_sats` for a currency moves
-into the cumulative `hp_paid_sats` ledger, credited ==
-claimable + paid, the caller receives nothing and no
-amount argument exists, so no partial claim, cadence or
-pay policy is invented; unknown-currency and
-zero-claimable claims refuse whole and a bypass claim
-fails composed replay). The LP slice of the
+of accrual per hedge provider (`insurance.py`
+`claim_hp_fees`, exposed by `composed.py` journaled by
+slice like `draw`: redeem and a backstop swap record an
+optional `hp_id` -- None or a non-empty string, anything
+else refusing whole before anything accrues, books or
+journals -- and the remainder credits that hedge
+provider's bucket, with no identity (every
+pre-attribution journal entry included, loading
+unchanged) counting as unattributed; a claim moves one
+bucket's whole accrued remainder into its paid ledger
+and the cumulative `hp_paid_sats`, credited ==
+claimable + paid per bucket and per currency, the
+buckets plus unattributed summing exactly to the
+collective totals, and naming no hedge provider claims
+only the unattributed bucket -- there is no collective
+sweep of attributed accrual, so the pre-attribution
+behaviour is preserved exactly where it applied. The
+caller receives nothing and no amount argument exists,
+so no partial claim, cadence or pay policy is invented;
+unknown-currency, malformed-identity and zero-claimable
+claims refuse whole, a forged hedge-provider identity
+or amount fails replay even rechained, and a bypass
+claim fails composed replay. Per-hedge-provider
+credited/claimable/paid and the known hedge-provider
+ids are public reporting accessors (`hp_*_sats_for`,
+`hp_ids`, mirrored by `composed.py` via `_report`). The
+identity is a recorded caller assertion, not an
+authenticated one: who may trigger a hedge provider's
+claim and what proves the identity remain
+unspecified). The LP slice of the
 unallocated half of mint/redeem fees is now likewise
 claimable out of accrual into a collective paid ledger
 (`insurance.py` `claim_unallocated_lp`, exposed by
@@ -453,12 +474,14 @@ recorded per roll and authorizing that keeper's claim
 (the identity is a caller assertion, rolls recorded
 without one stay unattributed and claimable only as
 such, and authorization and cadence for that claim are
-likewise unspecified); and attributing the pooled
-hedge-provider stability-fee accrual to individual
-hedge providers (no individual hedge-provider identity
-is recorded per vault or redeem, so the paid ledger is
-collective -- authorization and cadence for that claim
-are likewise unspecified); and attributing the pooled
+likewise unspecified); and authenticating the
+hedge-provider identity now recorded per redeem
+settlement and authorizing that hedge provider's claim
+(the identity is a caller assertion, settlements
+recorded without one stay unattributed and claimable
+only as such, and authorization and cadence for that
+claim are likewise unspecified); and attributing the
+pooled
 LP slice of the unallocated half to individual LPs
 (no individual LP is recorded against mint/redeem flow,
 and which LPs flow that never used the pool belongs to
