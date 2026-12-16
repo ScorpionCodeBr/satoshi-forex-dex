@@ -1,19 +1,24 @@
 # Parâmetros da pool da Fase 2 — decisões 1–3 decididas, 4 pendente
 
 Estado: **as decisões 1–3 foram decididas pelo conselho
-em 2026-12-16, por delegação do dono do projeto; o
-registro, os votos, os dissensos e os gatilhos de
-reabertura estão na seção 7 do DECISIONS.md.**
-Resultados: **A = 50** (a recomendação abaixo, A = 100,
-foi derrubada por 3 a 1), **faixa CL de 25 bp**
-(unanimidade, com a justificativa da margem até a parada
-aposentada), **divisão de taxas 70/30/0
+em 2026-12-16, por delegação do dono do projeto, e
+revistas no mesmo dia por ordem dele de repensar do
+zero; o registro atual, os votos, os dissensos e os
+gatilhos de reabertura estão na seção 8 do DECISIONS.md**
+(a seção 7 é a primeira decisão, mantida como histórico).
+Resultados atuais, para par major: **A = 25**, **faixa
+CL de 50 bp, escalada pela volatilidade do par na
+gênese** (faixa = clamp(25, 50*(vol/8%)², 200) bp;
+A = 10 acima de 11% de vol), **divisão de taxas 80/20/0
 LP/seguro/protocolo até o fundo de seguro atingir a meta
-ou existir um orçamento de protocolo nomeado** (síntese;
-a recomendação abaixo era 70/20/10). Os padrões de
-gênese e a contabilidade da divisão estão implementados
-em `prototype/amm.py`, `prototype/bound_amm.py`,
-`prototype/composed.py` e `prototype/insurance.py`.
+de 5%**, quando a divisão reabre. Os padrões de gênese,
+a regra de volatilidade e a contabilidade da divisão
+estão implementados em `prototype/amm.py`,
+`prototype/bound_amm.py`, `prototype/composed.py` e
+`prototype/insurance.py`. A evidência da revisão é a
+seção "Pool re-examination" do `simulate.py` (pool
+composta, centro velho); a grade abaixo é a evidência do
+primeiro conselho.
 **A decisão 4 (swaps durante o circuit breaker) não foi
 delegada e continua aberta**, menor e sem travar nada. O
 material abaixo fica como a evidência sobre a qual o
@@ -45,14 +50,14 @@ registro é a seção 7 do DECISIONS.md.
   mint/redeem mais 20% da taxa de estabilidade, rumo a
   uma meta de 5% do suprimento. Os outros 50% das taxas
   de mint/redeem são alocados pela decisão 3 abaixo
-  (70/30/0, DECISIONS.md seção 7).
+  (80/20/0, DECISIONS.md seção 8).
 - **Taxa de protocolo de rolagem de 1 bp** do colateral
   sucessor por lado, paga pelo lado do usuário, no máximo
   uma vez a cada 7 dias por linhagem de cofre, dividida
   com piso de 50% para o fundo de seguro e o resto para o
   keeper que executou (DECISIONS.md seção 5).
 
-## Decisão 1 — amplificação A da stableswap (decidido: A = 50)
+## Decisão 1 — amplificação A da stableswap (decidido, revisto: A = 25)
 
 A perna stableswap é a reserva, não o caminho principal.
 A maior cota mais perto da taxa do oráculo nos trades
@@ -95,7 +100,7 @@ trabalho da perna CL; o trabalho da perna stableswap é
 transbordamento sem subsídio de drenagem, e A = 100 é
 onde essas duas leituras se cruzam.
 
-## Decisão 2 — faixa CL, meia-largura em bp (decidido: 25 bp)
+## Decisão 2 — faixa CL, meia-largura em bp (decidido, revisto: 50 bp, escalada por vol)
 
 A faixa é [centro/(1+r), centro*(1+r)] com
 r = bps/10000, como em `prototype/amm.py`. Um erro do
@@ -154,7 +159,7 @@ slippage em EUR 100,000 (10.71 bp) sozinho passa da taxa
 de swap e a parada dispara na metade da faixa,
 desperdiçando a outra metade.
 
-## Decisão 3 — divisão de taxas (decidido: 70/30/0 até a meta do fundo)
+## Decisão 3 — divisão de taxas (decidido, revisto: 80/20/0 até a meta do fundo)
 
 Uma pergunta de divisão cobre duas pilhas de taxas: a
 taxa de swap de 5 bp e os 50% sem destinação das taxas

@@ -307,6 +307,11 @@ operators, no mainnet keys.
 
 ## 7. Pool parameters: A = 50, CL range 25 bps, fee split 70/30/0
 
+**Superseded in part by section 8 (same day): A, range
+and split were revised to A = 25, 50 bps scaled by pair
+volatility, and 80/20/0. This section is kept as the
+record of the first decision and its evidence.**
+
 Decided 2026-12-16 by the council (risk, economics, user
 cost, adversarial) under the project owner's delegation:
 the owner reviews the result, the council decides. Evidence
@@ -463,3 +468,155 @@ fees, and the pool's insurance claim is not routed to the
 insurance keeper -- those are named later slices, not
 silent gaps. Emulation only: no token, no deployment, no
 real funds.
+
+## 8. Pool parameters revised: A = 25, range 50 bps scaled by volatility, fee split 80/20/0
+
+Decided 2026-12-16, same day as section 7, under the
+project owner's order to rethink the council's numbers
+from zero and revert whatever is not technically best
+("reverta oq for necessário, faça o que for tecnicamente
+melhor para o projeto; repense; imagine"). Section 7
+priced each leg alone on a standalone US$ 1M pool with a
+correct oracle. This revision prices the composed hybrid
+pool (CL first to its hard stop, remainder stableswap,
+sub-pools 50/50 of TVL) under a stale centre, in
+simulate.py "Pool re-examination", and was voted by a
+second council (risk, LP/insurance economics, user cost,
+adversarial). Criteria and weights were declared before
+the vote: protect the LP in stress 30%, normal user cost
+25%, attract initial liquidity 20%, fill the insurance
+fund 15%, auditable simplicity 10%. The fourth, minor
+question -- swaps during the circuit breaker -- was again
+not delegated and stays open in DECISIONS_PENDING.md.
+
+**Decision.** Major-pair genesis defaults (EUR/USD,
+~8% annual vol): stableswap amplification **A = 25**; CL
+range **50 bps** half-width; fee split **80% LP / 20%
+insurance fund / 0% protocol** on both fee stacks, until
+the fund reaches its 5%-of-supply target, when the split
+is reopened (recorded candidate: 100/0/0, resuming
+80/20/0 if the fund falls below 4%). Genesis terms scale
+with pair volatility (below). Everything in section 7
+not named here stands.
+
+**What the composed simulation showed.** A is nearly
+invisible in normal composed flow -- the CL leg absorbs
+trades up to ~EUR 232k on the US$ 1M pool, so EUR 100k
+costs 10.4 bp all-in at A = 25, 50 or 100 alike. The
+range is the adverse-selection dial: expected toxic
+profit per stale-centre event at sigma 10 bp is $21
+(25 bp range), $10 (50 bp), $5 (100 bp), roughly halving
+per doubling, while A moves it by under 10%. Annualised
+as an upper bound (attacker exploits every centre-lag
+opportunity against a freshly re-centred pool, unlimited
+capital, no gas, no external spread): at EUR/USD vol 8%
+and a 15-minute centre lag, LVR is 3.13% of TVL/yr at
+25 bps, 1.56% at 50 bps, 0.78% at 100 bps, against gross
+swap fees of 2.50% of TVL at 50x annual volume. The
+25 bp range can bleed more than the whole fee pool; the
+LP break-even volume (swap fees only, 80% share) falls
+from ~87x TVL/yr at 25 bps to ~43x at 50 bps. The user
+price of that protection is small where most flow is:
+EUR 10k costs 5.5 -> 6.1 bp (+EUR 0.60), EUR 100k
+10.4 -> 15.7 bp, still under the 20 bp mint/redeem
+backstop; at 100 bps EUR 100k costs 26.4 bp and large
+flow routes to the backstop instead, which is why 100
+bps was not chosen for the major pair (risk dissent:
+100 bps survives volume halving, and the backstop caps
+the large user's cost at 20 bp anyway; adversarial
+dissent: at the whitepaper's 5-minute re-centring TWAP
+the bound shrinks several-fold and 50 bps is a permanent
+toll for a conditional risk -- see limits below).
+
+**Volatility scaling.** LVR grows with vol squared and
+falls with the range, so genesis range =
+clamp(25, round(50 * (vol/8%)^2), 200) bps: vol ~5.7%
+-> 25 bps, 8% -> 50, ~11.3% -> 100, 16% -> 200 (cap).
+A = 25, or 10 above 11% vol. This is a genesis choice
+per pair, journaled like any explicit term
+(amm.genesis_params_for_volatility); a live pool's range
+never migrates, so re-tiering is a new pool or a
+reopening, not a silent parameter drift. The cap is a
+listing warning, not a solution: above ~11% vol, two
+councillors recorded that a 5 bp swap fee may not pay
+the LP at any range (weak-pair vol 16% LVR bound is
+11.20% of TVL/yr even at 100 bps), and such a pair needs
+a fee decision before listing, not a wider range.
+
+**A = 25 (2-1-1; user-cost for 100, adversarial for
+keeping 50).** In the tail -- EUR 400k composed sale --
+A = 25 cuts attacker profit at a 500 bp centre error
+from $18,175 (A = 50) to $15,904 and keeps the same sale
+unprofitable at a 100 bp error, where A >= 50 already
+pays the attacker. The recorded cost: a legitimate
+EUR 400k exit at a correct centre pays 132 bp instead
+of 79 bp, which only bites when minting is paused,
+since the backstop caps the cost at 20 bp otherwise.
+User-cost and adversarial dissents hold that this taxes
+exactly the stressed legitimate exit to save ~12% of a
+rare tail extraction; if launch data shows the tail is
+mostly legitimate breaker exit, A returns to 50.
+
+**Fee split 80/20/0 (LP 80% near-consensus; risk 85/15,
+adversarial 80/10/10 with the protocol slice locked to
+paying the re-centre keeper).** The fund is already
+financed by decided income -- 50% of mint/redeem fees
+plus 20% of the stability fee reach the 5% target in
+~3.12 years in the base scenario (50x swap volume, 10x
+mint/redeem churn, supply = TVL) even at 100/0/0 -- so
+the split buys speed, not existence: 70/30 reaches the
+target in 1.89 years, 80/20 in 2.17, a 3.4-month delay,
+while LP APR rises 2.45% -> 2.80%. At the margin the LP
+actually lives on (fee share minus LVR), that is a large
+relative gain, and the fund does not cover LP losses.
+Protocol stays 0: 10% is ~US$ 3,500/yr in the base
+scenario, too little to pay oracle operators or the
+re-centre keeper, and a slice without a named budget is
+a pot without an owner; it reopens when 10% of fees is
+of budget order (~US$ 50k/yr) with the recipient named
+first. The adversarial's keeper point is recorded as a
+real gap, not solved by this split.
+
+**Limits of this evidence, recorded by the
+adversarial.** The annualised LVR is an upper bound with
+known exaggerations: the attacker volume it implies
+also pays swap fees (partly diverted from the LP by the
+split itself); it assumes zero external spread, unlimited
+attacker capital, free re-centring after every event
+(the pool's own skew defends it without re-centring),
+and a centre lag nobody has measured -- the whitepaper
+specifies a 5-minute TWAP for AMM re-centring, and the
+amm_rate cadence/latency has no SLA in code. Volume is
+held fixed while price worsens, though 50 bps loses to
+the backstop above ~EUR 140k against ~EUR 288k at
+25 bps. Small-pool launch is unchanged by any of this:
+at US$ 10k TVL a EUR 5k sale costs ~857 bp in every
+design, so the backstop is the launch product and the
+pool serves small trades. The decision is therefore a
+robustness choice under uncertainty, not a measured
+optimum: 50 bps keeps the LP solvent across a wider set
+of lag/volume outcomes for a small, bounded user toll.
+
+**Reopening gates.** (1) The sub-pool reserve split,
+still undecided: at a 100 bp centre error, attacker
+profit on the composed pool moves $1,591 (CL share 20%)
+-> $2,494 (50%) -> $3,429 (80%) at A50/r25, so it is at
+least as decisive as A. (2) Measured centre lag, LVR and
+volume/TVL from genesis, with mandatory review of all
+three numbers at US$ 250k TVL or six months; if measured
+LVR at 50 bps is far below the bound, narrow back toward
+25 bps and return the toll to the user. (3) The
+amm_rate cadence/latency specification and who pays for
+re-centring. (4) Claim payout design for the split, and
+the breaker swap-pause decision, still the owner's.
+
+**Implemented with the decision.** prototype/amm.py:
+GENESIS_SS_AMPLIFICATION = 25, GENESIS_CL_RANGE_BPS = 50,
+split 80/20/0, and genesis_params_for_volatility();
+bound_amm.py, composed.py and insurance.py mirror the
+defaults and allocation. Explicit genesis terms still
+override and replay as themselves, so pools journaled
+under section 7 values are unaffected. Allocation is
+accounting claims only: no claim payout is designed and
+withdraw never pays fees. Emulation only: no token, no
+deployment, no real funds.

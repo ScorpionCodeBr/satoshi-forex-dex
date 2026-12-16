@@ -238,8 +238,8 @@ class BoundAmmTest(unittest.TestCase):
                 bound(base, quote)
 
     def test_decided_parameters_default_reserves_do_not(self):
-        # A = 50 / 25 bp range are council-decided genesis
-        # defaults (DECISIONS.md section 7): omitting them
+        # A = 25 / 50 bp range are council-decided genesis
+        # defaults (DECISIONS.md section 8): omitting them
         # opens at the decided values; reserves still have
         # no default and omitting one is a TypeError that
         # books nothing.
@@ -255,8 +255,8 @@ class BoundAmmTest(unittest.TestCase):
         result = pool.open(signed(), stress_fired=False,
                            breaker_active=False, now=NOW, **terms)
         self.assertTrue(result.applied, result.failures)
-        self.assertEqual(pool.ss_amplification, 50)
-        self.assertEqual(pool.cl_range_bps, 25)
+        self.assertEqual(pool.ss_amplification, 25)
+        self.assertEqual(pool.cl_range_bps, 50)
 
     def test_rejected_attempts_mutate_nothing(self):
         pool = opened()

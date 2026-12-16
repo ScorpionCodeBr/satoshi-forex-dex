@@ -271,8 +271,9 @@ class AmmTest(unittest.TestCase):
         self.assertEqual(state.to_dict(), snapshot)
 
     def test_decided_parameters_default_to_council_values(self):
-        # A = 50 and the 25 bp range were decided by the
-        # council on 2026-12-16 (DECISIONS.md section 7):
+        # A = 25 and the 50 bp range were decided by the
+        # council on 2026-12-16, revised the same day
+        # (DECISIONS.md section 8):
         # omitting either takes the decided genesis default,
         # pinned here so a silent change fails; reserves
         # still have no default.
@@ -280,8 +281,8 @@ class AmmTest(unittest.TestCase):
                       cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
                       ss_base_cents=EUR_CENTS, ss_quote_cents=USD_CENTS)
         state = amm.HybridAmm("EUR", "USD", **kwargs)
-        self.assertEqual(state.ss_amplification, 50)
-        self.assertEqual(state.cl_range_bps, 25)
+        self.assertEqual(state.ss_amplification, 25)
+        self.assertEqual(state.cl_range_bps, 50)
         with self.assertRaises(TypeError):
             amm.HybridAmm("EUR", "USD", oracle_rate_num=108,
                           oracle_rate_den=100)

@@ -29,10 +29,11 @@
 #   [100, 800] with default 300 and recorded per accrual;
 #   no HP-liquidity metric is modelled.
 # - The other 50% of mint/redeem fees is allocated by the
-#   council decision of 2026-12-16 (DECISIONS.md section 7)
-#   on the same split as the AMM swap fee: 70% LP / 30%
-#   insurance fund / 0% protocol, until the fund reaches
-#   its 5% target or a named protocol budget exists. The
+#   council decision of 2026-12-16, revised the same day
+#   (DECISIONS.md section 8), on the same split as the AMM
+#   swap fee: 80% LP / 20% insurance fund / 0% protocol,
+#   until the fund reaches its 5% target, when the split
+#   is reopened. The
 #   journal keeps recording that half as the unallocated
 #   balance (the evidence format does not change);
 #   unallocated_split_sats allocates it, exact sum, via
@@ -154,8 +155,8 @@
 # authorization), and holder balances are not modelled, so
 # the per-holder pro-rata haircut allocation is not computed
 # -- only the uncovered total. The unallocated 50% of
-# mint/redeem fees is allocated 70/30/0 by DECISIONS.md
-# section 7 as accounting claims; paying those claims out
+# mint/redeem fees is allocated 80/20/0 by DECISIONS.md
+# section 8 as accounting claims; paying those claims out
 # is not designed.
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine

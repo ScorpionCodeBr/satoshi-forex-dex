@@ -1,7 +1,9 @@
 # Offline tests for the council-decided pool parameters
-# (DECISIONS.md section 7, 2026-12-16): genesis defaults
-# A = 50 and CL range 25 bps in amm.py / bound_amm.py /
-# composed.py, and the 70/30/0 LP/insurance/protocol fee
+# (DECISIONS.md section 8, 2026-12-16, superseding
+# section 7): major-pair genesis defaults A = 25 and CL
+# range 50 bps in amm.py / bound_amm.py / composed.py, the
+# volatility-scaled genesis rule, and the 80/20/0
+# LP/insurance/protocol fee
 # split allocating cumulative swap fees (amm.py) and the
 # unallocated half of mint/redeem fees (insurance.py).
 #
@@ -73,10 +75,10 @@ def default_pool(**overrides):
 
 class DecidedConstantsTest(unittest.TestCase):
     def test_constants_are_the_council_values(self):
-        self.assertEqual(amm.GENESIS_SS_AMPLIFICATION, 50)
-        self.assertEqual(amm.GENESIS_CL_RANGE_BPS, 25)
-        self.assertEqual(amm.FEE_SPLIT_LP_PERCENT, 70)
-        self.assertEqual(amm.FEE_SPLIT_INSURANCE_PERCENT, 30)
+        self.assertEqual(amm.GENESIS_SS_AMPLIFICATION, 25)
+        self.assertEqual(amm.GENESIS_CL_RANGE_BPS, 50)
+        self.assertEqual(amm.FEE_SPLIT_LP_PERCENT, 80)
+        self.assertEqual(amm.FEE_SPLIT_INSURANCE_PERCENT, 20)
         self.assertEqual(amm.FEE_SPLIT_PROTOCOL_PERCENT, 0)
 
     def test_split_fee_amount_exact_sum(self):
@@ -86,24 +88,41 @@ class DecidedConstantsTest(unittest.TestCase):
             self.assertEqual(
                 parts["lp"] + parts["insurance"]
                 + parts["protocol"], total)
-            self.assertEqual(parts["lp"], total * 70 // 100)
+            self.assertEqual(parts["lp"], total * 80 // 100)
             self.assertEqual(parts["protocol"], 0)
             # Rounding remainder accrues to the fund.
             self.assertEqual(parts["insurance"],
-                             total - total * 70 // 100)
+                             total - total * 80 // 100)
+
+    def test_genesis_params_scale_with_volatility(self):
+        # DECISIONS.md section 8: range = 50 * (vol/8%)^2,
+        # floored 25, capped 200; A = 25, or 10 above 11%.
+        cases = {400: (25, 25),      # 4% vol -> floor
+                 570: (25, 25),      # ~5.7% -> 25
+                 800: (25, 50),      # EUR/USD reference
+                 1131: (10, 100),    # ~11.3% -> 100, A drops
+                 1600: (10, 200),    # 16% -> cap
+                 2400: (10, 200)}    # above cap stays capped
+        for vol, expected in cases.items():
+            self.assertEqual(
+                amm.genesis_params_for_volatility(vol),
+                expected, vol)
+        for bad in (0, -800, 8.0, True, "800"):
+            with self.assertRaises(amm.AmmError):
+                amm.genesis_params_for_volatility(bad)
 
 
 class GenesisDefaultsTest(unittest.TestCase):
     def test_amm_defaults_apply_and_journal_records_them(self):
         pool = default_pool()
-        self.assertEqual(pool.ss_amplification, 50)
-        self.assertEqual(pool.cl_range_bps, 25)
+        self.assertEqual(pool.ss_amplification, 25)
+        self.assertEqual(pool.cl_range_bps, 50)
         genesis = pool.journal[0]
-        self.assertEqual(genesis["ss_amplification"], 50)
-        self.assertEqual(genesis["cl_range_bps"], 25)
+        self.assertEqual(genesis["ss_amplification"], 25)
+        self.assertEqual(genesis["cl_range_bps"], 50)
         loaded = amm.HybridAmm.from_dict(pool.to_dict())
-        self.assertEqual(loaded.ss_amplification, 50)
-        self.assertEqual(loaded.cl_range_bps, 25)
+        self.assertEqual(loaded.ss_amplification, 25)
+        self.assertEqual(loaded.cl_range_bps, 50)
 
     def test_explicit_terms_still_override(self):
         pool = default_pool(cl_range_bps=10, ss_amplification=100)
@@ -122,8 +141,8 @@ class GenesisDefaultsTest(unittest.TestCase):
                            breaker_active=False, now=NOW,
                            **RESERVES)
         self.assertTrue(result.applied, result.failures)
-        self.assertEqual(pool.ss_amplification, 50)
-        self.assertEqual(pool.cl_range_bps, 25)
+        self.assertEqual(pool.ss_amplification, 25)
+        self.assertEqual(pool.cl_range_bps, 50)
         self.assertEqual(pool.fee_split_balances["USD"],
                          {"lp": 0, "insurance": 0,
                           "protocol": 0})
@@ -139,7 +158,7 @@ class SwapFeeSplitTest(unittest.TestCase):
                          {"EUR": 0, "USD": fee})
         self.assertEqual(pool.fee_balances["USD"], fee)
         split = pool.fee_split_balances["USD"]
-        self.assertEqual(split["lp"], fee * 70 // 100)
+        self.assertEqual(split["lp"], fee * 80 // 100)
         self.assertEqual(split["protocol"], 0)
         self.assertEqual(split["lp"] + split["insurance"], fee)
         # Replay recomputes the same allocation.
@@ -175,7 +194,7 @@ class MintRedeemFeeSplitTest(unittest.TestCase):
         self.assertGreater(unallocated, 0)
         split = keeper.unallocated_split_sats("USD")
         self.assertEqual(split["lp"],
-                         unallocated * 70 // 100)
+                         unallocated * 80 // 100)
         self.assertEqual(split["protocol"], 0)
         self.assertEqual(split["lp"] + split["insurance"],
                          unallocated)

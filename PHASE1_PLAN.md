@@ -1317,6 +1317,35 @@ sats). The payout math is scale-invariant (verified in
   suites pass (18 + 19 + 15 + 21 + 14 + 10 + 12 + 17 +
   8 + 9 = 143 tests) and `simulate.py` exits 0.
 
+- Phase 2 pool parameters revised (2026-12-16, same day):
+  at the owner's order to rethink the council's numbers
+  from zero, a second council (risk, LP/insurance
+  economics, user cost, adversarial) re-examined them on
+  composed-pool evidence with a stale centre
+  (`simulate.py` "Pool re-examination"; record DECISIONS.md
+  section 8, superseding section 7). The range is the
+  adverse-selection dial -- expected toxic profit roughly
+  halves per doubling, A barely moves composed flow --
+  and 25 bps bled more in the annualised LVR upper bound
+  (3.13% of TVL/yr at a 15-minute centre lag, EUR/USD
+  vol 8%) than the whole gross fee pool at 50x volume
+  (2.50%). Revised major-pair genesis defaults: **A = 25**,
+  CL range **50 bps scaled by pair volatility at genesis**
+  (clamp(25, 50*(vol/8%)^2, 200) bps, A = 10 above 11%
+  vol; `amm.genesis_params_for_volatility`, journaled as
+  a genesis term, never migrating in a live pool), fee
+  split **80/20/0 LP/insurance/protocol until the fund
+  target** (the fund is already financed by decided
+  income; 80/20 delays the target ~3.4 months in the base
+  scenario and raises LP APR 2.45% -> 2.80%). Dissents
+  and the LVR bound's known exaggerations (attacker fees,
+  zero spread, free re-centring, unmeasured centre lag)
+  are recorded in section 8. Remaining: the breaker
+  swap-pause decision (owner, not delegated), the
+  sub-pool reserve split, the amm_rate cadence/latency
+  specification, claim payout design, and WP6 on-chain
+  rolls at the 2026-12-22 maturity.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

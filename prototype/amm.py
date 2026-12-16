@@ -34,11 +34,13 @@
 # - The swap fee is 0.05% (5 bps, section 4.2), taken from the
 #   gross output, floored, and credited to a recorded fee
 #   balance in the output currency. The fee-recipient split
-#   was decided by the council on 2026-12-16 (DECISIONS.md
-#   section 7): 70% LP / 30% insurance fund / 0% protocol,
-#   until the insurance fund reaches its 5%-of-supply target
-#   or a named protocol budget exists, when the protocol
-#   slice is reopened. fee_split_balances allocates the
+#   was decided by the council on 2026-12-16 and revised the
+#   same day on composed-pool evidence (DECISIONS.md
+#   section 8, superseding section 7): 80% LP / 20% insurance
+#   fund / 0% protocol, until the insurance fund reaches its
+#   5%-of-supply target, when the split is reopened (the
+#   recorded candidate is 100/0/0 with a 4% resume trigger);
+#   the protocol slice stays 0 until a named budget exists. fee_split_balances allocates the
 #   cumulative swap fees per currency on that split (exact
 #   sum, rounding remainder to the insurance fund); the
 #   recentre rounding dust in the fee balance is not a swap
@@ -89,18 +91,29 @@
 #   threshold is not decided, so none is invented here.
 #
 # Genesis parameters, decided by the council on 2026-12-16
-# (DECISIONS.md section 7, on the DECISIONS_PENDING.md grid):
-# stableswap amplification A = 50 (the grid recommendation
-# A = 100 was overturned -- the fallback leg only trades in
-# stressed, unbalanced states, where A = 100 pays a toxic
-# seller US$ 5,305 more per EUR 400k event) and CL range
-# 25 bps. Both are constructor defaults, still overridable
-# by the caller; the journal records the values actually
-# used, so a non-default genesis replays as itself. The
-# reserve split between the sub-pools is NOT decided and
-# stays a caller-supplied genesis term; A and the range
-# reopen with it. Every other open decision keeps the same
-# discipline: this module decides none of them.
+# (DECISIONS.md section 7) and revised the same day after a
+# composed-pool re-examination with a stale centre
+# (section 8, simulate.py "Pool re-examination"): for a
+# major pair (EUR/USD, ~8% annual vol) stableswap
+# amplification A = 25 and CL range 50 bps. The range is
+# the adverse-selection dial -- expected toxic profit
+# roughly halves per doubling of the range, while A barely
+# moves composed flow -- and 25 bps bled more in the
+# annualised LVR bound (3.13% of TVL/yr at a 15-minute
+# centre lag) than the whole gross fee pool at 50x volume
+# (2.50%). genesis_params_for_volatility() scales the
+# range with the square of pair volatility (LVR grows with
+# vol squared) and lowers A for volatile pairs; it is a
+# genesis choice per pair, fixed in the journal -- the
+# range never migrates inside a live pool. Both values are
+# constructor defaults, still overridable by the caller;
+# the journal records the values actually used, so a
+# non-default genesis replays as itself. The reserve split
+# between the sub-pools is NOT decided and stays a
+# caller-supplied genesis term; A and the range reopen
+# with it, and with measured centre lag / LVR after launch.
+# Every other open decision keeps the same discipline:
+# this module decides none of them.
 #
 # The journal is self-contained evidence like engine.py's:
 # a genesis entry records every constructor term (the genesis
@@ -120,10 +133,11 @@
 # binding to booked attestation rounds is bound_amm.py, which
 # owns a pool and takes its genesis and every re-centring rate
 # from a booked amm_rate round -- direct use of this module
-# remains unbound. A = 50 and the 25 bp range are the
-# decided genesis defaults (DECISIONS.md section 7), not
-# measured optima; the fee split allocates swap fees
-# 70/30/0 (LP/insurance/protocol) as accounting claims
+# remains unbound. A = 25 and the 50 bp range are the
+# decided major-pair genesis defaults (DECISIONS.md
+# section 8), not measured optima; the fee split allocates
+# swap fees 80/20/0 (LP/insurance/protocol) as accounting
+# claims
 # with no payout designed, and withdraw does not pay fees; LP deposit/withdraw are exposed through
 # bound_amm.py, the pool-owning layer (the router routes
 # swaps only and deliberately does not expose them, and the
@@ -152,20 +166,56 @@ _ENTRY_DOMAIN = b"sfd-amm-v1\n"
 SWAP_FEE_BPS = 5  # 0.05%, whitepaper section 4.2
 
 # Genesis defaults and fee split, decided by the council on
-# 2026-12-16 (DECISIONS.md section 7). The protocol slice
-# is 0 until the insurance fund reaches its target or a
-# named protocol budget exists; reopening it is a new
-# decision, not a silent edit of these constants.
-GENESIS_CL_RANGE_BPS = 25
-GENESIS_SS_AMPLIFICATION = 50
-FEE_SPLIT_LP_PERCENT = 70
-FEE_SPLIT_INSURANCE_PERCENT = 30
+# 2026-12-16 and revised the same day (DECISIONS.md
+# section 8, superseding section 7). Defaults are for a
+# major pair (~8% annual vol); other pairs take
+# genesis_params_for_volatility() at genesis. The protocol
+# slice is 0 until a named budget exists; reopening the
+# split at the fund target is a new decision, not a silent
+# edit of these constants.
+GENESIS_CL_RANGE_BPS = 50
+GENESIS_SS_AMPLIFICATION = 25
+FEE_SPLIT_LP_PERCENT = 80
+FEE_SPLIT_INSURANCE_PERCENT = 20
 FEE_SPLIT_PROTOCOL_PERCENT = 0
+
+# Reference pair volatility the genesis defaults are tuned
+# to: EUR/USD at ~8% annualised, in bps.
+REFERENCE_VOL_BPS = 800
+
+
+def genesis_params_for_volatility(annual_vol_bps):
+    """(ss_amplification, cl_range_bps) genesis terms for a
+    pair with the given annualised realised volatility, in
+    bps (800 = 8%), per DECISIONS.md section 8.
+
+    The range scales with vol squared -- adverse-selection
+    loss grows with vol squared and falls with the range,
+    so range = 50 * (vol/8%)^2 holds the LVR bound roughly
+    constant across pairs -- floored at 25 bps and capped
+    at 200 bps. The cap is a listing warning, not a
+    solution: above ~11% vol the council recorded that a
+    5 bp swap fee may not pay the LP at any range, and the
+    pair needs a fee decision before listing. A is 25, or
+    10 above 11% vol, where the fallback leg's tail subsidy
+    grows fastest. This is a genesis choice, journaled
+    like any explicit term; a live pool's range never
+    migrates (re-tiering is a new pool or a reopening)."""
+    if not _is_int(annual_vol_bps) or annual_vol_bps <= 0:
+        raise AmmError(
+            "annual_vol_bps is not a positive integer")
+    # round(50 * vol^2 / 800^2) in exact integer arithmetic
+    scaled = (50 * annual_vol_bps * annual_vol_bps
+              + REFERENCE_VOL_BPS ** 2 // 2) \
+        // REFERENCE_VOL_BPS ** 2
+    cl_range_bps = min(200, max(25, scaled))
+    ss_amplification = 10 if annual_vol_bps > 1100 else 25
+    return ss_amplification, cl_range_bps
 
 
 def split_fee_amount(total):
     """Allocate a cumulative fee amount on the decided
-    split (DECISIONS.md section 7): LP and protocol floored
+    split (DECISIONS.md section 8): LP and protocol floored
     at their percents, the insurance fund takes the
     remainder, so the parts always sum to the total exactly
     and rounding dust accrues to the fund. Used for the
@@ -278,8 +328,9 @@ class HybridAmm:
     Reserves are integer cents. oracle_rate_num /
     oracle_rate_den is the oracle rate in quote cents per base
     cent. cl_range_bps and ss_amplification default to the
-    council-decided genesis values (25 bps, A = 50;
-    DECISIONS.md section 7) and stay overridable per pool.
+    council-decided major-pair genesis values (50 bps,
+    A = 25; DECISIONS.md section 8) and stay overridable
+    per pool.
     Positive CL reserves always describe some single position
     in range -- centred only when balanced at the oracle rate,
     at an edge when one side is zero; both-zero is refused.

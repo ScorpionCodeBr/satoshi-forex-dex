@@ -465,6 +465,173 @@ if __name__ == "__main__":
           "see DECISIONS_PENDING.md.")
 
     # ================================================================
+    # Pool parameter re-examination (DECISIONS.md section 8).
+    # The grid above priced each leg alone on the full $1M with a
+    # correct oracle. This section prices the COMPOSED hybrid
+    # pool (CL first to its hard stop, remainder stableswap, 5 bp
+    # fee on gross) with the sub-pool reserve split at 50/50 of
+    # TVL -- itself still undecided, so 20/80 and 80/20 are shown
+    # as sensitivity -- under a stale centre: the true rate sits
+    # below the centre and a fast seller chooses the size that
+    # maximises profit (net USD out minus EUR in at the true
+    # rate). That profit is the LP's adverse-selection loss
+    # (LVR). Annualised rows are an upper bound, not a forecast:
+    # the attacker exploits every lag opportunity against a
+    # freshly re-centred pool, with unlimited capital and no gas.
+    # Their use is relative -- which design bleeds less, and by
+    # what factor -- not absolute.
+    # ================================================================
+    print("\n== Pool re-examination: composed hybrid, stale centre ==")
+    print("Sub-pools 50/50 of $1M TVL unless stated; attacker sells")
+    print("EUR at a centre above the true rate, size chosen to")
+    print("maximise profit. Annualised LVR is an upper bound.")
+
+    def hybrid_net(dx, A, range_bps, tvl=1_000_000.0, cl_share=0.5):
+        # Net USD out for selling dx EUR, composed pool, centre
+        # at ORACLE. Each sub-pool balanced at the centre.
+        x_cl = tvl * cl_share / 2 / ORACLE
+        y_cl = tvl * cl_share / 2
+        x_ss = tvl * (1 - cl_share) / 2 / ORACLE
+        y_ss = tvl * (1 - cl_share) / 2
+        r = range_bps / 10_000
+        pa, pb = ORACLE / (1 + r), ORACLE * (1 + r)
+        L = cl_liquidity(x_cl, ORACLE, pa, pb)
+        capacity = max(cl_max_fill(x_cl, L, pa, pb), 0.0)
+        fill = min(dx, capacity)
+        gross = 0.0
+        if fill > 0:
+            gross += cl_swap(x_cl, y_cl, fill, L, pa, pb)[0]
+        if dx > fill:
+            gross += ss_swap(x_ss, y_ss, dx - fill, A)[0]
+        return gross * (1 - AMM_FEE)
+
+    designs = [("A50/r25", 50, 25), ("A100/r25", 100, 25),
+               ("A25/r25", 25, 25), ("A50/r50", 50, 50),
+               ("A25/r50", 25, 50), ("A50/r100", 50, 100),
+               ("A25/r100", 25, 100), ("A25/r200", 25, 200)]
+    attack_sizes = [1_000, 2_000, 3_500, 5_000, 7_500, 10_000,
+                    15_000, 20_000, 30_000, 45_000, 65_000, 90_000,
+                    120_000, 160_000, 210_000, 270_000, 340_000,
+                    420_000]
+    nets = {name: {dx: hybrid_net(dx, A, rng)
+                   for dx in attack_sizes}
+            for name, A, rng in designs}
+
+    print("\n-- Normal cost, correct centre, all-in bp vs oracle --")
+    print(f"{'sell EUR':>9} | " + " | ".join(f"{n:>8}" for n, _, _ in designs))
+    normal_cost = {}
+    for dx in [1_000.0, 10_000.0, 50_000.0, 100_000.0, 200_000.0]:
+        row = []
+        for name, A, rng in designs:
+            cost = (1 - hybrid_net(dx, A, rng) / (dx * ORACLE)) * 10_000
+            normal_cost[(name, dx)] = cost
+            row.append(cost)
+        print(f"{dx:9,.0f} | " + " | ".join(f"{c:8.1f}" for c in row))
+    # A is invisible in normal composed flow (the CL leg absorbs
+    # it); the range is the normal-cost dial. At EUR 100k the
+    # 50 bp range still beats the 20 bp backstop, 100 bp does not.
+    assert abs(normal_cost[("A25/r25", 100_000.0)]
+               - normal_cost[("A100/r25", 100_000.0)]) < 0.1
+    assert normal_cost[("A50/r50", 100_000.0)] < backstop_bps
+    assert normal_cost[("A50/r100", 100_000.0)] > backstop_bps
+
+    print("\n-- Expected toxic profit per stale-centre event, $ --")
+    print("Centre error ~ Normal(0, sigma), deterministic")
+    print("200-point quantile quadrature; attacker optimal size.")
+    from statistics import NormalDist
+    _nd = NormalDist()
+    _z = [abs(_nd.inv_cdf((i + 0.5) / 200)) for i in range(200)]
+
+    def expected_profit(name, sigma_bps):
+        total = 0.0
+        for z in _z:
+            true = ORACLE * (1 - z * sigma_bps / 10_000)
+            total += max([0.0] + [net - dx * true
+                                   for dx, net in nets[name].items()])
+        return total / len(_z)
+
+    exp_profit = {}
+    for sigma in [5.0, 10.0, 25.0, 50.0]:
+        row = []
+        for name, _, _ in designs:
+            e = expected_profit(name, sigma)
+            exp_profit[(name, sigma)] = e
+            row.append(e)
+        print(f"sigma {sigma:4.0f}bp | "
+              + " | ".join(f"{n} ${e:,.0f}"
+                           for (n, _, _), e in zip(designs, row)))
+    # LVR roughly halves per doubling of the range and barely
+    # moves with A at small sigma: the range, not A, is the
+    # adverse-selection dial in composed flow.
+    assert exp_profit[("A50/r50", 10.0)] < 0.6 * exp_profit[("A50/r25", 10.0)]
+    assert exp_profit[("A50/r100", 10.0)] < 0.6 * exp_profit[("A50/r50", 10.0)]
+    assert abs(exp_profit[("A25/r25", 10.0)]
+               - exp_profit[("A100/r25", 10.0)]) \
+        < 0.1 * exp_profit[("A50/r25", 10.0)]
+
+    print("\n-- Annualised LVR upper bound, % of TVL/yr --")
+    print("Centre lags spot by the stated interval; sigma is the")
+    print("annual vol scaled to that interval. Gross swap fees at")
+    print("50x annual volume are 2.50% of TVL (LP 70% = 1.75%).")
+    for label, vol, lag_h in [("EUR/USD vol8% lag15m", 0.08, 0.25),
+                              ("EUR/USD vol8% lag1h", 0.08, 1.0),
+                              ("weak pair vol16% lag15m", 0.16, 0.25)]:
+        sigma = vol * math.sqrt(lag_h / 8760) * 10_000
+        opps = 8760 / lag_h
+        row = []
+        for name, _, _ in designs:
+            annual = expected_profit(name, sigma) * opps / 10_000
+            row.append(annual)  # $/yr on $1M -> % of TVL
+        print(f"{label} (sigma {sigma:.1f}bp) | "
+              + " | ".join(f"{n} {a:.2f}%"
+                           for (n, _, _), a in zip(designs, row)))
+        if lag_h == 0.25 and vol == 0.08:
+            lvr15 = {n: a for (n, _, _), a in zip(designs, row)}
+    # At 50x volume the 25 bp range bleeds more than the whole
+    # gross fee pool in this bound; 50 bp roughly breaks even at
+    # a 70% LP share; 100 bp leaves the LP ahead.
+    assert lvr15["A50/r25"] > 2.50
+    assert lvr15["A50/r50"] < 2.50
+    assert lvr15["A50/r100"] < 1.75
+
+    print("\n-- Reserve-split sensitivity, centre error 100 bp --")
+    true100 = ORACLE * 0.99
+    for cl_share in [0.2, 0.5, 0.8]:
+        cells = []
+        for name, A, rng in designs[:5]:
+            best = max([0.0] + [
+                hybrid_net(dx, A, rng, cl_share=cl_share) - dx * true100
+                for dx in attack_sizes])
+            cells.append(f"{name} ${best:,.0f}")
+        print(f"CL share {cl_share:.0%} | " + " | ".join(cells))
+
+    print("\n-- A tail: EUR 400k composed sale --")
+    print("Legit cost at a correct centre (the mint-paused exit")
+    print("price) vs attacker profit at a 500 bp centre error.")
+    for A in [10, 25, 50, 100]:
+        net = hybrid_net(400_000.0, A, 50)
+        cost = (1 - net / (400_000.0 * ORACLE)) * 10_000
+        profit500 = net - 400_000.0 * ORACLE * 0.95
+        print(f"A={A:3d} r50 | legit cost {cost:6.0f} bp | "
+              f"attacker profit @500bp ${profit500:,.0f}")
+
+    print("\n-- Small-pool launch: normal cost all-in bp --")
+    for tvl in [10_000.0, 50_000.0, 100_000.0]:
+        for dx in [100.0, 1_000.0, 5_000.0]:
+            if dx * ORACLE > tvl * 0.9:
+                continue
+            cells = []
+            for name, A, rng in [designs[0], designs[3], designs[5]]:
+                cost = (1 - hybrid_net(dx, A, rng, tvl=tvl)
+                        / (dx * ORACLE)) * 10_000
+                cells.append(f"{name} {cost:.1f}")
+            print(f"TVL ${tvl:,.0f} sell EUR {dx:,.0f} | "
+                  + " | ".join(cells))
+    print("Reading: at launch size the backstop (20 bp) is the")
+    print("product for anything but small trades, in every design.")
+    print("\nRe-examination complete — see DECISIONS.md section 8.")
+
+    # ================================================================
     # SATBRL design (WHITEPAPER.md section 3.5, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 90,000 (same illustrative base as the rest of the paper)

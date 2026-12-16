@@ -1,17 +1,23 @@
 # Phase 2 pool parameters — decisions 1-3 decided, 4 pending
 
 Status: **decisions 1-3 were decided by the council on
-2026-12-16 under the owner's delegation; the record,
-votes, dissents, and reopening gates are DECISIONS.md
-section 7.** Outcomes: **A = 50** (the recommendation
-below, A = 100, was overturned 3-1), **CL range 25 bp**
-(unanimous, with the halt-margin justification retired),
-**fee split 70/30/0 LP/insurance/protocol until the
-insurance fund reaches its target or a named protocol
-budget exists** (synthesis; the recommendation below was
-70/20/10). Genesis defaults and split accounting are
-implemented in `prototype/amm.py`, `prototype/bound_amm.py`,
-`prototype/composed.py`, and `prototype/insurance.py`.
+2026-12-16 under the owner's delegation, then revised
+the same day at the owner's order to rethink them from
+zero; the current record, votes, dissents, and reopening
+gates are DECISIONS.md section 8** (section 7 is the
+first decision, kept as history). Current outcomes, for
+a major pair: **A = 25**, **CL range 50 bp, scaled by
+pair volatility at genesis** (range = clamp(25,
+50*(vol/8%)^2, 200) bps; A = 10 above 11% vol), **fee
+split 80/20/0 LP/insurance/protocol until the insurance
+fund reaches its 5% target**, when the split is reopened.
+Genesis defaults, the volatility rule, and split
+accounting are implemented in `prototype/amm.py`,
+`prototype/bound_amm.py`, `prototype/composed.py`, and
+`prototype/insurance.py`. The revision evidence is the
+"Pool re-examination" section of `simulate.py` (composed
+pool, stale centre); the grid below is the first
+council's evidence.
 **Decision 4 (swaps during a circuit breaker) was not
 delegated and remains open**, smaller and non-blocking.
 The material below is kept as the evidence the council
@@ -40,13 +46,13 @@ otherwise, DECISIONS.md section 7 is the record.
 - **Insurance fund income**: 50% of mint/redeem fees plus 20%
   of the stability fee, toward a target of 5% of supply. The
   other 50% of mint/redeem fees is allocated by decision 3
-  below (70/30/0, DECISIONS.md section 7).
+  below (80/20/0, DECISIONS.md section 8).
 - **Protocol roll fee 1 bp** of successor collateral per side,
   paid by the user side, at most once per 7 days per vault
   lineage, split floor-50% to the insurance fund and the
   remainder to the executing keeper (DECISIONS.md section 5).
 
-## Decision 1 — stableswap amplification A (decided: A = 50)
+## Decision 1 — stableswap amplification A (decided, revised: A = 25)
 
 The stableswap leg is the fallback, not the primary path.
 Higher A quotes closer to the oracle rate in normal trades,
@@ -86,7 +92,7 @@ seller US$ 5,775 more. Normal flow is the CL leg's job;
 the stableswap leg's job is overflow without a drain
 subsidy, and A = 100 is where those two readings cross.
 
-## Decision 2 — CL range, half-width bp (decided: 25 bp)
+## Decision 2 — CL range, half-width bp (decided, revised: 50 bp, vol-scaled)
 
 The range is [centre/(1+r), centre*(1+r)] with
 r = bps/10000, as in `prototype/amm.py`. An oracle error
@@ -141,7 +147,7 @@ EUR 100,000 slippage (10.71 bp) alone exceeds the swap
 fee and the halt fires at half the range, wasting the
 other half.
 
-## Decision 3 — fee split (decided: 70/30/0 until fund target)
+## Decision 3 — fee split (decided, revised: 80/20/0 until fund target)
 
 One split question covers two fee pools: the 5 bp swap
 fee, and the unallocated 50% of mint/redeem fees (5 bp of

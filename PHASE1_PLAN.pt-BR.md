@@ -1476,6 +1476,37 @@ escala (verificado no `simulate.py`); só os valores mudam.
   passam (18 + 19 + 15 + 21 + 14 + 10 + 12 + 17 + 8 +
   9 = 143 testes) e `simulate.py` sai com 0.
 
+- Parâmetros da pool da Fase 2 revistos (2026-12-16, no
+  mesmo dia): por ordem do dono de repensar os números do
+  conselho do zero, um segundo conselho (risco, economia
+  LP/seguro, custo do usuário, adversarial) os reexaminou
+  com evidência da pool composta e centro velho
+  (`simulate.py` "Pool re-examination"; registro na seção
+  8 do DECISIONS.md, substituindo a seção 7). A faixa é o
+  botão da seleção adversa — o lucro tóxico esperado cai
+  cerca de metade a cada dobra, e o A quase não move o
+  fluxo composto — e 25 bp sangrava mais no limite
+  superior anualizado de LVR (3,13% do TVL/ano com lag de
+  centro de 15 minutos, EUR/USD vol 8%) do que toda a
+  pilha bruta de taxas a volume 50x (2,50%). Padrões de
+  gênese revistos para par major: **A = 25**, faixa CL de
+  **50 bp escalada pela volatilidade do par na gênese**
+  (clamp(25, 50*(vol/8%)², 200) bp, A = 10 acima de 11%
+  de vol; `amm.genesis_params_for_volatility`, registrada
+  como termo de gênese, nunca migrando numa pool viva),
+  divisão de taxas **80/20/0 LP/seguro/protocolo até a
+  meta do fundo** (o fundo já é financiado pela renda
+  decidida; 80/20 atrasa a meta ~3,4 meses no cenário-base
+  e sobe o APR do LP de 2,45% para 2,80%). Dissensos e os
+  exageros conhecidos do limite de LVR (taxas do atacante,
+  spread zero, recentragem grátis, lag de centro não
+  medido) estão registrados na seção 8. Resta: a decisão
+  da pausa de swaps no breaker (do dono, não delegada), a
+  divisão de reservas entre as sub-pools, a especificação
+  de cadência/latência do amm_rate, o desenho do pagamento
+  dos direitos e as rolagens on-chain do WP6 no
+  vencimento de 2026-12-22.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

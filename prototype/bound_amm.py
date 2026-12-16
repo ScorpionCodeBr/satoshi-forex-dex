@@ -41,7 +41,8 @@
 # frozen -- no new currencies). Reserves stay caller-supplied
 # genesis terms; the stableswap amplification A and the CL
 # range default to the council-decided genesis values
-# (A = 50, 25 bps; DECISIONS.md section 7), exactly as in
+# (A = 25, 50 bps for a major pair; DECISIONS.md
+# section 8), exactly as in
 # amm.py, and stay overridable per pool.
 #
 # Booking discipline, mirroring engine.py:
@@ -140,10 +141,11 @@
 # owner later pauses swaps during a breaker, whether LP
 # transitions pause with them is part of that same decision
 # and must be revisited then; nothing here pre-decides it.
-# The fee split (70/30/0 LP/insurance/protocol until the
-# fund target) and the genesis defaults (A = 50, 25 bp
-# range) were decided by the council on 2026-12-16
-# (DECISIONS.md section 7) and live in amm.py; this layer
+# The fee split (80/20/0 LP/insurance/protocol until the
+# fund target) and the genesis defaults (A = 25, 50 bp
+# range for a major pair) were decided by the council on
+# 2026-12-16, revised the same day (DECISIONS.md
+# section 8), and live in amm.py; this layer
 # mirrors them and decides nothing itself. The recentre
 # fees-exceed-cost guard remains open. Fee balances are
 # allocated as claims across deposit/withdraw, never paid
