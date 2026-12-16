@@ -2518,6 +2518,64 @@ sats). The payout math is scale-invariant (verified in
   face sum, target still not met) pass, the full
   prototype suite passes (609 tests), and
   `simulate.py` exits 0.
+- Phase 2 unallocated-half LP attribution decided and
+  implemented (2026-12-16, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity): the council
+  decided (DECISIONS.md section 13, 3-0) that the LP
+  slice of the unallocated mint/redeem half (80% of
+  5 bp = 4 bp of notional; US$ 8,000/yr = 0.80% APR of
+  2.80% total in the section 8 scenario) is attributed
+  by a fee-per-share accumulator in sats at the
+  mint/redeem event, rejecting snapshot-at-claim (a 9x
+  flash deposit captures 90% of the accumulated slice,
+  an exited LP gets 0) and collective-until-rollup
+  (realized APR 2.00%, just-in-time premium growing);
+  wash mint/redeem pays 20 bp to recapture at most
+  8 bp. Implemented as derived state in `composed.py`
+  only (`insurance.py` learns no shares, `amm.py`
+  learns no sats): per-currency sats-per-share index
+  at scale 10^18, reward debt/settled/paid per known
+  holder (genesis plus depositors, surviving full
+  exit), increments credited on direct mint/redeem and
+  backstop legs over total shares with locked genesis
+  stranded, pre-pool/out-of-pair increments to an
+  exact unattributed bucket never retro-attributed,
+  deposit/withdraw settling before debt adjustment so
+  a late depositor earns zero of the past.
+  `claim_unallocated_lp_for(holder, currency)` claims
+  the holder's whole claimable through `insurance.py`'s
+  internal partial claim (0 < amount <= claimable,
+  unchanged journal shape; legacy full amount valid),
+  journaled by slice under a new kind; the caller
+  receives no sats -- claimable moves to the holder's
+  paid ledger, identity is a caller assertion, real
+  transfer awaits authenticated identity/rollup. The
+  collective `claim_unallocated_lp(currency)` sweeps
+  only the exact bucket, never holder claimable and
+  never the locked-genesis/index-dust residual (dust
+  can still attribute on later flow; sweeping it would
+  double-pay), and is unchanged where no pool ever
+  opened. Conservation per currency: allocation ==
+  holder paid + holder claimable + unattributed +
+  collective paid. No existing journal entry changes
+  shape and attribution is never serialized: replay
+  recomputes it in journal order, forged claim amounts
+  fail rechained, legacy no-pool journals replay
+  identical, and a legacy pool-era collective sweep of
+  holder-attributed accrual no longer loads composed
+  rather than double-paying. Honest limits: identity
+  unauthenticated, authorization/cadence unspecified,
+  residual stranded, flow that never used the pool
+  still paid to pool holders under section 8 as
+  decided. Remaining: WP6 on-chain rolls at the
+  2026-12-22 maturity, cadence enforcement and the
+  keeper-pay specification. 17 new tests
+  (unallocated_lp_attribution, hand-computed literals:
+  two equal holders split 44 sats 21/21 with 2 dust,
+  late depositor 0 of the past, exit keeps 21, locked
+  genesis strands 23, pre-pool bucket 44) pass, the
+  full prototype suite passes (626 tests), and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

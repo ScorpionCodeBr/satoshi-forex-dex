@@ -54,11 +54,21 @@
 #   below, into the collective cumulative
 #   unallocated_lp_paid_sats ledger -- and it is on fees
 #   from flow that never used the pool, recorded as
-#   decided, with the adversarial objection in section 7;
-#   which LPs it belongs to remains the open objection
-#   for attribution (honest limits): no individual LP is
-#   credited or paid here, and no distribution to pool
-#   holders is designed.
+#   decided, with the adversarial objection in section 7.
+#   Individual attribution is decided (DECISIONS.md
+#   section 13) and lives in composed.py, which knows the
+#   pool shares this keeper deliberately does not: a
+#   fee-per-share accumulator in sats credits each holder
+#   at the mint/redeem event, and a holder claim (or the
+#   collective claim, restricted there to the exact
+#   pre-pool/out-of-pair bucket) moves exactly that
+#   holder's or bucket's amount out of accrual through
+#   the internal partial claim below. This keeper stays
+#   pooled per currency: no individual LP is credited or
+#   paid here, and its standalone claim_unallocated_lp
+#   still moves the whole outstanding slice (the legacy
+#   collective behaviour, valid where no composed
+#   attribution restricts it).
 #   AMM swap fees are NOT routed to the fund here; the pool
 #   allocates its own insurance claim in amm.py and pays
 #   it out in kind on claim_insurance_fees; that payout is
@@ -223,13 +233,20 @@
 #   split is the insurance remainder -- or a second
 #   claim with no new fees) refuses whole, mutating and
 #   journaling nothing. The accrual is pooled per
-#   currency and no individual LP is recorded against
-#   mint/redeem flow, so the paid ledger is collective:
-#   attributing it to individual LPs (which LPs, for
-#   flow that never used the pool), who may trigger the
-#   claim and on what cadence remain unspecified
-#   (honest limits) -- nothing here invents them, and
-#   nothing is distributed to pool holders.
+#   currency here and no individual LP is recorded
+#   against mint/redeem flow in this keeper, so its paid
+#   ledger is collective; the individual attribution of
+#   DECISIONS.md section 13 is composed.py state, which
+#   claims a holder's exact amount (or the restricted
+#   collective bucket) through the internal partial
+#   claim _claim_unallocated_lp_amount below: it
+#   validates a strict-int amount with 0 < amount <=
+#   claimable and journals the same
+#   unallocated_lp_claim shape, so a legacy full-slice
+#   claim (amount == claimable) and a partial holder
+#   claim are the same entry kind, recomputed the same
+#   way on replay. Who may trigger a claim and on what
+#   cadence remain unspecified (honest limits).
 # - roll(..., keeper_id=None) optionally records the
 #   executing keeper's identity in the roll_carry entry:
 #   None (the default, and every pre-attribution journal
@@ -447,14 +464,20 @@
 # section 8, the insurance slice is paid out into the
 # fund itself (above) and the LP slice is claimable out
 # of accrual (claim_unallocated_lp above) into the
-# collective unallocated_lp_paid_sats ledger, but the
-# accrual is pooled per currency and no individual LP
-# is recorded against mint/redeem flow, so paying
-# individual LPs -- which LPs, for flow that never used
-# the pool (the recorded open objection), attribution,
-# authorization, cadence -- is not designed and nothing
-# here invents it or distributes anything to pool
-# holders; the caller receives nothing. The protocol
+# collective unallocated_lp_paid_sats ledger; the
+# accrual is pooled per currency in this keeper, which
+# records no individual LP against mint/redeem flow --
+# individual attribution is composed.py state
+# (DECISIONS.md section 13: fee-per-share in sats at
+# the mint/redeem event, holder claims through the
+# internal partial claim below, the collective claim
+# restricted there to the exact pre-pool/out-of-pair
+# bucket), and paying a holder still only moves
+# claimable to that holder's paid ledger there: the
+# caller receives no sats, the holder identity is a
+# caller assertion, and real sats transfer awaits
+# authenticated identity/rollup. Authorization and
+# cadence for the claims are not designed. The protocol
 # slice is 0% decided with no mechanism. Who triggers
 # the unallocated claims in production (keeper
 # cadence and pay) is unspecified, and the claims do not
@@ -484,7 +507,9 @@
 # authorization and cadence for the claim are not
 # designed and nothing here invents them; the caller
 # receives nothing. The unallocated-LP attribution
-# above stays pooled. In-kind conversion/counting is
+# above stays pooled in this keeper; the individual
+# accumulator is composed.py state (section 13).
+# In-kind conversion/counting is
 # decided (section 12: zero counted, no conversion);
 # who authorizes a draw_in_kind and what same-currency
 # obligation it pays remain the open governance
@@ -856,7 +881,9 @@ class InsuranceKeeper:
         (DECISIONS.md section 8; amm.split_fee_amount) of
         the cumulative unallocated half ever credited,
         minus the cumulative already paid. Collective
-        slice: individual LP attribution is not modelled."""
+        slice: individual LP attribution is composed.py
+        state (DECISIONS.md section 13), not modelled
+        here."""
         balances = self._require_currency(currency)
         allocation = amm.split_fee_amount(
             balances["unallocated_credited_sats"])
@@ -868,7 +895,8 @@ class InsuranceKeeper:
         claimed out of accrual by claim_unallocated_lp;
         the cumulative LP allocation == claimable + paid
         per currency (header). Collective ledger:
-        individual LP attribution is not modelled."""
+        individual LP attribution is composed.py state
+        (DECISIONS.md section 13), not modelled here."""
         return self._require_currency(
             currency)["unallocated_lp_paid_sats"]
 
@@ -1427,19 +1455,56 @@ class InsuranceKeeper:
         unallocated_lp_claimable_sats into the cumulative
         unallocated_lp_paid_sats ledger, sats on both
         sides, the caller receives nothing and no amount
-        argument exists, so no partial claim, cadence, pay
-        policy or caller authorization is invented, and
-        nothing is distributed to pool holders. An unknown
-        currency or a zero claimable (no fees yet, or a
-        second claim with no new fees) raises
-        InsuranceError mutating and journaling nothing.
-        Returns the journal entry."""
+        argument exists, so no cadence, pay policy or
+        caller authorization is invented. This standalone
+        claim moves the whole outstanding slice (the
+        legacy collective behaviour); composed.py, which
+        owns the individual attribution of DECISIONS.md
+        section 13, restricts its collective claim to the
+        exact pre-pool/out-of-pair bucket and claims a
+        holder's exact amount through the internal
+        partial claim below instead. An unknown currency
+        or a zero claimable (no fees yet, or a second
+        claim with no new fees) raises InsuranceError
+        mutating and journaling nothing. Returns the
+        journal entry."""
         self._require_currency(currency)
         if self.unallocated_lp_claimable_sats(currency) == 0:
             raise InsuranceError(
                 f"no unallocated LP slice is claimable "
                 f"for {currency}; refusing the claim whole")
         entry = self._apply_unallocated_lp_claim(currency)
+        return copy.deepcopy(entry)
+
+    def _claim_unallocated_lp_amount(self, currency,
+                                     amount_sats):
+        """Internal partial claim of the LP slice of the
+        unallocated half, for composed.py's individual
+        attribution (DECISIONS.md section 13; header):
+        move exactly amount_sats out of accrual into the
+        collective unallocated_lp_paid_sats ledger. The
+        amount is composed.py's derived holder claimable
+        (or its exact collective bucket); this keeper
+        knows no holder and validates only that it is a
+        strict int with 0 < amount_sats <= claimable, so
+        a partial claim can never move more than the
+        outstanding slice. The journal entry is the same
+        unallocated_lp_claim shape as the full claim
+        (amount == claimable is the legacy case), and
+        replay recomputes it from the recorded amount.
+        The caller receives nothing. An unknown currency
+        or a malformed/out-of-range amount raises
+        InsuranceError mutating and journaling nothing.
+        Returns the journal entry."""
+        self._require_currency(currency)
+        if not _is_int(amount_sats):
+            # None is the full-claim sentinel of the
+            # internal apply below, never a partial amount.
+            raise InsuranceError(
+                f"unallocated LP claim amount "
+                f"{amount_sats!r} is not a positive integer")
+        entry = self._apply_unallocated_lp_claim(
+            currency, amount_sats)
         return copy.deepcopy(entry)
 
     def claim_keeper_fees(self, currency, keeper_id=None):
@@ -1782,11 +1847,35 @@ class InsuranceKeeper:
                 balances["unallocated_sats"],
             "fund_balance_after": balances["fund_sats"]})
 
-    def _apply_unallocated_lp_claim(self, currency):
+    def _apply_unallocated_lp_claim(self, currency,
+                                    amount_sats=None):
         balances = self._balances[currency]
         allocation = amm.split_fee_amount(
             balances["unallocated_credited_sats"])["lp"]
-        amount = allocation - balances["unallocated_lp_paid_sats"]
+        claimable = (allocation
+                     - balances["unallocated_lp_paid_sats"])
+        if amount_sats is None:
+            # The standalone full claim (legacy collective
+            # behaviour): the whole outstanding slice.
+            amount = claimable
+        else:
+            # Internal partial claim (composed.py holder /
+            # exact-bucket claim, section 13), and replay
+            # of any recorded claim: the recorded amount
+            # must be a strict int inside the outstanding
+            # slice at that point, so a forged amount above
+            # claimable fails even rechained. Whether a
+            # partial amount equals a holder's derived
+            # claimable is composed.py's replay check; this
+            # keeper knows no holder.
+            if not _is_int(amount_sats) \
+                    or not 0 < amount_sats <= claimable:
+                raise InsuranceError(
+                    f"unallocated LP claim amount "
+                    f"{amount_sats!r} is not a positive "
+                    f"integer inside the {claimable} sats "
+                    f"claimable for {currency}")
+            amount = amount_sats
         if amount == 0:
             # Shared by live path and replay: a stored claim
             # when nothing is claimable is one no live
@@ -2160,8 +2249,15 @@ class InsuranceKeeper:
                 entry["currency"])
         elif kind == "unallocated_lp_claim":
             self._require_currency(entry["currency"])
+            # Recompute from the recorded amount: a legacy
+            # full-slice claim records amount == claimable
+            # and loads unchanged; a partial holder/bucket
+            # claim (section 13) records its exact amount,
+            # validated inside the outstanding slice here
+            # and against the derived holder claimable by
+            # composed.py replay.
             rebuilt = self._apply_unallocated_lp_claim(
-                entry["currency"])
+                entry["currency"], entry["amount_sats"])
         elif kind == "keeper_fee_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_keeper_fee_claim(

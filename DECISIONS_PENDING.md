@@ -398,19 +398,42 @@ authenticated one: who may trigger a hedge provider's
 claim and what proves the identity remain
 unspecified). The LP slice of the
 unallocated half of mint/redeem fees is now likewise
-claimable out of accrual into a collective paid ledger
-(`insurance.py` `claim_unallocated_lp`, exposed by
-`composed.py` journaled by slice like `draw`: the
-decided 80/20/0 split of the cumulative unallocated
-half ever credited minus the cumulative already paid
-moves into `unallocated_lp_paid_sats`, allocation ==
-claimable + paid, the outstanding split summing exactly
-to the unallocated balance whichever claim ran first,
-the caller receives nothing and no amount argument
-exists, so no partial claim, cadence or pay policy is
-invented and nothing is distributed to pool holders;
-unknown-currency and zero-claimable claims refuse whole
-and a bypass claim fails composed replay). Sizing that
+attributed to individual pool holders and claimable
+per holder (DECISIONS.md section 13, internal council
+2026-12-16, 3-0: a fee-per-share accumulator in sats
+in `composed.py` only -- `insurance.py` learns no
+shares, `amm.py` learns no sats -- credits each known
+holder at the mint/redeem event, direct or backstop
+leg, over total shares with locked genesis stranded;
+pre-pool/out-of-pair increments go to an exact
+unattributed bucket, never retro-attributed;
+deposit/withdraw settle before adjusting reward debt,
+so a late depositor earns zero of the past and an
+exited holder keeps the claim; snapshot-at-claim --
+a 9x flash deposit capturing 90% of the accumulated
+US$ 8,000/yr slice in the section 8 scenario, exited
+LPs at 0 -- and collective-until-rollup -- realized
+LP APR 2.00% of 2.80%, just-in-time premium growing
+-- were rejected, and wash mint/redeem pays 20 bp to
+recapture at most 8 bp. `claim_unallocated_lp_for
+(holder, currency)` claims the holder's whole
+claimable through `insurance.py`'s internal partial
+claim in the unchanged journal shape, journaled by
+slice; the caller receives no sats, claimable moves
+to the holder's paid ledger, and identity is a caller
+assertion until authenticated identity/rollup. The
+collective `claim_unallocated_lp(currency)` is
+restricted to the exact unattributed bucket only --
+never holder claimable, never the
+locked-genesis/index-dust residual, which can still
+attribute on later flow and strands; with no pool
+ever opened the bucket is the whole outstanding slice
+and the legacy collective claim is unchanged.
+Conservation per currency: allocation == holder paid
++ holder claimable + unattributed + collective paid.
+Unknown/malformed holder, unknown currency and
+zero-claimable claims refuse whole, and a forged or
+bypass claim fails composed replay even rechained). Sizing that
 in-kind balance against supply is now likewise
 designed and implemented as reporting only
 (`insurance.py` `in_kind_coverage_bps` -- cents against
@@ -482,14 +505,18 @@ settlement and authorizing that hedge provider's claim
 (the identity is a caller assertion, settlements
 recorded without one stay unattributed and claimable
 only as such, and authorization and cadence for that
-claim are likewise unspecified); and attributing the
-pooled
-LP slice of the unallocated half to individual LPs
-(no individual LP is recorded against mint/redeem flow,
-and which LPs flow that never used the pool belongs to
-remains the recorded open objection, so the paid ledger
-is collective -- authorization and cadence for that
-claim are likewise unspecified).
+claim are likewise unspecified); and authenticating the
+pool-holder identity now recorded per unallocated-LP
+claim and authorizing that holder's claim (attribution
+itself is decided, DECISIONS.md section 13; the
+identity is a caller assertion, the caller receives
+no sats, real transfer awaits authenticated
+identity/rollup, and authorization and cadence for
+that claim are likewise unspecified; flow that never
+used the pool is paid to pool holders under the
+section 8 split as decided, with its recorded
+objection -- section 13 attributes it, it does not
+re-decide it).
 The in-kind conversion/counting policy is now decided
 (DECISIONS.md section 12, internal council 2026-12-16:
 in-kind cents count ZERO toward coverage and the

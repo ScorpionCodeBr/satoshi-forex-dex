@@ -1181,3 +1181,173 @@ load exactly as before. Honest limit: in-kind may sit
 idle or evaporate in a depeg, accepted because it was
 never counted as coverage. Emulation only: no token,
 no deployment, no real funds.
+
+## 13. Unallocated-half LP slice: fee-per-share attribution in sats
+
+Decided 2026-12-16 by the internal council (risk, fund
+economics, implementation) under the delegated
+technical decision method of the same day. Votes 3-0,
+no dissent. Reversible by the owner at any time before
+Phase 2 deployment, like every decision above.
+
+**Decision.** The LP slice of the unallocated half of
+mint/redeem fees (80% of 5 bp = 4 bp of notional,
+section 8) is attributed to individual pool holders
+by a fee-per-share accumulator **in sats, credited at
+the mint/redeem event** (option B), implemented in the
+composed keeper only. Snapshot-at-claim and
+collective-until-rollup are rejected (measurement
+below).
+
+**Measurement.** Section 8 scenario, reproduced in
+`simulate.py` with literal asserts: pool TVL
+US$ 1,000,000, mint plus redeem flow
+US$ 20,000,000/yr, so the slice is US$ 8,000/yr =
+0.80% APR, on top of 2.00% swap-fee LP APR -- 2.80%
+total attributed, 2.00% realized if the slice stays
+collective until a rollup, with the just-in-time
+premium growing as the unattributed balance does.
+Under snapshot-at-claim a flash deposit of 9x the
+pool (US$ 9,000,000) just before the snapshot holds
+90% of the shares and captures US$ 7,200 of the
+US$ 8,000 accumulated; incumbents who carried the
+pool all year split US$ 800, and an LP who exited
+before the snapshot receives 0. Under the accumulator
+the same late deposit is charged reward debt at the
+current index and its claimable from past flow is
+exactly 0. Wash mint/redeem cannot farm the slice: a
+round trip pays 20 bp of notional in fees (10 bp mint
++ 10 bp redeem; US$ 2,000 on US$ 1,000,000) and
+recaptures at most 8 bp (the 4 bp LP slice of each
+leg; US$ 800), and that only as sole LP -- net
+negative before stability and other costs.
+
+**Design (implementation vote: the composed variant).**
+State lives only in `composed.py` -- `insurance.py`
+learns no shares, `amm.py` learns no sats. Per
+currency: a sats-per-share index at scale 10^18,
+reward debt / settled / paid per known holder (the
+genesis holder and every depositor, surviving a full
+exit). Every mint/redeem applied through the composed
+keeper -- direct, or a backstop swap's redeem and
+mint legs -- credits the increment
+`split(credited_after).lp - split(credited_before).lp`
+of that currency's unallocated half to the index over
+the open pool's `total_shares`, locked genesis shares
+included, their portion stranded as in the swap fees.
+With no open pool containing the currency (pre-pool
+or out-of-pair), the increment goes to an exact
+unattributed bucket per currency: never
+retro-attributed, never blocking the mint/redeem,
+never attributed to another pair. `open_pool`
+registers the genesis holder at zero debt;
+`deposit_pool`/`withdraw_pool` settle pending accrual
+before adjusting debt, mirroring `amm.py`, so a late
+depositor earns zero of the past and an exited holder
+keeps the claim. No existing journal entry changes
+shape and the attribution state is never serialized:
+replay recomputes index/debt/settled/paid in journal
+order from the insurance `mint_fee`/`redeem` slices
+and bound genesis/deposit/withdraw slices each
+composed entry tiles. Payout is
+`claim_unallocated_lp_for(holder, currency)`: the
+holder's whole claimable, no amount argument,
+unknown/malformed holder, unknown currency or zero
+claimable refusing whole and journaling nothing,
+through an internal partial claim in `insurance.py`
+validating `0 < amount <= claimable` in the unchanged
+`unallocated_lp_claim` shape (a legacy full-slice
+claim, amount == claimable, stays valid). The caller
+receives no sats: claimable moves to that holder's
+paid ledger, the identity is a caller assertion, and
+real sats transfer awaits authenticated
+identity/rollup (risk vote; keeper/HP precedent).
+The collective `claim_unallocated_lp(currency)` is
+restricted to the exact unattributed bucket only: it
+never sweeps a holder's claimable, and never the
+locked-genesis/index-dust residual, because index
+dust can still attribute to holders on later flow --
+sweeping it would pay the same sats twice. With no
+pool ever opened the bucket is the whole outstanding
+slice, so the legacy collective claim is unchanged
+there. Conservation per currency is exact: cumulative
+LP allocation == holder paid total + holder claimable
+total + unattributed (exact bucket + locked-genesis/
+index-dust residual) + collective paid; equivalently
+the insurance outstanding slice == holder claimable
+total + unattributed.
+
+**Votes.** Unanimous (3-0).
+
+- **Risk.** Snapshot-at-claim pays whoever holds
+  shares at an arbitrary instant, not whoever carried
+  the pool while the flow accrued: a 9x flash deposit
+  captures 90% and an exited LP gets 0, so the slice
+  becomes a timing game around claim events. The
+  accumulator pays for shares held at each fee event,
+  which is the risk actually borne. Its honest limit
+  is payout identity: a claim moves claimable to a
+  named holder's paid ledger and the caller receives
+  nothing, because nothing here authenticates the
+  holder; real sats transfer waits for authenticated
+  identity/rollup, exactly as keeper/HP claims do.
+- **Fund economics.** The slice is 0.80% of the 2.80%
+  LP APR in the section 8 scenario -- too large to
+  leave collective: realized APR stays 2.00% and the
+  just-in-time premium grows with the unattributed
+  balance. Attribution at the event makes the full
+  2.80% earnable by the holders present for the flow,
+  and wash flow cannot farm it (20 bp paid, at most
+  8 bp recaptured). Pre-pool flow belongs to no
+  holder who was not there; the exact bucket keeps it
+  visible and sweepable without inventing recipients.
+- **Implementation.** The composed variant keeps each
+  module ignorant of the other's domain and reuses
+  proven shapes: `amm.py`'s accumulator discipline
+  (settle before share changes, sub-sat remainder in
+  the debt), `insurance.py`'s claim entry (partial
+  amounts in the same shape), and derived-state replay
+  (no serialized attribution, no existing entry shape
+  changed, forged claim amounts fail rechained). The
+  one deliberate restriction is the collective claim:
+  sweeping the locked-genesis/index-dust residual is
+  unsafe while dust can still attribute, so only the
+  exact bucket sweeps and the residual strands, as
+  the swap-fee genesis portion already does.
+
+**Honest limits and reopening gates.** Holder
+identity is unauthenticated and no sats move to the
+caller; authorization and cadence for holder and
+collective claims are unspecified; pre-pool and
+out-of-pair increments are never retro-attributed;
+the locked-genesis/index-dust residual is stranded
+and swept by nobody (revisit only with a proof that
+no part of it can still attribute, or a genesis
+holder named at open); a legacy journal that opened a
+pool, accrued holder-attributed flow by this
+derivation and then swept the whole slice
+collectively no longer loads composed -- the amount
+is not the exact bucket -- rather than double-paying
+holders (the insurance journal alone still loads, and
+legacy no-pool journals replay identical, collective
+claim included). Flow that never used the pool is
+still paid to pool holders: that is the section 8
+split as decided, recorded with its objection, and
+this decision attributes it, it does not re-decide
+it. Reopening the split at the fund target remains
+section 8 governance.
+
+**Implemented with the decision.** `composed.py`
+(derived `_UnallocatedLpAttribution`, hooks on
+mint/redeem/backstop legs and open/deposit/withdraw,
+`claim_unallocated_lp_for`, the restricted collective
+claim, claimable/paid/holders/unattributed/collective
+accessors, replay checks), `insurance.py` (internal
+partial claim, same journal shape), the measurement
+in `simulate.py` with literal asserts, and
+hand-computed tests (two equal holders split a 44-sat
+increment 21/21 with 2 sats of dust; late depositor
+0 of the past; exit keeps 21; locked genesis strands
+23; pre-pool bucket 44 swept collectively while the
+holder's 44 and 1 dust sat stay). Emulation only: no
+token, no deployment, no real funds.

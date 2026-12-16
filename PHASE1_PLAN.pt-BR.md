@@ -2803,6 +2803,71 @@ escala (verificado no `simulate.py`); só os valores mudam.
   soma hipotética de face, meta ainda não atingida)
   passam, a suíte completa do protótipo passa
   (609 testes) e o `simulate.py` sai com 0.
+- Atribuição da fatia do LP da metade sem destinação
+  da Fase 2 decidida e implementada (2026-12-16,
+  enquanto as rolagens on-chain do WP6 esperam o
+  vencimento de 2026-12-22): o conselho decidiu
+  (DECISIONS.md seção 13, 3-0) que a fatia do LP da
+  metade sem destinação de mint/redeem (80% de 5 bp =
+  4 bp do nocional; US$ 8.000/ano = 0,80% APR de
+  2,80% total no cenário da seção 8) é atribuída por
+  um acumulador fee-per-share em sats no evento de
+  mint/redeem, rejeitando snapshot no claim (um
+  depósito flash de 9x captura 90% da fatia acumulada,
+  um LP que saiu recebe 0) e coletivo até o rollup
+  (APR realizado de 2,00%, prêmio just-in-time
+  crescendo); wash mint/redeem paga 20 bp para
+  recapturar no máximo 8 bp. Implementado como estado
+  derivado só no `composed.py` (o `insurance.py` não
+  aprende shares, o `amm.py` não aprende sats): índice
+  sats-por-share por moeda em escala 10^18, dívida de
+  recompensa/liquidado/pago por detentor conhecido
+  (gênese mais depositantes, sobrevivendo à saída
+  total), incrementos creditados em mint/redeem direto
+  e nas pernas do backstop sobre o total de shares com
+  a gênese travada stranded, incrementos pré-pool/fora
+  do par para um bucket exato não atribuído nunca
+  retro-atribuído, depósito/saque liquidando antes do
+  ajuste da dívida para um depositante tardio ganhar
+  zero do passado. O
+  `claim_unallocated_lp_for(holder, currency)`
+  reivindica todo o reivindicável do detentor pelo
+  claim parcial interno do `insurance.py`
+  (0 < valor <= reivindicável, shape de journal
+  inalterado; valor integral legado válido), registrado
+  por fatia sob um kind novo; quem chama não recebe
+  sats -- o reivindicável se move para o livro-razão
+  de pagos do detentor, a identidade é uma afirmação
+  de quem chama, a transferência real espera identidade
+  autenticada/rollup. O coletivo
+  `claim_unallocated_lp(currency)` varre só o bucket
+  exato, nunca reivindicável de detentor e nunca o
+  resíduo gênese-travada/poeira do índice (a poeira
+  ainda pode se atribuir em fluxo futuro; varrê-la
+  pagaria em dobro), e fica inalterado onde nenhuma
+  pool abriu. Conservação por moeda: alocação == pago
+  a detentores + reivindicável de detentores + não
+  atribuído + pago coletivo. Nenhuma entrada de
+  journal existente muda de shape e a atribuição nunca
+  é serializada: o replay a recalcula na ordem do
+  journal, valores de claim forjados falham mesmo com
+  hashes recalculados, journals legados sem pool
+  replayam idênticos, e uma varredura coletiva legada
+  da era da pool sobre accrual atribuído a detentores
+  não carrega mais no composed em vez de pagar em
+  dobro. Limites honestos: identidade não autenticada,
+  autorização/cadência não especificadas, resíduo
+  stranded, fluxo que nunca usou a pool ainda pago aos
+  detentores da pool pela seção 8 como decidida.
+  Restante: rolagens on-chain do WP6 no vencimento de
+  2026-12-22, imposição da cadência e a especificação
+  de quem paga o keeper. 17 novos testes
+  (unallocated_lp_attribution, literais calculados à
+  mão: dois detentores iguais dividem 44 sats 21/21
+  com 2 de poeira, depositante tardio 0 do passado,
+  saída mantém 21, gênese travada stranded 23, bucket
+  pré-pool 44) passam, a suíte completa do protótipo
+  passa (626 testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

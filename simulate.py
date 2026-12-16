@@ -2098,3 +2098,79 @@ if __name__ == "__main__":
     print("  Decided (section 12): in-kind counts zero "
           "toward coverage/target, no conversion; spent "
           "only in kind in the same currency.")
+
+    # ================================================================
+    # Unallocated-half LP attribution: snapshot vs
+    # accumulator (DECISIONS.md section 13)
+    # The LP slice of the unallocated mint/redeem half
+    # is 80% of 5 bp = 4 bp of mint/redeem notional.
+    # Section 8 scenario: pool TVL US$ 1,000,000, mint
+    # plus redeem flow US$ 20,000,000/yr (10x supply
+    # each way), so the slice is US$ 8,000/yr = 0.80%
+    # APR on TVL, on top of 2.00% swap-fee LP APR:
+    # 2.80% total if attributed, 2.00% realized if it
+    # stays collective until a rollup. All figures are
+    # exact dollars/bps from those inputs; the asserts
+    # are hand-computed literals, not the prototype
+    # accumulator's formula.
+    # ================================================================
+    print("\n== Unallocated-half LP attribution "
+          "(DECISIONS.md section 13) ==")
+    ua_tvl = 1_000_000
+    ua_flow = 20_000_000
+    ua_slice_bps = 4
+    ua_slice = ua_flow * ua_slice_bps // 10_000
+    ua_apr_bps = ua_slice * 10_000 // ua_tvl
+    print(f"  TVL ${ua_tvl:,}, mint+redeem flow "
+          f"${ua_flow:,}/yr, LP slice {ua_slice_bps} bp "
+          f"= ${ua_slice:,}/yr = {ua_apr_bps} bp APR; "
+          f"swap LP APR 200 bp, total "
+          f"{200 + ua_apr_bps} bp attributed vs 200 bp "
+          "collective-until-rollup")
+    assert (ua_slice, ua_apr_bps) == (8_000, 80)
+    # Snapshot-at-claim: a flash deposit of 9x the pool
+    # just before the claim snapshot holds 9/10 of the
+    # shares and captures 90% of the accumulated slice;
+    # the incumbents who carried the pool all year
+    # split the remaining 10%, and an LP who exited
+    # before the snapshot gets 0.
+    ua_flash = 9 * ua_tvl
+    ua_flash_capture = ua_slice * ua_flash // (ua_tvl
+                                               + ua_flash)
+    ua_incumbent = ua_slice - ua_flash_capture
+    print(f"  snapshot claim: flash ${ua_flash:,} "
+          f"(9x pool) captures ${ua_flash_capture:,} "
+          f"(90%) of the ${ua_slice:,} accumulated; "
+          f"incumbents ${ua_incumbent:,}, exited LP $0")
+    assert (ua_flash_capture, ua_incumbent) == (7_200, 800)
+    # Fee-per-share accumulator at the event (decided):
+    # the same flash deposit after the flow accrued is
+    # charged reward debt at the current index, so its
+    # claimable from the past is exactly 0 and the
+    # incumbents keep the whole accumulated slice; it
+    # earns only flow while its capital is actually in.
+    ua_flash_past = 0
+    print(f"  accumulator: late/flash deposit claimable "
+          f"from past flow ${ua_flash_past}, incumbents "
+          f"keep ${ua_slice:,}; no snapshot to capture")
+    assert ua_flash_past == 0
+    # Wash mint/redeem cannot farm the slice: a round
+    # trip pays 10 bp mint + 10 bp redeem = 20 bp of
+    # notional, and recaptures at most the 4 bp LP
+    # slice of each leg = 8 bp, and that only as the
+    # sole LP (share s recaptures 8s bp). Net is
+    # negative before stability and other costs.
+    ua_wash_notional = 1_000_000
+    ua_wash_fees = ua_wash_notional * 20 // 10_000
+    ua_wash_recapture_max = ua_wash_notional * 8 // 10_000
+    ua_wash_net = ua_wash_recapture_max - ua_wash_fees
+    print(f"  wash round trip ${ua_wash_notional:,}: "
+          f"fees 20 bp = ${ua_wash_fees:,}, max LP "
+          f"recapture 8 bp = ${ua_wash_recapture_max:,} "
+          f"(sole LP), net ${ua_wash_net:,}")
+    assert (ua_wash_fees, ua_wash_recapture_max,
+            ua_wash_net) == (2_000, 800, -1_200)
+    print("  Decided (section 13): fee-per-share "
+          "accumulator in sats at the mint/redeem event; "
+          "snapshot-at-claim and collective-until-rollup "
+          "rejected.")

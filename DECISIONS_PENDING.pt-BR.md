@@ -429,22 +429,47 @@ afirmação registrada de quem chama, não autenticada:
 quem pode disparar o claim de um hedge provider e o
 que prova a identidade continuam não especificados). A
 fatia do LP da metade sem destinação
-das taxas de mint/redeem agora também pode ser
-reivindicada para fora do accrual para um livro-razão
-coletivo de pagos (`claim_unallocated_lp` do
-`insurance.py`, exposto pelo `composed.py` registrado
-por fatia como o `draw`: a divisão decidida 80/20/0 da
-metade sem destinação acumulada já creditada menos o
-total já pago se move para `unallocated_lp_paid_sats`,
-alocação == reivindicável + pago, a divisão em aberto
-somando exatamente o saldo sem destinação qualquer que
-seja a ordem dos claims, quem chama não recebe nada e
-não existe argumento de valor, então nenhum claim
-parcial, cadência ou política de pagamento é inventado
-e nada é distribuído aos detentores da pool; claims de
-moeda desconhecida e com nada a reivindicar recusam
-inteiros e um claim em bypass falha no replay do
-composed). Dimensionar esse saldo em espécie contra a
+das taxas de mint/redeem agora também é atribuída a
+detentores individuais da pool e reivindicável por
+detentor (DECISIONS.md seção 13, conselho interno
+2026-12-16, 3-0: um acumulador fee-per-share em sats
+só no `composed.py` -- o `insurance.py` não aprende
+shares, o `amm.py` não aprende sats -- credita cada
+detentor conhecido no evento de mint/redeem, direto ou
+perna do backstop, sobre o total de shares com a
+gênese travada stranded; incrementos pré-pool/fora do
+par vão para um bucket exato não atribuído, nunca
+retro-atribuídos; depósito/saque liquidam antes de
+ajustar a dívida de recompensa, então um depositante
+tardio ganha zero do passado e um detentor que saiu
+mantém o claim; snapshot no claim -- um depósito
+flash de 9x a pool capturando 90% da fatia acumulada
+de US$ 8.000/ano no cenário da seção 8, LPs que
+saíram com 0 -- e coletivo até o rollup -- APR de LP
+realizado de 2,00% de 2,80%, prêmio just-in-time
+crescendo -- foram rejeitados, e wash mint/redeem
+paga 20 bp para recapturar no máximo 8 bp. O
+`claim_unallocated_lp_for(holder, currency)`
+reivindica todo o reivindicável do detentor pelo
+claim parcial interno do `insurance.py` no shape de
+journal inalterado, registrado por fatia; quem chama
+não recebe sats, o reivindicável se move para o
+livro-razão de pagos do detentor, e a identidade é
+uma afirmação de quem chama até identidade
+autenticada/rollup. O coletivo
+`claim_unallocated_lp(currency)` é restrito só ao
+bucket exato não atribuído -- nunca reivindicável de
+detentor, nunca o resíduo gênese-travada/poeira do
+índice, que ainda pode se atribuir em fluxo futuro e
+fica stranded; sem pool aberta, o bucket é toda a
+fatia em aberto e o claim coletivo legado fica
+inalterado. Conservação por moeda: alocação == pago
+a detentores + reivindicável de detentores + não
+atribuído + pago coletivo. Claims de detentor
+desconhecido/malformado, moeda desconhecida e com
+nada a reivindicar recusam inteiros, e um claim
+forjado ou em bypass falha no replay do composed
+mesmo com hashes recalculados). Dimensionar esse saldo em espécie contra a
 oferta agora também está desenhado e implementado só
 como reporting (`in_kind_coverage_bps` do
 `insurance.py` -- centavos contra centavos da mesma
@@ -515,14 +540,19 @@ claim desse hedge provider (a identidade é uma
 afirmação de quem chama, liquidações registradas sem
 uma continuam não atribuídas e reivindicáveis só como
 tal, e a autorização e a cadência desse claim também
-não estão especificadas); e atribuir a fatia agrupada
-do LP da metade sem destinação a LPs individuais
-(nenhum LP
-individual é registrado contra o fluxo de mint/redeem,
-e a quais LPs pertence o fluxo que nunca usou a pool
-continua a objeção em aberto registrada, então o
-livro-razão de pagos é coletivo -- a autorização e a
-cadência desse claim também não estão especificadas).
+não estão especificadas); e autenticar a identidade
+do detentor da pool agora registrada por claim da
+fatia do LP sem destinação e autorizar o claim desse
+detentor (a atribuição em si está decidida,
+DECISIONS.md seção 13; a identidade é uma afirmação
+de quem chama, quem chama não recebe sats, a
+transferência real espera identidade
+autenticada/rollup, e a autorização e a cadência
+desse claim também não estão especificadas; o fluxo
+que nunca usou a pool é pago aos detentores da pool
+pela divisão da seção 8 como decidida, com sua
+objeção registrada -- a seção 13 atribui, não
+re-decide).
 A política de conversão/contagem em espécie agora está
 decidida (DECISIONS.md seção 12, conselho interno
 2026-12-16: centavos em espécie contam ZERO para

@@ -20,14 +20,17 @@
 #
 # - mint, redeem, manual roll, accrue, draw,
 #   draw_in_kind, claim_unallocated_insurance,
-#   claim_unallocated_lp, claim_keeper_fees and
-#   claim_hp_fees go through the insurance keeper (fees
-#   routed, stability accrued, settled at redeem,
-#   carried at roll, in-kind cents drawn only in the
-#   same currency, the insurance slice of the
-#   unallocated mint/redeem half claimed into that
-#   currency's fund, the LP slice of that half claimed
-#   out of accrual into the collective LP-paid ledger,
+#   claim_unallocated_lp, claim_unallocated_lp_for,
+#   claim_keeper_fees and claim_hp_fees go through the
+#   insurance keeper (fees routed, stability accrued,
+#   settled at redeem, carried at roll, in-kind cents
+#   drawn only in the same currency, the insurance
+#   slice of the unallocated mint/redeem half claimed
+#   into that currency's fund, the LP slice of that
+#   half attributed to individual pool holders here
+#   and claimed per holder -- or, collectively, only
+#   its exact pre-pool/out-of-pair bucket -- out of
+#   accrual into the LP-paid ledger (below),
 #   the accrued roll-fee keeper remainder claimed out
 #   of accrual into the executing keeper's paid bucket
 #   (roll/step record the optional keeper_id; a claim
@@ -208,6 +211,72 @@
 #   clean-start (its genesis entry only); adopting a
 #   ladder with evidence already recorded is refused,
 #   like a mid-life pool or forwards book.
+#
+# Individual attribution of the unallocated-half LP
+# slice (DECISIONS.md section 13, council 3-0) is
+# derived state in this module only -- insurance.py
+# learns no shares, amm.py learns no sats. Per currency
+# a fee-per-share index in sats (scale 10^18, mirroring
+# amm.py) plus reward debt / settled / paid per known
+# holder (the genesis holder and every depositor,
+# surviving a full exit). Every mint/redeem applied
+# through here -- direct, or a backstop swap's redeem
+# and mint legs -- credits the LP-slice increment
+# split(credited_after).lp - split(credited_before).lp
+# of that currency's unallocated half to the index over
+# the open pool's total_shares (locked genesis shares
+# included, their portion stranded like the swap-fee
+# genesis portion), when the pool is open and contains
+# the currency; with no open pool, or a currency
+# outside the pair, the increment goes to an exact
+# unattributed bucket per currency, never
+# retro-attributed, never blocking the mint/redeem and
+# never attributed to another pair. open_pool registers
+# the genesis holder at zero debt; deposit_pool and
+# withdraw_pool settle pending accrual before adjusting
+# the debt for the share change, mirroring amm.py, so a
+# late depositor earns zero of the past (no snapshot
+# capture) and an exited holder keeps the claim.
+# claim_unallocated_lp_for(holder, currency) claims
+# that holder's whole claimable for the currency (no
+# amount argument; unknown/malformed holder, unknown
+# currency or zero claimable refuses whole, journaling
+# nothing) through insurance.py's internal partial
+# claim, journaled here as claim_unallocated_lp_for by
+# slice; the caller receives no sats -- claimable
+# moves to that holder's paid ledger, the identity is a
+# caller assertion, and real sats transfer awaits
+# authenticated identity/rollup (keeper/hp precedent).
+# The collective claim_unallocated_lp(currency) is
+# restricted to the exact unattributed bucket
+# (pre-pool/out-of-pair increments only): it never
+# sweeps a holder's claimable, and never the
+# locked-genesis/index-dust residual, because index
+# dust can still attribute to holders on later flow --
+# sweeping it would pay the same sats twice. With no
+# pool ever opened the exact bucket is the whole
+# outstanding slice, so the legacy collective claim is
+# unchanged there. Conservation per currency, exact:
+# cumulative LP allocation == holder paid total +
+# holder claimable total + unattributed (exact bucket
+# + locked-genesis/index-dust residual) + collective
+# paid; equivalently the insurance outstanding slice ==
+# holder claimable total + unattributed. The index,
+# debt, settled, paid and buckets are never serialized
+# and no existing journal entry changes shape: replay
+# recomputes them in journal order from the insurance
+# mint_fee/redeem slices and bound genesis/deposit/
+# withdraw slices each composed entry tiles, and a
+# claim entry whose amount is not the derived holder
+# claimable (or exact bucket, collectively) at that
+# point fails load even rechained. A legacy journal
+# with no pool replays identical, its collective claim
+# included; a legacy journal that opened a pool,
+# attributed flow to holders by this derivation and
+# then swept the whole slice collectively no longer
+# loads composed -- the sweep amount is not the exact
+# bucket -- rather than double-paying holders (the
+# insurance journal alone still loads; honest limits).
 #
 # The full lifecycle is: open vaults through keeper.engine,
 # mint through here, watch the minted vault, step check
@@ -419,14 +488,23 @@
 # identity is an unauthenticated caller assertion and
 # authorization and cadence for the claim are not
 # designed, the LP slice of the unallocated
-# mint/redeem half is claimable out of accrual
-# (claim_unallocated_lp) into the collective LP-paid
-# ledger but individual-LP attribution, authorization
-# and cadence are not designed (the accrual is pooled
-# per currency, no individual LP is recorded against
-# mint/redeem flow, and which LPs flow that never used
-# the pool belongs to remains the recorded open
-# objection; nothing is distributed to pool holders),
+# mint/redeem half is attributed to individual pool
+# holders by the fee-per-share accumulator above
+# (DECISIONS.md section 13) and claimable per holder
+# (claim_unallocated_lp_for) or, collectively, only
+# its exact pre-pool/out-of-pair bucket
+# (claim_unallocated_lp), but the holder identity is
+# an unauthenticated caller assertion, the caller
+# receives no sats (claimable moves to the holder's
+# paid ledger; real transfer awaits authenticated
+# identity/rollup), authorization and cadence for
+# the claims are not designed, flow before the pool
+# opens or outside the pair is never retro-attributed
+# to later holders, the locked-genesis/index-dust
+# residual is stranded and swept by nobody, and a
+# legacy pool-era journal whose collective claim swept
+# holder-attributed accrual no longer loads composed
+# (above),
 # and no pool closure,
 # roll/keeper fee, premium model or forward-points model
 # is invented; the breaker swap/deposit pause is the
@@ -511,6 +589,15 @@ _BASE_FIELDS = {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "unallocated_balance_after",
         "lp_paid_after", "entry_hash"} | _RANGES,
+    # New kind for the individual holder claim
+    # (DECISIONS.md section 13); every pre-existing kind
+    # keeps its exact shape, the collective claim above
+    # included.
+    "claim_unallocated_lp_for": {
+        "seq", "prev_hash", "kind", "holder", "currency",
+        "amount_sats", "unallocated_balance_after",
+        "lp_paid_after", "holder_paid_after",
+        "entry_hash"} | _RANGES,
     "claim_keeper_fees": {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "keeper_claimable_balance_after",
@@ -767,6 +854,270 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+class _UnallocatedLpAttribution:
+    """Derived individual attribution of the LP slice of
+    the unallocated mint/redeem half (DECISIONS.md
+    section 13; module header). State lives only here:
+    per currency a fee-per-share index in sats (scale
+    amm.LP_FEE_PER_SHARE_SCALE = 10^18), the cumulative
+    unallocated half credited and LP allocation, the
+    exact unattributed bucket (pre-pool/out-of-pair
+    increments) and collective paid; per known holder
+    (genesis holder, every depositor, surviving a full
+    exit) reward debt / settled claimable / paid per
+    pair currency, mirroring amm.py's swap-fee claim.
+    Never serialized: live transitions and journal
+    replay feed the same methods from the same slices
+    (insurance mint_fee/redeem, bound genesis/deposit/
+    withdraw), so the derived state recomputes in
+    journal order and a claim amount that is not the
+    derived claimable at that point fails replay."""
+
+    def __init__(self):
+        self._opened = False
+        self._pair = None
+        self._total_shares = 0
+        self._locked_shares = 0
+        self._shares = {}
+        self._holders = {}
+        self._currencies = {}
+
+    # -- derived-state transitions (live and replay) ----
+
+    def _currency_state(self, currency):
+        return self._currencies.setdefault(currency, {
+            "index": 0, "credited_half_sats": 0,
+            "allocation_sats": 0,
+            "exact_unattributed_sats": 0,
+            "collective_paid_sats": 0})
+
+    @staticmethod
+    def _fresh_holder_state():
+        return {"settled_sats": 0, "reward_debt": 0,
+                "paid_sats": 0}
+
+    def open_pool(self, base_currency, quote_currency,
+                  genesis_lp_holder, genesis_shares):
+        if self._opened:
+            raise ComposedError(
+                "stored genesis after the pool already "
+                "opened; unallocated-LP attribution cannot "
+                "register a second genesis")
+        self._opened = True
+        self._pair = (base_currency, quote_currency)
+        self._total_shares = genesis_shares
+        self._locked_shares = genesis_shares \
+            if genesis_lp_holder is None else 0
+        if genesis_lp_holder is not None:
+            # Genesis debt is zero: the index is still
+            # zero, because every increment before the
+            # pool opened went to the exact bucket.
+            self._shares[genesis_lp_holder] = genesis_shares
+            self._holders[genesis_lp_holder] = {
+                currency: self._fresh_holder_state()
+                for currency in self._pair}
+
+    def deposit(self, holder, shares_minted):
+        if holder not in self._holders:
+            self._holders[holder] = {
+                currency: self._fresh_holder_state()
+                for currency in self._pair}
+            self._shares.setdefault(holder, 0)
+        # Settle pending accrual on the old shares (a
+        # first-time depositor starts empty, earning zero
+        # of the past), then charge the reward debt for
+        # the minted shares at the current index.
+        for currency in self._pair:
+            self._settle(holder, currency)
+            self._holders[holder][currency]["reward_debt"] \
+                += shares_minted \
+                * self._currency_state(currency)["index"]
+        self._shares[holder] += shares_minted
+        self._total_shares += shares_minted
+
+    def withdraw(self, holder, shares):
+        if holder not in self._holders:
+            raise ComposedError(
+                f"stored withdraw names LP holder "
+                f"{holder!r} the attribution never knew")
+        # Settle pending accrual on the pre-burn shares
+        # into the settled balance (kept even on a full
+        # exit, claimable afterwards), then release the
+        # reward debt of the burned shares.
+        for currency in self._pair:
+            self._settle(holder, currency)
+            self._holders[holder][currency]["reward_debt"] \
+                -= shares \
+                * self._currency_state(currency)["index"]
+        self._shares[holder] -= shares
+        self._total_shares -= shares
+
+    def credit_unallocated(self, currency,
+                           unallocated_sats):
+        """Credit one applied mint/redeem event's
+        unallocated half: the LP-slice increment of the
+        cumulative split goes to the fee-per-share index
+        over total_shares (locked genesis included) when
+        the pool is open and contains the currency, else
+        to the exact unattributed bucket -- never
+        retro-attributed, never another pair's pool."""
+        state = self._currency_state(currency)
+        before = state["credited_half_sats"]
+        after = before + unallocated_sats
+        delta_lp = (amm.split_fee_amount(after)["lp"]
+                    - amm.split_fee_amount(before)["lp"])
+        state["credited_half_sats"] = after
+        state["allocation_sats"] += delta_lp
+        if not delta_lp:
+            return
+        if not self._opened or currency not in self._pair:
+            state["exact_unattributed_sats"] += delta_lp
+        else:
+            state["index"] += delta_lp \
+                * amm.LP_FEE_PER_SHARE_SCALE \
+                // self._total_shares
+
+    def apply_insurance_slice(self, slice_):
+        for sub in slice_:
+            if sub["kind"] in ("mint_fee", "redeem"):
+                self.credit_unallocated(
+                    sub["currency"], sub["unallocated_sats"])
+
+    def apply_bound_slice(self, slice_):
+        for sub in slice_:
+            if sub["kind"] == "genesis":
+                self.open_pool(
+                    sub["base_currency"],
+                    sub["quote_currency"],
+                    sub["genesis_lp_holder"],
+                    sub["genesis_shares"])
+            elif sub["kind"] == "deposit":
+                self.deposit(sub["holder"],
+                             sub["shares_minted"])
+            elif sub["kind"] == "withdraw":
+                self.withdraw(sub["holder"], sub["shares"])
+
+    def apply_claim_for(self, holder, currency, amount):
+        """Move a holder's whole claimable to their paid
+        ledger; the caller (live claim or replay check)
+        has already validated amount == claimable > 0."""
+        self._settle(holder, currency)
+        state = self._holders[holder][currency]
+        if state["settled_sats"] != amount:
+            raise ComposedError(
+                f"unallocated LP claim of {amount} sats "
+                f"for holder {holder!r} in {currency} is "
+                f"not the derived claimable "
+                f"{state['settled_sats']}")
+        state["settled_sats"] = 0
+        state["paid_sats"] += amount
+        return state["paid_sats"]
+
+    def apply_collective(self, currency, amount):
+        """Sweep the exact unattributed bucket; the
+        caller has validated amount == that bucket."""
+        state = self._currency_state(currency)
+        if amount != state["exact_unattributed_sats"]:
+            raise ComposedError(
+                f"collective unallocated LP claim of "
+                f"{amount} sats in {currency} is not the "
+                f"exact unattributed bucket "
+                f"{state['exact_unattributed_sats']}")
+        state["exact_unattributed_sats"] = 0
+        state["collective_paid_sats"] += amount
+
+    # -- reporting ---------------------------------------
+
+    @staticmethod
+    def _require_holder_name(holder):
+        if not isinstance(holder, str) or not holder:
+            raise ComposedError(
+                "holder is not a non-empty string; "
+                "refusing before booking or journaling "
+                "anything")
+
+    def _require_known_holder(self, holder):
+        self._require_holder_name(holder)
+        if holder not in self._holders:
+            raise ComposedError(
+                f"unknown unallocated LP holder "
+                f"{holder!r}: not the genesis holder and "
+                "never deposited")
+
+    def known_holders(self):
+        """Sorted holders the attribution knows: the
+        genesis holder and every depositor, exited
+        holders included."""
+        return tuple(sorted(self._holders))
+
+    def _pending(self, holder, currency):
+        state = self._holders.get(holder, {}).get(currency)
+        if state is None:
+            return 0
+        index = self._currencies.get(currency, {}).get(
+            "index", 0)
+        return (self._shares.get(holder, 0) * index
+                - state["reward_debt"]) \
+            // amm.LP_FEE_PER_SHARE_SCALE
+
+    def _settle(self, holder, currency):
+        pending = self._pending(holder, currency)
+        state = self._holders[holder][currency]
+        state["settled_sats"] += pending
+        # Charge only the whole sats settled; the sub-sat
+        # remainder stays in the debt and carries toward
+        # the next sat, as in amm.py.
+        state["reward_debt"] += pending \
+            * amm.LP_FEE_PER_SHARE_SCALE
+
+    def claimable(self, holder, currency):
+        self._require_known_holder(holder)
+        state = self._holders[holder].get(currency)
+        settled = state["settled_sats"] if state else 0
+        return settled + self._pending(holder, currency)
+
+    def paid(self, holder, currency):
+        self._require_known_holder(holder)
+        state = self._holders[holder].get(currency)
+        return state["paid_sats"] if state else 0
+
+    def claimable_total(self, currency):
+        return sum(self.claimable(holder, currency)
+                   for holder in self._holders)
+
+    def paid_total(self, currency):
+        return sum(self.paid(holder, currency)
+                   for holder in self._holders)
+
+    def allocation(self, currency):
+        return self._currency_state(
+            currency)["allocation_sats"]
+
+    def collective_claimable(self, currency):
+        """The exact unattributed bucket: what the
+        collective claim sweeps, and nothing else."""
+        return self._currency_state(
+            currency)["exact_unattributed_sats"]
+
+    def collective_paid(self, currency):
+        return self._currency_state(
+            currency)["collective_paid_sats"]
+
+    def unattributed(self, currency):
+        """LP outstanding not claimable by any known
+        holder: the exact bucket plus the
+        locked-genesis/index-dust residual, so allocation
+        == paid total + claimable total + unattributed +
+        collective paid per currency (module header).
+        Reporting only beyond the exact bucket: the
+        residual is stranded and swept by nobody, because
+        index dust can still attribute on later flow."""
+        return (self.allocation(currency)
+                - self.collective_paid(currency)
+                - self.paid_total(currency)
+                - self.claimable_total(currency))
+
+
 class ComposedKeeper:
     """Insurance + auto-roll (+ router, when a bound pool is
     handed in; + forwards book, when one is handed in;
@@ -775,7 +1126,8 @@ class ComposedKeeper:
     keeper.engine, then mint, watch, unwatch, step,
     redeem, roll, accrue, draw, draw_in_kind,
     claim_unallocated_insurance, claim_unallocated_lp,
-    claim_keeper_fees, claim_hp_fees, swap and the forward
+    claim_unallocated_lp_for, claim_keeper_fees,
+    claim_hp_fees, swap and the forward
     operations through here so no keeper bypasses
     another."""
 
@@ -812,6 +1164,10 @@ class ComposedKeeper:
         self._pending_hp_id = None
         self._pending_cap_facts = None
         self._trial_keeper = None
+        # Derived individual attribution of the
+        # unallocated-half LP slice (section 13, header):
+        # never serialized, recomputed on replay.
+        self._unallocated_lp = _UnallocatedLpAttribution()
         self._autoroll = autoroll.AutoRollKeeper(
             eng, roll_fn=self._roll_via_insurance)
         if forward_book is not None:
@@ -1249,17 +1605,79 @@ class ComposedKeeper:
 
     def unallocated_lp_claimable_sats(self, currency):
         """LP slice of the unallocated half not yet
-        claimed out of accrual (insurance.py)."""
+        claimed out of accrual (insurance.py outstanding
+        slice): holder claimable total plus unattributed
+        (section 13; header)."""
         return self._report(
             self._insurance
             .unallocated_lp_claimable_sats, currency)
 
     def unallocated_lp_paid_sats(self, currency):
         """Cumulative LP slice of the unallocated half
-        claimed out of accrual (insurance.py collective
-        ledger)."""
+        claimed out of accrual (insurance.py ledger):
+        holder paid total plus collective paid
+        (section 13; header)."""
         return self._report(
             self._insurance.unallocated_lp_paid_sats,
+            currency)
+
+    def unallocated_lp_holders(self):
+        """Sorted holders the unallocated-LP attribution
+        knows: the genesis holder and every depositor,
+        exited holders included (section 13). Reporting
+        only."""
+        return self._unallocated_lp.known_holders()
+
+    def unallocated_lp_claimable_sats_for(self, currency,
+                                          holder):
+        """One holder's claimable LP slice of the
+        unallocated half for the currency, settled plus
+        pending accrual (section 13). An unknown or
+        malformed holder, or an unknown currency, raises
+        ComposedError, mutating nothing."""
+        self._report(self._insurance.balances, currency)
+        return self._unallocated_lp.claimable(holder,
+                                              currency)
+
+    def unallocated_lp_paid_sats_for(self, currency,
+                                     holder):
+        """Cumulative LP slice of the unallocated half
+        claimed into one holder's paid ledger for the
+        currency (section 13; the caller received no
+        sats). Unknown/malformed holder or unknown
+        currency raises ComposedError."""
+        self._report(self._insurance.balances, currency)
+        return self._unallocated_lp.paid(holder, currency)
+
+    def unallocated_lp_claimable_total_sats(self,
+                                            currency):
+        """Sum of every known holder's claimable LP slice
+        of the unallocated half for the currency, exited
+        holders included (section 13). Reporting only:
+        outstanding == claimable total + unattributed."""
+        self._report(self._insurance.balances, currency)
+        return self._unallocated_lp.claimable_total(
+            currency)
+
+    def unallocated_lp_unattributed_sats(self, currency):
+        """LP slice outstanding not claimable by any
+        known holder for the currency: the exact
+        pre-pool/out-of-pair bucket plus the
+        locked-genesis/index-dust residual (section 13).
+        Reporting only; only the exact bucket below is
+        sweepable, the residual is stranded."""
+        self._report(self._insurance.balances, currency)
+        return self._unallocated_lp.unattributed(currency)
+
+    def unallocated_lp_collective_claimable_sats(
+            self, currency):
+        """The exact unattributed bucket for the
+        currency -- pre-pool/out-of-pair LP increments
+        not yet swept, which is all the collective
+        claim_unallocated_lp moves (section 13).
+        Reporting only."""
+        self._report(self._insurance.balances, currency)
+        return self._unallocated_lp.collective_claimable(
             currency)
 
     def keeper_claimable_sats(self, currency):
@@ -1502,6 +1920,11 @@ class ComposedKeeper:
         result = self._call(self._insurance.mint, vault_id, rnd,
                             stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
+        # Attribute the applied mint's LP-slice increment
+        # (section 13; a refused mint journals no
+        # mint_fee and attributes nothing).
+        self._unallocated_lp.apply_insurance_slice(
+            self._insurance.journal[before[0]:])
         body = {
             "kind": "mint", "vault_id": vault_id,
             "round_hash": round_hash,
@@ -1676,6 +2099,11 @@ class ComposedKeeper:
             stress_fired=stress_fired,
             breaker_active=breaker_active, now=now,
             rate_bps=rate_bps, hp_id=hp_id)
+        # Attribute the applied redeem's LP-slice
+        # increment (section 13; a refused redeem leaves
+        # only its accrual, which attributes nothing).
+        self._unallocated_lp.apply_insurance_slice(
+            self._insurance.journal[before[0]:])
         self._append(before, {
             "kind": "redeem", "vault_id": vault_id,
             "round_hash": round_hash,
@@ -1800,20 +2228,53 @@ class ComposedKeeper:
         return entry
 
     def claim_unallocated_lp(self, currency):
-        """Claim the LP slice of the unallocated half of
-        mint/redeem fees out of accrual (insurance.py
-        claim_unallocated_lp), journaled here by slice
-        like draw. Refusals -- unknown currency, or
-        nothing claimable (no fees yet, or a second claim
-        with no new fees) -- raise ComposedError and
-        mutate and record nothing. The caller receives
-        nothing, so no caller authorization, cadence or
-        pay policy is invented and nothing is distributed
-        to pool holders; individual-LP attribution is not
-        modelled (insurance.py)."""
+        """Collectively claim the exact unattributed
+        bucket of the LP slice of the unallocated half
+        of mint/redeem fees (DECISIONS.md section 13;
+        header): only increments credited with no open
+        pool containing the currency (pre-pool or
+        out-of-pair), through insurance.py's internal
+        partial claim, journaled here by slice like draw
+        in the unchanged claim_unallocated_lp shape. It
+        never sweeps a holder's attributed claimable
+        (claim_unallocated_lp_for claims that per holder)
+        and never the locked-genesis/index-dust residual
+        (index dust can still attribute on later flow, so
+        sweeping it would pay the same sats twice; the
+        residual is stranded). With no pool ever opened
+        the bucket is the whole outstanding slice, so
+        the legacy collective claim is unchanged there.
+        Refusals -- unknown currency, or an empty bucket
+        (no pre-pool/out-of-pair fees, or a second claim
+        with no new such fees) -- raise ComposedError
+        and mutate and record nothing. The caller
+        receives nothing, so no caller authorization,
+        cadence or pay policy is invented."""
+        self._report(self._insurance.balances, currency)
+        amount = self._unallocated_lp.collective_claimable(
+            currency)
+        if amount == 0:
+            raise ComposedError(
+                f"no exact unattributed (pre-pool or "
+                f"out-of-pair) LP slice is claimable for "
+                f"{currency}; holder-attributed accrual is "
+                "claimed per holder by "
+                "claim_unallocated_lp_for and the "
+                "locked-genesis/index-dust residual is "
+                "stranded, so the collective claim sweeps "
+                "neither -- refusing the claim whole")
+        if amount > self.unallocated_lp_claimable_sats(
+                currency):
+            raise ComposedError(
+                f"exact unattributed LP bucket of {amount} "
+                f"sats exceeds the outstanding LP slice "
+                f"for {currency}; refusing the claim whole")
         before = self._lens()
         entry = self._call(
-            self._insurance.claim_unallocated_lp, currency)
+            self._insurance._claim_unallocated_lp_amount,
+            currency, amount)
+        self._unallocated_lp.apply_collective(currency,
+                                              amount)
         self._append(before, {
             "kind": "claim_unallocated_lp",
             "currency": currency,
@@ -1821,6 +2282,61 @@ class ComposedKeeper:
             "unallocated_balance_after":
                 entry["unallocated_balance_after"],
             "lp_paid_after": entry["lp_paid_after"]})
+        return entry
+
+    def claim_unallocated_lp_for(self, holder, currency):
+        """Claim one holder's whole claimable LP slice
+        of the unallocated half of mint/redeem fees for
+        the currency (DECISIONS.md section 13; header),
+        through insurance.py's internal partial claim,
+        journaled here by slice as
+        claim_unallocated_lp_for. No amount argument
+        exists: the claim is the holder's derived
+        claimable (settled plus pending fee-per-share
+        accrual), exactly. Refusals -- malformed or
+        unknown holder (not the genesis holder, never
+        deposited), unknown currency, or zero claimable
+        (no attributed flow yet, or a second claim with
+        no new flow) -- raise ComposedError and mutate
+        and record nothing. The caller receives no sats:
+        claimable moves to that holder's paid ledger
+        (unallocated_lp_paid_sats_for), the identity is
+        a caller assertion, and real sats transfer
+        awaits authenticated identity/rollup, so no
+        caller authorization, cadence or pay policy is
+        invented. Works after a full exit."""
+        self._unallocated_lp._require_holder_name(holder)
+        self._report(self._insurance.balances, currency)
+        amount = self._unallocated_lp.claimable(holder,
+                                                currency)
+        if amount == 0:
+            raise ComposedError(
+                f"no unallocated LP slice is claimable "
+                f"for holder {holder!r} in {currency}; "
+                "refusing the claim whole")
+        if amount > self.unallocated_lp_claimable_sats(
+                currency):
+            raise ComposedError(
+                f"holder {holder!r} claimable LP slice "
+                f"of {amount} sats exceeds the "
+                f"outstanding LP slice for {currency}; "
+                "refusing the claim whole")
+        before = self._lens()
+        entry = self._call(
+            self._insurance._claim_unallocated_lp_amount,
+            currency, amount)
+        holder_paid_after = \
+            self._unallocated_lp.apply_claim_for(
+                holder, currency, amount)
+        self._append(before, {
+            "kind": "claim_unallocated_lp_for",
+            "holder": holder,
+            "currency": currency,
+            "amount_sats": entry["amount_sats"],
+            "unallocated_balance_after":
+                entry["unallocated_balance_after"],
+            "lp_paid_after": entry["lp_paid_after"],
+            "holder_paid_after": holder_paid_after})
         return entry
 
     def claim_keeper_fees(self, currency, keeper_id=None):
@@ -1922,6 +2438,11 @@ class ComposedKeeper:
                 genesis_lp_holder=genesis_lp_holder, **terms)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
+        # Register the genesis holder at zero debt
+        # (section 13; a refused open journals no genesis
+        # and registers nothing).
+        self._unallocated_lp.apply_bound_slice(
+            bound.journal[before[3]:])
         self._append(before, {
             "kind": "pool_open", "round_hash": round_hash,
             "now": now, "stress_fired": stress_fired,
@@ -1981,6 +2502,10 @@ class ComposedKeeper:
                                    now=now)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
+        # Settle and charge the deposit's reward debt
+        # (section 13), mirroring amm.py.
+        self._unallocated_lp.apply_bound_slice(
+            bound.journal[before[3]:])
         self._append(before, {
             "kind": "pool_deposit", "holder": holder,
             "base_cents": base_cents,
@@ -2009,6 +2534,11 @@ class ComposedKeeper:
             result = bound.withdraw(holder, shares)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
+        # Settle the pre-burn accrual and release the
+        # burned shares' reward debt (section 13); the
+        # settled claim survives a full exit.
+        self._unallocated_lp.apply_bound_slice(
+            bound.journal[before[3]:])
         self._append(before, {
             "kind": "pool_withdraw", "holder": holder,
             "shares": shares,
@@ -2413,6 +2943,14 @@ class ComposedKeeper:
         finally:
             self._pending_hp_id = None
             self._pending_cap_facts = None
+        # Attribute an applied backstop's redeem and mint
+        # LP-slice increments in journal order (section
+        # 13). The trial legs ran on a trial keeper, an
+        # AMM swap routes nothing to insurance, and a
+        # refused leg journals at most its accrual, so
+        # only applied backstop legs attribute here.
+        self._unallocated_lp.apply_insurance_slice(
+            self._insurance.journal[before[0]:])
         quoted = result.quote
         stability = quoted.backstop_stability
         router_entry = result.entry
@@ -2770,6 +3308,8 @@ class ComposedKeeper:
         keeper._pending_hp_id = None
         keeper._pending_cap_facts = None
         keeper._trial_keeper = None
+        keeper._unallocated_lp = \
+            _UnallocatedLpAttribution()
         keeper._router = None
         keeper._forwards = None
         keeper._cap_ladder = None
@@ -2896,7 +3436,8 @@ class ComposedKeeper:
                         entry["successor_pin_seq"])
             elif entry.get("booking_seq") is not None:
                 referenced_bookings.append(entry["booking_seq"])
-            self._advance_state(slices, tracked, watched, pool)
+            self._advance_state(entry, slices, tracked,
+                                watched, pool)
             self._journal.append(entry)
         if cursors != {name: len(j)
                        for name, j in journals.items()}:
@@ -2978,8 +3519,29 @@ class ComposedKeeper:
             cursors[name] = after
         return slices
 
-    @staticmethod
-    def _advance_state(slices, tracked, watched, pool):
+    def _advance_state(self, entry, slices, tracked,
+                       watched, pool):
+        # Derived unallocated-LP attribution (section 13):
+        # the same slice transitions the live path fed,
+        # in journal order -- bound genesis/deposit/
+        # withdraw, insurance mint_fee/redeem credits,
+        # then a claim entry's own holder/collective
+        # transition (already validated by its checker
+        # against the derived state before this entry).
+        # No entry both changes shares and credits
+        # mint/redeem flow, so slice order within an
+        # entry cannot misattribute.
+        self._unallocated_lp.apply_bound_slice(
+            slices.get("bound", []))
+        self._unallocated_lp.apply_insurance_slice(
+            slices["insurance"])
+        if entry["kind"] == "claim_unallocated_lp_for":
+            self._unallocated_lp.apply_claim_for(
+                entry["holder"], entry["currency"],
+                entry["amount_sats"])
+        elif entry["kind"] == "claim_unallocated_lp":
+            self._unallocated_lp.apply_collective(
+                entry["currency"], entry["amount_sats"])
         for sub in slices["insurance"]:
             if sub["kind"] == "mint_fee":
                 tracked[sub["vault_id"]] = {
@@ -3486,6 +4048,64 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored claim_unallocated_lp does not match "
                 "its unallocated LP claim")
+        # Section 13: the collective claim sweeps only
+        # the exact pre-pool/out-of-pair bucket derived
+        # at this point -- never a holder's claimable and
+        # never the locked-genesis/index-dust residual.
+        # A forged amount, and a legacy pool-era sweep of
+        # holder-attributed accrual, fail here even
+        # rechained; a legacy no-pool claim records the
+        # whole outstanding slice, which is the bucket.
+        if not _is_int(entry["amount_sats"]) \
+                or entry["amount_sats"] != \
+                self._unallocated_lp.collective_claimable(
+                    entry["currency"]):
+            raise ComposedError(
+                "stored claim_unallocated_lp amount is not "
+                "the exact unattributed bucket derived at "
+                "that point; the collective claim sweeps "
+                "no holder claimable and no "
+                "locked-genesis/index-dust residual")
+
+    def _check_claim_unallocated_lp_for(
+            self, entry, insurance_slice, autoroll_slice,
+            bookings, tracked, watched):
+        self._require_slice_kinds(
+            autoroll_slice, [], "claim_unallocated_lp_for")
+        self._require_slice_kinds(
+            insurance_slice, ["unallocated_lp_claim"],
+            "claim_unallocated_lp_for")
+        sub = insurance_slice[0]
+        if sub["currency"] != entry["currency"] \
+                or sub["amount_sats"] != entry["amount_sats"] \
+                or sub["unallocated_balance_after"] \
+                != entry["unallocated_balance_after"] \
+                or sub["lp_paid_after"] \
+                != entry["lp_paid_after"]:
+            raise ComposedError(
+                "stored claim_unallocated_lp_for does not "
+                "match its unallocated LP claim")
+        # Section 13: the amount must be exactly the
+        # holder's derived claimable at this point (an
+        # unknown or malformed holder raises in
+        # claimable), and holder_paid_after its paid
+        # ledger after the claim; a forged holder,
+        # amount or paid balance fails even rechained.
+        amount = self._unallocated_lp.claimable(
+            entry["holder"], entry["currency"])
+        if not _is_int(entry["amount_sats"]) \
+                or not _is_int(entry["holder_paid_after"]) \
+                or amount == 0 \
+                or entry["amount_sats"] != amount \
+                or entry["holder_paid_after"] != \
+                self._unallocated_lp.paid(
+                    entry["holder"], entry["currency"]) \
+                + amount:
+            raise ComposedError(
+                "stored claim_unallocated_lp_for amount "
+                "or holder_paid_after is not the holder's "
+                "derived claimable and paid ledger at "
+                "that point")
 
     def _check_claim_keeper_fees(
             self, entry, insurance_slice, autoroll_slice,
