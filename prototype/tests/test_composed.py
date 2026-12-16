@@ -1472,5 +1472,108 @@ class ComposedCreditedReportingTest(unittest.TestCase):
         self.assertEqual(keeper.to_dict(), before)
 
 
+class ComposedShortfallHistoryReportingTest(unittest.TestCase):
+    """drawn_sats / uncovered_sats / stability_unpaid_sats
+    mirrored via _report (composed.py; insurance.py
+    header): reporting only, gating nothing."""
+
+    ACCESSORS = ("drawn_sats", "uncovered_sats",
+                 "stability_unpaid_sats")
+
+    def assert_mirrors(self, keeper):
+        for currency in ("USD", "EUR"):
+            for name in self.ACCESSORS:
+                self.assertEqual(
+                    getattr(keeper, name)(currency),
+                    getattr(keeper._insurance, name)(currency),
+                    msg=f"{name}({currency})")
+                self.assertEqual(
+                    getattr(keeper, name)(currency),
+                    keeper.balances(currency)[name],
+                    msg=f"{name}({currency})")
+
+    def test_mirrors_return_insurance_values(self):
+        keeper, minted = minted_watched()
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(keeper, name)("USD"), 0,
+                             msg=name)
+            self.assertEqual(getattr(keeper, name)("EUR"), 0,
+                             msg=name)
+        # Unpaid stability at redeem (eight years at the
+        # 8% ceiling, redeem at the 2.0x CET cap, as in
+        # test_insurance.py): recorded exactly, and it
+        # triggers no draw by itself.
+        coll = minted.engine_entry["collateral_sats_per_side"]
+        later = NOW + 8 * 365 * DAY
+        ecb_date = datetime.datetime.fromtimestamp(
+            later, datetime.timezone.utc).date().isoformat()
+        redeemed = keeper.redeem(
+            "vault-1",
+            signed(180_000 * USD, twap_end=later, now=later,
+                   ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False, now=later,
+            rate_bps=800)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        payable = coll * 800 * (8 * 365 * DAY) \
+            // (10_000 * 365 * DAY)
+        user_net = redeemed.engine_entry["user_net_sats"]
+        self.assertGreater(payable, user_net)
+        unpaid = payable - user_net
+        self.assertEqual(keeper.stability_unpaid_sats("USD"),
+                         unpaid)
+        self.assertEqual(keeper.drawn_sats("USD"), 0)
+        self.assertEqual(keeper.uncovered_sats("USD"), 0)
+        self.assert_mirrors(keeper)
+        # Partial-cover draw, then a second draw exhausting
+        # the fund: drawn + uncovered == total shortfalls,
+        # and the unpaid total is unchanged by draw().
+        fund = keeper.fund_sats("USD")
+        self.assertGreater(fund, 10)
+        keeper.draw("USD", fund - 10)
+        self.assertEqual(keeper.drawn_sats("USD"), fund - 10)
+        self.assertEqual(keeper.uncovered_sats("USD"), 0)
+        keeper.draw("USD", 1_000)
+        self.assertEqual(keeper.drawn_sats("USD"), fund)
+        self.assertEqual(keeper.uncovered_sats("USD"), 990)
+        self.assertEqual(
+            keeper.drawn_sats("USD")
+            + keeper.uncovered_sats("USD"),
+            (fund - 10) + 1_000)
+        self.assertEqual(keeper.stability_unpaid_sats("USD"),
+                         unpaid)
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(keeper, name)("EUR"), 0,
+                             msg=name)
+        self.assert_mirrors(keeper)
+        # Journal round-trip preserves the reported values.
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(loaded, name)("USD"),
+                             getattr(keeper, name)("USD"),
+                             msg=name)
+            self.assertEqual(getattr(loaded, name)("EUR"), 0,
+                             msg=name)
+        # Reporting mutates and journals nothing.
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        for name in self.ACCESSORS:
+            getattr(keeper, name)("USD")
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+
+    def test_bad_currency_raises_composed_error(self):
+        keeper, _ = minted_watched()
+        before = keeper.to_dict()
+        for currency in ("BTC", "GBP", "usd", None, 123, True):
+            for name in self.ACCESSORS:
+                with self.assertRaises(
+                        composed.ComposedError,
+                        msg=f"{name}({currency!r})"):
+                    getattr(keeper, name)(currency)
+        self.assertEqual(keeper.to_dict(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

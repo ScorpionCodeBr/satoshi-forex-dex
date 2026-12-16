@@ -2104,6 +2104,53 @@ sats). The payout math is scale-invariant (verified in
   32 + 27 + 12 + 12 + 62 + 18 = 288 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 fund shortfall-history reporting (2026-12-16):
+  the cumulative shortfall history behind `draw_count`
+  -- tracked per currency, but until now readable only
+  through the raw `balances()` dict -- is now public
+  reporting-only accessors, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity. `insurance.py`
+  gains `drawn_sats(currency)` (the cumulative covered
+  part of `draw()` shortfalls), `uncovered_sats
+  (currency)` (the cumulative uncovered part, the
+  recorded pro-rata haircut amount; drawn + uncovered
+  == the sum of all `draw()` shortfalls per currency)
+  and `stability_unpaid_sats(currency)` (the cumulative
+  payable-minus-paid recorded at redeem settlements --
+  a shortfall candidate, never automatically drawn, so
+  recording it triggers no draw); `composed.py` mirrors
+  all three via `_report` (`ComposedError` on bad
+  input), and unknown/malformed currency raises exactly
+  as the neighboring accessors. Reporting only: no
+  transition, claim, draw or gate uses them, reporting
+  mutates and journals nothing, and no authorization,
+  haircut distribution, cadence or policy is invented
+  or implied. Honest limits unchanged: only the
+  uncovered total is recorded -- the per-holder
+  pro-rata allocation is not computed -- who authorizes
+  a draw and what event proves a shortfall remain open
+  governance questions, and an unpaid stability
+  shortfall is recorded, not collected from anyone;
+  decision 4 untouched; one-process emulation, no
+  rollup/token/real funds. Remaining: the breaker
+  swap-pause decision (owner, not delegated), the
+  amm_rate re-centring cadence and keeper pay,
+  individual-keeper attribution/authorization/cadence
+  for the roll-fee claim, individual hedge-provider
+  attribution/authorization/cadence for the stability
+  claim, individual-LP attribution/authorization/
+  cadence for the unallocated-half LP claim, the
+  in-kind conversion/coverage-counting policy, protocol
+  payout if a nonzero budget is decided,
+  insurance-claim keeper cadence/pay, and WP6 on-chain
+  rolls at the 2026-12-22 maturity. 7 new tests
+  (5 insurance, 2 composed); amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  34 + 27 + 12 + 12 + 67 + 18 = 295 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

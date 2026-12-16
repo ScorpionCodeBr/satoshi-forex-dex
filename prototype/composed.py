@@ -960,6 +960,28 @@ class ComposedKeeper:
     def draw_count(self, currency):
         return self._report(self._insurance.draw_count, currency)
 
+    def drawn_sats(self, currency):
+        """Cumulative covered part of draw() shortfalls
+        for the currency (insurance.py). Reporting only:
+        drawn + uncovered == sum of all draw()
+        shortfalls."""
+        return self._report(self._insurance.drawn_sats, currency)
+
+    def uncovered_sats(self, currency):
+        """Cumulative uncovered part of draw() shortfalls
+        for the currency, the recorded pro-rata haircut
+        amount (insurance.py). Reporting only."""
+        return self._report(
+            self._insurance.uncovered_sats, currency)
+
+    def stability_unpaid_sats(self, currency):
+        """Cumulative stability unpaid at redeem
+        settlements for the currency (insurance.py).
+        Reporting only: a shortfall candidate, never
+        automatically drawn."""
+        return self._report(
+            self._insurance.stability_unpaid_sats, currency)
+
     def target_cents(self, currency):
         return self._report(self._insurance.target_cents, currency)
 

@@ -413,7 +413,22 @@ destinação creditado == saldo + seguro reivindicado +
 LP pago, então a conservação é auditável de fora sem o
 dict bruto de saldos; nenhuma transição, claim, saque
 ou trava os usa, e nenhuma atribuição, cadência ou
-autorização é inventada ou implicada).
+autorização é inventada ou implicada). O histórico
+acumulado de shortfall do fundo por trás do
+`draw_count` agora também é público só como reporting
+(`drawn_sats`, `uncovered_sats` e
+`stability_unpaid_sats` do `insurance.py`, espelhados
+pelo `composed.py` via `_report`: drawn + uncovered ==
+a soma de todos os shortfalls de `draw()` por moeda,
+sendo o total não coberto o valor registrado do
+haircut pro-rata sem alocação por holder calculada, e
+a estabilidade não paga o acumulado de payable menos
+pago nas liquidações de redeem -- um candidato a
+shortfall que não dispara saque nenhum e nunca é
+sacado automaticamente; nenhuma transição, claim,
+saque ou trava os usa, e nenhuma autorização,
+distribuição de haircut, cadência ou política é
+inventada ou implicada).
 O que continua fatias nomeadas posteriores:
 converter os centavos em espécie
 para sats ou contá-los para cobertura/meta (as

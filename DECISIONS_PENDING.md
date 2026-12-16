@@ -384,7 +384,20 @@ credited == balance + insurance claimed + LP paid, so
 conservation is externally auditable without the raw
 balances dict; no transition, claim, draw or gate uses
 them, and no attribution, cadence or authorization is
-invented or implied). What remains
+invented or implied). The fund's cumulative shortfall
+history behind `draw_count` is now likewise public as
+reporting only (`insurance.py` `drawn_sats`,
+`uncovered_sats` and `stability_unpaid_sats`, mirrored
+by `composed.py` via `_report`: drawn + uncovered ==
+the sum of all `draw()` shortfalls per currency, the
+uncovered total being the recorded pro-rata haircut
+amount with no per-holder allocation computed, and
+stability unpaid the cumulative payable-minus-paid at
+redeem settlements -- a shortfall candidate that
+triggers no draw and is never drawn automatically; no
+transition, claim, draw or gate uses them, and no
+authorization, haircut distribution, cadence or policy
+is invented or implied). What remains
 named later slices: converting the
 in-kind cents into sats or
 counting them toward coverage/target (units differ, no

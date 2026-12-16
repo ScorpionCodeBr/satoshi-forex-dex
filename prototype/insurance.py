@@ -265,7 +265,10 @@
 #   HP-paid sats,
 #   keeper-claimable, cumulative keeper-credited and
 #   cumulative keeper-paid sats,
-#   draw count, target_cents (floor 5%
+#   draw count, cumulative drawn (covered) and
+#   uncovered (recorded haircut) sats, cumulative
+#   stability unpaid at redeem settlements,
+#   target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
 #   of supply value; the 5% target is 500 bps).
 #   coverage_bps takes price_cents as an explicit
@@ -289,7 +292,18 @@
 #   unallocated half credited == balance + insurance
 #   claimed + LP paid) is externally auditable without
 #   reading the raw balances dict; no transition, claim,
-#   draw or gate uses them.
+#   draw or gate uses them. The shortfall-history
+#   accessors (drawn_sats, uncovered_sats,
+#   stability_unpaid_sats) are likewise reporting only:
+#   they expose the cumulative covered and uncovered
+#   parts of draw() shortfalls (drawn + uncovered == the
+#   sum of all draw() shortfalls) and the cumulative
+#   stability unpaid at redeem settlements (a shortfall
+#   candidate, never automatically drawn), so the fund's
+#   shortfall history is externally auditable the same
+#   way; no transition, claim, draw or gate uses them,
+#   and no authorization, haircut distribution, cadence
+#   or policy is invented or implied.
 #
 # Pre-checks run BEFORE accruing or booking, mirroring
 # engine.py/autoroll.py, so a caller error leaves keeper
@@ -789,6 +803,48 @@ class InsuranceKeeper:
         """Draws against this currency's fund (Phase 4 pauses
         scaling for a currency after any draw)."""
         return self._require_currency(currency)["draws"]
+
+    def drawn_sats(self, currency):
+        """Cumulative covered part of draw() shortfalls for
+        the currency: the sum over every draw() of
+        min(fund balance at that draw, shortfall), i.e.
+        the sats this currency's fund has actually paid
+        out against shortfalls. Reporting only:
+        drawn_sats + uncovered_sats == the sum of all
+        draw() shortfalls for the currency (header). No
+        transition, claim, draw or gate uses this
+        accessor, and no authorization or policy is
+        invented or implied."""
+        return self._require_currency(currency)["drawn_sats"]
+
+    def uncovered_sats(self, currency):
+        """Cumulative uncovered part of draw() shortfalls
+        for the currency: the sum over every draw() of
+        shortfall minus the covered part, i.e. the
+        recorded pro-rata haircut amount for that
+        currency's holders. Reporting only: drawn_sats +
+        uncovered_sats == the sum of all draw()
+        shortfalls for the currency (header), and only
+        the total is recorded -- the per-holder pro-rata
+        allocation is not computed. No transition, claim,
+        draw or gate uses this accessor, and no haircut
+        distribution, authorization, cadence or policy is
+        invented or implied."""
+        return self._require_currency(currency)["uncovered_sats"]
+
+    def stability_unpaid_sats(self, currency):
+        """Cumulative stability unpaid at redeem
+        settlements for the currency: the sum over every
+        redeem settlement of payable minus paid, where
+        paid = min(payable, user_net). Reporting only:
+        the recorded shortfall candidate -- recording it
+        triggers no draw, and no draw is made from it
+        automatically (header). No transition, claim,
+        draw or gate uses this accessor, and no
+        authorization, cadence or policy is invented or
+        implied."""
+        return self._require_currency(
+            currency)["stability_unpaid_sats"]
 
     def target_cents(self, currency):
         """Insurance target: floor 5% of the currency's supply."""

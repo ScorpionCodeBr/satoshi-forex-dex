@@ -2200,5 +2200,177 @@ class CreditedReportingTest(unittest.TestCase):
                              msg=name)
 
 
+class ShortfallHistoryReportingTest(unittest.TestCase):
+    """drawn_sats / uncovered_sats / stability_unpaid_sats:
+    reporting-only accessors over the cumulative
+    shortfall-history totals (insurance.py header), so
+    cumulative covered draws, cumulative uncovered
+    haircut and cumulative unpaid stability are
+    externally auditable without the raw balances dict.
+    No transition, claim, draw or gate uses them."""
+
+    ACCESSORS = ("drawn_sats", "uncovered_sats",
+                 "stability_unpaid_sats")
+
+    def test_zero_initially_and_bad_currency_raises(self):
+        keeper = make_keeper()
+        for currency in ("USD", "EUR"):
+            for name in self.ACCESSORS:
+                self.assertEqual(
+                    getattr(keeper, name)(currency), 0,
+                    msg=name)
+        # A mint alone records no shortfall history.
+        keeper, _ = minted_keeper()
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(keeper, name)("USD"), 0,
+                             msg=name)
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        for currency in ("BTC", "GBP", "usd", None, 123, True):
+            for name in self.ACCESSORS:
+                with self.assertRaises(
+                        insurance.InsuranceError,
+                        msg=f"{name}({currency!r})"):
+                    getattr(keeper, name)(currency)
+        # Reporting mutates and journals nothing.
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+
+    def test_drawn_and_uncovered_accumulate_exactly(self):
+        keeper, _ = minted_keeper()
+        fund = keeper.fund_sats("USD")
+        self.assertGreater(fund, 10)
+        # Partial-cover draw: fully covered, nothing
+        # uncovered yet.
+        first = keeper.draw("USD", fund - 10)
+        self.assertEqual(first["covered_sats"], fund - 10)
+        self.assertEqual(keeper.drawn_sats("USD"), fund - 10)
+        self.assertEqual(keeper.uncovered_sats("USD"), 0)
+        self.assertEqual(
+            keeper.drawn_sats("USD")
+            + keeper.uncovered_sats("USD"), fund - 10)
+        # Second draw exhausts the fund: the rest is the
+        # recorded pro-rata haircut amount.
+        second = keeper.draw("USD", 1_000)
+        self.assertEqual(second["covered_sats"], 10)
+        self.assertEqual(second["uncovered_sats"], 990)
+        self.assertEqual(keeper.drawn_sats("USD"), fund)
+        self.assertEqual(keeper.uncovered_sats("USD"), 990)
+        # Drawn + uncovered == sum of all draw shortfalls.
+        self.assertEqual(
+            keeper.drawn_sats("USD")
+            + keeper.uncovered_sats("USD"),
+            (fund - 10) + 1_000)
+        self.assertEqual(keeper.drawn_sats("USD"),
+                         keeper.balances("USD")["drawn_sats"])
+        self.assertEqual(
+            keeper.uncovered_sats("USD"),
+            keeper.balances("USD")["uncovered_sats"])
+        # Draws record no stability shortfall, and the
+        # other currency is untouched.
+        self.assertEqual(keeper.stability_unpaid_sats("USD"), 0)
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(keeper, name)("EUR"), 0,
+                             msg=name)
+
+    def test_stability_unpaid_exact_and_unchanged_by_draw(self):
+        # Same scenario as
+        # test_redeem_unpaid_shortfall_when_user_net_small:
+        # eight years at the 8% ceiling, redeem at the
+        # 2.0x CET cap, so payable exceeds user_net.
+        keeper, minted = minted_keeper()
+        coll = minted.engine_entry["collateral_sats_per_side"]
+        later = NOW + 8 * 365 * DAY
+        ecb_date = datetime.datetime.fromtimestamp(
+            later, datetime.timezone.utc).date().isoformat()
+        result = keeper.redeem(
+            "vault-1",
+            signed(180_000 * USD, twap_end=later, now=later,
+                   ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False, now=later,
+            rate_bps=800)
+        self.assertTrue(result.applied, result.failures)
+        payable = coll * 800 * (8 * 365 * DAY) \
+            // (10_000 * 365 * DAY)
+        user_net = result.engine_entry["user_net_sats"]
+        self.assertGreater(payable, user_net)
+        unpaid = payable - user_net
+        self.assertEqual(keeper.stability_unpaid_sats("USD"),
+                         unpaid)
+        self.assertEqual(
+            keeper.stability_unpaid_sats("USD"),
+            keeper.balances("USD")["stability_unpaid_sats"])
+        # Recording the unpaid shortfall drew nothing: it
+        # is a candidate only, never automatically drawn.
+        self.assertEqual(keeper.draw_count("USD"), 0)
+        self.assertEqual(keeper.drawn_sats("USD"), 0)
+        self.assertEqual(keeper.uncovered_sats("USD"), 0)
+        self.assertEqual(keeper.stability_unpaid_sats("EUR"), 0)
+        # A later draw moves drawn/uncovered only; the
+        # unpaid total is unchanged by draw().
+        fund = keeper.fund_sats("USD")
+        self.assertGreater(fund, 0)
+        keeper.draw("USD", fund + 7)
+        self.assertEqual(keeper.drawn_sats("USD"), fund)
+        self.assertEqual(keeper.uncovered_sats("USD"), 7)
+        self.assertEqual(keeper.stability_unpaid_sats("USD"),
+                         unpaid)
+
+    def test_round_trip_preserves_shortfall_history(self):
+        # One keeper with every shortfall flow: unpaid
+        # stability at redeem, then a draw exhausting the
+        # fund with an uncovered remainder.
+        keeper, _ = minted_keeper()
+        later = NOW + 8 * 365 * DAY
+        ecb_date = datetime.datetime.fromtimestamp(
+            later, datetime.timezone.utc).date().isoformat()
+        result = keeper.redeem(
+            "vault-1",
+            signed(180_000 * USD, twap_end=later, now=later,
+                   ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False, now=later,
+            rate_bps=800)
+        self.assertTrue(result.applied, result.failures)
+        fund = keeper.fund_sats("USD")
+        keeper.draw("USD", fund + 7)
+        values = {name: getattr(keeper, name)("USD")
+                  for name in self.ACCESSORS}
+        for name, value in values.items():
+            self.assertGreater(value, 0, msg=name)
+            self.assertEqual(value,
+                             keeper.balances("USD")[name],
+                             msg=name)
+        self.assertEqual(
+            values["drawn_sats"] + values["uncovered_sats"],
+            fund + 7)
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        for name, value in values.items():
+            self.assertEqual(getattr(loaded, name)("USD"),
+                             value, msg=name)
+            self.assertEqual(getattr(loaded, name)("EUR"), 0,
+                             msg=name)
+
+    def test_reporting_mutates_and_journals_nothing(self):
+        keeper, _ = minted_keeper()
+        fund = keeper.fund_sats("USD")
+        keeper.draw("USD", fund + 7)
+        self.assertGreater(keeper.drawn_sats("USD"), 0)
+        self.assertGreater(keeper.uncovered_sats("USD"), 0)
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        balances_before = {currency: keeper.balances(currency)
+                           for currency in ("USD", "EUR")}
+        for currency in ("USD", "EUR"):
+            for name in self.ACCESSORS:
+                getattr(keeper, name)(currency)
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+        for currency in ("USD", "EUR"):
+            self.assertEqual(keeper.balances(currency),
+                             balances_before[currency])
+
+
 if __name__ == "__main__":
     unittest.main()
