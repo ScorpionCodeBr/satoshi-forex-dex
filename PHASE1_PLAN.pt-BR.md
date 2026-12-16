@@ -568,6 +568,65 @@ escala (verificado no `simulate.py`); só os valores mudam.
   continua na Fase 4, depois que o spot estiver provado.
   Resta: as decisões de divisão de taxas/A/faixa. 12
   testes novos.
+- Fase 2 recompartilhamento proativo de shares sobre o
+  transporte autenticado (2026-12-16): a seção 6 do
+  DECISIONS.md nomeou o próprio protocolo de
+  recompartilhamento como a próxima fatia do oráculo, sobre
+  os tipos de transporte reservados para ele, enquanto as
+  rolagens on-chain do WP6 esperam a maturidade de
+  2026-12-22. O novo
+  `prototype/oracle/reshare_transport.py` renova as shares
+  de um tier FROST com o mesmo limiar, participantes e chave
+  pública de grupo: cada distribuidor distribui um polinômio
+  de termo constante zero, transmitindo compromissos de
+  Feldman cujo C0 deve ser a identidade (um C0 não-identidade
+  é uma tentativa pública de mover a chave do grupo e
+  desqualifica o distribuidor, como também contagem errada,
+  ponto inválido, contexto divergente ou polinômio todo
+  zero), enviando uma subshare confidencial
+  `reshare_share` por destinatário (não existe caminho de
+  subshare em texto puro ou broadcast), e a rodada de
+  reclamações espelha o DKG -- uma reclamação comprovadamente
+  falsa desqualifica o reclamante como distribuidor, um
+  broadcast `reshare_response` inválido ou ausente
+  desqualifica o distribuidor e exclui todo o seu delta. Um
+  limite é deliberadamente mais apertado que o do DKG: o
+  termo constante de um polinômio delta é zero conhecido,
+  então limiar-1 subshares reveladas o reconstroem; se
+  subshares carregadas em reclamações falsas mais broadcasts
+  de reparo tornassem esse número de subshares distintas de
+  um distribuidor públicas, sua contribuição é excluída mesmo
+  se ele reparou honestamente. O conjunto qualificado deve
+  ter pelo menos `threshold` distribuidores ou a renovação
+  aborta com o compartilhamento antigo em vigor (um conjunto
+  menor poderia ser todo corrupto e conhecer todo o delta,
+  derrotando a renovação; o tier de estresse 6-de-7 tolera no
+  máximo uma desqualificação, o normal 5-de-7 no máximo
+  duas). As novas shares são a share antiga mais as
+  subshares qualificadas, as shares de verificação se
+  atualizam em público a partir dos broadcasts, a
+  finalização afirma que a chave de grupo fixada não mudou,
+  e a sessão vincula lista de operadores, tier, conjunto do
+  oráculo, época, chave do grupo, limiar e as shares de
+  verificação antigas fixadas, de modo que envelopes
+  repetidos entre épocas/tiers/conjuntos falham. Um novo tipo
+  broadcast `reshare_complaint` entra no contrato de
+  transporte simetricamente ao `dkg_complaint`. Limites
+  honestos: a exclusão das shares antigas não pode ser
+  provada (a finalização apenas solta as referências do
+  objeto operador; quem chama deve excluir as shares antigas
+  e trocar de época em conjunto, e conjuntos de limiar
+  mistos antigos/novos falham ao assinar em vez de assinar
+  sob uma chave errada), uma coalizão de limiar-1 juntando
+  subshares pode reconstruir cada delta, suspeita de
+  comprometimento ainda exige re-DKG de emergência/rotação
+  da chave do tier em vez de recompartilhamento de rotina, a
+  rotação de chave de identidade continua indefinida,
+  broadcast é endereçado a todos, não acordo bizantino,
+  apenas portadora emulada em um processo, e a integração ao
+  operador de tier/estado do operador é a próxima fatia.
+  Resta: essa integração e as decisões de divisão de
+  taxas/A/faixa. 19 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

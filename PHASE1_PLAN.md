@@ -510,6 +510,56 @@ sats). The payout math is scale-invariant (verified in
   adoption, and forwards launch stays Phase 4, after spot
   is proven. Remaining: the fee-split/A/range decisions.
   12 new tests.
+- Phase 2 proactive share resharing over authenticated
+  transport (2026-12-16): DECISIONS.md section 6 named the
+  resharing protocol itself as the next oracle slice, over
+  the transport kinds reserved for it, while WP6 on-chain
+  rolls wait for the 2026-12-22 maturity. New
+  `prototype/oracle/reshare_transport.py` refreshes a FROST
+  tier's shares with the same threshold, participants and
+  group public key: each dealer deals a zero-constant
+  polynomial, broadcasting Feldman commitments whose C0 must
+  be the identity (a non-identity C0 is a public attempt to
+  move the group key and disqualifies the dealer, as do a
+  wrong count, invalid point, context mismatch or all-zero
+  polynomial), sending one confidential `reshare_share`
+  subshare per recipient (no plaintext or broadcast subshare
+  path exists), and the complaint round mirrors the DKG --
+  a provably false complaint disqualifies the complainer as
+  dealer, an invalid or absent `reshare_response` broadcast
+  disqualifies the dealer and excludes its whole delta.
+  One bound is deliberately tighter than the DKG: a delta
+  polynomial's constant term is known zero, so threshold-1
+  revealed subshares reconstruct it; if false-complaint
+  carries plus repaired broadcasts would make that many
+  distinct subshares of one dealer public, its contribution
+  is excluded even if it repaired honestly. The qualified
+  set must hold at least `threshold` dealers or the refresh
+  aborts with the old sharing in force (a smaller set could
+  be all-corrupt and know the whole delta, defeating the
+  refresh; stress 6-of-7 tolerates at most one
+  disqualification, normal 5-of-7 at most two). New shares
+  are old share plus qualified subshares, verification
+  shares update in public from the broadcasts, finalize
+  asserts the pinned group key is unchanged, and the
+  session binds roster, tier, oracle set, epoch, group key,
+  threshold and the pinned old verification shares, so
+  envelopes replayed across epochs/tiers/sets fail. A new
+  broadcast kind `reshare_complaint` joins the transport
+  contract symmetrically with `dkg_complaint`. Honest
+  limits: old-share deletion cannot be proven (finalize
+  drops the operator object's references only; callers must
+  delete old shares and switch epochs together, and mixed
+  old/new threshold sets fail to sign rather than signing
+  under a wrong key), a threshold-1 coalition pooling
+  subshares can reconstruct each delta, suspected
+  compromise still needs emergency re-DKG/tier-key rotation
+  rather than routine resharing, identity-key rotation is
+  still undefined, broadcast is addressed-to-all not
+  Byzantine agreement, in-process/emulated carrier only,
+  and integration into the tier operator/operator state is
+  the next slice. Remaining: that integration and the
+  fee-split/A/range decisions. 19 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

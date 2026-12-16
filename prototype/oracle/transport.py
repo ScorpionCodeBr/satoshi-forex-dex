@@ -55,15 +55,16 @@
 # commitments so a victim accepts a share of an
 # attacker-chosen polynomial (split view) instead of the
 # pinned group key. The kinds below therefore exist in the
-# transport contract before any resharing protocol does:
-# `reshare_share` is confidential (encrypted to exactly one
-# recipient, refused plaintext or broadcast) and
-# `reshare_commitment` / `reshare_response` are broadcast
-# (refused addressed to one recipient, so a dealer cannot
-# show different commitments to different operators). No
-# resharing protocol is implemented yet; these kinds are
-# the authenticated channel it must run over, and a future
-# resharing module that bypasses them does not load here.
+# transport contract for the resharing protocol
+# (reshare_transport.py), which runs over them and only
+# them: `reshare_share` is confidential (encrypted to
+# exactly one recipient, refused plaintext or broadcast)
+# and `reshare_commitment` / `reshare_complaint` /
+# `reshare_response` are broadcast (refused addressed to
+# one recipient, so a dealer cannot show different
+# commitments to different operators, and every operator
+# sees the same complaint round). A resharing path that
+# bypasses these kinds does not load here.
 #
 # Honest limits: this is an envelope layer, not a network -- no
 # sockets, no relay, no liveness, no defence against a relay that
@@ -113,7 +114,8 @@ CONFIDENTIAL_KINDS = frozenset({"dkg_share", "reshare_share"})
 # complaint round only work if every operator sees the same bytes.
 BROADCAST_KINDS = frozenset(
     {"dkg_commitment", "dkg_complaint", "dkg_response",
-     "reshare_commitment", "reshare_response"})
+     "reshare_commitment", "reshare_complaint",
+     "reshare_response"})
 # Kinds that may go to one coordinator/operator or to all.
 DIRECT_KINDS = frozenset(
     {"sign_commitment", "sign_share", "attest_share",

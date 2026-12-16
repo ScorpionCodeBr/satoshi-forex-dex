@@ -84,8 +84,9 @@ class TransportTest(unittest.TestCase):
     def test_reshare_kinds_require_authenticated_transport(self):
         # DECISIONS.md section 6: resharing runs over this
         # transport or not at all. Subshares are confidential
-        # (one recipient, encrypted), commitments/responses
-        # are broadcast (same bytes to every operator).
+        # (one recipient, encrypted), commitments/complaints/
+        # responses are broadcast (same bytes to every
+        # operator, so the complaint round is public).
         subshare = (987654321).to_bytes(32, "big")
         env = sender(1).send("reshare_share", 2, subshare, phase=2)
         self.assertNotIn(subshare.hex(), json.dumps(env))
@@ -95,7 +96,8 @@ class TransportTest(unittest.TestCase):
         s = sender(1)
         with self.assertRaises(transport.TransportError):
             s.send("reshare_share", transport.BROADCAST, subshare)
-        for kind in ("reshare_commitment", "reshare_response"):
+        for kind in ("reshare_commitment", "reshare_complaint",
+                     "reshare_response"):
             with self.assertRaises(transport.TransportError):
                 s.send(kind, 2, b"shown to one operator only")
             ok = sender(1).send(kind, transport.BROADCAST, b"c")
