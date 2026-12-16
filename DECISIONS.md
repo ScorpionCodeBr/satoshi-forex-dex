@@ -791,3 +791,141 @@ header line claiming the composed keeper does not yet
 expose LP (it does, since the composed-LP round) is
 corrected in the same change. Emulation only: no
 token, no deployment, no real funds.
+
+## 10. Swaps during a circuit breaker: pause until a stress-tier re-centring
+
+Decided 2026-12-16 by the council (risk, LP/insurance
+economics, user cost, adversarial) under the owner's
+delegation of this smaller decision the same day
+(decision 4 of DECISIONS_PENDING.md, whose options and
+recommendation are the material voted on). Votes 3-1 for
+pause-until-re-centring, risk dissenting for a full-hour
+pause; the LP-deposit sub-question was unanimous.
+Reversible by the owner at any time before Phase 2
+deployment, like every decision above.
+
+**Decision.** While a circuit breaker is active, AMM
+swaps pause until the pool centre is booked at the
+stress 6-of-7 tier during a breaker, and resume for at
+most the breaker's own hour from that booking
+(`prototype/bound_amm.py`:
+`BREAKER_CENTRE_MAX_AGE_SECONDS = 3600`, the whitepaper's
+one-hour mint pause). Precisely, quote/swap/deposit take
+the same `breaker_active` keeper context every booking
+takes, plus `now`, and refuse during a breaker unless
+the current centre's consumed booking was itself made
+with `breaker_active` -- which the booking rule only
+allows at the stress tier for `amm_rate` -- within the
+last hour. A centre booked in an earlier breaker does
+not carry into a later one; once the breaker clears,
+trading resumes on the same centre with the mint
+backstop restored. LP deposits pause under the same
+gate: shares priced at a stale centre are a synthetic
+swap at that price, diluting existing LPs. Withdraw and
+both fee claims never pause: they price nothing (a
+proportional reserve slice, fees already accrued), and
+refusing them would trap exit and earned fees behind
+the breaker. The router quotes the AMM leg under the
+same context, so a paused pool is the recorded AMM
+refusal and the backstop -- whose mint leg the breaker
+also pauses -- is chosen or refused on its own recorded
+verdict, never silently replaced by the paused pool.
+The context is journaled on every swap/deposit entry
+(bound, router and composed journals) and re-judged on
+replay against the centre booking the journal consumed;
+pre-decision entries without the context fields load as
+the historical record they are.
+
+**Evidence.** Sections 8-9's numbers, no new simulation:
+at 50x annual volume the LP's 80% fee share is 2.00% of
+TVL/yr against a 1.561% LVR upper bound -- 0.44% of
+TVL/yr of margin -- while one 500 bp centre-error tail
+event extracts US$ 15,904 from a US$ 1M pool (1.59% of
+TVL, about 3.6 years of that margin), with minting
+paused removing half the arbitrage that bounds pool
+deviation and the insurance fund covering the holder's
+peg, not LP drain. Continuing at the stale centre is an
+uncompensated drain subsidy, and a keeper could delay
+re-centring for a confederate to drain first. Pausing
+for the full hour protects equally but charges users
+the whole hour even when a fresh signed centre exists
+in minutes, needs breaker start/end state this layer
+does not hold, and -- decisive for the adversarial
+member -- reopens on the same stale centre if nobody
+re-centred. Pause-until-re-centring ties the pause to
+the actual defect, reuses the tier rule re-centring
+already requires during a breaker, and its resumption
+event is already in the journal and replay-verifiable;
+no new signal is invented.
+
+**Votes (3-1).** LP/insurance economics, user cost and
+adversarial for pause-until-re-centring; risk for the
+full-hour pause.
+
+- **Economics.** The margin arithmetic above: one tail
+  event consumes years of LP fee cover, and the fund
+  does not cover LP loss. The full-hour pause sacrifices
+  fees and exit after a fresh centre is available, for
+  no added protection.
+- **User cost.** Continuing charges the user a wrong
+  price with no ceiling (the 20 bp backstop is paused
+  with minting) and destroys the depth users exit
+  through; the legitimate breaker exit is already
+  expensive (EUR 400k at 131.9 bp at a correct centre),
+  so the pause should last only until the defect is
+  fixed, with redeem/settlement open at the raised tier
+  throughout. A deposit is not an urgent exit and is
+  priced at the stale centre, so pausing it costs
+  almost nothing.
+- **Adversarial.** Continuing is indefensible (drain
+  subsidy plus keeper-delay attack); the full-hour pause
+  protects by the clock, not the defect, and reopens
+  stale; pause-until-re-centring is the only option
+  implementable without a new signal. An open deposit
+  would be a synthetic stale-price swap, so it pauses
+  too. Residual, recorded: the keeper context is
+  keeper-supplied, so a keeper can suppress the pause by
+  lying about the breaker or censor by withholding the
+  re-centring -- the booking ledger's known policy-not-
+  L1-lock limit, with the lie journaled as evidence --
+  and a 6-of-7 five-minute TWAP in a crash can still
+  book a lagging centre, contained but not zeroed by
+  A = 25 and the 50 bp range.
+- **Risk (full-hour pause, dissent).** A stress
+  re-centring fixes the centre for an instant, but the
+  breaker signals a regime where it goes stale again in
+  minutes, the `amm_rate` cadence/latency has no measured
+  SLA yet (section 8 gate 3), and minting stays paused
+  the whole hour; the cost of pausing is bounded (one
+  hour without the pool path, settlement/redemption and
+  withdraw/claims open), while one 500 bp error costs
+  about 80% of a year of LP fee share. Answered: the
+  one-hour centre-age bound re-pauses if the breaker
+  outlasts the booking, and the reopening gate below is
+  exactly risk's test -- measured re-centring latency
+  and centre error under stress.
+
+**Reopening gates.** (1) If launch/testnet data show the
+6-of-7 re-centring routinely does not book within the
+breaker hour (the pause becoming long censorship, i.e.
+the full-hour pause in fact without its bound), or
+measured centre error during breakers is systematically
+far below the 50 bp range with the tail mostly
+legitimate exit, retest the full-hour pause or
+continuing, with measured LVR, at the mandatory
+US$ 250k TVL / six-month review (section 8 gate 2).
+(2) The `amm_rate` cadence/keeper-pay specification
+(section 8 gate 3) now also carries swap availability
+during breakers: whoever pays for re-centring is paying
+to reopen the pool.
+
+**Implemented with the decision.** `bound_amm.py` (the
+gate, `centre_trusted` reporting, journaled context,
+replay re-judging, legacy entries loading),
+`router.py` (AMM leg quoted and executed under the
+caller's breaker context, context journaled, legacy
+entries loading) and `composed.py` (`deposit_pool`
+context, `quote_swap` context, requote under the
+recorded context, legacy deposits loading). Withdraw
+and both claims are deliberately ungated. Emulation
+only: no token, no deployment, no real funds.

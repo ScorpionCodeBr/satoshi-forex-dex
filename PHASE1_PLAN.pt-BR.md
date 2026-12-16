@@ -2451,6 +2451,50 @@ escala (verificado no `simulate.py`); só os valores mudam.
   (18 + 27 + 19 + 17 + 35 + 14 + 34 + 28 + 12 + 12 +
   67 + 18 = 301 testes) e o `simulate.py` sai com 0.
 
+- Pausa de swaps no breaker da Fase 2 (2026-12-16): a
+  decisão 4, delegada pelo dono ao conselho no mesmo
+  dia, está decidida por 3-1 (risco dissentindo pela
+  pausa da hora cheia) e implementada: enquanto um
+  circuit breaker está ativo, os swaps pausam até o
+  centro ser registrado no nível de estresse 6 de 7
+  durante um breaker, retomando por no máximo a hora do
+  breaker a partir desse registro
+  (`bound_amm.BREAKER_CENTRE_MAX_AGE_SECONDS = 3600`);
+  depósitos LP pausam pelo mesmo gate (shares
+  precificadas num centro velho são um swap sintético),
+  saque e as duas reivindicações de taxas nunca pausam
+  (não precificam nada). Cotação/swap/depósito recebem o
+  contexto do keeper `breaker_active`/`now`, registrado
+  em cada entrada (bound, router, composed) e rejulgado
+  no replay contra o registro do centro consumido; o
+  router cota a perna da AMM sob o mesmo contexto,
+  então uma pool pausada é a recusa registrada da AMM e
+  a rejeição da pausa de mint do backstop é devolvida,
+  nunca um retorno silencioso à pool pausada; entradas
+  anteriores à decisão, sem o contexto, carregam
+  inalteradas. Registro, votos e gatilhos de reabertura:
+  DECISIONS.md seção 10. Limites honestos: o contexto é
+  fornecido pelo keeper (um keeper que mente sobre o
+  breaker registra uma mentira autoconsistente, o limite
+  conhecido do livro de registros de policy, não trava
+  L1), um TWAP de estresse num crash ainda pode
+  registrar um centro defasado, e a cadência de
+  recentragem/quem paga o keeper — agora carregando
+  também a disponibilidade dos swaps durante breakers —
+  continuam não especificados. Resta: a cadência de
+  recentragem do amm_rate e quem paga o keeper, a
+  atribuição/autorização/cadência individual dos claims
+  de keeper/hedge provider/LP sem destinação, a política
+  de conversão/contagem em espécie, o pagamento do
+  protocolo se um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de 2026-12-22.
+  7 novos testes (5 bound_amm, 1 router, 1 composed_lp);
+  suítes amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/
+  router/composed/composed_lp/composed_router/
+  composed_forwards/insurance/pool_params passam
+  (308 testes) e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

@@ -1072,5 +1072,27 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
             composed.ComposedKeeper.from_dict(data)
 
 
+    def test_deposit_pauses_during_breaker(self):
+        # DECISIONS.md section 10 through the composed
+        # keeper: deposit_pool refuses during a breaker on
+        # a calm-booked centre, recording nothing, and the
+        # journaled context round-trips once calm.
+        keeper = make_keeper()
+        snapshot = copy.deepcopy(keeper.to_dict())
+        with self.assertRaises(composed.ComposedError):
+            keeper.deposit_pool("bob", *DEPOSIT,
+                                breaker_active=True, now=NOW)
+        self.assertEqual(keeper.to_dict(), snapshot)
+        result = keeper.deposit_pool("bob", *DEPOSIT)
+        self.assertGreater(result.shares_minted, 0)
+        entry = keeper.journal[-1]
+        self.assertEqual(entry["kind"], "pool_deposit")
+        self.assertFalse(entry["breaker_active"])
+        self.assertIsNone(entry["now"])
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+
 if __name__ == "__main__":
     unittest.main()

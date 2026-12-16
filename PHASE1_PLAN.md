@@ -2200,6 +2200,46 @@ sats). The payout math is scale-invariant (verified in
   (18 + 27 + 19 + 17 + 35 + 14 + 34 + 28 + 12 + 12 +
   67 + 18 = 301 tests) and `simulate.py` exits 0.
 
+- Phase 2 breaker swap pause (2026-12-16): decision 4,
+  delegated by the owner to the council the same day, is
+  decided 3-1 (risk dissenting for the full-hour pause)
+  and implemented: while a circuit breaker is active,
+  swaps pause until the centre is booked at the stress
+  6-of-7 tier during a breaker, resuming for at most the
+  breaker's hour from that booking
+  (`bound_amm.BREAKER_CENTRE_MAX_AGE_SECONDS = 3600`);
+  LP deposits pause under the same gate (shares priced
+  at a stale centre are a synthetic swap), withdraw and
+  both fee claims never pause (they price nothing).
+  Quote/swap/deposit take the `breaker_active`/`now`
+  keeper context, journaled on every entry (bound,
+  router, composed) and re-judged on replay against the
+  centre booking consumed; the router quotes the AMM
+  leg under the same context, so a paused pool is the
+  recorded AMM refusal and the backstop's mint-pause
+  rejection is returned, never a silent fall back to the
+  paused pool; pre-decision entries without the context
+  load unchanged. Record, votes and reopening gates:
+  DECISIONS.md section 10. Honest limits: the context is
+  keeper-supplied (a keeper lying about the breaker
+  journals a self-consistent lie, the booking ledger's
+  known policy-not-L1-lock limit), a stress TWAP in a
+  crash can still book a lagging centre, and re-centring
+  cadence/keeper pay -- now also carrying swap
+  availability during breakers -- remain unspecified.
+  Remaining: the amm_rate re-centring cadence and keeper
+  pay, individual attribution/authorization/cadence for
+  the keeper/hedge-provider/unallocated-LP claims, the
+  in-kind conversion/coverage-counting policy, protocol
+  payout if a nonzero budget is decided, insurance-claim
+  keeper cadence/pay, and WP6 on-chain rolls at the
+  2026-12-22 maturity. 7 new tests (5 bound_amm,
+  1 router, 1 composed_lp); amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (308 tests) and `simulate.py`
+  exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

@@ -153,29 +153,39 @@
 # serialization boundary). The mint/redeem backstop is not
 # wired in this layer: a swap the pools cannot fill refuses
 # here, and router.py takes that handoff.
-# Whether swaps pause during a breaker is undecided -- the
-# whitepaper pauses minting and raises the settlement tier,
-# and says nothing about AMM swaps -- so no pause is invented
-# here; swaps continue at the last booked centre, which is
-# recorded as an open question, not a decision. Deposit,
-# withdraw and both fee claims follow the same status
-# quo, deliberately: this layer holds no breaker state
-# (breaker_active is per-booking context for rounds), so
-# pausing LP transitions would mean inventing a new gate
-# and a new policy input the owner has not decided, and
-# refusing withdraw during a breaker would trap LP
-# reserves behind exactly the event that makes exit
-# matter, while a deposit only adds reserves priced at the
-# same last booked centre swaps already trade at. No gate
-# is invented for the claims either, for the same
-# reasoning as withdraw: a claim only pays fees already
-# accrued (to the holder, or to the insurance fund), so
-# refusing it would trap earned fees behind the breaker
-# without protecting reserves, pricing or anyone else.
-# If the owner later pauses swaps during a breaker,
-# whether LP transitions and claims pause with
-# them is part of that same decision and must be revisited
-# then; nothing here pre-decides it.
+# Swaps during a breaker pause until a stress-tier
+# re-centring (DECISIONS.md section 10, council decision
+# 2026-12-16 under the owner's delegation; decision 4 of
+# DECISIONS_PENDING.md). The whitepaper pauses minting and
+# raises the settlement tier and says nothing about AMM
+# swaps; trading on at the last booked centre would let a
+# fast seller drain LPs at a stale centre with half the
+# mint/redeem arbitrage that bounds pool deviation paused.
+# The rule is a function of recorded facts only, no new
+# signal: quote/swap/deposit take the same breaker_active
+# keeper context every booking takes (plus now), and while
+# a breaker is active they refuse unless the current
+# centre was itself booked during a breaker -- which the
+# booking rule only allows at the stress 6-of-7 tier --
+# within the breaker's own hour
+# (BREAKER_CENTRE_MAX_AGE_SECONDS, the whitepaper's
+# one-hour mint pause): a stress re-centring resumes
+# trading, a centre booked in an earlier breaker does not
+# carry into a later one, and once the breaker clears
+# trading resumes with the mint backstop. Deposit pauses
+# under the same gate (shares priced at a stale centre
+# are a synthetic swap at that price, diluting existing
+# LPs); withdraw and both fee claims never pause, as
+# they price nothing -- a proportional reserve slice and
+# fees already accrued -- and refusing them would trap
+# exit and earned fees behind the breaker. The context is
+# journaled on every swap/deposit entry and re-judged on
+# replay against the centre booking the journal consumed;
+# pre-decision entries without the context fields load as
+# the historical record they are. The keeper-context
+# limit is the booking ledger's own: a keeper that lies
+# about the breaker gets a self-consistent journal of the
+# lie, recorded rather than hidden (booking.py header).
 # The fee split (80/20/0 LP/insurance/protocol until the
 # fund target) and the genesis defaults (A = 25, 50 bp
 # range for a major pair) were decided by the council on
@@ -236,6 +246,11 @@ _ENTRY_DOMAIN = b"sfd-bound-amm-v1\n"
 # no other currency pair is invented here.
 SUPPORTED_PAIRS = (("EUR", "USD"), ("USD", "EUR"))
 
+# A centre booked during a breaker (stress tier by the
+# booking rule) resumes swaps/deposits for at most the
+# breaker's own hour (DECISIONS.md section 10).
+BREAKER_CENTRE_MAX_AGE_SECONDS = 3600
+
 _GENESIS_FIELDS = {"seq", "prev_hash", "kind", "pool_id",
                    "base_currency", "quote_currency",
                    "booking_pin_seq", "booking_seq", "round_hash",
@@ -255,6 +270,7 @@ _RECENTRE_FIELDS = {"seq", "prev_hash", "kind", "booking_seq",
                     "entry_hash"}
 _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "amount_in_cents", "min_amount_out_cents",
+                "breaker_active", "now",
                 "cl_in_cents", "cl_out_cents", "ss_in_cents",
                 "ss_out_cents", "gross_out_cents", "fee_cents",
                 "net_out_cents", "cl_base_cents", "cl_quote_cents",
@@ -265,6 +281,7 @@ _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
 # pool_journal_seq, exactly as swaps do.
 _DEPOSIT_FIELDS = {"seq", "prev_hash", "kind", "holder",
                    "base_cents", "quote_cents",
+                   "breaker_active", "now",
                    "cl_base_deposit_cents",
                    "cl_quote_deposit_cents",
                    "ss_base_deposit_cents",
@@ -296,12 +313,20 @@ _CLAIM_INSURANCE_FEES_FIELDS = {
     "quote_payout_cents", "base_insurance_allocation_cents",
     "quote_insurance_allocation_cents", "fee_base_cents",
     "fee_quote_cents", "pool_journal_seq", "entry_hash"}
-_FIELDS = {"genesis": _GENESIS_FIELDS, "recentre": _RECENTRE_FIELDS,
-           "swap": _SWAP_FIELDS, "deposit": _DEPOSIT_FIELDS,
-           "withdraw": _WITHDRAW_FIELDS,
-           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS,
+# Pre-decision swap/deposit entries carry no breaker
+# context (DECISIONS.md section 10); only that exact legacy
+# shape loads without it.
+_BREAKER_CONTEXT_FIELDS = {"breaker_active", "now"}
+_FIELDS = {"genesis": (_GENESIS_FIELDS,),
+           "recentre": (_RECENTRE_FIELDS,),
+           "swap": (_SWAP_FIELDS,
+                    _SWAP_FIELDS - _BREAKER_CONTEXT_FIELDS),
+           "deposit": (_DEPOSIT_FIELDS,
+                       _DEPOSIT_FIELDS - _BREAKER_CONTEXT_FIELDS),
+           "withdraw": (_WITHDRAW_FIELDS,),
+           "claim_lp_fees": (_CLAIM_LP_FEES_FIELDS,),
            "claim_insurance_fees":
-               _CLAIM_INSURANCE_FEES_FIELDS}
+               (_CLAIM_INSURANCE_FEES_FIELDS,)}
 
 
 class BoundAmmError(Exception):
@@ -445,6 +470,9 @@ class BoundAmm:
         self._booking = booking.BookingLedger()
         self._journal = []
         self._pool = None
+        # (breaker_active, booked_at) of the booking the
+        # current centre consumed; None before genesis.
+        self._centre_context = None
         try:
             self._pin_seq = self._booking.pin_vault(
                 pool_id, _pair_label(base_currency, quote_currency),
@@ -484,6 +512,51 @@ class BoundAmm:
                 f"pool {self._pool_id!r} is not open; book a "
                 f"genesis amm_rate round before {action}")
         return self._pool
+
+    def _require_centre_trusted(self, action, breaker_active,
+                                now):
+        """The section 10 breaker gate for quote/swap/
+        deposit (header). Caller context is validated even
+        when no breaker is claimed, so a malformed context
+        never silently reads as calm."""
+        if not isinstance(breaker_active, bool):
+            raise BoundAmmError(
+                "breaker_active must be a boolean")
+        if now is not None and (not isinstance(now, int)
+                                or isinstance(now, bool)
+                                or now < 0):
+            raise BoundAmmError(
+                "now must be a non-negative integer or None")
+        if not breaker_active:
+            return
+        if now is None:
+            raise BoundAmmError(
+                f"{action} during a breaker requires now, so "
+                "the centre booking's age can be judged")
+        centre_breaker, booked_at = self._centre_context
+        if centre_breaker and 0 <= now - booked_at \
+                <= BREAKER_CENTRE_MAX_AGE_SECONDS:
+            return
+        raise BoundAmmError(
+            f"{action} paused during the circuit breaker: "
+            "the current centre was not booked at the stress "
+            "6-of-7 tier during a breaker within the last "
+            "hour (DECISIONS.md section 10); a stress-tier "
+            "amm_rate re-centring resumes it")
+
+    def centre_trusted(self, *, breaker_active, now=None):
+        """Whether quote/swap/deposit would pass the
+        breaker gate under this context (header). Reporting
+        only; malformed context raises like the gate."""
+        self._require_pool("reading the breaker gate")
+        try:
+            self._require_centre_trusted(
+                "trading", breaker_active, now)
+        except BoundAmmError as exc:
+            if "paused during" in str(exc):
+                return False
+            raise
+        return True
 
     @property
     def oracle_rate(self):
@@ -639,8 +712,9 @@ class BoundAmm:
         if not result.booked:
             return BoundAmmResult(False, result.failures,
                                   result.seq, None, None)
-        entry = self._apply_genesis(result.seq, result.round_hash,
-                                    rnd, terms)
+        entry = self._apply_genesis(
+            result.seq, result.round_hash, rnd, terms,
+            self._booking_context(result.seq))
         return BoundAmmResult(True, (), result.seq, entry["seq"],
                               copy.deepcopy(entry))
 
@@ -667,56 +741,79 @@ class BoundAmm:
         if not result.booked:
             return BoundAmmResult(False, result.failures,
                                   result.seq, None, None)
-        entry = self._apply_recentre(result.seq, result.round_hash,
-                                     rnd)
+        entry = self._apply_recentre(
+            result.seq, result.round_hash, rnd,
+            self._booking_context(result.seq))
         return BoundAmmResult(True, (), result.seq, entry["seq"],
                               copy.deepcopy(entry))
 
     # -- swaps -----------------------------------------------------------
 
     def quote(self, direction, amount_in_cents, *,
-              min_amount_out_cents=0):
+              min_amount_out_cents=0, breaker_active=False,
+              now=None):
         """Price a swap at the last booked centre, mutating
-        nothing. Delegates to the pool unchanged."""
-        return self._require_pool("quoting").quote(
+        nothing. During a breaker the section 10 gate
+        applies exactly as for swap(), so a quote never
+        prices a swap execution would pause."""
+        pool = self._require_pool("quoting")
+        self._require_centre_trusted("quoting", breaker_active,
+                                     now)
+        return pool.quote(
             direction, amount_in_cents,
             min_amount_out_cents=min_amount_out_cents)
 
     def swap(self, direction, amount_in_cents, *,
-             min_amount_out_cents=0):
+             min_amount_out_cents=0, breaker_active=False,
+             now=None):
         """Apply a swap atomically or refuse it whole, delegating
-        to the pool unchanged. Returns the pool's SwapQuote with
-        journal_seq/entry naming this layer's journal entry.
-        Refusal is the mint/redeem backstop handoff; the
-        backstop is not wired here (header)."""
+        to the pool unchanged. During a breaker the section
+        10 gate refuses unless the centre was booked at the
+        stress tier during a breaker within the hour; the
+        context is journaled. Returns the pool's SwapQuote
+        with journal_seq/entry naming this layer's journal
+        entry. Refusal is the mint/redeem backstop handoff;
+        the backstop is not wired here (header)."""
         pool = self._require_pool("swapping")
+        self._require_centre_trusted("swapping", breaker_active,
+                                     now)
         try:
             priced = pool.swap(
                 direction, amount_in_cents,
                 min_amount_out_cents=min_amount_out_cents)
         except amm.AmmError as exc:
             raise BoundAmmError(str(exc)) from exc
-        entry = self._append_mirrored(priced.entry)
+        entry = self._append_mirrored(
+            priced.entry,
+            {"breaker_active": breaker_active, "now": now})
         return amm.SwapQuote(
             **{**priced.__dict__, "journal_seq": entry["seq"],
                "entry": copy.deepcopy(entry)})
 
     # -- LP shares and fee claims ----------------------------------------
 
-    def deposit(self, holder, base_cents, quote_cents):
+    def deposit(self, holder, base_cents, quote_cents, *,
+                breaker_active=False, now=None):
         """Deposit base/quote cents into the pool, minting LP
         shares priced at the last booked centre (amm.py
         allocation and pricing rules, delegated unchanged).
-        Returns a DepositResult naming this layer's journal
-        entry. Any refusal raises BoundAmmError and mutates
-        nothing -- no round is presented, so nothing books.
-        No breaker gate is invented here (header)."""
+        During a breaker the section 10 gate pauses the
+        deposit with swaps (shares priced at a stale centre
+        are a synthetic swap at that price); the context is
+        journaled. Returns a DepositResult naming this
+        layer's journal entry. Any refusal raises
+        BoundAmmError and mutates nothing -- no round is
+        presented, so nothing books."""
         pool = self._require_pool("depositing into it")
+        self._require_centre_trusted("depositing",
+                                     breaker_active, now)
         try:
             minted = pool.deposit(holder, base_cents, quote_cents)
         except amm.AmmError as exc:
             raise BoundAmmError(str(exc)) from exc
-        entry = self._append_mirrored(pool.journal[-1])
+        entry = self._append_mirrored(
+            pool.journal[-1],
+            {"breaker_active": breaker_active, "now": now})
         return DepositResult(
             holder=holder, base_cents=base_cents,
             quote_cents=quote_cents, shares_minted=minted,
@@ -733,8 +830,8 @@ class BoundAmm:
         WithdrawResult naming this layer's journal entry.
         Any refusal raises BoundAmmError and mutates nothing;
         pool closure / last-LP full exit is not designed and
-        refuses in the pool. No breaker gate is invented
-        here (header)."""
+        refuses in the pool. Withdraw never pauses during
+        a breaker: it prices nothing (header)."""
         pool = self._require_pool("withdrawing from it")
         try:
             payout = pool.withdraw(holder, shares)
@@ -761,8 +858,9 @@ class BoundAmm:
         holder, or a known holder with zero total claimable
         (including a second claim after payout), raises
         BoundAmmError and mutates and journals nothing --
-        no round is presented, so nothing books. No breaker
-        gate is invented here (header)."""
+        no round is presented, so nothing books. Claims
+        never pause during a breaker: they price nothing
+        (header)."""
         pool = self._require_pool("claiming LP fees from it")
         try:
             payout = pool.claim_lp_fees(holder)
@@ -794,8 +892,8 @@ class BoundAmm:
         second claim after payout, until new swap fees
         accrue) or an unopened pool raises BoundAmmError
         and mutates and journals nothing -- no round is
-        presented, so nothing books. No breaker gate is
-        invented here (header)."""
+        presented, so nothing books. Claims never pause
+        during a breaker: they price nothing (header)."""
         pool = self._require_pool(
             "claiming insurance fees from it")
         try:
@@ -815,13 +913,19 @@ class BoundAmm:
 
     # -- application (shared by live path and replay) -------------------
 
-    def _apply_genesis(self, booking_seq, round_hash, rnd, terms):
+    def _booking_context(self, booking_seq):
+        entry = self._booking.entries[booking_seq]
+        return (entry["breaker_active"], entry["booked_at"])
+
+    def _apply_genesis(self, booking_seq, round_hash, rnd, terms,
+                       centre_context):
         rate = _rate_from_round(self._base_currency,
                                 self._quote_currency, rnd)
         self._pool = amm.HybridAmm(
             self._base_currency, self._quote_currency,
             oracle_rate_num=rate[0], oracle_rate_den=rate[1],
             **terms)
+        self._centre_context = centre_context
         pool_entry = self._pool.journal[-1]
         return self._append({
             "kind": "genesis", "pool_id": self._pool_id,
@@ -833,10 +937,12 @@ class BoundAmm:
             **terms, "genesis_shares": pool_entry["genesis_shares"],
             "pool_journal_seq": pool_entry["seq"]})
 
-    def _apply_recentre(self, booking_seq, round_hash, rnd):
+    def _apply_recentre(self, booking_seq, round_hash, rnd,
+                        centre_context):
         rate = _rate_from_round(self._base_currency,
                                 self._quote_currency, rnd)
         pool_entry = self._pool.recentre(*rate)
+        self._centre_context = centre_context
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
         return self._append({
@@ -844,7 +950,7 @@ class BoundAmm:
             "round_hash": round_hash,
             "pool_journal_seq": pool_entry["seq"]})
 
-    def _append_mirrored(self, pool_entry):
+    def _append_mirrored(self, pool_entry, extra=None):
         """Mirror one pool transition (swap, deposit,
         withdraw or LP/insurance fee claim) into this
         journal: the pool entry's amounts verbatim plus
@@ -853,7 +959,7 @@ class BoundAmm:
         replay recomputes every amount from the pool."""
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
-        return self._append({**body,
+        return self._append({**body, **(extra or {}),
                              "pool_journal_seq": pool_entry["seq"]})
 
     def _book(self, rnd, *, stress_fired, breaker_active, now):
@@ -918,6 +1024,7 @@ class BoundAmm:
         bound._quote_currency = data["quote_currency"]
         bound._journal = []
         bound._pool = None
+        bound._centre_context = None
         try:
             bound._booking = booking.BookingLedger.from_dict(
                 data["booking"])
@@ -973,7 +1080,7 @@ class BoundAmm:
         if not isinstance(raw, dict):
             raise BoundAmmError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind"))
-        if fields is None or set(raw) != fields:
+        if fields is None or set(raw) not in fields:
             raise BoundAmmError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -1032,31 +1139,49 @@ class BoundAmm:
                 "stored entry does not match the booking entry "
                 "it claims to consume")
         consumed.add(seq)
-        return booking_entry["round"]
+        return booking_entry
 
     def _load_genesis(self, entry, booked, consumed):
         if self._pool is not None or self._journal:
             raise BoundAmmError(
                 "stored journal has a genesis that is not first")
-        rnd = self._consume(entry, booked, consumed)
+        booking_entry = self._consume(entry, booked, consumed)
         terms = {name: entry[name] for name in (
             "cl_base_cents", "cl_quote_cents", "cl_range_bps",
             "ss_base_cents", "ss_quote_cents", "ss_amplification",
             "genesis_lp_holder")}
-        self._apply_genesis(entry["booking_seq"],
-                            entry["round_hash"], rnd, terms)
+        self._apply_genesis(
+            entry["booking_seq"], entry["round_hash"],
+            booking_entry["round"], terms,
+            (booking_entry["breaker_active"],
+             booking_entry["booked_at"]))
 
     def _load_recentre(self, entry, booked, consumed):
         if self._pool is None:
             raise BoundAmmError(
                 "stored recentre before any genesis")
-        rnd = self._consume(entry, booked, consumed)
-        self._apply_recentre(entry["booking_seq"],
-                             entry["round_hash"], rnd)
+        booking_entry = self._consume(entry, booked, consumed)
+        self._apply_recentre(
+            entry["booking_seq"], entry["round_hash"],
+            booking_entry["round"],
+            (booking_entry["breaker_active"],
+             booking_entry["booked_at"]))
 
     def _load_swap(self, entry):
         if self._pool is None:
             raise BoundAmmError("stored swap before any genesis")
+        if "breaker_active" in entry:
+            # Re-judge the section 10 gate from the recorded
+            # context against the centre booking consumed so
+            # far: a swap recorded during a breaker on a
+            # centre no stress round booked does not load.
+            self.swap(entry["direction"],
+                      entry["amount_in_cents"],
+                      min_amount_out_cents=
+                      entry["min_amount_out_cents"],
+                      breaker_active=entry["breaker_active"],
+                      now=entry["now"])
+            return
         priced = self._pool.swap(
             entry["direction"], entry["amount_in_cents"],
             min_amount_out_cents=entry["min_amount_out_cents"])
@@ -1065,6 +1190,12 @@ class BoundAmm:
     def _load_deposit(self, entry):
         if self._pool is None:
             raise BoundAmmError("stored deposit before any genesis")
+        if "breaker_active" in entry:
+            self.deposit(entry["holder"], entry["base_cents"],
+                         entry["quote_cents"],
+                         breaker_active=entry["breaker_active"],
+                         now=entry["now"])
+            return
         self._pool.deposit(entry["holder"], entry["base_cents"],
                            entry["quote_cents"])
         self._append_mirrored(self._pool.journal[-1])

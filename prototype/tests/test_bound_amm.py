@@ -431,5 +431,127 @@ class BoundAmmTest(unittest.TestCase):
             bound_amm.BoundAmm.from_dict(pool.to_dict())
 
 
+
+class BreakerPauseTest(unittest.TestCase):
+    """DECISIONS.md section 10: swaps/deposits pause during
+    a breaker until a stress-tier re-centring booked
+    during a breaker within the hour; withdraw/claims
+    never pause."""
+
+    def stress_recentre(self, pool, now=NOW):
+        stress = signed(selection(stress=True, breaker=True),
+                        tier="stress", twap_end=NOW - 60)
+        result = pool.recentre(stress, stress_fired=True,
+                               breaker_active=True, now=now)
+        assert result.applied, result.failures
+        return result
+
+    def test_pause_until_stress_recentre(self):
+        pool = opened()
+        snapshot = pool_snapshot(pool)
+        self.assertFalse(pool.centre_trusted(
+            breaker_active=True, now=NOW))
+        for attempt in (
+                lambda: pool.quote(amm.BASE_TO_QUOTE, 1_000_000,
+                                   breaker_active=True, now=NOW),
+                lambda: pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
+                                  breaker_active=True, now=NOW),
+                lambda: pool.deposit("bob", 1_000_000, 1_080_100,
+                                     breaker_active=True,
+                                     now=NOW)):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                attempt()
+        self.assertEqual(pool_snapshot(pool), snapshot)
+        self.stress_recentre(pool)
+        self.assertTrue(pool.centre_trusted(
+            breaker_active=True, now=NOW + 60))
+        priced = pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
+                           breaker_active=True, now=NOW + 60)
+        self.assertTrue(priced.entry["breaker_active"])
+        self.assertEqual(priced.entry["now"], NOW + 60)
+        deposited = pool.deposit("bob", 1_000_000, 1_080_100,
+                                 breaker_active=True,
+                                 now=NOW + 60)
+        self.assertTrue(deposited.entry["breaker_active"])
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(pool.to_dict()))
+        self.assertEqual(loaded.to_dict(), pool.to_dict())
+
+    def test_breaker_centre_expires_after_the_hour(self):
+        pool = opened()
+        self.stress_recentre(pool)
+        edge = NOW + bound_amm.BREAKER_CENTRE_MAX_AGE_SECONDS
+        self.assertTrue(pool.centre_trusted(
+            breaker_active=True, now=edge))
+        self.assertFalse(pool.centre_trusted(
+            breaker_active=True, now=edge + 1))
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
+                      breaker_active=True, now=edge + 1)
+        # Once the breaker clears, trading resumes on the
+        # same centre with the mint backstop.
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
+                  breaker_active=False, now=edge + 1)
+
+    def test_malformed_context_refuses(self):
+        pool = opened()
+        for kwargs in ({"breaker_active": True},
+                       {"breaker_active": "yes", "now": NOW},
+                       {"breaker_active": True, "now": True},
+                       {"breaker_active": False, "now": -1}):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                pool.swap(amm.BASE_TO_QUOTE, 1_000_000, **kwargs)
+
+    def test_withdraw_and_claims_never_pause(self):
+        pool = opened()
+        minted = pool.deposit("bob", 1_000_000,
+                              1_080_100).shares_minted
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        # Centre was booked calm, so swaps/deposits pause;
+        # exit and accrued fees do not.
+        self.assertFalse(pool.centre_trusted(
+            breaker_active=True, now=NOW))
+        withdrawn = pool.withdraw("bob", minted // 2)
+        self.assertGreater(withdrawn.base_payout_cents, 0)
+        self.assertGreater(
+            pool.claim_lp_fees("bob").quote_payout_cents, 0)
+        self.assertGreater(
+            pool.claim_insurance_fees().quote_payout_cents, 0)
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(pool.to_dict()))
+        self.assertEqual(loaded.to_dict(), pool.to_dict())
+
+    def test_legacy_entries_load_forged_breaker_swap_fails(self):
+        pool = opened()
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        pool.deposit("bob", 1_000_000, 1_080_100)
+        data = copy.deepcopy(pool.to_dict())
+        # Pre-decision shape: no breaker context fields.
+        for entry in data["journal"]:
+            entry.pop("breaker_active", None)
+            entry.pop("now", None)
+        prev = bound_amm.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = bound_amm._entry_hash(entry)
+            prev = entry["entry_hash"]
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(data))
+        self.assertEqual(len(loaded.journal), 3)
+        # Forging the recorded context to claim the swap ran
+        # during a breaker on a calm-booked centre fails
+        # replay even with hashes recomputed.
+        forged = copy.deepcopy(pool.to_dict())
+        forged["journal"][1]["breaker_active"] = True
+        forged["journal"][1]["now"] = NOW
+        prev = bound_amm.GENESIS_PREV_HASH
+        for entry in forged["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = bound_amm._entry_hash(entry)
+            prev = entry["entry_hash"]
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(forged)
+
+
 if __name__ == "__main__":
     unittest.main()

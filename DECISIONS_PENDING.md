@@ -1,4 +1,4 @@
-# Phase 2 pool parameters — decisions 1-3 and the reserve split decided, 4 pending
+# Phase 2 pool parameters — decisions 1-4 and the reserve split decided
 
 Status: **decisions 1-3 were decided by the council on
 2026-12-16 under the owner's delegation, then revised
@@ -26,8 +26,14 @@ implemented as `amm.GENESIS_CL_RESERVE_SHARE_PERCENT`
 and `amm.genesis_reserves()` on the "Reserve-split
 sweep" evidence in `simulate.py`; an explicit caller
 split still overrides and replays as itself.
-**Decision 4 (swaps during a circuit breaker) was not
-delegated and remains open**, smaller and non-blocking.
+**Decision 4 (swaps during a circuit breaker) was
+delegated by the owner on 2026-12-16 and decided by the
+council the same day: pause until a stress-tier
+re-centring, LP deposits pausing with swaps
+(DECISIONS.md section 10**, votes 3-1, risk dissenting
+for the full-hour pause), implemented in
+`prototype/bound_amm.py`, `prototype/router.py` and
+`prototype/composed.py`.
 The material below is kept as the evidence the council
 voted on. Prepared 2026-12-16 for the owner. Every number
 in the tables below is
@@ -233,15 +239,14 @@ income streams. If launch volume proves to be at the
 200x end, the same split can be revisited with real
 numbers before any value is at risk.
 
-## Open decision 4 (smaller) — swaps during a circuit breaker
+## Decision 4 (smaller) — swaps during a circuit breaker (decided: pause until a stress-tier re-centring)
 
 The breaker (>20% BTC move in 1 hour) pauses minting for
 1 hour and requires 6-of-7 signatures for settlement
 (WHITEPAPER.md section 5). The whitepaper says nothing
-about AMM swaps, so the emulation invents no pause:
-swaps currently continue at the last booked centre
-(`prototype/bound_amm.py` records this as an open
-question). Options:
+about AMM swaps. The options below are the material the
+council voted on; the decision, votes, dissent and
+reopening gates are DECISIONS.md section 10. Options:
 
 - **Continue at the last centre.** Swaps stay available
   exactly when users most want to exit, but the centre is
@@ -259,21 +264,21 @@ question). Options:
   re-centring during a breaker — so the pause lasts only
   as long as the stale centre does.
 
-**Recommendation (not a decision): pause until a
-stress-tier re-centring.** It ties the pause to the
-actual defect (a centre nobody will sign for at the
-normal tier) instead of to the clock, and it reuses the
-tier rule already implemented for re-centring.
+**Recommendation (adopted by the council, DECISIONS.md
+section 10): pause until a stress-tier re-centring.** It
+ties the pause to the actual defect (a centre nobody
+will sign for at the normal tier) instead of to the
+clock, and it reuses the tier rule already implemented
+for re-centring. LP deposits pause under the same gate;
+withdraw and fee claims never pause.
 
 ## What remains open
 
-Decisions 1-3 and the sub-pool reserve split are decided
-and implemented as genesis defaults and split accounting
-(DECISIONS.md sections 8-9); the emulation, the router,
-and the WP6 on-chain rolls (due at the 2026-12-22
-maturities) are unaffected. Decision 4 -- swaps during a
-circuit breaker -- remains open, was not delegated, and
-becomes blocking only at Phase 2 pool launch. A, the
+Decisions 1-4 and the sub-pool reserve split are decided
+and implemented as genesis defaults, split accounting
+and the breaker pause gate (DECISIONS.md sections 8-10);
+the emulation, the router, and the WP6 on-chain rolls
+(due at the 2026-12-22 maturities) are unaffected. A, the
 range, the reserve split and the fee split reopen
 together on measured centre lag / LVR / volume (mandatory
 review at US$ 250k TVL or six months, section 8 gate 2);
@@ -297,7 +302,8 @@ through the bound layer (`bound_amm.py`
 by mirror/slice so a bypass claim fails replay, and
 deliberately not through the router (no route to
 choose), with no breaker gate invented (refusing would
-trap fund fees; swap-pause stays decision 4). Crediting
+trap fund fees; the swap/deposit pause is decision 4,
+DECISIONS.md section 10). Crediting
 that payout in kind is now likewise designed and
 implemented (`insurance.py` `credit_in_kind`: a
 per-currency cents ledger segregated from the sats fund,
@@ -445,9 +451,9 @@ purpose `amm_rate` in attestation_v2, calm or
 stress-fired, while settlement/roll/mint keep the
 1-hour / 15-minute-stress rule), and what remains of
 that item is the re-centring cadence and who pays the
-keeper -- still unspecified, no SLA invented. Nothing here
-waits on the owner today beyond decision 4, which is his
-and not blocking yet.
+keeper -- still unspecified, no SLA invented, and since
+section 10 that cadence also carries swap availability
+during breakers. Nothing here waits on the owner today.
 
 ## Honest limits of this material
 

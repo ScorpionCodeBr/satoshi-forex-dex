@@ -454,5 +454,54 @@ class RouterTest(unittest.TestCase):
             router.Router.from_dict(self.rechain(data))
 
 
+    def test_breaker_pauses_amm_until_stress_recentre(self):
+        # DECISIONS.md section 10: during a breaker on a
+        # calm-booked centre the AMM leg quotes as the
+        # recorded pause refusal, the backstop is chosen,
+        # and its mint leg's breaker rejection is returned
+        # -- never a silent fall back to the paused pool.
+        r = make_router()
+        stress_round = lambda offset: signed(
+            selection(stress=True, breaker=True), tier="stress",
+            twap_end=NOW - offset)
+        quoted = r.quote(
+            amm.BASE_TO_QUOTE, AMOUNT,
+            input_vault_id="in-vault",
+            output_vault_id="out-vault",
+            redeem_round=stress_round(60),
+            mint_round=stress_round(120),
+            now=NOW, breaker_active=True)
+        self.assertIsNone(quoted.amm)
+        self.assertIn("paused during the circuit breaker",
+                      quoted.amm_refusal)
+        self.assertEqual(quoted.chosen_route,
+                         router.ROUTE_BACKSTOP)
+        result = r.swap(
+            amm.BASE_TO_QUOTE, AMOUNT,
+            **swap_kwargs(redeem_round=stress_round(60),
+                          mint_round=stress_round(120),
+                          stress_fired=True, breaker_active=True))
+        self.assertFalse(result.applied)
+        self.assertEqual(result.rejected_leg, "mint")
+        # A stress-tier re-centring booked during the
+        # breaker resumes the pool route.
+        recentred = r.bound_amm.recentre(
+            signed(amm_selection(stress=True, breaker=True),
+                   tier="stress", twap_end=NOW - 30),
+            stress_fired=True, breaker_active=True, now=NOW)
+        self.assertTrue(recentred.applied, recentred.failures)
+        resumed = r.swap(
+            amm.BASE_TO_QUOTE, AMOUNT,
+            **swap_kwargs(redeem_round=stress_round(180),
+                          mint_round=stress_round(240),
+                          stress_fired=True, breaker_active=True))
+        self.assertTrue(resumed.applied, resumed.failures)
+        self.assertEqual(resumed.route, router.ROUTE_AMM)
+        self.assertTrue(resumed.entry["breaker_active"])
+        loaded = router.Router.from_dict(
+            copy.deepcopy(r.to_dict()))
+        self.assertEqual(loaded.to_dict(), r.to_dict())
+
+
 if __name__ == "__main__":
     unittest.main()

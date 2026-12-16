@@ -117,13 +117,16 @@
 #   journals no credit; converting the in-kind cents
 #   into the sats-denominated fund is not designed),
 #   while the protocol slice is 0% decided and has no
-#   claim mechanism. No LP or claim breaker gate is
-#   invented either, for the bound layer's stated reasons
-#   (a claim only pays fees already accrued, so refusing
-#   it would trap earned fees -- the fund's included);
-#   whether swaps (and then LP transitions and claims)
-#   pause during a breaker stays the owner's undecided
-#   question. The swap's input vault must be tracked
+#   claim mechanism. Swaps and LP deposits pause during
+#   a breaker until a stress-tier re-centring
+#   (DECISIONS.md section 10, bound_amm.py header):
+#   deposit_pool takes the same breaker context and
+#   journals it, and the router quotes the AMM leg under
+#   it. Withdraw and both claims never pause, for the
+#   bound layer's stated reasons (a claim only pays fees
+#   already accrued, so refusing it would trap earned
+#   fees -- the fund's included, and withdraw prices
+#   nothing). The swap's input vault must be tracked
 #   open by the insurance keeper (minted
 #   through here) even when the AMM wins, because quoting
 #   always prices the backstop against its payable; a
@@ -332,8 +335,9 @@
 # the pool belongs to remains the recorded open
 # objection; nothing is distributed to pool holders),
 # and no pool closure,
-# swap-pause-in-breaker rule, roll/keeper fee, premium
-# model or forward-points model is invented.
+# roll/keeper fee, premium model or forward-points model
+# is invented; the breaker swap/deposit pause is the
+# council's section 10 rule, enforced in bound_amm.py.
 # EUR/USD only, width frozen. Signet/test design only: no
 # mainnet, no token, no real funds.
 
@@ -425,6 +429,7 @@ _BASE_FIELDS = {
     | _RANGES | _ROUTER_RANGES,
     "pool_deposit": {"seq", "prev_hash", "kind", "holder",
                      "base_cents", "quote_cents",
+                     "breaker_active", "now",
                      "shares_minted", "holder_shares",
                      "total_shares", "bound_journal_seq",
                      "entry_hash"} | _RANGES | _ROUTER_RANGES,
@@ -538,7 +543,10 @@ _FORWARD_KINDS = {"forward_open", "forward_check",
 _LEGACY_FIELDS = {
     "pool_claim_insurance_fees":
         {"base_in_kind_credited_cents",
-         "quote_in_kind_credited_cents"}}
+         "quote_in_kind_credited_cents"},
+    # Pre-decision deposits carry no breaker context
+    # (DECISIONS.md section 10).
+    "pool_deposit": {"breaker_active", "now"}}
 
 
 def _field_variants(kind, fields):
@@ -1415,26 +1423,31 @@ class ComposedKeeper:
             "bound_journal_seq": result.journal_seq})
         return result
 
-    def deposit_pool(self, holder, base_cents, quote_cents):
+    def deposit_pool(self, holder, base_cents, quote_cents, *,
+                     breaker_active=False, now=None):
         """Deposit base/quote cents into the composed pool,
         minting LP shares priced at the last booked centre
-        (bound_amm.py, delegated unchanged). Returns the
-        bound layer's DepositResult. Any refusal raises
+        (bound_amm.py, delegated unchanged). During a
+        breaker the section 10 gate pauses the deposit with
+        swaps; the context is journaled. Returns the bound
+        layer's DepositResult. Any refusal raises
         ComposedError and mutates and records nothing -- no
-        round is presented, so nothing books. No breaker
-        gate is invented here (header)."""
+        round is presented, so nothing books."""
         bound = self._require_router(
             "depositing into the pool").bound_amm
         before = self._lens()
         try:
             result = bound.deposit(holder, base_cents,
-                                   quote_cents)
+                                   quote_cents,
+                                   breaker_active=breaker_active,
+                                   now=now)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
         self._append(before, {
             "kind": "pool_deposit", "holder": holder,
             "base_cents": base_cents,
             "quote_cents": quote_cents,
+            "breaker_active": breaker_active, "now": now,
             "shares_minted": result.shares_minted,
             "holder_shares": result.holder_shares,
             "total_shares": result.total_shares,
@@ -1449,8 +1462,8 @@ class ComposedKeeper:
         Returns the bound layer's WithdrawResult. Any
         refusal raises ComposedError and mutates and
         records nothing; pool closure / last-LP full exit
-        refuses in the pool. No breaker gate is invented
-        here (header)."""
+        refuses in the pool. Withdraw never pauses during
+        a breaker (header)."""
         bound = self._require_router(
             "withdrawing from the pool").bound_amm
         before = self._lens()
@@ -1476,7 +1489,7 @@ class ComposedKeeper:
         zero total claimable, a second claim after payout
         -- raises ComposedError and mutates and records
         nothing; no round is presented, so nothing books.
-        No breaker gate is invented here (header)."""
+        Claims never pause during a breaker (header)."""
         bound = self._require_router(
             "claiming pool LP fees").bound_amm
         before = self._lens()
@@ -1511,8 +1524,8 @@ class ComposedKeeper:
         mutates and records nothing (the pool currencies
         are validated against the fund before claiming, so
         a credit cannot fail after the payout); no round
-        is presented, so nothing books. No breaker gate is
-        invented here (header)."""
+        is presented, so nothing books. Claims never pause
+        during a breaker (header)."""
         bound = self._require_router(
             "claiming pool insurance fees").bound_amm
         # Pre-validate both pool currencies against the
@@ -1739,7 +1752,7 @@ class ComposedKeeper:
                    input_vault_id, output_vault_id,
                    redeem_round, mint_round, now,
                    rate_bps=insurance.STABILITY_DEFAULT_BPS,
-                   min_amount_out_cents=0):
+                   min_amount_out_cents=0, breaker_active=False):
         """Price both swap routes through the router, with
         the backstop fundability and leftover net of the
         stability settlement at now/rate_bps (header). A
@@ -1755,7 +1768,8 @@ class ComposedKeeper:
                 redeem_round=redeem_round,
                 mint_round=mint_round,
                 min_amount_out_cents=min_amount_out_cents,
-                now=now, rate_bps=rate_bps)
+                now=now, rate_bps=rate_bps,
+                breaker_active=breaker_active)
         except router.RouterError as exc:
             raise ComposedError(str(exc)) from exc
 
@@ -2303,8 +2317,14 @@ class ComposedKeeper:
                      bound_bookings, forward_ledger, tracked,
                      watched, pool):
         kind = entry["kind"]
-        if "now" in entry and (not _is_int(entry["now"])
-                               or entry["now"] < 0):
+        if "now" in entry and entry["now"] is not None and (
+                not _is_int(entry["now"]) or entry["now"] < 0):
+            raise ComposedError("stored now is not valid")
+        if entry.get("now") is None and "now" in entry \
+                and kind != "pool_deposit":
+            # Only a calm pool_deposit journals now=None
+            # (section 10 context); every other transition
+            # records the integer it acted at.
             raise ComposedError("stored now is not valid")
         if "rate_bps" in entry:
             self._require_rate(entry["rate_bps"])
@@ -2810,10 +2830,26 @@ class ComposedKeeper:
     def _check_pool_deposit(self, entry, slices, bookings,
                             bound_bookings, tracked, watched,
                             pool):
-        self._check_pool_lp(
-            entry, slices, pool, "deposit",
-            ("holder", "base_cents", "quote_cents",
-             "shares_minted", "holder_shares", "total_shares"))
+        fields = ("holder", "base_cents", "quote_cents",
+                  "shares_minted", "holder_shares",
+                  "total_shares")
+        if "breaker_active" in entry:
+            # The recorded context must match the bound
+            # slice exactly (whose loader re-judges the
+            # section 10 gate); a legacy bound slice under a
+            # current composed entry is a forgery shape.
+            sub = slices["bound"][0] if slices["bound"] else {}
+            if not isinstance(entry["breaker_active"], bool) \
+                    or sub.get("breaker_active") \
+                    != entry["breaker_active"] \
+                    or sub.get("now") != entry["now"]:
+                raise ComposedError(
+                    "stored pool_deposit breaker context does "
+                    "not match the bound journal slice it "
+                    "claims")
+            fields += ("breaker_active", "now")
+        self._check_pool_lp(entry, slices, pool, "deposit",
+                            fields)
 
     def _check_pool_withdraw(self, entry, slices, bookings,
                              bound_bookings, tracked, watched,
@@ -3170,6 +3206,7 @@ class ComposedKeeper:
                 min_amount_out_cents=
                 entry["min_amount_out_cents"],
                 now=entry["now"], rate_bps=entry["rate_bps"],
+                breaker_active=entry["breaker_active"],
                 stability_payable_override=
                 entry["stability_payable_sats"])
         except router.RouterError as exc:

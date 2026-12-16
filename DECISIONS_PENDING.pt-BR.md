@@ -1,4 +1,4 @@
-# Parâmetros da pool da Fase 2 — decisões 1–3 e a divisão de reservas decididas, 4 pendente
+# Parâmetros da pool da Fase 2 — decisões 1–4 e a divisão de reservas decididas
 
 Estado: **as decisões 1–3 foram decididas pelo conselho
 em 2026-12-16, por delegação do dono do projeto, e
@@ -29,8 +29,14 @@ por 40% e custo do usuário por 60%), implementada como
 "Reserve-split sweep" do `simulate.py`; uma divisão
 explícita de quem chama continua valendo e replayando
 como si mesma.
-**A decisão 4 (swaps durante o circuit breaker) não foi
-delegada e continua aberta**, menor e sem travar nada. O
+**A decisão 4 (swaps durante o circuit breaker) foi
+delegada pelo dono em 2026-12-16 e decidida pelo
+conselho no mesmo dia: pausar até uma recentragem de
+nível de estresse, com depósitos LP pausando junto
+(DECISIONS.md seção 10**, votos 3-1, risco dissentindo
+pela pausa da hora cheia), implementada em
+`prototype/bound_amm.py`, `prototype/router.py` e
+`prototype/composed.py`. O
 material abaixo fica como a evidência sobre a qual o
 conselho votou. Preparado em 2026-12-16 para o dono do
 projeto. Todos os números das
@@ -250,15 +256,15 @@ Se o volume de lançamento se mostrar na ponta de 200x, a
 mesma divisão pode ser revista com números reais antes
 de qualquer valor estar em risco.
 
-## Decisão aberta 4 (menor) — swaps durante o circuit breaker
+## Decisão 4 (menor) — swaps durante o circuit breaker (decidido: pausar até recentragem de estresse)
 
 O breaker (movimento do BTC maior que 20% em 1 hora)
 pausa a emissão por 1 hora e exige 6 de 7 assinaturas
 para liquidação (WHITEPAPER.md seção 5). O whitepaper
-não diz nada sobre swaps na AMM, então a emulação não
-inventa pausa nenhuma: os swaps continuam hoje no último
-centro registrado (`prototype/bound_amm.py` registra isso
-como pergunta aberta). Opções:
+não diz nada sobre swaps na AMM. As opções abaixo são o
+material sobre o qual o conselho votou; a decisão, os
+votos, o dissenso e os gatilhos de reabertura estão na
+seção 10 do DECISIONS.md. Opções:
 
 - **Continuar no último centro.** Os swaps seguem
   disponíveis exatamente quando os usuários mais querem
@@ -277,22 +283,22 @@ como pergunta aberta). Opções:
   estresse para recentrar durante um breaker —, então a
   pausa dura só enquanto dura o centro velho.
 
-**Recomendação (não é decisão): pausar até uma
-recentragem de nível de estresse.** Isso amarra a pausa
-ao defeito de verdade (um centro que ninguém assina no
-nível normal), e não ao relógio, e reaproveita a regra de
-nível já implementada para a recentragem.
+**Recomendação (adotada pelo conselho, DECISIONS.md
+seção 10): pausar até uma recentragem de nível de
+estresse.** Isso amarra a pausa ao defeito de verdade
+(um centro que ninguém assina no nível normal), e não ao
+relógio, e reaproveita a regra de nível já implementada
+para a recentragem. Depósitos LP pausam pelo mesmo
+gate; saque e reivindicações de taxas nunca pausam.
 
 ## O que continua aberto
 
-As decisões 1–3 e a divisão de reservas entre as
+As decisões 1–4 e a divisão de reservas entre as
 sub-pools estão decididas e implementadas como padrões
-de gênese e contabilidade da divisão (DECISIONS.md
-seções 8–9); a emulação, o roteador e as rolagens WP6 na
-cadeia (devidas nos vencimentos de 2026-12-22) não são
-afetados. A decisão 4 — swaps durante o circuit
-breaker — continua aberta, não foi delegada e só trava
-no lançamento da pool da Fase 2. A, a faixa, a divisão de
+de gênese, contabilidade da divisão e o gate de pausa
+do breaker (DECISIONS.md seções 8–10); a emulação, o
+roteador e as rolagens WP6 na cadeia (devidas nos
+vencimentos de 2026-12-22) não são afetados. A, a faixa, a divisão de
 reservas e a divisão de taxas reabrem juntos com lag do
 centro / LVR / volume medidos (revisão obrigatória a
 US$ 250k de TVL ou seis meses, seção 8, gatilho 2); o
@@ -317,9 +323,9 @@ pelo keeper composto (`composed.py`
 `claim_pool_insurance_fees`), registrado por
 espelho/fatia de modo que um claim em bypass falha no
 replay, e deliberadamente não pelo router (nenhuma rota
-para escolher), sem gate de breaker inventado (recusar
-prenderia taxas do fundo; a pausa de swaps continua a
-decisão 4). Creditar esse pagamento em espécie agora
+para escolher), sem gate de breaker no claim (recusar
+prenderia taxas do fundo; a pausa de swaps/depósitos é a
+decisão 4, DECISIONS.md seção 10). Creditar esse pagamento em espécie agora
 também está desenhado e implementado (`credit_in_kind` do
 `insurance.py`: um livro-razão em centavos por moeda
 segregado do fundo em sats, conservação exata, créditos
@@ -480,9 +486,10 @@ seção 5 do whitepaper, exigido para o propósito
 enquanto liquidação/rolagem/mint mantêm a regra de
 1 hora / 15 minutos em estresse), e o que resta desse
 item é a cadência de recentragem e quem paga o keeper —
-ainda não especificados, nenhum SLA inventado. Nada aqui está esperando o
-dono do projeto hoje além da decisão 4, que é dele e
-ainda não trava nada.
+ainda não especificados, nenhum SLA inventado, e desde
+a seção 10 essa cadência também carrega a
+disponibilidade dos swaps durante breakers. Nada aqui
+está esperando o dono do projeto hoje.
 
 ## Limites honestos deste material
 

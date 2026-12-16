@@ -70,9 +70,15 @@
 # back to the worse AMM route: the rejection is returned for
 # the caller to decide, because taking a worse route after a
 # breaker pause is a policy choice that has not been made.
-# Whether AMM swaps pause during a breaker remains undecided
-# exactly as bound_amm.py records it; this layer invents no
-# pause and no reverse fallback.
+# AMM swaps pause during a breaker until a stress-tier
+# re-centring (DECISIONS.md section 10, bound_amm.py
+# header): the quote prices the AMM leg under the same
+# breaker context execution would face, so a paused pool
+# quotes as the recorded AMM refusal and the backstop --
+# whose mint leg the breaker also pauses -- is chosen or
+# refused on its own recorded verdict, never silently
+# replaced by the paused pool. No reverse fallback is
+# invented.
 #
 # Atomicity. Pre-checks run before any booking, so a round is
 # never burned by an attempt this layer cannot apply: wrong
@@ -170,9 +176,11 @@
 # recorded where the existing code records them (AMM 0.05% to
 # the pool fee balance, redeem/mint 0.10% each to the engine
 # fee balance); the fee-recipient split, the stableswap A, the
-# CL range and the swap-pause-in-breaker question remain
-# open exactly as amm.py/bound_amm.py state, and none
-# is decided here. LP deposit/withdraw and the LP and
+# CL range remain open exactly as amm.py/bound_amm.py
+# state, and none is decided here; the breaker swap pause
+# is decided (DECISIONS.md section 10) and enforced by the
+# bound layer's gate, quoted here under the caller's
+# breaker context. LP deposit/withdraw and the LP and
 # insurance fee claims are deliberately not exposed
 # through this layer:
 # they are pool management with no route to choose, no
@@ -236,9 +244,20 @@ _BACKSTOP_FIELDS = _COMMON_FIELDS | {
 _HOOK_FIELDS = {"now", "rate_bps", "stability_payable_sats",
                 "stability_paid_sats",
                 "user_net_after_stability_sats"}
-_FIELDS = {"amm_swap": (_AMM_FIELDS, _AMM_FIELDS | _HOOK_FIELDS),
+# Entries written since the breaker-pause decision
+# (DECISIONS.md section 10) record the breaker context the
+# AMM leg was quoted under; pre-decision entries load as
+# the historical record they are.
+_BREAKER_FIELDS = {"breaker_active", "now"}
+_FIELDS = {"amm_swap": (_AMM_FIELDS, _AMM_FIELDS | _HOOK_FIELDS,
+                        _AMM_FIELDS | _BREAKER_FIELDS,
+                        _AMM_FIELDS | _HOOK_FIELDS
+                        | {"breaker_active"}),
            "backstop_swap": (_BACKSTOP_FIELDS,
-                             _BACKSTOP_FIELDS | _HOOK_FIELDS)}
+                             _BACKSTOP_FIELDS | _HOOK_FIELDS,
+                             _BACKSTOP_FIELDS | _BREAKER_FIELDS,
+                             _BACKSTOP_FIELDS | _HOOK_FIELDS
+                             | {"breaker_active"})}
 
 
 class RouterError(Exception):
@@ -431,19 +450,22 @@ class Router:
     def quote(self, direction, amount_in_cents, *,
               input_vault_id, output_vault_id, redeem_round,
               mint_round, min_amount_out_cents=0, now=None,
-              rate_bps=None):
+              rate_bps=None, breaker_active=False):
         """Price both routes, mutating and booking nothing.
         In hook mode now and rate_bps are required explicit
         inputs (the stability accrual point and rate); a
         quote accrues, books and journals nothing either
-        way."""
+        way. The AMM leg is priced under breaker_active/now
+        (the section 10 pause), so a quote never prices a
+        pool swap execution would pause."""
         return self._quote(direction, amount_in_cents,
                            input_vault_id=input_vault_id,
                            output_vault_id=output_vault_id,
                            redeem_round=redeem_round,
                            mint_round=mint_round,
                            min_amount_out_cents=min_amount_out_cents,
-                           now=now, rate_bps=rate_bps)
+                           now=now, rate_bps=rate_bps,
+                           breaker_active=breaker_active)
 
     def _require_hook_inputs(self, now, rate_bps):
         if self._stability_payable_fn is None:
@@ -467,7 +489,7 @@ class Router:
     def _quote(self, direction, amount_in_cents, *,
                input_vault_id, output_vault_id, redeem_round,
                mint_round, min_amount_out_cents, now=None,
-               rate_bps=None,
+               rate_bps=None, breaker_active=False,
                stability_payable_override=_NO_OVERRIDE):
         input_currency, output_currency = self._currencies(direction)
         if not _is_int(amount_in_cents) or amount_in_cents <= 0:
@@ -477,6 +499,13 @@ class Router:
                 or min_amount_out_cents < 0:
             raise RouterError(
                 "min_amount_out_cents is not a non-negative integer")
+        if not isinstance(breaker_active, bool):
+            raise RouterError("breaker_active must be a boolean")
+        if breaker_active and (not _is_int(now) or now < 0):
+            raise RouterError(
+                "quoting during a breaker requires now as a "
+                "non-negative integer, so the pool centre "
+                "booking's age can be judged (section 10)")
         if stability_payable_override is _NO_OVERRIDE:
             self._require_hook_inputs(now, rate_bps)
             payable_fn = self._stability_payable_fn
@@ -493,7 +522,9 @@ class Router:
             payable_fn = lambda vault_id, at, rate: \
                 stability_payable_override
         try:
-            amm_quote = self._bound.quote(direction, amount_in_cents)
+            amm_quote = self._bound.quote(
+                direction, amount_in_cents,
+                breaker_active=breaker_active, now=now)
             amm_refusal = None
         except (bound_amm.BoundAmmError, amm.AmmError) as exc:
             # BoundAmm.quote delegates to the pool, whose
@@ -702,7 +733,7 @@ class Router:
             output_vault_id=output_vault_id,
             redeem_round=redeem_round, mint_round=mint_round,
             min_amount_out_cents=min_amount_out_cents, now=now,
-            rate_bps=rate_bps)
+            rate_bps=rate_bps, breaker_active=breaker_active)
         if quoted.chosen_route is None:
             raise RouterError(
                 "no route can execute this swap: AMM "
@@ -719,7 +750,8 @@ class Router:
         if quoted.chosen_route == ROUTE_AMM:
             return self._execute_amm(
                 quoted, redeem_round, mint_round,
-                bound_len, engine_len, now=now, rate_bps=rate_bps)
+                bound_len, engine_len, now=now, rate_bps=rate_bps,
+                breaker_active=breaker_active)
         return self._execute_backstop(
             quoted, redeem_round, mint_round,
             stress_fired=stress_fired,
@@ -728,7 +760,8 @@ class Router:
             bound_len=bound_len, engine_len=engine_len)
 
     def _common_entry(self, quoted, redeem_round, mint_round,
-                      bound_len, engine_len, *, now, rate_bps):
+                      bound_len, engine_len, *, now, rate_bps,
+                      breaker_active):
         entry = {
             "direction": quoted.direction,
             "amount_in_cents": quoted.amount_in_cents,
@@ -747,6 +780,7 @@ class Router:
             "backstop_refusal": quoted.backstop_refusal,
             "bound_journal_len": bound_len,
             "engine_journal_len": engine_len,
+            "breaker_active": breaker_active, "now": now,
             "net_out_cents": quoted.net_out_cents}
         if self._leg_fn is not None:
             stability = quoted.backstop_stability
@@ -762,14 +796,17 @@ class Router:
         return entry
 
     def _execute_amm(self, quoted, redeem_round, mint_round,
-                     bound_len, engine_len, *, now, rate_bps):
+                     bound_len, engine_len, *, now, rate_bps,
+                     breaker_active):
         body = self._common_entry(quoted, redeem_round, mint_round,
                                   bound_len, engine_len, now=now,
-                                  rate_bps=rate_bps)
+                                  rate_bps=rate_bps,
+                                  breaker_active=breaker_active)
         try:
             priced = self._bound.swap(
                 quoted.direction, quoted.amount_in_cents,
-                min_amount_out_cents=quoted.min_amount_out_cents)
+                min_amount_out_cents=quoted.min_amount_out_cents,
+                breaker_active=breaker_active, now=now)
         except bound_amm.BoundAmmError as exc:
             raise RouterError(
                 f"AMM route refused at execution after quoting: "
@@ -883,7 +920,8 @@ class Router:
                                        mint.entry)
         body = self._common_entry(quoted, redeem_round, mint_round,
                                   bound_len, engine_len, now=now,
-                                  rate_bps=rate_bps)
+                                  rate_bps=rate_bps,
+                                  breaker_active=breaker_active)
         entry = self._append({
             **body, "kind": "backstop_swap",
             "redeem_journal_seq": redeem.journal_seq,
@@ -1041,6 +1079,10 @@ class Router:
         probe._leg_fn = None
         probe._journal = []
         hook_mode = "rate_bps" in entry
+        breaker_active = entry.get("breaker_active", False)
+        if not isinstance(breaker_active, bool):
+            raise RouterError(
+                "stored breaker_active is not a boolean")
         if hook_mode and (not _is_int(entry["now"])
                           or entry["now"] < 0
                           or not _is_int(entry["rate_bps"])):
@@ -1055,8 +1097,9 @@ class Router:
                 redeem_round=entry["redeem_round"],
                 mint_round=entry["mint_round"],
                 min_amount_out_cents=entry["min_amount_out_cents"],
-                now=entry["now"] if hook_mode else None,
+                now=entry.get("now"),
                 rate_bps=entry["rate_bps"] if hook_mode else None,
+                breaker_active=breaker_active,
                 stability_payable_override=
                 entry["stability_payable_sats"] if hook_mode
                 else _NO_OVERRIDE)
@@ -1124,6 +1167,11 @@ class Router:
                 != entry["amm_fee_cents"] \
                 or bound_entry["net_out_cents"] \
                 != entry["net_out_cents"] \
+                or ("breaker_active" in entry
+                    and (bound_entry.get("breaker_active")
+                         != entry["breaker_active"]
+                         or bound_entry.get("now")
+                         != entry["now"])) \
                 or bound_entry["gross_out_cents"] \
                 != quoted.amm.gross_out_cents \
                 or bound_entry["fee_cents"] != quoted.amm.fee_cents:

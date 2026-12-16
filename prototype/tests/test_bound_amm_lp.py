@@ -4,7 +4,8 @@
 # genesis by default), deposit/withdraw/claims delegating
 # to the pool and mirroring into the bound journal 1:1,
 # atomic refusals booking nothing, fees paid only on
-# claim (never on withdraw), no breaker gate invented,
+# claim (never on withdraw), the section 10 breaker
+# pause on swaps/deposits (test_bound_amm.py),
 # forged amounts failing replay even with hashes
 # recomputed, and LP transitions and claims between
 # routed swaps accounted for by the router's
