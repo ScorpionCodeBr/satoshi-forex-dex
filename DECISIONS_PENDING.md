@@ -277,7 +277,13 @@ becomes blocking only at Phase 2 pool launch. A, the
 range, the reserve split and the fee split reopen
 together on measured centre lag / LVR / volume (mandatory
 review at US$ 250k TVL or six months, section 8 gate 2);
-claim payout design remains a named later slice; the
+the LP claim payout is now designed and implemented at
+pool level (`amm.py` `claim_lp_fees`: fee-per-share
+accrual of the LP slice, settlement on deposit/withdraw,
+claim after full exit; no new economics -- the split is
+section 8), and what remains a named later slice is the
+insurance/protocol payout and exposing LP claims through
+bound_amm/composed; the
 amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or

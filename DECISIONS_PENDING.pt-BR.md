@@ -296,8 +296,15 @@ no lançamento da pool da Fase 2. A, a faixa, a divisão de
 reservas e a divisão de taxas reabrem juntos com lag do
 centro / LVR / volume medidos (revisão obrigatória a
 US$ 250k de TVL ou seis meses, seção 8, gatilho 2); o
-desenho do pagamento das reivindicações continua uma
-fatia nomeada posterior; a janela do amm_rate agora está
+o pagamento das reivindicações do LP agora está
+desenhado e implementado no nível da pool (`amm.py`
+`claim_lp_fees`: accrual da fatia do LP por
+fee-per-share, liquidação no depósito/saque, claim
+depois da saída total; nenhuma economia nova -- a
+divisão é a seção 8), e o que continua uma fatia
+nomeada posterior é o pagamento do seguro/protocolo e
+expor os claims do LP pelo bound_amm/composed; a
+janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito
 `amm_rate` no attestation_v2, em calma ou estresse,

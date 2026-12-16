@@ -1678,6 +1678,66 @@ escala (verificado no `simulate.py`); só os valores mudam.
   engine/insurance/autoroll/pool_params passam (23 +
   13 + 23 + 17 + 21 + 14 + 15 + 12 + 9 + 12 + 18 + 17
   + 24 + 18 = 236 testes) e `simulate.py` sai com 0.
+- Pagamento do claim de taxas do LP da Fase 2 no nível
+  da pool (2026-12-16): o limite nomeado "desenho do
+  pagamento das reivindicações" fecha para a fatia do
+  LP, enquanto as rolagens on-chain do WP6 aguardam o
+  vencimento de 2026-12-22. Só mecanismo de
+  contabilidade, nenhuma economia nova: a divisão
+  80/20/0 continua a seção 8 do DECISIONS.md, e o valor
+  acumulado por swap é o incremento da alocação
+  acumulada do LP, então a alocação acumulada exata é
+  preservada. Só em `amm.py`, a fatia do LP acumula
+  pro-rata às cotas existentes em cada swap por um
+  acumulador fee-per-share por moeda (10^18 centavos
+  escalados por cota; denominador total_shares, então a
+  porção da gênese travada não acumula para ninguém e
+  fica presa no saldo de taxas, espelhando as cotas
+  travadas). Depósito e saque primeiro liquidam o
+  accrual pendente num saldo liquidado por titular,
+  depois ajustam a dívida de recompensa (reward debt)
+  pela mudança de cotas (o resto sub-centavo carrega na
+  dívida), então quem deposita tarde não ganha nada das
+  taxas passadas e quem saca todas as cotas mantém o
+  claim acumulado. `claim_lp_fees(holder)` paga
+  liquidado-mais-pendente em espécie por moeda, zera o
+  claim, reduz os saldos de taxas exatamente pelo
+  pagamento (fatias de seguro/protocolo e poeira de
+  recentragem intocadas) e registra uma entrada
+  `claim_lp_fees` (titular, pagamentos, cotas do
+  titular/total, saldos de taxas depois); titular
+  desconhecido ou claim total zero recusa por inteiro,
+  sem alterar nem registrar nada, assim como um segundo
+  claim depois do pagamento. `lp_claimable(holder)` e
+  `fee_claim_balances` (lp_paid / lp_outstanding /
+  seguro e protocolo em aberto) são as visões de
+  leitura; `fee_split_balances` mantém a semântica de
+  alocação acumulada. Conservação por moeda em todo
+  momento: saldo de taxas = poeira sem destinação +
+  seguro + protocolo + alocação do LP - LP pago. O
+  replay do `from_dict` reexecuta cada claim e compara
+  a entrada recalculada exatamente, então um pagamento
+  forjado falha mesmo com hashes recalculados; journals
+  sem entradas de claim carregam sem mudanças. Limites
+  honestos: só no nível da pool -- a exposição pelo
+  bound_amm/composed/router é uma fatia nomeada
+  posterior, então as taxas de LP de uma pool composta
+  ainda não podem ser reivindicadas pelo keeper; o
+  pagamento do seguro/protocolo continua sem desenho e
+  essas fatias ficam em aberto; a porção travada e a
+  poeira do acumulador ficam no LP em aberto; emulação
+  em um processo, sem rollup/token/dinheiro real.
+  Resta: a decisão da pausa de swaps no breaker (do
+  dono, não delegada -- não tocada aqui), a cadência de
+  recentragem do amm_rate e quem paga o keeper, o
+  pagamento do seguro/protocolo mais a exposição do
+  claim no bound/composed e as rolagens on-chain do WP6
+  no vencimento de 2026-12-22. 14 novos testes de claim;
+  suítes amm/amm_lp/amm_claims/bound_amm/bound_amm_lp/
+  router/composed/composed_lp/composed_router/
+  composed_forwards/insurance/pool_params passam (18 +
+  19 + 14 + 17 + 21 + 14 + 15 + 9 + 12 + 12 + 17 + 18
+  = 186 testes) e `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -1500,6 +1500,60 @@ sats). The payout math is scale-invariant (verified in
   insurance/autoroll/pool_params pass (23 + 13 + 23 +
   17 + 21 + 14 + 15 + 12 + 9 + 12 + 18 + 17 + 24 + 18
   = 236 tests) and `simulate.py` exits 0.
+- Phase 2 LP fee-claim payout at pool level (2026-12-16):
+  the named limit "claim payout design" closes for the LP
+  slice, while WP6 on-chain rolls wait for the 2026-12-22
+  maturity. Accounting mechanism only, no new economics:
+  the 80/20/0 split stays DECISIONS.md section 8, and the
+  amount accrued per swap is the increment of the
+  cumulative LP allocation, so the exact cumulative
+  allocation is preserved. In `amm.py` only, the LP slice
+  accrues pro-rata to the shares outstanding at each swap
+  through a per-currency fee-per-share accumulator
+  (10^18 scaled cents per share; denominator
+  total_shares, so the locked-genesis portion accrues to
+  nobody and stays stranded in the fee balance, mirroring
+  the locked shares). Deposit and withdraw first settle
+  pending accrual into a per-holder settled balance, then
+  adjust the reward debt for the share change (the
+  sub-cent remainder carries in the debt), so a late
+  depositor earns nothing from past fees and a holder who
+  withdraws every share keeps the accrued claim.
+  `claim_lp_fees(holder)` pays settled-plus-pending in
+  kind per currency, zeroes the claim, drops the fee
+  balances by exactly the payout (insurance/protocol
+  slices and recentre dust untouched), and journals a
+  `claim_lp_fees` entry (holder, payouts, holder/total
+  shares, post fee balances); unknown holder or zero
+  total claimable refuses whole, mutating and journaling
+  nothing, as does a second claim after payout.
+  `lp_claimable(holder)` and `fee_claim_balances`
+  (lp_paid / lp_outstanding / insurance and protocol
+  outstanding) are the read views; `fee_split_balances`
+  keeps its cumulative-allocation semantics. Conservation
+  per currency at all times: fee balance = unallocated
+  dust + insurance + protocol + LP allocation - LP paid.
+  `from_dict` replay re-executes each claim and compares
+  the recomputed entry exactly, so a forged payout fails
+  even with hashes recomputed; journals without claim
+  entries load unchanged. Honest limits: pool level only
+  -- bound_amm/composed/router exposure is a named later
+  slice, so a composed pool's LP fees cannot be claimed
+  through the keeper yet; insurance/protocol payout is
+  still not designed and those slices stay outstanding;
+  the locked portion and accumulator dust stay in LP
+  outstanding; one-process emulation, no
+  rollup/token/real funds. Remaining: the breaker
+  swap-pause decision (owner, not delegated -- not
+  touched here), the amm_rate re-centring cadence and
+  keeper pay, insurance/protocol payout plus
+  bound/composed claim exposure, and WP6 on-chain rolls
+  at the 2026-12-22 maturity. 14 new claim tests;
+  amm/amm_lp/amm_claims/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/composed_forwards/
+  insurance/pool_params suites pass (18 + 19 + 14 + 17 +
+  21 + 14 + 15 + 9 + 12 + 12 + 17 + 18 = 186 tests) and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

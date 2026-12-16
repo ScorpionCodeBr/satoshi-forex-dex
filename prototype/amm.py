@@ -44,11 +44,12 @@
 #   cumulative swap fees per currency on that split (exact
 #   sum, rounding remainder to the insurance fund); the
 #   recentre rounding dust in the fee balance is not a swap
-#   fee and stays unallocated. Allocation is accounting:
-#   no payout mechanism is designed yet, so the balances
-#   stay in the pool. All balances and amounts are integer
-#   cents;
-#   outputs floor in the pool's favour and never exceed
+#   fee and stays unallocated. The LP slice is paid out at
+#   pool level (claim_lp_fees, below); the insurance and
+#   protocol slices have no payout designed yet and stay
+#   in the pool as outstanding claims (fee_claim_balances).
+#   All balances and amounts are integer cents; outputs
+#   floor in the pool's favour and never exceed
 #   reserves. A leg that would take input and pay zero cents
 #   (dust) refuses the whole swap rather than eating the dust.
 # - LP shares: the genesis reserves mint genesis shares --
@@ -69,15 +70,55 @@
 #   range. withdraw(holder, shares) burns the shares and
 #   pays the proportional slice of each sub-pool's reserves,
 #   floored per sub-pool per currency (dust stays in the
-#   pool). Fee balances are never paid out here: the split
-#   allocates them to LP / insurance / protocol claims
-#   (above), but no claim payout is designed, and paying
-#   fees on withdraw would need a per-holder claim rule
-#   this module does not invent. A withdrawal that would
-#   leave either stableswap reserve zero or both CL reserves
-#   zero refuses whole -- pool closure / last-LP full exit
-#   is not designed. The deposit allocation rule is
-#   emulation policy, not a whitepaper rule.
+#   pool). Withdraw itself never pays fees; the LP fee
+#   claim is separate (next bullet), so exiting holders
+#   keep their accrued claim and claim it afterwards. A
+#   withdrawal that would leave either stableswap reserve
+#   zero or both CL reserves zero refuses whole -- pool
+#   closure / last-LP full exit is not designed. The
+#   deposit allocation rule is emulation policy, not a
+#   whitepaper rule.
+# - LP fee claims: the LP slice of each swap fee accrues
+#   to the holders of the shares outstanding at that
+#   moment, pro-rata to shares, through a fee-per-share
+#   accumulator per currency (LP_FEE_PER_SHARE_SCALE =
+#   10^18 scaled cents per share). The amount accrued per
+#   swap is the increment of the cumulative allocation --
+#   split_fee_amount(cumulative after)["lp"] minus
+#   split_fee_amount(cumulative before)["lp"] -- so the
+#   exact cumulative 80/20 allocation is preserved, never
+#   re-rounded per swap. The denominator is total_shares,
+#   locked genesis shares included: the locked portion
+#   accrues to nobody and stays in the fee balance,
+#   stranded exactly like the locked shares themselves
+#   (an honest limit, below). Each known holder (the
+#   genesis holder and every depositor, including after a
+#   full exit) carries a settled claimable balance and a
+#   reward debt per currency; deposit and withdraw first
+#   settle pending accrual into the settled balance, then
+#   adjust the debt for the share change, so a late
+#   depositor earns nothing from past fees and accrual
+#   before a second deposit is priced on the old shares
+#   only. The sub-cent remainder of a settlement carries
+#   in the reward debt toward the next cent; only a
+#   permanent exit strands a fraction of a cent, inside
+#   the LP outstanding balance. claim_lp_fees(holder)
+#   pays the settled-plus-pending claim in kind per
+#   currency, zeroes it, and reduces the fee balances by
+#   exactly the payout -- the insurance/protocol slices
+#   and the recentre dust are untouched -- journaled as a
+#   claim_lp_fees entry. An unknown holder, or a known
+#   holder whose total claimable is zero, refuses whole
+#   and mutates and journals nothing. Conservation, per
+#   currency at all times: fee balance = unallocated
+#   recentre dust + insurance allocation + protocol
+#   allocation + LP allocation - LP paid; accumulator
+#   rounding dust stays inside LP outstanding, never
+#   created or lost. This is the pool-level mechanism
+#   only: exposing claims through bound_amm/composed (and
+#   any insurance/protocol payout) is a named later slice,
+#   and no new economics is decided here -- the split
+#   itself is DECISIONS.md section 8.
 # - recentre(new rate) is the explicit re-centring action
 #   (bound_amm.py supplies the rate from a booked round): the
 #   CL range re-centres on the new oracle rate (the stableswap
@@ -126,8 +167,8 @@
 # The journal is self-contained evidence like engine.py's:
 # a genesis entry records every constructor term (the genesis
 # LP holder, null when locked, and the genesis share count),
-# each applied swap/recentre/deposit/withdraw is hash-chained
-# with its inputs, every amount
+# each applied swap/recentre/deposit/withdraw/claim_lp_fees
+# is hash-chained with its inputs, every amount
 # and the post-state reserves and fee balances, and from_dict
 # replays the journal recomputing every amount from the
 # genesis terms -- a forged amount or fee fails to load even
@@ -144,9 +185,15 @@
 # remains unbound. A = 25 and the 50 bp range are the
 # decided major-pair genesis defaults (DECISIONS.md
 # section 8), not measured optima; the fee split allocates
-# swap fees 80/20/0 (LP/insurance/protocol) as accounting
-# claims
-# with no payout designed, and withdraw does not pay fees; LP deposit/withdraw are exposed through
+# swap fees 80/20/0 (LP/insurance/protocol), the LP slice
+# is claimable at pool level only (claim_lp_fees above;
+# bound/composed exposure is a named later slice, so a
+# composed pool's LP fees cannot be claimed through the
+# keeper yet), the insurance/protocol slices have no
+# payout designed and stay outstanding, the locked
+# genesis portion of LP fees accrues to nobody and stays
+# stranded in the fee balance, and withdraw does not pay
+# fees; LP deposit/withdraw are exposed through
 # bound_amm.py, the pool-owning layer, and through the
 # composed keeper (the router routes swaps only and
 # deliberately does not expose them), with no pool closure or
@@ -193,6 +240,19 @@ GENESIS_CL_RESERVE_SHARE_PERCENT = 50
 FEE_SPLIT_LP_PERCENT = 80
 FEE_SPLIT_INSURANCE_PERCENT = 20
 FEE_SPLIT_PROTOCOL_PERCENT = 0
+
+# LP fee-per-share accumulator scale: the per-currency
+# index counts scaled cents per share (module header), so
+# one cent per share is 10^18 index units and the flooring
+# dust per accrual is far below one cent for any pool
+# whose share count is far below 10^18. Python integers
+# are unbounded, so the scale costs nothing here; it is
+# fixed in code, not a journal term, because replay
+# recomputes accrual with the same scale -- changing it
+# would change recomputed claim payouts and old journals
+# with claim entries would fail to load, which is the
+# correct strict-writer behaviour for a changed mechanism.
+LP_FEE_PER_SHARE_SCALE = 10 ** 18
 
 # Reference pair volatility the genesis defaults are tuned
 # to: EUR/USD at ~8% annualised, in bps.
@@ -337,9 +397,15 @@ _WITHDRAW_FIELDS = {"seq", "prev_hash", "kind", "holder",
                     "cl_quote_cents", "ss_base_cents",
                     "ss_quote_cents", "fee_base_cents",
                     "fee_quote_cents", "entry_hash"}
+_CLAIM_LP_FEES_FIELDS = {"seq", "prev_hash", "kind", "holder",
+                         "base_payout_cents",
+                         "quote_payout_cents", "holder_shares",
+                         "total_shares", "fee_base_cents",
+                         "fee_quote_cents", "entry_hash"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "swap": _SWAP_FIELDS,
            "recentre": _RECENTRE_FIELDS, "deposit": _DEPOSIT_FIELDS,
-           "withdraw": _WITHDRAW_FIELDS}
+           "withdraw": _WITHDRAW_FIELDS,
+           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS}
 
 
 class AmmError(Exception):
@@ -463,6 +529,21 @@ class HybridAmm:
         self._lp_shares = {} if genesis_lp_holder is None \
             else {genesis_lp_holder: genesis_shares}
         self._total_shares = genesis_shares
+        # LP fee claims (module header): per-currency
+        # fee-per-share index, cumulative LP payouts, and
+        # per-holder settled claimable / reward debt, each
+        # [base, quote]. A holder is known to the claim
+        # mechanism exactly when present in these dicts:
+        # the genesis holder from here, every depositor
+        # from their first deposit, kept after a full exit
+        # so the accrued claim stays claimable.
+        self._lp_fee_per_share = [0, 0]
+        self._lp_fees_paid = [0, 0]
+        self._lp_claimable_stored = {}
+        self._lp_reward_debt = {}
+        if genesis_lp_holder is not None:
+            self._lp_claimable_stored[genesis_lp_holder] = [0, 0]
+            self._lp_reward_debt[genesis_lp_holder] = [0, 0]
         self._append({
             "kind": "genesis", "base_currency": base_currency,
             "quote_currency": quote_currency,
@@ -522,11 +603,13 @@ class HybridAmm:
 
     @property
     def fee_split_balances(self):
-        """{currency: {lp, insurance, protocol}} allocation
-        of the cumulative swap fees on the decided split
-        (DECISIONS.md section 8). Derived from the journaled
-        fee totals, so replay recomputes it; claims only --
-        no payout is designed (module header)."""
+        """{currency: {lp, insurance, protocol}} cumulative
+        allocation of the cumulative swap fees on the
+        decided split (DECISIONS.md section 8). Derived
+        from the journaled fee totals, so replay recomputes
+        it. Cumulative means paid LP claims are not
+        subtracted here; fee_claim_balances is the
+        paid/outstanding view (module header)."""
         return {currency: split_fee_amount(total)
                 for currency, total
                 in self.swap_fee_balances.items()}
@@ -559,6 +642,43 @@ class HybridAmm:
         if not isinstance(holder, str) or not holder:
             raise AmmError("holder is not a non-empty string")
         return self._lp_shares.get(holder, 0)
+
+    @property
+    def fee_claim_balances(self):
+        """{currency: {lp_paid, lp_outstanding,
+        insurance_outstanding, protocol_outstanding}}: the
+        paid/outstanding view of the fee split. lp_paid is
+        what claim_lp_fees has paid out in that currency;
+        lp_outstanding is the cumulative LP allocation
+        minus lp_paid (it includes every holder's unclaimed
+        accrual, the stranded locked-genesis portion and
+        accumulator rounding dust); the insurance and
+        protocol outstanding balances are their cumulative
+        allocations, since no payout is designed for them
+        yet (module header)."""
+        balances = {}
+        for currency, split in self.fee_split_balances.items():
+            idx = 0 if currency == self._base_currency else 1
+            balances[currency] = {
+                "lp_paid": self._lp_fees_paid[idx],
+                "lp_outstanding":
+                    split["lp"] - self._lp_fees_paid[idx],
+                "insurance_outstanding": split["insurance"],
+                "protocol_outstanding": split["protocol"]}
+        return balances
+
+    def lp_claimable(self, holder):
+        """{currency: cents} the holder could claim now:
+        settled claimable plus pending accrual, per
+        currency. The holder must be known to the claim
+        mechanism (genesis holder or a past depositor,
+        including after a full exit); an unknown holder
+        refuses, mutating nothing."""
+        self._check_known_claim_holder(holder)
+        pending = self._lp_pending(holder)
+        stored = self._lp_claimable_stored[holder]
+        return {self._base_currency: stored[0] + pending[0],
+                self._quote_currency: stored[1] + pending[1]}
 
     @property
     def journal(self):
@@ -789,7 +909,19 @@ class HybridAmm:
         self._ss[in_idx] += priced.ss_in_cents
         self._ss[out_idx] -= priced.ss_out_cents
         self._fees[out_idx] += priced.fee_cents
+        # LP accrual (module header): the increment of the
+        # cumulative LP allocation, spread over total_shares
+        # (locked genesis shares included, their portion
+        # stranded) into the fee-per-share index.
+        lp_before = split_fee_amount(
+            self._swap_fees[out_idx])["lp"]
         self._swap_fees[out_idx] += priced.fee_cents
+        lp_increment = split_fee_amount(
+            self._swap_fees[out_idx])["lp"] - lp_before
+        if lp_increment:
+            self._lp_fee_per_share[out_idx] += \
+                lp_increment * LP_FEE_PER_SHARE_SCALE \
+                // self._total_shares
         return self._append({
             "kind": "swap", "direction": priced.direction,
             "amount_in_cents": priced.amount_in_cents,
@@ -855,6 +987,19 @@ class HybridAmm:
             raise AmmError(
                 "deposit would leave a stableswap side "
                 "non-positive; refusing whole")
+        # Fee claim (module header), after every refusal
+        # check so a refused deposit registers and settles
+        # nothing: settle pending accrual on the old shares
+        # (a first-time depositor starts empty, earning
+        # nothing from past fees), then charge the reward
+        # debt for the minted shares at the current index.
+        if holder not in self._lp_claimable_stored:
+            self._lp_claimable_stored[holder] = [0, 0]
+            self._lp_reward_debt[holder] = [0, 0]
+        self._settle_lp_claim(holder)
+        for idx in (0, 1):
+            self._lp_reward_debt[holder][idx] += \
+                minted * self._lp_fee_per_share[idx]
         self._cl, self._ss = new_cl, new_ss
         self._lp_shares[holder] = \
             self._lp_shares.get(holder, 0) + minted
@@ -913,6 +1058,15 @@ class HybridAmm:
         # The remaining CL position must still sit in range;
         # checked before anything mutates.
         self._cl_liquidity(new_cl, self._rate())
+        # Fee claim (module header), after every refusal
+        # check: settle pending accrual on the pre-burn
+        # shares into the settled balance (kept even on a
+        # full exit, claimable afterwards), then release
+        # the reward debt of the burned shares.
+        self._settle_lp_claim(holder)
+        for idx in (0, 1):
+            self._lp_reward_debt[holder][idx] -= \
+                shares * self._lp_fee_per_share[idx]
         self._cl, self._ss = new_cl, new_ss
         if shares == held:
             del self._lp_shares[holder]
@@ -937,6 +1091,73 @@ class HybridAmm:
             "fee_base_cents": self._fees[0],
             "fee_quote_cents": self._fees[1]})
         return payout
+
+    # -- LP fee claims -------------------------------------------------
+
+    def _check_known_claim_holder(self, holder):
+        self._check_holder(holder)
+        if holder not in self._lp_claimable_stored:
+            raise AmmError(
+                f"unknown LP fee claimant {holder!r}: not the "
+                "genesis holder and never deposited")
+
+    def _lp_pending(self, holder):
+        """[base, quote] unsettled accrual: shares times the
+        fee-per-share index minus reward debt, floored to
+        whole cents. The sub-cent remainder stays in the
+        debt (settlement charges only the whole cents paid
+        into the settled balance), so it carries toward the
+        next cent instead of being lost per settlement."""
+        shares = self._lp_shares.get(holder, 0)
+        debt = self._lp_reward_debt[holder]
+        return [(shares * self._lp_fee_per_share[idx]
+                 - debt[idx]) // LP_FEE_PER_SHARE_SCALE
+                for idx in (0, 1)]
+
+    def _settle_lp_claim(self, holder):
+        """Move pending accrual into the settled claimable
+        balance. Holder must be known; share changes adjust
+        the reward debt separately (deposit/withdraw)."""
+        pending = self._lp_pending(holder)
+        for idx in (0, 1):
+            self._lp_claimable_stored[holder][idx] += pending[idx]
+            self._lp_reward_debt[holder][idx] += \
+                pending[idx] * LP_FEE_PER_SHARE_SCALE
+
+    def claim_lp_fees(self, holder):
+        """Pay the holder's accrued LP fee claim in kind;
+        return (base_cents, quote_cents). The fee balances
+        drop by exactly the payout -- insurance/protocol
+        slices and recentre dust are untouched -- and the
+        claim zeroes (module header). An unknown holder, or
+        a known holder with zero total claimable, refuses
+        whole and mutates and journals nothing, so a second
+        claim after a payout refuses until new fees accrue.
+        Works after a full exit: the settled claim survives
+        withdrawing every share."""
+        self._check_known_claim_holder(holder)
+        pending = self._lp_pending(holder)
+        stored = self._lp_claimable_stored[holder]
+        payout = [stored[0] + pending[0],
+                  stored[1] + pending[1]]
+        if payout == [0, 0]:
+            raise AmmError(
+                f"holder {holder!r} has no LP fees claimable; "
+                "refusing the zero claim whole")
+        self._settle_lp_claim(holder)
+        for idx in (0, 1):
+            self._lp_claimable_stored[holder][idx] = 0
+            self._fees[idx] -= payout[idx]
+            self._lp_fees_paid[idx] += payout[idx]
+        self._append({
+            "kind": "claim_lp_fees", "holder": holder,
+            "base_payout_cents": payout[0],
+            "quote_payout_cents": payout[1],
+            "holder_shares": self._lp_shares.get(holder, 0),
+            "total_shares": self._total_shares,
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+        return payout[0], payout[1]
 
     @staticmethod
     def _check_rate(rate_num, rate_den):
@@ -1085,6 +1306,8 @@ class HybridAmm:
                              entry["quote_cents"])
             elif entry["kind"] == "withdraw":
                 self.withdraw(entry["holder"], entry["shares"])
+            elif entry["kind"] == "claim_lp_fees":
+                self.claim_lp_fees(entry["holder"])
             else:
                 self._check_rate(entry["new_rate_num"],
                                  entry["new_rate_den"])
