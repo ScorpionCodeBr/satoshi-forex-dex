@@ -52,14 +52,16 @@
 #   prefix of the other is compatible -- one operator simply
 #   saw fewer entries.
 #
-# dkg_transport.py wires the commitment round onto this board
-# behind an optional caller-supplied board: the dealer posts
-# its commitment before the envelope is sent, and a recipient
-# accepts a commitment envelope only when it matches the
-# board entry for that dealer's slot. A dealer showing
-# different commitments to different subsets is then caught
+# dkg_transport.py wires the DKG broadcast rounds --
+# commitments, complaints and responses -- onto this board
+# behind an optional caller-supplied board: the sender posts
+# its payload before the envelope is sent, and a recipient
+# accepts a broadcast envelope only when it matches the
+# board entry for that round's slot. A sender showing
+# different broadcasts to different subsets is then caught
 # by every recipient holding the board view, not only by one
-# who received both envelopes.
+# who received both envelopes. Resharing broadcasts are not
+# board-posted yet.
 #
 # Honest limits: this is an in-process emulation of a board,
 # not a consensus protocol and not a deployment. There is no

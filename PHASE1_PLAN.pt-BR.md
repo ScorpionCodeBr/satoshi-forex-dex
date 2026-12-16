@@ -837,10 +837,27 @@ escala (verificado no `simulate.py`); só os valores mudam.
   postado não é registrado e está ausente no prazo da fase, e
   um dealer de visão dividida é pego por todo detentor do
   quadro, não só por quem recebeu os dois envelopes; uma
-  rodada honesta com quadro finaliza o DKG. Reclamações e
-  respostas ainda não são postadas no quadro. Limites
-  honestos: emulação em um processo, sem consenso, operador
-  do quadro, disponibilidade, replicação ou prazos
+  rodada honesta com quadro finaliza o DKG. Estendido no
+  mesmo dia às rodadas de reclamação e resposta: quem reclama
+  posta o slot `dkg_complaint:<complainer>:<dealer>` e o
+  dealer posta `dkg_response:<dealer>:<complainer>` (só ids
+  inteiros do roster, para os nomes de slot nunca colidirem)
+  antes de o envelope ser enviado, o receptor aceita só
+  envelope que confere com o quadro, envelope divergente é
+  equivocação com o payload do quadro valendo como o primeiro
+  visto, reclamação não postada não deve reparo e resposta
+  não postada deixa a reclamação sem reparo no prazo,
+  pré-postagem conflitante aborta só aquele broadcast
+  (assinatura própria é equivocação, de outro autor é
+  ocupação indevida; o resto do lote de reclamações/respostas
+  ainda sai), e reclamações e respostas atrasadas mantêm o
+  significado do prazo -- testes de visão dividida em
+  reclamação e resposta mostram o quadro pegando o que o
+  endereçado-a-todos aceitava, e uma rodada completa de
+  reclamação mais reparo finaliza sobre o quadro. Os
+  broadcasts de resharing ainda não são postados no quadro.
+  Limites honestos: emulação em um processo, sem consenso,
+  operador do quadro, disponibilidade, replicação ou prazos
   inventados -- o chamador sincroniza o quadro antes de
   entregar envelopes (postar antes de entregar), a retenção
   segue possível como ausência, o fork segue possível e só é
@@ -848,7 +865,8 @@ escala (verificado no `simulate.py`); só os valores mudam.
   são públicos por desenho (nunca uma share privada), e um
   quadro real replicado, operado por partes que desconfiam
   umas das outras, é limite de implantação pós-v1.0. Resta:
-  as decisões de divisão de taxas/A/faixa. 13 testes novos.
+  as decisões de divisão de taxas/A/faixa. 13 testes do
+  quadro mais 13 testes de reclamação/resposta no quadro.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

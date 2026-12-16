@@ -743,8 +743,25 @@ sats). The payout math is scale-invariant (verified in
   unposted commitment is not recorded and is missing at the
   phase deadline, and a split-view dealer is caught by every
   board holder, not only by one who received both envelopes;
-  an honest board round finalizes the DKG. Complaints and
-  responses are not board-posted yet. Honest limits:
+  an honest board round finalizes the DKG. Extended the same
+  day to the complaint and response rounds: the complainer
+  posts slot `dkg_complaint:<complainer>:<dealer>` and the
+  dealer `dkg_response:<dealer>:<complainer>` (integer roster
+  ids only, so slot names cannot collide) before the envelope
+  is sent, a recipient accepts only a board-matching
+  envelope, a divergent envelope is equivocation with the
+  board payload standing as first-seen, an unposted complaint
+  owes no repair and an unposted response leaves the
+  complaint unrepaired at the deadline, a conflicting
+  pre-post aborts only that broadcast (own signature is
+  equivocation, another author's is squatting; the rest of a
+  complaint/response batch still goes out), and late
+  complaints and responses keep their deadline meaning --
+  split-view complaint and response tests show the board
+  catching what addressed-to-all accepted, and a full
+  complaint-plus-repair round finalizes over the board.
+  Resharing broadcasts are not board-posted yet. Honest
+  limits:
   in-process emulation, no consensus, board operator,
   availability, replication or deadlines invented -- the
   caller syncs the board before delivering envelopes
@@ -754,7 +771,8 @@ sats). The payout math is scale-invariant (verified in
   by design (never a private share), and a real replicated
   board run by mutually distrusting operators is a post-v1.0
   deployment limit. Remaining: the fee-split/A/range
-  decisions. 13 new tests.
+  decisions. 13 board tests plus 13 complaint/response
+  board tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

@@ -43,21 +43,37 @@
 # on signed evidence any operator who sees both can check.
 #
 # With a caller-supplied bulletin board (bulletin_board.py,
-# context = this session), the commitment round additionally
-# removes the common-view assumption for commitments: the
-# dealer posts its commitment to the board before the envelope
-# is sent, and a recipient accepts a commitment envelope only
-# when it matches the board entry for that dealer's
-# write-once slot. A conflicting pre-posted entry, or an
-# envelope that differs from the board entry, disqualifies
-# the dealer on signed evidence every board holder can check,
-# not only an operator who received both envelopes; an
-# envelope with no board entry is not recorded (the caller
-# syncs the board before delivering envelopes -- post-before-
-# delivery is the contract), so the dealer is missing at the
-# phase deadline. Without a board, behaviour is exactly the
-# addressed-to-all semantics below. Complaints and responses
-# are not board-posted yet.
+# context = this session), the three broadcast rounds --
+# commitments, complaints and responses -- additionally
+# remove the common-view assumption: the sender posts its
+# payload to the board, in the write-once slot naming the
+# round and the operators it binds, before the envelope is
+# sent, and a recipient accepts a broadcast envelope only
+# when it matches the board entry for that slot. A
+# conflicting pre-posted entry, or an envelope that differs
+# from the board entry, disqualifies the sender on signed
+# evidence every board holder can check, not only an
+# operator who received both envelopes (the board payload
+# stands as the first-seen broadcast, as in the
+# two-envelope path); a slot squatted by another operator
+# disqualifies the squatter and the broadcast is not sent;
+# an envelope with no board entry is not recorded (the
+# caller syncs the board before delivering envelopes --
+# post-before-delivery is the contract), so the broadcast
+# is missing at its phase deadline, with the deadline
+# meaning it already had: a missing commitment disqualifies
+# the dealer, a missing complaint owes no repair, a missing
+# response leaves the complaint unrepaired. Complaint and
+# response payloads are broadcast-public by design (the
+# received share or None; the correct share), so posting
+# them reveals nothing the envelope would not; the private
+# `dkg_share` round is never posted. Phase deadlines still
+# govern: a board-matched complaint arriving after
+# `close_complaint_phase` is late and excluded exactly as
+# before, and a response arriving after
+# `close_response_phase` repairs nothing. Without a board,
+# behaviour is exactly the addressed-to-all semantics
+# below. Resharing broadcasts are not board-posted yet.
 #
 # Honest limits: absence cannot be proven. A missing commitment,
 # share, complaint or response at a phase deadline is
@@ -108,6 +124,18 @@ class DkgTransportError(frost.FrostError):
     pass
 
 
+def _slot_id(value):
+    # Roster ids are ints 1..participants by construction;
+    # refusing anything else keeps a slot name an unambiguous
+    # encoding of the ids it binds (no separator injection
+    # through a string id, no bool aliasing 1).
+    if not isinstance(value, int) or isinstance(value, bool) \
+            or value < 1:
+        raise DkgTransportError(
+            f"bulletin-board slot id is not a roster id: {value!r}")
+    return value
+
+
 def commitment_slot(dealer):
     """Write-once bulletin-board slot for one dealer's commitment.
 
@@ -115,7 +143,29 @@ def commitment_slot(dealer):
     roster, purpose and tier/event, so the slot only names the
     round and the dealer whose identity key must sign it.
     """
-    return f"dkg_commitment:{dealer}"
+    return f"dkg_commitment:{_slot_id(dealer)}"
+
+
+def complaint_slot(complainer, dealer):
+    """Write-once bulletin-board slot for one complaint.
+
+    Names the complainer, whose identity key must sign the
+    entry, and the dealer complained about, so one complainer
+    holds exactly one standing complaint per dealer.
+    """
+    return (f"dkg_complaint:{_slot_id(complainer)}"
+            f":{_slot_id(dealer)}")
+
+
+def response_slot(dealer, complainer):
+    """Write-once bulletin-board slot for one dealer response.
+
+    Names the dealer, whose identity key must sign the entry,
+    and the complainer being repaired, so one dealer holds
+    exactly one standing response per complainer.
+    """
+    return (f"dkg_response:{_slot_id(dealer)}"
+            f":{_slot_id(complainer)}")
 
 
 def _canonical(obj) -> bytes:
@@ -364,34 +414,45 @@ class DkgOperator:
                     "s": _encode_scalar(s)},
         })
         if self._board is not None:
-            self._post_commitment_to_board(payload)
+            error = self._post_to_board(
+                "dkg_commitment",
+                commitment_slot(self.operator_id), payload, "dealer")
+            if error is not None:
+                raise DkgTransportError(error)
         env = self._sender.send("dkg_commitment", transport.BROADCAST,
                                 payload, phase=PHASE_COMMITMENT)
         self._record_commitment(self.operator_id, payload,
                                 transport.envelope_hash(env))
         return env
 
-    def _post_commitment_to_board(self, payload):
+    def _post_to_board(self, kind, slot, payload, role):
         # Post before the envelope exists, so a recipient
         # holding this board view can judge the envelope
-        # against the standing entry. A conflicting pre-posted
-        # entry aborts this broadcast: signed by this dealer,
-        # it is equivocation evidence and disqualifies the
-        # dealer here as it will for every board holder;
-        # signed by another operator, it is slot squatting --
-        # the squatter is disqualified on the same evidence
-        # and this dealer still cannot post, so the round
-        # proceeds without its commitment rather than with an
-        # unposted one.
+        # against the standing entry. Returns None on success
+        # (including an identical re-post, which the board
+        # makes idempotent). A conflicting pre-posted entry
+        # aborts this broadcast and returns the error message:
+        # signed by this operator, it is equivocation evidence
+        # and disqualifies this operator here as it will for
+        # every board holder; signed by another operator, it
+        # is slot squatting -- the squatter is disqualified on
+        # the same evidence and this operator still cannot
+        # post, so the round proceeds without its broadcast
+        # rather than with an unposted one. The single-
+        # envelope commitment broadcast raises on the message;
+        # the complaint/response batches skip only the aborted
+        # broadcast, so one squatted slot cannot take the
+        # rest of the batch down with it, and the evidence
+        # stays in `self.equivocations` for the caller.
+        noun = kind.split("_", 1)[1]
         try:
-            self._board.post(self.operator_id,
-                             commitment_slot(self.operator_id),
-                             payload, self._identity_secret)
+            self._board.post(self.operator_id, slot, payload,
+                             self._identity_secret)
         except bulletin_board.SlotConflictError as exc:
             evidence = exc.evidence
             self.equivocations.append({
                 "sender": evidence["first"]["author"],
-                "kind": "dkg_commitment",
+                "kind": kind,
                 "first": bulletin_board.entry_hash(
                     evidence["first"]),
                 "second": bulletin_board.entry_hash(
@@ -400,70 +461,75 @@ class DkgOperator:
             if evidence["first"]["author"] == self.operator_id:
                 self._disqualify(
                     self.operator_id,
-                    "equivocating commitment broadcasts "
+                    f"equivocating {noun} broadcasts "
                     "(bulletin board evidence)")
-                raise DkgTransportError(
-                    "commitment slot already holds a different "
-                    "commitment signed by this dealer; broadcast "
-                    "aborted on bulletin-board equivocation "
-                    "evidence") from exc
+                return (f"{noun} slot already holds a different "
+                        f"{noun} signed by this {role}; broadcast "
+                        "aborted on bulletin-board equivocation "
+                        "evidence")
             self._disqualify(
                 evidence["first"]["author"],
-                "squatted another dealer's commitment slot "
+                f"squatted another {role}'s {noun} slot "
                 "(bulletin board evidence)")
-            raise DkgTransportError(
-                "commitment slot was squatted by another "
-                "operator; broadcast aborted, no unposted "
-                "commitment is sent") from exc
+            return (f"{noun} slot was squatted by another "
+                    f"operator; broadcast aborted, no unposted "
+                    f"{noun} is sent")
+        return None
 
-    def _check_commitment_board(self, dealer, payload, env_hash):
-        # Board-mode acceptance gate for a received commitment
+    def _check_board(self, kind, sender, slot, broadcast_slot,
+                     payload, env_hash, record_board, role):
+        # Board-mode acceptance gate for a received broadcast
         # envelope. Returns None when the envelope may be
         # recorded normally, else the receive() status to
         # report. Nothing here weakens the no-board checks:
-        # a matching envelope still goes through
-        # _record_commitment exactly as before.
-        entry = self._board.get(commitment_slot(dealer))
+        # a matching envelope still goes through its
+        # _record_* path exactly as before, deadlines
+        # included, so a late complaint stays late and a
+        # late response still repairs nothing.
+        noun = kind.split("_", 1)[1]
+        entry = self._board.get(slot)
         if entry is None:
             # Post-before-delivery is the contract; an
-            # unposted commitment is not recorded, so the
-            # dealer is missing at the phase deadline. A
-            # redelivery after the board syncs is an inbox
-            # duplicate and does not resurrect it.
+            # unposted broadcast is not recorded, so it is
+            # missing at the phase deadline. A redelivery
+            # after the board syncs is an inbox duplicate and
+            # does not resurrect it.
             return "unposted"
-        if entry["author"] != dealer:
+        if entry["author"] != sender:
             self.equivocations.append({
                 "sender": entry["author"],
-                "kind": "dkg_commitment",
+                "kind": kind,
                 "first": bulletin_board.entry_hash(entry),
                 "second": env_hash,
                 "board_entry": entry})
             self._disqualify(
                 entry["author"],
-                "squatted another dealer's commitment slot "
+                f"squatted another {role}'s {noun} slot "
                 "(bulletin board evidence)")
             return "ignored"
         if entry["payload"] != payload.hex():
             # The board entry stands as the first-seen
-            # commitment (mirroring the two-envelope
+            # broadcast (mirroring the two-envelope
             # equivocation path); the differing envelope is
-            # signed evidence against the dealer for every
+            # signed evidence against the sender for every
             # board holder, including one who never receives
-            # the other version.
+            # the other version. Recording the board payload
+            # goes through the same _record_* path, so its
+            # deadline meaning is the arrival's: a complaint
+            # first seen here after the complaint deadline is
+            # recorded late and excluded, never resurrected.
             self.equivocations.append({
-                "sender": dealer, "kind": "dkg_commitment",
+                "sender": sender, "kind": kind,
                 "first": bulletin_board.entry_hash(entry),
                 "second": env_hash,
                 "board_entry": entry})
             self._disqualify(
-                dealer,
-                "commitment envelope differs from bulletin "
+                sender,
+                f"{noun} envelope differs from bulletin "
                 "board entry (equivocation evidence)")
-            if ("dkg_commitment", dealer) \
-                    not in self._broadcast_hash:
-                self._record_commitment(
-                    dealer, bytes.fromhex(entry["payload"]),
-                    bulletin_board.entry_hash(entry))
+            if broadcast_slot not in self._broadcast_hash:
+                record_board(bytes.fromhex(entry["payload"]),
+                             bulletin_board.entry_hash(entry))
             return "equivocation"
         return None
 
@@ -640,7 +706,13 @@ class DkgOperator:
         (a valid share is a provably false complaint, a forged
         invalid one forces the dealer to repair by broadcast),
         `omit_complaints` dealers are not complained about.
-        Returns the complaint envelopes for the relay."""
+        Returns the complaint envelopes for the relay. With a
+        bulletin board, each complaint is posted to its
+        write-once slot before its envelope is sent; a
+        complaint whose slot already holds a conflicting entry
+        is aborted (evidence recorded, equivocator or squatter
+        disqualified) and skipped, never sent unposted, while
+        the rest of the batch still goes out."""
         if not self._commitment_closed:
             raise DkgTransportError("close phase 1 before phase 2")
         if self._share_closed:
@@ -654,13 +726,21 @@ class DkgOperator:
                 raise DkgTransportError(
                     f"complaint hook references bad id {dealer!r}")
         out = []
+        # Complaints owed are judged on the disqualifications
+        # standing at the deadline: posting one complaint can
+        # disqualify a slot squatter, and that must not cancel
+        # a complaint against the squatter that other views --
+        # which never saw the squatting evidence -- still need
+        # answered. Without a board nothing disqualifies
+        # during this loop, so the snapshot changes nothing.
+        disqualified_at_close = set(self._disqualified)
         for dealer in range(1, self.participants + 1):
             if dealer == self.operator_id \
                     or dealer in omit_complaints:
                 continue
             if dealer in complaint_overrides:
                 carried = complaint_overrides[dealer]
-            elif dealer in self._disqualified:
+            elif dealer in disqualified_at_close:
                 continue  # nothing to complain about; see frost.py
             elif dealer not in self._received \
                     or dealer in self._received_bad:
@@ -674,6 +754,11 @@ class DkgOperator:
                 "v": 1, "dealer": dealer,
                 "share": None if carried is None
                 else _encode_scalar(carried)})
+            if self._board is not None and self._post_to_board(
+                    "dkg_complaint",
+                    complaint_slot(self.operator_id, dealer),
+                    payload, "complainer") is not None:
+                continue  # aborted broadcast; see _post_to_board
             env = self._sender.send("dkg_complaint",
                                     transport.BROADCAST, payload,
                                     phase=PHASE_COMPLAINT)
@@ -734,7 +819,15 @@ class DkgOperator:
         -> the share broadcast, `omit` complainers get no
         response. A dealer already disqualified (including as a
         false complainer) owes no response; its contribution is
-        already excluded. Returns the response envelopes."""
+        already excluded. Returns the response envelopes. With
+        a bulletin board, each response is posted to its
+        write-once slot before its envelope is sent; a response
+        whose slot already holds a conflicting entry is aborted
+        (evidence recorded, equivocator or squatter
+        disqualified) and skipped, never sent unposted, while
+        the rest of the batch still goes out -- the complaint
+        it would have repaired stays unrepaired in every view
+        that never sees a standing response."""
         if not self._complaint_closed:
             raise DkgTransportError("close phase 3 before phase 4")
         if self._responses_sent:
@@ -766,6 +859,11 @@ class DkgOperator:
             payload = _canonical({
                 "v": 1, "complainer": complainer,
                 "share": _encode_scalar(share)})
+            if self._board is not None and self._post_to_board(
+                    "dkg_response",
+                    response_slot(self.operator_id, complainer),
+                    payload, "dealer") is not None:
+                continue  # aborted broadcast; see _post_to_board
             env = self._sender.send("dkg_response",
                                     transport.BROADCAST, payload,
                                     phase=PHASE_RESPONSE)
@@ -814,13 +912,47 @@ class DkgOperator:
 
     # -- receiving --------------------------------------------------------
 
+    def _complaint_dealer(self, complainer, payload):
+        # The dealer a complaint payload names, or None when
+        # the payload is malformed in the way _record_complaint
+        # ignores -- in which case there is no slot to gate on
+        # and the no-board ignored path decides.
+        obj = _parse_payload(payload, {"v", "dealer", "share"})
+        if obj is None or not _is_id(obj["dealer"], self.participants) \
+                or obj["dealer"] == complainer:
+            return None
+        return obj["dealer"]
+
+    def _response_complainer(self, dealer, payload):
+        obj = _parse_payload(payload, {"v", "complainer", "share"})
+        if obj is None \
+                or not _is_id(obj["complainer"], self.participants) \
+                or obj["complainer"] == dealer:
+            return None
+        return obj["complainer"]
+
+    def _record_board_complaint(self, complainer, dealer, payload,
+                                env_hash):
+        # The standing board payload is recorded as the
+        # first-seen complaint only when it names this slot's
+        # dealer; a payload naming another dealer was posted
+        # into the wrong slot and must not be recorded under
+        # a slot whose board entry was never checked.
+        if self._complaint_dealer(complainer, payload) == dealer:
+            self._record_complaint(complainer, payload, env_hash)
+
+    def _record_board_response(self, dealer, complainer, payload,
+                               env_hash):
+        if self._response_complainer(dealer, payload) == complainer:
+            self._record_response(dealer, payload, env_hash)
+
     def receive(self, env):
         """Take delivery of one envelope through the inbox.
 
         Returns {"status": ..., "kind": ..., "sender": ...} with
         status accepted/duplicate/ignored/equivocation (plus
-        unposted in bulletin-board mode: a commitment
-        envelope with no matching board entry yet).
+        unposted in bulletin-board mode: a broadcast envelope
+        with no matching board entry yet).
         TransportError propagates for anything unverifiable
         (forgery, tampering, replay across sessions/tiers,
         envelope addressed to another operator) and changes no
@@ -854,19 +986,59 @@ class DkgOperator:
         env_hash = transport.envelope_hash(env)
         if kind == "dkg_commitment":
             if self._board is not None:
-                gated = self._check_commitment_board(
-                    sender, got["payload"], env_hash)
+                gated = self._check_board(
+                    kind, sender, commitment_slot(sender),
+                    ("dkg_commitment", sender), got["payload"],
+                    env_hash,
+                    lambda payload, board_hash:
+                        self._record_commitment(
+                            sender, payload, board_hash),
+                    "dealer")
                 if gated is not None:
                     return {"status": gated, "kind": kind,
                             "sender": sender}
             status = self._record_commitment(
                 sender, got["payload"], env_hash)
         elif kind == "dkg_share":
+            # Private shares are never board-posted.
             status = self._record_share(sender, got["payload"])
         elif kind == "dkg_complaint":
+            if self._board is not None:
+                dealer = self._complaint_dealer(
+                    sender, got["payload"])
+                if dealer is not None:
+                    gated = self._check_board(
+                        kind, sender,
+                        complaint_slot(sender, dealer),
+                        ("dkg_complaint", sender, dealer),
+                        got["payload"], env_hash,
+                        lambda payload, board_hash:
+                            self._record_board_complaint(
+                                sender, dealer, payload, board_hash),
+                        "complainer")
+                    if gated is not None:
+                        return {"status": gated, "kind": kind,
+                                "sender": sender}
             status = self._record_complaint(
                 sender, got["payload"], env_hash)
         else:
+            if self._board is not None:
+                complainer = self._response_complainer(
+                    sender, got["payload"])
+                if complainer is not None:
+                    gated = self._check_board(
+                        kind, sender,
+                        response_slot(sender, complainer),
+                        ("dkg_response", sender, complainer),
+                        got["payload"], env_hash,
+                        lambda payload, board_hash:
+                            self._record_board_response(
+                                sender, complainer, payload,
+                                board_hash),
+                        "dealer")
+                    if gated is not None:
+                        return {"status": gated, "kind": kind,
+                                "sender": sender}
             status = self._record_response(
                 sender, got["payload"], env_hash)
         return {"status": status, "kind": kind, "sender": sender}

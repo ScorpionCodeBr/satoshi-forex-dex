@@ -286,6 +286,483 @@ class DkgBoardIntegrationTest(unittest.TestCase):
         self.assertEqual("missing commitment",
                          recipient.disqualified[1])
 
+    # -- complaint/response rounds on the board -------------------
+
+    def board_ops(self):
+        return {i: self.operator(i) for i in (1, 2, 3)}
+
+    def correct_share(self, dealer, recipient):
+        coeffs = self.coeffs[dealer]
+        return coeffs[0] + coeffs[1] * recipient
+
+    def deliver(self, ops, env, to=None):
+        return {i: op.receive(copy.deepcopy(env))["status"]
+                for i, op in ops.items()
+                if i != env["sender"]
+                and (to is None or i in to)}
+
+    def commit_and_share(self, ops, share_hooks=None):
+        share_hooks = share_hooks or {}
+        envs = {i: op.broadcast_commitment()
+                for i, op in ops.items()}
+        for env in envs.values():
+            self.assertEqual(
+                {i: "accepted" for i in ops if i != env["sender"]},
+                self.deliver(ops, env))
+        for op in ops.values():
+            op.close_commitment_phase()
+        for i, op in ops.items():
+            for recipient, env in op.send_shares(
+                    **share_hooks.get(i, {})):
+                self.assertEqual(
+                    "accepted",
+                    ops[recipient].receive(copy.deepcopy(env))
+                    ["status"])
+        return envs
+
+    def bad_share_hooks(self, dealer=2, recipient=3):
+        bad = self.correct_share(dealer, recipient) + 1
+        return bad, {dealer: {"share_overrides": {recipient: bad}}}
+
+    def fork_operator(self, i, commitments=None):
+        # A second state for the same identity, off the board:
+        # the split-view sender. Its commitment envelope is
+        # never delivered; only the later broadcast is. Given
+        # the other operators' commitment envelopes it sees
+        # them before closing phase 1, so its own complaint
+        # round still issues (and its sender sequence advances
+        # past the envelopes the main state already sent).
+        fork = self.operator(i, board=None)
+        fork.broadcast_commitment()
+        if commitments:
+            for j, env in commitments.items():
+                if j != i:
+                    fork.receive(copy.deepcopy(env))
+        fork.close_commitment_phase()
+        return fork
+
+    def test_slot_names_are_unambiguous(self):
+        self.assertEqual("dkg_complaint:3:2",
+                         dkg_transport.complaint_slot(3, 2))
+        self.assertEqual("dkg_response:2:3",
+                         dkg_transport.response_slot(2, 3))
+        self.assertNotEqual(dkg_transport.complaint_slot(1, 23),
+                            dkg_transport.complaint_slot(12, 3))
+        for bad in ("1:2", "3", True, 0, -1, 1.5, None):
+            with self.assertRaises(
+                    dkg_transport.DkgTransportError):
+                dkg_transport.complaint_slot(bad, 2)
+            with self.assertRaises(
+                    dkg_transport.DkgTransportError):
+                dkg_transport.response_slot(2, bad)
+
+    def test_board_complaint_and_response_repair_finalizes(self):
+        ops = self.board_ops()
+        bad, hooks = self.bad_share_hooks()
+        self.commit_and_share(ops, hooks)
+        self.assertEqual([], ops[1].close_share_phase())
+        self.assertEqual([], ops[2].close_share_phase())
+        complaints = ops[3].close_share_phase()
+        self.assertEqual(1, len(complaints))
+        entry = self.board.get(dkg_transport.complaint_slot(3, 2))
+        self.assertEqual(3, entry["author"])
+        self.assertEqual(complaints[0]["payload"], entry["payload"])
+        self.assertEqual({1: "accepted", 2: "accepted"},
+                         self.deliver(ops, complaints[0]))
+        for op in ops.values():
+            op.close_complaint_phase()
+        self.assertEqual([], ops[1].respond_to_complaints())
+        responses = ops[2].respond_to_complaints()
+        self.assertEqual(1, len(responses))
+        self.assertEqual([], ops[3].respond_to_complaints())
+        entry = self.board.get(dkg_transport.response_slot(2, 3))
+        self.assertEqual(2, entry["author"])
+        self.assertEqual(responses[0]["payload"], entry["payload"])
+        self.assertEqual({1: "accepted", 3: "accepted"},
+                         self.deliver(ops, responses[0]))
+        for op in ops.values():
+            op.close_response_phase()
+        # Exactly the broadcast rounds are posted; the private
+        # share round never reaches the board.
+        self.assertEqual(
+            {"dkg_commitment:1", "dkg_commitment:2",
+             "dkg_commitment:3", "dkg_complaint:3:2",
+             "dkg_response:2:3"},
+            {e["slot"] for e in self.board.entries()})
+        results = {i: op.finalize() for i, op in ops.items()}
+        self.assertEqual(
+            1, len({t["group_pubkey"] for _s, t in results.values()}))
+        for _share, transcript in results.values():
+            self.assertEqual([1, 2, 3], transcript["qualified"])
+            self.assertEqual(
+                [{"complainer": 3, "dealer": 2,
+                  "outcome": "repaired_by_dealer_broadcast"}],
+                transcript["complaints"])
+
+    def test_identical_preposted_complaint_repost_idempotent(self):
+        ops = self.board_ops()
+        bad, hooks = self.bad_share_hooks()
+        payload = json.dumps(
+            {"v": 1, "dealer": 2,
+             "share": bad.to_bytes(32, "big").hex()},
+            sort_keys=True, separators=(",", ":")).encode()
+        self.board.post(3, dkg_transport.complaint_slot(3, 2),
+                        payload, self.secrets[3])
+        self.commit_and_share(ops, hooks)
+        before = len(self.board)
+        complaints = ops[3].close_share_phase()
+        self.assertEqual(1, len(complaints))
+        self.assertEqual(before, len(self.board))
+        self.assertEqual(payload.hex(), complaints[0]["payload"])
+        self.assertEqual({1: "accepted", 2: "accepted"},
+                         self.deliver(ops, complaints[0]))
+
+    def test_split_view_complaint_caught_by_board(self):
+        bad, hooks = self.bad_share_hooks()
+        valid = self.correct_share(2, 3)
+        # Without a board: complainer 3 shows the genuine
+        # complaint (bad share) to operator 1 and a false one
+        # (valid share) to dealer 2. Both accept; views differ
+        # and nobody holds both envelopes.
+        plain = {i: self.operator(i, board=None) for i in (1, 2, 3)}
+        self.commit_and_share(plain, hooks)
+        genuine = plain[3].close_share_phase()[0]
+        fork = self.fork_operator(3)
+        false = fork.close_share_phase(
+            complaint_overrides={2: valid},
+            omit_complaints={1})[0]
+        self.assertEqual({1: "accepted"},
+                         self.deliver(plain, genuine, to={1}))
+        self.assertEqual({2: "accepted"},
+                         self.deliver(plain, false, to={2}))
+        self.assertNotIn(3, plain[1].disqualified)
+        self.assertNotIn(3, plain[2].disqualified)
+        self.assertEqual(bad, plain[1]._complaints[(3, 2)]["share"])
+        self.assertEqual(valid,
+                         plain[2]._complaints[(3, 2)]["share"])
+        self.assertEqual({3}, plain[2]._false_complainers())
+        self.assertEqual(set(), plain[1]._false_complainers())
+
+        # With the board: the genuine complaint is posted
+        # before delivery, so dealer 2 -- who still only ever
+        # receives the false envelope -- catches the
+        # equivocation, the board complaint stands as the
+        # first-seen one, and the dealer still owes the repair.
+        ops = self.board_ops()
+        self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        genuine = ops[3].close_share_phase()[0]
+        self.assertEqual({1: "accepted"},
+                         self.deliver(ops, genuine, to={1}))
+        self.assertEqual({2: "equivocation"},
+                         self.deliver(ops, false, to={2}))
+        self.assertIn(3, ops[2].disqualified)
+        self.assertNotIn(3, ops[1].disqualified)
+        self.assertEqual(bad, ops[2]._complaints[(3, 2)]["share"])
+        self.assertIn("board_entry", ops[2].equivocations[-1])
+        for op in ops.values():
+            op.close_complaint_phase()
+        responses = ops[2].respond_to_complaints()
+        self.assertEqual(1, len(responses))
+        self.deliver(ops, responses[0])
+        for op in ops.values():
+            op.close_response_phase()
+        self.assertEqual([1, 2, 3], ops[1].finalize()[1]["qualified"])
+        self.assertEqual([1, 2], ops[2].finalize()[1]["qualified"])
+
+    def test_split_view_response_caught_by_board(self):
+        # Dealer 2 repairs correctly on the board (delivered
+        # to operator 1 only) and shows complainer 3 a
+        # different, invalid response off the board. The
+        # complainer catches it against the board entry; the
+        # dealer is disqualified, so the divergent response
+        # does not save it -- no repaired outcome.
+        ops = self.board_ops()
+        _bad, hooks = self.bad_share_hooks()
+        commitments = self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        complaint = ops[3].close_share_phase()[0]
+        self.deliver(ops, complaint)
+        for op in ops.values():
+            op.close_complaint_phase()
+        response = ops[2].respond_to_complaints()[0]
+        self.assertEqual({1: "accepted"},
+                         self.deliver(ops, response, to={1}))
+        fork = self.fork_operator(2, commitments)
+        fork.close_share_phase()
+        fork.receive(copy.deepcopy(complaint))
+        fork.close_complaint_phase()
+        divergent = fork.respond_to_complaints(
+            response_overrides={
+                3: self.correct_share(2, 3) + 9})[0]
+        self.assertEqual({3: "equivocation"},
+                         self.deliver(ops, divergent, to={3}))
+        self.assertIn(2, ops[3].disqualified)
+        self.assertNotIn(2, ops[1].disqualified)
+        for op in ops.values():
+            op.close_response_phase()
+        transcript = ops[3].finalize()[1]
+        self.assertEqual([1, 3], transcript["qualified"])
+        self.assertEqual(
+            "ignored_dealer_already_disqualified",
+            transcript["complaints"][0]["outcome"])
+        self.assertEqual([1, 2, 3], ops[1].finalize()[1]["qualified"])
+
+    def test_unposted_complaint_not_recorded(self):
+        ops = self.board_ops()
+        _bad, hooks = self.bad_share_hooks()
+        commitments = self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        # The complainer itself stays silent on the board; an
+        # off-board complaint envelope is not recorded, so no
+        # repair is owed in the recipient's view.
+        self.assertEqual([], ops[3].close_share_phase(
+            omit_complaints={2}))
+        fork = self.fork_operator(3, commitments)
+        # Complaints against dealers 1 then 2; the dealer-2
+        # envelope is the unposted one delivered below.
+        unposted = fork.close_share_phase()[1]
+        self.assertEqual({1: "unposted"},
+                         self.deliver(ops, unposted, to={1}))
+        self.assertEqual({}, ops[1]._complaints)
+        self.assertNotIn(2, ops[1].disqualified)
+        self.assertNotIn(3, ops[1].disqualified)
+        for op in ops.values():
+            op.close_complaint_phase()
+            self.assertEqual([], op.respond_to_complaints())
+            op.close_response_phase()
+        transcript = ops[1].finalize()[1]
+        self.assertEqual([1, 2, 3], transcript["qualified"])
+        self.assertEqual([], transcript["complaints"])
+
+    def test_unposted_response_does_not_repair(self):
+        ops = self.board_ops()
+        _bad, hooks = self.bad_share_hooks()
+        commitments = self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        complaint = ops[3].close_share_phase()[0]
+        self.deliver(ops, complaint)
+        for op in ops.values():
+            op.close_complaint_phase()
+        # The correct repair, but only as an off-board
+        # envelope: not recorded, so the complaint is
+        # unrepaired at the deadline and the dealer falls.
+        fork = self.fork_operator(2, commitments)
+        fork.close_share_phase()
+        fork.receive(copy.deepcopy(complaint))
+        fork.close_complaint_phase()
+        unposted = fork.respond_to_complaints()[0]
+        self.assertEqual({1: "unposted", 3: "unposted"},
+                         self.deliver(ops, unposted))
+        self.assertEqual({}, ops[1]._responses)
+        self.assertEqual({}, ops[3]._responses)
+        for op in ops.values():
+            op.close_response_phase()
+        for i in (1, 3):
+            transcript = ops[i].finalize()[1]
+            self.assertEqual([1, 3], transcript["qualified"])
+            self.assertEqual(
+                "dealer_disqualified_no_response",
+                transcript["complaints"][0]["outcome"])
+
+    def test_conflicting_preposted_complaint_aborts_broadcast(self):
+        for author in (3, 1):  # own signature, then squatting
+            with self.subTest(author=author):
+                self.setUp()
+                ops = self.board_ops()
+                _bad, hooks = self.bad_share_hooks()
+                self.board.post(
+                    author, dkg_transport.complaint_slot(3, 2),
+                    b"pre-posted-other-complaint",
+                    self.secrets[author])
+                self.commit_and_share(ops, hooks)
+                ops[1].close_share_phase()
+                ops[2].close_share_phase()
+                # Aborted: no envelope is sent unposted.
+                self.assertEqual([], ops[3].close_share_phase())
+                self.assertEqual(
+                    b"pre-posted-other-complaint".hex(),
+                    self.board.get(
+                        dkg_transport.complaint_slot(3, 2))
+                    ["payload"])
+                if author == 3:
+                    self.assertIn(3, ops[3].disqualified)
+                    evidence = ops[3].equivocations[-1][
+                        "board_evidence"]
+                    self.assertTrue(
+                        bulletin_board.verify_equivocation(
+                            self.roster, self.session, evidence))
+                else:
+                    self.assertIn(1, ops[3].disqualified)
+                    self.assertNotIn(3, ops[3].disqualified)
+                    with self.assertRaises(
+                            bulletin_board.BulletinBoardError):
+                        bulletin_board.verify_equivocation(
+                            self.roster, self.session,
+                            ops[3].equivocations[-1]["board_evidence"])
+
+    def test_conflicting_preposted_response_aborts_broadcast(self):
+        for author in (2, 1):  # own signature, then squatting
+            with self.subTest(author=author):
+                self.setUp()
+                ops = self.board_ops()
+                _bad, hooks = self.bad_share_hooks()
+                self.commit_and_share(ops, hooks)
+                ops[1].close_share_phase()
+                ops[2].close_share_phase()
+                complaint = ops[3].close_share_phase()[0]
+                self.deliver(ops, complaint)
+                for op in ops.values():
+                    op.close_complaint_phase()
+                self.board.post(
+                    author, dkg_transport.response_slot(2, 3),
+                    b"pre-posted-other-response",
+                    self.secrets[author])
+                # Aborted: no envelope is sent unposted, and
+                # the complaint stays unrepaired for everyone.
+                self.assertEqual([], ops[2].respond_to_complaints())
+                if author == 2:
+                    self.assertIn(2, ops[2].disqualified)
+                    evidence = ops[2].equivocations[-1][
+                        "board_evidence"]
+                    self.assertTrue(
+                        bulletin_board.verify_equivocation(
+                            self.roster, self.session, evidence))
+                else:
+                    self.assertIn(1, ops[2].disqualified)
+                    self.assertNotIn(2, ops[2].disqualified)
+                for op in ops.values():
+                    op.close_response_phase()
+                transcript = ops[1].finalize()[1]
+                self.assertEqual([1, 3], transcript["qualified"])
+                self.assertEqual(
+                    "dealer_disqualified_no_response",
+                    transcript["complaints"][0]["outcome"])
+
+    def test_conflicted_broadcast_does_not_take_batch_down(self):
+        # Complaint batch: complainer 3 owes complaints
+        # against dealers 1 and 2; the dealer-1 slot is
+        # squatted, the dealer-2 complaint still goes out.
+        ops = self.board_ops()
+        hooks = {1: {"share_overrides":
+                     {3: self.correct_share(1, 3) + 1}},
+                 2: {"share_overrides":
+                     {3: self.correct_share(2, 3) + 1}}}
+        self.board.post(2, dkg_transport.complaint_slot(3, 1),
+                        b"squatted", self.secrets[2])
+        self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        complaints = ops[3].close_share_phase()
+        self.assertEqual(1, len(complaints))
+        self.assertIsNotNone(
+            self.board.get(dkg_transport.complaint_slot(3, 2)))
+        self.assertEqual({1: "accepted", 2: "accepted"},
+                         self.deliver(ops, complaints[0]))
+
+        # Response batch: dealer 2 owes repairs to complainers
+        # 1 and 3; the complainer-1 slot is squatted, the
+        # complainer-3 repair still goes out (the dealer
+        # still falls for the unrepaired complaint).
+        self.setUp()
+        ops = self.board_ops()
+        hooks = {2: {"share_overrides": {
+            1: self.correct_share(2, 1) + 1,
+            3: self.correct_share(2, 3) + 1}}}
+        self.commit_and_share(ops, hooks)
+        first = ops[1].close_share_phase()[0]
+        ops[2].close_share_phase()
+        second = ops[3].close_share_phase()[0]
+        self.deliver(ops, first)
+        self.deliver(ops, second)
+        for op in ops.values():
+            op.close_complaint_phase()
+        self.board.post(3, dkg_transport.response_slot(2, 1),
+                        b"squatted", self.secrets[3])
+        responses = ops[2].respond_to_complaints()
+        self.assertEqual(1, len(responses))
+        self.assertIsNotNone(
+            self.board.get(dkg_transport.response_slot(2, 3)))
+        self.assertEqual({1: "accepted", 3: "accepted"},
+                         self.deliver(ops, responses[0]))
+
+    def test_false_complaint_over_board_disqualifies_complainer(self):
+        ops = self.board_ops()
+        self.commit_and_share(ops)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        complaint = ops[3].close_share_phase(
+            complaint_overrides={2: self.correct_share(2, 3)})[0]
+        self.assertIsNotNone(
+            self.board.get(dkg_transport.complaint_slot(3, 2)))
+        self.deliver(ops, complaint)
+        for op in ops.values():
+            op.close_complaint_phase()
+        # Provably false: no repair is owed, board or not.
+        self.assertEqual([], ops[2].respond_to_complaints())
+        for op in ops.values():
+            op.close_response_phase()
+        transcript = ops[1].finalize()[1]
+        self.assertEqual([1, 2], transcript["qualified"])
+        self.assertIn("false complaint", transcript["disqualified"][3])
+        self.assertEqual(
+            "false_complaint_complainer_disqualified",
+            transcript["complaints"][0]["outcome"])
+
+    def test_late_board_complaint_stays_late(self):
+        ops = self.board_ops()
+        _bad, hooks = self.bad_share_hooks()
+        self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        complaint = ops[3].close_share_phase()[0]
+        self.deliver(ops, complaint, to={2})
+        for op in ops.values():
+            op.close_complaint_phase()
+        # Board-matched but past operator 1's deadline: late,
+        # excluded, not resurrected by the board entry.
+        self.assertEqual({1: "accepted"},
+                         self.deliver(ops, complaint, to={1}))
+        self.assertTrue(ops[1]._complaints[(3, 2)]["late"])
+        response = ops[2].respond_to_complaints()[0]
+        self.deliver(ops, response)
+        for op in ops.values():
+            op.close_response_phase()
+        transcript = ops[1].finalize()[1]
+        self.assertEqual([1, 2, 3], transcript["qualified"])
+        self.assertEqual("ignored_late_complaint",
+                         transcript["complaints"][0]["outcome"])
+
+    def test_late_board_response_repairs_nothing(self):
+        ops = self.board_ops()
+        _bad, hooks = self.bad_share_hooks()
+        commitments = self.commit_and_share(ops, hooks)
+        ops[1].close_share_phase()
+        ops[2].close_share_phase()
+        complaint = ops[3].close_share_phase()[0]
+        self.deliver(ops, complaint)
+        for op in ops.values():
+            op.close_complaint_phase()
+        response = ops[2].respond_to_complaints()[0]
+        self.deliver(ops, response, to={1})
+        # Past operator 3's response deadline: board-matched
+        # but recorded as no repair, exactly as off the board.
+        ops[3].close_response_phase()
+        self.assertEqual({3: "accepted"},
+                         self.deliver(ops, response, to={3}))
+        self.assertNotIn((2, 3), ops[3]._responses)
+        ops[1].close_response_phase()
+        ops[2].close_response_phase()
+        transcript = ops[3].finalize()[1]
+        self.assertEqual([1, 3], transcript["qualified"])
+        self.assertEqual("dealer_disqualified_no_response",
+                         transcript["complaints"][0]["outcome"])
+        self.assertEqual([1, 2, 3], ops[1].finalize()[1]["qualified"])
+
 
 if __name__ == "__main__":
     unittest.main()
