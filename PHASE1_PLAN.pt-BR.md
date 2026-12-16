@@ -627,6 +627,56 @@ escala (verificado no `simulate.py`); só os valores mudam.
   operador de tier/estado do operador é a próxima fatia.
   Resta: essa integração e as decisões de divisão de
   taxas/A/faixa. 19 testes novos.
+- Fase 2 recompartilhamento integrado ao operador de tier
+  (2026-12-16): o `TierOperator` agora executa o
+  recompartilhamento acima sobre sua chave de tier
+  finalizada -- `begin_reshare(epoch=...,
+  oracle_set_id=...)` com as duas entradas explícitas (um
+  operador de um só tier não consegue derivar o id do
+  conjunto do oráculo, que compromete os anúncios dos dois
+  tiers, e nenhuma cadência de renovação ou outra política é
+  inventada), métodos de fase `reshare_*` espelhando a
+  nomenclatura `key_*`/`event_*`, roteamento do `receive`
+  por sessão de modo que envelopes de uma época anterior não
+  se repetem em nada, e `finalize_reshare` trocando
+  atomicamente a share armazenada, as shares de verificação,
+  a transcrição e a época de compartilhamento em um único
+  snapshot durável (chave pública de grupo afirmada sem
+  mudança, referência à share antiga solta; uma gravação que
+  falha reverte para o compartilhamento antigo com a rodada
+  ainda aberta). O recompartilhamento é só entre eventos --
+  recusado enquanto qualquer evento está ativo, e começar um
+  evento é recusado enquanto um recompartilhamento está
+  aberto -- porque um evento captura o compartilhamento de
+  chave sob o qual começou (seu participante, shares de
+  verificação e share de atestação todos o usam), então uma
+  troca no meio do evento o deixaria preso em um
+  compartilhamento misto. As épocas devem exceder toda época
+  já começada aqui e são duráveis antes que qualquer envelope
+  de recompartilhamento possa sair: um aborto (menos
+  distribuidores qualificados que o limiar, ou nenhuma
+  subshare válida em mãos) ou um reinício no meio do
+  recompartilhamento deixa o compartilhamento antigo em
+  vigor, consome a época e nunca retoma a rodada morta; um
+  reinício depois da finalização restaura exatamente o novo
+  compartilhamento, e um snapshot cuja época de
+  compartilhamento, épocas usadas e transcrição divergem
+  falha ao carregar (snapshots anteriores ao
+  recompartilhamento restauram como o compartilhamento
+  original do DKG, época 0). Limites honestos: a exclusão das
+  shares antigas continua sem poder ser provada (cópias de
+  backup e de rollback de snapshot estão fora do alcance do
+  operador), os operadores devem trocar de época em conjunto
+  -- um conjunto de assinantes misto antigo/novo falha ao
+  agregar, e nenhum recompartilhamento de rotina reúne uma
+  troca parcial (os dois compartilhamentos fixam shares de
+  verificação diferentes, então suas sessões se rejeitam
+  mutuamente); a recuperação é um re-DKG de emergência /
+  rotação da chave do tier, como na suspeita de
+  comprometimento -- broadcast continua endereçado a todos,
+  não acordo bizantino, e a portadora continua apenas
+  emulada em um processo. Resta: as decisões de divisão de
+  taxas/A/faixa. 10 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -560,6 +560,46 @@ sats). The payout math is scale-invariant (verified in
   and integration into the tier operator/operator state is
   the next slice. Remaining: that integration and the
   fee-split/A/range decisions. 19 new tests.
+- Phase 2 resharing integrated into the tier operator
+  (2026-12-16): `TierOperator` now runs the resharing above
+  on its finalized tier key -- `begin_reshare(epoch=...,
+  oracle_set_id=...)` with both inputs explicit (one tier
+  operator cannot derive the oracle set id, which commits
+  both tiers' announcements, and no refresh cadence or other
+  policy is invented), `reshare_*` phase methods mirroring
+  the `key_*`/`event_*` naming, `receive` routing by session
+  so envelopes from a prior epoch replay into nothing, and
+  `finalize_reshare` atomically swapping the stored share,
+  verification shares, transcript and sharing epoch in one
+  durable snapshot (group pubkey asserted unchanged, old
+  share reference dropped; a failed save rolls back to the
+  old sharing with the run still open). Resharing is
+  between events only -- refused while any event is active,
+  and beginning an event is refused while a resharing is
+  open -- because an event captures the key sharing it began
+  under (its participant, verification shares and
+  attestation share all use it), so a mid-event swap would
+  strand it in a mixed sharing. Epochs must exceed every
+  epoch ever begun here and are durable before any resharing
+  envelope can leave: an abort (fewer than threshold
+  qualified dealers, or no valid subshare held) or a restart
+  mid-resharing leaves the old sharing in force, consumes
+  the epoch, and never resumes the dead run; a restart after
+  finalize restores exactly the new sharing, and a snapshot
+  whose sharing epoch, used epochs and transcript disagree
+  fails to load (pre-resharing snapshots restore as the
+  original DKG sharing, epoch 0). Honest limits: old-share
+  deletion still cannot be proven (backups and snapshot
+  rollback copies are outside the operator's reach),
+  operators must switch epochs together -- a mixed old/new
+  signer set fails to aggregate, and no routine resharing
+  reunifies a partial switch (the two sharings pin different
+  verification shares, so their sessions cross-reject);
+  recovery is an emergency re-DKG / tier-key rotation, as
+  for suspected compromise -- broadcast remains
+  addressed-to-all, not Byzantine agreement, and the carrier
+  is still in-process/emulated only. Remaining: the
+  fee-split/A/range decisions. 10 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

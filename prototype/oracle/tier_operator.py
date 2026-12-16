@@ -45,6 +45,25 @@
 #    per-share verification against the DKG transcripts'
 #    public verification shares; a coordinator cannot withhold
 #    the aggregate, only the relay can withhold envelopes.
+# 5. Proactive share resharing (between events only): the
+#    finalized tier key's shares are refreshed for an explicit
+#    new epoch via reshare_transport.py, bound to an explicit
+#    oracle_set_id the caller supplies (one tier operator
+#    cannot derive it: it commits both tiers' announcements).
+#    The group pubkey does not move; finalize atomically swaps
+#    the stored share, verification shares and transcript for
+#    the new epoch's and drops the old share reference.
+#    Resharing refuses while any event is active -- an event's
+#    participant and verification shares capture the key
+#    sharing at finalize_event, and its attestation share is
+#    computed from the key share itself, so swapping shares
+#    mid-event would strand that event in a mixed sharing --
+#    and beginning an event refuses while a resharing is open,
+#    for the same reason. Epochs are caller-supplied, must
+#    increase over every epoch ever begun here, and an aborted
+#    or restarted resharing consumes its epoch (retry is a new
+#    epoch with fresh delta polynomials); no refresh cadence
+#    or other policy is defined here.
 #
 # Persistence (operator_state.py): with `state_path` set, the
 # operator's one-shot state -- key share, used event ids and
@@ -57,11 +76,20 @@
 # used event, reuse a signing attempt, or reveal a second
 # attestation outcome under one event nonce; re-opening the
 # same attestation binding re-issues the identical envelope.
-# What is deliberately NOT persisted: unfinished DKG state and
-# open announcement-signing nonces (a restart kills that
-# ceremony/attempt; retry under a fresh epoch/attempt with
-# fresh nonces, never resume), and received envelopes (peers
-# re-deliver broadcasts into fresh inboxes). One live operator
+# What is deliberately NOT persisted: unfinished DKG state,
+# open announcement-signing nonces and an unfinished
+# resharing (a restart kills that ceremony/attempt/refresh;
+# retry under a fresh epoch/attempt with fresh nonces/delta
+# polynomials, never resume -- for a resharing the old
+# sharing stays in force and only the consumed epoch number
+# is durable, recorded before any resharing envelope can
+# leave, so the dead epoch can never be reused), and received
+# envelopes (peers re-deliver broadcasts into fresh inboxes).
+# A completed resharing persists as the new share,
+# verification shares, transcript and sharing epoch together
+# in one snapshot, so a restart restores exactly one sharing,
+# never a mix; a snapshot whose sharing epoch, used epochs
+# and transcript disagree fails to load. One live operator
 # per state file is enforced by a lifetime flock; `close()`
 # releases it and is terminal for the object.
 #
@@ -85,7 +113,18 @@
 # to a backup copy revives unburned state and needs an
 # external anchor in real deployment). The stress tier
 # remains a booking rule, not an L1 lock. Identity keys are
-# long-term with no rotation defined.
+# long-term with no rotation defined. Resharing inherits
+# reshare_transport.py's limits: old-share deletion cannot be
+# proven (finalize drops this object's reference; backups and
+# snapshot rollback copies are outside its reach), operators
+# must switch epochs together -- a threshold set mixing old
+# and new shares fails to sign/attest rather than producing
+# a wrong key, which is a liveness failure, and no routine
+# resharing reunifies a mixed set (the two sharings pin
+# different verification shares, so their sessions differ and
+# cross-reject) -- and suspected compromise, like a partial
+# switch, still needs an emergency re-DKG / tier-key
+# rotation, never a routine resharing.
 #
 # Test only. No mainnet keys, no real funds, no real value.
 
@@ -94,7 +133,7 @@ import hashlib
 import json
 
 from . import (dkg_transport, frost, operator_state,
-               threshold_dlc as td, transport)
+               reshare_transport, threshold_dlc as td, transport)
 from .bip340 import _N, _lift_x
 
 PHASE_SIGN_COMMITMENT = 1
@@ -245,9 +284,10 @@ class TierOperator:
     (after the key ceremony) and, per event, its own event
     nonce share. Everything else arrives as transport
     envelopes through `receive`, which routes by session:
-    key DKG, event-nonce DKG, announcement signing, or
-    attestation. An envelope for any other session -- another
-    tier, event, attempt or roster -- is refused, so replay
+    key DKG, resharing, event-nonce DKG, announcement
+    signing, or attestation. An envelope for any other
+    session -- another tier, event, attempt or roster -- is
+    refused, so replay
     across those boundaries fails here even before the
     transport's own session check.
     """
@@ -281,6 +321,9 @@ class TierOperator:
         self._key_share = None
         self._key_transcript = None
         self._key_verification = None
+        self._reshare = None
+        self._sharing_epoch = 0
+        self._used_reshare_epochs = set()
         self._event = None
         self._used_event_ids = set()
         self.equivocations = []
@@ -413,14 +456,25 @@ class TierOperator:
                 "transcript": _transcript_snapshot(
                     self._key_transcript)}),
             "used_event_ids": sorted(self._used_event_ids),
+            "sharing_epoch": self._sharing_epoch,
+            "used_reshare_epochs": sorted(
+                self._used_reshare_epochs),
             "event": event,
         }
 
     def _apply_snapshot(self, snap):
-        if not isinstance(snap, dict) or set(snap) != {
+        # Snapshots written before resharing integration carry
+        # no sharing-epoch fields; they restore as the original
+        # DKG sharing (epoch 0, no epoch used). A snapshot with
+        # only one of the two fields is malformed, not legacy.
+        legacy = isinstance(snap, dict) and set(snap) == {
+            "v", "generation", "roster", "operator_id", "tier",
+            "key_epoch", "key", "used_event_ids", "event"}
+        if not isinstance(snap, dict) or not (legacy or set(snap) == {
                 "v", "generation", "roster", "operator_id",
                 "tier", "key_epoch", "key", "used_event_ids",
-                "event"} or snap["v"] != 1:
+                "sharing_epoch", "used_reshare_epochs",
+                "event"}) or snap["v"] != 1:
             raise TierOperatorError("state snapshot shape invalid")
         if snap["operator_id"] != self.operator_id \
                 or snap["tier"] != self.tier \
@@ -442,7 +496,28 @@ class TierOperator:
                 or len(set(used)) != len(used):
             raise TierOperatorError("used event ids invalid")
         self._used_event_ids = set(used)
+        sharing_epoch = 0 if legacy else snap["sharing_epoch"]
+        used_epochs = [] if legacy else snap["used_reshare_epochs"]
+        if not isinstance(sharing_epoch, int) \
+                or isinstance(sharing_epoch, bool) \
+                or not 0 <= sharing_epoch <= 0x7FFFFFFF \
+                or not isinstance(used_epochs, list) or any(
+                    not isinstance(e, int) or isinstance(e, bool)
+                    or not 1 <= e <= 0x7FFFFFFF
+                    for e in used_epochs) \
+                or used_epochs != sorted(set(used_epochs)) \
+                or (sharing_epoch
+                    and sharing_epoch not in used_epochs):
+            raise TierOperatorError(
+                "saved sharing epoch / used resharing epochs "
+                "invalid")
+        self._sharing_epoch = sharing_epoch
+        self._used_reshare_epochs = set(used_epochs)
         if snap["key"] is None:
+            if sharing_epoch or used_epochs:
+                raise TierOperatorError(
+                    "saved resharing epochs without a finalized "
+                    "tier key")
             # The key ceremony may already have broadcast under
             # this epoch; its DKG state was not persisted, so
             # the epoch is dead rather than resumable.
@@ -453,9 +528,33 @@ class TierOperator:
             transcript = _transcript_from_snapshot(
                 snap["key"].get("transcript"))
             if transcript.get("group_pubkey") != \
-                    share.group_pubkey.hex():
+                    share.group_pubkey.hex() \
+                    or transcript.get("threshold") != self.threshold \
+                    or transcript.get("participants") != \
+                    td.PARTICIPANTS \
+                    or transcript.get("operator") != self.operator_id:
                 raise TierOperatorError(
                     "key transcript group key mismatch")
+            if sharing_epoch:
+                # The stored transcript must be that epoch's
+                # resharing transcript for this tier; anything
+                # else would restore a share under a sharing
+                # epoch its verification shares do not describe.
+                oracle_set_id = transcript.get("oracle_set_id")
+                if transcript.get("epoch") != sharing_epoch \
+                        or transcript.get("tier") != self.tier \
+                        or not isinstance(oracle_set_id, str) \
+                        or len(oracle_set_id) != 64 or any(
+                            c not in "0123456789abcdef"
+                            for c in oracle_set_id):
+                    raise TierOperatorError(
+                        "saved sharing epoch does not match the "
+                        "key transcript")
+            elif "epoch" in transcript \
+                    or "oracle_set_id" in transcript:
+                raise TierOperatorError(
+                    "saved key transcript is a resharing "
+                    "transcript but the sharing epoch is 0")
             self._key_verification = _decode_verification_shares(
                 transcript, share)
             self._key_share = share
@@ -699,6 +798,185 @@ class TierOperator:
             raise TierOperatorError("tier key not finalized yet")
         return td._even_compressed(self._key_share.group_pubkey)
 
+    # -- proactive share resharing (between events) ------------------
+
+    @property
+    def sharing_epoch(self):
+        """Epoch of the sharing currently in force: 0 for the
+        original key-ceremony sharing, else the last completed
+        resharing epoch. An open or aborted resharing does not
+        move it; the old sharing stays in force until
+        finalize_reshare succeeds."""
+        return self._sharing_epoch
+
+    def begin_reshare(self, *, epoch, oracle_set_id, coeffs=None):
+        """Begin refreshing the finalized tier key's shares.
+
+        `epoch` and `oracle_set_id` are explicit caller inputs
+        (no cadence or other policy is invented here): the epoch
+        must exceed every resharing epoch ever begun by this
+        operator -- a reused epoch would replay the previous
+        run's envelopes into this one -- and the oracle set id
+        binds the run to the pinned oracle set, which one tier
+        operator cannot derive on its own. `coeffs` is the
+        deterministic-test hook for the delta polynomial,
+        mirroring key_coeffs/nonce_coeffs. The epoch is durable
+        before any resharing envelope can leave this process,
+        so an abort or restart consumes it; the old sharing
+        stays in force until finalize_reshare. Refused before
+        the key is finalized, while another resharing is open,
+        and while any event is active (see the module header:
+        an event captures the key sharing it began under)."""
+        self._require_open()
+        if self._key_share is None:
+            raise TierOperatorError(
+                "finalize the tier key before resharing its "
+                "shares")
+        if self._reshare is not None:
+            raise TierOperatorError(
+                "a resharing is already open; finalize or abort "
+                "it before beginning another")
+        if self._event is not None:
+            raise TierOperatorError(
+                "an event is active; resharing between events "
+                "only, so no event is stranded in a mixed "
+                "sharing -- close the event first")
+        if not isinstance(epoch, int) or isinstance(epoch, bool) \
+                or not 1 <= epoch <= 0x7FFFFFFF:
+            raise TierOperatorError(
+                "resharing epoch must be a positive int")
+        if epoch <= max(self._used_reshare_epochs,
+                        default=self._sharing_epoch):
+            raise TierOperatorError(
+                f"resharing epoch {epoch} does not exceed every "
+                "epoch already begun here; epochs are never "
+                "reused, including after an abort or restart")
+        try:
+            session = reshare_transport.reshare_session_id(
+                self.roster, tier=self.tier,
+                oracle_set_id=oracle_set_id, epoch=epoch,
+                group_pubkey=self._key_share.group_pubkey,
+                threshold=self.threshold,
+                old_verification_shares=self._key_verification)
+            operator = reshare_transport.ReshareOperator(
+                self.roster, session, self.operator_id,
+                self._identity_secret, self.threshold,
+                self._key_share, tier=self.tier,
+                oracle_set_id=oracle_set_id, epoch=epoch,
+                old_verification_shares=self._key_verification,
+                coeffs=coeffs)
+        except reshare_transport.ReshareTransportError as exc:
+            # Caller-input refusal before anything is recorded:
+            # the epoch is not consumed by a run that never
+            # began.
+            raise TierOperatorError(str(exc)) from None
+        self._reshare = {"operator": operator, "epoch": epoch,
+                         "response_closed": False}
+        self._used_reshare_epochs.add(epoch)
+        try:
+            self._save()
+        except BaseException:
+            self._reshare = None
+            self._used_reshare_epochs.discard(epoch)
+            raise
+
+    def _require_reshare(self):
+        self._require_open()
+        if self._reshare is None:
+            raise TierOperatorError("no resharing open")
+        return self._reshare["operator"]
+
+    def reshare_broadcast_commitment(self, **hooks):
+        return self._require_reshare().broadcast_commitment(**hooks)
+
+    def reshare_close_commitment_phase(self):
+        self._require_reshare().close_commitment_phase()
+
+    def reshare_send_shares(self, **hooks):
+        return self._require_reshare().send_shares(**hooks)
+
+    def reshare_close_share_phase(self, **hooks):
+        return self._require_reshare().close_share_phase(**hooks)
+
+    def reshare_close_complaint_phase(self):
+        self._require_reshare().close_complaint_phase()
+
+    def reshare_respond_to_complaints(self, **hooks):
+        return self._require_reshare().respond_to_complaints(
+            **hooks)
+
+    def reshare_close_response_phase(self):
+        operator = self._require_reshare()
+        operator.close_response_phase()
+        self._reshare["response_closed"] = True
+
+    def abort_reshare(self):
+        """Abandon the open resharing locally. The old sharing
+        stays in force and the epoch stays consumed (it may
+        already have envelopes in flight); a retry is a new,
+        higher epoch. Peers aborting at different times is a
+        liveness matter, never a safety one: nobody switches
+        shares until their own finalize succeeds."""
+        self._require_reshare()
+        self._reshare = None
+
+    def finalize_reshare(self):
+        """Finalize the open resharing; returns its transcript.
+
+        On success the stored key share, verification shares,
+        transcript and sharing epoch swap to the new sharing in
+        one durable snapshot -- the group pubkey is asserted
+        unchanged -- and this object's reference to the old
+        share is dropped. If persisting that snapshot fails,
+        the old sharing is restored in memory and the resharing
+        stays open for a retry of this call. If the resharing
+        itself aborts (fewer than threshold qualified dealers,
+        or no valid subshare held from a qualified dealer), it
+        closes with the old sharing still in force and its
+        epoch consumed. Idempotent once a resharing has
+        completed and none is open, mirroring finalize_key."""
+        self._require_open()
+        if self._reshare is None:
+            if self._sharing_epoch:
+                return copy.deepcopy(self._key_transcript)
+            raise TierOperatorError("no resharing open")
+        operator = self._reshare["operator"]
+        epoch = self._reshare["epoch"]
+        try:
+            share, transcript = operator.finalize()
+        except reshare_transport.ReshareTransportError:
+            if self._reshare["response_closed"]:
+                # A decided abort, not a phase-order mistake:
+                # close the run, keep the old sharing.
+                self._reshare = None
+            raise
+        if share.group_pubkey != self._key_share.group_pubkey \
+                or transcript.get("group_pubkey") != \
+                self._key_share.group_pubkey.hex() \
+                or transcript.get("epoch") != epoch \
+                or transcript.get("tier") != self.tier:
+            raise TierOperatorError(
+                "resharing transcript does not bind this tier, "
+                "epoch and unchanged group key; refusing to "
+                "swap shares")
+        verification = _decode_verification_shares(
+            transcript, share)
+        old = (self._key_share, self._key_transcript,
+               self._key_verification, self._sharing_epoch)
+        self._key_share = share
+        self._key_transcript = transcript
+        self._key_verification = verification
+        self._sharing_epoch = epoch
+        try:
+            self._save()
+        except BaseException:
+            (self._key_share, self._key_transcript,
+             self._key_verification,
+             self._sharing_epoch) = old
+            raise
+        self._reshare = None
+        return copy.deepcopy(transcript)
+
     # -- event lifecycle ---------------------------------------------
 
     def begin_event(self, *, event_id, vault_id_hex, currency,
@@ -718,6 +996,11 @@ class TierOperator:
         if self._event is not None:
             raise TierOperatorError(
                 "an event is already active; close it first")
+        if self._reshare is not None:
+            raise TierOperatorError(
+                "a resharing is open; finalize or abort it "
+                "before beginning an event, so the event does "
+                "not capture a sharing that is about to swap")
         if not isinstance(event_id, str) or not event_id:
             raise TierOperatorError("event_id must be non-empty")
         if event_id in self._used_event_ids:
@@ -1232,7 +1515,7 @@ class TierOperator:
         TransportError propagates for unverifiable envelopes;
         TierOperatorError for an envelope whose session is none
         of this operator's live sessions (replay across tiers,
-        events, attempts or outcomes)."""
+        resharing epochs, events, attempts or outcomes)."""
         self._require_open()
         if not isinstance(env, dict) \
                 or not isinstance(env.get("session"), str):
@@ -1242,6 +1525,9 @@ class TierOperator:
                 and not self._key_ceremony_dead \
                 and self._key_share is None:
             return self._key_dkg.receive(env)
+        if self._reshare is not None and session == \
+                self._reshare["operator"].session:
+            return self._reshare["operator"].receive(env)
         event = self._event
         if event is not None:
             if session == event["nonce_dkg"].session \
@@ -1256,8 +1542,8 @@ class TierOperator:
                 return self._receive_attestation(env)
         raise TierOperatorError(
             "envelope session is not one of this operator's live "
-            "sessions (replay across tier/event/attempt/outcome "
-            "refused)")
+            "sessions (replay across tier/resharing-epoch/event/"
+            "attempt/outcome refused)")
 
     def _channel_receive(self, channel, env, poisoned):
         try:
