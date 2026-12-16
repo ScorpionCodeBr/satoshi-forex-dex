@@ -1,0 +1,220 @@
+"""SFD AMM re-centring cadence policy (DECISIONS.md sec. 11).
+
+Why this module exists. The pool centre is booked from an
+amm_rate oracle round (bound_amm.py), but how often
+recentre() is called was unspecified: no trigger, no
+maximum centre age, no guard against paying a keeper to
+chase noise, and no rule for breakers beyond section 10's
+pause-until-a-stress-tier-re-centring. The internal council
+decided the cadence on 2026-12-16 (DECISIONS.md section
+11); this module is that decision as a pure judge: given
+the booked centre, the current oracle rate, the pool's
+concentrated-liquidity half-width, the centre's age and
+the breaker context, it answers whether a re-centring is
+due and why. It keeps no journal and moves nothing.
+
+The decided policy, exactly as recorded:
+
+- Soft trigger: centre-vs-oracle deviation >=
+  clamp(50% of the CL half-width, 15 bps, 50 bps). At the
+  genesis half-width of 50 bps the trigger is 25 bps.
+- Maximum centre age: 24 hours. A centre that old is due
+  for refresh however quiet the market has been; this is
+  a hard deadline, not deferred by the fees guard.
+- Minimum interval: 30 minutes between ordinary
+  re-centrings, so a trigger that fires right after a
+  booking waits instead of paying the keeper twice for
+  one move. The max-age deadline is never inside the
+  minimum interval (24 h > 30 min), so the interval only
+  ever delays a soft trigger.
+- Fees-vs-cost guard: a soft-trigger re-centring is
+  deferred while the fees accrued since the last booking
+  are below the estimated keeper cost. The guard never
+  defers the max-age deadline or the hard override.
+- Hard override: deviation >= min(50 bps, 75% of the
+  half-width) -- 37.5 bps at genesis -- is due at once,
+  ignoring the guard and the minimum interval. The centre
+  is most of the way to the edge of its range; waiting
+  for fees or for the interval leaves swaps pricing
+  against a stale centre near the range boundary.
+- Breaker: no routine re-centring. Only a stress-tier
+  booking is due: immediately if the current centre was
+  not booked during this breaker, and as a refresh if a
+  centre booked during the breaker is at least 1 hour
+  old (section 10 trusts such a centre for at most the
+  breaker's hour) or has drifted to the soft trigger.
+  Breaker bookings ignore the guard and the interval;
+  reopening the pool is not deferred to save keeper cost.
+
+Deviation is exact: |oracle / centre - 1| * 10,000 bps as
+a Fraction, so a boundary case (exactly at the trigger)
+is judged exactly, never by float rounding. Trigger and
+hard thresholds are likewise exact Fractions. Malformed
+input refuses whole by raising RecentringPolicyError:
+rates are strict positive ints (bool is not an int), the
+half-width a strict int in 1..9999 bps, the age a strict
+int >= 0, the breaker flags strict bools, and the fees
+guard figures come as a pair (both or neither) of strict
+ints >= 0 -- half a guard is a caller bug, not a policy.
+
+Honest limits. This is a pure policy judge, NOT wired
+into bound_amm.py: nothing calls it yet, so no pool
+re-centres because of this module; wiring it into the
+keeper path (and journaling its judgements) is the next
+named slice. Every input is a caller assertion: the
+centre, oracle rate, age, breaker context and fee/cost
+figures are unauthenticated here, exactly as the keeper
+context is in bound_amm.py. Who pays the keeper remains
+open (DECISIONS.md section 11): the guard compares fees
+accrued against a caller-supplied cost estimate and
+invents no funding source, and the decided 80/20/0 fee
+split is unchanged. The measurement behind the numbers
+is a seeded GBM simulation (simulate.py) with no jumps,
+no weekend gaps and no booking latency; real FX gaps are
+exactly what the hard override and the breaker rule exist
+for, and the reopening gates in section 11 retest this
+cadence against testnet data. Signet/test design only:
+no mainnet, no token, no real funds.
+"""
+
+from dataclasses import dataclass
+from fractions import Fraction
+
+# DECISIONS.md section 11 (council, 2026-12-16). Trigger:
+# clamp(50% of half-width, floor, cap); genesis 50 bps
+# half-width gives the 25 bps trigger.
+TRIGGER_HALF_WIDTH_FRACTION = Fraction(1, 2)
+TRIGGER_FLOOR_BPS = Fraction(15)
+TRIGGER_CAP_BPS = Fraction(50)
+# Hard override: min(cap, 75% of half-width); 37.5 bps at
+# genesis.
+HARD_HALF_WIDTH_FRACTION = Fraction(3, 4)
+HARD_CAP_BPS = Fraction(50)
+# Maximum centre age: 24 hours, a hard deadline.
+MAX_CENTRE_AGE_SECONDS = 24 * 3600
+# Minimum interval between ordinary re-centrings.
+MIN_INTERVAL_SECONDS = 30 * 60
+# A centre booked during a breaker is trusted for at most
+# the breaker's hour (DECISIONS.md section 10); at that
+# age a stress-tier refresh is due.
+BREAKER_CENTRE_MAX_AGE_SECONDS = 3600
+
+
+class RecentringPolicyError(Exception):
+    """Malformed input to the re-centring policy judge."""
+
+
+@dataclass(frozen=True)
+class RecentreJudgement:
+    """One cadence judgement: due or not, why, and the
+    exact deviation and thresholds it was judged against,
+    in basis points."""
+
+    due: bool
+    reason: str
+    deviation_bps: Fraction
+    trigger_bps: Fraction
+    hard_bps: Fraction
+
+
+def _strict_int(name, value):
+    if type(value) is not int:
+        raise RecentringPolicyError(
+            f"{name} must be a strict int, got {value!r}")
+    return value
+
+
+def judge(centre_num, centre_den, oracle_num, oracle_den,
+          half_width_bps, centre_age_seconds,
+          breaker_active=False,
+          centre_booked_during_breaker=False,
+          fees_accrued_cents=None, keeper_cost_cents=None):
+    """Judge whether a re-centring is due (section 11).
+
+    Rates are exact rationals num/den. Reasons: due --
+    "breaker_stress", "hard_deviation", "trigger",
+    "max_age"; not due -- "breaker_hold", "min_interval",
+    "deferred_fees", "not_due". When the soft trigger and
+    the max age both hold, the reason is "max_age": the
+    hard deadline is the binding one.
+    """
+    for name, value in (("centre_num", centre_num),
+                        ("centre_den", centre_den),
+                        ("oracle_num", oracle_num),
+                        ("oracle_den", oracle_den)):
+        _strict_int(name, value)
+        if value <= 0:
+            raise RecentringPolicyError(
+                f"{name} must be positive, got {value}")
+    _strict_int("half_width_bps", half_width_bps)
+    if not 1 <= half_width_bps <= 9999:
+        raise RecentringPolicyError(
+            f"half_width_bps must be in 1..9999, "
+            f"got {half_width_bps}")
+    _strict_int("centre_age_seconds", centre_age_seconds)
+    if centre_age_seconds < 0:
+        raise RecentringPolicyError(
+            f"centre_age_seconds must be >= 0, "
+            f"got {centre_age_seconds}")
+    for name, value in (
+            ("breaker_active", breaker_active),
+            ("centre_booked_during_breaker",
+             centre_booked_during_breaker)):
+        if type(value) is not bool:
+            raise RecentringPolicyError(
+                f"{name} must be a strict bool, got {value!r}")
+    if (fees_accrued_cents is None) != (
+            keeper_cost_cents is None):
+        raise RecentringPolicyError(
+            "fees_accrued_cents and keeper_cost_cents come "
+            "as a pair or not at all")
+    if fees_accrued_cents is not None:
+        for name, value in (
+                ("fees_accrued_cents", fees_accrued_cents),
+                ("keeper_cost_cents", keeper_cost_cents)):
+            _strict_int(name, value)
+            if value < 0:
+                raise RecentringPolicyError(
+                    f"{name} must be >= 0, got {value}")
+
+    centre = Fraction(centre_num, centre_den)
+    oracle = Fraction(oracle_num, oracle_den)
+    deviation_bps = abs(oracle / centre - 1) * 10000
+    trigger_bps = min(
+        TRIGGER_CAP_BPS,
+        max(TRIGGER_FLOOR_BPS,
+            TRIGGER_HALF_WIDTH_FRACTION * half_width_bps))
+    hard_bps = min(
+        HARD_CAP_BPS,
+        HARD_HALF_WIDTH_FRACTION * half_width_bps)
+
+    def result(due, reason):
+        return RecentreJudgement(
+            due=due, reason=reason,
+            deviation_bps=deviation_bps,
+            trigger_bps=trigger_bps, hard_bps=hard_bps)
+
+    if breaker_active:
+        if (not centre_booked_during_breaker
+                or centre_age_seconds
+                >= BREAKER_CENTRE_MAX_AGE_SECONDS
+                or deviation_bps >= trigger_bps):
+            return result(True, "breaker_stress")
+        return result(False, "breaker_hold")
+
+    if deviation_bps >= hard_bps:
+        return result(True, "hard_deviation")
+
+    soft = deviation_bps >= trigger_bps
+    max_age = centre_age_seconds >= MAX_CENTRE_AGE_SECONDS
+    if soft or max_age:
+        if (centre_age_seconds < MIN_INTERVAL_SECONDS
+                and not max_age):
+            return result(False, "min_interval")
+        if (soft and not max_age
+                and fees_accrued_cents is not None
+                and fees_accrued_cents < keeper_cost_cents):
+            return result(False, "deferred_fees")
+        return result(True, "max_age" if max_age else "trigger")
+
+    return result(False, "not_due")

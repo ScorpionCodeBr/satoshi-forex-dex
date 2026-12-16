@@ -468,7 +468,9 @@ policy remains undecided); a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper
-cadence and pay, unspecified, like the recentre keeper);
+cadence and pay, unspecified; the recentre cadence
+is decided in DECISIONS.md section 11 but who pays
+that keeper is likewise still open);
 and authenticating the executing-keeper identity now
 recorded per roll and authorizing that keeper's claim
 (the identity is a caller assertion, rolls recorded
@@ -492,10 +494,21 @@ The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or
 stress-fired, while settlement/roll/mint keep the
-1-hour / 15-minute-stress rule), and what remains of
-that item is the re-centring cadence and who pays the
-keeper -- still unspecified, no SLA invented, and since
-section 10 that cadence also carries swap availability
+1-hour / 15-minute-stress rule). The re-centring cadence
+is now decided (DECISIONS.md section 11, internal
+council 2026-12-16: soft trigger clamp(50% of the CL
+half-width, 15, 50) bps -- 25 bps at genesis -- 24 h
+maximum centre age, 30 min minimum interval, a
+fees-vs-cost guard on the soft trigger only, a hard
+override at min(50, 75% of half-width) bps, and
+stress-tier-only booking during breakers; implemented
+as the pure judge `prototype/recentre_policy.py` with
+the GBM measurement reproduced in `simulate.py`, not
+yet wired into `bound_amm.py` -- wiring is the next
+named slice). What remains of that item is who pays
+the keeper -- still unspecified, no funding source
+invented, the 80/20/0 fee split unchanged -- and since
+section 10 that payment also carries swap availability
 during breakers. The Phase 4 per-currency supply-cap
 ladder (ROADMAP.md Phases 3-4) is now likewise designed
 and implemented locally (`prototype/cap_ladder.py`) and

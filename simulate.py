@@ -1931,3 +1931,103 @@ if __name__ == "__main__":
 
     print("\nPrototype rows match PHASE1_PLAN.md WP2 (SATUSD + SATEUR, "
           "single oracle, manual roll).")
+
+    # ================================================================
+    # AMM re-centring cadence (DECISIONS.md section 11)
+    # The council's measurement behind the decided cadence,
+    # reproduced: the decided policy (soft trigger 25 bps at
+    # the genesis 50 bps half-width, hard override 37.5 bps,
+    # 24 h maximum centre age, 30 min minimum interval)
+    # against two alternatives (trigger 15 or 50 bps, 4 h
+    # maximum age, no hard override or minimum interval).
+    # Assumptions, labelled: geometric Brownian motion, no
+    # jumps, no weekend gaps, no booking latency, 5-minute
+    # steps over 30 days, annualised volatility 5/8/15%,
+    # one fixed seed shared by every run (common random
+    # numbers, so policies face the same shocks; the vols
+    # scale them). The fees-vs-cost guard and the breaker
+    # rule are not simulated -- no fee/volume or breaker
+    # model is invented here. Deviation is sampled each step
+    # after the policy judges, so a step that re-centres
+    # samples 0. GBM without jumps understates real FX gaps:
+    # that is what the hard override and breaker rule are
+    # for, and section 11 retests against testnet data.
+    # ================================================================
+    import random
+
+    def recentre_run(vol, trigger_bps, max_age_hours,
+                     hard_bps=None, min_interval_minutes=0):
+        rng = random.Random(20261216)
+        steps = 30 * 24 * 12          # 30 days of 5 minutes
+        step_sd = vol * math.sqrt(5 / (365 * 24 * 60))
+        log_price = 0.0
+        log_centre = 0.0
+        age_steps = 0
+        since_steps = steps           # interval starts open
+        recentres = 0
+        deviation_sum = 0.0
+        over_25 = 0
+        for _ in range(steps):
+            log_price += rng.gauss(0.0, step_sd)
+            age_steps += 1
+            since_steps += 1
+            deviation = abs(math.exp(log_price - log_centre)
+                            - 1.0) * 10000.0
+            due = False
+            if hard_bps is not None and deviation >= hard_bps:
+                due = True
+            elif (deviation >= trigger_bps
+                  or age_steps * 5 >= max_age_hours * 60) \
+                    and since_steps * 5 >= min_interval_minutes:
+                due = True
+            if due:
+                log_centre = log_price
+                age_steps = 0
+                since_steps = 0
+                recentres += 1
+                deviation = 0.0
+            deviation_sum += deviation
+            if deviation > 25.0:
+                over_25 += 1
+        return (recentres / 30.0, deviation_sum / steps,
+                over_25 / steps * 100.0)
+
+    print("\n== AMM re-centring cadence (DECISIONS.md section 11) ==")
+    print("  GBM, no jumps, 5-min steps, 30 days, seed 20261216; "
+          "deviation sampled after judging")
+    print(f"  {'vol':>5} {'policy':<22} {'recentres/day':>13} "
+          f"{'mean dev bp':>11} {'% time >25bp':>12}")
+    cadence = {}
+    for vol in (0.05, 0.08, 0.15):
+        for label, kwargs in (
+                ("decided 25bp/24h",
+                 dict(trigger_bps=25.0, max_age_hours=24,
+                      hard_bps=37.5, min_interval_minutes=30)),
+                ("alt 15bp/4h",
+                 dict(trigger_bps=15.0, max_age_hours=4)),
+                ("alt 50bp/4h",
+                 dict(trigger_bps=50.0, max_age_hours=4))):
+            per_day, mean_dev, pct_over = recentre_run(vol, **kwargs)
+            cadence[(vol, label)] = (per_day, mean_dev, pct_over)
+            print(f"  {vol * 100:4.0f}% {label:<22} {per_day:13.1f} "
+                  f"{mean_dev:11.1f} {pct_over:11.2f}%")
+    # The decided trigger keeps the centre inside 25 bps
+    # essentially always (the 30 min minimum interval can
+    # let a fast move sit past 25 bps for a step or two),
+    # without the 6/day floor a 4 h maximum age imposes.
+    for vol in (0.05, 0.08, 0.15):
+        assert cadence[(vol, "decided 25bp/24h")][2] < 0.1
+        assert cadence[(vol, "alt 50bp/4h")][0] >= 5.99
+    assert cadence[(0.05, "decided 25bp/24h")][0] < 6.0
+    assert cadence[(0.08, "decided 25bp/24h")][0] < 6.0
+    # At 15% vol the 15 bp trigger pays the keeper far more
+    # often for a small mean-deviation gain, and the 50 bp
+    # trigger leaves the centre past 25 bps a large share
+    # of the time despite re-centring at the 4 h floor.
+    assert cadence[(0.15, "decided 25bp/24h")][0] \
+        < cadence[(0.15, "alt 15bp/4h")][0]
+    assert cadence[(0.15, "alt 50bp/4h")][2] > 10.0
+    assert cadence[(0.15, "decided 25bp/24h")][1] \
+        < cadence[(0.15, "alt 50bp/4h")][1]
+    print("  Decided cadence: centre held at the 25 bp trigger "
+          "without the 4 h max-age floor of 6 recentres/day.")

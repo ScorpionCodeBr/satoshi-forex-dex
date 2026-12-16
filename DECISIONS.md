@@ -929,3 +929,105 @@ context, `quote_swap` context, requote under the
 recorded context, legacy deposits loading). Withdraw
 and both claims are deliberately ungated. Emulation
 only: no token, no deployment, no real funds.
+
+## 11. Re-centring cadence: 25 bp trigger, 24 h maximum centre age
+
+Decided 2026-12-16 by the internal council (three votes;
+dissents recorded below). This closes the cadence half of
+the item section 10 left open -- how often `recentre()`
+is called. Who pays the keeper remains open: no funding
+source is invented here, and the decided 80/20/0 fee
+split (section 8) is unchanged.
+
+**Decision.**
+
+- **Soft trigger.** Re-centre when the centre-vs-oracle
+  deviation reaches clamp(50% of the CL half-width,
+  15 bps, 50 bps) -- 25 bps at the genesis 50 bps
+  half-width. The trigger scales with the range the
+  section 8 volatility rule sets, floored so a narrow
+  pool does not pay the keeper to chase noise and capped
+  so a wide pool does not sit stale.
+- **Maximum centre age 24 hours**, a hard deadline: a
+  centre that old is refreshed however quiet the market,
+  and the fees guard below never defers it.
+- **Minimum interval 30 minutes** between ordinary
+  re-centrings, so one move does not pay the keeper
+  twice.
+- **Fees-vs-cost guard.** A soft-trigger re-centring is
+  deferred while fees accrued since the last booking are
+  below the estimated keeper cost. The guard never
+  defers the max-age deadline or the hard override.
+- **Hard override.** Deviation at or past min(50 bps,
+  75% of the half-width) -- 37.5 bps at genesis -- is
+  due at once, ignoring the guard and the minimum
+  interval: the centre is most of the way to the edge of
+  its range.
+- **Breaker.** No routine re-centring. Only a
+  stress-tier booking is due: immediately if the current
+  centre was not booked during this breaker, and as a
+  refresh if a centre booked during the breaker is at
+  least 1 hour old or has drifted to the soft trigger,
+  ignoring guard and interval. This reconciles with
+  section 10: a stress centre inside its hour is what
+  unpauses swaps, so the cadence maintains exactly that
+  and nothing routine on top.
+
+**Measurement.** Seeded GBM, 5-minute steps, 30 days,
+annualised volatility 5/8/15% (recentres/day, mean
+deviation, share of time past 25 bps). Decided trigger
+25 bps with 24 h max age: vol 5% 1.5/day, 7.7 bps, 0%;
+vol 8% 2.6/day, 8.5 bps, 0%; vol 15% 7.6/day, 8.9 bps,
+0%. A 4 h max age imposes a floor of 6 recentres/day
+even in calm markets (vol 5%, trigger 25: 6.0/day for a
+5.4 bps mean deviation). A 15 bp trigger at vol 15%
+costs 19.7/day for a 5.6 bps mean deviation; a 50 bp
+trigger with 4 h max age at vol 15% re-centres 6.4/day
+yet leaves the centre past 25 bps 17.1% of the time
+(mean deviation 13.8 bps). At vol 8%, trigger 15 with
+4 h max age is 8.5/day, 5.1 bps. Honest limit: GBM has
+no jumps, no weekend gaps and no booking latency; the
+hard override and breaker rule exist for exactly what
+the simulation cannot show. The reproduction in
+`simulate.py` (seed 20261216, deviation sampled after
+judging, minimum interval applied to the decided
+policy) lands on the same ordering and near-identical
+numbers, with one visible difference: at vol 15% the
+30-minute minimum interval lets the centre sit past
+25 bps for 0.03% of steps rather than exactly 0%.
+
+**Votes.** The 50%-of-half-width fraction was unanimous.
+Maximum age 24 h carried 2-1, the dissent preferring
+12 h against heartbeat gaps and weekend staleness --
+answered by the trigger and hard override bounding
+deviation, not age, while the market moves, and by the
+reopening gates below if testnet booking latency says
+otherwise. Minimum interval votes were 15/30/60
+minutes; 30 is the median. One vote preferred
+min(25 bps, 50% of half-width) as the trigger; the
+clamp's 15 bps floor and 50 bps cap carried 2-1. On
+breakers, one vote wanted active hourly maintenance;
+the other two suspended routine re-centring, and the
+stress-tier rule above is the synthesis: maintenance
+only where section 10 makes it load-bearing.
+
+**Reopening gates.** Retest this cadence against
+testnet data -- measured booking latency for
+`amm_rate` rounds, realised LVR against keeper cost,
+and centre error during breakers -- at the mandatory
+US$ 250k TVL / six-month review (section 8 gate 2),
+together with the still-open keeper-pay specification
+(section 8 gate 3): whoever pays for re-centring is
+paying to reopen the pool during breakers (section 10),
+and the fees guard's cost estimate needs that answer to
+be more than a caller assertion.
+
+**Implemented with the decision.**
+`prototype/recentre_policy.py`, a pure judge (exact
+Fraction deviation and thresholds, strict input refusal,
+no journal) with hand-computed boundary tests, and the
+GBM reproduction in `simulate.py`. It is deliberately
+not wired into `bound_amm.py` yet -- no pool re-centres
+because of this module; wiring it into the keeper path
+and journaling its judgements is the next named slice.
+Emulation only: no token, no deployment, no real funds.

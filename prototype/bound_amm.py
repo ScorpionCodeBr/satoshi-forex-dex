@@ -200,8 +200,9 @@
 # conversion into sats is not designed),
 # while the protocol slice is 0% decided and has no
 # claim mechanism. Who triggers the insurance claim in
-# production (keeper cadence and pay) is unspecified,
-# like the recentre keeper. The composed keeper
+# production (keeper cadence and pay) is unspecified;
+# the recentre cadence is decided (section 11) but who
+# pays that keeper is likewise still open. The composed keeper
 # (composed.py) exposes LP transitions and both fee
 # claims through deposit_pool/withdraw_pool/
 # claim_pool_lp_fees/claim_pool_insurance_fees (and
@@ -218,10 +219,19 @@
 # in a stress hour). The booking freshness bound still
 # applies, so at booking the window's midpoint is at most
 # 600s (twap_end age) + 150s (half the window) = 750s old.
-# How often recentre() is called (cadence) and who pays
-# the keeper remain unspecified; no cadence SLA is
-# invented here, and between re-centrings swaps trade at
-# the last booked centre however old it gets.
+# How often recentre() is called (cadence) is decided
+# (DECISIONS.md section 11, council 2026-12-16: soft
+# trigger clamp(50% of the CL half-width, 15, 50) bps,
+# 24 h maximum centre age, 30 min minimum interval,
+# fees-vs-cost guard on the soft trigger only, hard
+# override at min(50, 75% of half-width) bps, stress-tier
+# booking only during breakers) and implemented as the
+# pure judge in recentre_policy.py -- but not wired into
+# this module yet: nothing here consults it, wiring it
+# into the keeper path is the next named slice, and
+# between re-centrings swaps still trade at the last
+# booked centre however old it gets. Who pays the keeper
+# remains unspecified; no funding source is invented.
 # Signet/test design only: no mainnet, no
 # token, no real funds.
 

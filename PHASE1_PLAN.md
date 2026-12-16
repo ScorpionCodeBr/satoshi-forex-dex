@@ -2418,6 +2418,38 @@ sats). The payout math is scale-invariant (verified in
   router/forwards suites pass (223 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 AMM re-centring cadence decided and judged in
+  code (2026-12-16, while WP6 on-chain rolls wait for the
+  2026-12-22 maturity): the internal council decided the
+  cadence `bound_amm.py` left unspecified (DECISIONS.md
+  section 11 -- soft trigger clamp(50% of the CL
+  half-width, 15, 50) bps, 25 bps at genesis; 24 h
+  maximum centre age as a hard deadline; 30 min minimum
+  interval; fees-vs-cost guard deferring the soft trigger
+  only; hard override at min(50, 75% of half-width) bps
+  ignoring guard and interval; during breakers no routine
+  re-centring, only stress-tier booking -- immediate if
+  the centre was not booked during the breaker, refresh
+  at 1 h age or soft-trigger drift, reconciling with
+  section 10). `prototype/recentre_policy.py` is that
+  policy as a pure judge: exact Fraction deviation and
+  thresholds, strict input refusal (bool is not an int,
+  the fees guard figures come as a pair or not at all),
+  no journal. The seeded GBM measurement behind the
+  decision (5-minute steps, 30 days, vol 5/8/15%, no
+  jumps -- labelled) is reproduced in `simulate.py`
+  against the 15 bp/4 h and 50 bp/4 h alternatives.
+  Honest limits: not wired into `bound_amm.py` yet
+  (wiring into the keeper path is the next named slice;
+  no pool re-centres because of this module), every input
+  is an unauthenticated caller assertion, and who pays
+  the keeper remains open -- no funding source invented,
+  the 80/20/0 fee split unchanged. Remaining: WP6
+  on-chain rolls at the 2026-12-22 maturity and the
+  keeper-pay specification. 33 new tests
+  (recentre_policy, hand-computed expected values) pass
+  and `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

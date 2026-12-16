@@ -2695,6 +2695,41 @@ escala (verificado no `simulate.py`); só os valores mudam.
   insurance/cap_ladder/router/forwards passam (223
   testes) e o `simulate.py` sai com 0.
 
+- Cadência de recentragem do AMM da Fase 2 decidida e
+  julgada em código (2026-12-16, enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22): o
+  conselho interno decidiu a cadência que o
+  `bound_amm.py` deixava não especificada (DECISIONS.md
+  seção 11 — gatilho soft clamp(50% da meia-largura CL,
+  15, 50) bps, 25 bps no gênesis; idade máxima do centro
+  de 24 h como prazo duro; intervalo mínimo de 30 min;
+  guarda fees-vs-custo adiando só o gatilho soft; hard
+  override em min(50, 75% da meia-largura) bps ignorando
+  guarda e intervalo; durante breakers, nada de
+  recentragem de rotina, só booking stress-tier —
+  imediato se o centro não foi booked durante o breaker,
+  refresh com 1 h de idade ou desvio no gatilho soft,
+  reconciliando com a seção 10).
+  `prototype/recentre_policy.py` é essa política como
+  juiz puro: desvio e limiares exatos em Fraction, recusa
+  estrita de entrada malformada (bool não é int, os
+  valores da guarda vêm em par ou não vêm), sem
+  livro-razão. A medição GBM com seed por trás da
+  decisão (passos de 5 minutos, 30 dias, vol 5/8/15%,
+  sem saltos — rotulado) está reproduzida em
+  `simulate.py` contra as alternativas 15 bps/4 h e
+  50 bps/4 h. Limites honestos: ainda não ligado ao
+  `bound_amm.py` (a ligação ao caminho do keeper é a
+  próxima fatia nomeada; nenhuma pool recentra por causa
+  deste módulo), toda entrada é afirmação não autenticada
+  de quem chama, e quem paga o keeper continua em aberto
+  — nenhuma fonte de financiamento inventada, a divisão
+  de fees 80/20/0 inalterada. Restante: rolagens on-chain
+  do WP6 no vencimento de 2026-12-22 e a especificação de
+  quem paga o keeper. 33 novos testes (recentre_policy,
+  valores esperados calculados à mão) passam e o
+  `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

@@ -505,8 +505,10 @@ decidida); um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e
-pagamento do keeper, não especificados, como o keeper
-de recentragem); e autenticar a identidade do keeper que executou agora
+pagamento do keeper, não especificados; a cadência
+de recentragem está decidida na seção 11 do
+DECISIONS.md, mas quem paga aquele keeper segue
+igualmente em aberto); e autenticar a identidade do keeper que executou agora
 registrada por rolagem e autorizar o claim desse keeper
 (a identidade é uma afirmação de quem chama, rolagens
 registradas sem uma continuam não atribuídas e
@@ -531,11 +533,23 @@ implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito
 `amm_rate` no attestation_v2, em calma ou estresse,
 enquanto liquidação/rolagem/mint mantêm a regra de
-1 hora / 15 minutos em estresse), e o que resta desse
-item é a cadência de recentragem e quem paga o keeper —
-ainda não especificados, nenhum SLA inventado, e desde
-a seção 10 essa cadência também carrega a
-disponibilidade dos swaps durante breakers. A escada
+1 hora / 15 minutos em estresse). A cadência de
+recentragem agora está decidida (DECISIONS.md seção 11,
+conselho interno 2026-12-16: gatilho soft
+clamp(50% da meia-largura CL, 15, 50) bps — 25 bps no
+gênesis — idade máxima do centro de 24 h, intervalo
+mínimo de 30 min, guarda fees-vs-custo só no gatilho
+soft, hard override em min(50, 75% da meia-largura) bps
+e, durante breakers, só booking stress-tier;
+implementada como o juiz puro
+`prototype/recentre_policy.py`, com a medição GBM
+reproduzida em `simulate.py`, ainda não ligada ao
+`bound_amm.py` — a ligação é a próxima fatia nomeada).
+O que resta desse item é quem paga o keeper — ainda não
+especificado, nenhuma fonte de financiamento inventada,
+a divisão de fees 80/20/0 inalterada — e desde a seção
+10 esse pagamento também carrega a disponibilidade dos
+swaps durante breakers. A escada
 de teto de oferta por moeda da Fase 4 (ROADMAP.md Fases
 3-4) agora também está desenhada e implementada
 localmente (`prototype/cap_ladder.py`) e ligada de
