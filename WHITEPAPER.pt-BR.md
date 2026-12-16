@@ -1574,7 +1574,7 @@ A seção 4.2 propõe liquidez concentrada recentrada no oráculo; a §12.5
 mantém a escolha em aberto contra um stableswap estilo Curve. A disputa
 abaixo simula os dois no mesmo pool, para que a decisão seja tomada com
 números, e não por gosto. Ela não toma a decisão — isso continua em
-aberto para o the project lead.
+aberto para o responsável pelo projeto.
 
 Configuração: pool SATEUR/SATUSD, TVL de US$ 1.000.000, balanceado
 (US$ 500.000 de cada lado), taxa do oráculo 1,08 USD/EUR. Quatro
@@ -1644,7 +1644,7 @@ custo da mudança — então a recentragem não sangra os LPs a cada tick.
 O projeto de CL recentrada no oráculo do SFD usaria a mesma proteção,
 com o oráculo externo 5-de-7 no lugar da EMA interna.
 
-Decisão (the project lead, 7 de dezembro de 2026): o híbrido foi adotado — CL
+Decisão (o responsável pelo projeto, 7 de dezembro de 2026): o híbrido foi adotado — CL
 como caminho primário de execução (mais barata para o fluxo normal,
 trava rígida contra fluxo tóxico), um pool stableswap como retaguarda
 para trocas maiores que a faixa da CL, e o caminho de cunhagem/resgate
@@ -1947,7 +1947,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
 
 ## 12. Decisões em aberto
 
-1. **Nome / tickers:** confirmado por the project lead em 07/12/2026 — Satoshi Forex DEX (SFD); tokens SATX. SATUSD substitui SATD.
+1. **Nome / tickers:** confirmado por o responsável pelo projeto em 07/12/2026 — Satoshi Forex DEX (SFD); tokens SATX. SATUSD substitui SATD.
 2. **Escolha do rollup:** Alpen Strata vs Citrea vs rollup BitVM2 próprio
    (decide a prova da ponte, não a matemática do DLC ou do cruzamento).
    Herdado do SATD, ainda em aberto.
@@ -2012,7 +2012,7 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    de US$ 1 milhão, enquanto o stableswap de A alto continua cotando
    perto do peg enquanto é drenado. O candidato principal é um híbrido
    (CL primária + stableswap de retaguarda + cunhagem/resgate como
-   última retaguarda). Decidido por the project lead em 07/12/2026: híbrido adotado, com base na evidência da disputa da §4.5.
+   última retaguarda). Decidido por o responsável pelo projeto em 07/12/2026: híbrido adotado, com base na evidência da disputa da §4.5.
 6. **Construir ou publicar como proposta primeiro?** O padrão do SATD /
    BTCDOWN foi: whitepaper + simulação em público, convidar
    contribuidores. O mesmo padrão serve aqui, com tetos por fase e
