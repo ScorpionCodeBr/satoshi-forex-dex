@@ -57,14 +57,16 @@
 #   tracks the output vault open, so it can then be
 #   watched, stepped or redeemed through here. The AMM
 #   route is unchanged and its swap fee stays in the pool,
-#   NOT routed to insurance (the whitepaper does not say
-#   so). The pool is optional: without one there is no
+#   allocated on the decided split as claims (DECISIONS.md
+#   section 7), never paid out or routed to the insurance
+#   keeper. The pool is optional: without one there is no
 #   router and swap/quote_swap/open_pool/recentre_pool
 #   refuse, while every other operation is exactly the
 #   insurance + auto-roll composition. A handed-in pool
 #   must be unopened with an empty journal (composition
-#   starts clean, below); open it through open_pool with
-#   explicit terms (no A/range defaults are invented) and
+#   starts clean, below); open it through open_pool
+#   (reserves explicit; A/range default to the decided
+#   genesis values) and
 #   re-centre through recentre_pool, so every bound-AMM
 #   booking and journal entry is evidenced here. An
 #   unopened pool still routes: the AMM refuses and the
@@ -227,8 +229,10 @@
 # to open, re-centre or swap, or a retained forwards-book
 # reference to open, check, settle or roll a forward,
 # bypasses the composition and the state then fails to
-# load, exactly as bypassing any keeper alone did. No
-# fee-split recipient, A/range default, LP share,
+# load, exactly as bypassing any keeper alone did. The
+# fee split and A/range genesis defaults are the council
+# decision recorded in DECISIONS.md section 7 (amm.py),
+# mirrored here, not invented; no LP share,
 # swap-pause-in-breaker rule, roll/keeper fee, premium
 # model or forward-points model is invented. EUR/USD
 # only, width frozen. Signet/test design only: no
@@ -242,6 +246,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
+import amm  # noqa: E402
 import autoroll  # noqa: E402
 import booking  # noqa: E402
 import bound_amm  # noqa: E402
@@ -559,11 +564,20 @@ class ComposedKeeper:
             if self._router is not None else False
 
     def pool_fee_balances(self):
-        """AMM swap fees accumulated in the pool (never
-        routed to insurance, header)."""
+        """AMM swap fees accumulated in the pool (allocated
+        on the decided split, header; never paid out)."""
         self._require_router("reading pool fees")
         try:
             return self._router.bound_amm.fee_balances
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_fee_split_balances(self):
+        """Decided-split allocation of the pool's cumulative
+        swap fees (DECISIONS.md section 7)."""
+        self._require_router("reading pool fees")
+        try:
+            return self._router.bound_amm.fee_split_balances
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 
@@ -594,6 +608,12 @@ class ComposedKeeper:
     def unallocated_sats(self, currency):
         return self._report(
             self._insurance.unallocated_sats, currency)
+
+    def unallocated_split_sats(self, currency):
+        """Decided-split allocation of the unallocated half
+        of mint/redeem fees (DECISIONS.md section 7)."""
+        return self._report(
+            self._insurance.unallocated_split_sats, currency)
 
     def hp_claimable_sats(self, currency):
         return self._report(
@@ -782,11 +802,13 @@ class ComposedKeeper:
 
     def open_pool(self, rnd, *, stress_fired, breaker_active,
                   now, cl_base_cents, cl_quote_cents,
-                  cl_range_bps, ss_base_cents, ss_quote_cents,
-                  ss_amplification):
+                  cl_range_bps=amm.GENESIS_CL_RANGE_BPS,
+                  ss_base_cents, ss_quote_cents,
+                  ss_amplification=amm.GENESIS_SS_AMPLIFICATION):
         """Open the composed pool at the presented round's
-        rate with explicit terms (no A/range defaults,
-        bound_amm.py). A rejected booking leaves the pool
+        rate; reserves are explicit terms, A and the CL
+        range default to the council-decided genesis values
+        (DECISIONS.md section 7, bound_amm.py). A rejected booking leaves the pool
         unopened and is recorded here and in the bound
         booking ledger; caller errors raise journaling
         nothing."""

@@ -38,11 +38,11 @@
 # Only EUR/USD and USD/EUR pools exist here. Those are the
 # only currencies a v2 round prices; any other pair refuses at
 # construction rather than inventing a feed (project width is
-# frozen -- no new currencies). Reserves, the stableswap
-# amplification A and the CL range in bps remain required
-# parameters with no defaults, exactly as in amm.py: the
-# shoot-out values are not adopted, and binding the rate does
-# not adopt them either.
+# frozen -- no new currencies). Reserves stay caller-supplied
+# genesis terms; the stableswap amplification A and the CL
+# range default to the council-decided genesis values
+# (A = 50, 25 bps; DECISIONS.md section 7), exactly as in
+# amm.py, and stay overridable per pool.
 #
 # Booking discipline, mirroring engine.py:
 # - Construction pins the pool's oracle set in the ledger. The
@@ -83,8 +83,10 @@
 #   booking verdict to return because no round is presented).
 #   Deposit share pricing uses the last booked centre, the
 #   only rate this layer has; withdraw pays the proportional
-#   reserve slice and never fees, which stay unallocated
-#   pending the owner's fee-split decision. The router does
+#   reserve slice and never fees: the decided split
+#   (DECISIONS.md section 7) allocates fee balances to
+#   LP/insurance/protocol claims, but no claim payout is
+#   designed. The router does
 #   not expose deposit/withdraw: it routes swaps between the
 #   pool and the mint/redeem backstop, and an LP transition
 #   has no route to choose, no vault legs and no rounds to
@@ -138,10 +140,14 @@
 # owner later pauses swaps during a breaker, whether LP
 # transitions pause with them is part of that same decision
 # and must be revisited then; nothing here pre-decides it.
-# The fee recipient split, A/range values and the recentre
-# fees-exceed-cost guard remain open exactly as amm.py
-# states; none is decided here, and fee balances stay
-# unallocated across deposit/withdraw. The composed keeper
+# The fee split (70/30/0 LP/insurance/protocol until the
+# fund target) and the genesis defaults (A = 50, 25 bp
+# range) were decided by the council on 2026-12-16
+# (DECISIONS.md section 7) and live in amm.py; this layer
+# mirrors them and decides nothing itself. The recentre
+# fees-exceed-cost guard remains open. Fee balances are
+# allocated as claims across deposit/withdraw, never paid
+# out. The composed keeper
 # (composed.py) does not expose LP transitions yet: it
 # journals every subsystem transition by slice, so a bound
 # deposit/withdraw inside a composed system would surface
@@ -399,6 +405,13 @@ class BoundAmm:
         return self._require_pool("reading fees").fee_balances
 
     @property
+    def fee_split_balances(self):
+        """Decided-split allocation of cumulative swap fees
+        (amm.py, DECISIONS.md section 7)."""
+        return self._require_pool(
+            "reading fees").fee_split_balances
+
+    @property
     def genesis_lp_holder(self):
         """Named genesis LP holder, or None when the genesis
         shares are locked/unowned."""
@@ -430,12 +443,16 @@ class BoundAmm:
     # -- genesis / re-centring -----------------------------------------
 
     def open(self, rnd, *, stress_fired, breaker_active, now,
-             cl_base_cents, cl_quote_cents, cl_range_bps,
-             ss_base_cents, ss_quote_cents, ss_amplification,
+             cl_base_cents, cl_quote_cents,
+             cl_range_bps=amm.GENESIS_CL_RANGE_BPS,
+             ss_base_cents, ss_quote_cents,
+             ss_amplification=amm.GENESIS_SS_AMPLIFICATION,
              genesis_lp_holder=None):
         """Book the genesis amm_rate round; create the pool at
-        the round's rate iff it books. Reserves, A and the CL
-        range are required with no defaults (header); the
+        the round's rate iff it books. Reserves are required;
+        A and the CL range default to the council-decided
+        genesis values (DECISIONS.md section 7, header) and
+        stay overridable; the
         genesis LP holder is optional, and naming none leaves
         the genesis shares locked/unowned (amm.py semantics).
         A rejected booking leaves the pool unopened and is
@@ -560,7 +577,7 @@ class BoundAmm:
     def withdraw(self, holder, shares):
         """Burn LP shares for the proportional slice of each
         sub-pool's reserves, floored; fee balances are never
-        paid out and stay unallocated (header). Returns a
+        paid out (allocated as claims, header). Returns a
         WithdrawResult naming this layer's journal entry.
         Any refusal raises BoundAmmError and mutates nothing;
         pool closure / last-LP full exit is not designed and

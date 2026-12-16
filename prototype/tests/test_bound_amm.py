@@ -237,16 +237,26 @@ class BoundAmmTest(unittest.TestCase):
             with self.assertRaises(bound_amm.BoundAmmError):
                 bound(base, quote)
 
-    def test_unadopted_parameters_have_no_defaults(self):
+    def test_decided_parameters_default_reserves_do_not(self):
+        # A = 50 / 25 bp range are council-decided genesis
+        # defaults (DECISIONS.md section 7): omitting them
+        # opens at the decided values; reserves still have
+        # no default and omitting one is a TypeError that
+        # books nothing.
         pool = bound()
-        for missing in ("cl_range_bps", "ss_amplification",
-                        "cl_base_cents", "ss_quote_cents"):
+        for missing in ("cl_base_cents", "ss_quote_cents"):
             terms = {k: v for k, v in TERMS.items() if k != missing}
             with self.assertRaises(TypeError):
                 pool.open(signed(), stress_fired=False,
                           breaker_active=False, now=NOW, **terms)
-        # Nothing was booked by the malformed calls.
         self.assertEqual(len(pool.booking_ledger), 1)  # pin only
+        terms = {k: v for k, v in TERMS.items()
+                 if k not in ("cl_range_bps", "ss_amplification")}
+        result = pool.open(signed(), stress_fired=False,
+                           breaker_active=False, now=NOW, **terms)
+        self.assertTrue(result.applied, result.failures)
+        self.assertEqual(pool.ss_amplification, 50)
+        self.assertEqual(pool.cl_range_bps, 25)
 
     def test_rejected_attempts_mutate_nothing(self):
         pool = opened()

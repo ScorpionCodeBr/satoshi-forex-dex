@@ -121,7 +121,7 @@ de taxas de € 44,66 — tudo igual ao paper.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Cofres, oráculo, rollup, DEX |
 | [RISKS.md](RISKS.md) | Registro completo de riscos |
 | [ROADMAP.md](ROADMAP.md) | Fases 0–5 e travas rígidas |
-| [DECISIONS.md](DECISIONS.md) | Registro de decisões de 15/12/2026: rollup, BULL2, atraso do oráculo, marco WP6 (em inglês) |
+| [DECISIONS.md](DECISIONS.md) | Registro de decisões: rollup, BULL2, atraso do oráculo, marco WP6, taxa de rolagem, transporte do oráculo, parâmetros da pool (A = 50, faixa de 25 bp, divisão de taxas 70/30/0) (em inglês) |
 | [README.md](README.md) | Este arquivo, inglês |
 | [README.pt-BR.md](README.pt-BR.md) | Este arquivo |
 | [simulate.py](simulate.py) | Simulação multi-moeda (verificada) |

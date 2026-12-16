@@ -119,7 +119,7 @@ the € 44.66 fee total — all matching the whitepaper.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Vaults, oracle, rollup, DEX |
 | [RISKS.md](RISKS.md) | Full risk register |
 | [ROADMAP.md](ROADMAP.md) | Phases 0–5 and hard gates |
-| [DECISIONS.md](DECISIONS.md) | Decision record 2026-12-15: rollup, BULL2, oracle lag, WP6 milestone |
+| [DECISIONS.md](DECISIONS.md) | Decision record: rollup, BULL2, oracle lag, WP6 milestone, roll fee, oracle transport, pool parameters (A = 50, 25 bp range, 70/30/0 fee split) |
 | [README.md](README.md) | This file |
 | [README.pt-BR.md](README.pt-BR.md) | This file, Portuguese |
 | [simulate.py](simulate.py) | Multi-currency simulation (verified) |

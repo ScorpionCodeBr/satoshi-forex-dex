@@ -270,16 +270,21 @@ class AmmTest(unittest.TestCase):
             state.swap(amm.QUOTE_TO_BASE, 1)
         self.assertEqual(state.to_dict(), snapshot)
 
-    def test_unadopted_parameters_have_no_defaults(self):
-        # A and the CL range are not adopted values: omitting
-        # either is a TypeError, never a silent default.
+    def test_decided_parameters_default_to_council_values(self):
+        # A = 50 and the 25 bp range were decided by the
+        # council on 2026-12-16 (DECISIONS.md section 7):
+        # omitting either takes the decided genesis default,
+        # pinned here so a silent change fails; reserves
+        # still have no default.
         kwargs = dict(oracle_rate_num=108, oracle_rate_den=100,
                       cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
                       ss_base_cents=EUR_CENTS, ss_quote_cents=USD_CENTS)
+        state = amm.HybridAmm("EUR", "USD", **kwargs)
+        self.assertEqual(state.ss_amplification, 50)
+        self.assertEqual(state.cl_range_bps, 25)
         with self.assertRaises(TypeError):
-            amm.HybridAmm("EUR", "USD", cl_range_bps=10, **kwargs)
-        with self.assertRaises(TypeError):
-            amm.HybridAmm("EUR", "USD", ss_amplification=100, **kwargs)
+            amm.HybridAmm("EUR", "USD", oracle_rate_num=108,
+                          oracle_rate_den=100)
 
     def test_constructor_refuses_bad_terms(self):
         with self.assertRaises(amm.AmmError):

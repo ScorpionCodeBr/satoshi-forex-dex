@@ -335,7 +335,7 @@ class BoundAmmLpTest(unittest.TestCase):
 
     # -- interaction with swaps, fees, recentre, breaker ---------------
 
-    def test_fees_stay_unallocated_across_lp_transitions(self):
+    def test_fees_never_paid_across_lp_transitions(self):
         pool = opened()
         pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
         fees = pool.fee_balances

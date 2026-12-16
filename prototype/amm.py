@@ -33,9 +33,19 @@
 #   backstop is router.py, not this module.
 # - The swap fee is 0.05% (5 bps, section 4.2), taken from the
 #   gross output, floored, and credited to a recorded fee
-#   balance in the output currency. How fees split between
-#   recipients is an open Phase 2 decision, so no split is
-#   taken here. All balances and amounts are integer cents;
+#   balance in the output currency. The fee-recipient split
+#   was decided by the council on 2026-12-16 (DECISIONS.md
+#   section 7): 70% LP / 30% insurance fund / 0% protocol,
+#   until the insurance fund reaches its 5%-of-supply target
+#   or a named protocol budget exists, when the protocol
+#   slice is reopened. fee_split_balances allocates the
+#   cumulative swap fees per currency on that split (exact
+#   sum, rounding remainder to the insurance fund); the
+#   recentre rounding dust in the fee balance is not a swap
+#   fee and stays unallocated. Allocation is accounting:
+#   no payout mechanism is designed yet, so the balances
+#   stay in the pool. All balances and amounts are integer
+#   cents;
 #   outputs floor in the pool's favour and never exceed
 #   reserves. A leg that would take input and pay zero cents
 #   (dust) refuses the whole swap rather than eating the dust.
@@ -57,9 +67,11 @@
 #   range. withdraw(holder, shares) burns the shares and
 #   pays the proportional slice of each sub-pool's reserves,
 #   floored per sub-pool per currency (dust stays in the
-#   pool). Fee balances are never paid out here: they stay
-#   unallocated in the pool because the fee-recipient split
-#   is the owner's open decision. A withdrawal that would
+#   pool). Fee balances are never paid out here: the split
+#   allocates them to LP / insurance / protocol claims
+#   (above), but no claim payout is designed, and paying
+#   fees on withdraw would need a per-holder claim rule
+#   this module does not invent. A withdrawal that would
 #   leave either stableswap reserve zero or both CL reserves
 #   zero refuses whole -- pool closure / last-LP full exit
 #   is not designed. The deposit allocation rule is
@@ -76,13 +88,19 @@
 #   this emulation rebalances ledger numbers, and the guard
 #   threshold is not decided, so none is invented here.
 #
-# Parameters that are NOT adopted values: the stableswap
-# amplification A (simulate.py ran A=100 and A=1000; neither is
-# adopted) and the CL range in bps (the shoot-out used 10) are
-# required constructor parameters with no defaults, so no
-# caller can silently inherit a value as if it were decided.
-# The same discipline covers every other open decision: this
-# module decides none of them.
+# Genesis parameters, decided by the council on 2026-12-16
+# (DECISIONS.md section 7, on the DECISIONS_PENDING.md grid):
+# stableswap amplification A = 50 (the grid recommendation
+# A = 100 was overturned -- the fallback leg only trades in
+# stressed, unbalanced states, where A = 100 pays a toxic
+# seller US$ 5,305 more per EUR 400k event) and CL range
+# 25 bps. Both are constructor defaults, still overridable
+# by the caller; the journal records the values actually
+# used, so a non-default genesis replays as itself. The
+# reserve split between the sub-pools is NOT decided and
+# stays a caller-supplied genesis term; A and the range
+# reopen with it. Every other open decision keeps the same
+# discipline: this module decides none of them.
 #
 # The journal is self-contained evidence like engine.py's:
 # a genesis entry records every constructor term (the genesis
@@ -102,10 +120,11 @@
 # binding to booked attestation rounds is bound_amm.py, which
 # owns a pool and takes its genesis and every re-centring rate
 # from a booked amm_rate round -- direct use of this module
-# remains unbound. A and the CL range are
-# parameters, not adopted values; the fee-recipient split is
-# open, so fee balances stay unallocated and withdraw does
-# not pay fees; LP deposit/withdraw are exposed through
+# remains unbound. A = 50 and the 25 bp range are the
+# decided genesis defaults (DECISIONS.md section 7), not
+# measured optima; the fee split allocates swap fees
+# 70/30/0 (LP/insurance/protocol) as accounting claims
+# with no payout designed, and withdraw does not pay fees; LP deposit/withdraw are exposed through
 # bound_amm.py, the pool-owning layer (the router routes
 # swaps only and deliberately does not expose them, and the
 # composed keeper does not yet), with no pool closure or
@@ -131,6 +150,32 @@ GENESIS_PREV_HASH = "0" * 64
 _ENTRY_DOMAIN = b"sfd-amm-v1\n"
 
 SWAP_FEE_BPS = 5  # 0.05%, whitepaper section 4.2
+
+# Genesis defaults and fee split, decided by the council on
+# 2026-12-16 (DECISIONS.md section 7). The protocol slice
+# is 0 until the insurance fund reaches its target or a
+# named protocol budget exists; reopening it is a new
+# decision, not a silent edit of these constants.
+GENESIS_CL_RANGE_BPS = 25
+GENESIS_SS_AMPLIFICATION = 50
+FEE_SPLIT_LP_PERCENT = 70
+FEE_SPLIT_INSURANCE_PERCENT = 30
+FEE_SPLIT_PROTOCOL_PERCENT = 0
+
+
+def split_fee_amount(total):
+    """Allocate a cumulative fee amount on the decided
+    split (DECISIONS.md section 7): LP and protocol floored
+    at their percents, the insurance fund takes the
+    remainder, so the parts always sum to the total exactly
+    and rounding dust accrues to the fund. Used for the
+    swap-fee stack here and, via insurance.py, for the
+    unallocated half of mint/redeem fees -- one split, one
+    implementation."""
+    lp = total * FEE_SPLIT_LP_PERCENT // 100
+    protocol = total * FEE_SPLIT_PROTOCOL_PERCENT // 100
+    return {"lp": lp, "insurance": total - lp - protocol,
+            "protocol": protocol}
 
 BASE_TO_QUOTE = "base_to_quote"
 QUOTE_TO_BASE = "quote_to_base"
@@ -232,8 +277,9 @@ class HybridAmm:
 
     Reserves are integer cents. oracle_rate_num /
     oracle_rate_den is the oracle rate in quote cents per base
-    cent. cl_range_bps and ss_amplification are required with
-    no defaults: neither value is adopted (see module header).
+    cent. cl_range_bps and ss_amplification default to the
+    council-decided genesis values (25 bps, A = 50;
+    DECISIONS.md section 7) and stay overridable per pool.
     Positive CL reserves always describe some single position
     in range -- centred only when balanced at the oracle rate,
     at an edge when one side is zero; both-zero is refused.
@@ -241,8 +287,10 @@ class HybridAmm:
 
     def __init__(self, base_currency, quote_currency, *,
                  oracle_rate_num, oracle_rate_den,
-                 cl_base_cents, cl_quote_cents, cl_range_bps,
-                 ss_base_cents, ss_quote_cents, ss_amplification,
+                 cl_base_cents, cl_quote_cents,
+                 cl_range_bps=GENESIS_CL_RANGE_BPS,
+                 ss_base_cents, ss_quote_cents,
+                 ss_amplification=GENESIS_SS_AMPLIFICATION,
                  genesis_lp_holder=None):
         for name, currency in (("base_currency", base_currency),
                                ("quote_currency", quote_currency)):
@@ -281,6 +329,7 @@ class HybridAmm:
         self._range_bps = cl_range_bps
         self._amplification = ss_amplification
         self._fees = [0, 0]                         # [base, quote]
+        self._swap_fees = [0, 0]   # swap fees only, no dust
         self._journal = []
         # Genesis CL position must sit inside its own range.
         self._cl_liquidity(self._cl, self._rate())
@@ -347,6 +396,24 @@ class HybridAmm:
     @property
     def fee_balances(self):
         return {self._base_currency: self._fees[0], self._quote_currency: self._fees[1]}
+
+    @property
+    def swap_fee_balances(self):
+        """Cumulative swap fees per currency, excluding the
+        recentre rounding dust in fee_balances."""
+        return {self._base_currency: self._swap_fees[0],
+                self._quote_currency: self._swap_fees[1]}
+
+    @property
+    def fee_split_balances(self):
+        """{currency: {lp, insurance, protocol}} allocation
+        of the cumulative swap fees on the decided split
+        (DECISIONS.md section 7). Derived from the journaled
+        fee totals, so replay recomputes it; claims only --
+        no payout is designed (module header)."""
+        return {currency: split_fee_amount(total)
+                for currency, total
+                in self.swap_fee_balances.items()}
 
     @property
     def genesis_lp_holder(self):
@@ -606,6 +673,7 @@ class HybridAmm:
         self._ss[in_idx] += priced.ss_in_cents
         self._ss[out_idx] -= priced.ss_out_cents
         self._fees[out_idx] += priced.fee_cents
+        self._swap_fees[out_idx] += priced.fee_cents
         return self._append({
             "kind": "swap", "direction": priced.direction,
             "amount_in_cents": priced.amount_in_cents,

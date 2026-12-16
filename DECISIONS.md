@@ -304,3 +304,162 @@ kinds in SFD and over the authenticated channels in SATD;
 identity-key rotation remains a separate recorded limit
 in both transports. Emulation only: no sockets, no real
 operators, no mainnet keys.
+
+## 7. Pool parameters: A = 50, CL range 25 bps, fee split 70/30/0
+
+Decided 2026-12-16 by the council (risk, economics, user
+cost, adversarial) under the project owner's delegation:
+the owner reviews the result, the council decides. Evidence
+is the quantified grid in DECISIONS_PENDING.md (illustrative
+US$ 1M SATEUR/SATUSD pool, oracle rate 1.08, each design
+priced alone on the full US$ 1M) plus fine simulations the
+council ran locally. The grid's recommendations were
+A = 100, range 25 bps, split 70/20/10; the council
+overturned two of the three. Reversible by the owner at
+any time before Phase 2 deployment, like every decision
+above. The fourth, minor question -- swaps during the
+circuit breaker -- was not delegated and stays open in
+DECISIONS_PENDING.md.
+
+**Decision.** Genesis defaults: stableswap amplification
+**A = 50**; CL range **25 bps** half-width; fee split
+**70% LP / 30% insurance fund / 0% protocol**, applied to
+both fee stacks (the 5 bp AMM swap fee and the previously
+unallocated half of mint/redeem fees), **until the
+insurance fund reaches its 5%-of-supply target or a named
+protocol budget exists** -- then the protocol slice is
+reopened (candidate 70/20/10) with real volume numbers.
+The sub-pool reserve split is not decided here and stays a
+caller-supplied genesis term; A and the range reopen with
+it (below).
+
+**A = 50 (3-1; user-cost dissent).** The stableswap leg is
+the fallback, not the main path: normal flow is the CL
+leg's job (2.69 bp slippage at EUR 100k, 25 bp range), so
+the fallback is only reached in stressed, unbalanced
+states -- CL exhausted, minting paused, centre stale --
+where a price glued to the oracle subsidizes the fast
+seller. On the grid's toxic EUR 400k sale, A = 50 pays
+US$ 420,194 against A = 100's US$ 425,499: US$ 5,305 less
+extracted per event, and the seller's haircut against the
+oracle value rises from 1.50% to 2.73%, so a drainer only
+profits if the true rate has already fallen more than
+2.73% below the centre. The adversarial's fine simulation
+showed the grid criterion for A = 100 ("first grid value
+beating the 20 bp backstop at EUR 100k") is an artifact of
+a coarse grid: the real threshold is A ~ 75. And the
+break-even does not close for a fallback leg: moving
+50 -> 100 saves a normal EUR 100k fallback trade 11.11 bp
+(~US$ 120), so ~44 normal fallback trades pay for one
+toxic event -- but normal flow belongs to the CL leg by
+design, so fallback flow is stress-conditioned by
+construction. A = 25 was rejected: it beats the backstop
+only up to ~EUR 35k, against ~EUR 68.7k at A = 50, making
+the reserve near-decorative. Accepted cost, recorded as
+the dissent: at EUR 100k the A = 50 fallback costs
+27.36 bp all-in and loses to the mint/redeem backstop --
+the user-cost councillor's point that the reserve is then
+illusory for mid-large trades. The council judged that a
+feature: flow that size belongs in mint/redeem, not out
+the reserve at a subsidized price, and one avoided toxic
+event pays for ~44 such trades. Reopening gate: if the
+reserve split gives the stableswap half or more of pool
+reserves and legitimate overflow during mint pauses
+proves to be its main use, A = 75-100 is retested with
+that data.
+
+**CL range 25 bps (unanimous; rationale corrected).** At
+EUR 100k the all-in cost is 7.69 bp (2.69 slippage + 5
+fee), far under the 20 bp backstop, and the leg beats the
+backstop up to near its EUR 463,541 maximum fill.
+Narrowing to 10 bp saves EUR 16.10 on a EUR 100k trade
+but exhausts on a 10 bp oracle error, routinely pushing
+flow onto the weaker legs exactly when the centre is
+stressed. Widening to 50 bp costs 10.38 bp all-in at
+EUR 100k and its break-even against the backstop falls to
+~EUR 279k. Capacity barely moves with width (~EUR 463k
+maximum fill in every row): concentration buys price, not
+size, so 25 bps is a compromise under uncertainty, not a
+demonstrated optimum -- the adversarial's break-evens
+against both neighbours need implausible exhaustion
+frequencies (~19% of large trades in the 10-25 bp error
+window against 10 bps; symmetric against 50 bps). One
+grid justification is explicitly retired: the "halt
+margin" column compared the range edge with the 50 bp
+cross-divergence halt, but that halt measures divergence
+between oracle sources, not centre error against spot, so
+"25 bps is half the halt band" proves nothing and must
+not be cited. The range also reopens with the reserve
+split: on a US$ 500k CL sub-pool the same 25 bps slips
+5.39 bp at EUR 100k, above the swap fee itself.
+
+**Fee split 70/30/0 until the fund target (synthesis; no
+single scheme had a majority).** Votes: economics and
+user-cost for the grid's 70/20/10; risk for 70/30/0 until
+the target; adversarial for swap 100/0/0 plus the free
+mint/redeem half 0/100/0, protocol 0 until a named
+budget exists. The synthesis keeps what three of four
+agreed on -- the LP's 70%, because without a token the
+fee is the LP's only pay, depth is the first line of
+defence against drainage, and at low volume no split
+fixes APR (0.50% even at 100/0/0 under 10x turnover) --
+and moves the protocol's 10% to the insurance fund until
+the target: at 50x volume that slice is US$ 3,500/year
+across both stacks, too little to fund oracle operators
+or audits (the keeper is already paid by half the roll
+fee), and it has no named recipient or budget, while the
+fund is the cushion that has to exist before the first
+draw. Combined-scenario arithmetic on the grid (50x swap
+volume, US$ 10M + US$ 10M mint/redeem churn, including
+already-decided fund income and the stability-fee share):
+LP US$ 24,500/year (2.45% of TVL, unchanged from
+70/20/10), fund ~US$ 26,500/year reaching the US$ 50,000
+target in ~1.9 years (against ~2.2 at 70/20/10 and the
+grid's swap-only 10-year upper bound), protocol US$ 0
+until the reopening trigger. Recorded dissents: user-cost
+valued the protocol slice as the only funding for oracle
+and keeper upkeep -- answered by its size and by the
+reopening trigger; the adversarial objected that a
+uniform split pays the LP 70% of mint/redeem fees for
+flow that never used the pool, while the fund covers
+exactly that risk -- accepted as a real cost of one
+simple split, to be revisited at the same trigger, and
+if mint/redeem churn stays near zero while swap volume
+is high, the split is reopened early, since the fund
+would then live on the stability share alone. LP APR is
+gross of toxic-flow losses and re-centring costs in every
+scenario; no split fixes LP bootstrap, and the fund does
+not cover LP losses -- it covers the holder's peg.
+
+**Weakest point of the set, recorded.** All three numbers
+were optimized on a balanced, standalone US$ 1M pool with
+a correct oracle and one toxic-flow shape, but A and the
+range only matter in the states the grid does not
+simulate: CL exhausted, sub-pools unbalanced by the
+still-undecided reserve split, centre stale under the
+TWAP. The first future review re-examines the reserve
+split with a composed simulation of the whole path (CL
+exhausts -> unbalanced stableswap -> backstop) under a
+realistic centre-error and flow distribution, because
+that missing number decides whether A = 50, 25 bps and
+this split are optima or grid artifacts.
+
+**Implemented with the decision.** `prototype/amm.py`:
+GENESIS_SS_AMPLIFICATION = 50 and GENESIS_CL_RANGE_BPS =
+25 are constructor defaults (explicit terms still
+override; the journal records the values used, so
+non-default geneses replay as themselves), and
+fee_split_balances allocates cumulative swap fees
+70/30/0, exact sum, rounding remainder to the fund;
+recentre dust is not a swap fee and stays unallocated.
+`prototype/bound_amm.py` and `prototype/composed.py`
+mirror the defaults and the allocation accessor.
+`prototype/insurance.py`: unallocated_split_sats
+allocates the unallocated mint/redeem half on the same
+split via amm.split_fee_amount; the journal evidence
+format is unchanged. Allocation is accounting claims
+only: no claim payout is designed, withdraw never pays
+fees, and the pool's insurance claim is not routed to the
+insurance keeper -- those are named later slices, not
+silent gaps. Emulation only: no token, no deployment, no
+real funds.

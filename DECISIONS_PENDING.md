@@ -1,7 +1,22 @@
-# Pending decisions — Phase 2 pool parameters
+# Phase 2 pool parameters — decisions 1-3 decided, 4 pending
 
-Status: **decision material, not decisions.** Prepared
-2026-12-16 for the owner. Every number in the tables below is
+Status: **decisions 1-3 were decided by the council on
+2026-12-16 under the owner's delegation; the record,
+votes, dissents, and reopening gates are DECISIONS.md
+section 7.** Outcomes: **A = 50** (the recommendation
+below, A = 100, was overturned 3-1), **CL range 25 bp**
+(unanimous, with the halt-margin justification retired),
+**fee split 70/30/0 LP/insurance/protocol until the
+insurance fund reaches its target or a named protocol
+budget exists** (synthesis; the recommendation below was
+70/20/10). Genesis defaults and split accounting are
+implemented in `prototype/amm.py`, `prototype/bound_amm.py`,
+`prototype/composed.py`, and `prototype/insurance.py`.
+**Decision 4 (swaps during a circuit breaker) was not
+delegated and remains open**, smaller and non-blocking.
+The material below is kept as the evidence the council
+voted on. Prepared 2026-12-16 for the owner. Every number
+in the tables below is
 printed by the "Decision grid" section of `simulate.py`
 (SATEUR/SATUSD, US$ 1,000,000 pool, balanced, oracle rate
 1.08 USD/EUR, slippage gross of the 5 bp swap fee unless a
@@ -10,10 +25,8 @@ design is priced standalone on the full US$ 1M — the hybrid
 pool's reserve split between its two sub-pools is part of
 the same open genesis decision, so these are comparison
 numbers, not a genesis allocation. Recommendations are
-labelled as recommendations. Nothing here is adopted, and
-no default has been added to any code: pool genesis still
-takes these values as caller-supplied parameters with no
-defaults (`prototype/amm.py`, `prototype/bound_amm.py`).
+labelled as recommendations; where the council decided
+otherwise, DECISIONS.md section 7 is the record.
 
 ## Already decided (not reopened here)
 
@@ -26,14 +39,14 @@ defaults (`prototype/amm.py`, `prototype/bound_amm.py`).
   from the gross output.
 - **Insurance fund income**: 50% of mint/redeem fees plus 20%
   of the stability fee, toward a target of 5% of supply. The
-  other 50% of mint/redeem fees is unallocated — that half is
-  part of open decision 3 below.
+  other 50% of mint/redeem fees is allocated by decision 3
+  below (70/30/0, DECISIONS.md section 7).
 - **Protocol roll fee 1 bp** of successor collateral per side,
   paid by the user side, at most once per 7 days per vault
   lineage, split floor-50% to the insurance fund and the
   remainder to the executing keeper (DECISIONS.md section 5).
 
-## Open decision 1 — stableswap amplification A
+## Decision 1 — stableswap amplification A (decided: A = 50)
 
 The stableswap leg is the fallback, not the primary path.
 Higher A quotes closer to the oracle rate in normal trades,
@@ -73,7 +86,7 @@ seller US$ 5,775 more. Normal flow is the CL leg's job;
 the stableswap leg's job is overflow without a drain
 subsidy, and A = 100 is where those two readings cross.
 
-## Open decision 2 — CL range (half-width, bp)
+## Decision 2 — CL range, half-width bp (decided: 25 bp)
 
 The range is [centre/(1+r), centre*(1+r)] with
 r = bps/10000, as in `prototype/amm.py`. An oracle error
@@ -84,7 +97,15 @@ by half its range. The cross-divergence halt is 0.5%
 (50 bp): "halt margin" is 50 bp minus the range, so a
 positive margin means the range edge is reached that many
 bp before the halt can fire, and a negative margin means
-the halt fires first, inside the range.
+the halt fires first, inside the range. **Correction
+(2026-12-16, adversarial review, DECISIONS.md section 7):
+the halt-margin columns compare unlike quantities.** The
+50 bp halt measures divergence between oracle sources, not
+centre error against spot -- a genuine 50 bp move with
+sources agreeing fires no halt, and a 50 bp source
+divergence with a correct centre does. The columns stay
+as printed evidence, but "half the halt band" is retired
+as a justification and must not be cited.
 
 | range (bp) | slip EUR 10k (bp) | slip EUR 100k (bp) | max fill (EUR) | max fill (US$) | lower edge (bp) | upper edge (bp) | edge % of halt | halt margin (bp) |
 |---|---|---|---|---|---|---|---|---|
@@ -120,7 +141,7 @@ EUR 100,000 slippage (10.71 bp) alone exceeds the swap
 fee and the halt fires at half the range, wasting the
 other half.
 
-## Open decision 3 — fee split, including the LP share
+## Decision 3 — fee split (decided: 70/30/0 until fund target)
 
 One split question covers two fee pools: the 5 bp swap
 fee, and the unallocated 50% of mint/redeem fees (5 bp of
@@ -229,20 +250,17 @@ actual defect (a centre nobody will sign for at the
 normal tier) instead of to the clock, and it reuses the
 tier rule already implemented for re-centring.
 
-## If none of this is decided
+## What remains open
 
-Nothing is blocked today. Pool genesis stays
-caller-supplied parameters with no defaults in code, so
-no value can silently become the design by being typed
-first; the emulation, the router, and the WP6 on-chain
-rolls (due at the 2026-12-22 maturities) are unaffected.
-The decisions become blocking only at Phase 2 pool
-launch: a real pool cannot open without an A, a range, a
-fee split, and a breaker rule for swaps. Deciding later,
-with launch volume and oracle behaviour observed, is a
-legitimate choice — the cost is only that genesis
-parameters then get chosen under launch pressure instead
-of from this grid.
+Decisions 1-3 are decided and implemented as genesis
+defaults and split accounting (DECISIONS.md section 7);
+the emulation, the router, and the WP6 on-chain rolls
+(due at the 2026-12-22 maturities) are unaffected.
+Decision 4 -- swaps during a circuit breaker -- remains
+open and becomes blocking only at Phase 2 pool launch,
+together with the sub-pool reserve split, which reopens
+A and the range with composed-path evidence (section 7).
+Nothing here waits on the owner today.
 
 ## Honest limits of this material
 

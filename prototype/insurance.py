@@ -28,10 +28,20 @@
 #   rate_bps is a caller/governance input validated to
 #   [100, 800] with default 300 and recorded per accrual;
 #   no HP-liquidity metric is modelled.
-# - The other 50% of mint/redeem fees has no decided
-#   recipient (the open Phase 2 split engine.py records), so
-#   it is recorded as unallocated and no recipient is
-#   invented. AMM swap fees are NOT routed to the fund.
+# - The other 50% of mint/redeem fees is allocated by the
+#   council decision of 2026-12-16 (DECISIONS.md section 7)
+#   on the same split as the AMM swap fee: 70% LP / 30%
+#   insurance fund / 0% protocol, until the fund reaches
+#   its 5% target or a named protocol budget exists. The
+#   journal keeps recording that half as the unallocated
+#   balance (the evidence format does not change);
+#   unallocated_split_sats allocates it, exact sum, via
+#   amm.split_fee_amount. Allocation is accounting: no
+#   claim payout is designed, and the LP claim here is on
+#   fees from flow that never used the pool -- recorded as
+#   decided, with the adversarial objection in section 7.
+#   AMM swap fees are NOT routed to the fund here; the pool
+#   allocates its own insurance claim in amm.py.
 # - Protocol roll fee (DECISIONS.md section 5, decided
 #   2026-12-15): 1 bp of the successor collateral per side,
 #   paid by the user side, split floor-50% to that
@@ -89,7 +99,8 @@
 #   is recorded and exposed, because Phase 4 pauses scaling
 #   for a currency after any draw. A non-positive shortfall
 #   raises.
-# - Reporting is per currency: fund, unallocated and
+# - Reporting is per currency: fund, unallocated (with its
+#   decided-split allocation) and
 #   HP-claimable sats, draw count, target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
 #   of supply value; the 5% target is 500 bps).
@@ -143,7 +154,9 @@
 # authorization), and holder balances are not modelled, so
 # the per-holder pro-rata haircut allocation is not computed
 # -- only the uncovered total. The unallocated 50% of
-# mint/redeem fees awaits the open recipient-split decision.
+# mint/redeem fees is allocated 70/30/0 by DECISIONS.md
+# section 7 as accounting claims; paying those claims out
+# is not designed.
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine
 # between them, routes every auto-roll through this keeper's
@@ -168,6 +181,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
+import amm  # noqa: E402
 import engine  # noqa: E402
 import lifecycle  # noqa: E402
 
@@ -352,6 +366,14 @@ class InsuranceKeeper:
 
     def unallocated_sats(self, currency):
         return self._require_currency(currency)["unallocated_sats"]
+
+    def unallocated_split_sats(self, currency):
+        """{lp, insurance, protocol} allocation of the
+        unallocated half of mint/redeem fees on the decided
+        split (DECISIONS.md section 7; amm.split_fee_amount,
+        exact sum). Claims only -- no payout designed."""
+        return amm.split_fee_amount(
+            self.unallocated_sats(currency))
 
     def hp_claimable_sats(self, currency):
         return self._require_currency(currency)["hp_claimable_sats"]

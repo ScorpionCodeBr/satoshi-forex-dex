@@ -224,8 +224,8 @@ class AmmLpTest(unittest.TestCase):
         self.assertEqual(state.to_dict(), snapshot)
 
     def test_fees_untouched_by_deposit_and_withdraw(self):
-        # Fee split is the owner's open decision: fees stay
-        # unallocated in the pool and withdraw never pays them.
+        # The decided split allocates fees as claims
+        # (DECISIONS.md section 7); withdraw never pays them.
         state = pool()
         state.swap(amm.BASE_TO_QUOTE, 20_000)
         fees = state.fee_balances

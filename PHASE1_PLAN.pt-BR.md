@@ -1378,6 +1378,45 @@ escala (verificado no `simulate.py`); só os valores mudam.
   (18 + 19 + 15 + 21 = 73 testes), suítes
   router/composed/composed_router/engine passam
   (54 testes), e `simulate.py` sai com 0.
+- Parâmetros da pool da Fase 2 decididos pelo conselho
+  (2026-12-16): o dono do projeto delegou as decisões de
+  divisão de taxas/A/faixa ao conselho (risco, economia,
+  custo do usuário, adversarial) sobre a grade do
+  DECISIONS_PENDING.md, revisando só o resultado; o
+  registro é a seção 7 do DECISIONS.md. Resultados:
+  stableswap **A = 50** (a recomendação da grade, A = 100,
+  derrubada por 3 a 1 -- a perna reserva só negocia em
+  estados estressados e desbalanceados, onde A = 100 paga
+  US$ 5.305 a mais a um vendedor tóxico de EUR 400 mil;
+  dissenso do custo do usuário registrado), faixa CL de
+  **25 bp** (unanimidade; a justificativa da margem até a
+  parada aposentada por comparar grandezas diferentes),
+  divisão de taxas **70/30/0 LP/seguro/protocolo até o
+  fundo de seguro atingir a meta de 5% ou existir um
+  orçamento de protocolo nomeado** (síntese dos votos
+  70/20/10, 70/30/0 e divisão por risco; dissensos
+  registrados). Implementado junto com a decisão: padrões
+  de gênese em `amm.py` / `bound_amm.py` / `composed.py`
+  (termos explícitos continuam valendo, os registros
+  guardam os valores usados), `fee_split_balances`
+  alocando as taxas de swap acumuladas com soma exata
+  (poeira de recentragem fora), e
+  `unallocated_split_sats` no `insurance.py` alocando a
+  metade sem destinação de mint/redeem na mesma divisão
+  via `amm.split_fee_amount`, formatos de evidência
+  inalterados. A alocação é só contabilidade de direitos:
+  nenhum pagamento de direito está desenhado, o saque
+  nunca paga taxas, e o direito do seguro na pool não é
+  roteado ao keeper de seguro. A pergunta da pausa de
+  swaps no breaker não foi delegada e continua aberta; a
+  divisão de reservas entre as sub-pools continua sendo
+  termo de quem chama e reabre A/faixa com evidência do
+  caminho composto. Resta: exposição de LP no composed, a
+  regra do breaker e a divisão de reservas. 8 novos
+  testes de parâmetros da pool; suítes
+  amm/amm_lp/bound_amm/bound_amm_lp/router/composed/
+  composed_router/insurance/pool_params passam
+  (134 testes) e `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

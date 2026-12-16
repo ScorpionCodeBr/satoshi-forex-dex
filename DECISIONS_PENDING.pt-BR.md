@@ -1,7 +1,24 @@
-# Decisões pendentes — parâmetros da pool da Fase 2
+# Parâmetros da pool da Fase 2 — decisões 1–3 decididas, 4 pendente
 
-Estado: **material de decisão, não decisões.** Preparado em
-2026-12-16 para o dono do projeto. Todos os números das
+Estado: **as decisões 1–3 foram decididas pelo conselho
+em 2026-12-16, por delegação do dono do projeto; o
+registro, os votos, os dissensos e os gatilhos de
+reabertura estão na seção 7 do DECISIONS.md.**
+Resultados: **A = 50** (a recomendação abaixo, A = 100,
+foi derrubada por 3 a 1), **faixa CL de 25 bp**
+(unanimidade, com a justificativa da margem até a parada
+aposentada), **divisão de taxas 70/30/0
+LP/seguro/protocolo até o fundo de seguro atingir a meta
+ou existir um orçamento de protocolo nomeado** (síntese;
+a recomendação abaixo era 70/20/10). Os padrões de
+gênese e a contabilidade da divisão estão implementados
+em `prototype/amm.py`, `prototype/bound_amm.py`,
+`prototype/composed.py` e `prototype/insurance.py`.
+**A decisão 4 (swaps durante o circuit breaker) não foi
+delegada e continua aberta**, menor e sem travar nada. O
+material abaixo fica como a evidência sobre a qual o
+conselho votou. Preparado em 2026-12-16 para o dono do
+projeto. Todos os números das
 tabelas abaixo são impressos pela seção "Decision grid" de
 `simulate.py` (SATEUR/SATUSD, pool de US$ 1,000,000,
 equilibrada, taxa do oráculo 1.08 USD/EUR, slippage bruto
@@ -12,11 +29,8 @@ divisão das reservas da pool híbrida entre as duas
 sub-pools faz parte da mesma decisão aberta de gênese,
 então estes são números de comparação, não uma alocação
 de gênese. As recomendações estão rotuladas como
-recomendações. Nada aqui está adotado, e nenhum padrão foi
-acrescentado a código algum: a gênese da pool continua
-recebendo estes valores como parâmetros fornecidos por
-quem chama, sem padrões (`prototype/amm.py`,
-`prototype/bound_amm.py`).
+recomendações; onde o conselho decidiu diferente, o
+registro é a seção 7 do DECISIONS.md.
 
 ## Já decidido (não reaberto aqui)
 
@@ -30,15 +44,15 @@ quem chama, sem padrões (`prototype/amm.py`,
 - **Renda do fundo de seguro**: 50% das taxas de
   mint/redeem mais 20% da taxa de estabilidade, rumo a
   uma meta de 5% do suprimento. Os outros 50% das taxas
-  de mint/redeem estão sem destinação — essa metade faz
-  parte da decisão aberta 3 abaixo.
+  de mint/redeem são alocados pela decisão 3 abaixo
+  (70/30/0, DECISIONS.md seção 7).
 - **Taxa de protocolo de rolagem de 1 bp** do colateral
   sucessor por lado, paga pelo lado do usuário, no máximo
   uma vez a cada 7 dias por linhagem de cofre, dividida
   com piso de 50% para o fundo de seguro e o resto para o
   keeper que executou (DECISIONS.md seção 5).
 
-## Decisão aberta 1 — amplificação A da stableswap
+## Decisão 1 — amplificação A da stableswap (decidido: A = 50)
 
 A perna stableswap é a reserva, não o caminho principal.
 A maior cota mais perto da taxa do oráculo nos trades
@@ -81,7 +95,7 @@ trabalho da perna CL; o trabalho da perna stableswap é
 transbordamento sem subsídio de drenagem, e A = 100 é
 onde essas duas leituras se cruzam.
 
-## Decisão aberta 2 — faixa CL (meia-largura, bp)
+## Decisão 2 — faixa CL, meia-largura em bp (decidido: 25 bp)
 
 A faixa é [centro/(1+r), centro*(1+r)] com
 r = bps/10000, como em `prototype/amm.py`. Um erro do
@@ -93,7 +107,16 @@ por metade da faixa. A parada por divergência do cruzado
 faixa, então margem positiva significa que a borda da
 faixa é atingida esse tanto de bp antes de a parada poder
 disparar, e margem negativa significa que a parada
-dispara antes, dentro da faixa.
+dispara antes, dentro da faixa. **Correção (2026-12-16,
+revisão adversarial, DECISIONS.md seção 7): as colunas de
+margem até a parada comparam grandezas diferentes.** A
+parada de 50 bp mede divergência entre fontes do oráculo,
+não erro do centro contra o preço verdadeiro — um
+movimento genuíno de 50 bp com as fontes concordando não
+dispara parada nenhuma, e uma divergência de fontes de
+50 bp com o centro correto dispara. As colunas ficam como
+evidência impressa, mas "metade da banda da parada" está
+aposentado como justificativa e não deve ser citado.
 
 | faixa (bp) | slip EUR 10k (bp) | slip EUR 100k (bp) | preenchimento máx. (EUR) | preenchimento máx. (US$) | borda inferior (bp) | borda superior (bp) | borda % da parada | margem até a parada (bp) |
 |---|---|---|---|---|---|---|---|---|
@@ -131,7 +154,7 @@ slippage em EUR 100,000 (10.71 bp) sozinho passa da taxa
 de swap e a parada dispara na metade da faixa,
 desperdiçando a outra metade.
 
-## Decisão aberta 3 — divisão de taxas, incluindo a parte do LP
+## Decisão 3 — divisão de taxas (decidido: 70/30/0 até a meta do fundo)
 
 Uma pergunta de divisão cobre duas pilhas de taxas: a
 taxa de swap de 5 bp e os 50% sem destinação das taxas
@@ -244,21 +267,18 @@ ao defeito de verdade (um centro que ninguém assina no
 nível normal), e não ao relógio, e reaproveita a regra de
 nível já implementada para a recentragem.
 
-## Se nada disso for decidido
+## O que continua aberto
 
-Nada está travado hoje. A gênese da pool continua com
-parâmetros fornecidos por quem chama, sem padrões no
-código, então nenhum valor pode virar o desenho em
-silêncio por ter sido digitado primeiro; a emulação, o
-roteador e as rolagens WP6 na cadeia (devidas nos
-vencimentos de 2026-12-22) não são afetados. As decisões
-só travam no lançamento da pool da Fase 2: uma pool de
-verdade não abre sem um A, uma faixa, uma divisão de
-taxas e uma regra de breaker para swaps. Decidir depois,
-com volume de lançamento e comportamento do oráculo
-observados, é uma escolha legítima — o custo é só que os
-parâmetros de gênese então são escolhidos sob pressão de
-lançamento, e não a partir desta grade.
+As decisões 1–3 estão decididas e implementadas como
+padrões de gênese e contabilidade da divisão
+(DECISIONS.md seção 7); a emulação, o roteador e as
+rolagens WP6 na cadeia (devidas nos vencimentos de
+2026-12-22) não são afetados. A decisão 4 — swaps durante
+o circuit breaker — continua aberta e só trava no
+lançamento da pool da Fase 2, junto com a divisão de
+reservas entre as sub-pools, que reabre A e a faixa com
+evidência do caminho composto (seção 7). Nada aqui está
+esperando o dono do projeto hoje.
 
 ## Limites honestos deste material
 

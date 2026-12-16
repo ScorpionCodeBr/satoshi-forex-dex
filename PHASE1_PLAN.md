@@ -1230,6 +1230,40 @@ sats). The payout math is scale-invariant (verified in
   bound_amm_lp suites pass (18 + 19 + 15 + 21 = 73 tests),
   router/composed/composed_router/engine suites pass
   (54 tests), and `simulate.py` exits 0.
+- Phase 2 pool parameters decided by the council
+  (2026-12-16): the owner delegated the fee-split/A/range
+  decisions to the council (risk, economics, user cost,
+  adversarial) on the DECISIONS_PENDING.md grid, reviewing
+  only the result; the record is DECISIONS.md section 7.
+  Outcomes: stableswap **A = 50** (grid recommendation
+  A = 100 overturned 3-1 -- the fallback leg only trades
+  in stressed, unbalanced states, where A = 100 pays a
+  toxic EUR 400k seller US$ 5,305 more; user-cost dissent
+  recorded), CL range **25 bps** (unanimous; the grid's
+  halt-margin justification retired as comparing unlike
+  quantities), fee split **70/30/0 LP/insurance/protocol
+  until the insurance fund reaches its 5% target or a
+  named protocol budget exists** (synthesis of 70/20/10,
+  70/30/0 and risk-matched votes; dissents recorded).
+  Implemented with the decision: genesis defaults in
+  `amm.py` / `bound_amm.py` / `composed.py` (explicit
+  terms still override, journals record the values used),
+  `fee_split_balances` allocating cumulative swap fees
+  exact-sum (recentre dust excluded), and
+  `insurance.py` `unallocated_split_sats` allocating the
+  unallocated mint/redeem half on the same split via
+  `amm.split_fee_amount`, evidence formats unchanged.
+  Allocation is accounting claims only: no claim payout
+  is designed, withdraw never pays fees, and the pool's
+  insurance claim is not routed to the insurance keeper.
+  The breaker swap-pause question was not delegated and
+  stays open; the sub-pool reserve split stays
+  caller-supplied and reopens A/range with composed-path
+  evidence. Remaining: composed LP exposure, the breaker
+  rule, and the reserve split. 8 new pool-parameter
+  tests; amm/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_router/insurance/pool_params suites
+  pass (134 tests) and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
