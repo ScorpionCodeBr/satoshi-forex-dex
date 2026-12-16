@@ -677,6 +677,56 @@ escala (verificado no `simulate.py`); só os valores mudam.
   não acordo bizantino, e a portadora continua apenas
   emulada em um processo. Resta: as decisões de divisão de
   taxas/A/faixa. 10 testes novos.
+- Fase 2 rotação de chave de identidade do oráculo
+  (2026-12-16): a seção 6 do DECISIONS.md registrou a
+  rotação de chave de identidade como um limite separado --
+  o recompartilhamento renova as shares, mas nunca corrige
+  uma chave de identidade aposentada, e uma mudança de
+  roster precisa de uma atualização autenticada assinada
+  pela chave antiga e pela nova -- enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22. O novo
+  `prototype/oracle/roster_rotation.py` é essa atualização
+  como um certificado standalone verificado contra um roster
+  fixado, deliberadamente não um tipo de envelope do
+  transporte, porque uma rotação muda o `roster_id` e nenhum
+  envelope sob qualquer um dos rosters poderia carregá-la
+  sem um dos lados rejeitá-la como estranha. O certificado
+  nomeia o roster_id antecessor, uma época estritamente
+  crescente, o único operador rotacionado, suas chaves
+  públicas de identidade antiga e nova e o roster sucessor
+  completo; as duas chaves assinam bytes canônicos com
+  separação de domínio vinculando cada campo (tags de papel
+  separadas), a chave antiga autorizando a entrega e a nova
+  provando posse. A verificação é fail-closed contra o
+  antecessor fixado: o sucessor difere em exatamente a chave
+  daquele operador, mesmo conjunto de operadores (adicionar/
+  remover operadores é mudança de composição, recusada),
+  chave nova distinta da antiga e sem alias de nenhum outro
+  operador, chave antiga conferindo com a entrada do
+  antecessor, roster_id sucessor recalculado e as duas
+  assinaturas reverificadas na carga, nunca confiando no
+  armazenado. Um verificador de cadeia aplica certificados a
+  um roster gênese fixado com épocas exatamente +1 por passo
+  e cada elo antecessor conferindo com o sucessor anterior,
+  de modo que lacunas, replays e reordenações falham e um
+  certificado repetido contra um roster posterior é
+  recusado; qualquer falha levanta erro sem nada aplicado
+  parcialmente. Limites honestos: uma chave antiga
+  comprometida pode rotacionar para uma chave de atacante
+  (assinatura antiga+nova prova continuidade, não
+  legitimidade; suspeita de comprometimento continua sendo
+  re-fixação/re-DKG de emergência fora de banda), uma chave
+  antiga perdida não consegue rotacionar (nenhum caminho de
+  revogação definido), os pares devem adotar a mesma cabeça
+  de cadeia em conjunto -- as sessões vinculam o roster_id,
+  então rosters mistos se rejeitam mutuamente em vez de
+  interoperar em silêncio -- a rotação vale entre
+  sessões/eventos, nunca no meio de um evento (a integração
+  ao operador de tier é a próxima fatia), entregar o
+  certificado a todos é endereçado a todos, não acordo
+  bizantino, e tudo é apenas emulado em um processo. Resta:
+  essa integração e as decisões de divisão de taxas/A/faixa.
+  17 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

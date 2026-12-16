@@ -600,6 +600,48 @@ sats). The payout math is scale-invariant (verified in
   addressed-to-all, not Byzantine agreement, and the carrier
   is still in-process/emulated only. Remaining: the
   fee-split/A/range decisions. 10 new tests.
+- Phase 2 oracle identity-key rotation (2026-12-16):
+  DECISIONS.md section 6 recorded identity-key rotation as a
+  separate limit -- resharing refreshes shares but never
+  fixes a retired identity key, and a roster change needs an
+  authenticated update with old and new key signing -- while
+  WP6 on-chain rolls wait for the 2026-12-22 maturity. New
+  `prototype/oracle/roster_rotation.py` is that update as a
+  standalone certificate verified against a pinned roster,
+  deliberately not a transport kind, because a rotation
+  changes `roster_id` and no envelope under either roster
+  could carry it without one side rejecting it as foreign.
+  The certificate names the predecessor roster_id, a strictly
+  increasing epoch, the one operator rotated, its old and
+  new identity pubkeys and the full successor roster; both
+  keys sign domain-separated canonical bytes binding every
+  field (separate role tags), the old key authorizing the
+  handover and the new key proving possession. Verification
+  is fail-closed against the pinned predecessor: the
+  successor differs in exactly that one operator's key, same
+  operator set (adding/removing operators is a membership
+  change, refused), new key distinct from the old and
+  aliasing no other operator, old pubkey matching the
+  predecessor entry, successor roster_id recomputed and both
+  signatures re-verified on load, never trusted from storage.
+  A chain verifier applies certificates to a pinned genesis
+  roster with epochs exactly +1 per step and each predecessor
+  link matching the previous successor, so gaps, replays and
+  reordering fail and a certificate replayed against a later
+  roster is refused; any failure raises with nothing
+  partially applied. Honest limits: a compromised old key
+  can rotate onto an attacker key (old-plus-new signing
+  proves continuity, not legitimacy; suspected compromise
+  stays an emergency re-pin/re-DKG out of band), a lost old
+  key cannot rotate (no revocation path defined), peers must
+  adopt the same chain head together -- sessions bind
+  roster_id, so mixed rosters cross-reject rather than
+  silently interoperate -- rotation takes effect between
+  sessions/events, never mid-event (tier-operator integration
+  is the next slice), delivering the certificate to all is
+  addressed-to-all, not Byzantine agreement, and everything
+  is in-process/emulated only. Remaining: that integration
+  and the fee-split/A/range decisions. 17 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
