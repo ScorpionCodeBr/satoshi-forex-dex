@@ -428,7 +428,22 @@ shortfall que não dispara saque nenhum e nunca é
 sacado automaticamente; nenhuma transição, claim,
 saque ou trava os usa, e nenhuma autorização,
 distribuição de haircut, cadência ou política é
-inventada ou implicada).
+inventada ou implicada). Quanto do LP outstanding do
+pool é reivindicável por holders conhecidos agora
+também é público só como reporting (`lp_claimable_total`
+do `amm.py`, somado sobre todo holder conhecido,
+incluindo os que saíram e não aparecem mais no
+`lp_holders`, e `lp_unattributed`, o resto do LP
+outstanding -- a porção travada do genesis (stranded)
+mais o arredondamento do acumulador ainda não
+atribuído -- então `lp_outstanding ==
+lp_claimable_total + lp_unattributed` por moeda,
+espelhados pelo `bound_amm.py` e pelo `composed.py`
+como `pool_lp_claimable_total()` /
+`pool_lp_unattributed()`; nenhuma transição, claim ou
+trava os usa, e nada redistribui ou varre o restante
+não atribuído -- nenhuma política para a porção
+travada stranded é decidida ou implicada).
 O que continua fatias nomeadas posteriores:
 converter os centavos em espécie
 para sats ou contá-los para cobertura/meta (as

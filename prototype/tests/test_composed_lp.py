@@ -532,6 +532,8 @@ class ComposedClaimsTest(unittest.TestCase):
         keeper = make_keeper(with_pool=False, open_pool=False)
         for call in (lambda: keeper.claim_pool_lp_fees("bob"),
                      lambda: keeper.pool_lp_claimable("bob"),
+                     lambda: keeper.pool_lp_claimable_total(),
+                     lambda: keeper.pool_lp_unattributed(),
                      lambda: keeper.pool_fee_claim_balances()):
             with self.assertRaises(composed.ComposedError):
                 call()
@@ -540,6 +542,8 @@ class ComposedClaimsTest(unittest.TestCase):
         before = keeper.to_dict()
         for call in (lambda: keeper.claim_pool_lp_fees("bob"),
                      lambda: keeper.pool_lp_claimable("bob"),
+                     lambda: keeper.pool_lp_claimable_total(),
+                     lambda: keeper.pool_lp_unattributed(),
                      lambda: keeper.pool_fee_claim_balances()):
             with self.assertRaises(composed.ComposedError):
                 call()
@@ -565,6 +569,49 @@ class ComposedClaimsTest(unittest.TestCase):
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_lp_claimable_total_and_unattributed_mirror(self):
+        keeper = self.keeper_with_fees()
+        # The total is exactly the sum over the known
+        # holders, and outstanding splits into that total
+        # plus the unattributed remainder (accumulator
+        # dust here; the genesis holder is named, so no
+        # locked portion), per currency.
+        expected_total = {
+            currency: keeper.pool_lp_claimable("alice")
+            [currency]
+            + keeper.pool_lp_claimable("bob")[currency]
+            for currency in ("EUR", "USD")}
+        self.assertEqual(keeper.pool_lp_claimable_total(),
+                         expected_total)
+        for currency in ("EUR", "USD"):
+            self.assertEqual(
+                keeper.pool_fee_claim_balances()[currency]
+                ["lp_outstanding"],
+                keeper.pool_lp_claimable_total()[currency]
+                + keeper.pool_lp_unattributed()[currency],
+                currency)
+            self.assertGreaterEqual(
+                keeper.pool_lp_unattributed()[currency], 0,
+                currency)
+        # Bob exits fully: he leaves pool_lp_holders but
+        # his claim stays in the total until claimed, and
+        # reading the views records nothing.
+        keeper.withdraw_pool(
+            "bob", keeper.pool_lp_shares("bob"))
+        self.assertNotIn("bob", keeper.pool_lp_holders())
+        self.assertEqual(keeper.pool_lp_claimable_total(),
+                         expected_total)
+        journal_len = len(keeper.journal)
+        keeper.pool_lp_claimable_total()
+        keeper.pool_lp_unattributed()
+        self.assertEqual(len(keeper.journal), journal_len)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.pool_lp_claimable_total(),
+                         keeper.pool_lp_claimable_total())
+        self.assertEqual(loaded.pool_lp_unattributed(),
+                         keeper.pool_lp_unattributed())
 
     @staticmethod
     def rechain(journal, module):

@@ -2396,6 +2396,61 @@ escala (verificado no `simulate.py`); só os valores mudam.
   + 27 + 12 + 12 + 67 + 18 = 295 testes) e o
   `simulate.py` sai com 0.
 
+- Reporting da decomposição do LP outstanding da Fase 2
+  (2026-12-16): o `lp_outstanding` misturava o que os
+  holders conhecidos podem reivindicar com a porção
+  travada do genesis (stranded) e o arredondamento do
+  acumulador, e holders que saíram por completo somem
+  do `lp_holders` enquanto o claim liquidado deles
+  continua reivindicável, então a divisão não era
+  auditável de fora; agora é, enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22.
+  O `amm.py` ganha `lp_claimable_total` (a soma do
+  `lp_claimable` de todo holder conhecido pelo
+  mecanismo de claim, holders que saíram incluídos) e
+  `lp_unattributed` (o LP outstanding menos esse total:
+  a porção travada do genesis mais o arredondamento do
+  acumulador ainda não atribuído), então
+  `lp_outstanding == lp_claimable_total +
+  lp_unattributed` vale por moeda; o `bound_amm.py`
+  espelha os dois e o `composed.py` expõe
+  `pool_lp_claimable_total()` /
+  `pool_lp_unattributed()`, com pool não aberto/sem
+  pool recusando como nos acessores vizinhos. Só
+  reporting: nenhuma transição, claim ou trava os usa,
+  o reporting não altera nem registra nada, e nada
+  redistribui ou varre o restante não atribuído.
+  Limites honestos inalterados: a porção travada do
+  genesis continua stranded como as shares travadas e
+  nenhuma política para ela é decidida ou implicada, o
+  arredondamento do acumulador ainda pode virar
+  reivindicável conforme mais taxas acumulam, e a
+  atribuição/autorização/cadência individual dos outros
+  claims, a política de conversão/contagem em espécie
+  e o pagamento do protocolo continuam não
+  decididos/não especificados; decisão 4 intocada;
+  emulação em um processo, sem rollup/token/dinheiro
+  real. Resta: a decisão da pausa de swaps no breaker
+  (do dono, não delegada), a cadência de recentragem do
+  amm_rate e quem paga o keeper, a
+  atribuição/autorização/cadência por keeper individual
+  do claim da taxa de rolagem, a
+  atribuição/autorização/cadência por hedge provider
+  individual do claim de estabilidade, a
+  atribuição/autorização/cadência por LP individual do
+  claim da fatia do LP da metade sem destinação, a
+  política de conversão/contagem em espécie, o
+  pagamento do protocolo se um orçamento não zero for
+  decidido, a cadência/pagamento do keeper do claim de
+  seguro e as rolagens on-chain do WP6 no vencimento
+  de 2026-12-22. 6 novos testes (4 amm_claims,
+  1 bound_amm_lp, 1 composed_lp); suítes
+  amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/
+  composed_forwards/insurance/pool_params passam
+  (18 + 27 + 19 + 17 + 35 + 14 + 34 + 28 + 12 + 12 +
+  67 + 18 = 301 testes) e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

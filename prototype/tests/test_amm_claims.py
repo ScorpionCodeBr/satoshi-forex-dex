@@ -163,6 +163,100 @@ class AmmClaimsTest(unittest.TestCase):
         self.assertEqual(state.fee_balances["USD"], 733)
         self.assert_conservation(state)
 
+    # -- claimable-total reporting -----------------------------------
+
+    def assert_lp_reporting(self, state):
+        # lp_outstanding == claimable by known holders +
+        # unattributed remainder, per currency, and the
+        # remainder is never negative.
+        for currency in ("EUR", "USD"):
+            self.assertEqual(
+                state.fee_claim_balances[currency]
+                ["lp_outstanding"],
+                state.lp_claimable_total[currency]
+                + state.lp_unattributed[currency], currency)
+            self.assertGreaterEqual(
+                state.lp_unattributed[currency], 0, currency)
+
+    def test_lp_claimable_total_and_unattributed(self):
+        # No fees yet: both views are zero, and reading
+        # them mutates and journals nothing.
+        state = two_holder_pool()
+        journal_len = len(state.journal)
+        self.assertEqual(state.lp_claimable_total,
+                         {"EUR": 0, "USD": 0})
+        self.assertEqual(state.lp_unattributed,
+                         {"EUR": 0, "USD": 0})
+        self.assertEqual(len(state.journal), journal_len)
+        swap_both_ways(state)
+        # Alice 533/532 + bob 266/266; the missing cent
+        # per currency is accumulator dust, unattributed.
+        self.assertEqual(state.lp_claimable_total,
+                         {"EUR": 799, "USD": 798})
+        self.assertEqual(state.lp_unattributed,
+                         {"EUR": 1, "USD": 1})
+        self.assert_lp_reporting(state)
+        # A claim moves the payout out of both outstanding
+        # and the total; the dust stays unattributed.
+        state.claim_lp_fees("bob")
+        self.assertEqual(state.lp_claimable_total,
+                         {"EUR": 533, "USD": 532})
+        self.assertEqual(state.lp_unattributed,
+                         {"EUR": 1, "USD": 1})
+        self.assert_lp_reporting(state)
+        self.assert_conservation(state)
+
+    def test_lp_claimable_total_includes_exited_holder(self):
+        # Bob fully exits: he vanishes from lp_holders but
+        # his settled claim is still claimable, so the
+        # total must keep counting it -- summing
+        # lp_claimable over lp_holders alone would
+        # understate what is owed to known holders.
+        state = two_holder_pool()
+        swap_both_ways(state)
+        state.withdraw("bob", state.lp_shares("bob"))
+        self.assertNotIn("bob", state.lp_holders)
+        self.assertEqual(state.lp_claimable("bob"),
+                         {"EUR": 266, "USD": 266})
+        self.assertEqual(state.lp_claimable_total,
+                         {"EUR": 799, "USD": 798})
+        self.assertEqual(state.lp_unattributed,
+                         {"EUR": 1, "USD": 1})
+        self.assert_lp_reporting(state)
+
+    def test_lp_unattributed_is_locked_genesis_portion(self):
+        # Locked genesis: only bob is known, so the
+        # stranded two-thirds of the 799 LP allocation is
+        # exactly the unattributed remainder, before and
+        # after his claim.
+        state = pool(holder=None)
+        state.deposit("bob", 10_000_000, 10_000_000)
+        state.swap(amm.BASE_TO_QUOTE, 2_000_000)
+        self.assertEqual(state.lp_claimable_total,
+                         {"EUR": 0, "USD": 266})
+        self.assertEqual(state.lp_unattributed,
+                         {"EUR": 0, "USD": 533})
+        state.claim_lp_fees("bob")
+        self.assertEqual(state.lp_claimable_total,
+                         {"EUR": 0, "USD": 0})
+        self.assertEqual(state.lp_unattributed,
+                         {"EUR": 0, "USD": 533})
+        self.assert_lp_reporting(state)
+        self.assert_conservation(state)
+
+    def test_lp_reporting_survives_journal_replay(self):
+        state = two_holder_pool()
+        swap_both_ways(state)
+        state.withdraw("bob", state.lp_shares("bob"))
+        state.claim_lp_fees("alice")
+        loaded = amm.HybridAmm.from_dict(
+            copy.deepcopy(state.to_dict()))
+        self.assertEqual(loaded.lp_claimable_total,
+                         state.lp_claimable_total)
+        self.assertEqual(loaded.lp_unattributed,
+                         state.lp_unattributed)
+        self.assert_lp_reporting(loaded)
+
     # -- claim payout --------------------------------------------------
 
     def test_claim_pays_once_then_refuses_mutating_nothing(self):

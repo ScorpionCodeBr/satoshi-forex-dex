@@ -115,7 +115,17 @@
 #   holder whose total claimable is zero, refuses whole
 #   and mutates and journals nothing. Accumulator
 #   rounding dust stays inside LP outstanding, never
-#   created or lost. This is the pool-level mechanism;
+#   created or lost. Reporting only, lp_claimable_total
+#   sums lp_claimable over every known holder (exited
+#   holders included, though they no longer appear in
+#   lp_holders) and lp_unattributed is the rest of LP
+#   outstanding -- the stranded locked-genesis portion
+#   plus accumulator rounding not yet attributed -- so
+#   lp_outstanding == lp_claimable_total +
+#   lp_unattributed is externally auditable per currency;
+#   no transition, claim or gate uses either, and
+#   nothing redistributes or sweeps the unattributed
+#   remainder. This is the pool-level mechanism;
 #   bound_amm.py exposes it as claim_lp_fees and the
 #   composed keeper as claim_pool_lp_fees, delegating
 #   unchanged and journaling by mirror/slice (the router
@@ -749,6 +759,42 @@ class HybridAmm:
         stored = self._lp_claimable_stored[holder]
         return {self._base_currency: stored[0] + pending[0],
                 self._quote_currency: stored[1] + pending[1]}
+
+    @property
+    def lp_claimable_total(self):
+        """{currency: cents} sum of lp_claimable over every
+        holder known to the claim mechanism -- the genesis
+        holder and every past depositor, including holders
+        who have fully exited and so no longer appear in
+        lp_holders. Reporting only: no transition, claim
+        or gate uses it, and it decides nothing about the
+        remainder (lp_unattributed)."""
+        totals = [0, 0]
+        for holder, stored in self._lp_claimable_stored.items():
+            pending = self._lp_pending(holder)
+            totals[0] += stored[0] + pending[0]
+            totals[1] += stored[1] + pending[1]
+        return {self._base_currency: totals[0],
+                self._quote_currency: totals[1]}
+
+    @property
+    def lp_unattributed(self):
+        """{currency: cents} LP outstanding not currently
+        claimable by any known holder: lp_outstanding
+        minus lp_claimable_total, so the identity
+        lp_outstanding == lp_claimable_total +
+        lp_unattributed holds per currency. It is the
+        locked-genesis portion (stranded like the locked
+        shares) plus accumulator rounding not yet
+        attributed to a holder, which later fees may still
+        attribute. Reporting only: nothing redistributes,
+        sweeps or gates on it, and no policy for the
+        stranded portion is decided or implied."""
+        claims = self.fee_claim_balances
+        totals = self.lp_claimable_total
+        return {currency: claims[currency]["lp_outstanding"]
+                - totals[currency]
+                for currency in totals}
 
     @property
     def journal(self):

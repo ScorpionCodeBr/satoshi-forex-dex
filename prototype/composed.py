@@ -816,6 +816,29 @@ class ComposedKeeper:
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 
+    def pool_lp_claimable_total(self):
+        """{currency: cents} sum of every known holder's
+        pool LP claim, exited holders included
+        (bound_amm.py). Reporting only."""
+        try:
+            return self._pool_lp(
+                "reading pool LP fee claims"
+            ).lp_claimable_total
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_lp_unattributed(self):
+        """{currency: cents} pool LP outstanding not
+        currently claimable by any known holder -- the
+        locked-genesis portion plus accumulator rounding
+        (bound_amm.py). Reporting only; nothing
+        redistributes or sweeps it."""
+        try:
+            return self._pool_lp(
+                "reading pool LP fee claims").lp_unattributed
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
     def pool_insurance_claimable(self):
         """{currency: cents} claim_pool_insurance_fees
         would pay now (bound_amm.py)."""

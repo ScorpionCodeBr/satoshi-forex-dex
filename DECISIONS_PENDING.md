@@ -397,7 +397,22 @@ redeem settlements -- a shortfall candidate that
 triggers no draw and is never drawn automatically; no
 transition, claim, draw or gate uses them, and no
 authorization, haircut distribution, cadence or policy
-is invented or implied). What remains
+is invented or implied). How much of the pool's LP
+outstanding is claimable by known holders is now
+likewise public as reporting only (`amm.py`
+`lp_claimable_total`, summed over every known holder
+including exited ones who no longer appear in
+`lp_holders`, and `lp_unattributed`, the rest of LP
+outstanding -- the stranded locked-genesis portion
+plus accumulator rounding not yet attributed -- so
+`lp_outstanding == lp_claimable_total +
+lp_unattributed` per currency, mirrored by
+`bound_amm.py` and by `composed.py` as
+`pool_lp_claimable_total()` / `pool_lp_unattributed()`;
+no transition, claim or gate uses them, and nothing
+redistributes or sweeps the unattributed remainder --
+no policy for the stranded locked portion is decided
+or implied). What remains
 named later slices: converting the
 in-kind cents into sats or
 counting them toward coverage/target (units differ, no

@@ -686,6 +686,10 @@ class BoundAmmClaimsTest(unittest.TestCase):
             pool.lp_claimable("alice")
         with self.assertRaises(bound_amm.BoundAmmError):
             pool.fee_claim_balances
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.lp_claimable_total
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.lp_unattributed
         self.assertEqual(len(pool.booking_ledger), 1)  # pin only
         self.assertEqual(pool.journal, [])
 
@@ -726,6 +730,42 @@ class BoundAmmClaimsTest(unittest.TestCase):
         claims = pool.fee_claim_balances["USD"]
         self.assertEqual(claims["lp_paid"], claimable["USD"])
         self.assertGreater(claims["lp_outstanding"], 0)
+
+    def test_lp_claimable_total_and_unattributed_mirror(self):
+        # Fixture: alice 402/427 + bob 4/4 claimable, LP
+        # outstanding 407/432, so 1 cent per currency is
+        # accumulator dust unattributed to any holder.
+        pool = self.two_holder_pool_with_fees()
+        self.assertEqual(pool.lp_claimable_total,
+                         {"EUR": 406, "USD": 431})
+        self.assertEqual(pool.lp_unattributed,
+                         {"EUR": 1, "USD": 1})
+        for currency in ("EUR", "USD"):
+            self.assertEqual(
+                pool.fee_claim_balances[currency]
+                ["lp_outstanding"],
+                pool.lp_claimable_total[currency]
+                + pool.lp_unattributed[currency], currency)
+        # Bob exits fully and claims: the total drops by
+        # exactly his payout, the dust stays unattributed,
+        # and reading the views journals nothing.
+        journal_len = len(pool.journal)
+        pool.withdraw("bob", pool.lp_shares("bob"))
+        self.assertNotIn("bob", pool.lp_holders)
+        self.assertEqual(pool.lp_claimable_total,
+                         {"EUR": 406, "USD": 431})
+        pool.claim_lp_fees("bob")
+        self.assertEqual(pool.lp_claimable_total,
+                         {"EUR": 402, "USD": 427})
+        self.assertEqual(pool.lp_unattributed,
+                         {"EUR": 1, "USD": 1})
+        self.assertEqual(len(pool.journal), journal_len + 2)
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(pool.to_dict()))
+        self.assertEqual(loaded.lp_claimable_total,
+                         pool.lp_claimable_total)
+        self.assertEqual(loaded.lp_unattributed,
+                         pool.lp_unattributed)
 
     def test_claim_during_breaker_follows_swap_status_quo(self):
         # Deliberate (bound_amm.py header): no claim gate is

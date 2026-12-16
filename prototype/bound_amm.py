@@ -95,9 +95,13 @@
 #   pool unchanged, mirroring the pool entry into this
 #   journal, BoundAmmError on refusal mutating and
 #   journaling nothing, lp_claimable / fee_claim_balances
-#   as the read views. The insurance slice's payout is
-#   designed at pool level too (amm.py
-#   claim_insurance_fees: outstanding cumulative split
+#   as the read views, with lp_claimable_total /
+#   lp_unattributed reporting how much of LP outstanding
+#   is claimable by known holders versus stranded or
+#   not yet attributed (amm.py; reporting only). The
+#   insurance slice's payout is designed at pool level
+#   too (amm.py claim_insurance_fees: outstanding
+#   cumulative split
 #   insurance paid in kind, caller receives nothing so
 #   no caller authorization is invented or needed), and
 #   claim_insurance_fees() here exposes it the same way,
@@ -561,6 +565,24 @@ class BoundAmm:
             return pool.lp_claimable(holder)
         except amm.AmmError as exc:
             raise BoundAmmError(str(exc)) from exc
+
+    @property
+    def lp_claimable_total(self):
+        """{currency: cents} sum of every known holder's
+        LP claim, exited holders included (amm.py).
+        Reporting only."""
+        return self._require_pool(
+            "reading LP fee claims").lp_claimable_total
+
+    @property
+    def lp_unattributed(self):
+        """{currency: cents} LP outstanding not currently
+        claimable by any known holder -- the
+        locked-genesis portion plus accumulator rounding
+        (amm.py). Reporting only; nothing redistributes
+        or sweeps it."""
+        return self._require_pool(
+            "reading LP fee claims").lp_unattributed
 
     @property
     def insurance_claimable(self):
