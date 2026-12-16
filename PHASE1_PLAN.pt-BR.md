@@ -2762,6 +2762,47 @@ escala (verificado no `simulate.py`); só os valores mudam.
   (bound_amm_recentre_due, valores esperados calculados
   à mão) passam, a suíte completa do protótipo passa
   (603 testes) e o `simulate.py` sai com 0.
+- Conversão/contagem em espécie da Fase 2 decidida
+  (2026-12-16, enquanto as rolagens on-chain do WP6
+  esperam o vencimento de 2026-12-22): o conselho
+  decidiu (DECISIONS.md seção 12) que os centavos em
+  espécie segregados contam ZERO para cobertura e
+  para a meta de 500 bps e nunca são convertidos para
+  sats — são o token da própria moeda segurada (risco
+  wrong-way: medido com supply de EUR 10 mi, fundo em
+  sats de 300 bps e face em espécie de 200 bps,
+  contar a face declara 500 bps enquanto a cobertura
+  verdadeira sob depeg de 25/50/90% da mesma moeda é
+  450/400/320 bps, e contar a face poderia parar a
+  acumulação em sats 4–40 anos antes), e todo caminho
+  de conversão credita sats que ninguém pagou, extrai
+  colateral de cofre a preço de quem chama/oráculo
+  durante um depeg (excesso de 20/50/100 bps do supply
+  a depeg de 10/25/50%) ou queima supply que nenhum
+  cofre possui. Gastos só em espécie, na mesma moeda
+  (`draw_in_kind`, já implementado). Implementado como
+  os acessores oficiais `decided_coverage_bps` /
+  `coverage_target_met` / `coverage_shortfall_bps` /
+  `in_kind_counted_cents` (sempre 0) no
+  `insurance.py`, espelhados pelo `composed.py` via
+  `_report`; os acessores hipotéticos de face
+  continuam só reporting e não barram nada, não existe
+  API de conversão, e a medição é reproduzida no
+  `simulate.py` com asserts literais. Limites
+  honestos: o saldo em espécie pode ficar ocioso ou
+  evaporar num depeg (aceito, nunca contado); quem
+  autoriza um `draw_in_kind` e qual obrigação na mesma
+  moeda ele paga continuam em aberto, como o `draw`;
+  reabrir exige sats efetivamente recebidos ou extinção
+  pro-rata provada da dívida dos cofres na queima.
+  Restante: rolagens on-chain do WP6 no vencimento de
+  2026-12-22, imposição da cadência e a especificação
+  de quem paga o keeper. 6 novos testes (4 insurance,
+  2 composed, literais calculados à mão: 55 sats de
+  fundo = 4 bps, 500 centavos em espécie = 504 bps de
+  soma hipotética de face, meta ainda não atingida)
+  passam, a suíte completa do protótipo passa
+  (609 testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

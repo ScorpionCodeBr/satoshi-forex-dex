@@ -65,8 +65,17 @@
 #   credited here in kind (credit_in_kind below, wired
 #   atomically by composed.py claim_pool_insurance_fees),
 #   in a per-currency cents ledger kept strictly separate
-#   from this fund's sats balances -- converting it into
-#   sats is not designed (units differ, no price invented).
+#   from this fund's sats balances. By the council
+#   decision of 2026-12-16 (DECISIONS.md section 12) it
+#   counts ZERO toward coverage and the 5% target and is
+#   never converted into sats: it is the insured
+#   currency's own token (wrong-way risk -- it loses
+#   value exactly when the fund is needed), and every
+#   conversion path either credits sats nobody paid in,
+#   extracts them from vault collateral at a caller or
+#   oracle price during a depeg, or burns supply no
+#   vault owns. It is spent only in kind, in the same
+#   currency (draw_in_kind below).
 # - Protocol roll fee (DECISIONS.md section 5, decided
 #   2026-12-15): 1 bp of the successor collateral per side,
 #   paid by the user side, split floor-50% to that
@@ -133,13 +142,16 @@
 #   the in-kind balance never counts toward fund_sats,
 #   coverage_bps, the 5% target or any transition, and
 #   draw() cannot spend it (draw_in_kind below spends it
-#   only in the same currency; conversion is not
-#   designed, so credited == balance + drawn, by
+#   only in the same currency; no conversion exists
+#   (section 12), so credited == balance + drawn, by
 #   construction). Only the hypothetical reporting-only
 #   accessors in_kind_coverage_bps and
-#   coverage_bps_including_in_kind show its size against
-#   supply, as decision material for the undecided
-#   counting policy; they gate nothing.
+#   coverage_bps_including_in_kind show its face size
+#   against supply; they gate nothing. The official
+#   decided figures are decided_coverage_bps (sats
+#   only, section 12), coverage_target_met and
+#   coverage_shortfall_bps against the 500 bps target,
+#   and in_kind_counted_cents, which is always 0.
 #   Zero, negative, non-integer (bool included) amounts
 #   and unknown currencies refuse whole, mutating and
 #   journaling nothing. Like draw(), it records the act
@@ -322,11 +334,15 @@
 #   in_kind_coverage_bps (in-kind cents as bps of the
 #   same currency's supply, cents against cents, so no
 #   price) and coverage_bps_including_in_kind (the
-#   hypothetical sum if in-kind counted) are likewise
-#   reporting only: decision material for the undecided
-#   in-kind conversion/coverage-counting policy, never
-#   used by any transition, claim, draw or target gate,
-#   and coverage_bps itself still excludes in-kind.
+#   hypothetical sum if in-kind counted at face) are
+#   likewise reporting only and never used by any
+#   transition, claim, draw or target gate: section 12
+#   decided in-kind counts zero, so the official
+#   decided_coverage_bps equals coverage_bps (sats
+#   only), coverage_target_met / coverage_shortfall_bps
+#   judge the 500 bps target on that figure alone, and
+#   in_kind_counted_cents is always 0 however large the
+#   segregated balance grows.
 #   The cumulative credited accessors
 #   (unallocated_credited_sats,
 #   unallocated_insurance_claimed_sats, hp_credited_sats,
@@ -416,13 +432,17 @@
 # authorization), and holder balances are not modelled, so
 # the per-holder pro-rata haircut allocation is not computed
 # -- only the uncovered total. The in-kind ledger can be
-#   credited and drawn in the same currency only: no
-#   conversion to sats and no coverage/target counting is
-#   designed (either needs a price or a policy nobody has
-#   decided), so in-kind cents sit segregated per currency
-#   until that policy is decided; the hypothetical
-#   reporting accessors above only show their size and
-#   decide nothing. Of the unallocated 50% of
+#   credited and drawn in the same currency only: by
+#   section 12 there is no conversion to sats and it
+#   counts zero toward coverage/target, so in-kind cents
+#   sit segregated per currency until spent in kind --
+#   they may sit idle or evaporate in a depeg, accepted
+#   because they were never counted as coverage; the
+#   hypothetical reporting accessors above only show
+#   their face size. Reopening needs sats actually
+#   received (a real sale settled before any credit) or
+#   a proved pro-rata vault-debt extinction on burn,
+#   neither of which exists here. Of the unallocated 50% of
 # mint/redeem fees, allocated 80/20/0 by DECISIONS.md
 # section 8, the insurance slice is paid out into the
 # fund itself (above) and the LP slice is claimable out
@@ -464,8 +484,11 @@
 # authorization and cadence for the claim are not
 # designed and nothing here invents them; the caller
 # receives nothing. The unallocated-LP attribution
-# above stays pooled, and in-kind conversion/counting
-# stays undecided.
+# above stays pooled. In-kind conversion/counting is
+# decided (section 12: zero counted, no conversion);
+# who authorizes a draw_in_kind and what same-currency
+# obligation it pays remain the open governance
+# questions draw() already carries.
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine
 # between them, routes every auto-roll through this keeper's
@@ -501,6 +524,10 @@ _ENTRY_DOMAIN = b"sfd-insurance-v1\n"
 
 # Whitepaper sections 7/8 parameters.
 FUND_TARGET_BPS = 500            # 5% of that currency's supply
+# DECISIONS.md section 12: in-kind cents (the insured
+# currency's own token) count zero toward coverage and
+# the target, and no in-kind-to-sats conversion exists.
+IN_KIND_COUNTED_PERCENT = 0
 FEE_FUND_PERCENT = 50            # 50% of mint/redeem fees
 STABILITY_FUND_PERCENT = 20      # 20% of the stability fee
 STABILITY_MIN_BPS = 100          # 1% APY
@@ -1115,12 +1142,12 @@ class InsuranceKeeper:
         Cents against cents of the same currency, so no
         price is needed and none is invented. Reporting
         only, hypothetical in the same sense as
-        coverage_bps_including_in_kind below: whether
-        in-kind cents count toward coverage or the 5%
-        target is an undecided policy, so this accessor
-        only shows the size of the segregated balance --
-        it is never used by any transition, claim, draw
-        or target gate, and coverage_bps still excludes
+        coverage_bps_including_in_kind below: section 12
+        decided in-kind counts zero toward coverage and
+        the 5% target, so this accessor only shows the
+        face size of the segregated balance -- it is
+        never used by any transition, claim, draw or
+        target gate, and decided_coverage_bps excludes
         in-kind entirely. None when supply is zero
         (undefined)."""
         balances = self._require_currency(currency)
@@ -1137,14 +1164,13 @@ class InsuranceKeeper:
         fund_cents_at_price is coverage_bps' existing
         floor conversion of fund_sats at price_cents
         (validated exactly as coverage_bps: a positive
-        integer, bool rejected). Reporting only: this is
-        decision material for the undecided in-kind
-        conversion/coverage-counting policy, never used
-        by any transition, claim, draw or target gate --
-        coverage_bps itself is unchanged and still
-        excludes in-kind, and no conversion of in-kind
-        cents into sats is designed or implied. None
-        when supply is zero (undefined)."""
+        integer, bool rejected). Reporting only, never
+        used by any transition, claim, draw or target
+        gate: section 12 decided this face sum is NOT
+        coverage -- decided_coverage_bps excludes
+        in-kind entirely, and no conversion of in-kind
+        cents into sats exists. None when supply is zero
+        (undefined)."""
         balances = self._require_currency(currency)
         if not _is_int(price_cents) or price_cents <= 0:
             raise InsuranceError(
@@ -1156,6 +1182,58 @@ class InsuranceKeeper:
                       // lifecycle.SATS_PER_BTC)
         return ((fund_cents + balances["in_kind_cents"])
                 * 10_000 // supply)
+
+    def in_kind_counted_cents(self, currency):
+        """In-kind cents counted toward coverage and the
+        5% target: always 0 (DECISIONS.md section 12),
+        however large the segregated in-kind balance is.
+        The balance is the insured currency's own token,
+        so counting it at face -- or at any haircut --
+        would declare coverage that falls exactly when
+        the fund is needed and could stop sats
+        accumulation years early. Reporting only; the
+        currency is validated like every accessor."""
+        balances = self._require_currency(currency)
+        return (balances["in_kind_cents"]
+                * IN_KIND_COUNTED_PERCENT // 100)
+
+    def decided_coverage_bps(self, currency, price_cents):
+        """The official coverage figure section 12
+        decided: sats fund only, in-kind counted at
+        zero -- exactly coverage_bps, named so no caller
+        has to guess which of the reporting figures
+        judges the 500 bps target. Reporting only: the
+        price moves no funds. None when supply is zero
+        (undefined); malformed currency/price raise
+        exactly as coverage_bps."""
+        return self.coverage_bps(currency, price_cents)
+
+    def coverage_target_met(self, currency, price_cents):
+        """Whether decided coverage (sats only, in-kind
+        zero, section 12) reaches the 500 bps target at
+        price_cents. A segregated in-kind balance large
+        enough to push the hypothetical face sum past
+        500 bps does not meet the target. Reporting
+        only: meeting it reopens the fee split by
+        governance (section 8), nothing here acts on
+        it. None when supply is zero (undefined)."""
+        decided = self.decided_coverage_bps(
+            currency, price_cents)
+        if decided is None:
+            return None
+        return decided >= FUND_TARGET_BPS
+
+    def coverage_shortfall_bps(self, currency, price_cents):
+        """Bps of decided coverage still missing to the
+        500 bps target at price_cents: max(0, 500 -
+        decided_coverage_bps), sats only -- in-kind
+        closes none of it (section 12). Reporting only.
+        None when supply is zero (undefined)."""
+        decided = self.decided_coverage_bps(
+            currency, price_cents)
+        if decided is None:
+            return None
+        return max(0, FUND_TARGET_BPS - decided)
 
     def stability(self, vault_id):
         """Copy of a tracked vault's stability state, or None."""

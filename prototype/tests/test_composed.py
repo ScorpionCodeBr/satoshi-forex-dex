@@ -1285,7 +1285,8 @@ class ComposedUnallocatedLpClaimTest(unittest.TestCase):
 class ComposedInKindCoverageReportingTest(unittest.TestCase):
     """in_kind_coverage_bps / coverage_bps_including_in_kind
     mirrored via _report (composed.py; insurance.py
-    header): hypothetical reporting only, gating nothing."""
+    header): hypothetical face-size reporting only,
+    gating nothing; section 12 counts in-kind zero."""
 
     def test_mirror_returns_insurance_values(self):
         keeper = make_keeper()
@@ -1348,6 +1349,89 @@ class ComposedInKindCoverageReportingTest(unittest.TestCase):
             with self.assertRaises(composed.ComposedError,
                                    msg=repr(bad_price)):
                 keeper.coverage_bps_including_in_kind(
+                    "USD", bad_price)
+        self.assertEqual(keeper.to_dict(), before)
+
+
+class ComposedDecidedInKindCountingTest(unittest.TestCase):
+    """Decided in-kind counting mirrored via _report
+    (composed.py; DECISIONS.md section 12): in-kind
+    counts zero, no conversion. Same hand-computed
+    literals as test_insurance.py: minting 10,000 cents
+    at BASE leaves 55 fund sats = 4 cents = 4 bps of
+    supply, so 500 in-kind cents (500 bps face, 504 bps
+    hypothetical sum) still do not meet the target."""
+
+    def test_mirror_decided_figures(self):
+        keeper = make_keeper()
+        self.assertEqual(keeper.in_kind_counted_cents(
+            "USD"), 0)
+        self.assertIsNone(keeper.decided_coverage_bps(
+            "USD", BASE))
+        self.assertIsNone(keeper.coverage_target_met(
+            "USD", BASE))
+        self.assertIsNone(keeper.coverage_shortfall_bps(
+            "USD", BASE))
+        open_vault(keeper)
+        result = mint(keeper)
+        self.assertTrue(result.applied, result.failures)
+        # Credit through the insurance object directly, as
+        # in ComposedInKindCoverageReportingTest: this
+        # exercises the reporting mirror, not a transition,
+        # so no composed load is asserted on this state.
+        keeper._insurance.credit_in_kind("USD", 500)
+        self.assertEqual(
+            keeper.coverage_bps_including_in_kind(
+                "USD", BASE), 504)
+        self.assertEqual(keeper.in_kind_counted_cents(
+            "USD"), 0)
+        self.assertEqual(keeper.decided_coverage_bps(
+            "USD", BASE), 4)
+        self.assertFalse(keeper.coverage_target_met(
+            "USD", BASE))
+        self.assertEqual(keeper.coverage_shortfall_bps(
+            "USD", BASE), 496)
+        for name in ("convert_in_kind",
+                     "convert_in_kind_to_sats",
+                     "redeem_in_kind", "burn_in_kind"):
+            self.assertFalse(hasattr(keeper, name), name)
+        before = keeper.to_dict()
+        keeper.in_kind_counted_cents("USD")
+        keeper.decided_coverage_bps("USD", BASE)
+        keeper.coverage_target_met("USD", BASE)
+        keeper.coverage_shortfall_bps("USD", BASE)
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_bad_currency_and_price_raise_composed_error(
+            self):
+        keeper = make_keeper()
+        open_vault(keeper)
+        result = mint(keeper)
+        self.assertTrue(result.applied, result.failures)
+        before = keeper.to_dict()
+        for currency in ("GBP", "usd", None, 123, True):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.in_kind_counted_cents(currency)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.decided_coverage_bps(currency, BASE)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.coverage_target_met(currency, BASE)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.coverage_shortfall_bps(currency, BASE)
+        for bad_price in (0, -1, True, 1.5, "9000000", None):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(bad_price)):
+                keeper.decided_coverage_bps("USD", bad_price)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(bad_price)):
+                keeper.coverage_target_met("USD", bad_price)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(bad_price)):
+                keeper.coverage_shortfall_bps(
                     "USD", bad_price)
         self.assertEqual(keeper.to_dict(), before)
 

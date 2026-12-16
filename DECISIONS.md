@@ -1040,3 +1040,144 @@ re-centring was not decided, and judgements are not
 journaled -- so no pool re-centres because of this
 module; enforcement and keeper pay remain open.
 Emulation only: no token, no deployment, no real funds.
+
+## 12. In-kind insurance balance: counts zero, never converted
+
+Decided 2026-12-16 by the internal council (risk, fund
+economics, adversarial) under the delegated technical
+decision method of the same day. Votes 3-0 on both questions: count zero, no
+conversion; no dissent.
+Reversible by the owner at any time before Phase 2
+deployment, like every decision above.
+
+**Decision.** The segregated in-kind cents (the pool's
+insurance slice paid in the insured currency's own
+token, credited by `credit_in_kind`) count **zero**
+toward coverage and toward the 500 bps (5%) fund
+target -- not face, not any haircut -- and there is
+**no conversion** of in-kind cents into sats, at a
+caller price, at an oracle price, or by redeeming and
+burning supply. The balance is spent only in kind, in
+the same currency, by the existing `draw_in_kind`.
+The official figures are `decided_coverage_bps` (sats
+fund only), `coverage_target_met` and
+`coverage_shortfall_bps` against the 500 bps target,
+and `in_kind_counted_cents`, always 0; the hypothetical
+face accessors (`in_kind_coverage_bps`,
+`coverage_bps_including_in_kind`) remain reporting
+only and gate nothing. No conversion API exists, so
+there is no recipient, dust, rounding, cadence or
+authorization to specify for one.
+
+**Measurement.** Exact integer arithmetic, reproduced
+in `simulate.py`: supply EUR 10,000,000
+(1,000,000,000 cents), sats fund worth 300 bps,
+in-kind face 200 bps. Counting face declares exactly
+500 bps -- target met; a 50% haircut declares 400 bps.
+Under a depeg of the same currency the in-kind value
+falls with the insured asset (wrong-way risk): true
+coverage at a 5/10/25/50/90% depeg is
+490/480/450/400/320 bps, so face overstates by
+10/20/50/100/180 bps and even the 50% haircut
+overstates by 80 bps in the 90% tail the fund exists
+for. True assets cover only 98/48/18/8/3.6% of the
+peg-restoration shortfall (depeg x supply) at those
+depegs, so counting in-kind mostly manufactures
+confidence. Declaring the target met on face can also
+stop or reopen sats accumulation 200 bps early: at
+insurance inflows of 5/10/20/50 bps of supply per
+year that is 40/20/10/4 years of sats never
+accumulated. Conversion is worse than counting:
+converting at face during a 10/25/50% depeg extracts
+an excess of 20/50/100 bps of supply from vault
+collateral (first-mover socializing the loss), a
+caller price understated by 10/25% credits
+11.11/33.33% more sats, and redeem-burn lifts
+coverage to 510 bps by shrinking the denominator
+(supply 980M cents, target 49M) without adding a sat
+-- while the fund's tokens belong to no vault, so the
+burn would extinguish some vault's debt arbitrarily
+or strand its collateral. Floor dust is the only
+conversion cost batching fixes (2.47% converting
+1 cent at BTC EUR 97,531, ~0 at 20M cents); it fixes
+none of the above.
+
+**Votes.** Unanimous (3-0) on both questions.
+
+- **Risk.** The in-kind balance is the insured
+  currency's own liability -- perfect wrong-way risk:
+  it is worth least exactly when the fund is called.
+  Face counting declares the target met and can skip
+  200 bps of sats accumulation (4-40 years of inflow);
+  a 50% haircut still skips 100 bps and overstates the
+  tail by 80 bps at a 90% depeg, while a tail-calibrated
+  haircut would count ~20 bps -- complexity and gaming
+  surface for nothing. Conversion at a caller/oracle
+  price credits unbacked sats or extracts collateral
+  first-mover; redeem-burn must extinguish some vault's
+  debt arbitrarily. Spend in kind only.
+- **Fund economics.** Face and haircut are disclosure,
+  never a gate input: the haircut is the same error at
+  smaller scale, calibrated arbitrarily to a 50% depeg
+  (at 400 bps face it would meet the target with
+  300 bps in sats while true coverage at a 90% depeg
+  is 340 bps). Zero keeps the split accumulating until
+  500 bps exist in sats; the in-kind is not lost --
+  segregated, disclosed and spendable in kind, and
+  when it pays an obligation that would have been paid
+  in sats the benefit is realized then. Redeem-burn is
+  the only economically legitimate conversion in
+  principle, but not now: no vault allocation, no
+  proved debit invariant, and face redemption during a
+  depeg reproduces the same extraction. Revisit if
+  in-kind face exceeds 500 bps or sits persistently
+  unused, under the gates below.
+- **Adversarial.** Face counting lets an attacker fill
+  the fund with the protocol's own token instead of
+  external collateral and stop the fee split; a caller
+  price understated 25% credits 33.33% more sats;
+  oracle-face conversion during a depeg is a
+  first-mover drain; redeem-burn manipulates the
+  denominator to 510 bps without adding a sat. Zero
+  counting and no conversion cost visible inefficiency
+  -- idle in-kind, longer accumulation -- never
+  solvency. Batching fixes dust, nothing else.
+
+**Reopening gates.** (1) Conversion returns only with
+sats actually received before any credit -- a real
+sale settled into the fund, in which case what counts
+is the sats received, not the in-kind -- or a burn
+with specified, proved pro-rata extinction of vault
+debt and no windfall -- sats credited exactly equal
+to collateral debited, supply consistent after the
+burn, a pre-registered health gate (never during a
+relevant depeg, never caller-chosen), a minimum batch
+that makes floor dust negligible (economics proposed
+10,000 cents), and rule-based cadence/authorization
+with no caller price parameter; practical trigger to
+revisit: in-kind face above 500 bps or persistently
+unused in kind. (2) Counting returns only if
+the in-kind balance becomes a claim on segregated
+sats, at which point it is sats; realized same-currency
+payouts under stress could at most support a low cap
+at the worst realized value, never face. (3) Who
+authorizes a `draw_in_kind` and what same-currency
+obligation it pays stay open, the same governance
+question `draw` already carries; nothing here decides
+keeper pay or LP attribution.
+
+**Implemented with the decision.** `insurance.py`
+(`IN_KIND_COUNTED_PERCENT = 0`, the four decided
+accessors above, hypothetical accessors relabelled as
+face-size reporting), `composed.py` (the same four
+mirrored via `_report`), the measurement in
+`simulate.py` with literal asserts, and hand-computed
+tests (55 fund sats = 4 bps of a 10,000-cent supply;
+500 in-kind cents = 504 bps hypothetical face sum,
+target still not met, shortfall still 496 bps).
+Journal shapes are unchanged -- this is reporting
+semantics, no new transition -- so legacy journals
+load exactly as before. Honest limit: in-kind may sit
+idle or evaporate in a depeg, accepted because it was
+never counted as coverage. Emulation only: no token,
+no deployment, no real funds.

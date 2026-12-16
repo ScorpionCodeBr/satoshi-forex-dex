@@ -81,8 +81,9 @@
 #   on an insurance fee claim through here (below; paid
 #   in kind and credited in the same operation to the
 #   insurance keeper's per-currency in-kind cents ledger,
-#   segregated from its sats fund -- converting it into
-#   sats is not designed, no price invented), the
+#   segregated from its sats fund -- by DECISIONS.md
+#   section 12 it counts zero toward coverage/target
+#   and is never converted into sats), the
 #   protocol slice is 0% decided and stays outstanding
 #   at zero with no claim mechanism. The pool is
 #   optional: without one there is no router and
@@ -120,8 +121,9 @@
 #   in the same composed journal slice (the caller
 #   receives nothing, so no caller authorization is
 #   invented or needed; a zero side credits nothing and
-#   journals no credit; converting the in-kind cents
-#   into the sats-denominated fund is not designed),
+#   journals no credit; the in-kind cents count zero
+#   toward coverage/target and are never converted
+#   into the sats-denominated fund, section 12),
 #   while the protocol slice is 0% decided and has no
 #   claim mechanism. Swaps and LP deposits pause during
 #   a breaker until a stress-tier re-centring
@@ -389,12 +391,15 @@
 # insurance payout is credited in kind per currency to
 # the insurance.py in-kind ledger (segregated cents,
 # creditable and drawable in the same currency only:
-# no conversion into the sats-denominated fund and no
-# coverage/target counting is designed, since either
-# needs a price or a policy nobody has decided; the
-# mirrored in_kind_coverage_bps /
-# coverage_bps_including_in_kind accessors are
-# hypothetical reporting only and gate nothing), the
+# by section 12 no conversion into the sats fund
+# exists and in-kind counts zero toward coverage and
+# the 500 bps target -- wrong-way risk, it is the
+# insured currency's own token; the mirrored
+# in_kind_coverage_bps / coverage_bps_including_in_kind
+# accessors are hypothetical face-size reporting only
+# and gate nothing, while decided_coverage_bps /
+# coverage_target_met / coverage_shortfall_bps /
+# in_kind_counted_cents mirror the decided figures), the
 # protocol slice is 0%
 # decided with no claim mechanism, who triggers the
 # insurance claim in production (keeper cadence and
@@ -1402,20 +1407,53 @@ class ComposedKeeper:
     def in_kind_coverage_bps(self, currency):
         """In-kind balance as bps of the same currency's
         supply, cents against cents (insurance.py).
-        Hypothetical reporting only: in-kind still never
-        counts toward coverage_bps, the target or any
-        transition; this only shows its size."""
+        Hypothetical reporting only: in-kind counts zero
+        toward decided coverage, the target and every
+        transition (section 12); this only shows its
+        face size."""
         return self._report(
             self._insurance.in_kind_coverage_bps, currency)
 
     def coverage_bps_including_in_kind(self, currency,
                                        price_cents):
-        """Hypothetical coverage if in-kind counted
-        (insurance.py). Reporting only, decision material
-        for the undecided counting policy; never used by
-        any transition, claim, draw or target gate."""
+        """Hypothetical face sum if in-kind counted
+        (insurance.py). Reporting only: section 12
+        decided this is not coverage; never used by any
+        transition, claim, draw or target gate."""
         return self._report(
             self._insurance.coverage_bps_including_in_kind,
+            currency, price_cents)
+
+    def in_kind_counted_cents(self, currency):
+        """In-kind cents counted toward coverage/target:
+        always 0 (insurance.py, section 12)."""
+        return self._report(
+            self._insurance.in_kind_counted_cents, currency)
+
+    def decided_coverage_bps(self, currency, price_cents):
+        """Official decided coverage, sats only with
+        in-kind counted at zero (insurance.py,
+        section 12). Reporting only."""
+        return self._report(
+            self._insurance.decided_coverage_bps,
+            currency, price_cents)
+
+    def coverage_target_met(self, currency, price_cents):
+        """Whether decided coverage reaches the 500 bps
+        target; in-kind cannot meet it (insurance.py,
+        section 12). Reporting only, None at zero
+        supply."""
+        return self._report(
+            self._insurance.coverage_target_met,
+            currency, price_cents)
+
+    def coverage_shortfall_bps(self, currency, price_cents):
+        """Bps of decided coverage missing to the
+        500 bps target; in-kind closes none of it
+        (insurance.py, section 12). Reporting only,
+        None at zero supply."""
+        return self._report(
+            self._insurance.coverage_shortfall_bps,
             currency, price_cents)
 
     def stability(self, vault_id):

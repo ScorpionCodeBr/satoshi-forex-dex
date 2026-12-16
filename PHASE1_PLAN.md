@@ -2479,6 +2479,45 @@ sats). The payout math is scale-invariant (verified in
   (bound_amm_recentre_due, hand-computed expected
   values) pass, the full prototype suite passes (603
   tests), and `simulate.py` exits 0.
+- Phase 2 in-kind conversion/counting decided
+  (2026-12-16, while WP6 on-chain rolls wait for the
+  2026-12-22 maturity): the council decided
+  (DECISIONS.md section 12) that the segregated in-kind
+  cents count ZERO toward coverage and the 500 bps
+  target and are never converted into sats -- they are
+  the insured currency's own token (wrong-way risk:
+  measured at supply EUR 10M, sats fund 300 bps,
+  in-kind face 200 bps, face counting declares 500 bps
+  while true coverage under a 25/50/90% depeg of the
+  same currency is 450/400/320 bps, and counting face
+  could stop sats accumulation 4-40 years early), and
+  every conversion path credits sats nobody paid in,
+  extracts vault collateral at a caller/oracle price
+  during a depeg (excess 20/50/100 bps of supply at a
+  10/25/50% depeg), or burns supply no vault owns.
+  Spent only in kind in the same currency
+  (`draw_in_kind`, already implemented). Implemented
+  as the official `decided_coverage_bps` /
+  `coverage_target_met` / `coverage_shortfall_bps` /
+  `in_kind_counted_cents` (always 0) accessors in
+  `insurance.py`, mirrored by `composed.py` via
+  `_report`; the hypothetical face accessors remain
+  reporting only and gate nothing, no conversion API
+  exists, and the measurement is reproduced in
+  `simulate.py` with literal asserts. Honest limits:
+  in-kind may sit idle or evaporate in a depeg
+  (accepted, never counted); who authorizes a
+  `draw_in_kind` and what same-currency obligation it
+  pays remain open, like `draw`; reopening needs sats
+  actually received or a proved pro-rata vault-debt
+  extinction on burn. Remaining: WP6 on-chain rolls at
+  the 2026-12-22 maturity, cadence enforcement and the
+  keeper-pay specification. 6 new tests (4 insurance,
+  2 composed, hand-computed literals: 55 fund sats =
+  4 bps, 500 in-kind cents = 504 bps hypothetical
+  face sum, target still not met) pass, the full
+  prototype suite passes (609 tests), and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

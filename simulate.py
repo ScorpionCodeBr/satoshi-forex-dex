@@ -2031,3 +2031,70 @@ if __name__ == "__main__":
         < cadence[(0.15, "alt 50bp/4h")][1]
     print("  Decided cadence: centre held at the 25 bp trigger "
           "without the 4 h max-age floor of 6 recentres/day.")
+
+    # ================================================================
+    # In-kind insurance balance: wrong-way arithmetic
+    # (DECISIONS.md section 12)
+    # The pool pays its insurance slice in kind -- cents of
+    # the insured currency's own token. Measured scenario:
+    # supply EUR 10,000,000 (1,000,000,000 cents), target
+    # 500 bps, sats fund worth 300 bps, in-kind face
+    # 200 bps. Counting face declares the target met;
+    # under a depeg of the same currency the in-kind value
+    # falls with the insured asset. All figures are exact
+    # integer bps of supply; conversion rows price the
+    # in-kind face at BTC EUR 100,000 (10,000,000 cents).
+    # ================================================================
+    print("\n== In-kind insurance balance (DECISIONS.md "
+          "section 12) ==")
+    ik_supply = 1_000_000_000
+    ik_fund_bps = 300
+    ik_face_bps = 200
+    print(f"  supply {ik_supply:,} cents, sats fund "
+          f"{ik_fund_bps} bps, in-kind face {ik_face_bps} "
+          f"bps, face sum {ik_fund_bps + ik_face_bps} bps, "
+          f"50% haircut sum "
+          f"{ik_fund_bps + ik_face_bps // 2} bps, target "
+          "500 bps")
+    print(f"  {'depeg':>6} {'true cov':>9} "
+          f"{'face over':>10} {'haircut over':>13} "
+          f"{'assets/shortfall':>17}")
+    ik_true = {}
+    for depeg in (5, 10, 25, 50, 90):
+        ik_real_bps = ik_face_bps * (100 - depeg) // 100
+        ik_true[depeg] = ik_fund_bps + ik_real_bps
+        ik_shortfall_bps = depeg * 100
+        print(f"  {depeg:5d}% {ik_true[depeg]:8d}b "
+              f"{ik_fund_bps + ik_face_bps - ik_true[depeg]:9d}b "
+              f"{ik_fund_bps + ik_face_bps // 2 - ik_true[depeg]:12d}b "
+              f"{100.0 * ik_true[depeg] / ik_shortfall_bps:16.1f}%")
+    # Hand-computed: real in-kind 190/180/150/100/20 bps.
+    assert ik_true == {5: 490, 10: 480, 25: 450, 50: 400,
+                       90: 320}
+    # Converting at face during a depeg extracts the
+    # depegged part from collateral: excess bps of supply
+    # is face_bps * depeg / 100.
+    ik_excess = {d: ik_face_bps * d // 100
+                 for d in (10, 25, 50)}
+    print(f"  conversion-at-face excess extracted, bps of "
+          f"supply: {ik_excess}")
+    assert ik_excess == {10: 20, 25: 50, 50: 100}
+    # A caller price understated by 10/25% credits
+    # 1/0.9 - 1 and 1/0.75 - 1 more sats.
+    ik_price_gain = [round((1.0 / (1.0 - e) - 1.0) * 100, 2)
+                     for e in (0.10, 0.25)]
+    print(f"  caller price -10%/-25%: sats credited "
+          f"+{ik_price_gain[0]:.2f}%/+{ik_price_gain[1]:.2f}%")
+    assert ik_price_gain == [11.11, 33.33]
+    # Counting face toward the target can stop sats
+    # accumulation 200 bps early: years skipped at
+    # insurance inflows of 5/10/20/50 bps of supply/yr.
+    ik_years = [ik_face_bps / inflow
+                for inflow in (5, 10, 20, 50)]
+    print(f"  years of sats accumulation skipped by "
+          f"counting face at inflow 5/10/20/50 bps/yr: "
+          f"{ik_years}")
+    assert ik_years == [40.0, 20.0, 10.0, 4.0]
+    print("  Decided (section 12): in-kind counts zero "
+          "toward coverage/target, no conversion; spent "
+          "only in kind in the same currency.")

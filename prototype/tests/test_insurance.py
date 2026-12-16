@@ -887,10 +887,10 @@ class InKindDrawTest(unittest.TestCase):
 
 class InKindCoverageReportingTest(unittest.TestCase):
     """in_kind_coverage_bps / coverage_bps_including_in_kind:
-    hypothetical reporting only (insurance.py header). The
-    counting/conversion policy is undecided, so these show
-    the in-kind size and gate nothing; coverage_bps itself
-    still excludes in-kind."""
+    hypothetical reporting only (insurance.py header).
+    Section 12 decided in-kind counts zero and is never
+    converted, so these show only the face size and gate
+    nothing; decided coverage excludes in-kind."""
 
     def test_zero_supply_is_none_for_both(self):
         keeper = make_keeper()
@@ -995,6 +995,138 @@ class InKindCoverageReportingTest(unittest.TestCase):
         for currency in ("USD", "EUR"):
             self.assertEqual(keeper.balances(currency),
                              balances_before[currency])
+
+
+class DecidedInKindCountingTest(unittest.TestCase):
+    """DECISIONS.md section 12: in-kind counts zero toward
+    coverage and the 500 bps target, and no conversion
+    exists. Hand-computed literals: minting 10,000 cents
+    at BASE (BTC 90,000.00) locks 111,111 sats per side,
+    the 10 bps mint fee is 111 sats and the fund keeps
+    floor(111/2) = 55 sats; at BASE those 55 sats are
+    floor(55 * 9,000,000 / 100,000,000) = 4 cents, i.e.
+    4 bps of the 10,000-cent supply."""
+
+    def test_face_sum_past_target_still_not_met(self):
+        keeper, _ = minted_keeper()
+        self.assertEqual(keeper.fund_sats("USD"), 55)
+        self.assertEqual(keeper.decided_coverage_bps(
+            "USD", BASE), 4)
+        self.assertFalse(keeper.coverage_target_met(
+            "USD", BASE))
+        self.assertEqual(keeper.coverage_shortfall_bps(
+            "USD", BASE), 496)
+        self.assertEqual(keeper.in_kind_counted_cents(
+            "USD"), 0)
+        # 500 in-kind cents are 500 bps of face: the
+        # hypothetical face sum is 504 bps, past target.
+        keeper.credit_in_kind("USD", 500)
+        self.assertEqual(keeper.in_kind_coverage_bps("USD"),
+                         500)
+        self.assertEqual(
+            keeper.coverage_bps_including_in_kind(
+                "USD", BASE), 504)
+        # Decided figures do not move at all.
+        self.assertEqual(keeper.in_kind_counted_cents(
+            "USD"), 0)
+        self.assertEqual(keeper.decided_coverage_bps(
+            "USD", BASE), 4)
+        self.assertFalse(keeper.coverage_target_met(
+            "USD", BASE))
+        self.assertEqual(keeper.coverage_shortfall_bps(
+            "USD", BASE), 496)
+        self.assertEqual(keeper.fund_sats("USD"), 55)
+        # Spending it all in kind changes nothing either.
+        keeper.draw_in_kind("USD", 500)
+        self.assertEqual(keeper.decided_coverage_bps(
+            "USD", BASE), 4)
+        self.assertFalse(keeper.coverage_target_met(
+            "USD", BASE))
+
+    def test_target_met_on_sats_alone(self):
+        keeper, _ = minted_keeper()
+        keeper.credit_in_kind("USD", 500)
+        # At 200x BASE the same 55 sats are worth
+        # floor(55 * 1,800,000,000 / 100,000,000) = 990
+        # cents = 990 bps: target met on sats alone,
+        # shortfall zero, in-kind still counted zero.
+        self.assertEqual(keeper.decided_coverage_bps(
+            "USD", BASE * 200), 990)
+        self.assertTrue(keeper.coverage_target_met(
+            "USD", BASE * 200))
+        self.assertEqual(keeper.coverage_shortfall_bps(
+            "USD", BASE * 200), 0)
+        self.assertEqual(keeper.in_kind_counted_cents(
+            "USD"), 0)
+
+    def test_zero_supply_and_malformed(self):
+        keeper = make_keeper()
+        keeper.credit_in_kind("EUR", 10_000)
+        self.assertEqual(keeper.in_kind_counted_cents(
+            "EUR"), 0)
+        self.assertIsNone(keeper.decided_coverage_bps(
+            "EUR", BASE))
+        self.assertIsNone(keeper.coverage_target_met(
+            "EUR", BASE))
+        self.assertIsNone(keeper.coverage_shortfall_bps(
+            "EUR", BASE))
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        for currency in ("GBP", "usd", None, 123, True):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.in_kind_counted_cents(currency)
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.decided_coverage_bps(currency, BASE)
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.coverage_target_met(currency, BASE)
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.coverage_shortfall_bps(currency, BASE)
+        for bad_price in (0, -1, True, 1.5, "9000000", None):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(bad_price)):
+                keeper.decided_coverage_bps("EUR", bad_price)
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(bad_price)):
+                keeper.coverage_target_met("EUR", bad_price)
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(bad_price)):
+                keeper.coverage_shortfall_bps(
+                    "EUR", bad_price)
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+
+    def test_no_conversion_api_and_reporting_journals_nothing(
+            self):
+        keeper, _ = minted_keeper()
+        keeper.credit_in_kind("USD", 500)
+        # Section 12: no in-kind-to-sats conversion exists
+        # on the keeper, at any price.
+        for name in ("convert_in_kind", "convert_in_kind_to_sats",
+                     "redeem_in_kind", "burn_in_kind"):
+            self.assertFalse(hasattr(keeper, name), name)
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        keeper.in_kind_counted_cents("USD")
+        keeper.decided_coverage_bps("USD", BASE)
+        keeper.coverage_target_met("USD", BASE)
+        keeper.coverage_shortfall_bps("USD", BASE)
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+        # Reloaded state reports the same decided figures:
+        # legacy journal shapes load unchanged and the
+        # accessors derive from replayed balances.
+        loaded = insurance.InsuranceKeeper.from_dict(
+            keeper.to_dict())
+        self.assertEqual(loaded.decided_coverage_bps(
+            "USD", BASE), 4)
+        self.assertFalse(loaded.coverage_target_met(
+            "USD", BASE))
+        self.assertEqual(loaded.in_kind_counted_cents(
+            "USD"), 0)
 
 
 class UnallocatedInsuranceClaimTest(unittest.TestCase):

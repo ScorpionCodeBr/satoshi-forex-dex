@@ -496,12 +496,7 @@ trava os usa, e nada redistribui ou varre o restante
 não atribuído -- nenhuma política para a porção
 travada stranded é decidida ou implicada).
 O que continua fatias nomeadas posteriores:
-converter os centavos em espécie
-para sats ou contá-los para cobertura/meta (as
-unidades diferem, nenhum preço nem política
-inventados; o reporting acima é só material de decisão
-e a política de contagem/conversão continua não
-decidida); um pagamento do protocolo só se um
+um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e
@@ -528,6 +523,25 @@ e a quais LPs pertence o fluxo que nunca usou a pool
 continua a objeção em aberto registrada, então o
 livro-razão de pagos é coletivo -- a autorização e a
 cadência desse claim também não estão especificadas).
+A política de conversão/contagem em espécie agora está
+decidida (DECISIONS.md seção 12, conselho interno
+2026-12-16: centavos em espécie contam ZERO para
+cobertura e para a meta de 500 bps e nunca são
+convertidos para sats — risco wrong-way, são o token
+da própria moeda segurada, e todo caminho de conversão
+credita sats que ninguém pagou, extrai colateral de
+cofre a preço de quem chama/oráculo durante um depeg,
+ou queima supply que nenhum cofre possui; são gastos
+só em espécie, na mesma moeda, via `draw_in_kind`.
+Implementado como os acessores oficiais
+`decided_coverage_bps` / `coverage_target_met` /
+`coverage_shortfall_bps` / `in_kind_counted_cents` no
+`insurance.py`, espelhados pelo `composed.py`, com a
+medição wrong-way reproduzida no `simulate.py`; os
+acessores hipotéticos de face continuam só reporting.
+Quem autoriza um `draw_in_kind` e qual obrigação na
+mesma moeda ele paga continuam em aberto, a mesma
+questão de governança do `draw`).
 A janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito

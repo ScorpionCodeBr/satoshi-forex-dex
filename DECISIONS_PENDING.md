@@ -418,7 +418,12 @@ cents of the same currency, no price needed -- and
 the hypothetical `coverage_bps_including_in_kind`,
 mirrored by `composed.py` via `_report`; neither gates
 any transition, claim, draw or target, and
-`coverage_bps` still excludes in-kind). The cumulative
+`coverage_bps` still excludes in-kind -- section 12
+below has since decided that exclusion is permanent:
+in-kind counts zero and is never converted, with
+`decided_coverage_bps` / `coverage_target_met` /
+`coverage_shortfall_bps` / `in_kind_counted_cents`
+mirrored by `composed.py` as the official figures). The cumulative
 credited totals behind those claims are now likewise
 public as reporting only (`insurance.py`
 `keeper_credited_sats`, `hp_credited_sats`,
@@ -459,12 +464,7 @@ no transition, claim or gate uses them, and nothing
 redistributes or sweeps the unattributed remainder --
 no policy for the stranded locked portion is decided
 or implied). What remains
-named later slices: converting the
-in-kind cents into sats or
-counting them toward coverage/target (units differ, no
-price or policy invented; the reporting above is
-decision material only and the counting/conversion
-policy remains undecided); a protocol payout
+named later slices: a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper
@@ -490,6 +490,24 @@ and which LPs flow that never used the pool belongs to
 remains the recorded open objection, so the paid ledger
 is collective -- authorization and cadence for that
 claim are likewise unspecified).
+The in-kind conversion/counting policy is now decided
+(DECISIONS.md section 12, internal council 2026-12-16:
+in-kind cents count ZERO toward coverage and the
+500 bps target and are never converted into sats --
+wrong-way risk, they are the insured currency's own
+token, and every conversion path credits sats nobody
+paid in, extracts vault collateral at a caller/oracle
+price during a depeg, or burns supply no vault owns;
+they are spent only in kind in the same currency via
+`draw_in_kind`. Implemented as the official
+`decided_coverage_bps` / `coverage_target_met` /
+`coverage_shortfall_bps` / `in_kind_counted_cents`
+accessors in `insurance.py`, mirrored by `composed.py`,
+with the wrong-way measurement reproduced in
+`simulate.py`; the hypothetical face accessors remain
+reporting only. Who authorizes a `draw_in_kind` and
+what same-currency obligation it pays remain open, the
+same governance question as `draw`).
 The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or
