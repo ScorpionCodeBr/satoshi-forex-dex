@@ -285,6 +285,186 @@ if __name__ == "__main__":
     print("\nShoot-out complete: no design dominates — see WHITEPAPER.md 4.5.")
 
     # ================================================================
+    # Decision grid for the open Phase 2 parameters
+    # (DECISIONS_PENDING.md). This section quantifies the owner's
+    # open choices -- stableswap amplification A, CL range, and
+    # the fee split -- it does not adopt any of them. Same pool
+    # as the shoot-out: SATEUR/SATUSD, $1,000,000 TVL, balanced,
+    # oracle 1.08. Each design is priced standalone on the full
+    # $1M; the hybrid pool's reserve split between sub-pools is
+    # part of the same open decision, so these are comparison
+    # numbers, not a genesis allocation. Slippage is gross of
+    # the 5 bp swap fee unless a line says otherwise.
+    # ================================================================
+    print("\n== Decision grid: open Phase 2 parameters (not adopted) ==")
+    print("Standalone designs on the same $1M pool, oracle 1.08;")
+    print("slippage gross of the 5 bp swap fee unless stated.")
+
+    # -- (a) StableSwap amplification A --
+    print("\n-- (a) StableSwap A: normal slippage vs toxic drain --")
+    print("Toxic flow: one EUR 400,000 sell into the balanced pool.")
+    print("'Extracted' is the USD paid out; 'shortfall' is the gap")
+    print("to the EUR 400,000 oracle value. The closer extracted")
+    print("sits to oracle value, the more a seller dumping EUR the")
+    print("pool should not want takes out -- the drain subsidy.")
+    print(f"{'A':>6} | {'slip 10k':>8} | {'slip 100k':>9} | "
+          f"{'slip 250k':>9} | {'extracted $':>11} | {'shortfall $':>11} | "
+          f"{'% oracle':>8} | {'USD left':>9}")
+    a_rows = []
+    for A in [25, 50, 100, 250, 500, 1000]:
+        slips = [slip(ss_swap(X0, Y0, dx, A)[0], dx)
+                 for dx in [10_000.0, 100_000.0, 250_000.0]]
+        dy_toxic, _, y_left = ss_swap(X0, Y0, 400_000.0, A)
+        oracle_value = 400_000.0 * ORACLE
+        shortfall = oracle_value - dy_toxic
+        a_rows.append((A, slips, dy_toxic, shortfall, y_left))
+        print(f"{A:6d} | {slips[0]:8.2f} | {slips[1]:9.2f} | "
+              f"{slips[2]:9.2f} | {dy_toxic:11,.0f} | {shortfall:11,.0f} | "
+              f"{dy_toxic / oracle_value * 100:8.2f} | {y_left:9,.0f}")
+    # Higher A: cheaper normal trades, richer toxic extraction,
+    # less USD left behind. Both directions asserted, not assumed.
+    for prev, cur in zip(a_rows, a_rows[1:]):
+        for s_prev, s_cur in zip(prev[1], cur[1]):
+            assert s_cur < s_prev, (prev, cur)
+        assert cur[2] > prev[2], (prev, cur)      # extracted rises
+        assert cur[3] < prev[3], (prev, cur)      # shortfall falls
+        assert cur[4] < prev[4], (prev, cur)      # USD left falls
+        assert abs(cur[2] + cur[4] - Y0) < 0.01   # conservation
+    fee_bps = AMM_FEE * 10_000
+    backstop_bps = (MINT_FEE + REDEEM_FEE) * 10_000
+    first_under = next(A for A, slips, *_ in a_rows
+                       if slips[1] + fee_bps < backstop_bps)
+    print(f"Reading: A={first_under} is the first grid value whose "
+          f"EUR 100,000 slippage plus the {fee_bps:.0f} bp fee beats "
+          f"the {backstop_bps:.0f} bp mint/redeem backstop.")
+    a100 = next(r for r in a_rows if r[0] == 100)
+    a1000 = next(r for r in a_rows if r[0] == 1000)
+    print(f"Reading: A=100 -> A=1000 saves "
+          f"{a100[1][0] - a1000[1][0]:.2f} bp at EUR 10,000 and "
+          f"{a100[1][1] - a1000[1][1]:.2f} bp at EUR 100,000, and "
+          f"pays a toxic EUR 400,000 seller "
+          f"${a1000[2] - a100[2]:,.0f} more.")
+
+    # -- (b) Concentrated-liquidity range --
+    print("\n-- (b) CL range: slippage, capacity, oracle tolerance --")
+    print("Range is the half-width in bps: [centre/(1+r), centre*(1+r)]")
+    print("with r = bps/10000, as in prototype/amm.py. An oracle")
+    print("error equal to the half-width puts the true price at the")
+    print("range edge (pool one-sided, exhausted in that direction);")
+    print("half that error already mis-centres the pool by half its")
+    print("range. The cross-divergence halt is 0.5% = 50 bp.")
+    halt_bps = 0.005 * 10_000
+    print(f"{'range bp':>8} | {'slip 10k':>8} | {'slip 100k':>9} | "
+          f"{'max fill EUR':>12} | {'max fill $':>10} | "
+          f"{'lower edge':>10} | {'upper edge':>10} | "
+          f"{'edge % halt':>11} | {'halt margin':>11}")
+    cl_rows = []
+    for range_bps in [5, 10, 25, 50, 100]:
+        r = range_bps / 10_000
+        pa, pb = ORACLE / (1 + r), ORACLE * (1 + r)
+        L = cl_liquidity(X0, ORACLE, pa, pb)
+        assert abs(L * (math.sqrt(ORACLE) - math.sqrt(pa)) - Y0) < 0.01
+        slips = []
+        for dx in [10_000.0, 100_000.0]:
+            filled = cl_swap(X0, Y0, dx, L, pa, pb)
+            assert filled is not None, (range_bps, dx)
+            slips.append(slip(filled[0], dx))
+        max_fill_eur = cl_max_fill(X0, L, pa, pb)
+        lower_edge_bps = (1 - pa / ORACLE) * 10_000
+        upper_edge_bps = (pb / ORACLE - 1) * 10_000
+        halt_margin_bps = halt_bps - range_bps
+        cl_rows.append((range_bps, slips, max_fill_eur,
+                        lower_edge_bps, upper_edge_bps, halt_margin_bps))
+        print(f"{range_bps:8d} | {slips[0]:8.2f} | {slips[1]:9.2f} | "
+              f"{max_fill_eur:12,.0f} | {max_fill_eur * ORACLE:10,.0f} | "
+              f"{lower_edge_bps:10.2f} | {upper_edge_bps:10.2f} | "
+              f"{range_bps / halt_bps * 100:11.0f} | {halt_margin_bps:11.0f}")
+    print("Oracle error that mis-centres by half the range, by range: "
+          + ", ".join(f"{r_[0]} bp range -> {r_[0] / 2:.2f} bp"
+                      for r_ in cl_rows))
+    print("Halt margin is 50 bp minus the range: positive means the")
+    print("range edge is reached that many bp before the halt can")
+    print("fire; negative means the halt fires first, inside the range.")
+    # Wider range: worse slippage, marginally larger max fill
+    # (the pool holds the same $500k a side either way, so
+    # capacity barely moves -- concentration buys price, not size).
+    for prev, cur in zip(cl_rows, cl_rows[1:]):
+        assert cur[1][0] > prev[1][0] and cur[1][1] > prev[1][1], (prev, cur)
+        assert cur[2] > prev[2], (prev, cur)
+        assert cur[5] < prev[5], (prev, cur)
+    cl10 = next(r_ for r_ in cl_rows if r_[0] == 10)
+    cl25 = next(r_ for r_ in cl_rows if r_[0] == 25)
+    cl100 = next(r_ for r_ in cl_rows if r_[0] == 100)
+    print(f"Reading: 10 bp -> 25 bp costs "
+          f"{cl25[1][1] - cl10[1][1]:.2f} bp more slippage at "
+          f"EUR 100,000 and multiplies the oracle-error tolerance "
+          f"by {25 / 10:.1f}x; at 100 bp the EUR 100,000 slippage "
+          f"({cl100[1][1]:.2f} bp) alone exceeds the {fee_bps:.0f} bp "
+          f"swap fee.")
+
+    # -- (c) Fee split --
+    print("\n-- (c) Fee split: LP / insurance / protocol --")
+    pool_tvl = 1_000_000.0
+    supply = 1_000_000.0
+    insurance_target = 0.05 * supply
+    print(f"Assumptions: pool TVL ${pool_tvl:,.0f}, supply "
+          f"${supply:,.0f}, insurance target 5% of supply = "
+          f"${insurance_target:,.0f}. Years-to-target counts the")
+    print("swap-fee insurance share alone -- it excludes the already")
+    print("decided insurance income (50% of mint/redeem fees, 20% of")
+    print("the stability fee, half the roll fee), so it is an upper")
+    print("bound on the time, not a forecast.")
+    splits = [(100, 0, 0), (70, 20, 10), (50, 30, 20), (50, 50, 0)]
+    for lp_pct, ins_pct, prot_pct in splits:
+        assert lp_pct + ins_pct + prot_pct == 100, (lp_pct, ins_pct, prot_pct)
+    for volume_multiple in [10, 50, 200]:
+        annual_volume = volume_multiple * pool_tvl
+        fee_pool = annual_volume * AMM_FEE
+        print(f"\nAnnual swap volume {volume_multiple}x TVL = "
+              f"${annual_volume:,.0f}; 5 bp fee pool = ${fee_pool:,.0f}/yr")
+        print(f"{'LP/ins/prot':>11} | {'LP $/yr':>9} | {'LP APR':>7} | "
+              f"{'ins $/yr':>9} | {'yrs to target':>13} | {'prot $/yr':>9}")
+        rows = []
+        for lp_pct, ins_pct, prot_pct in splits:
+            lp_usd = fee_pool * lp_pct / 100
+            ins_usd = fee_pool * ins_pct / 100
+            prot_usd = fee_pool * prot_pct / 100
+            assert abs(lp_usd + ins_usd + prot_usd - fee_pool) < 0.01
+            lp_apr = lp_usd / pool_tvl * 100
+            years = insurance_target / ins_usd if ins_usd > 0 else None
+            rows.append((lp_apr, years))
+            years_txt = f"{years:13.2f}" if years is not None else "        never"
+            print(f"{lp_pct:3d}/{ins_pct:2d}/{prot_pct:<3d} | "
+                  f"{lp_usd:9,.0f} | {lp_apr:6.2f}% | {ins_usd:9,.0f} | "
+                  f"{years_txt} | {prot_usd:9,.0f}")
+        # Sanity: the 100%-LP split pays LPs most and never funds
+        # insurance from swaps; more insurance share, fewer years.
+        assert rows[0][0] == max(r_[0] for r_ in rows)
+        assert rows[0][1] is None
+        finite_years = [r_[1] for r_ in rows if r_[1] is not None]
+        assert finite_years == sorted(finite_years, reverse=True)
+    # The unallocated half of mint/redeem fees, same split question:
+    # mint and redeem each charge 10 bp, insurance already takes
+    # 50% of both, so 5 bp of each mint and 5 bp of each redeem
+    # is unallocated.
+    assert MINT_FEE == REDEEM_FEE
+    unallocated_rate = MINT_FEE / 2
+    churn_example = 10 * supply
+    unallocated_pool = churn_example * (MINT_FEE + REDEEM_FEE) / 2
+    print(f"\nUnallocated mint/redeem half: {unallocated_rate * 10_000:.0f} bp "
+          f"of each mint and each redeem. At an illustrative "
+          f"${churn_example:,.0f} of mints plus ${churn_example:,.0f} "
+          f"of redeems per year (10x supply each way) that is "
+          f"${unallocated_pool:,.0f}/yr to split the same way:")
+    for lp_pct, ins_pct, prot_pct in splits:
+        print(f"  {lp_pct}/{ins_pct}/{prot_pct}: LP "
+              f"${unallocated_pool * lp_pct / 100:,.0f} | insurance "
+              f"${unallocated_pool * ins_pct / 100:,.0f} | protocol "
+              f"${unallocated_pool * prot_pct / 100:,.0f}")
+    print("\nDecision grid complete: options quantified, none adopted — "
+          "see DECISIONS_PENDING.md.")
+
+    # ================================================================
     # SATBRL design (WHITEPAPER.md section 3.5, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 90,000 (same illustrative base as the rest of the paper)

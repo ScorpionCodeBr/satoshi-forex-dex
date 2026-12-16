@@ -1188,6 +1188,67 @@ escala (verificado no `simulate.py`); só os valores mudam.
   real replicado é limite de implantação pós-v1.0. Resta:
   as decisões de divisão de taxas/A/faixa. 9 testes novos
   de paginação de socket de quadro.
+- Fase 2 material de decisão para os parâmetros abertos
+  da pool (2026-12-16): os únicos itens nomeados que
+  restam da Fase 2 são as decisões do dono sobre divisão
+  de taxas/A/faixa (mais a parte do LP dentro da divisão
+  e a pausa de swaps no breaker), e esta rodada os
+  quantifica em vez de decidi-los, enquanto as rolagens
+  WP6 na cadeia esperam o vencimento de 2026-12-22.
+  `simulate.py` ganha uma seção de grade de decisão depois
+  do shoot-out da AMM, com todos os números calculados e a
+  monotonicidade afirmada (A maior: slippage normal menor,
+  extração tóxica maior, menos USD restante; faixa CL mais
+  larga: slippage maior, preenchimento máximo um pouco
+  maior; divisões conservam 100%). Na mesma pool de US$ 1M
+  com oráculo 1.08, cada desenho isolado: A da stableswap
+  em {25, 50, 100, 250, 500, 1000} precifica o slippage de
+  EUR 10k/100k/250k e uma venda tóxica de EUR 400,000
+  (A=100 extrai $425,499 do valor de oráculo de $432,000 e
+  deixa $74,501; A=1000 extrai $431,274 e deixa $68,726);
+  faixa CL em {5, 10, 25, 50, 100} bp precifica o
+  slippage de EUR 10k/100k, o fluxo unilateral máximo
+  absorvível (463,079 a 465,272 EUR — a capacidade quase
+  não se move, concentração compra preço, não tamanho) e a
+  tolerância a erro do oráculo contra a parada de
+  divergência do cruzado de 0.5% (50 bp) (uma faixa igual
+  ao erro esgota na borda; 25 bp é metade da banda de
+  parada, 100 bp deixa a parada disparar dentro da
+  faixa); e as divisões de taxas 100/0/0, 70/20/10,
+  50/30/20, 50/50/0 (LP/seguro/protocolo) com volume anual
+  de swaps de 10x/50x/200x o TVL de US$ 1M dão o APR do LP
+  e os anos para a parte do seguro vinda só da taxa de
+  swap atingir a meta de 5% do suprimento com suprimento
+  de US$ 1M (em 50x, 70/20/10: 1.75% de APR do LP,
+  $5,000/ano para o seguro, 10.00 anos isolado; 100/0/0
+  nunca), mais a metade sem destinação de mint/redeem
+  (5 bp de cada mint e de cada redeem; $10,000/ano com
+  $10,000,000 de mints mais $10,000,000 de redeems).
+  Novos `DECISIONS_PENDING.md` +
+  `DECISIONS_PENDING.pt-BR.md` apresentam o que já está
+  decidido (AMM híbrida, taxa de swap de 5 bp, 50% das
+  taxas de mint/redeem para o seguro, divisão da taxa de
+  rolagem de 1 bp), as três decisões abertas com tabelas
+  copiadas da saída da grade, as referências da Curve (A
+  alto 500-10,000 justo perto do peg com queda brusca, A
+  baixo 10-100 gradual; parte de admin da Stableswap-NG
+  fixada no código em 50% das taxas de negociação), uma
+  recomendação rotulada para cada uma (A=100, faixa de
+  25 bp, divisão 70/20/10 e pausar swaps até uma
+  recentragem de nível de estresse durante um breaker) e
+  o que acontece se nenhuma for decidida: a gênese da pool
+  continua com parâmetros fornecidos por quem chama, sem
+  padrões no código, nada trava até o lançamento da pool
+  da Fase 2, WP6 não é afetado. Nenhum padrão foi
+  acrescentado em lugar nenhum e nenhuma decisão foi
+  tomada. Limites honestos: desenhos isolados, não a
+  divisão de reservas da híbrida; uma taxa de oráculo e
+  uma forma de fluxo tóxico; cenários de volume, não
+  previsões; APR do LP bruto de perdas tóxicas e custos
+  de recentragem. Resta: as decisões de divisão de
+  taxas/A/faixa, agora com material quantificado diante do
+  dono. `simulate.py` sai com 0; suítes
+  amm/bound_amm/composed passam (18 + 15 + 10 testes).
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

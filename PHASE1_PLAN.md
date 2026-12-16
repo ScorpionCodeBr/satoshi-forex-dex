@@ -1063,6 +1063,62 @@ sats). The payout math is scale-invariant (verified in
   replicated board is a post-v1.0 deployment limit.
   Remaining: the fee-split/A/range decisions. 9 new board
   socket pagination tests.
+- Phase 2 decision material for the open pool parameters
+  (2026-12-16): the only named remaining Phase 2 items are
+  the owner's fee-split/A/range decisions (plus the LP
+  share inside the split and swap-pause-in-breaker), and
+  this round quantifies them instead of deciding them,
+  while WP6 on-chain rolls wait for the 2026-12-22
+  maturity. `simulate.py` gains a decision-grid section
+  after the AMM shoot-out, every number computed and the
+  monotonicity asserted (higher A: lower normal slippage,
+  higher toxic extraction, less USD left; wider CL range:
+  higher slippage, marginally larger max fill; splits
+  conserve 100%). On the same $1M pool at oracle 1.08,
+  standalone per design: stableswap A in {25, 50, 100,
+  250, 500, 1000} prices EUR 10k/100k/250k slippage and a
+  toxic EUR 400,000 sell (A=100 extracts $425,499 of the
+  $432,000 oracle value and leaves $74,501; A=1000
+  extracts $431,274 and leaves $68,726); CL range in
+  {5, 10, 25, 50, 100} bps prices EUR 10k/100k slippage,
+  max absorbable one-sided flow (463,079 to 465,272 EUR
+  -- capacity barely moves, concentration buys price not
+  size) and oracle-error tolerance against the 0.5%
+  (50 bp) cross-divergence halt (a range equal to the
+  error exhausts at the edge; 25 bp is half the halt
+  band, 100 bp lets the halt fire inside the range); and
+  fee splits 100/0/0, 70/20/10, 50/30/20, 50/50/0
+  (LP/insurance/protocol) at annual swap volume 10x/50x/
+  200x the $1M TVL give LP APR and years for the
+  swap-fee insurance share alone to reach the
+  5%-of-supply target at supply $1M (at 50x, 70/20/10:
+  1.75% LP APR, $5,000/yr to insurance, 10.00 years
+  isolated; 100/0/0 never), plus the unallocated
+  mint/redeem half (5 bp of each mint and each redeem;
+  $10,000/yr at $10,000,000 of mints plus $10,000,000 of
+  redeems). New `DECISIONS_PENDING.md` +
+  `DECISIONS_PENDING.pt-BR.md` present what is already
+  decided (hybrid AMM, 5 bp swap fee, 50% of mint/redeem
+  fees to insurance, 1 bp roll fee split), the three open
+  decisions with tables copied from the grid output, the
+  Curve reference points (high A 500-10,000 tight near
+  peg with sharp drop-off, low A 10-100 gradual;
+  Stableswap-NG admin share hardcoded at 50% of trading
+  fees), a labelled recommendation for each (A=100,
+  25 bp range, 70/20/10 split, and pause swaps until a
+  stress-tier re-centring during a breaker) and what
+  happens if none is decided: pool genesis stays
+  caller-supplied parameters with no defaults in code,
+  nothing blocks until Phase 2 pool launch, WP6
+  unaffected. No default was added anywhere and no
+  decision was taken. Honest limits: standalone designs,
+  not the hybrid reserve split; one oracle rate and one
+  toxic-flow shape; volume scenarios, not forecasts; LP
+  APR gross of toxic losses and re-centring costs.
+  Remaining: the fee-split/A/range decisions, now with
+  quantified material in front of the owner.
+  `simulate.py` exits 0; amm/bound_amm/composed suites
+  pass (18 + 15 + 10 tests).
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

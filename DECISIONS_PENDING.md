@@ -1,0 +1,256 @@
+# Pending decisions — Phase 2 pool parameters
+
+Status: **decision material, not decisions.** Prepared
+2026-12-16 for the owner. Every number in the tables below is
+printed by the "Decision grid" section of `simulate.py`
+(SATEUR/SATUSD, US$ 1,000,000 pool, balanced, oracle rate
+1.08 USD/EUR, slippage gross of the 5 bp swap fee unless a
+line says otherwise); none is typed from elsewhere. Each
+design is priced standalone on the full US$ 1M — the hybrid
+pool's reserve split between its two sub-pools is part of
+the same open genesis decision, so these are comparison
+numbers, not a genesis allocation. Recommendations are
+labelled as recommendations. Nothing here is adopted, and
+no default has been added to any code: pool genesis still
+takes these values as caller-supplied parameters with no
+defaults (`prototype/amm.py`, `prototype/bound_amm.py`).
+
+## Already decided (not reopened here)
+
+- **Hybrid AMM** (WHITEPAPER.md section 4.5): oracle-re-centred
+  concentrated liquidity (CL) as the primary execution path,
+  a Curve-style stableswap pool as fallback for trades larger
+  than the CL range, and the mint/redeem path as the final
+  backstop.
+- **Swap fee 5 bp** (0.05%, WHITEPAPER.md section 4.2), taken
+  from the gross output.
+- **Insurance fund income**: 50% of mint/redeem fees plus 20%
+  of the stability fee, toward a target of 5% of supply. The
+  other 50% of mint/redeem fees is unallocated — that half is
+  part of open decision 3 below.
+- **Protocol roll fee 1 bp** of successor collateral per side,
+  paid by the user side, at most once per 7 days per vault
+  lineage, split floor-50% to the insurance fund and the
+  remainder to the executing keeper (DECISIONS.md section 5).
+
+## Open decision 1 — stableswap amplification A
+
+The stableswap leg is the fallback, not the primary path.
+Higher A quotes closer to the oracle rate in normal trades,
+and pays out closer to oracle value to a one-sided seller
+draining the pool — the drain subsidy. Toxic flow below is
+one EUR 400,000 sell into the balanced pool; "extracted" is
+the USD paid out and "shortfall" is the gap to that sell's
+oracle value.
+
+| A | slip EUR 10k (bp) | slip EUR 100k (bp) | slip EUR 250k (bp) | extracted (US$) | shortfall (US$) | % of oracle | USD left |
+|---|---|---|---|---|---|---|---|
+| 25 | 4.24 | 44.13 | 143.78 | 411,642 | 20,358 | 95.29 | 88,358 |
+| 50 | 2.14 | 22.36 | 73.98 | 420,194 | 11,806 | 97.27 | 79,806 |
+| 100 | 1.08 | 11.25 | 37.54 | 425,499 | 6,501 | 98.50 | 74,501 |
+| 250 | 0.43 | 4.52 | 15.15 | 429,211 | 2,789 | 99.35 | 70,789 |
+| 500 | 0.22 | 2.26 | 7.60 | 430,568 | 1,432 | 99.67 | 69,432 |
+| 1000 | 0.11 | 1.13 | 3.81 | 431,274 | 726 | 99.83 | 68,726 |
+
+External reference point: Curve's documentation describes
+high A (500–10,000) as tight near the peg with a sharp
+drop-off away from it, and low A (10–100) as a gradual
+curve (https://docs.curve.finance/protocol/pool/understanding-stableswap).
+Those pools defend a peg between two tokens meant to be
+worth the same; this pool prices an FX rate that genuinely
+moves and re-centres on an oracle, so a stale or wrong
+centre is exactly the state a high A pays out most in.
+
+**Recommendation (not a decision): A = 100.** It is the
+first grid value whose EUR 100,000 slippage plus the 5 bp
+fee beats the 20 bp mint/redeem backstop, so the fallback
+is actually usable at that size; A = 50 (22.36 bp before
+the fee) already loses to the backstop. Going further
+buys little where it matters and pays the toxic seller
+more: A = 100 → A = 1000 saves 0.97 bp at EUR 10,000 and
+10.12 bp at EUR 100,000, and pays a toxic EUR 400,000
+seller US$ 5,775 more. Normal flow is the CL leg's job;
+the stableswap leg's job is overflow without a drain
+subsidy, and A = 100 is where those two readings cross.
+
+## Open decision 2 — CL range (half-width, bp)
+
+The range is [centre/(1+r), centre*(1+r)] with
+r = bps/10000, as in `prototype/amm.py`. An oracle error
+equal to the half-width puts the true price at the range
+edge — the pool is one-sided and exhausted in that
+direction; half that error already mis-centres the pool
+by half its range. The cross-divergence halt is 0.5%
+(50 bp): "halt margin" is 50 bp minus the range, so a
+positive margin means the range edge is reached that many
+bp before the halt can fire, and a negative margin means
+the halt fires first, inside the range.
+
+| range (bp) | slip EUR 10k (bp) | slip EUR 100k (bp) | max fill (EUR) | max fill (US$) | lower edge (bp) | upper edge (bp) | edge % of halt | halt margin (bp) |
+|---|---|---|---|---|---|---|---|---|
+| 5 | 0.05 | 0.54 | 463,079 | 500,125 | 5.00 | 5.00 | 10 | 45 |
+| 10 | 0.11 | 1.08 | 463,194 | 500,250 | 9.99 | 10.00 | 20 | 40 |
+| 25 | 0.27 | 2.69 | 463,541 | 500,625 | 24.94 | 25.00 | 50 | 25 |
+| 50 | 0.54 | 5.38 | 464,119 | 501,248 | 49.75 | 50.00 | 100 | 0 |
+| 100 | 1.07 | 10.71 | 465,272 | 502,494 | 99.01 | 100.00 | 200 | -50 |
+
+The oracle error that mis-centres each range by half of
+itself: 5 bp range → 2.50 bp, 10 bp range → 5.00 bp,
+25 bp range → 12.50 bp, 50 bp range → 25.00 bp, 100 bp
+range → 50.00 bp; the error that exhausts each range is
+the range itself, at the edges in the table.
+
+Capacity barely moves with the range — the pool holds the
+same US$ 500,000 a side either way, so concentration buys
+price, not size. What the range really trades is slippage
+against how much oracle error or centre lag the pool
+absorbs before it is one-sided.
+
+**Recommendation (not a decision): 25 bp.** At EUR 100,000
+its slippage (2.69 bp) is still well under the 5 bp fee,
+so the fee, not the range, is the user's main cost; and
+it tolerates a 25 bp oracle error — half the halt band —
+before exhaustion, where the 10 bp shoot-out range
+exhausts at 10 bp, only 20% of the halt band. Widening
+10 bp → 25 bp costs 1.62 bp more slippage at EUR 100,000
+and multiplies the oracle-error tolerance by 2.5x. At
+50 bp the range edge and the halt coincide, so the pool
+can be fully one-sided before any halt; at 100 bp the
+EUR 100,000 slippage (10.71 bp) alone exceeds the swap
+fee and the halt fires at half the range, wasting the
+other half.
+
+## Open decision 3 — fee split, including the LP share
+
+One split question covers two fee pools: the 5 bp swap
+fee, and the unallocated 50% of mint/redeem fees (5 bp of
+each mint and 5 bp of each redeem). The LP share is the
+first number of each split. Assumptions printed by the
+grid: pool TVL US$ 1,000,000, supply US$ 1,000,000,
+insurance target 5% of supply = US$ 50,000. Years-to-target
+counts the swap-fee insurance share alone — it excludes
+the already decided insurance income (50% of mint/redeem
+fees, 20% of the stability fee, half the roll fee), so it
+is an upper bound on the time, not a forecast. LP APR is
+gross, before toxic-flow losses and re-centring costs.
+
+Annual swap volume 10x TVL = US$ 10,000,000; 5 bp fee
+pool = US$ 5,000/yr:
+
+| LP/ins/prot | LP (US$/yr) | LP APR | insurance (US$/yr) | years to target | protocol (US$/yr) |
+|---|---|---|---|---|---|
+| 100/0/0 | 5,000 | 0.50% | 0 | never | 0 |
+| 70/20/10 | 3,500 | 0.35% | 1,000 | 50.00 | 500 |
+| 50/30/20 | 2,500 | 0.25% | 1,500 | 33.33 | 1,000 |
+| 50/50/0 | 2,500 | 0.25% | 2,500 | 20.00 | 0 |
+
+Annual swap volume 50x TVL = US$ 50,000,000; 5 bp fee
+pool = US$ 25,000/yr:
+
+| LP/ins/prot | LP (US$/yr) | LP APR | insurance (US$/yr) | years to target | protocol (US$/yr) |
+|---|---|---|---|---|---|
+| 100/0/0 | 25,000 | 2.50% | 0 | never | 0 |
+| 70/20/10 | 17,500 | 1.75% | 5,000 | 10.00 | 2,500 |
+| 50/30/20 | 12,500 | 1.25% | 7,500 | 6.67 | 5,000 |
+| 50/50/0 | 12,500 | 1.25% | 12,500 | 4.00 | 0 |
+
+Annual swap volume 200x TVL = US$ 200,000,000; 5 bp fee
+pool = US$ 100,000/yr:
+
+| LP/ins/prot | LP (US$/yr) | LP APR | insurance (US$/yr) | years to target | protocol (US$/yr) |
+|---|---|---|---|---|---|
+| 100/0/0 | 100,000 | 10.00% | 0 | never | 0 |
+| 70/20/10 | 70,000 | 7.00% | 20,000 | 2.50 | 10,000 |
+| 50/30/20 | 50,000 | 5.00% | 30,000 | 1.67 | 20,000 |
+| 50/50/0 | 50,000 | 5.00% | 50,000 | 1.00 | 0 |
+
+The unallocated mint/redeem half at an illustrative
+US$ 10,000,000 of mints plus US$ 10,000,000 of redeems
+per year (10x supply each way) is US$ 10,000/yr to split
+the same way: 100/0/0 gives LP US$ 10,000, insurance
+US$ 0, protocol US$ 0; 70/20/10 gives LP US$ 7,000,
+insurance US$ 2,000, protocol US$ 1,000; 50/30/20 gives
+LP US$ 5,000, insurance US$ 3,000, protocol US$ 2,000;
+50/50/0 gives LP US$ 5,000, insurance US$ 5,000,
+protocol US$ 0.
+
+External reference point: Curve's Stableswap-NG pools
+hardcode an admin share of 50% of trading fees. The
+closest option here in LP take is 50/50/0, but the
+non-LP half would go to the insurance fund, not to a
+protocol admin; every option above takes less from LPs
+than that precedent except the two 50% LP rows, which
+match it.
+
+**Recommendation (not a decision): 70/20/10 for both fee
+pools.** At low volume no split makes LP APR attractive
+(0.50% even at 100/0/0 under 10x volume), so the split
+cannot fix a volume problem and should not sacrifice the
+LP share trying; at 50x volume 70/20/10 pays LPs 1.75%
+APR while still adding US$ 5,000/yr to insurance from
+swaps alone, on top of its already decided income, and
+gives the protocol a modest US$ 2,500/yr. The 100/0/0
+split never funds insurance from swaps and leaves the
+protocol with nothing; the 50% LP rows halve the LP
+incentive to speed a fund that already has three decided
+income streams. If launch volume proves to be at the
+200x end, the same split can be revisited with real
+numbers before any value is at risk.
+
+## Open decision 4 (smaller) — swaps during a circuit breaker
+
+The breaker (>20% BTC move in 1 hour) pauses minting for
+1 hour and requires 6-of-7 signatures for settlement
+(WHITEPAPER.md section 5). The whitepaper says nothing
+about AMM swaps, so the emulation invents no pause:
+swaps currently continue at the last booked centre
+(`prototype/bound_amm.py` records this as an open
+question). Options:
+
+- **Continue at the last centre.** Swaps stay available
+  exactly when users most want to exit, but the centre is
+  stale by construction, minting — half of the mint/redeem
+  arbitrage that bounds pool deviation — is paused, and
+  the drain-subsidy column of decision 1 is the shape of
+  what a fast seller takes from LPs in that state.
+- **Pause swaps for the breaker hour.** LPs are protected
+  while the centre cannot be trusted; users lose the pool
+  path for that hour and keep settlement/redemption under
+  the raised tier.
+- **Pause until a stress-tier re-centring.** Swaps resume
+  as soon as a 6-of-7 `amm_rate` round re-centres the pool
+  — the bound AMM already requires the stress tier for a
+  re-centring during a breaker — so the pause lasts only
+  as long as the stale centre does.
+
+**Recommendation (not a decision): pause until a
+stress-tier re-centring.** It ties the pause to the
+actual defect (a centre nobody will sign for at the
+normal tier) instead of to the clock, and it reuses the
+tier rule already implemented for re-centring.
+
+## If none of this is decided
+
+Nothing is blocked today. Pool genesis stays
+caller-supplied parameters with no defaults in code, so
+no value can silently become the design by being typed
+first; the emulation, the router, and the WP6 on-chain
+rolls (due at the 2026-12-22 maturities) are unaffected.
+The decisions become blocking only at Phase 2 pool
+launch: a real pool cannot open without an A, a range, a
+fee split, and a breaker rule for swaps. Deciding later,
+with launch volume and oracle behaviour observed, is a
+legitimate choice — the cost is only that genesis
+parameters then get chosen under launch pressure instead
+of from this grid.
+
+## Honest limits of this material
+
+Standalone designs on one illustrative pool, not the
+hybrid reserve split; one oracle rate (1.08) and one
+toxic-flow shape (a single EUR 400,000 sell); volume
+scenarios are scenarios, not forecasts; LP APR is gross
+of toxic-flow losses, re-centring costs, and gas;
+years-to-target isolates the swap-fee share as stated
+above. Simulation and design only: no token, no
+deployment, no real funds.

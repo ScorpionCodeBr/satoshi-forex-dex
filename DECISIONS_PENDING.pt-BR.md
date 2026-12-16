@@ -1,0 +1,272 @@
+# Decisões pendentes — parâmetros da pool da Fase 2
+
+Estado: **material de decisão, não decisões.** Preparado em
+2026-12-16 para o dono do projeto. Todos os números das
+tabelas abaixo são impressos pela seção "Decision grid" de
+`simulate.py` (SATEUR/SATUSD, pool de US$ 1,000,000,
+equilibrada, taxa do oráculo 1.08 USD/EUR, slippage bruto
+da taxa de swap de 5 bp salvo quando a linha diz o
+contrário); nenhum foi digitado de outra fonte. Cada
+desenho é precificado isolado sobre os US$ 1M inteiros — a
+divisão das reservas da pool híbrida entre as duas
+sub-pools faz parte da mesma decisão aberta de gênese,
+então estes são números de comparação, não uma alocação
+de gênese. As recomendações estão rotuladas como
+recomendações. Nada aqui está adotado, e nenhum padrão foi
+acrescentado a código algum: a gênese da pool continua
+recebendo estes valores como parâmetros fornecidos por
+quem chama, sem padrões (`prototype/amm.py`,
+`prototype/bound_amm.py`).
+
+## Já decidido (não reaberto aqui)
+
+- **AMM híbrida** (WHITEPAPER.md seção 4.5): liquidez
+  concentrada (CL) recentrada pelo oráculo como caminho
+  principal de execução, uma pool stableswap estilo Curve
+  como reserva para trades maiores que a faixa CL, e o
+  caminho mint/redeem como última retaguarda.
+- **Taxa de swap de 5 bp** (0.05%, WHITEPAPER.md seção
+  4.2), tirada da saída bruta.
+- **Renda do fundo de seguro**: 50% das taxas de
+  mint/redeem mais 20% da taxa de estabilidade, rumo a
+  uma meta de 5% do suprimento. Os outros 50% das taxas
+  de mint/redeem estão sem destinação — essa metade faz
+  parte da decisão aberta 3 abaixo.
+- **Taxa de protocolo de rolagem de 1 bp** do colateral
+  sucessor por lado, paga pelo lado do usuário, no máximo
+  uma vez a cada 7 dias por linhagem de cofre, dividida
+  com piso de 50% para o fundo de seguro e o resto para o
+  keeper que executou (DECISIONS.md seção 5).
+
+## Decisão aberta 1 — amplificação A da stableswap
+
+A perna stableswap é a reserva, não o caminho principal.
+A maior cota mais perto da taxa do oráculo nos trades
+normais, e paga mais perto do valor do oráculo a um
+vendedor unilateral que drena a pool — o subsídio de
+drenagem. O fluxo tóxico abaixo é uma venda única de
+EUR 400,000 na pool equilibrada; "extraído" é o USD pago
+e "falta" é a distância até o valor dessa venda pelo
+oráculo.
+
+| A | slip EUR 10k (bp) | slip EUR 100k (bp) | slip EUR 250k (bp) | extraído (US$) | falta (US$) | % do oráculo | USD restante |
+|---|---|---|---|---|---|---|---|
+| 25 | 4.24 | 44.13 | 143.78 | 411,642 | 20,358 | 95.29 | 88,358 |
+| 50 | 2.14 | 22.36 | 73.98 | 420,194 | 11,806 | 97.27 | 79,806 |
+| 100 | 1.08 | 11.25 | 37.54 | 425,499 | 6,501 | 98.50 | 74,501 |
+| 250 | 0.43 | 4.52 | 15.15 | 429,211 | 2,789 | 99.35 | 70,789 |
+| 500 | 0.22 | 2.26 | 7.60 | 430,568 | 1,432 | 99.67 | 69,432 |
+| 1000 | 0.11 | 1.13 | 3.81 | 431,274 | 726 | 99.83 | 68,726 |
+
+Referência externa: a documentação da Curve descreve A
+alto (500–10,000) como justo perto do peg, com queda
+brusca longe dele, e A baixo (10–100) como uma curva
+gradual (https://docs.curve.finance/protocol/pool/understanding-stableswap).
+Aquelas pools defendem um peg entre dois tokens que devem
+valer o mesmo; esta pool precifica uma taxa de câmbio que
+se move de verdade e recentra num oráculo, então um
+centro velho ou errado é exatamente o estado em que um A
+alto mais paga.
+
+**Recomendação (não é decisão): A = 100.** É o primeiro
+valor da grade cujo slippage em EUR 100,000 mais a taxa
+de 5 bp vence a retaguarda mint/redeem de 20 bp, então a
+reserva é de fato utilizável nesse tamanho; A = 50
+(22.36 bp antes da taxa) já perde para a retaguarda. Ir
+além compra pouco onde importa e paga mais ao vendedor
+tóxico: A = 100 → A = 1000 economiza 0.97 bp em
+EUR 10,000 e 10.12 bp em EUR 100,000, e paga US$ 5,775 a
+mais a um vendedor tóxico de EUR 400,000. Fluxo normal é
+trabalho da perna CL; o trabalho da perna stableswap é
+transbordamento sem subsídio de drenagem, e A = 100 é
+onde essas duas leituras se cruzam.
+
+## Decisão aberta 2 — faixa CL (meia-largura, bp)
+
+A faixa é [centro/(1+r), centro*(1+r)] com
+r = bps/10000, como em `prototype/amm.py`. Um erro do
+oráculo igual à meia-largura põe o preço verdadeiro na
+borda da faixa — a pool fica de um lado só e esgotada
+naquela direção; metade desse erro já descentra a pool
+por metade da faixa. A parada por divergência do cruzado
+é 0.5% (50 bp): "margem até a parada" é 50 bp menos a
+faixa, então margem positiva significa que a borda da
+faixa é atingida esse tanto de bp antes de a parada poder
+disparar, e margem negativa significa que a parada
+dispara antes, dentro da faixa.
+
+| faixa (bp) | slip EUR 10k (bp) | slip EUR 100k (bp) | preenchimento máx. (EUR) | preenchimento máx. (US$) | borda inferior (bp) | borda superior (bp) | borda % da parada | margem até a parada (bp) |
+|---|---|---|---|---|---|---|---|---|
+| 5 | 0.05 | 0.54 | 463,079 | 500,125 | 5.00 | 5.00 | 10 | 45 |
+| 10 | 0.11 | 1.08 | 463,194 | 500,250 | 9.99 | 10.00 | 20 | 40 |
+| 25 | 0.27 | 2.69 | 463,541 | 500,625 | 24.94 | 25.00 | 50 | 25 |
+| 50 | 0.54 | 5.38 | 464,119 | 501,248 | 49.75 | 50.00 | 100 | 0 |
+| 100 | 1.07 | 10.71 | 465,272 | 502,494 | 99.01 | 100.00 | 200 | -50 |
+
+O erro do oráculo que descentra cada faixa por metade
+dela mesma: faixa de 5 bp → 2.50 bp, faixa de 10 bp →
+5.00 bp, faixa de 25 bp → 12.50 bp, faixa de 50 bp →
+25.00 bp, faixa de 100 bp → 50.00 bp; o erro que esgota
+cada faixa é a própria faixa, nas bordas da tabela.
+
+A capacidade quase não se move com a faixa — a pool
+guarda os mesmos US$ 500,000 de cada lado de qualquer
+jeito, então concentração compra preço, não tamanho. O
+que a faixa troca de verdade é slippage contra quanto
+erro do oráculo ou atraso do centro a pool absorve antes
+de ficar de um lado só.
+
+**Recomendação (não é decisão): 25 bp.** Em EUR 100,000
+o slippage dela (2.69 bp) continua bem abaixo da taxa de
+5 bp, então a taxa, e não a faixa, é o custo principal do
+usuário; e ela tolera um erro de oráculo de 25 bp —
+metade da banda de parada — antes do esgotamento, onde a
+faixa de 10 bp do shoot-out esgota em 10 bp, só 20% da
+banda de parada. Alargar 10 bp → 25 bp custa 1.62 bp a
+mais de slippage em EUR 100,000 e multiplica a tolerância
+a erro do oráculo por 2.5x. Em 50 bp a borda da faixa e a
+parada coincidem, então a pool pode ficar totalmente de
+um lado só antes de qualquer parada; em 100 bp o
+slippage em EUR 100,000 (10.71 bp) sozinho passa da taxa
+de swap e a parada dispara na metade da faixa,
+desperdiçando a outra metade.
+
+## Decisão aberta 3 — divisão de taxas, incluindo a parte do LP
+
+Uma pergunta de divisão cobre duas pilhas de taxas: a
+taxa de swap de 5 bp e os 50% sem destinação das taxas
+de mint/redeem (5 bp de cada mint e 5 bp de cada redeem).
+A parte do LP é o primeiro número de cada divisão.
+Premissas impressas pela grade: TVL da pool
+US$ 1,000,000, suprimento US$ 1,000,000, meta do seguro
+de 5% do suprimento = US$ 50,000. Anos até a meta conta
+só a parte do seguro vinda da taxa de swap — exclui a
+renda do seguro já decidida (50% das taxas de
+mint/redeem, 20% da taxa de estabilidade, metade da taxa
+de rolagem), então é um teto do tempo, não uma previsão.
+O APR do LP é bruto, antes de perdas com fluxo tóxico e
+custos de recentragem.
+
+Volume anual de swaps de 10x o TVL = US$ 10,000,000;
+pilha de taxas de 5 bp = US$ 5,000/ano:
+
+| LP/seguro/protocolo | LP (US$/ano) | APR do LP | seguro (US$/ano) | anos até a meta | protocolo (US$/ano) |
+|---|---|---|---|---|---|
+| 100/0/0 | 5,000 | 0.50% | 0 | nunca | 0 |
+| 70/20/10 | 3,500 | 0.35% | 1,000 | 50.00 | 500 |
+| 50/30/20 | 2,500 | 0.25% | 1,500 | 33.33 | 1,000 |
+| 50/50/0 | 2,500 | 0.25% | 2,500 | 20.00 | 0 |
+
+Volume anual de swaps de 50x o TVL = US$ 50,000,000;
+pilha de taxas de 5 bp = US$ 25,000/ano:
+
+| LP/seguro/protocolo | LP (US$/ano) | APR do LP | seguro (US$/ano) | anos até a meta | protocolo (US$/ano) |
+|---|---|---|---|---|---|
+| 100/0/0 | 25,000 | 2.50% | 0 | nunca | 0 |
+| 70/20/10 | 17,500 | 1.75% | 5,000 | 10.00 | 2,500 |
+| 50/30/20 | 12,500 | 1.25% | 7,500 | 6.67 | 5,000 |
+| 50/50/0 | 12,500 | 1.25% | 12,500 | 4.00 | 0 |
+
+Volume anual de swaps de 200x o TVL = US$ 200,000,000;
+pilha de taxas de 5 bp = US$ 100,000/ano:
+
+| LP/seguro/protocolo | LP (US$/ano) | APR do LP | seguro (US$/ano) | anos até a meta | protocolo (US$/ano) |
+|---|---|---|---|---|---|
+| 100/0/0 | 100,000 | 10.00% | 0 | nunca | 0 |
+| 70/20/10 | 70,000 | 7.00% | 20,000 | 2.50 | 10,000 |
+| 50/30/20 | 50,000 | 5.00% | 30,000 | 1.67 | 20,000 |
+| 50/50/0 | 50,000 | 5.00% | 50,000 | 1.00 | 0 |
+
+A metade sem destinação de mint/redeem, num exemplo
+ilustrativo de US$ 10,000,000 de mints mais
+US$ 10,000,000 de redeems por ano (10x o suprimento para
+cada lado), é US$ 10,000/ano para dividir do mesmo jeito:
+100/0/0 dá LP US$ 10,000, seguro US$ 0, protocolo US$ 0;
+70/20/10 dá LP US$ 7,000, seguro US$ 2,000, protocolo
+US$ 1,000; 50/30/20 dá LP US$ 5,000, seguro US$ 3,000,
+protocolo US$ 2,000; 50/50/0 dá LP US$ 5,000, seguro
+US$ 5,000, protocolo US$ 0.
+
+Referência externa: as pools Stableswap-NG da Curve
+fixam no código uma parte de admin de 50% das taxas de
+negociação. A opção mais próxima aqui no que tira do LP
+é 50/50/0, mas a metade que não é do LP iria para o
+fundo de seguro, não para um admin do protocolo; todas
+as opções acima tiram menos dos LPs que esse precedente,
+exceto as duas linhas de LP de 50%, que empatam com ele.
+
+**Recomendação (não é decisão): 70/20/10 para as duas
+pilhas de taxas.** Com volume baixo nenhuma divisão torna
+o APR do LP atraente (0.50% mesmo em 100/0/0 sob volume
+de 10x), então a divisão não conserta um problema de
+volume e não deve sacrificar a parte do LP tentando; com
+volume de 50x, 70/20/10 paga aos LPs 1.75% de APR e
+ainda acrescenta US$ 5,000/ano ao seguro só dos swaps,
+por cima da renda já decidida dele, e dá ao protocolo
+modestos US$ 2,500/ano. A divisão 100/0/0 nunca alimenta
+o seguro pelos swaps e deixa o protocolo sem nada; as
+linhas de LP de 50% cortam pela metade o incentivo do LP
+para acelerar um fundo que já tem três rendas decididas.
+Se o volume de lançamento se mostrar na ponta de 200x, a
+mesma divisão pode ser revista com números reais antes
+de qualquer valor estar em risco.
+
+## Decisão aberta 4 (menor) — swaps durante o circuit breaker
+
+O breaker (movimento do BTC maior que 20% em 1 hora)
+pausa a emissão por 1 hora e exige 6 de 7 assinaturas
+para liquidação (WHITEPAPER.md seção 5). O whitepaper
+não diz nada sobre swaps na AMM, então a emulação não
+inventa pausa nenhuma: os swaps continuam hoje no último
+centro registrado (`prototype/bound_amm.py` registra isso
+como pergunta aberta). Opções:
+
+- **Continuar no último centro.** Os swaps seguem
+  disponíveis exatamente quando os usuários mais querem
+  sair, mas o centro está velho por construção, a emissão
+  — metade da arbitragem mint/redeem que limita o desvio
+  da pool — está pausada, e a coluna do subsídio de
+  drenagem da decisão 1 é a forma do que um vendedor
+  rápido tira dos LPs nesse estado.
+- **Pausar os swaps pela hora do breaker.** Os LPs ficam
+  protegidos enquanto não dá para confiar no centro; os
+  usuários perdem o caminho da pool por essa hora e
+  mantêm liquidação/resgate sob o nível elevado.
+- **Pausar até uma recentragem de nível de estresse.** Os
+  swaps voltam assim que uma rodada `amm_rate` de 6 de 7
+  recentra a pool — a AMM vinculada já exige o nível de
+  estresse para recentrar durante um breaker —, então a
+  pausa dura só enquanto dura o centro velho.
+
+**Recomendação (não é decisão): pausar até uma
+recentragem de nível de estresse.** Isso amarra a pausa
+ao defeito de verdade (um centro que ninguém assina no
+nível normal), e não ao relógio, e reaproveita a regra de
+nível já implementada para a recentragem.
+
+## Se nada disso for decidido
+
+Nada está travado hoje. A gênese da pool continua com
+parâmetros fornecidos por quem chama, sem padrões no
+código, então nenhum valor pode virar o desenho em
+silêncio por ter sido digitado primeiro; a emulação, o
+roteador e as rolagens WP6 na cadeia (devidas nos
+vencimentos de 2026-12-22) não são afetados. As decisões
+só travam no lançamento da pool da Fase 2: uma pool de
+verdade não abre sem um A, uma faixa, uma divisão de
+taxas e uma regra de breaker para swaps. Decidir depois,
+com volume de lançamento e comportamento do oráculo
+observados, é uma escolha legítima — o custo é só que os
+parâmetros de gênese então são escolhidos sob pressão de
+lançamento, e não a partir desta grade.
+
+## Limites honestos deste material
+
+Desenhos isolados numa pool ilustrativa, não a divisão de
+reservas da híbrida; uma taxa de oráculo (1.08) e uma
+forma de fluxo tóxico (uma venda única de EUR 400,000);
+cenários de volume são cenários, não previsões; o APR do
+LP é bruto de perdas com fluxo tóxico, custos de
+recentragem e gás; anos até a meta isola a parte da taxa
+de swap como dito acima. Só simulação e desenho: nenhum
+token, nenhuma implantação, nenhum fundo real.
