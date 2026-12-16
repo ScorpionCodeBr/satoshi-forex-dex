@@ -44,6 +44,27 @@
 #   single recipient, so a dealer cannot show different
 #   commitments to different operators through this layer.
 #
+# Resharing readiness (DECISIONS.md section 6, decided
+# 2026-12-15): share resharing/rotation comes AFTER this
+# authenticated transport, never before it. A resharing
+# subshare is exactly as secret as a DKG share -- threshold
+# many intercepted subshares for one recipient rebuild that
+# recipient's new share, and threshold many new shares
+# rebuild the tier secret -- and an unauthenticated channel
+# also lets a man in the middle substitute subshares and
+# commitments so a victim accepts a share of an
+# attacker-chosen polynomial (split view) instead of the
+# pinned group key. The kinds below therefore exist in the
+# transport contract before any resharing protocol does:
+# `reshare_share` is confidential (encrypted to exactly one
+# recipient, refused plaintext or broadcast) and
+# `reshare_commitment` / `reshare_response` are broadcast
+# (refused addressed to one recipient, so a dealer cannot
+# show different commitments to different operators). No
+# resharing protocol is implemented yet; these kinds are
+# the authenticated channel it must run over, and a future
+# resharing module that bypasses them does not load here.
+#
 # Honest limits: this is an envelope layer, not a network -- no
 # sockets, no relay, no liveness, no defence against a relay that
 # simply drops everything (that is an availability failure the
@@ -85,13 +106,14 @@ from .bip340 import (
 MAX_PAYLOAD = 64 * 1024
 BROADCAST = 0
 
-# Kinds whose payload is secret: a DKG private share in plaintext
+# Kinds whose payload is secret: a DKG/resharing private share
 # (or broadcast) would hand the dealer's polynomial to everyone.
-CONFIDENTIAL_KINDS = frozenset({"dkg_share"})
+CONFIDENTIAL_KINDS = frozenset({"dkg_share", "reshare_share"})
 # Kinds the protocol requires to be public: commitments and the
 # complaint round only work if every operator sees the same bytes.
 BROADCAST_KINDS = frozenset(
-    {"dkg_commitment", "dkg_complaint", "dkg_response"})
+    {"dkg_commitment", "dkg_complaint", "dkg_response",
+     "reshare_commitment", "reshare_response"})
 # Kinds that may go to one coordinator/operator or to all.
 DIRECT_KINDS = frozenset(
     {"sign_commitment", "sign_share", "attest_share",

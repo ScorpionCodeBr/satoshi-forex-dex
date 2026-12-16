@@ -301,10 +301,33 @@ class InsuranceTest(unittest.TestCase):
         successor = keeper.stability("vault-2")
         self.assertEqual(successor["checkpoint"], MATURITY)
         self.assertEqual(successor["status"], "open")
-        # No roll fee is routed: fund/unallocated unchanged.
+        # Protocol roll fee (DECISIONS.md section 5): 1 bp of
+        # the successor collateral, user side pays, floor-50%
+        # to the fund and the remainder to the keeper.
+        fee = (result.entry["new_collateral_sats_per_side"]
+               * insurance.ROLL_FEE_BPS // 10_000)
+        self.assertGreater(fee, 0)
+        self.assertEqual(result.entry["roll_fee_bps"], 1)
+        self.assertEqual(result.entry["roll_fee_sats"], fee)
+        self.assertEqual(result.entry["roll_fee_fund_sats"],
+                         fee // 2)
+        self.assertEqual(result.entry["roll_fee_keeper_sats"],
+                         fee - fee // 2)
         self.assertEqual(
             keeper.fund_sats("USD"),
-            keeper.journal[0]["fund_balance_after"])
+            keeper.journal[0]["fund_balance_after"] + fee // 2)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"),
+                         fee - fee // 2)
+        # Conservation: excess-after + fee = gross excess, or
+        # the shortfall lands in the user top-up exactly.
+        gross_excess = result.engine_entry["user_excess_sats"]
+        gross_top_up = result.engine_entry["user_top_up_sats"]
+        self.assertEqual(
+            result.entry["user_excess_after_roll_fee_sats"]
+            + fee,
+            gross_excess
+            + (result.entry["user_top_up_after_roll_fee_sats"]
+               - gross_top_up))
         # The successor accrues on its new collateral, then a
         # redeem settles carried + new payable together.
         more = keeper.accrue("vault-2", MATURITY + 7 * DAY)
@@ -316,6 +339,56 @@ class InsuranceTest(unittest.TestCase):
         self.assertEqual(redeemed.entry["payable_before_sats"],
                          carried + more["amount_sats"])
         self.assertEqual(redeemed.entry["stability_unpaid_sats"], 0)
+
+    def test_roll_fee_charged_at_most_once_per_seven_days(self):
+        # Pure-function ceiling: inside 7 days free, at
+        # exactly 7 days charged again, floor 0 for dust.
+        coll = 10_000_000
+        self.assertEqual(
+            insurance.roll_fee_sats(coll, None, NOW), coll // 10_000)
+        self.assertEqual(
+            insurance.roll_fee_sats(coll, NOW, NOW + 7 * DAY - 1), 0)
+        self.assertEqual(
+            insurance.roll_fee_sats(coll, NOW, NOW + 7 * DAY),
+            coll // 10_000)
+        self.assertEqual(insurance.roll_fee_sats(9_999, None, NOW), 0)
+        # End to end: an early roll one day after a charged
+        # maturity roll pays no second fee; the next maturity
+        # roll charges again. Price +30% triggers early.
+        keeper, _ = minted_keeper()
+        first = keeper.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY)
+        self.assertTrue(first.applied, first.failures)
+        self.assertGreater(first.entry["roll_fee_sats"], 0)
+        fund_after_first = keeper.fund_sats("USD")
+        keeper_after_first = keeper.keeper_claimable_sats("USD")
+        early_at = MATURITY + DAY
+        early = keeper.roll(
+            "vault-2", "vault-3",
+            signed_at(early_at, 117_000 * USD),
+            stress_fired=False, breaker_active=False, now=early_at)
+        self.assertTrue(early.applied, early.failures)
+        self.assertEqual(early.entry["roll_fee_bps"], 0)
+        self.assertEqual(early.entry["roll_fee_sats"], 0)
+        self.assertEqual(keeper.fund_sats("USD"), fund_after_first)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"),
+                         keeper_after_first)
+        # Successor maturity is early_at + 7 days, which is
+        # also >= 7 days after the charged roll: charged.
+        again_at = early_at + 7 * DAY
+        again = keeper.roll(
+            "vault-3", "vault-4", signed_at(again_at, 117_000 * USD),
+            stress_fired=False, breaker_active=False, now=again_at)
+        self.assertTrue(again.applied, again.failures)
+        self.assertGreater(again.entry["roll_fee_sats"], 0)
+        # Journal replay recomputes every fee exactly.
+        loaded = insurance.InsuranceKeeper.from_dict(keeper.to_dict())
+        self.assertEqual(loaded.balances("USD"),
+                         keeper.balances("USD"))
+        self.assertEqual(loaded.journal, keeper.journal)
 
     def test_draw_covered_uncovered_and_count(self):
         keeper, _ = minted_keeper()

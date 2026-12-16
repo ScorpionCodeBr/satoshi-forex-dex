@@ -43,10 +43,12 @@
 #   excess credited back to that side, so old total + top-ups
 #   = new total + excesses exactly and no satoshi appears or
 #   vanishes silently. Supply is unchanged (continuation, no
-#   burn/reissue). Whether a roll charges redeem+mint fees is
-#   still an open Phase 2 decision (lifecycle.py), so both
-#   legs' would-be fees are recorded and neither is charged;
-#   the top-up math uses the gross CET shares, matching WP6.
+#   burn/reissue). A roll does not re-charge the redeem+mint
+#   legs (DECISIONS.md section 5): both would-be fees are
+#   recorded for scale and neither is charged here; the
+#   1 bp protocol roll fee is charged/routed by the
+#   insurance keeper, and this top-up math uses the gross
+#   CET shares, matching WP6.
 #   During a breaker a roll follows the settlement rule
 #   (stress tier required); it issues no new supply, so the
 #   mint pause is not applied to the reopening leg -- recorded
@@ -85,8 +87,9 @@
 # consensus or persistence discipline (to_dict/from_dict is the
 # serialization boundary). Fees accrue to a recorded fee balance
 # with no recipient split (the LP/HP split is an open Phase 2
-# decision, as lifecycle.py already states), and roll fees are
-# recorded would-be only until that decision lands. Top-ups and
+# decision, as lifecycle.py already states); the protocol
+# roll fee (DECISIONS.md section 5) is the insurance
+# keeper's charge, not this engine's. Top-ups and
 # excesses are ledger numbers: no party is proven to have paid
 # a top-up, and no CET/roll transaction is built (WP6's on-chain
 # roll is the Phase 1 path). Forwards and the AMM are not here.

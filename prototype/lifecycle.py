@@ -32,9 +32,11 @@
 # signing. The CET payout itself is unchanged -- it is the split a
 # DLC would enforce on chain; the fee is a separate leg. Who
 # receives the fee (LP/HP split) is a Phase 2 decision and is not
-# allocated here. Whether a roll charges redeem+mint fees is
-# likewise open: a roll records both legs' would-be fees, but its
-# top-up math uses the gross CET shares, matching the WP6 figure.
+# allocated here. A roll does not re-charge redeem+mint fees
+# (DECISIONS.md section 5: the Phase 2 protocol roll fee is
+# 1 bp, charged by the insurance keeper, not here): a roll
+# records both legs' would-be fees, but its top-up math uses
+# the gross CET shares, matching the WP6 figure.
 #
 # Party keys are validated at mint: each must be a real compressed
 # secp256k1 point (prefix 0x02/0x03, x < p, x^3+7 a quadratic

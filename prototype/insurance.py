@@ -31,9 +31,23 @@
 # - The other 50% of mint/redeem fees has no decided
 #   recipient (the open Phase 2 split engine.py records), so
 #   it is recorded as unallocated and no recipient is
-#   invented. AMM swap fees and roll fees are NOT routed to
-#   the fund: the whitepaper does not say so, and roll fees
-#   remain the engine's would-be-only records.
+#   invented. AMM swap fees are NOT routed to the fund.
+# - Protocol roll fee (DECISIONS.md section 5, decided
+#   2026-12-15): 1 bp of the successor collateral per side,
+#   paid by the user side, split floor-50% to that
+#   currency's insurance fund and the remainder to the
+#   keeper that executed the roll (keeper_claimable).
+#   Charged at most once per 7 days per vault lineage, so
+#   early rolls inside the interval are free and the
+#   annualised ceiling is 52 bps of notional; the floor is
+#   0 sats (floor rounding, dust vaults pay nothing, no
+#   minimum). It is NOT the would-be redeem+mint legs the
+#   engine records (10+10 bps per roll would cost the
+#   holder ~10.43%/yr at 52 rolls/yr), and it is not the
+#   L1 roll transaction fee, which stays a separate
+#   on-chain cost. Collection is from the user side's
+#   roll excess first, then as an added user top-up; the
+#   HP leg and the successor collateral are untouched.
 #
 # Mechanics:
 # - mint delegates to engine.mint; iff it applies, the
@@ -63,8 +77,11 @@
 #   engine.roll; iff it applies, the payable carries to the
 #   successor vault (continuation, the same choice the
 #   engine makes for supply: no burn/reissue, and here no
-#   settlement from the roll excess). The successor accrues
-#   on its new collateral from its created_at.
+#   stability settlement from the roll excess) and the
+#   protocol roll fee above is charged and routed. The
+#   successor accrues on its new collateral from its
+#   created_at and inherits the lineage's last-charged
+#   timestamp for the once-per-7-days ceiling.
 # - draw(currency, shortfall_sats) pays covered =
 #   min(that currency's fund balance, shortfall) from that
 #   currency's fund only; uncovered is recorded (the
@@ -154,7 +171,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 import engine  # noqa: E402
 import lifecycle  # noqa: E402
 
-INSURANCE_VERSION = 1
+INSURANCE_VERSION = 2
 INSURANCE_KIND = "sfd_insurance"
 GENESIS_PREV_HASH = "0" * 64
 _ENTRY_DOMAIN = b"sfd-insurance-v1\n"
@@ -166,6 +183,10 @@ STABILITY_FUND_PERCENT = 20      # 20% of the stability fee
 STABILITY_MIN_BPS = 100          # 1% APY
 STABILITY_MAX_BPS = 800          # 8% APY
 STABILITY_DEFAULT_BPS = 300      # 3% APY default
+# DECISIONS.md section 5 (protocol roll fee).
+ROLL_FEE_BPS = 1                 # 0.01% of successor collateral
+ROLL_FEE_FUND_PERCENT = 50       # remainder: executing keeper
+ROLL_FEE_MIN_INTERVAL_SECONDS = 604_800  # at most 1 charge / 7d
 SECONDS_PER_YEAR = 365 * 86_400
 
 _MINT_FEE_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
@@ -197,6 +218,13 @@ _ROLL_CARRY_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "engine_journal_seq", "booking_seq",
                       "payable_carried_sats",
                       "new_collateral_sats_per_side",
+                      "roll_fee_bps", "roll_fee_sats",
+                      "roll_fee_fund_sats",
+                      "roll_fee_keeper_sats",
+                      "user_excess_after_roll_fee_sats",
+                      "user_top_up_after_roll_fee_sats",
+                      "fund_balance_after",
+                      "keeper_claimable_balance_after",
                       "checkpoint_after", "entry_hash"}
 _DRAW_FIELDS = {"seq", "prev_hash", "kind", "currency",
                 "shortfall_sats", "covered_sats",
@@ -246,6 +274,24 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def roll_fee_sats(new_collateral_sats_per_side,
+                  last_charged_at, now):
+    """Protocol roll fee for one roll (DECISIONS.md sec. 5).
+
+    1 bp of the successor collateral, floor-rounded (floor
+    0 sats), and 0 when this lineage was already charged
+    inside the last 7 days -- the ceiling that keeps
+    crisis-frequency early rolls from compounding the fee
+    past 52 bps/year. Pure function of recorded inputs so
+    journal replay recomputes it exactly."""
+    if last_charged_at is not None \
+            and now - last_charged_at \
+            < ROLL_FEE_MIN_INTERVAL_SECONDS:
+        return 0
+    return (new_collateral_sats_per_side * ROLL_FEE_BPS
+            // 10_000)
+
+
 def stability_fee_sats(collateral_sats_per_side, rate_bps,
                        elapsed_seconds):
     """Floor stability fee for one accrual interval (header)."""
@@ -273,7 +319,8 @@ class InsuranceKeeper:
         # the start so reporting never invents a fund lazily.
         self._balances = {
             currency: {"fund_sats": 0, "unallocated_sats": 0,
-                       "hp_claimable_sats": 0, "draws": 0,
+                       "hp_claimable_sats": 0,
+                       "keeper_claimable_sats": 0, "draws": 0,
                        "drawn_sats": 0, "uncovered_sats": 0,
                        "stability_unpaid_sats": 0}
             for currency in lifecycle.CURRENCIES}
@@ -308,6 +355,11 @@ class InsuranceKeeper:
 
     def hp_claimable_sats(self, currency):
         return self._require_currency(currency)["hp_claimable_sats"]
+
+    def keeper_claimable_sats(self, currency):
+        """Roll-fee remainder owed to executing keepers."""
+        return self._require_currency(
+            currency)["keeper_claimable_sats"]
 
     def draw_count(self, currency):
         """Draws against this currency's fund (Phase 4 pauses
@@ -481,7 +533,8 @@ class InsuranceKeeper:
             "collateral_sats_per_side":
                 engine_entry["collateral_sats_per_side"],
             "checkpoint": engine_entry["created_at"],
-            "payable_sats": 0, "status": "open"}
+            "payable_sats": 0, "status": "open",
+            "last_roll_fee_at": None}
         return entry
 
     def _apply_accrual(self, vault_id, now, rate_bps):
@@ -571,6 +624,19 @@ class InsuranceKeeper:
                 f"successor vault {successor!r} is already "
                 "tracked; its payable was already carried")
         carried = state["payable_sats"]
+        # Protocol roll fee (DECISIONS.md section 5): user
+        # side pays, from its roll excess first, then as an
+        # added top-up; split fund / executing keeper.
+        fee = roll_fee_sats(
+            engine_entry["new_collateral_sats_per_side"],
+            state.get("last_roll_fee_at"),
+            engine_entry["created_at"])
+        fund = fee * ROLL_FEE_FUND_PERCENT // 100
+        keeper_share = fee - fund
+        balances = self._balances[currency]
+        balances["fund_sats"] += fund
+        balances["keeper_claimable_sats"] += keeper_share
+        excess = engine_entry["user_excess_sats"]
         entry = self._append({
             "kind": "roll_carry", "vault_id": vault_id,
             "successor_vault_id": successor, "currency": currency,
@@ -579,7 +645,21 @@ class InsuranceKeeper:
             "payable_carried_sats": carried,
             "new_collateral_sats_per_side":
                 engine_entry["new_collateral_sats_per_side"],
+            "roll_fee_bps": ROLL_FEE_BPS if fee else 0,
+            "roll_fee_sats": fee,
+            "roll_fee_fund_sats": fund,
+            "roll_fee_keeper_sats": keeper_share,
+            "user_excess_after_roll_fee_sats":
+                max(0, excess - fee),
+            "user_top_up_after_roll_fee_sats":
+                engine_entry["user_top_up_sats"]
+                + max(0, fee - excess),
+            "fund_balance_after": balances["fund_sats"],
+            "keeper_claimable_balance_after":
+                balances["keeper_claimable_sats"],
             "checkpoint_after": engine_entry["created_at"]})
+        last_charged = engine_entry["created_at"] if fee \
+            else state.get("last_roll_fee_at")
         state["status"] = "rolled"
         state["payable_sats"] = 0
         self._vaults[successor] = {
@@ -587,7 +667,8 @@ class InsuranceKeeper:
             "collateral_sats_per_side":
                 engine_entry["new_collateral_sats_per_side"],
             "checkpoint": engine_entry["created_at"],
-            "payable_sats": carried, "status": "open"}
+            "payable_sats": carried, "status": "open",
+            "last_roll_fee_at": last_charged}
         return entry
 
     def _apply_draw(self, currency, shortfall_sats):

@@ -158,8 +158,18 @@ class ComposedTest(unittest.TestCase):
         self.assertEqual(keeper.payable_sats("vault-1#r1"), carried)
         self.assertEqual(
             keeper.stability("vault-1#r1")["checkpoint"], roll_at)
-        # No roll fee is routed; supply is unchanged.
-        self.assertEqual(keeper.fund_sats("USD"), mint_fee // 2)
+        # Protocol roll fee (DECISIONS.md section 5) routed
+        # through the composed auto-roll: 1 bp of successor
+        # collateral, floor-50% fund / remainder keeper;
+        # supply is unchanged.
+        roll_fee = (lifecycle.collateral_sats(TRIGGER, MINT_CENTS)
+                    // 10_000)
+        self.assertGreater(roll_fee, 0)
+        self.assertEqual(keeper.fund_sats("USD"),
+                         mint_fee // 2 + roll_fee // 2)
+        self.assertEqual(
+            keeper.balances("USD")["keeper_claimable_sats"],
+            roll_fee - roll_fee // 2)
         self.assertEqual(keeper.engine.supply_cents("USD"),
                          MINT_CENTS)
         self.assertEqual(
@@ -191,7 +201,8 @@ class ComposedTest(unittest.TestCase):
         redeem_fee = redeemed.engine_entry["redeem_fee_sats"]
         self.assertEqual(
             keeper.fund_sats("USD"),
-            mint_fee // 2 + redeem_fee // 2 + payable // 5)
+            mint_fee // 2 + roll_fee // 2
+            + redeem_fee // 2 + payable // 5)
         self.assertEqual(keeper.hp_claimable_sats("USD"),
                          payable - payable // 5)
         self.assertEqual(keeper.engine.supply_cents("USD"), 0)

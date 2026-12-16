@@ -81,6 +81,45 @@ class TransportTest(unittest.TestCase):
         with self.assertRaises(transport.TransportError):
             inbox(2).receive(env)
 
+    def test_reshare_kinds_require_authenticated_transport(self):
+        # DECISIONS.md section 6: resharing runs over this
+        # transport or not at all. Subshares are confidential
+        # (one recipient, encrypted), commitments/responses
+        # are broadcast (same bytes to every operator).
+        subshare = (987654321).to_bytes(32, "big")
+        env = sender(1).send("reshare_share", 2, subshare, phase=2)
+        self.assertNotIn(subshare.hex(), json.dumps(env))
+        self.assertEqual(inbox(2).receive(env)["payload"], subshare)
+        with self.assertRaises(transport.TransportError):
+            inbox(3).receive(copy.deepcopy(env))
+        s = sender(1)
+        with self.assertRaises(transport.TransportError):
+            s.send("reshare_share", transport.BROADCAST, subshare)
+        for kind in ("reshare_commitment", "reshare_response"):
+            with self.assertRaises(transport.TransportError):
+                s.send(kind, 2, b"shown to one operator only")
+            ok = sender(1).send(kind, transport.BROADCAST, b"c")
+            self.assertEqual(inbox(2).receive(ok)["payload"], b"c")
+        # MITM substitution: relay rewrites the subshare
+        # envelope payload -- signature/MAC refuse it, so the
+        # victim cannot be made to accept an attacker share.
+        forged = copy.deepcopy(env)
+        forged["payload"] = (b"\x00" * 32).hex()
+        with self.assertRaises(transport.TransportError):
+            inbox(2).receive(forged)
+        # Hand-crafted plaintext reshare_share, even signed by
+        # the real sender, fails the inbox kind/flag gate.
+        plain = sender(1).send("reshare_share", 2, subshare)
+        plain["confidential"] = False
+        plain["ephemeral"] = plain["nonce"] = plain["mac"] = None
+        plain["payload"] = subshare.hex()
+        plain["sig"] = schnorr_sign(
+            SECRETS[1],
+            hashlib.sha256(transport._header_bytes(plain)).digest()
+            ).hex()
+        with self.assertRaises(transport.TransportError):
+            inbox(2).receive(plain)
+
     def test_bad_mac_refused_before_decryption(self):
         env = sender(1).send("dkg_share", 2, b"z" * 32)
         env["mac"] = "00" * 32

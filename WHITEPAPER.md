@@ -1666,11 +1666,15 @@ Fees are identical for every SATX (same as SATD):
 | Redeem | 0.10% |
 | AMM swap | 0.05% |
 | Stability fee to HP | 1–8% APY, default 3%, algorithmic by HP liquidity |
+| Protocol roll fee | 0.01% (1 bp) of successor collateral per roll, paid by the user side, at most once per 7 days per vault lineage; floor-50% to that currency's insurance fund, remainder to the executing keeper (DECISIONS.md §5) |
 | Forward premium | Set by HP competition per maturity (forwards launch in Phase 4) |
 
 For € 10,000 SATEUR over 30 days: mint € 10.00 + stability
 € 24.66 + redeem € 10.00 = **€ 44.66** — the same arithmetic as
-SATD, in euros.
+SATD, in euros. Holding through rolls adds the protocol roll
+fee: 1 bp per roll, at most once per 7 days, i.e. at most
+€ 1.00 per week on € 10,000 (0.52%/yr ceiling) — not the
+0.10% mint/redeem legs, which a roll does not re-charge.
 
 Insurance is **per currency**, not pooled across currencies: each SATX
 has its own fund targeting 5% of that currency's supply, held in BTC
@@ -1694,6 +1698,7 @@ advance, never socialized across currencies.
 | Mint / redeem fee | 0.10% each |
 | AMM swap fee | 0.05% |
 | Stability fee | 1–8% APY, default 3% |
+| Protocol roll fee | 1 bp of successor collateral, user side pays, ≤1 charge / 7 days / lineage, 50% insurance fund / 50% executing keeper |
 | Insurance target | 5% of that currency's supply |
 | Forced-exit window | 7 days |
 | Supply caps (phased, per currency) | US$ 100k equiv. → US$ 1M → US$ 10M (see §10) |
