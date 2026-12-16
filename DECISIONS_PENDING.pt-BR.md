@@ -340,8 +340,24 @@ do saldo recusam inteiros -- nunca pagamento parcial,
 nenhum registro de descoberto/haircut em espécie
 inventado -- e um saque em bypass falha no replay do
 composed; como o `draw`, registra o ato e não inventa
-autorização nem prova de shortfall). O que continua
-fatias nomeadas posteriores: converter os centavos em
+autorização nem prova de shortfall). A fatia do seguro da
+metade sem destinação das taxas de mint/redeem agora
+também pode ser reivindicada para o próprio fundo
+(`claim_unallocated_insurance` do `insurance.py`, exposto
+pelo `composed.py` registrado por fatia como o `draw`: a
+divisão decidida 80/20/0 da metade sem destinação
+acumulada já creditada menos o total já reivindicado,
+sats dos dois lados e o fundo como destinatário, então
+nenhum preço, política ou autorização de quem chama é
+inventado e quem chama não recebe nada; claims de moeda
+desconhecida e com nada a reivindicar recusam inteiros,
+um claim em bypass falha no replay do composed, e o
+claim não trava na meta de 5% -- reabrir a divisão na
+meta é governança). O que continua
+fatias nomeadas posteriores: a fatia do LP da metade sem
+destinação (continua sem pagamento -- o destinatário
+para fluxo que nunca usou a pool continua a objeção em
+aberto); converter os centavos em
 espécie para sats ou contá-los para cobertura/meta (as
 unidades diferem, nenhum preço nem política
 inventados); um pagamento do protocolo só se um

@@ -1972,6 +1972,71 @@ escala (verificado no `simulate.py`); só os valores mudam.
   23 + 19 + 17 + 34 + 14 + 15 + 27 + 12 + 12 + 26 + 18
   = 235 testes) e `simulate.py` sai com 0.
 
+
+- Claim do seguro da metade sem destinação da Fase 2
+  (2026-12-16): a fatia do seguro da metade sem
+  destinação das taxas de mint/redeem -- decidida
+  80/20/0 (DECISIONS.md seção 8), mas até agora só
+  contabilidade -- agora pode ser reivindicada para o
+  próprio fundo, enquanto as rolagens WP6 na cadeia
+  esperam o vencimento de 2026-12-22. O destinatário é
+  o fundo e a unidade é sats dos dois lados, então
+  nenhum preço, política ou autorização de quem chama
+  é inventado (quem chama não recebe nada, como no
+  `claim_insurance_fees` da pool). O
+  `claim_unallocated_insurance(currency)` do
+  `insurance.py` move exatamente a fatia em aberto: a
+  divisão decidida (`amm.split_fee_amount`, 20% mais o
+  resto de arredondamento) da metade sem destinação
+  acumulada já creditada (`unallocated_credited_sats`,
+  derivada pelo replay dos roteamentos de mint/redeem,
+  então journals antigos carregam sem mudanças) menos
+  o total já reivindicado
+  (`unallocated_insurance_claimed_sats`); um claim
+  depois de mais taxas paga só o incremento, o saldo
+  sem destinação cai e o fundo sobe nos mesmos sats, e
+  o `unallocated_split_sats` agora reporta a alocação
+  em aberto somando exatamente o saldo sem destinação
+  (idêntico ao de antes enquanto nada é reivindicado).
+  Claims de moeda desconhecida e com nada a reivindicar
+  (sem taxas ainda, ou um segundo claim sem taxas
+  novas) recusam inteiros, sem alterar nem registrar
+  nada. Os claims são registrados como entradas
+  `unallocated_insurance_claim` que o replay recalcula,
+  então um valor/saldo forjado -- e um claim gravado
+  quando nada há a reivindicar -- falha mesmo com
+  hashes recalculados. O `composed.py` expõe
+  `claim_unallocated_insurance` registrado por fatia
+  como o `draw`/`draw_in_kind` (além dos acessores
+  `unallocated_insurance_claimable_sats` e
+  `keeper_claimable_sats`), então um claim em bypass
+  direto no objeto do seguro falha na carga do
+  composed. O claim não trava na meta de 5%: ele só
+  move uma fatia já alocada, e reabrir a divisão na
+  meta (seção 8) é governança. Limites honestos: a
+  fatia do LP da metade sem destinação continua sem
+  pagamento -- o destinatário para fluxo que nunca
+  usou a pool continua a objeção em aberto; a fatia do
+  protocolo continua 0% decidida, sem mecanismo; quem
+  dispara o claim em produção (cadência e pagamento do
+  keeper) não está especificado; emulação em um
+  processo, sem rollup/token/dinheiro real. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada), a cadência de recentragem do amm_rate e
+  quem paga o keeper, a fatia do LP da metade sem
+  destinação, a política de conversão/contagem em
+  espécie para cobertura, o pagamento do protocolo se
+  um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de
+  2026-12-22. 11 novos testes (7 insurance,
+  4 composed); suítes amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params passam (18 + 23 + 19 + 17 + 34 + 14 + 19
+  + 27 + 12 + 12 + 33 + 18 = 246 testes) e o
+  `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

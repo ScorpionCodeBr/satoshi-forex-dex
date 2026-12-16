@@ -36,11 +36,19 @@
 #   is reopened. The
 #   journal keeps recording that half as the unallocated
 #   balance (the evidence format does not change);
-#   unallocated_split_sats allocates it, exact sum, via
-#   amm.split_fee_amount. Allocation is accounting: no
-#   claim payout is designed, and the LP claim here is on
-#   fees from flow that never used the pool -- recorded as
-#   decided, with the adversarial objection in section 7.
+#   unallocated_split_sats allocates the outstanding
+#   balance, exact sum, via amm.split_fee_amount on the
+#   cumulative credited half. The insurance slice (20%
+#   plus rounding remainder) is claimable into the fund
+#   itself by claim_unallocated_insurance below -- sats
+#   on both sides and the fund is the recipient, so no
+#   price, policy or caller authorization is invented
+#   (the caller receives nothing, like the pool's
+#   claim_insurance_fees). The LP slice is still only an
+#   accounting claim, and it is on fees from flow that
+#   never used the pool -- recorded as decided, with the
+#   adversarial objection in section 7; who its recipient
+#   is remains the open objection (honest limits).
 #   AMM swap fees are NOT routed to the fund here; the pool
 #   allocates its own insurance claim in amm.py and pays
 #   it out in kind on claim_insurance_fees; that payout is
@@ -145,11 +153,28 @@
 #   invents no authorization or shortfall proof: who may
 #   draw in kind and what event proves the shortfall are
 #   the same open governance questions as for draw().
+# - claim_unallocated_insurance(currency) moves exactly
+#   the outstanding insurance slice of the unallocated
+#   half into that currency's fund: claimable =
+#   split(cumulative unallocated ever credited) insurance
+#   minus cumulative already claimed, so a claim after
+#   more mint/redeem fees pays only the increment and
+#   the rounding remainder accrues to the fund exactly
+#   as amm.split_fee_amount allocates it. unallocated
+#   falls and fund_sats rises by the same sats (exact
+#   conservation); the caller receives nothing. An
+#   unknown currency or a zero claimable (no fees yet, or
+#   a second claim with no new fees) refuses whole,
+#   mutating and journaling nothing. The claim does not
+#   check the 5% target: it only moves a slice already
+#   allocated by the decided split, and reopening that
+#   split at the target (section 8) is governance, not
+#   something a claim decides (honest limits).
 # - Reporting is per currency: fund, in-kind balance,
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
-#   unallocated (with its
-#   decided-split allocation) and
+#   unallocated (with its outstanding decided-split
+#   allocation and claimable insurance slice) and
 #   HP-claimable sats, draw count, target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
 #   of supply value; the 5% target is 500 bps).
@@ -176,13 +201,14 @@
 # nothing; a rejected mint routes nothing.
 #
 # The journal is self-contained evidence like the engine's:
-# every fee routing, accrual, settlement, carry and draw is
+# every fee routing, accrual, settlement, carry, draw and
+# unallocated-insurance claim is
 # hash-chained with its amounts, balances after, and the
 # engine journal seq it consumed. from_dict loads the engine
 # strictly (its loader re-judges every booking and
 # recomputes every amount), replays this journal recomputing
-# every split, accrual, settlement, carry and draw from the
-# consumed engine entries and the keeper state at that
+# every split, accrual, settlement, carry, draw and claim
+# from the consumed engine entries and the keeper state at that
 # point, and requires every applied engine mint, redeem and
 # roll entry to be consumed exactly once, in engine order --
 # a mint/redeem/roll made by bypassing the keeper, a forged
@@ -207,10 +233,18 @@
 #   conversion to sats and no coverage/target counting is
 #   designed (either needs a price or a policy nobody has
 #   decided), so in-kind cents sit segregated per currency
-#   until that slice exists. The unallocated 50% of
-# mint/redeem fees is allocated 80/20/0 by DECISIONS.md
-# section 8 as accounting claims; paying those claims out
-# is not designed.
+#   until that slice exists. Of the unallocated 50% of
+# mint/redeem fees, allocated 80/20/0 by DECISIONS.md
+# section 8, only the insurance slice is paid out (into
+# the fund itself, above); the LP slice is still not
+# paid out -- the recipient for flow that never used the
+# pool remains the open objection -- and the protocol
+# slice is 0% decided with no mechanism. Who triggers
+# the unallocated-insurance claim in production (keeper
+# cadence and pay) is unspecified, and the claim does not
+# gate on the 5% target: the split reopens at the target
+# per section 8, and that reopening is governance; the
+# claim only moves the slice already allocated.
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine
 # between them, routes every auto-roll through this keeper's
@@ -307,13 +341,19 @@ _IN_KIND_DRAW_FIELDS = {"seq", "prev_hash", "kind",
                         "currency", "amount_cents",
                         "in_kind_balance_after",
                         "in_kind_drawn_after", "entry_hash"}
+_UNALLOCATED_INSURANCE_CLAIM_FIELDS = {
+    "seq", "prev_hash", "kind", "currency", "amount_sats",
+    "insurance_allocation_sats", "unallocated_balance_after",
+    "fund_balance_after", "entry_hash"}
 _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "accrual": _ACCRUAL_FIELDS,
            "redeem": _REDEEM_FIELDS,
            "roll_carry": _ROLL_CARRY_FIELDS,
            "draw": _DRAW_FIELDS,
            "in_kind_credit": _IN_KIND_CREDIT_FIELDS,
-           "in_kind_draw": _IN_KIND_DRAW_FIELDS}
+           "in_kind_draw": _IN_KIND_DRAW_FIELDS,
+           "unallocated_insurance_claim":
+               _UNALLOCATED_INSURANCE_CLAIM_FIELDS}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
              "roll_carry": "roll"}
@@ -404,7 +444,9 @@ class InsuranceKeeper:
                        "stability_unpaid_sats": 0,
                        "in_kind_cents": 0,
                        "in_kind_credited_cents": 0,
-                       "in_kind_drawn_cents": 0}
+                       "in_kind_drawn_cents": 0,
+                       "unallocated_credited_sats": 0,
+                       "unallocated_insurance_claimed_sats": 0}
             for currency in lifecycle.CURRENCIES}
 
     @property
@@ -455,13 +497,39 @@ class InsuranceKeeper:
     def unallocated_sats(self, currency):
         return self._require_currency(currency)["unallocated_sats"]
 
+    def unallocated_insurance_claimable_sats(self, currency):
+        """Insurance slice of the unallocated half not yet
+        claimed into the fund (header): the decided split
+        (DECISIONS.md section 8; amm.split_fee_amount) of
+        the cumulative unallocated half ever credited,
+        minus the cumulative already claimed."""
+        balances = self._require_currency(currency)
+        allocation = amm.split_fee_amount(
+            balances["unallocated_credited_sats"])
+        return (allocation["insurance"]
+                - balances["unallocated_insurance_claimed_sats"])
+
     def unallocated_split_sats(self, currency):
-        """{lp, insurance, protocol} allocation of the
-        unallocated half of mint/redeem fees on the decided
-        split (DECISIONS.md section 7; amm.split_fee_amount,
-        exact sum). Claims only -- no payout designed."""
-        return amm.split_fee_amount(
-            self.unallocated_sats(currency))
+        """{lp, insurance, protocol} OUTSTANDING allocation
+        of the unallocated half of mint/redeem fees on the
+        decided split (DECISIONS.md section 8;
+        amm.split_fee_amount on the cumulative credited
+        half): lp and protocol are their cumulative split
+        amounts, insurance is the still-claimable slice
+        (already-claimed sats have left the unallocated
+        balance for the fund), and the three sum exactly
+        to the current unallocated_sats balance. Identical
+        to splitting the balance while nothing is claimed.
+        The LP slice is a claim only -- no payout designed
+        (header)."""
+        balances = self._require_currency(currency)
+        allocation = amm.split_fee_amount(
+            balances["unallocated_credited_sats"])
+        return {"lp": allocation["lp"],
+                "insurance":
+                    self.unallocated_insurance_claimable_sats(
+                        currency),
+                "protocol": allocation["protocol"]}
 
     def hp_claimable_sats(self, currency):
         return self._require_currency(currency)["hp_claimable_sats"]
@@ -656,6 +724,27 @@ class InsuranceKeeper:
         entry = self._apply_in_kind_draw(currency, amount_cents)
         return copy.deepcopy(entry)
 
+    def claim_unallocated_insurance(self, currency):
+        """Move the outstanding insurance slice of the
+        unallocated half of mint/redeem fees into this
+        currency's fund (header): exactly
+        unallocated_insurance_claimable_sats, sats on both
+        sides, the caller receives nothing, so no price,
+        policy or caller authorization is invented. An
+        unknown currency or a zero claimable (no fees yet,
+        or a second claim with no new fees) raises
+        InsuranceError mutating and journaling nothing.
+        Returns the journal entry."""
+        self._require_currency(currency)
+        if self.unallocated_insurance_claimable_sats(
+                currency) == 0:
+            raise InsuranceError(
+                f"no unallocated insurance slice is claimable "
+                f"for {currency}; refusing the claim whole")
+        entry = self._apply_unallocated_insurance_claim(
+            currency)
+        return copy.deepcopy(entry)
+
     # -- application (shared by live path and replay) ----------------
 
     def _apply_mint_fee(self, engine_entry, currency):
@@ -669,6 +758,7 @@ class InsuranceKeeper:
         balances = self._balances[currency]
         balances["fund_sats"] += fund
         balances["unallocated_sats"] += fee - fund
+        balances["unallocated_credited_sats"] += fee - fund
         entry = self._append({
             "kind": "mint_fee", "vault_id": vault_id,
             "currency": currency,
@@ -739,6 +829,8 @@ class InsuranceKeeper:
         balances = self._balances[currency]
         balances["fund_sats"] += fund_from_fee + fund_from_stability
         balances["unallocated_sats"] += fee - fund_from_fee
+        balances["unallocated_credited_sats"] += \
+            fee - fund_from_fee
         balances["hp_claimable_sats"] += hp_claimable
         balances["stability_unpaid_sats"] += payable - paid
         entry = self._append({
@@ -869,6 +961,31 @@ class InsuranceKeeper:
             "in_kind_balance_after": balances["in_kind_cents"],
             "in_kind_drawn_after":
                 balances["in_kind_drawn_cents"]})
+
+    def _apply_unallocated_insurance_claim(self, currency):
+        balances = self._balances[currency]
+        allocation = amm.split_fee_amount(
+            balances["unallocated_credited_sats"])["insurance"]
+        amount = (allocation
+                  - balances[
+                      "unallocated_insurance_claimed_sats"])
+        if amount == 0:
+            # Shared by live path and replay: a stored claim
+            # when nothing is claimable is one no live
+            # keeper produced, even rechained.
+            raise InsuranceError(
+                f"no unallocated insurance slice is claimable "
+                f"for {currency}")
+        balances["unallocated_sats"] -= amount
+        balances["fund_sats"] += amount
+        balances["unallocated_insurance_claimed_sats"] += amount
+        return self._append({
+            "kind": "unallocated_insurance_claim",
+            "currency": currency, "amount_sats": amount,
+            "insurance_allocation_sats": allocation,
+            "unallocated_balance_after":
+                balances["unallocated_sats"],
+            "fund_balance_after": balances["fund_sats"]})
 
     # -- guards --------------------------------------------------------
 
@@ -1039,8 +1156,8 @@ class InsuranceKeeper:
     def from_dict(cls, data):
         """Strict load (header): engine re-judged by its own
         loader, keeper journal replayed with every split,
-        accrual, settlement, carry and draw recomputed, and
-        every applied engine mint/redeem/roll consumed exactly
+        accrual, settlement, carry, draw and claim
+        recomputed, and every applied engine mint/redeem/roll consumed exactly
         once in engine order. Anything a live keeper could not
         have produced raises InsuranceError."""
         if not isinstance(data, dict) or set(data) != {
@@ -1133,6 +1250,10 @@ class InsuranceKeeper:
                     "positive")
             rebuilt = self._apply_in_kind_draw(
                 entry["currency"], entry["amount_cents"])
+        elif kind == "unallocated_insurance_claim":
+            self._require_currency(entry["currency"])
+            rebuilt = self._apply_unallocated_insurance_claim(
+                entry["currency"])
         elif kind == "draw":
             self._require_currency(entry["currency"])
             if not _is_int(entry["shortfall_sats"]) \

@@ -18,11 +18,14 @@
 # engine, emulated in one process under the
 # only-us-and-code rule, so none bypasses another:
 #
-# - mint, redeem, manual roll, accrue, draw and
-#   draw_in_kind go through the insurance keeper (fees
-#   routed, stability accrued, settled at redeem, carried
-#   at roll, in-kind cents drawn only in the same
-#   currency, exactly as insurance.py defines);
+# - mint, redeem, manual roll, accrue, draw,
+#   draw_in_kind and claim_unallocated_insurance go
+#   through the insurance keeper (fees routed, stability
+#   accrued, settled at redeem, carried at roll, in-kind
+#   cents drawn only in the same currency, and the
+#   insurance slice of the unallocated mint/redeem half
+#   claimed into that currency's fund, exactly as
+#   insurance.py defines);
 # - watch, unwatch and step go through the auto-roll keeper
 #   (due flagging on the +-30% trigger or maturity,
 #   deterministic successor, exactly as autoroll.py
@@ -364,6 +367,10 @@ _BASE_FIELDS = {
     "draw_in_kind": {"seq", "prev_hash", "kind", "currency",
                      "amount_cents", "in_kind_balance_after",
                      "entry_hash"} | _RANGES,
+    "claim_unallocated_insurance": {
+        "seq", "prev_hash", "kind", "currency",
+        "amount_sats", "unallocated_balance_after",
+        "fund_balance_after", "entry_hash"} | _RANGES,
     "pool_open": {"seq", "prev_hash", "kind", "round_hash",
                   "now", "stress_fired", "breaker_active",
                   "cl_base_cents", "cl_quote_cents",
@@ -553,8 +560,8 @@ class ComposedKeeper:
     handed in; + forwards book, when one is handed in) over
     one engine (see header). Open vaults through
     keeper.engine, then mint, watch, unwatch, step,
-    redeem, roll, accrue, draw, draw_in_kind, swap and
-    the forward
+    redeem, roll, accrue, draw, draw_in_kind,
+    claim_unallocated_insurance, swap and the forward
     operations through here so no keeper bypasses
     another."""
 
@@ -820,10 +827,24 @@ class ComposedKeeper:
             self._insurance.unallocated_sats, currency)
 
     def unallocated_split_sats(self, currency):
-        """Decided-split allocation of the unallocated half
-        of mint/redeem fees (DECISIONS.md section 7)."""
+        """Outstanding decided-split allocation of the
+        unallocated half of mint/redeem fees
+        (DECISIONS.md section 8; insurance.py)."""
         return self._report(
             self._insurance.unallocated_split_sats, currency)
+
+    def unallocated_insurance_claimable_sats(self, currency):
+        """Insurance slice of the unallocated half not yet
+        claimed into the fund (insurance.py)."""
+        return self._report(
+            self._insurance
+            .unallocated_insurance_claimable_sats, currency)
+
+    def keeper_claimable_sats(self, currency):
+        """Roll-fee remainder owed to executing keepers
+        (insurance.py)."""
+        return self._report(
+            self._insurance.keeper_claimable_sats, currency)
 
     def hp_claimable_sats(self, currency):
         return self._report(
@@ -1049,6 +1070,29 @@ class ComposedKeeper:
             "amount_cents": amount_cents,
             "in_kind_balance_after":
                 entry["in_kind_balance_after"]})
+        return entry
+
+    def claim_unallocated_insurance(self, currency):
+        """Claim the insurance slice of the unallocated
+        half of mint/redeem fees into this currency's fund
+        (insurance.py claim_unallocated_insurance),
+        journaled here by slice like draw. Refusals --
+        unknown currency, or nothing claimable (no fees
+        yet, or a second claim with no new fees) -- raise
+        ComposedError and mutate and record nothing. The
+        caller receives nothing, so no caller
+        authorization is invented."""
+        before = self._lens()
+        entry = self._call(
+            self._insurance.claim_unallocated_insurance,
+            currency)
+        self._append(before, {
+            "kind": "claim_unallocated_insurance",
+            "currency": currency,
+            "amount_sats": entry["amount_sats"],
+            "unallocated_balance_after":
+                entry["unallocated_balance_after"],
+            "fund_balance_after": entry["fund_balance_after"]})
         return entry
 
     def open_pool(self, rnd, *, stress_fired, breaker_active,
@@ -2321,6 +2365,25 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored draw_in_kind does not match its "
                 "in-kind draw")
+
+    def _check_claim_unallocated_insurance(
+            self, entry, insurance_slice, autoroll_slice,
+            bookings, tracked, watched):
+        self._require_slice_kinds(
+            autoroll_slice, [], "claim_unallocated_insurance")
+        self._require_slice_kinds(
+            insurance_slice, ["unallocated_insurance_claim"],
+            "claim_unallocated_insurance")
+        sub = insurance_slice[0]
+        if sub["currency"] != entry["currency"] \
+                or sub["amount_sats"] != entry["amount_sats"] \
+                or sub["unallocated_balance_after"] \
+                != entry["unallocated_balance_after"] \
+                or sub["fund_balance_after"] \
+                != entry["fund_balance_after"]:
+            raise ComposedError(
+                "stored claim_unallocated_insurance does not "
+                "match its unallocated insurance claim")
 
     def _check_pool_booking(self, entry, bound_bookings):
         seq = entry["booking_seq"]

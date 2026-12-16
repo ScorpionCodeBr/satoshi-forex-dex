@@ -1767,6 +1767,65 @@ sats). The payout math is scale-invariant (verified in
   15 + 27 + 12 + 12 + 26 + 18 = 235 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 unallocated-insurance claim (2026-12-16): the
+  insurance slice of the unallocated half of mint/redeem
+  fees -- decided 80/20/0 (DECISIONS.md section 8) but
+  until now only accounting -- is now claimable into the
+  fund itself, while WP6 on-chain rolls wait for the
+  2026-12-22 maturity. Its recipient is the fund and
+  sats are the unit on both sides, so no price, policy
+  or caller authorization is invented (the caller
+  receives nothing, like the pool's
+  `claim_insurance_fees`). `insurance.py`
+  `claim_unallocated_insurance(currency)` moves exactly
+  the outstanding slice: the decided split
+  (`amm.split_fee_amount`, 20% plus rounding remainder)
+  of the cumulative unallocated half ever credited
+  (`unallocated_credited_sats`, derived by replay from
+  the mint/redeem routings, so old journals load
+  unchanged) minus the cumulative already claimed
+  (`unallocated_insurance_claimed_sats`); a claim after
+  more fees pays only the increment, unallocated falls
+  and the fund rises by the same sats, and
+  `unallocated_split_sats` now reports the outstanding
+  allocation summing exactly to the unallocated balance
+  (identical to before while nothing is claimed).
+  Unknown-currency and zero-claimable claims (no fees
+  yet, or a second claim with no new fees) refuse
+  whole, mutating and journaling nothing. Claims
+  journal as `unallocated_insurance_claim` entries
+  replay recomputes, so a forged amount/balance -- and
+  a stored claim when nothing is claimable -- fails
+  even with hashes recomputed. `composed.py` exposes
+  `claim_unallocated_insurance` journaled by slice like
+  `draw`/`draw_in_kind` (plus the
+  `unallocated_insurance_claimable_sats` and
+  `keeper_claimable_sats` accessors), so a bypass claim
+  directly on the insurance object fails composed load.
+  The claim does not gate on the 5% target: it only
+  moves a slice already allocated, and reopening the
+  split at the target (section 8) is governance.
+  Honest limits: the LP slice of the unallocated half
+  is still not paid out -- the recipient for flow that
+  never used the pool remains the open objection; the
+  protocol slice stays 0% decided with no mechanism;
+  who triggers the claim in production (keeper cadence
+  and pay) is unspecified; one-process emulation, no
+  rollup/token/real funds. Remaining: the breaker
+  swap-pause decision (owner, not delegated), the
+  amm_rate re-centring cadence and keeper pay, the LP
+  slice of the unallocated half, in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim
+  keeper cadence/pay, and WP6 on-chain rolls at the
+  2026-12-22 maturity. 11 new tests (7 insurance,
+  4 composed); amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  19 + 27 + 12 + 12 + 33 + 18 = 246 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

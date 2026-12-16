@@ -317,8 +317,23 @@ unknown and over-balance draws refuse whole -- never a
 partial payment, no uncovered/haircut recording in kind
 invented -- and a bypass draw fails composed replay;
 like `draw` it records the act and invents no
-authorization or shortfall proof). What remains named
-later slices: converting the in-kind cents into sats or
+authorization or shortfall proof). The insurance slice of
+the unallocated half of mint/redeem fees is now likewise
+claimable into the fund itself (`insurance.py`
+`claim_unallocated_insurance`, exposed by `composed.py`
+journaled by slice like `draw`: the decided 80/20/0 split
+of the cumulative unallocated half ever credited minus
+the cumulative already claimed, sats on both sides and
+the fund the recipient, so no price, policy or caller
+authorization is invented and the caller receives
+nothing; unknown-currency and zero-claimable claims
+refuse whole, a bypass claim fails composed replay, and
+the claim does not gate on the 5% target -- reopening
+the split at the target is governance). What remains named
+later slices: the LP slice of the unallocated half (still
+not paid out -- the recipient for flow that never used
+the pool remains the open objection); converting the
+in-kind cents into sats or
 counting them toward coverage/target (units differ, no
 price or policy invented); a protocol payout
 only if a nonzero protocol budget is decided (the slice
