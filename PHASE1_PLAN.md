@@ -1010,6 +1010,59 @@ sats). The payout math is scale-invariant (verified in
   real replicated board is a post-v1.0 deployment limit.
   Remaining: the fee-split/A/range decisions. 11 new board
   socket tests.
+- Phase 2 paginated board snapshot fetch (2026-12-16): the
+  one-frame cap above meant a board whose snapshot outgrew
+  `MAX_FRAME` could not sync over the socket at all, with
+  chunked/paginated sync the named limit;
+  `board_socket.py` now pages it. The `snapshot_too_large`
+  announcement (entry count and head) is the binding: the
+  client asks for pages with exactly `{"v": 1, "request":
+  "board_snapshot_page", "head": ..., "entries": ...,
+  "start": ...}` (strict field set, bool/float refused,
+  write-shaped shapes refused as before, so still no
+  request can post, alter or roll back the served board),
+  and each answer carries as many whole entries as fit one
+  frame, packed by their actual serialized sizes and never
+  splitting an entry; a single entry that cannot fit one
+  frame is refused by name (`entry_too_large`, unreachable
+  under the production payload/frame caps) instead of
+  truncating or looping. Pages are pinned to the announced
+  head and total: the node serves only while the first
+  `entries` entries still end at that head and never past
+  that prefix, so entries appended honestly mid-fetch do
+  not change the result -- the fetch returns the announced
+  snapshot and the next fetch sees the newer head -- while
+  a head/total naming no prefix of the served board is
+  refused `board_changed` and the whole fetch fails for
+  the caller to retry, never returning a mix of two
+  states. `fetch_snapshot` binds the pages together before
+  returning anything: head/total matching the announcement
+  on every page, roster/context unchanging, each page
+  starting exactly where the previous ended (duplicate,
+  overlapping, missing, out-of-range and no-progress pages
+  refused), contiguous sequence numbers, each entry
+  chaining to its predecessor, and the final entry hashing
+  to the announced head; pages mixed from a fork, a
+  withheld or refused page, or a peer closing mid-fetch
+  fail the whole fetch with the local board unchanged, and
+  reassembly is bounded (`MAX_SNAPSHOT_BYTES`, checked
+  against the announced total before the first page) under
+  the caller's whole-fetch timeout. The reassembled dict
+  is exactly what the one-frame path returns, so
+  `sync_from` re-verifies it whole before applying
+  anything -- no page is ever applied on its own, and
+  small boards keep the original one-frame exchange
+  byte-for-byte. Honest limits: loopback only, no TLS
+  (payloads public by design, fetch metadata and board
+  size visible), a peer can still withhold a page (the
+  fetch fails whole, absence keeps its meaning), serve a
+  stale pinned prefix or a fork (surfacing as evidence on
+  sync), and a peer too old to answer page requests still
+  cannot sync an oversized snapshot; this is not
+  replication, consensus or availability, and a real
+  replicated board is a post-v1.0 deployment limit.
+  Remaining: the fee-split/A/range decisions. 9 new board
+  socket pagination tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

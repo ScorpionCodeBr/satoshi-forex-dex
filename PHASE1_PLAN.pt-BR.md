@@ -1129,6 +1129,65 @@ escala (verificado no `simulate.py`); só os valores mudam.
   disponibilidade, e um quadro real replicado é limite de
   implantação pós-v1.0. Resta: as decisões de divisão de
   taxas/A/faixa. 11 testes novos de socket de quadro.
+- Fase 2 busca paginada de snapshot do quadro
+  (2026-12-16): o teto de um frame acima significava que
+  um quadro cujo snapshot passasse de `MAX_FRAME` não
+  sincronizava pelo socket de jeito nenhum, com
+  sincronização em pedaços/paginada como o limite nomeado;
+  `board_socket.py` agora pagina. O anúncio
+  `snapshot_too_large` (contagem de entradas e cabeça) é o
+  vínculo: o cliente pede páginas com exatamente
+  `{"v": 1, "request": "board_snapshot_page", "head": ...,
+  "entries": ..., "start": ...}` (conjunto de campos
+  estrito, bool/float recusados, formas de escrita
+  recusadas como antes, então nenhum pedido pode postar,
+  alterar ou fazer retroceder o quadro servido), e cada
+  resposta carrega quantas entradas inteiras couberem num
+  frame, empacotadas pelos tamanhos serializados reais e
+  nunca dividindo uma entrada; uma única entrada que não
+  cabe num frame é recusada pelo nome
+  (`entry_too_large`, inalcançável sob os tetos de
+  payload/frame de produção) em vez de truncar ou entrar
+  em laço. As páginas são fixadas na cabeça e no total
+  anunciados: o nó serve só enquanto as primeiras
+  `entries` entradas ainda terminam naquela cabeça e nunca
+  além desse prefixo, então entradas anexadas honestamente
+  no meio da busca não mudam o resultado -- a busca
+  devolve o snapshot anunciado e a próxima busca vê a
+  cabeça mais nova --, enquanto cabeça/total que não
+  nomeia prefixo nenhum do quadro servido é recusado
+  `board_changed` e a busca inteira falha para o chamador
+  tentar de novo, nunca devolvendo uma mistura de dois
+  estados. `fetch_snapshot` vincula as páginas entre si
+  antes de devolver qualquer coisa: cabeça/total batendo
+  com o anúncio em toda página, roster/contexto sem
+  mudar, cada página começando exatamente onde a anterior
+  terminou (páginas duplicadas, sobrepostas, faltantes,
+  fora de faixa e sem progresso recusadas), números de
+  sequência contíguos, cada entrada encadeando na
+  predecessora e a entrada final com hash igual à cabeça
+  anunciada; páginas misturadas de um fork, página retida
+  ou recusada, ou par fechando no meio da busca fazem a
+  busca inteira falhar com o quadro local inalterado, e a
+  remontagem é limitada (`MAX_SNAPSHOT_BYTES`, conferido
+  contra o total anunciado antes da primeira página) sob
+  o timeout de busca inteira do chamador. O dict
+  remontado é exatamente o que o caminho de um frame
+  devolve, então `sync_from` o reverifica inteiro antes
+  de aplicar qualquer coisa -- nenhuma página é aplicada
+  sozinha, e quadros pequenos mantêm a troca original de
+  um frame byte a byte. Limites honestos: só loopback,
+  sem TLS (payloads públicos por desenho, metadados da
+  busca e tamanho do quadro visíveis), um par ainda pode
+  reter uma página (a busca falha inteira, a ausência
+  mantém o significado), servir um prefixo fixado velho
+  ou um fork (aparecendo como prova na sincronização), e
+  um par velho demais para responder pedidos de página
+  ainda não sincroniza snapshot grande demais; isto não é
+  replicação, consenso ou disponibilidade, e um quadro
+  real replicado é limite de implantação pós-v1.0. Resta:
+  as decisões de divisão de taxas/A/faixa. 9 testes novos
+  de paginação de socket de quadro.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
