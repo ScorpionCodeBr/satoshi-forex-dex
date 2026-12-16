@@ -38,9 +38,9 @@
 #   refuse. Nothing is repaired or guessed.
 #
 # Honest limits: this is prototype-grade pure-Python crypto
-# composition, not an audited key store; there is no key
-# rotation and no passphrase -- whoever holds the identity
-# secret and the file holds the shares, exactly as with the
+# composition, not an audited key store; there is no
+# passphrase -- whoever holds the identity secret and the
+# file holds the shares, exactly as with the
 # Phase 1 oracle key file. Snapshot rollback is NOT defended:
 # restoring a backup copy of an older state file revives
 # whatever that snapshot had not yet burned, because no local
@@ -168,6 +168,30 @@ class StateFile:
     @property
     def exists(self):
         return os.path.lexists(self.path)
+
+    def rebind(self, identity_secret, roster_id):
+        """Point future saves at a successor roster/secret.
+
+        Identity-key rotation (tier_operator.py) calls this
+        and immediately saves: that save re-encrypts the
+        snapshot under `identity_secret` with `roster_id`
+        bound in the header AAD, atomically replacing the
+        file, so after it returns the retired identity key
+        no longer opens the state. Until that save, the file
+        on disk still belongs to the old binding; a caller
+        whose save fails rebinds back before doing anything
+        else. This method itself writes nothing.
+        """
+        if not isinstance(identity_secret, (bytes, bytearray)) \
+                or len(identity_secret) != 32:
+            raise OperatorStateError(
+                "identity secret must be 32 bytes")
+        if not isinstance(roster_id, str) \
+                or len(roster_id) != 64 or any(
+                    c not in "0123456789abcdef" for c in roster_id):
+            raise OperatorStateError("roster_id malformed")
+        self._identity_secret = bytes(identity_secret)
+        self.header["roster_id"] = roster_id
 
     def close(self):
         if getattr(self, "_lock_fd", None) is not None:

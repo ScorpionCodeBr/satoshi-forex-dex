@@ -727,6 +727,44 @@ escala (verificado no `simulate.py`); só os valores mudam.
   bizantino, e tudo é apenas emulado em um processo. Resta:
   essa integração e as decisões de divisão de taxas/A/faixa.
   17 testes novos.
+- Fase 2 rotação de identidade integrada ao operador de tier
+  (2026-12-16): `TierOperator.apply_roster_rotation` adota
+  um certificado acima contra o roster fixado aqui, na
+  época de roster exatamente seguinte -- lacuna, replay de
+  certificado já aplicado, certificado adulterado ou de
+  roster estranho é recusado sem nada mudar. Só entre
+  eventos: recusado antes de a chave do tier ser finalizada
+  (antes da cerimônia o roster é uma fixação gênese a
+  escolher, não uma cadeia a estender), com evento ativo e
+  com recompartilhamento aberto, porque toda sessão viva
+  vincula o roster sob o qual começou. Rotacionar este
+  operador exige seu novo segredo de identidade, conferido
+  contra a chave nova do certificado; rotacionar outro
+  operador recusa qualquer segredo fornecido, então nenhum
+  operador guarda o segredo de outro. A troca é um snapshot
+  durável só -- roster gênese, cadeia completa de
+  certificados e época de roster persistem juntos e são
+  reverificados uns contra os outros na carga (certificado
+  removido, gênese substituído ou época/cadeia em desacordo
+  falha ao carregar; snapshots pré-rotação restauram com o
+  roster como gênese) -- o header do arquivo de estado
+  re-vincula ao roster_id sucessor, uma auto-rotação
+  recriptografa o estado sob o novo segredo de identidade
+  de modo que a chave aposentada não o abre mais, e uma
+  falha de save desfaz a troca inteira, vínculo do arquivo
+  incluído. A chave do tier nunca se move: após a rotação o
+  roster sucessor assina e atesta um evento completo,
+  envelopes assinados sob o roster antecessor não replayam
+  para nada, e adoção parcial se rejeita mutuamente na
+  próxima sessão em vez de interoperar em silêncio. Limites
+  honestos herdados: chave antiga comprometida rotaciona
+  para chave de atacante (continuidade, não legitimidade),
+  chave antiga perdida não rotaciona, sem revogação nem
+  mudança de composição, entrega do certificado é
+  endereçada a todos e não acordo sobre a cabeça da cadeia,
+  rollback de snapshot revive estado pré-rotação, e a
+  portadora continua apenas emulada em um processo. Resta:
+  as decisões de divisão de taxas/A/faixa. 6 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

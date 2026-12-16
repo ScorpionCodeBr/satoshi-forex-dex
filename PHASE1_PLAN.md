@@ -642,6 +642,42 @@ sats). The payout math is scale-invariant (verified in
   addressed-to-all, not Byzantine agreement, and everything
   is in-process/emulated only. Remaining: that integration
   and the fee-split/A/range decisions. 17 new tests.
+- Phase 2 identity rotation integrated into the tier
+  operator (2026-12-16): `TierOperator.apply_roster_rotation`
+  adopts one certificate above against the roster pinned
+  here, at exactly the next roster epoch -- a gap, a replay
+  of an applied certificate, a tampered certificate or one
+  for a foreign roster is refused with nothing changed.
+  Between events only: refused before the tier key is
+  finalized (before the ceremony the roster is a genesis pin
+  to choose, not a chain to extend), while an event is
+  active and while a resharing is open, because every live
+  session binds the roster it began under. Rotating this
+  operator requires its new identity secret, checked
+  against the certificate's new key; rotating another
+  operator refuses any supplied secret, so no operator ever
+  holds another's. The swap is one durable snapshot --
+  genesis roster, full certificate chain and roster epoch
+  persist together and are re-verified against each other
+  on load (a dropped certificate, a substituted genesis or
+  an epoch/chain disagreement fails to load; pre-rotation
+  snapshots restore with their roster as genesis) -- the
+  state-file header rebinds to the successor roster_id, a
+  self-rotation re-encrypts the state under the new identity
+  secret so the retired key no longer opens it, and a
+  failed save rolls the whole swap back, state-file binding
+  included. The tier key never moves: after rotation the
+  successor roster signs and attests a full event, envelopes
+  signed under the predecessor roster replay into nothing,
+  and partial adoption cross-rejects at the next session
+  instead of silently interoperating. Honest limits
+  inherited: a compromised old key rotates onto an attacker
+  key (continuity, not legitimacy), a lost old key cannot
+  rotate, no revocation or membership change, certificate
+  delivery is addressed-to-all not agreement on the chain
+  head, snapshot rollback revives a pre-rotation state, and
+  the carrier is still in-process/emulated only. Remaining:
+  the fee-split/A/range decisions. 6 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

@@ -71,7 +71,9 @@
 # simply drops everything (that is an availability failure the
 # protocol must time out on, and FROST is not robust against
 # non-cooperation anyway). Identity keys are long-term and pinned
-# by the roster; key rotation/revocation is not defined yet.
+# by the roster; rotation is roster_rotation.py's certificate
+# (adopted between sessions by tier_operator.py), and revocation
+# is not defined.
 # Encryption is prototype-grade composition of standard parts in
 # pure Python (not constant-time), not an audited Noise/TLS stack;
 # production should replace the carrier with one while keeping

@@ -64,6 +64,27 @@
 #    or restarted resharing consumes its epoch (retry is a new
 #    epoch with fresh delta polynomials); no refresh cadence
 #    or other policy is defined here.
+# 6. Identity-key rotation (between events only): a
+#    roster_rotation.py certificate, verified against the
+#    pinned roster at exactly the next roster epoch, swaps
+#    the roster this operator pins -- and, when the rotated
+#    operator is this one, its identity secret, which the
+#    caller supplies and which must match the certificate's
+#    new key. Refused before the tier key is finalized
+#    (before the ceremony the roster is still a genesis pin
+#    to choose, not a chain to extend), while an event is
+#    active and while a resharing is open, because every
+#    live session binds the roster it began under. The swap
+#    is one durable snapshot: genesis roster, the full
+#    certificate chain and the roster epoch persist together
+#    and are re-verified against each other on load, the
+#    state-file header rebinds to the successor roster_id,
+#    and a self-rotation re-encrypts the state under the new
+#    identity secret, so the retired key no longer opens it.
+#    A failed save rolls the whole swap back. Peers must
+#    adopt the same chain head together: mixed rosters
+#    cross-reject each other's envelopes, a liveness failure,
+#    never a split view that signs.
 #
 # Persistence (operator_state.py): with `state_path` set, the
 # operator's one-shot state -- key share, used event ids and
@@ -109,11 +130,18 @@
 # Joint-Feldman selective-abort bias). Without `state_path`
 # the operator is in-memory only and a restart breaks the
 # one-shot discipline; with it, persistence is prototype-grade
-# (see operator_state.py: no key rotation, snapshot rollback
-# to a backup copy revives unburned state and needs an
-# external anchor in real deployment). The stress tier
-# remains a booking rule, not an L1 lock. Identity keys are
-# long-term with no rotation defined. Resharing inherits
+# (see operator_state.py: snapshot rollback to a backup copy
+# revives unburned state -- including a pre-rotation roster
+# and state encrypted under the retired identity key -- and
+# needs an external anchor in real deployment). The stress
+# tier remains a booking rule, not an L1 lock. Identity-key
+# rotation inherits roster_rotation.py's limits: a
+# compromised old key can rotate onto an attacker key
+# (continuity, not legitimacy), a lost old key cannot rotate
+# and no revocation path is defined, membership changes are
+# refused, and certificate delivery to all operators is
+# addressed-to-all, not agreement on the chain head.
+# Resharing inherits
 # reshare_transport.py's limits: old-share deletion cannot be
 # proven (finalize drops this object's reference; backups and
 # snapshot rollback copies are outside its reach), operators
@@ -133,8 +161,9 @@ import hashlib
 import json
 
 from . import (dkg_transport, frost, operator_state,
-               reshare_transport, threshold_dlc as td, transport)
-from .bip340 import _N, _lift_x
+               reshare_transport, roster_rotation,
+               threshold_dlc as td, transport)
+from .bip340 import _N, _lift_x, pubkey_from_secret
 
 PHASE_SIGN_COMMITMENT = 1
 PHASE_ANNOUNCEMENT_SHARE = 2
@@ -250,17 +279,17 @@ def _transcript_from_snapshot(saved):
     return transcript
 
 
-def _roster_from_snapshot(snapshot):
+def _roster_from_snapshot(snapshot, field="roster"):
     if not isinstance(snapshot, dict) \
-            or not isinstance(snapshot.get("roster"), dict):
-        raise TierOperatorError("state snapshot has no roster")
+            or not isinstance(snapshot.get(field), dict):
+        raise TierOperatorError(f"state snapshot has no {field}")
     try:
         pubkeys = {int(k): bytes.fromhex(v)
-                   for k, v in snapshot["roster"].items()}
+                   for k, v in snapshot[field].items()}
         return transport.Roster(pubkeys)
     except (ValueError, TypeError, transport.TransportError) as exc:
         raise TierOperatorError(
-            f"state snapshot roster invalid: {exc}") from None
+            f"state snapshot {field} invalid: {exc}") from None
 
 
 class _Channel:
@@ -307,6 +336,9 @@ class TierOperator:
                 or isinstance(key_epoch, bool) or key_epoch < 1:
             raise TierOperatorError("key_epoch must be a positive int")
         self.roster = roster
+        self._genesis_roster = roster
+        self._roster_epoch = 0
+        self._roster_chain = []
         self.operator_id = operator_id
         self.tier = tier
         self.threshold = td.TIER_THRESHOLDS[tier]
@@ -449,6 +481,11 @@ class TierOperator:
             "v": 1, "generation": self._generation,
             "roster": {str(i): pub.hex() for i, pub in
                        sorted(self.roster.pubkeys.items())},
+            "genesis_roster": {
+                str(i): pub.hex() for i, pub in
+                sorted(self._genesis_roster.pubkeys.items())},
+            "roster_epoch": self._roster_epoch,
+            "roster_chain": copy.deepcopy(self._roster_chain),
             "operator_id": self.operator_id, "tier": self.tier,
             "key_epoch": self.key_epoch,
             "key": (None if self._key_share is None else {
@@ -465,17 +502,25 @@ class TierOperator:
     def _apply_snapshot(self, snap):
         # Snapshots written before resharing integration carry
         # no sharing-epoch fields; they restore as the original
-        # DKG sharing (epoch 0, no epoch used). A snapshot with
-        # only one of the two fields is malformed, not legacy.
-        legacy = isinstance(snap, dict) and set(snap) == {
-            "v", "generation", "roster", "operator_id", "tier",
-            "key_epoch", "key", "used_event_ids", "event"}
-        if not isinstance(snap, dict) or not (legacy or set(snap) == {
-                "v", "generation", "roster", "operator_id",
+        # DKG sharing (epoch 0, no epoch used). Snapshots
+        # written before roster-rotation integration carry no
+        # genesis/epoch/chain fields; they restore with the
+        # stored roster as genesis at epoch 0. A snapshot with
+        # only some of a group of fields is malformed, not
+        # legacy.
+        base = {"v", "generation", "roster", "operator_id",
                 "tier", "key_epoch", "key", "used_event_ids",
-                "sharing_epoch", "used_reshare_epochs",
-                "event"}) or snap["v"] != 1:
+                "event"}
+        resharing = {"sharing_epoch", "used_reshare_epochs"}
+        rotation = {"genesis_roster", "roster_epoch",
+                    "roster_chain"}
+        shapes = (base, base | resharing, base | rotation,
+                  base | resharing | rotation)
+        if not isinstance(snap, dict) \
+                or set(snap) not in shapes or snap["v"] != 1:
             raise TierOperatorError("state snapshot shape invalid")
+        legacy = "sharing_epoch" not in snap
+        legacy_roster = "roster_chain" not in snap
         if snap["operator_id"] != self.operator_id \
                 or snap["tier"] != self.tier \
                 or snap["key_epoch"] != self.key_epoch \
@@ -490,6 +535,36 @@ class TierOperator:
                 or snap["generation"] < 1:
             raise TierOperatorError("state generation invalid")
         self._generation = snap["generation"]
+        if legacy_roster:
+            self._genesis_roster = self.roster
+            self._roster_epoch = 0
+            self._roster_chain = []
+        else:
+            genesis = _roster_from_snapshot(snap, "genesis_roster")
+            epoch = snap["roster_epoch"]
+            chain = snap["roster_chain"]
+            if sorted(genesis.pubkeys) != list(
+                    range(1, td.PARTICIPANTS + 1)) \
+                    or not isinstance(epoch, int) \
+                    or isinstance(epoch, bool) \
+                    or not isinstance(chain, list) \
+                    or epoch != len(chain):
+                raise TierOperatorError(
+                    "saved roster epoch / chain invalid")
+            try:
+                head = roster_rotation.verify_rotation_chain(
+                    genesis, copy.deepcopy(chain))
+            except roster_rotation.RosterRotationError as exc:
+                raise TierOperatorError(
+                    f"saved roster chain does not verify: {exc}"
+                ) from None
+            if head.roster_id != self.roster.roster_id:
+                raise TierOperatorError(
+                    "saved roster chain head does not match the "
+                    "saved roster")
+            self._genesis_roster = genesis
+            self._roster_epoch = epoch
+            self._roster_chain = copy.deepcopy(chain)
         used = snap["used_event_ids"]
         if not isinstance(used, list) or any(
                 not isinstance(x, str) or not x for x in used) \
@@ -976,6 +1051,139 @@ class TierOperator:
             raise
         self._reshare = None
         return copy.deepcopy(transcript)
+
+    # -- identity-key rotation (between events) ----------------------
+
+    @property
+    def roster_epoch(self):
+        """Epoch of the roster currently pinned: 0 for the
+        genesis roster, else the last applied rotation
+        certificate's epoch. A refused certificate does not
+        move it."""
+        return self._roster_epoch
+
+    def apply_roster_rotation(self, certificate, *,
+                              new_identity_secret=None):
+        """Adopt one identity-key rotation certificate.
+
+        `certificate` is a roster_rotation.RotationCertificate
+        or its dict form, verified against the roster pinned
+        here at exactly the next roster epoch -- a gap, a
+        replay of an applied certificate, or a certificate
+        for a foreign roster is refused with nothing changed.
+        When the rotated operator is this one,
+        `new_identity_secret` is required and must match the
+        certificate's new key; when it is another operator,
+        no secret may be supplied (this operator never holds
+        another's identity secret). Between events only:
+        refused before the tier key is finalized, while an
+        event is active and while a resharing is open,
+        because every live session binds the roster it began
+        under. On success the roster (and, for a
+        self-rotation, the identity secret) swaps in one
+        durable snapshot with the certificate appended to the
+        persisted chain; a failed save rolls the whole swap
+        back, state-file binding included. Returns the new
+        roster epoch. Peers must apply the same certificate
+        before the next session: mixed rosters cross-reject.
+        """
+        self._require_open()
+        if self._key_share is None:
+            raise TierOperatorError(
+                "finalize the tier key before rotating identity "
+                "keys; before the ceremony the roster is a "
+                "genesis pin to choose, not a chain to extend")
+        if self._event is not None:
+            raise TierOperatorError(
+                "an event is active; identity rotation between "
+                "events only, so no live session is stranded "
+                "under a roster it did not begin with -- close "
+                "the event first")
+        if self._reshare is not None:
+            raise TierOperatorError(
+                "a resharing is open; finalize or abort it "
+                "before rotating identity keys, so the run is "
+                "not stranded under a roster it did not begin "
+                "with")
+        try:
+            if isinstance(certificate, dict):
+                certificate = \
+                    roster_rotation.RotationCertificate.from_dict(
+                        certificate)
+            if not isinstance(
+                    certificate,
+                    roster_rotation.RotationCertificate):
+                raise roster_rotation.RosterRotationError(
+                    "certificate is not a rotation certificate")
+            if certificate.epoch != self._roster_epoch + 1:
+                raise roster_rotation.RosterRotationError(
+                    f"rotation epoch {certificate.epoch} is not "
+                    f"the next roster epoch "
+                    f"{self._roster_epoch + 1}; gaps and replays "
+                    "are refused")
+            successor = certificate.verify_against(self.roster)
+        except roster_rotation.RosterRotationError as exc:
+            raise TierOperatorError(str(exc)) from None
+        if sorted(successor.pubkeys) != list(
+                range(1, td.PARTICIPANTS + 1)):
+            raise TierOperatorError(
+                "successor roster ids are not exactly "
+                f"1..{td.PARTICIPANTS}")
+        secret = self._identity_secret
+        if certificate.operator_id == self.operator_id:
+            if not isinstance(new_identity_secret,
+                              (bytes, bytearray)) \
+                    or len(new_identity_secret) != 32:
+                raise TierOperatorError(
+                    "rotating this operator's identity key "
+                    "requires new_identity_secret (32 bytes)")
+            try:
+                new_pubkey = pubkey_from_secret(
+                    bytes(new_identity_secret))
+            except ValueError:
+                raise TierOperatorError(
+                    "new identity secret out of range") from None
+            if new_pubkey != successor.pubkeys[self.operator_id]:
+                raise TierOperatorError(
+                    "new identity secret does not match the "
+                    "certificate's new key for this operator")
+            secret = bytes(new_identity_secret)
+        elif new_identity_secret is not None:
+            raise TierOperatorError(
+                "certificate rotates another operator; refusing "
+                "to hold their identity secret")
+        old = (self.roster, self._identity_secret,
+               self._roster_epoch, self._roster_chain,
+               self._key_dkg)
+        self.roster = successor
+        self._identity_secret = secret
+        self._roster_epoch = certificate.epoch
+        self._roster_chain = self._roster_chain + [
+            certificate.to_dict()]
+        # The finalized key ceremony is inert, but rebuild its
+        # operator under the successor roster so no live
+        # object still pins the retired roster/secret.
+        key_session = transport.session_id(
+            successor, "tier-key-dkg",
+            _canonical({"tier": self.tier,
+                        "key_epoch": self.key_epoch}))
+        self._key_dkg = dkg_transport.DkgOperator(
+            successor, key_session, self.operator_id, secret,
+            self.threshold, coeffs=old[4]._coeffs)
+        try:
+            if self._state_file is not None:
+                self._state_file.rebind(secret,
+                                        successor.roster_id)
+            self._save()
+        except BaseException:
+            (self.roster, self._identity_secret,
+             self._roster_epoch, self._roster_chain,
+             self._key_dkg) = old
+            if self._state_file is not None:
+                self._state_file.rebind(old[1],
+                                        old[0].roster_id)
+            raise
+        return self._roster_epoch
 
     # -- event lifecycle ---------------------------------------------
 

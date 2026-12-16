@@ -58,9 +58,9 @@
 # each other's envelopes instead of silently interoperating --
 # a partial adoption is a liveness failure, not a split view
 # that signs. Rotation takes effect between sessions/events,
-# never mid-event; wiring it into the tier operator (refusing
-# rotation while an event or resharing is open, durable chain
-# head) is the next slice, not this one. Delivering the
+# never mid-event; tier_operator.py wires it in
+# (apply_roster_rotation refuses while an event or resharing
+# is open and persists the chain head durably). Delivering the
 # certificate to all operators is addressed-to-all, not
 # Byzantine agreement: two operators can be shown different
 # chains from the same genesis, and this module cannot tell
