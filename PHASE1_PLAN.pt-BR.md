@@ -1085,6 +1085,50 @@ escala (verificado no `simulate.py`); só os valores mudam.
   replicado é limite de implantação pós-v1.0. Resta: as
   decisões de divisão de taxas/A/faixa. 9 testes novos de
   sincronização de quadro.
+- Fase 2 busca de snapshot do quadro pelo socket carrier
+  (2026-12-16): a sincronização de visão acima ainda
+  deixava a troca de snapshots em si para o chamador
+  carregar snapshots na mão;
+  `prototype/oracle/board_socket.py` é essa busca sobre
+  bytes TCP reais. `BoardSnapshotNode` serve um
+  `BulletinBoard` somente leitura numa porta loopback,
+  reutilizando o enquadramento, os prazos de frame inteiro,
+  o bind só-loopback e o teto de conexões do socket
+  carrier; o único pedido respondido é exatamente
+  `{"v": 1, "request": "board_snapshot"}` (conjunto de
+  campos estrito), qualquer outro -- um pedido em forma de
+  escrita incluído -- recebe um frame de recusa e
+  enquadramento malformado fecha a conexão, então nenhum
+  pedido pode postar, alterar ou fazer retroceder o quadro
+  servido. A resposta carrega `board.snapshot()` num único
+  frame com teto; um snapshot que excederia `MAX_FRAME` é
+  respondido `snapshot_too_large` nomeando a contagem de
+  entradas e a cabeça em vez de truncar (um snapshot
+  parcial falharia na verificação, um prefixo servido
+  pareceria uma visão honesta mais curta), com
+  sincronização em pedaços/paginada como o limite nomeado
+  que levantaria isso, não implementada. `fetch_snapshot`
+  valida a resposta estritamente (conjunto de campos,
+  versão, estado) e levanta erro em snapshot grande demais,
+  recusa, lixo, timeout ou par inalcançável;
+  `sync_board_from` é busca mais `sync_from`, então toda
+  garantia acima vale inalterada -- roster/contexto errado
+  recusado por inteiro, fast-forward só num prefixo exato,
+  visões idêntica e de par atrasado são no-op sem
+  retrocesso, um par em fork levanta `ForkError` com prova
+  verificável e o quadro local inalterado, e uma extensão
+  honesta ainda sincroniza depois de um fork recusado.
+  Limites honestos: só loopback, sem TLS (payloads do
+  quadro são públicos por desenho, mas quem buscou qual
+  quadro e quando fica visível no fio), o teto de tamanho
+  de um frame sem paginação, e um par ainda pode reter o
+  próprio snapshot (a ausência mantém o significado
+  existente), servir uma visão velha ou servir um fork --
+  o fork aparece como prova na sincronização, a retenção
+  segue como ausência; isto não é replicação, consenso ou
+  disponibilidade, e um quadro real replicado é limite de
+  implantação pós-v1.0. Resta: as decisões de divisão de
+  taxas/A/faixa. 11 testes novos de socket de quadro.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

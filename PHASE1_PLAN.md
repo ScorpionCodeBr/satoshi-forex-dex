@@ -970,6 +970,46 @@ sats). The payout math is scale-invariant (verified in
   surfaces it as evidence); a real replicated board is a
   post-v1.0 deployment limit. Remaining: the
   fee-split/A/range decisions. 9 new board sync tests.
+- Phase 2 board snapshot fetch over the socket carrier
+  (2026-12-16): view synchronization above still left the
+  snapshot exchange itself to the caller carrying snapshots
+  by hand; `prototype/oracle/board_socket.py` is that fetch
+  over real TCP bytes. `BoardSnapshotNode` serves one
+  `BulletinBoard` read-only on a loopback port, reusing the
+  socket carrier's framing, whole-frame deadlines,
+  loopback-only bind and connection cap; the only request
+  answered is exactly `{"v": 1, "request":
+  "board_snapshot"}` (strict field set), anything else --
+  a write-shaped request included -- gets a refusal frame
+  and malformed framing closes its connection, so no request
+  can post to, alter or roll back the served board. The
+  response carries `board.snapshot()` in one capped frame;
+  a snapshot that would exceed `MAX_FRAME` is answered
+  `snapshot_too_large` naming the entry count and head
+  instead of truncating (a partial snapshot would fail
+  verification, a served prefix would look like a shorter
+  honest view), with chunked/paginated sync the named limit
+  that would lift it, not implemented. `fetch_snapshot`
+  validates the response strictly (field set, version,
+  status) and raises on too-large, refusal, garbage,
+  timeout or an unreachable peer; `sync_board_from` is
+  fetch plus `sync_from`, so every guarantee above carries
+  over unchanged -- wrong roster/context refused whole,
+  fast-forward only on an exact prefix, identical and
+  peer-behind views no-op without rollback, a forked peer
+  raises `ForkError` with verifiable evidence and the local
+  board unchanged, and an honest extension still syncs
+  after a refused fork. Honest limits: loopback only, no
+  TLS (board payloads are public by design, but who fetched
+  which board when is visible on the wire), the one-frame
+  size cap with no pagination, and a peer can still
+  withhold its snapshot (absence keeps its existing
+  meaning), serve a stale view or serve a fork -- the fork
+  surfaces as evidence on sync, withholding stays absence;
+  this is not replication, consensus or availability, and a
+  real replicated board is a post-v1.0 deployment limit.
+  Remaining: the fee-split/A/range decisions. 11 new board
+  socket tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
