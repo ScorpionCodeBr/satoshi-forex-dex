@@ -177,8 +177,11 @@
 # P0 was the true inception BTC price is the parties'
 # record, not a proof. One book, no consensus or
 # persistence discipline (to_dict/from_dict is the
-# serialization boundary), no composition with router /
-# autoroll / insurance yet, and no unwatch-style removal.
+# serialization boundary), and no unwatch-style removal.
+# composed.py can compose this book alongside insurance /
+# auto-roll / router (clean-start only, separate booking
+# ledger); operating a retained reference directly then
+# bypasses that composition and fails its load.
 # No rollup, no token, no mainnet, no real funds.
 
 import copy

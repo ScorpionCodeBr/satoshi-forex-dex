@@ -456,9 +456,60 @@ sats). The payout math is scale-invariant (verified in
   keeper policy not an L1 lock, no premium or
   forward-points pricing model, no importer direction,
   inception inputs are recorded agreements not
-  oracle-proven, and no composition with router/auto-roll/
-  insurance yet. Remaining: the fee-split/A/range
-  decisions. 15 new tests.
+  oracle-proven; composition with router/auto-roll/
+  insurance follows in the next slice. Remaining: the
+  fee-split/A/range decisions. 15 new tests.
+
+- Phase 4 forwards composed into the composed keeper
+  (2026-12-15): `ComposedKeeper(eng, bound_pool=None,
+  forward_book=None)` now also composes the forwards book
+  above when one is handed in clean-start (empty journal,
+  no forwards, empty booking ledger; a non-empty book is
+  refused rather than adopted mid-life), while WP6
+  on-chain rolls wait for the 2026-12-22 maturity.
+  `open_forward`/`check_forward`/`settle_forward`/
+  `roll_forward` delegate through the composed keeper
+  with every term explicit exactly as `forwards.py`
+  requires -- strike and premium are required agreed
+  inputs with no default, the successor premium on a roll
+  likewise, collateral derived there (explicit excess
+  validated) -- and no premium model, forward-points
+  model, fee or other policy is invented; read accessors
+  (`forward`, `forward_is_due`, `forwards_journal`) mirror
+  the pool accessors. Without a book the forward
+  operations refuse and every other operation, journal
+  entry and serialized shape is exactly as before this
+  slice. Caller errors and pre-check refusals (bad terms,
+  early settlement, a roll inside the +-30% band or
+  at/after maturity) raise before anything is pinned,
+  booked or journaled anywhere; a forwards booking
+  rejection is journaled by the book and recorded in the
+  composed journal faithfully as the refused outcome,
+  state unchanged and retryable. The composed journal
+  gains `forward_open`/`forward_check`/`forward_settle`/
+  `forward_roll` entries recording the explicit terms,
+  outcome, due flag/reason, payout/top-up amounts, cap
+  flags, consumed pin/booking seqs and forwards length
+  ranges alongside the insurance/auto-roll (and, with a
+  pool, router/bound) ranges; `from_dict` strict-loads
+  the book via `ForwardBook.from_dict` and replays
+  requiring the ranges to tile every sub-journal exactly,
+  every forwards booking-ledger entry (pins and bookings)
+  referenced exactly once, and each entry's amounts,
+  flags and linkage recomputed from the forwards slice it
+  claims -- a forged amount, flag or linkage, or a
+  transition made by operating a retained book reference
+  directly, fails to load even with every hash chain
+  recomputed. Honest limits: one-process emulation,
+  ledger numbers not DLC custody, booking is keeper
+  policy not an L1 lock, the forwards booking ledger
+  remains separate from the engine/bound ledgers (the
+  same signed round is a public attestation reusable
+  across contracts; single-use is enforced per
+  ledger/purpose as today), no unwatch, no mid-life
+  adoption, and forwards launch stays Phase 4, after spot
+  is proven. Remaining: the fee-split/A/range decisions.
+  12 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

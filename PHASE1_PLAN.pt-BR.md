@@ -504,9 +504,69 @@ escala (verificado no `simulate.py`); só os valores mudam.
   política do keeper, não trava de L1, nenhum modelo de
   precificação de prêmio ou de pontos de forward, nenhuma
   direção importadora, entradas de início são acordos
-  registrados, não provados pelo oráculo, e ainda não há
-  composição com roteador/rolagem automática/seguro.
-  Resta: as decisões de divisão de taxas/A/faixa. 15
+  registrados, não provados pelo oráculo; a composição
+  com roteador/rolagem automática/seguro vem na próxima
+  fatia. Resta: as decisões de divisão de taxas/A/faixa.
+  15 testes novos.
+
+- Fase 4 forwards compostos no keeper composto
+  (2026-12-15): `ComposedKeeper(eng, bound_pool=None,
+  forward_book=None)` agora também compõe o livro de
+  forwards acima quando um é entregue em início limpo
+  (journal vazio, nenhum forward, ledger de registro
+  vazio; um livro não vazio é recusado em vez de adotado
+  no meio da vida), enquanto as rolagens on-chain do WP6
+  esperam a maturidade de 2026-12-22.
+  `open_forward`/`check_forward`/`settle_forward`/
+  `roll_forward` delegam pelo keeper composto com todos
+  os termos explícitos exatamente como `forwards.py`
+  exige -- strike e prêmio são entradas acordadas
+  obrigatórias, sem padrão, o prêmio do sucessor numa
+  rolagem também, colateral derivado lá (excesso
+  explícito validado) -- e nenhum modelo de prêmio,
+  modelo de pontos de forward, taxa ou outra política é
+  inventado; os acessores de leitura (`forward`,
+  `forward_is_due`, `forwards_journal`) espelham os
+  acessores do pool. Sem livro, as operações de forward
+  recusam e todas as outras operações, entradas do
+  journal e o formato serializado são exatamente como
+  antes desta fatia. Erros do chamador e recusas de
+  pré-checagem (termos inválidos, liquidação antecipada,
+  rolagem dentro da faixa de +-30% ou na/após a
+  maturidade) levantam erro antes de qualquer coisa ser
+  fixada, registrada ou jornalizada em qualquer lugar;
+  uma rejeição de registro de forwards é jornalizada
+  pelo livro e registrada no journal composto fielmente
+  como o resultado recusado, estado inalterado e
+  repetível. O journal composto ganha entradas
+  `forward_open`/`forward_check`/`forward_settle`/
+  `forward_roll` registrando os termos explícitos, o
+  resultado, a bandeira/motivo de vencimento, os valores
+  de pagamento/complemento, as bandeiras de teto, os seqs
+  de fixação/registro consumidos e as faixas de
+  comprimento de forwards junto às faixas de
+  seguro/rolagem automática (e, com pool,
+  roteador/vinculado); `from_dict` carrega o livro de
+  forma estrita via `ForwardBook.from_dict` e repete
+  exigindo que as faixas cubram cada sub-journal
+  exatamente, cada entrada do ledger de registro de
+  forwards (fixações e registros) referenciada exatamente
+  uma vez, e os valores, bandeiras e ligação de cada
+  entrada recalculados da fatia de forwards que ela
+  alega -- um valor, bandeira ou ligação forjado, ou uma
+  transição feita operando uma referência retida ao livro
+  diretamente, falha ao carregar mesmo com todas as
+  cadeias de hash recalculadas. Limites honestos:
+  emulação em um processo, números de ledger, não
+  custódia DLC, registro é política do keeper, não trava
+  de L1, o ledger de registro de forwards continua
+  separado dos ledgers do engine/vinculado (a mesma
+  rodada assinada é um atestado público reutilizável
+  entre contratos; o uso único é imposto por
+  ledger/finalidade como hoje), sem deixar de observar,
+  sem adoção no meio da vida, e o lançamento de forwards
+  continua na Fase 4, depois que o spot estiver provado.
+  Resta: as decisões de divisão de taxas/A/faixa. 12
   testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento

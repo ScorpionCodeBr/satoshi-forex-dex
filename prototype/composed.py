@@ -1,6 +1,7 @@
 # SFD Phase 2 emulated keeper composition: insurance +
-# auto-roll + swap router sharing one engine (whitepaper
-# sections 3.2/4.1/4.2/4.5/7/8/9).
+# auto-roll + swap router sharing one engine, plus the
+# Phase 4 forwards book when handed in (whitepaper
+# sections 3.2/4.1/4.2/4.4/4.5/7/8/9).
 #
 # Why this module exists. insurance.InsuranceKeeper,
 # autoroll.AutoRollKeeper and router.Router each owned an
@@ -73,7 +74,31 @@
 #   always prices the backstop against its payable; a
 #   watched input vault may swap through the backstop as
 #   exit, stranding its watch exactly as a watched redeem
-#   does, and no unwatch is invented.
+#   does, and no unwatch is invented;
+# - open_forward, check_forward, settle_forward and
+#   roll_forward go through the forwards book
+#   (forwards.ForwardBook, section 4.4) when one is handed
+#   in, with every term explicit exactly as forwards.py
+#   requires: strike and premium are required agreed
+#   inputs with no default, collateral is derived (or
+#   explicit excess validated) there, the successor premium
+#   on a roll is again a required explicit input, and no
+#   premium model, forward-points model, fee or other
+#   policy is invented here. The book is optional: without
+#   one the forward operations refuse and every other
+#   operation, journal entry and serialized shape is
+#   exactly as before this slice. A handed-in book must be
+#   clean-start (empty journal, no forwards, empty booking
+#   ledger); forwards are opened through open_forward here
+#   so every pin, booking and journal entry is evidenced
+#   in the composed journal. The forwards booking ledger
+#   stays separate from the engine and bound ledgers: the
+#   same signed round is a public attestation reusable
+#   across contracts, and single-use is enforced per
+#   ledger/purpose exactly as today -- composing the book
+#   does not merge the ledgers or burn a round across
+#   them. Forwards launch stays Phase 4, after spot is
+#   proven; this is emulation of the book layer only.
 #
 # The full lifecycle is: open vaults through keeper.engine,
 # mint through here, watch the minted vault, step check
@@ -100,7 +125,16 @@
 # unwatched or untracked vault, manual roll of a watched
 # vault, an untracked swap input vault) raises
 # ComposedError with nothing accrued, booked or journaled
-# in any journal, and the round is not burned. A swap no
+# in any journal, and the round is not burned. The
+# same holds for forwards: a caller error or pre-check
+# refusal (bad terms, unknown or non-open forward, early
+# settlement, a roll inside the +-30% band or at/after
+# maturity) raises ComposedError with nothing pinned,
+# booked or journaled anywhere, while a forwards booking
+# rejection is journaled by the book itself and recorded
+# here faithfully as the refused outcome, state unchanged
+# and retryable with a fresh (or, after the breaker, the
+# same tier-correct) round. A swap no
 # route can execute -- including a backstop made unfundable
 # by its stability settlement while the AMM also cannot
 # fill or nets below the minimum -- likewise raises and
@@ -120,8 +154,11 @@
 # insurance journal and a booking made outside the composed
 # journal cannot be accounted for; a handed-in pool must
 # likewise be unopened with an empty journal and a pin-only
-# booking ledger. Adopting a mid-life keeper state is a
-# later slice, not silently approximated.
+# booking ledger, and a handed-in forwards book must be
+# clean-start (empty journal, no forwards, empty booking
+# ledger), refused rather than adopted mid-life. Adopting
+# a mid-life keeper state is a later slice, not silently
+# approximated.
 #
 # The composed journal is hash-chained evidence of the
 # linkage, not a third copy of the amounts: each entry
@@ -130,9 +167,14 @@
 # outcome, the one cross-keeper amount (payable carried,
 # stability paid), and the sub-journal lengths before and
 # after -- insurance/auto-roll always, plus router/bound
-# when a pool is composed (without a pool the entries and
-# the serialized shape are exactly the insurance +
-# auto-roll composition's). A swap entry additionally
+# when a pool is composed and forwards when a book is
+# composed (without a pool or a book the entries and the
+# serialized shape are exactly as before those slices). A
+# forward entry additionally records its explicit terms
+# (strike, premium, tenor, collateral, successor premium),
+# outcome, due flag/reason or payout/top-up amounts, cap
+# flags and the consumed pin/booking seqs. A swap entry
+# additionally
 # records direction, amount, minimum, both vault ids and
 # round hashes, both route quotes or refusals, the chosen
 # route, the stability payable/paid/after amounts and the
@@ -145,8 +187,9 @@
 # rebinds them to the one loaded engine and the hooks,
 # then replays this journal requiring the recorded length
 # ranges to tile every sub-journal exactly in order, every
-# engine and bound booking-ledger booking to be referenced
-# exactly once, every engine roll_check to be consumed by
+# engine and bound booking-ledger booking and every
+# forwards booking-ledger entry (pins and bookings alike)
+# to be referenced exactly once, every engine roll_check to be consumed by
 # an auto-roll check step, the tracked stability state
 # (collateral, checkpoint, payable) to recompute each
 # swap's recorded payable from its explicit now and rate,
@@ -169,19 +212,27 @@
 # denominations only, the output vault is pre-opened and
 # pre-sized by the caller, no user wallet balances are
 # modelled, and the pool opens only through here with
-# caller-supplied terms. There is no unwatch, no mid-life
-# adoption, no composition with forwards yet, and one
+# caller-supplied terms. There is one
 # keeper with no consensus or persistence discipline beyond
-# to_dict/from_dict. The sub-keepers are not exposed:
-# reaching keeper.engine directly to mint, redeem, roll or
-# roll-check, or a retained pool reference to open,
-# re-centre or swap, bypasses the composition and the
-# state then fails to load, exactly as bypassing any
-# keeper alone did. No fee-split recipient, A/range
-# default, LP share, swap-pause-in-breaker rule or
-# roll/keeper fee is invented. EUR/USD only, width frozen.
-# Signet/test design only: no mainnet, no token, no real
-# funds.
+# to_dict/from_dict. There is no unwatch and no mid-life
+# adoption of a pool or a forwards book. The forwards
+# booking ledger remains separate from the engine/bound
+# ledgers (the same signed round is a public attestation
+# reusable across contracts; single-use is enforced per
+# ledger/purpose as today), forwards collateral/premium/
+# payouts are ledger numbers, not DLC custody, and
+# forwards launch stays Phase 4. The sub-keepers are not
+# exposed: reaching keeper.engine directly to mint,
+# redeem, roll or roll-check, a retained pool reference
+# to open, re-centre or swap, or a retained forwards-book
+# reference to open, check, settle or roll a forward,
+# bypasses the composition and the state then fails to
+# load, exactly as bypassing any keeper alone did. No
+# fee-split recipient, A/range default, LP share,
+# swap-pause-in-breaker rule, roll/keeper fee, premium
+# model or forward-points model is invented. EUR/USD
+# only, width frozen. Signet/test design only: no
+# mainnet, no token, no real funds.
 
 import copy
 import hashlib
@@ -195,6 +246,7 @@ import autoroll  # noqa: E402
 import booking  # noqa: E402
 import bound_amm  # noqa: E402
 import engine  # noqa: E402
+import forwards  # noqa: E402
 import insurance  # noqa: E402
 import router  # noqa: E402
 
@@ -207,6 +259,7 @@ _RANGES = {"insurance_len_before", "insurance_len_after",
            "autoroll_len_before", "autoroll_len_after"}
 _ROUTER_RANGES = {"router_len_before", "router_len_after",
                   "bound_len_before", "bound_len_after"}
+_FORWARD_RANGES = {"forwards_len_before", "forwards_len_after"}
 _BASE_FIELDS = {
     "mint": {"seq", "prev_hash", "kind", "vault_id",
              "round_hash", "booking_seq", "applied", "failures",
@@ -263,16 +316,83 @@ _BASE_FIELDS = {
              "stability_payable_sats", "stability_paid_sats",
              "user_net_after_stability_sats", "leftover_sats",
              "entry_hash"} | _RANGES | _ROUTER_RANGES,
+    "forward_open": {"seq", "prev_hash", "kind",
+                     "forward_id", "hedger_id", "hp_id",
+                     "eur_notional_cents", "strike_micro",
+                     "inception_btc_usd_cents",
+                     "premium_sats", "tenor_days",
+                     "inception_at", "maturity",
+                     "hedger_required_sats",
+                     "hp_required_sats",
+                     "hedger_collateral_sats",
+                     "hp_collateral_sats", "oracle_set_id",
+                     "tier_pubkeys", "booking_pin_seq",
+                     "forwards_journal_seq", "entry_hash"}
+    | _RANGES | _FORWARD_RANGES,
+    "forward_check": {"seq", "prev_hash", "kind",
+                      "forward_id", "round_hash",
+                      "stress_fired", "breaker_active",
+                      "now", "booking_seq", "applied",
+                      "failures", "action", "due_after",
+                      "due_reason", "forwards_journal_seq",
+                      "entry_hash"}
+    | _RANGES | _FORWARD_RANGES,
+    "forward_settle": {"seq", "prev_hash", "kind",
+                       "forward_id", "round_hash",
+                       "stress_fired", "breaker_active",
+                       "now", "booking_seq", "applied",
+                       "failures", "action", "pnl_sats",
+                       "hedger_payout_sats",
+                       "hp_payout_sats", "premium_sats",
+                       "spot_capped", "btc_capped",
+                       "forwards_journal_seq", "entry_hash"}
+    | _RANGES | _FORWARD_RANGES,
+    "forward_roll": {"seq", "prev_hash", "kind",
+                     "forward_id", "successor_forward_id",
+                     "premium_sats", "round_hash",
+                     "stress_fired", "breaker_active", "now",
+                     "booking_seq", "successor_pin_seq",
+                     "applied", "failures", "action",
+                     "pnl_sats", "hedger_payout_sats",
+                     "hp_payout_sats",
+                     "successor_strike_micro",
+                     "successor_hedger_required_sats",
+                     "successor_hp_required_sats",
+                     "hedger_top_up_sats",
+                     "hedger_excess_sats", "hp_top_up_sats",
+                     "hp_excess_sats", "forwards_journal_seq",
+                     "entry_hash"}
+    | _RANGES | _FORWARD_RANGES,
 }
-# Kinds that exist only with a composed pool/router; every
-# other kind also loads in its pre-router shape (no router
-# ranges), so a pool-less composition serializes exactly as
-# before the router slice.
+# Kinds that exist only with a composed pool/router or
+# forwards book; every other kind also loads in its
+# pre-router / pre-forwards shape (no router/forwards
+# ranges), so a pool-less, book-less composition
+# serializes exactly as before those slices.
 _ROUTER_KINDS = {"pool_open", "pool_recentre", "swap"}
-_FIELDS = {
-    kind: (fields,) if kind in _ROUTER_KINDS
-    else (fields, fields | _ROUTER_RANGES)
-    for kind, fields in _BASE_FIELDS.items()}
+_FORWARD_KINDS = {"forward_open", "forward_check",
+                  "forward_settle", "forward_roll"}
+
+
+def _field_variants(kind, fields):
+    variants = []
+    for with_router in (False, True):
+        if kind in _ROUTER_KINDS and not with_router:
+            continue
+        for with_forwards in (False, True):
+            if kind in _FORWARD_KINDS and not with_forwards:
+                continue
+            variant = set(fields)
+            if with_router and kind not in _ROUTER_KINDS:
+                variant |= _ROUTER_RANGES
+            if with_forwards and kind not in _FORWARD_KINDS:
+                variant |= _FORWARD_RANGES
+            variants.append(variant)
+    return tuple(variants)
+
+
+_FIELDS = {kind: _field_variants(kind, fields)
+           for kind, fields in _BASE_FIELDS.items()}
 _POOL_TERMS = ("cl_base_cents", "cl_quote_cents",
                "cl_range_bps", "ss_base_cents",
                "ss_quote_cents", "ss_amplification")
@@ -310,12 +430,13 @@ def _is_int(value):
 
 class ComposedKeeper:
     """Insurance + auto-roll (+ router, when a bound pool is
-    handed in) over one engine (see header). Open vaults
-    through keeper.engine, then mint, watch, step, redeem,
-    roll, accrue, draw and swap through here so no keeper
-    bypasses another."""
+    handed in; + forwards book, when one is handed in) over
+    one engine (see header). Open vaults through
+    keeper.engine, then mint, watch, step, redeem, roll,
+    accrue, draw, swap and the forward operations through
+    here so no keeper bypasses another."""
 
-    def __init__(self, eng, bound_pool=None):
+    def __init__(self, eng, bound_pool=None, forward_book=None):
         if not isinstance(eng, engine.Engine):
             raise ComposedError("eng is not an Engine")
         if any(e["kind"] != "open" for e in eng.journal) \
@@ -346,11 +467,28 @@ class ComposedKeeper:
         self._trial_keeper = None
         self._autoroll = autoroll.AutoRollKeeper(
             eng, roll_fn=self._roll_via_insurance)
+        if forward_book is not None:
+            if not isinstance(forward_book,
+                              forwards.ForwardBook):
+                raise ComposedError(
+                    "forward_book is not a ForwardBook")
+            if forward_book.journal or forward_book._forwards \
+                    or forward_book.booking_ledger.entries:
+                raise ComposedError(
+                    "forwards book already holds forwards, "
+                    "journal entries or booking-ledger "
+                    "entries; composition starts clean, with "
+                    "forwards opened through open_forward "
+                    "here so every pin and booking is "
+                    "consumed by the composed journal -- "
+                    "adopting mid-life state is not "
+                    "approximated")
         self._router = router.Router(
             bound_pool, eng,
             stability_payable_fn=self._stability_payable,
             leg_fn=self._backstop_leg) \
             if bound_pool is not None else None
+        self._forwards = forward_book
         self._journal = []
 
     # -- reporting -----------------------------------------------------
@@ -383,6 +521,37 @@ class ComposedKeeper:
         pool."""
         return self._router.bound_amm.journal \
             if self._router is not None else None
+
+    @property
+    def forwards_journal(self):
+        """Forwards journal, or None without a composed
+        book."""
+        return self._forwards.journal \
+            if self._forwards is not None else None
+
+    def forward(self, forward_id):
+        """Forward state, or None if not in the composed
+        book (forwards.py)."""
+        return self._require_forwards(
+            "reading a forward").forward(forward_id)
+
+    def forward_is_due(self, forward_id):
+        """Due flag of a composed forward (forwards.py);
+        named apart from is_due, the auto-roll vault flag."""
+        try:
+            return self._require_forwards(
+                "reading a forward due flag").is_due(forward_id)
+        except forwards.ForwardError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def _require_forwards(self, action):
+        if self._forwards is None:
+            raise ComposedError(
+                f"no forwards book was composed, so there is "
+                f"no book for {action}; hand a clean-start "
+                "ForwardBook to the constructor to compose "
+                "forwards -- nothing booked or journaled")
+        return self._forwards
 
     @property
     def pool_opened(self):
@@ -671,6 +840,163 @@ class ComposedKeeper:
             "failures": list(result.failures),
             "bound_journal_seq": result.journal_seq})
         return result
+
+    def open_forward(self, forward_id, *, hedger_id, hp_id,
+                     eur_notional_cents, strike_micro,
+                     inception_btc_usd_cents, premium_sats,
+                     tenor_days, inception_at, oracle_set_id,
+                     tier_pubkeys,
+                     hedger_collateral_sats=None,
+                     hp_collateral_sats=None):
+        """Open a forward through the composed book with
+        explicit terms (forwards.py): strike and premium
+        are required agreed inputs with no default, no
+        premium/forward-points model is invented, and
+        collateral is derived there (explicit excess
+        validated). Caller errors raise journaling nothing
+        anywhere; returns the forwards journal entry."""
+        book = self._require_forwards("opening a forward")
+        before = self._lens()
+        try:
+            entry = book.open_forward(
+                forward_id, hedger_id=hedger_id, hp_id=hp_id,
+                eur_notional_cents=eur_notional_cents,
+                strike_micro=strike_micro,
+                inception_btc_usd_cents=inception_btc_usd_cents,
+                premium_sats=premium_sats,
+                tenor_days=tenor_days,
+                inception_at=inception_at,
+                oracle_set_id=oracle_set_id,
+                tier_pubkeys=tier_pubkeys,
+                hedger_collateral_sats=hedger_collateral_sats,
+                hp_collateral_sats=hp_collateral_sats)
+        except forwards.ForwardError as exc:
+            raise ComposedError(str(exc)) from exc
+        self._append(before, {
+            "kind": "forward_open",
+            "forward_id": entry["forward_id"],
+            "hedger_id": entry["hedger_id"],
+            "hp_id": entry["hp_id"],
+            "eur_notional_cents": entry["eur_notional_cents"],
+            "strike_micro": entry["strike_micro"],
+            "inception_btc_usd_cents":
+                entry["inception_btc_usd_cents"],
+            "premium_sats": entry["premium_sats"],
+            "tenor_days": entry["tenor_days"],
+            "inception_at": entry["inception_at"],
+            "maturity": entry["maturity"],
+            "hedger_required_sats":
+                entry["hedger_required_sats"],
+            "hp_required_sats": entry["hp_required_sats"],
+            "hedger_collateral_sats":
+                entry["hedger_collateral_sats"],
+            "hp_collateral_sats":
+                entry["hp_collateral_sats"],
+            "oracle_set_id": entry["oracle_set_id"],
+            "tier_pubkeys": copy.deepcopy(
+                entry["tier_pubkeys"]),
+            "booking_pin_seq": entry["booking_pin_seq"],
+            "forwards_journal_seq": entry["seq"]})
+        return entry
+
+    def _forward_attempt(self, kind, forward_id, rnd, call,
+                         extra):
+        """Shared check/settle/roll delegation: caller
+        errors and pre-check refusals raise before anything
+        is journaled here; a booking rejection is journaled
+        by the book and recorded here faithfully, retryable
+        (header)."""
+        book = self._require_forwards(
+            f"a forward {kind}")
+        round_hash = self._round_hash(rnd)
+        before = self._lens()
+        try:
+            result = call(book)
+        except forwards.ForwardError as exc:
+            raise ComposedError(str(exc)) from exc
+        entry = result.entry
+        self._append(before, {
+            "kind": f"forward_{kind}",
+            "forward_id": forward_id,
+            "round_hash": round_hash,
+            "booking_seq": result.booking_seq,
+            "applied": result.applied,
+            "failures": list(result.failures),
+            "action": result.action,
+            "forwards_journal_seq": result.journal_seq,
+            **extra(result, entry)})
+        return result
+
+    def check_forward(self, forward_id, rnd, *, stress_fired,
+                      breaker_active, now):
+        """Book a roll_check round through the composed
+        book and record the due flag/evidence (forwards.py)."""
+        return self._forward_attempt(
+            "check", forward_id, rnd,
+            lambda book: book.check(
+                forward_id, rnd, stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now),
+            lambda result, entry: {
+                "stress_fired": stress_fired,
+                "breaker_active": breaker_active, "now": now,
+                "due_after": entry["due_after"],
+                "due_reason": entry["due_reason"]})
+
+    def settle_forward(self, forward_id, rnd, *, stress_fired,
+                       breaker_active, now):
+        """Settle a forward at/after maturity through the
+        composed book (forwards.py)."""
+        return self._forward_attempt(
+            "settle", forward_id, rnd,
+            lambda book: book.settle(
+                forward_id, rnd, stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now),
+            lambda result, entry: {
+                "stress_fired": stress_fired,
+                "breaker_active": breaker_active, "now": now,
+                "pnl_sats": entry["pnl_sats"],
+                "hedger_payout_sats":
+                    entry["hedger_payout_sats"],
+                "hp_payout_sats": entry["hp_payout_sats"],
+                "premium_sats": entry["premium_sats"],
+                "spot_capped": entry["spot_capped"],
+                "btc_capped": entry["btc_capped"]})
+
+    def roll_forward(self, forward_id, rnd, *, premium_sats,
+                     stress_fired, breaker_active, now):
+        """Re-anchoring +-30% roll through the composed
+        book (forwards.py). The successor premium is a
+        required explicit input; no roll fee is invented."""
+        return self._forward_attempt(
+            "roll", forward_id, rnd,
+            lambda book: book.roll(
+                forward_id, rnd, premium_sats=premium_sats,
+                stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now),
+            lambda result, entry: {
+                "successor_forward_id":
+                    entry["successor_forward_id"],
+                "premium_sats": premium_sats,
+                "stress_fired": stress_fired,
+                "breaker_active": breaker_active, "now": now,
+                "successor_pin_seq":
+                    entry["successor_pin_seq"],
+                "pnl_sats": entry["pnl_sats"],
+                "hedger_payout_sats":
+                    entry["hedger_payout_sats"],
+                "hp_payout_sats": entry["hp_payout_sats"],
+                "successor_strike_micro":
+                    entry["successor_strike_micro"],
+                "successor_hedger_required_sats":
+                    entry["successor_hedger_required_sats"],
+                "successor_hp_required_sats":
+                    entry["successor_hp_required_sats"],
+                "hedger_top_up_sats":
+                    entry["hedger_top_up_sats"],
+                "hedger_excess_sats":
+                    entry["hedger_excess_sats"],
+                "hp_top_up_sats": entry["hp_top_up_sats"],
+                "hp_excess_sats": entry["hp_excess_sats"]})
 
     def _precheck_swap(self, input_vault_id, redeem_round,
                        mint_round, now, rate_bps):
@@ -967,7 +1293,9 @@ class ComposedKeeper:
                 len(self._router.journal)
                 if self._router is not None else 0,
                 len(self._router.bound_amm.journal)
-                if self._router is not None else 0)
+                if self._router is not None else 0,
+                len(self._forwards.journal)
+                if self._forwards is not None else 0)
 
     def _append(self, before, body):
         after = self._lens()
@@ -985,6 +1313,10 @@ class ComposedKeeper:
                 "router_len_after": after[2],
                 "bound_len_before": before[3],
                 "bound_len_after": after[3]})
+        if self._forwards is not None:
+            entry.update({
+                "forwards_len_before": before[4],
+                "forwards_len_after": after[4]})
         entry["entry_hash"] = _entry_hash(entry)
         self._journal.append(entry)
         return entry
@@ -999,6 +1331,8 @@ class ComposedKeeper:
                  "journal": copy.deepcopy(self._journal)}
         if self._router is not None:
             state["router"] = self._router.to_dict()
+        if self._forwards is not None:
+            state["forwards"] = self._forwards.to_dict()
         return state
 
     @classmethod
@@ -1009,11 +1343,12 @@ class ComposedKeeper:
         with tiling, booking coverage and every linkage
         recomputed. Anything a live composed keeper could not
         have produced raises ComposedError."""
-        if not isinstance(data, dict) or set(data) not in (
-                {"version", "kind", "insurance", "autoroll",
-                 "journal"},
-                {"version", "kind", "insurance", "autoroll",
-                 "router", "journal"}):
+        shapes = [{"version", "kind", "insurance", "autoroll",
+                   "journal"} | extra
+                  for extra in (set(), {"router"},
+                                {"forwards"},
+                                {"router", "forwards"})]
+        if not isinstance(data, dict) or set(data) not in shapes:
             raise ComposedError(
                 "composed state is not the exact writer shape")
         if data["version"] != COMPOSED_VERSION \
@@ -1024,7 +1359,9 @@ class ComposedKeeper:
                 or not isinstance(data["insurance"], dict) \
                 or not isinstance(data["autoroll"], dict) \
                 or ("router" in data
-                    and not isinstance(data["router"], dict)):
+                    and not isinstance(data["router"], dict)) \
+                or ("forwards" in data
+                    and not isinstance(data["forwards"], dict)):
             raise ComposedError(
                 "composed journal/sub-keeper state is malformed")
         embedded = [data["insurance"].get("engine"),
@@ -1050,6 +1387,7 @@ class ComposedKeeper:
         keeper._pending_rate_bps = None
         keeper._trial_keeper = None
         keeper._router = None
+        keeper._forwards = None
         keeper._journal = []
         try:
             autoroll_keeper = autoroll.AutoRollKeeper.from_dict(
@@ -1074,36 +1412,53 @@ class ComposedKeeper:
                     f"router state does not load: {exc}") from exc
             router_keeper._engine = insurance_keeper.engine
             keeper._router = router_keeper
+        if "forwards" in data:
+            try:
+                keeper._forwards = \
+                    forwards.ForwardBook.from_dict(
+                        copy.deepcopy(data["forwards"]))
+            except forwards.ForwardError as exc:
+                raise ComposedError(
+                    f"forwards state does not load: {exc}") \
+                    from exc
         keeper._replay(data["journal"])
         return keeper
 
     def _replay(self, journal):
-        journals = [self._insurance.journal,
-                    self._autoroll.journal]
+        journals = {"insurance": self._insurance.journal,
+                    "autoroll": self._autoroll.journal}
         bound_bookings = {}
         if self._router is not None:
-            journals += [self._router.journal,
-                         self._router.bound_amm.journal]
+            journals["router"] = self._router.journal
+            journals["bound"] = \
+                self._router.bound_amm.journal
             bound_bookings = {
                 e["seq"]: e for e in
                 self._router.bound_amm.booking_ledger.entries
                 if e["kind"] == "booking"}
+        forward_ledger = {}
+        if self._forwards is not None:
+            journals["forwards"] = self._forwards.journal
+            forward_ledger = {
+                e["seq"]: e for e in
+                self._forwards.booking_ledger.entries}
         bookings = {e["seq"]: e for e in
                     self.engine.booking_ledger.entries
                     if e["kind"] == "booking"}
         referenced_bookings = []
         referenced_bound = []
+        referenced_forwards = []
         # vault_id -> tracked stability state, as replayed
         tracked = {}
         watched = set()
         pool = {"opened": False}
-        cursors = [0] * len(journals)
+        cursors = {name: 0 for name in journals}
         for raw in journal:
             entry = self._load_entry_shape(raw)
             slices = self._tile(entry, journals, cursors)
             self._check_entry(entry, slices, bookings,
-                              bound_bookings, tracked, watched,
-                              pool)
+                              bound_bookings, forward_ledger,
+                              tracked, watched, pool)
             if entry["kind"] in ("pool_open", "pool_recentre"):
                 referenced_bound.append(entry["booking_seq"])
             elif entry["kind"] == "swap":
@@ -1112,24 +1467,36 @@ class ComposedKeeper:
                     ("booking_seq", "redeem_booking_seq",
                      "mint_booking_seq")
                     if entry[field] is not None]
+            elif entry["kind"] == "forward_open":
+                referenced_forwards.append(
+                    entry["booking_pin_seq"])
+            elif entry["kind"] in _FORWARD_KINDS:
+                referenced_forwards.append(entry["booking_seq"])
+                if entry.get("successor_pin_seq") is not None:
+                    referenced_forwards.append(
+                        entry["successor_pin_seq"])
             elif entry.get("booking_seq") is not None:
                 referenced_bookings.append(entry["booking_seq"])
             self._advance_state(slices, tracked, watched)
             self._journal.append(entry)
-        if cursors != [len(j) for j in journals]:
+        if cursors != {name: len(j)
+                       for name, j in journals.items()}:
             raise ComposedError(
                 "composed journal does not tile every "
                 "sub-journal exactly; a sub-keeper transition "
                 "was made by bypassing the composition")
         if sorted(referenced_bookings) != sorted(bookings) \
                 or sorted(referenced_bound) \
-                != sorted(bound_bookings):
+                != sorted(bound_bookings) \
+                or sorted(referenced_forwards) \
+                != sorted(forward_ledger):
             raise ComposedError(
-                "booking-ledger bookings are not referenced "
+                "booking-ledger entries are not referenced "
                 "exactly once by the composed journal; a "
-                "booking was made by bypassing the composition")
+                "booking or pin was made by bypassing the "
+                "composition")
         check_seqs = {e["engine_journal_seq"]
-                      for e in journals[1]
+                      for e in journals["autoroll"]
                       if e["kind"] == "step"
                       and e["action"] in (
                           autoroll.ACTION_CHECKED_NOT_DUE,
@@ -1148,7 +1515,9 @@ class ComposedKeeper:
         fields = _FIELDS.get(raw.get("kind"))
         if fields is None or set(raw) not in fields \
                 or (self._router is None) != (
-                    "router_len_before" not in raw):
+                    "router_len_before" not in raw) \
+                or (self._forwards is None) != (
+                    "forwards_len_before" not in raw):
             raise ComposedError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -1174,24 +1543,23 @@ class ComposedKeeper:
 
     @staticmethod
     def _tile(entry, journals, cursors):
-        names = ("insurance", "autoroll", "router", "bound")
-        slices = []
-        for index, journal in enumerate(journals):
-            before = entry[f"{names[index]}_len_before"]
-            after = entry[f"{names[index]}_len_after"]
+        slices = {}
+        for name, journal in journals.items():
+            before = entry[f"{name}_len_before"]
+            after = entry[f"{name}_len_after"]
             if not _is_int(before) or not _is_int(after) \
-                    or before != cursors[index] \
+                    or before != cursors[name] \
                     or not before <= after <= len(journal):
                 raise ComposedError(
                     "journal length ranges do not tile the "
                     "sub-journals in order")
-            slices.append(journal[before:after])
-            cursors[index] = after
+            slices[name] = journal[before:after]
+            cursors[name] = after
         return slices
 
     @staticmethod
     def _advance_state(slices, tracked, watched):
-        for sub in slices[0]:
+        for sub in slices["insurance"]:
             if sub["kind"] == "mint_fee":
                 tracked[sub["vault_id"]] = {
                     "status": "open",
@@ -1216,7 +1584,7 @@ class ComposedKeeper:
                         sub["new_collateral_sats_per_side"],
                     "checkpoint": sub["checkpoint_after"],
                     "payable_sats": sub["payable_carried_sats"]}
-        for sub in slices[1]:
+        for sub in slices["autoroll"]:
             if sub["kind"] == "watch":
                 watched.add(sub["vault_id"])
             elif sub["kind"] == "step":
@@ -1224,7 +1592,8 @@ class ComposedKeeper:
                 watched.add(sub["watched_vault_id_after"])
 
     def _check_entry(self, entry, slices, bookings,
-                     bound_bookings, tracked, watched, pool):
+                     bound_bookings, forward_ledger, tracked,
+                     watched, pool):
         kind = entry["kind"]
         if "now" in entry and (not _is_int(entry["now"])
                                or entry["now"] < 0):
@@ -1236,17 +1605,27 @@ class ComposedKeeper:
                         entry["vault_id"], str):
             raise ComposedError("stored vault_id is not a string")
         if kind in _ROUTER_KINDS:
+            if slices.get("forwards"):
+                raise ComposedError(
+                    f"stored {kind} claims forwards journal "
+                    "entries a live keeper would not produce")
             checker = getattr(self, f"_check_{kind}")
             checker(entry, slices, bookings, bound_bookings,
                     tracked, watched, pool)
             return
-        if len(slices) > 2 and (slices[2] or slices[3]):
+        if kind in _FORWARD_KINDS:
+            checker = getattr(self, f"_check_{kind}")
+            checker(entry, slices, forward_ledger)
+            return
+        if slices.get("router") or slices.get("bound") \
+                or slices.get("forwards"):
             raise ComposedError(
-                f"stored {kind} claims router/bound journal "
-                "entries a live keeper would not produce")
+                f"stored {kind} claims router/bound/forwards "
+                "journal entries a live keeper would not "
+                "produce")
         checker = getattr(self, f"_check_{kind}")
-        checker(entry, slices[0], slices[1], bookings,
-                tracked, watched)
+        checker(entry, slices["insurance"],
+                slices["autoroll"], bookings, tracked, watched)
 
     @staticmethod
     def _require_slice_kinds(slice_, kinds, what):
@@ -1503,8 +1882,10 @@ class ComposedKeeper:
 
     def _check_pool_common(self, entry, slices, bound_bookings,
                            bound_kind):
-        insurance_slice, autoroll_slice, router_slice, \
-            bound_slice = slices
+        insurance_slice = slices["insurance"]
+        autoroll_slice = slices["autoroll"]
+        router_slice = slices["router"]
+        bound_slice = slices["bound"]
         self._require_slice_kinds(insurance_slice, [],
                                   entry["kind"])
         self._require_slice_kinds(autoroll_slice, [],
@@ -1564,8 +1945,7 @@ class ComposedKeeper:
 
     def _check_swap(self, entry, slices, bookings,
                     bound_bookings, tracked, watched, pool):
-        insurance_slice, autoroll_slice, router_slice, \
-            bound_slice = slices
+        autoroll_slice = slices["autoroll"]
         self._require_slice_kinds(autoroll_slice, [], "swap")
         if not isinstance(entry["applied"], bool) \
                 or not isinstance(entry["stress_fired"], bool) \
@@ -1645,7 +2025,9 @@ class ComposedKeeper:
                 "quotes, route amounts, stability and linkage")
 
     def _check_swap_amm(self, entry, slices, pool):
-        insurance_slice, _, router_slice, bound_slice = slices
+        insurance_slice = slices["insurance"]
+        router_slice = slices["router"]
+        bound_slice = slices["bound"]
         if not entry["applied"] or entry["failures"] \
                 or entry["rejected_leg"] is not None \
                 or entry["booking_seq"] is not None \
@@ -1700,7 +2082,9 @@ class ComposedKeeper:
                     "consume the booking it claims, with "
                     "matching vault, purpose, round, time and "
                     "context")
-        insurance_slice, _, router_slice, bound_slice = slices
+        insurance_slice = slices["insurance"]
+        router_slice = slices["router"]
+        bound_slice = slices["bound"]
         if entry["failures"] \
                 or entry["rejected_leg"] is not None \
                 or entry["booking_seq"] is not None \
@@ -1752,7 +2136,9 @@ class ComposedKeeper:
                 "mint-fee routing")
 
     def _check_swap_refused(self, entry, slices, bookings):
-        insurance_slice, _, router_slice, bound_slice = slices
+        insurance_slice = slices["insurance"]
+        router_slice = slices["router"]
+        bound_slice = slices["bound"]
         leg = entry["rejected_leg"]
         if leg not in ("redeem", "mint") \
                 or not entry["failures"] \
@@ -1917,3 +2303,162 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored refused swap leg does not refuse on "
                 "re-trial with the recorded failures")
+
+    # -- forwards replay checks ---------------------------------------
+
+    def _check_forward_common(self, entry, slices, sub_kind):
+        for name in ("insurance", "autoroll", "router",
+                     "bound"):
+            if slices.get(name):
+                raise ComposedError(
+                    f"stored {entry['kind']} claims {name} "
+                    "journal entries a live keeper would not "
+                    "produce")
+        self._require_slice_kinds(
+            slices["forwards"], [sub_kind], entry["kind"])
+        sub = slices["forwards"][0]
+        if not isinstance(entry["forward_id"], str) \
+                or sub["forward_id"] != entry["forward_id"] \
+                or sub["seq"] != entry["forwards_journal_seq"]:
+            raise ComposedError(
+                f"stored {entry['kind']} does not match its "
+                "forwards journal entry")
+        return sub
+
+    @staticmethod
+    def _check_forward_pin(entry, forward_ledger, seq,
+                           forward_id, oracle_set_id=None,
+                           tier_pubkeys=None):
+        pin = forward_ledger.get(seq) if _is_int(seq) else None
+        if pin is None or pin["kind"] != "pin" \
+                or pin["vault_id"] != forward_id \
+                or pin["currency"] != forwards.PAIR_LABEL \
+                or (oracle_set_id is not None
+                    and pin["oracle_set_id"] != oracle_set_id) \
+                or (tier_pubkeys is not None
+                    and pin["tier_pubkeys"] != tier_pubkeys):
+            raise ComposedError(
+                "stored forward entry does not consume the "
+                "forwards booking-ledger pin it claims")
+        return pin
+
+    def _check_forward_booking(self, entry, forward_ledger,
+                               purpose):
+        seq = entry["booking_seq"]
+        booked = forward_ledger.get(seq) \
+            if _is_int(seq) else None
+        if booked is None or booked["kind"] != "booking" \
+                or booked["vault_id"] != entry["forward_id"] \
+                or booked["purpose"] != purpose \
+                or booked["round_hash"] != entry["round_hash"] \
+                or booked["booked_at"] != entry["now"] \
+                or booked["stress_fired"] \
+                != entry["stress_fired"] \
+                or booked["breaker_active"] \
+                != entry["breaker_active"] \
+                or booked["outcome"] != (
+                    "booked" if entry["applied"]
+                    else "rejected") \
+                or list(booked["failures"]) != entry["failures"]:
+            raise ComposedError(
+                "stored forward entry does not consume the "
+                "forwards booking it claims, with matching "
+                "forward, purpose, round, time, context, "
+                "outcome and failures")
+        return booked
+
+    def _check_forward_attempt(self, entry, slices,
+                               forward_ledger, sub_kind,
+                               purpose, fields):
+        if not isinstance(entry["applied"], bool) \
+                or not isinstance(entry["stress_fired"], bool) \
+                or not isinstance(
+                    entry["breaker_active"], bool):
+            raise ComposedError(
+                "stored forward entry applied/context is not "
+                "boolean")
+        sub = self._check_forward_common(entry, slices,
+                                         sub_kind)
+        if any(sub[field] != entry[field] for field in fields) \
+                or sub["booking_seq"] != entry["booking_seq"] \
+                or sub["round_hash"] != entry["round_hash"] \
+                or sub["stress_fired"] \
+                != entry["stress_fired"] \
+                or sub["breaker_active"] \
+                != entry["breaker_active"] \
+                or sub["now"] != entry["now"] \
+                or list(sub["failures"]) != entry["failures"] \
+                or (sub["outcome"] == "booked") \
+                != entry["applied"]:
+            raise ComposedError(
+                f"stored {entry['kind']} inputs, outcome, "
+                "amounts or flags do not recompute from the "
+                "forwards journal slice it claims")
+        self._check_forward_booking(entry, forward_ledger,
+                                    purpose)
+        return sub
+
+    def _check_forward_open(self, entry, slices,
+                            forward_ledger):
+        sub = self._check_forward_common(entry, slices, "open")
+        fields = ("hedger_id", "hp_id", "eur_notional_cents",
+                  "strike_micro", "inception_btc_usd_cents",
+                  "premium_sats", "tenor_days", "inception_at",
+                  "maturity", "hedger_required_sats",
+                  "hp_required_sats", "hedger_collateral_sats",
+                  "hp_collateral_sats", "oracle_set_id",
+                  "tier_pubkeys", "booking_pin_seq")
+        if any(sub[field] != entry[field] for field in fields):
+            raise ComposedError(
+                "stored forward_open terms, collateral or "
+                "pin linkage do not recompute from the "
+                "forwards journal slice it claims")
+        self._check_forward_pin(
+            entry, forward_ledger, entry["booking_pin_seq"],
+            entry["forward_id"], entry["oracle_set_id"],
+            entry["tier_pubkeys"])
+
+    def _check_forward_check(self, entry, slices,
+                             forward_ledger):
+        self._check_forward_attempt(
+            entry, slices, forward_ledger, "check",
+            "roll_check", ("action", "due_after", "due_reason"))
+
+    def _check_forward_settle(self, entry, slices,
+                              forward_ledger):
+        self._check_forward_attempt(
+            entry, slices, forward_ledger, "settle",
+            "settlement",
+            ("action", "pnl_sats", "hedger_payout_sats",
+             "hp_payout_sats", "premium_sats", "spot_capped",
+             "btc_capped"))
+
+    def _check_forward_roll(self, entry, slices,
+                            forward_ledger):
+        sub = self._check_forward_attempt(
+            entry, slices, forward_ledger, "roll",
+            "settlement",
+            ("action", "successor_forward_id", "pnl_sats",
+             "hedger_payout_sats", "hp_payout_sats",
+             "successor_strike_micro",
+             "successor_hedger_required_sats",
+             "successor_hp_required_sats",
+             "hedger_top_up_sats", "hedger_excess_sats",
+             "hp_top_up_sats", "hp_excess_sats",
+             "successor_pin_seq"))
+        if sub["successor_premium_sats"] \
+                != entry["premium_sats"]:
+            raise ComposedError(
+                "stored forward_roll successor premium does "
+                "not recompute from the forwards journal "
+                "slice it claims")
+        if entry["applied"]:
+            self._check_forward_pin(
+                entry, forward_ledger,
+                entry["successor_pin_seq"],
+                entry["successor_forward_id"])
+        elif entry["successor_pin_seq"] is not None:
+            raise ComposedError(
+                "stored refused forward_roll claims a "
+                "successor pin")
+
