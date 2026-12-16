@@ -70,7 +70,23 @@
 #   re-centre through recentre_pool, so every bound-AMM
 #   booking and journal entry is evidenced here. An
 #   unopened pool still routes: the AMM refuses and the
-#   backstop executes (section 4.1). The swap's input vault
+#   backstop executes (section 4.1). LP deposit/withdraw
+#   are exposed here too (deposit_pool/withdraw_pool, plus
+#   the optional genesis_lp_holder on open_pool and the LP
+#   accessors), delegating to the bound layer unchanged
+#   and journaled here by slice like every other subsystem
+#   transition, so an LP transition inside a composed
+#   system is evidenced rather than a bypass that fails
+#   replay; the router still deliberately does not expose
+#   LP transitions (bound_amm.py header: no route to
+#   choose, a router entry would duplicate the evidence).
+#   Withdraw pays the proportional reserve slice and never
+#   fees: the decided split allocates fee balances as
+#   claims, but no claim payout is designed, and none is
+#   invented here. No LP breaker gate is invented either,
+#   for the bound layer's stated reasons; whether swaps
+#   (and then LP transitions) pause during a breaker stays
+#   the owner's undecided question. The swap's input vault
 #   must be tracked open by the insurance keeper (minted
 #   through here) even when the AMM wins, because quoting
 #   always prices the backstop against its payable; a
@@ -226,15 +242,18 @@
 # forwards launch stays Phase 4. The sub-keepers are not
 # exposed: reaching keeper.engine directly to mint,
 # redeem, roll or roll-check, a retained pool reference
-# to open, re-centre or swap, or a retained forwards-book
-# reference to open, check, settle or roll a forward,
+# to open, re-centre, swap, deposit or withdraw, or a
+# retained forwards-book reference to open, check, settle
+# or roll a forward,
 # bypasses the composition and the state then fails to
 # load, exactly as bypassing any keeper alone did. The
 # fee split and A/range genesis defaults are the council
 # decision recorded in DECISIONS.md section 7 (amm.py),
-# mirrored here, not invented; no LP share,
-# swap-pause-in-breaker rule, roll/keeper fee, premium
-# model or forward-points model is invented. EUR/USD
+# mirrored here, not invented; LP shares are the pool's
+# (amm.py/bound_amm.py), exposed here unchanged, and no
+# fee-claim payout, pool closure, swap-pause-in-breaker
+# rule, roll/keeper fee, premium model or
+# forward-points model is invented. EUR/USD
 # only, width frozen. Signet/test design only: no
 # mainnet, no token, no real funds.
 
@@ -298,9 +317,20 @@ _BASE_FIELDS = {
                   "cl_base_cents", "cl_quote_cents",
                   "cl_range_bps", "ss_base_cents",
                   "ss_quote_cents", "ss_amplification",
+                  "genesis_lp_holder", "genesis_shares",
                   "booking_seq", "applied", "failures",
                   "bound_journal_seq", "entry_hash"}
     | _RANGES | _ROUTER_RANGES,
+    "pool_deposit": {"seq", "prev_hash", "kind", "holder",
+                     "base_cents", "quote_cents",
+                     "shares_minted", "holder_shares",
+                     "total_shares", "bound_journal_seq",
+                     "entry_hash"} | _RANGES | _ROUTER_RANGES,
+    "pool_withdraw": {"seq", "prev_hash", "kind", "holder",
+                      "shares", "base_payout_cents",
+                      "quote_payout_cents", "holder_shares",
+                      "total_shares", "bound_journal_seq",
+                      "entry_hash"} | _RANGES | _ROUTER_RANGES,
     "pool_recentre": {"seq", "prev_hash", "kind", "round_hash",
                       "now", "stress_fired", "breaker_active",
                       "booking_seq", "applied", "failures",
@@ -374,7 +404,8 @@ _BASE_FIELDS = {
 # pre-router / pre-forwards shape (no router/forwards
 # ranges), so a pool-less, book-less composition
 # serializes exactly as before those slices.
-_ROUTER_KINDS = {"pool_open", "pool_recentre", "swap"}
+_ROUTER_KINDS = {"pool_open", "pool_recentre", "swap",
+                 "pool_deposit", "pool_withdraw"}
 _FORWARD_KINDS = {"forward_open", "forward_check",
                   "forward_settle", "forward_roll"}
 
@@ -578,6 +609,51 @@ class ComposedKeeper:
         self._require_router("reading pool fees")
         try:
             return self._router.bound_amm.fee_split_balances
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def _pool_lp(self, action):
+        return self._require_router(action).bound_amm
+
+    def pool_genesis_lp_holder(self):
+        """Named genesis LP holder, or None when the genesis
+        shares are locked/unowned (bound_amm.py)."""
+        try:
+            return self._pool_lp(
+                "reading pool LP shares").genesis_lp_holder
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_total_shares(self):
+        """All LP shares, locked genesis shares included."""
+        try:
+            return self._pool_lp(
+                "reading pool LP shares").total_shares
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_locked_shares(self):
+        """Genesis shares no one owns or can withdraw."""
+        try:
+            return self._pool_lp(
+                "reading pool LP shares").locked_shares
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_lp_holders(self):
+        """{holder: shares} for holders with a positive
+        balance; locked shares appear under no holder."""
+        try:
+            return self._pool_lp(
+                "reading pool LP shares").lp_holders
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_lp_shares(self, holder):
+        """Shares held by holder (0 when unknown)."""
+        try:
+            return self._pool_lp(
+                "reading pool LP shares").lp_shares(holder)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 
@@ -804,15 +880,26 @@ class ComposedKeeper:
                   now, cl_base_cents, cl_quote_cents,
                   cl_range_bps=amm.GENESIS_CL_RANGE_BPS,
                   ss_base_cents, ss_quote_cents,
-                  ss_amplification=amm.GENESIS_SS_AMPLIFICATION):
+                  ss_amplification=amm.GENESIS_SS_AMPLIFICATION,
+                  genesis_lp_holder=None):
         """Open the composed pool at the presented round's
         rate; reserves are explicit terms, A and the CL
         range default to the council-decided genesis values
-        (DECISIONS.md section 7, bound_amm.py). A rejected booking leaves the pool
-        unopened and is recorded here and in the bound
+        (DECISIONS.md section 7, bound_amm.py), and the
+        optional genesis_lp_holder names who owns the
+        genesis shares (default None: locked/unowned,
+        exactly as before). A rejected booking leaves the
+        pool unopened and is recorded here and in the bound
         booking ledger; caller errors raise journaling
         nothing."""
         bound = self._require_router("opening the pool").bound_amm
+        if genesis_lp_holder is not None and (
+                not isinstance(genesis_lp_holder, str)
+                or not genesis_lp_holder):
+            raise ComposedError(
+                "genesis_lp_holder is not None or a non-empty "
+                "string; refusing before booking or "
+                "journaling anything")
         round_hash = self._round_hash(rnd)
         terms = {"cl_base_cents": cl_base_cents,
                  "cl_quote_cents": cl_quote_cents,
@@ -824,13 +911,17 @@ class ComposedKeeper:
         try:
             result = bound.open(
                 rnd, stress_fired=stress_fired,
-                breaker_active=breaker_active, now=now, **terms)
+                breaker_active=breaker_active, now=now,
+                genesis_lp_holder=genesis_lp_holder, **terms)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
         self._append(before, {
             "kind": "pool_open", "round_hash": round_hash,
             "now": now, "stress_fired": stress_fired,
             "breaker_active": breaker_active, **terms,
+            "genesis_lp_holder": genesis_lp_holder,
+            "genesis_shares": result.entry["genesis_shares"]
+            if result.applied else None,
             "booking_seq": result.booking_seq,
             "applied": result.applied,
             "failures": list(result.failures),
@@ -860,6 +951,58 @@ class ComposedKeeper:
             "booking_seq": result.booking_seq,
             "applied": result.applied,
             "failures": list(result.failures),
+            "bound_journal_seq": result.journal_seq})
+        return result
+
+    def deposit_pool(self, holder, base_cents, quote_cents):
+        """Deposit base/quote cents into the composed pool,
+        minting LP shares priced at the last booked centre
+        (bound_amm.py, delegated unchanged). Returns the
+        bound layer's DepositResult. Any refusal raises
+        ComposedError and mutates and records nothing -- no
+        round is presented, so nothing books. No breaker
+        gate is invented here (header)."""
+        bound = self._require_router(
+            "depositing into the pool").bound_amm
+        before = self._lens()
+        try:
+            result = bound.deposit(holder, base_cents,
+                                   quote_cents)
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+        self._append(before, {
+            "kind": "pool_deposit", "holder": holder,
+            "base_cents": base_cents,
+            "quote_cents": quote_cents,
+            "shares_minted": result.shares_minted,
+            "holder_shares": result.holder_shares,
+            "total_shares": result.total_shares,
+            "bound_journal_seq": result.journal_seq})
+        return result
+
+    def withdraw_pool(self, holder, shares):
+        """Burn LP shares for the proportional slice of each
+        sub-pool's reserves, floored; fee balances are
+        never paid out (allocated as claims, no claim
+        payout designed -- header). Returns the bound
+        layer's WithdrawResult. Any refusal raises
+        ComposedError and mutates and records nothing;
+        pool closure / last-LP full exit refuses in the
+        pool. No breaker gate is invented here (header)."""
+        bound = self._require_router(
+            "withdrawing from the pool").bound_amm
+        before = self._lens()
+        try:
+            result = bound.withdraw(holder, shares)
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+        self._append(before, {
+            "kind": "pool_withdraw", "holder": holder,
+            "shares": shares,
+            "base_payout_cents": result.base_payout_cents,
+            "quote_payout_cents": result.quote_payout_cents,
+            "holder_shares": result.holder_shares,
+            "total_shares": result.total_shares,
             "bound_journal_seq": result.journal_seq})
         return result
 
@@ -1946,15 +2089,30 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored pool_open after the pool already "
                 "opened")
+        if entry["genesis_lp_holder"] is not None and (
+                not isinstance(entry["genesis_lp_holder"], str)
+                or not entry["genesis_lp_holder"]):
+            raise ComposedError(
+                "stored pool_open genesis_lp_holder is not "
+                "null or a non-empty string")
         sub = self._check_pool_common(entry, slices,
                                       bound_bookings, "genesis")
         if sub is not None:
             if any(sub[field] != entry[field]
-                   for field in _POOL_TERMS):
+                   for field in _POOL_TERMS) \
+                    or sub["genesis_lp_holder"] \
+                    != entry["genesis_lp_holder"] \
+                    or sub["genesis_shares"] \
+                    != entry["genesis_shares"]:
                 raise ComposedError(
-                    "stored pool_open terms do not match its "
-                    "genesis entry")
+                    "stored pool_open terms or genesis LP "
+                    "holder/shares do not match its genesis "
+                    "entry")
             pool["opened"] = True
+        elif entry["genesis_shares"] is not None:
+            raise ComposedError(
+                "stored refused pool_open claims genesis "
+                "shares")
 
     def _check_pool_recentre(self, entry, slices, bookings,
                              bound_bookings, tracked, watched,
@@ -1964,6 +2122,43 @@ class ComposedKeeper:
                 "stored pool_recentre before the pool opened")
         self._check_pool_common(entry, slices, bound_bookings,
                                 "recentre")
+
+    def _check_pool_lp(self, entry, slices, pool, bound_kind,
+                       fields):
+        if not pool["opened"]:
+            raise ComposedError(
+                f"stored {entry['kind']} before the pool "
+                "opened")
+        for name in ("insurance", "autoroll", "router"):
+            self._require_slice_kinds(
+                slices[name], [], entry["kind"])
+        self._require_slice_kinds(
+            slices["bound"], [bound_kind], entry["kind"])
+        sub = slices["bound"][0]
+        if sub["seq"] != entry["bound_journal_seq"] or any(
+                sub[field] != entry[field] for field in fields):
+            raise ComposedError(
+                f"stored {entry['kind']} inputs or amounts "
+                "do not recompute from the bound journal "
+                "slice it claims (whose loader recomputes "
+                "every allocation, mint and payout)")
+
+    def _check_pool_deposit(self, entry, slices, bookings,
+                            bound_bookings, tracked, watched,
+                            pool):
+        self._check_pool_lp(
+            entry, slices, pool, "deposit",
+            ("holder", "base_cents", "quote_cents",
+             "shares_minted", "holder_shares", "total_shares"))
+
+    def _check_pool_withdraw(self, entry, slices, bookings,
+                             bound_bookings, tracked, watched,
+                             pool):
+        self._check_pool_lp(
+            entry, slices, pool, "withdraw",
+            ("holder", "shares", "base_payout_cents",
+             "quote_payout_cents", "holder_shares",
+             "total_shares"))
 
     def _check_swap(self, entry, slices, bookings,
                     bound_bookings, tracked, watched, pool):

@@ -1264,6 +1264,58 @@ sats). The payout math is scale-invariant (verified in
   tests; amm/amm_lp/bound_amm/bound_amm_lp/router/
   composed/composed_router/insurance/pool_params suites
   pass (134 tests) and `simulate.py` exits 0.
+- Phase 2 LP deposit/withdraw through the composed
+  keeper (2026-12-16): the named limit "composed LP
+  exposure" closes, while WP6 on-chain rolls wait for
+  the 2026-12-22 maturity. `open_pool` takes the
+  optional `genesis_lp_holder` pass-through (default
+  none: genesis shares stay locked/unowned exactly as
+  before; a bad holder refuses before booking or
+  journaling, so no round is burned) and the composed
+  `pool_open` entry now records the holder and
+  `genesis_shares`; `deposit_pool(holder, base, quote)`
+  / `withdraw_pool(holder, shares)` delegate to the
+  bound layer unchanged, return its result, and are
+  journaled here by slice (`pool_deposit` /
+  `pool_withdraw` entries naming `bound_journal_seq`,
+  inputs and headline amounts, every other sub-journal
+  slice empty), with LP accessors mirrored
+  (`pool_genesis_lp_holder`, `pool_total_shares`,
+  `pool_locked_shares`, `pool_lp_holders`,
+  `pool_lp_shares`). Refusals -- no pool composed,
+  unopened pool, bad holder/amounts, unknown or
+  overdrawn holder -- raise `ComposedError` and mutate
+  and record nothing. Withdraw pays the proportional
+  reserve slice and never fees: the decided 70/30/0
+  split allocates fee balances as claims, but no claim
+  payout is designed and none is invented here; no LP
+  breaker gate is invented either, for the bound
+  layer's stated reasons, and the breaker swap-pause
+  question stays the owner's, not delegated. The router
+  still deliberately does not expose LP transitions (no
+  route to choose; a router entry would duplicate the
+  evidence record). `from_dict` replay requires the LP
+  slices to tile the bound journal exactly and every
+  recorded input/amount to recompute from the bound
+  slice it claims (whose loader recomputes allocation,
+  mint and payout), so forged LP amounts or a forged
+  genesis holder/shares fail to load even with hashes
+  recomputed, and an LP transition made through a
+  retained pool reference, bypassing the composition,
+  fails to load; a composed journal from before this
+  exposure, whose `pool_open` entry has no
+  holder/shares fields, no longer loads (strict writer
+  shape). Honest limits: one-process emulation, no
+  rollup/token/real funds; fee claims allocated, never
+  paid; no pool closure / last-LP full exit; locked
+  genesis when no holder is named. Remaining: the
+  breaker swap-pause decision (owner, not delegated),
+  the sub-pool reserve split, and WP6 on-chain rolls at
+  the 2026-12-22 maturity. 9 new composed-LP tests;
+  amm/amm_lp/bound_amm/bound_amm_lp/router/composed/
+  composed_router/insurance/pool_params/composed_lp
+  suites pass (18 + 19 + 15 + 21 + 14 + 10 + 12 + 17 +
+  8 + 9 = 143 tests) and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

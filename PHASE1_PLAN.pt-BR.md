@@ -1417,6 +1417,64 @@ escala (verificado no `simulate.py`); só os valores mudam.
   amm/amm_lp/bound_amm/bound_amm_lp/router/composed/
   composed_router/insurance/pool_params passam
   (134 testes) e `simulate.py` sai com 0.
+- Fase 2 depósito/saque de LP pelo keeper composto
+  (2026-12-16): o limite nomeado "exposição de LP no
+  composed" fecha, enquanto as rolagens on-chain do WP6
+  aguardam o vencimento de 2026-12-22. O `open_pool`
+  ganha o repasse opcional de `genesis_lp_holder`
+  (padrão nenhum: as cotas de gênese continuam
+  travadas/sem dono exatamente como antes; um titular
+  inválido é recusado antes de registrar ou anotar,
+  então nenhuma rodada é queimada) e a entrada
+  `pool_open` do composed agora registra o titular e
+  `genesis_shares`; `deposit_pool(titular, base, quote)`
+  / `withdraw_pool(titular, cotas)` delegam à camada
+  bound sem mudanças, devolvem o resultado dela e são
+  registrados aqui por fatia (entradas `pool_deposit` /
+  `pool_withdraw` nomeando `bound_journal_seq`, as
+  entradas e os valores principais, com todas as outras
+  fatias de sub-diário vazias), com os acessores de LP
+  espelhados (`pool_genesis_lp_holder`,
+  `pool_total_shares`, `pool_locked_shares`,
+  `pool_lp_holders`, `pool_lp_shares`). Recusas -- sem
+  pool composta, pool não aberta, titular/valores
+  inválidos, titular desconhecido ou saque acima do
+  saldo -- levantam `ComposedError` e não alteram nem
+  registram nada. O saque paga a fatia proporcional das
+  reservas e nunca taxas: a divisão decidida de 70/30/0
+  aloca os saldos de taxas como direitos, mas nenhum
+  pagamento de direito está desenhado e nenhum é
+  inventado aqui; nenhuma trava de LP no breaker é
+  inventada tampouco, pelas razões declaradas da camada
+  bound, e a pergunta da pausa de swaps no breaker
+  continua do dono do projeto, não delegada. O router
+  continua deliberadamente sem expor transições de LP
+  (nenhuma rota para escolher; uma entrada no router
+  duplicaria o registro de evidência). A repetição do
+  `from_dict` exige que as fatias de LP cubram o diário
+  bound exatamente e que cada entrada/valor registrado
+  recalcule a partir da fatia bound que ele declara
+  (cujo carregador recalcula alocação, emissão e
+  pagamento), então valores de LP forjados ou
+  titular/cotas de gênese forjados não carregam mesmo
+  com hashes recalculados, e uma transição de LP feita
+  por uma referência retida à pool, desviando da
+  composição, não carrega; um diário composto anterior
+  a esta exposição, cuja entrada `pool_open` não tem os
+  campos de titular/cotas, não carrega mais (forma
+  estrita do escritor). Limites honestos: emulação em
+  um processo, sem rollup/token/dinheiro real; direitos
+  sobre taxas alocados, nunca pagos; sem fechamento da
+  pool / saída total do último LP; gênese travada
+  quando nenhum titular é nomeado. Resta: a decisão da
+  pausa de swaps no breaker (do dono, não delegada), a
+  divisão de reservas entre as sub-pools e as rolagens
+  on-chain do WP6 no vencimento de 2026-12-22. 9 novos
+  testes de LP no composed; suítes
+  amm/amm_lp/bound_amm/bound_amm_lp/router/composed/
+  composed_router/insurance/pool_params/composed_lp
+  passam (18 + 19 + 15 + 21 + 14 + 10 + 12 + 17 + 8 +
+  9 = 143 testes) e `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

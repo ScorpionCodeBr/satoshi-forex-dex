@@ -148,12 +148,13 @@
 # fees-exceed-cost guard remains open. Fee balances are
 # allocated as claims across deposit/withdraw, never paid
 # out. The composed keeper
-# (composed.py) does not expose LP transitions yet: it
-# journals every subsystem transition by slice, so a bound
-# deposit/withdraw inside a composed system would surface
-# in the next composed entry's bound slice and fail its
-# replay -- composed LP exposure is its own later slice,
-# not a bypass. Signet/test design only: no mainnet, no
+# (composed.py) exposes LP transitions through
+# deposit_pool/withdraw_pool (and genesis_lp_holder on
+# open_pool), journaling them by slice like every other
+# subsystem transition; a bound deposit/withdraw made by
+# bypassing it still surfaces in the next composed
+# entry's bound slice and fails its replay.
+# Signet/test design only: no mainnet, no
 # token, no real funds.
 
 import copy
