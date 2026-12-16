@@ -146,9 +146,9 @@
 # there is no unwatch, and settling or rolling a watched
 # vault by bypassing the keeper through keeper.engine
 # strands the watch (the next step raises, booking nothing).
-# Composition with the insurance keeper exists only through
-# composed.py (the roll_fn hook above); there is still no
-# composition with the router. Signet/test design only: no
+# Composition with the insurance keeper and the swap router
+# exists only through composed.py (the roll_fn hook above
+# for this keeper). Signet/test design only: no
 # mainnet, no token, no real funds.
 
 import copy

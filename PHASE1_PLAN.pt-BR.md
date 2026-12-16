@@ -361,6 +361,83 @@ escala (verificado no `simulate.py`); só os valores mudam.
   mesmo jeito), sem deixar de observar, sem adoção no meio
   da vida. Resta: composição com o roteador e as decisões
   de divisão de taxas/A/faixa. 10 testes novos.
+- Fase 2 composição de keepers, pernas do backstop do
+  roteador pelo seguro (2026-12-15): o keeper composto
+  acima agora também compõe o roteador de swaps quando um
+  pool vinculado é entregue (não aberto; aberto e
+  recentrado pelo keeper composto com termos explícitos,
+  sem padrões de A/faixa), enquanto as rolagens on-chain
+  do WP6 esperam a maturidade de 2026-12-22. Antes desta
+  fatia, um swap de backstop do roteador resgatava e
+  cunhava direto pelo engine, de modo que nenhuma taxa era
+  roteada ao fundo de seguro, o pagável de estabilidade do
+  cofre de entrada nunca era liquidado, o cofre de saída
+  nunca era rastreado como aberto, e o journal do seguro
+  não carregava mais. Agora o roteador aceita ganchos
+  opcionais `stability_payable_fn`/`leg_fn` (padrão
+  inalterado: cotações, entradas e vereditos de um
+  roteador simples são exatamente como antes), a cotação
+  precifica o pagável após acumular até o `now` do swap à
+  sua `rate_bps` explícita -- financiável só se o
+  colateral mais a taxa de cunhagem couber no produto do
+  resgate após liquidar esse pagável (pago = min(pagável,
+  líquido do usuário)), sobra calculada do líquido do
+  usuário após a estabilidade, e a cotação em si não
+  acumula, registra nem jornaliza nada -- e a execução
+  mantém a atomicidade do clone de teste, com as pernas de
+  teste rodando num keeper de seguro de teste sobre o
+  engine clonado: uma perna de cunhagem recusada (pausa do
+  breaker) é apresentada sozinha, de modo que o cofre de
+  entrada fica aberto e não queimado e nada acumula nem é
+  roteado; uma perna de resgate recusada é apresentada
+  sozinha, de modo que seu acúmulo fica de pé e nada é
+  liquidado; a outra perna nunca é apresentada, nenhuma
+  rodada é queimada, e não há retorno silencioso ao AMM.
+  Um backstop aplicado roteia as duas taxas com piso de
+  50%, liquida o pagável com piso de 20% ao fundo e o
+  resto reivindicável pelo HP, e rastreia o cofre de saída
+  como aberto, para ser observado, avançado ou resgatado
+  pelo keeper composto; um cofre de entrada observado pode
+  sair pelo backstop, deixando a observação encalhada. A
+  rota AMM é inalterada e sua taxa de swap fica no pool,
+  não roteada ao seguro (o whitepaper não diz isso); a
+  estabilidade tornando o backstop não financiável é uma
+  recusa do backstop que o AMM ainda pode vencer, e
+  nenhuma rota levanta erro sem mudar nada. Erros do
+  chamador (taxa inválida, now antes do ponto de acúmulo,
+  cofre de entrada não rastreado -- exigido rastreado como
+  aberto mesmo quando o AMM vence, pois a cotação sempre
+  precifica o backstop contra seu pagável) levantam erro
+  antes de registrar, acumular ou jornalizar qualquer
+  coisa. Sem pool não há roteador, e o estado composto e
+  as entradas do journal são exatamente os da composição
+  seguro + rolagem automática. O journal composto registra
+  as entradas de cada swap (rodadas, now, taxa), as duas
+  cotações ou recusas, a rota, os valores de estabilidade,
+  a sobra, os seqs de registro consumidos e as faixas de
+  comprimento seguro/rolagem/roteador/vinculado;
+  `from_dict` exige todos os engines embutidos idênticos,
+  rejulga cada sub-keeper, religa todos ao engine único e
+  aos ganchos, e repete exigindo que as faixas cubram cada
+  sub-journal exatamente, cada registro do engine e do
+  vinculado referenciado exatamente uma vez, o pagável de
+  cada swap recalculado do colateral, ponto de acúmulo e
+  pagável rastreados ao seu now e taxa explícitos, cada
+  swap recotado do estado dos subsistemas no momento da
+  cotação, e uma perna recusada retestada como a primeira
+  recusa -- um valor, rota, taxa ou ligação forjado, ou uma
+  transição contornando a composição (pool aberto,
+  recentrado ou trocado por uma referência retida, saída
+  cunhada pelo engine), falha ao carregar mesmo com todas
+  as cadeias de hash recalculadas. Limites honestos:
+  emulação em um processo, números de ledger, não custódia
+  DLC, registro é política do keeper, não trava de L1, só
+  denominações de cofre inteiro, cofre de saída pré-aberto
+  e pré-dimensionado pelo chamador, sem saldos de carteira
+  do usuário modelados, pool só abre pelo keeper composto,
+  sem deixar de observar, sem adoção no meio da vida, ainda
+  sem composição com forwards. Resta: as decisões de
+  divisão de taxas/A/faixa. 12 testes novos.
 
 - Fase 4 forwards EUR/USD emulados, adiantados
   (2026-12-15): a seção 4.4 do whitepaper como livro em um

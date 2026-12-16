@@ -116,6 +116,43 @@
 # a forged amount, quote, refusal or route fails to load even
 # with every hash chain recomputed.
 #
+# Composition hooks. The constructor takes optional
+# stability_payable_fn and leg_fn hooks (both or neither),
+# the roll_fn pattern of autoroll.py. With them, quoting a
+# backstop also asks stability_payable_fn(input_vault_id,
+# now, rate_bps) for the input vault's stability payable
+# after accruing to now at the explicit rate_bps, and the
+# route is fundable only if collateral plus mint fee fits
+# the redeem proceeds after settling that payable
+# (paid = min(payable, user net); the leftover is computed
+# from user net after stability). Execution presents each
+# leg through leg_fn(kind, vault_id, round, *,
+# stress_fired, breaker_active, now, rate_bps,
+# trial_engine) instead of engine.redeem/mint directly:
+# trial_engine is the trial clone for the atomicity trial
+# above and None for the real presentation, and the hook
+# returns a LegOutcome. This is how composed.py routes the
+# backstop legs through the insurance keeper sharing the
+# engine, so both fees route, stability settles and the
+# output vault is tracked open, instead of the legs
+# bypassing insurance. A hook caller error raises
+# RouterError before anything books; the AMM route is
+# untouched by the hooks and its swap fee stays in the
+# pool, never routed to insurance (the whitepaper does not
+# say so). Hook-mode journal entries additionally record
+# now, rate_bps and the stability amounts; from_dict
+# re-quotes with the recorded payable and verifies the
+# arithmetic and route choice, but verifying the payable
+# itself against keeper state is the hook owner's loader
+# (composed.py). The hooks are live wiring, not state:
+# to_dict does not store them, and from_dict(data,
+# stability_payable_fn=..., leg_fn=...) rebinds them --
+# loading hook-mode state without them restores the plain
+# engine legs, which would bypass a composed insurance
+# keeper, so composed state must load through composed.py.
+# Without hooks every quote, entry and verdict is exactly
+# the plain router's.
+#
 # Honest limits. Emulation in one process: balances are ledger
 # numbers, there is no rollup, no token and no real funds, and
 # no user wallet balances are modelled on either route (the
@@ -135,8 +172,12 @@
 # fee balance); the fee-recipient split, the stableswap A, the
 # CL range, LP shares and the swap-pause-in-breaker question
 # remain open exactly as amm.py/bound_amm.py state, and none
-# is decided here. Forwards are not here. Signet/test design
-# only: no mainnet, no token, no real funds.
+# is decided here. Forwards are not here. A plain router's
+# backstop legs bypass the insurance keeper (fees unrouted,
+# stability unsettled, output vault untracked); composition
+# exists only through composed.py and the hooks above.
+# Signet/test design only: no mainnet, no token, no real
+# funds.
 
 import copy
 import hashlib
@@ -181,8 +222,12 @@ _BACKSTOP_FIELDS = _COMMON_FIELDS | {
     "redeem_user_net_sats", "issued_cents",
     "mint_collateral_sats_per_side", "mint_fee_sats",
     "leftover_sats"}
-_FIELDS = {"amm_swap": _AMM_FIELDS,
-           "backstop_swap": _BACKSTOP_FIELDS}
+_HOOK_FIELDS = {"now", "rate_bps", "stability_payable_sats",
+                "stability_paid_sats",
+                "user_net_after_stability_sats"}
+_FIELDS = {"amm_swap": (_AMM_FIELDS, _AMM_FIELDS | _HOOK_FIELDS),
+           "backstop_swap": (_BACKSTOP_FIELDS,
+                             _BACKSTOP_FIELDS | _HOOK_FIELDS)}
 
 
 class RouterError(Exception):
@@ -191,6 +236,31 @@ class RouterError(Exception):
     backstop attempt the booking rule refuses is returned as
     a rejected RouterResult, not raised). Nothing changes
     when this is raised by quote/swap pre-checks."""
+
+
+@dataclass(frozen=True)
+class StabilityQuote:
+    """Stability settlement priced into a hook-mode backstop
+    quote (header): the input vault's payable after accruing
+    to now at the explicit rate, the part of it the redeem
+    proceeds pay, and the proceeds left after settling."""
+
+    payable_sats: int
+    paid_sats: int
+    user_net_after_stability_sats: int
+
+
+@dataclass(frozen=True)
+class LegOutcome:
+    """What a leg_fn (or the default engine leg) returns:
+    the booking verdict and, when applied, the engine
+    journal seq and entry the leg consumed."""
+
+    applied: bool
+    failures: tuple
+    booking_seq: int
+    journal_seq: int | None
+    entry: dict | None
 
 
 @dataclass(frozen=True)
@@ -215,6 +285,7 @@ class BackstopQuote:
     mint_fee_sats: int
     leftover_sats: int
     net_out_cents: int
+    stability: StabilityQuote | None = None
 
 
 @dataclass(frozen=True)
@@ -238,6 +309,10 @@ class RouterQuote:
     backstop_refusal: str | None
     chosen_route: str | None
     net_out_cents: int | None
+    # Hook mode only: the stability settlement priced into
+    # the backstop quote, set whenever quoting reached the
+    # fundability check (quoted or refused there), else None.
+    backstop_stability: StabilityQuote | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +327,8 @@ class RouterResult:
     journal_seq: int | None  # router journal seq when applied
     entry: dict | None       # router journal entry when applied
     quote: RouterQuote
+    rejected_leg: str | None = None  # "redeem"/"mint" when a
+                                     # backstop leg was refused
 
 
 def _canonical(obj):
@@ -266,6 +343,11 @@ def _entry_hash(entry):
 
 def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+# Replay-only marker: no recorded stability payable override
+# (live quoting asks the hook instead).
+_NO_OVERRIDE = object()
 
 
 def _price_cents(currency, rnd):
@@ -286,13 +368,28 @@ class Router:
     (open the pool, open/mint the vaults), then route swaps
     through here so the journal evidences every routed swap."""
 
-    def __init__(self, bound_pool, eng):
+    def __init__(self, bound_pool, eng, *,
+                 stability_payable_fn=None, leg_fn=None):
         if not isinstance(bound_pool, bound_amm.BoundAmm):
             raise RouterError("bound_pool is not a BoundAmm")
         if not isinstance(eng, engine.Engine):
             raise RouterError("eng is not an Engine")
+        if (stability_payable_fn is None) != (leg_fn is None):
+            raise RouterError(
+                "stability_payable_fn and leg_fn are given "
+                "together or not at all: quoting stability "
+                "without settling it through the leg hook (or "
+                "the reverse) would price one route and "
+                "execute another")
+        for name, fn in (("stability_payable_fn",
+                          stability_payable_fn),
+                         ("leg_fn", leg_fn)):
+            if fn is not None and not callable(fn):
+                raise RouterError(f"{name} is not callable")
         self._bound = bound_pool
         self._engine = eng
+        self._stability_payable_fn = stability_payable_fn
+        self._leg_fn = leg_fn
         self._journal = []
 
     @property
@@ -322,18 +419,45 @@ class Router:
 
     def quote(self, direction, amount_in_cents, *,
               input_vault_id, output_vault_id, redeem_round,
-              mint_round, min_amount_out_cents=0):
-        """Price both routes, mutating and booking nothing."""
+              mint_round, min_amount_out_cents=0, now=None,
+              rate_bps=None):
+        """Price both routes, mutating and booking nothing.
+        In hook mode now and rate_bps are required explicit
+        inputs (the stability accrual point and rate); a
+        quote accrues, books and journals nothing either
+        way."""
         return self._quote(direction, amount_in_cents,
                            input_vault_id=input_vault_id,
                            output_vault_id=output_vault_id,
                            redeem_round=redeem_round,
                            mint_round=mint_round,
-                           min_amount_out_cents=min_amount_out_cents)
+                           min_amount_out_cents=min_amount_out_cents,
+                           now=now, rate_bps=rate_bps)
+
+    def _require_hook_inputs(self, now, rate_bps):
+        if self._stability_payable_fn is None:
+            if rate_bps is not None:
+                raise RouterError(
+                    "rate_bps given without composition hooks; "
+                    "a plain router prices no stability, so the "
+                    "rate would silently do nothing")
+            return
+        if not _is_int(now) or now < 0:
+            raise RouterError(
+                "hook-mode quoting requires now as a "
+                "non-negative integer (the stability accrual "
+                "point)")
+        if not _is_int(rate_bps):
+            raise RouterError(
+                "hook-mode quoting requires rate_bps as an "
+                "explicit integer (the stability rate; its "
+                "band is the hook owner's policy)")
 
     def _quote(self, direction, amount_in_cents, *,
                input_vault_id, output_vault_id, redeem_round,
-               mint_round, min_amount_out_cents):
+               mint_round, min_amount_out_cents, now=None,
+               rate_bps=None,
+               stability_payable_override=_NO_OVERRIDE):
         input_currency, output_currency = self._currencies(direction)
         if not _is_int(amount_in_cents) or amount_in_cents <= 0:
             raise RouterError(
@@ -342,6 +466,21 @@ class Router:
                 or min_amount_out_cents < 0:
             raise RouterError(
                 "min_amount_out_cents is not a non-negative integer")
+        if stability_payable_override is _NO_OVERRIDE:
+            self._require_hook_inputs(now, rate_bps)
+            payable_fn = self._stability_payable_fn
+        elif stability_payable_override is None:
+            # Replay of a hook-mode entry whose backstop
+            # refused before stability was priced: reaching
+            # the fundability check now contradicts the entry.
+            def payable_fn(vault_id, at, rate):
+                raise RouterError(
+                    "stored entry records no stability payable "
+                    "but its backstop quote reaches the "
+                    "fundability check")
+        else:
+            payable_fn = lambda vault_id, at, rate: \
+                stability_payable_override
         try:
             amm_quote = self._bound.quote(direction, amount_in_cents)
             amm_refusal = None
@@ -350,10 +489,12 @@ class Router:
             # refusal is AmmError; an unopened pool refuses as
             # BoundAmmError. Both are the backstop handoff.
             amm_quote, amm_refusal = None, str(exc)
-        backstop, backstop_refusal = self._backstop_quote(
-            input_currency, output_currency, amount_in_cents,
-            input_vault_id, output_vault_id, redeem_round,
-            mint_round)
+        backstop, backstop_refusal, stability = \
+            self._backstop_quote(
+                input_currency, output_currency, amount_in_cents,
+                input_vault_id, output_vault_id, redeem_round,
+                mint_round, payable_fn=payable_fn, now=now,
+                rate_bps=rate_bps)
         chosen, net = self._choose(
             amm_quote.net_out_cents if amm_quote else None,
             backstop.net_out_cents if backstop else None,
@@ -367,7 +508,8 @@ class Router:
             output_vault_id=output_vault_id,
             amm=amm_quote, amm_refusal=amm_refusal,
             backstop=backstop, backstop_refusal=backstop_refusal,
-            chosen_route=chosen, net_out_cents=net)
+            chosen_route=chosen, net_out_cents=net,
+            backstop_stability=stability)
 
     @staticmethod
     def _choose(amm_net, backstop_net, min_amount_out_cents):
@@ -385,12 +527,17 @@ class Router:
 
     def _backstop_quote(self, input_currency, output_currency,
                         amount_in_cents, input_vault_id,
-                        output_vault_id, redeem_round, mint_round):
-        """(BackstopQuote, None) or (None, refusal). Every
-        refusal here is a pre-check: nothing is booked, so no
-        round is burned by an attempt that cannot apply."""
-        def refuse(reason):
-            return None, reason
+                        output_vault_id, redeem_round, mint_round,
+                        *, payable_fn=None, now=None,
+                        rate_bps=None):
+        """(BackstopQuote, None, stability) or (None, refusal,
+        stability-or-None). Every refusal here is a
+        pre-check: nothing is booked, so no round is burned
+        by an attempt that cannot apply. In hook mode the
+        stability settlement is priced at the fundability
+        check (header); refusals before it price none."""
+        def refuse(reason, stability=None):
+            return None, reason, stability
 
         if not isinstance(input_vault_id, str) \
                 or not isinstance(output_vault_id, str) \
@@ -475,13 +622,37 @@ class Router:
                 "mint is too small at the presented price")
         mint_fee = lifecycle.fee_sats(collateral,
                                       lifecycle.MINT_FEE_BPS)
-        if collateral + mint_fee > user_net:
+        stability = None
+        fundable_from = user_net
+        if payable_fn is not None:
+            payable = payable_fn(input_vault_id, now, rate_bps)
+            if not _is_int(payable) or payable < 0:
+                raise RouterError(
+                    "stability_payable_fn returned "
+                    f"{payable!r}, not a non-negative integer")
+            paid = min(payable, user_net)
+            stability = StabilityQuote(payable, paid,
+                                       user_net - paid)
+            fundable_from = stability.user_net_after_stability_sats
+        if collateral + mint_fee > fundable_from:
+            if stability is None:
+                return refuse(
+                    f"redeem proceeds {user_net} sats cannot fund "
+                    f"the output vault: collateral {collateral} "
+                    f"sats plus mint fee {mint_fee} sats exceeds "
+                    "them; the output mint size is too large for "
+                    "this swap at the presented prices")
             return refuse(
-                f"redeem proceeds {user_net} sats cannot fund "
+                f"redeem proceeds {user_net} sats, "
+                f"{fundable_from} sats after settling the "
+                f"stability payable of "
+                f"{stability.payable_sats} sats (paid "
+                f"{stability.paid_sats} sats), cannot fund "
                 f"the output vault: collateral {collateral} "
                 f"sats plus mint fee {mint_fee} sats exceeds "
                 "them; the output mint size is too large for "
-                "this swap at the presented prices")
+                "this swap at the presented prices and "
+                "stability rate", stability)
         return BackstopQuote(
             input_vault_id=input_vault_id,
             output_vault_id=output_vault_id,
@@ -497,15 +668,16 @@ class Router:
             mint_price_cents=mint_price,
             mint_collateral_sats_per_side=collateral,
             mint_fee_sats=mint_fee,
-            leftover_sats=user_net - collateral - mint_fee,
-            net_out_cents=out_state["mint_cents"]), None
+            leftover_sats=fundable_from - collateral - mint_fee,
+            net_out_cents=out_state["mint_cents"],
+            stability=stability), None, stability
 
     # -- execution -----------------------------------------------------
 
     def swap(self, direction, amount_in_cents, *,
              input_vault_id, output_vault_id, redeem_round,
              mint_round, stress_fired, breaker_active, now,
-             min_amount_out_cents=0):
+             min_amount_out_cents=0, rate_bps=None):
         """Execute the better route atomically (header).
 
         Raises RouterError, changing and booking nothing, when
@@ -518,7 +690,8 @@ class Router:
             input_vault_id=input_vault_id,
             output_vault_id=output_vault_id,
             redeem_round=redeem_round, mint_round=mint_round,
-            min_amount_out_cents=min_amount_out_cents)
+            min_amount_out_cents=min_amount_out_cents, now=now,
+            rate_bps=rate_bps)
         if quoted.chosen_route is None:
             raise RouterError(
                 "no route can execute this swap: AMM "
@@ -535,16 +708,17 @@ class Router:
         if quoted.chosen_route == ROUTE_AMM:
             return self._execute_amm(
                 quoted, redeem_round, mint_round,
-                bound_len, engine_len)
+                bound_len, engine_len, now=now, rate_bps=rate_bps)
         return self._execute_backstop(
             quoted, redeem_round, mint_round,
             stress_fired=stress_fired,
             breaker_active=breaker_active, now=now,
+            rate_bps=rate_bps,
             bound_len=bound_len, engine_len=engine_len)
 
     def _common_entry(self, quoted, redeem_round, mint_round,
-                      bound_len, engine_len):
-        return {
+                      bound_len, engine_len, *, now, rate_bps):
+        entry = {
             "direction": quoted.direction,
             "amount_in_cents": quoted.amount_in_cents,
             "min_amount_out_cents": quoted.min_amount_out_cents,
@@ -563,11 +737,24 @@ class Router:
             "bound_journal_len": bound_len,
             "engine_journal_len": engine_len,
             "net_out_cents": quoted.net_out_cents}
+        if self._leg_fn is not None:
+            stability = quoted.backstop_stability
+            entry.update({
+                "now": now, "rate_bps": rate_bps,
+                "stability_payable_sats":
+                    stability.payable_sats if stability else None,
+                "stability_paid_sats":
+                    stability.paid_sats if stability else None,
+                "user_net_after_stability_sats":
+                    stability.user_net_after_stability_sats
+                    if stability else None})
+        return entry
 
     def _execute_amm(self, quoted, redeem_round, mint_round,
-                     bound_len, engine_len):
+                     bound_len, engine_len, *, now, rate_bps):
         body = self._common_entry(quoted, redeem_round, mint_round,
-                                  bound_len, engine_len)
+                                  bound_len, engine_len, now=now,
+                                  rate_bps=rate_bps)
         try:
             priced = self._bound.swap(
                 quoted.direction, quoted.amount_in_cents,
@@ -589,56 +776,92 @@ class Router:
                             entry["seq"], copy.deepcopy(entry),
                             quoted)
 
+    def _leg(self, kind, vault_id, rnd, *, stress_fired,
+             breaker_active, now, rate_bps, trial_engine):
+        """Present one backstop leg: through leg_fn in hook
+        mode (trial_engine is the trial clone, or None for
+        the real presentation), else directly on the trial
+        clone or the real engine, exactly as the plain
+        router always has."""
+        if self._leg_fn is not None:
+            outcome = self._leg_fn(
+                kind, vault_id, rnd, stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now,
+                rate_bps=rate_bps, trial_engine=trial_engine)
+            if not isinstance(outcome, LegOutcome):
+                raise RouterError(
+                    "leg_fn did not return a LegOutcome")
+            return outcome
+        eng = trial_engine if trial_engine is not None \
+            else self._engine
+        result = getattr(eng, kind)(
+            vault_id, rnd, stress_fired=stress_fired,
+            breaker_active=breaker_active, now=now)
+        return LegOutcome(result.applied, result.failures,
+                          result.booking_seq, result.journal_seq,
+                          result.entry)
+
     def _execute_backstop(self, quoted, redeem_round, mint_round,
                           *, stress_fired, breaker_active, now,
-                          bound_len, engine_len):
+                          rate_bps, bound_len, engine_len):
         backstop = quoted.backstop
         # Trial the whole route on a clone first (header): the
         # real engine is touched only when both legs book, or
-        # to record the one rejected leg.
+        # to record the one rejected leg. In hook mode the
+        # trial legs go through leg_fn against the clone, so
+        # a refused mint accrues and routes nothing for real
+        # and a refused redeem leaves only its accrual.
         clone = engine.Engine.from_dict(self._engine.to_dict())
         try:
-            trial_redeem = clone.redeem(
-                backstop.input_vault_id, redeem_round,
+            trial_redeem = self._leg(
+                "redeem", backstop.input_vault_id, redeem_round,
                 stress_fired=stress_fired,
-                breaker_active=breaker_active, now=now)
-            trial_mint = clone.mint(
-                backstop.output_vault_id, mint_round,
+                breaker_active=breaker_active, now=now,
+                rate_bps=rate_bps, trial_engine=clone)
+            trial_mint = self._leg(
+                "mint", backstop.output_vault_id, mint_round,
                 stress_fired=stress_fired,
-                breaker_active=breaker_active, now=now) \
+                breaker_active=breaker_active, now=now,
+                rate_bps=rate_bps, trial_engine=clone) \
                 if trial_redeem.applied else None
         except engine.EngineError as exc:
             raise RouterError(
                 f"backstop route cannot apply: {exc}") from exc
         if not trial_redeem.applied:
-            recorded = self._engine.redeem(
-                backstop.input_vault_id, redeem_round,
+            recorded = self._leg(
+                "redeem", backstop.input_vault_id, redeem_round,
                 stress_fired=stress_fired,
-                breaker_active=breaker_active, now=now)
+                breaker_active=breaker_active, now=now,
+                rate_bps=rate_bps, trial_engine=None)
             self._require_same_verdict(recorded, trial_redeem)
             return RouterResult(False, ROUTE_BACKSTOP,
                                 recorded.failures, recorded.booking_seq,
-                                None, None, quoted)
+                                None, None, quoted,
+                                rejected_leg="redeem")
         if not trial_mint.applied:
-            recorded = self._engine.mint(
-                backstop.output_vault_id, mint_round,
+            recorded = self._leg(
+                "mint", backstop.output_vault_id, mint_round,
                 stress_fired=stress_fired,
-                breaker_active=breaker_active, now=now)
+                breaker_active=breaker_active, now=now,
+                rate_bps=rate_bps, trial_engine=None)
             self._require_same_verdict(recorded, trial_mint)
             return RouterResult(False, ROUTE_BACKSTOP,
                                 recorded.failures, recorded.booking_seq,
-                                None, None, quoted)
+                                None, None, quoted,
+                                rejected_leg="mint")
         # Both legs booked on the clone against the same state;
         # execute on the real engine, where they book
         # identically, and require the quoted amounts.
-        redeem = self._engine.redeem(
-            backstop.input_vault_id, redeem_round,
+        redeem = self._leg(
+            "redeem", backstop.input_vault_id, redeem_round,
             stress_fired=stress_fired,
-            breaker_active=breaker_active, now=now)
-        mint = self._engine.mint(
-            backstop.output_vault_id, mint_round,
+            breaker_active=breaker_active, now=now,
+            rate_bps=rate_bps, trial_engine=None)
+        mint = self._leg(
+            "mint", backstop.output_vault_id, mint_round,
             stress_fired=stress_fired,
-            breaker_active=breaker_active, now=now) \
+            breaker_active=breaker_active, now=now,
+            rate_bps=rate_bps, trial_engine=None) \
             if redeem.applied else None
         if not redeem.applied or mint is None or not mint.applied:
             raise RouterError(
@@ -648,7 +871,8 @@ class Router:
         self._require_backstop_amounts(backstop, redeem.entry,
                                        mint.entry)
         body = self._common_entry(quoted, redeem_round, mint_round,
-                                  bound_len, engine_len)
+                                  bound_len, engine_len, now=now,
+                                  rate_bps=rate_bps)
         entry = self._append({
             **body, "kind": "backstop_swap",
             "redeem_journal_seq": redeem.journal_seq,
@@ -722,12 +946,16 @@ class Router:
                 "journal": copy.deepcopy(self._journal)}
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data, *, stability_payable_fn=None,
+                  leg_fn=None):
         """Strict load (header): subsystems re-judged by their
         own loaders, every router entry replayed against the
         subsystem state at its quote time with both quotes and
-        the route choice recomputed. Anything a live router
-        could not have produced raises RouterError."""
+        the route choice recomputed. Hook-mode entries
+        re-quote from their recorded stability payable, whose
+        verification against keeper state is the hook owner's
+        loader. Anything a live router could not have
+        produced raises RouterError."""
         if not isinstance(data, dict) or set(data) != {
                 "version", "kind", "bound_amm", "engine",
                 "journal"}:
@@ -747,7 +975,9 @@ class Router:
                 engine.EngineError) as exc:
             raise RouterError(
                 f"subsystem state does not load: {exc}") from exc
-        router = cls(bound_pool, eng)
+        router = cls(bound_pool, eng,
+                     stability_payable_fn=stability_payable_fn,
+                     leg_fn=leg_fn)
         consumed_bound = set()
         consumed_engine = set()
         for raw in data["journal"]:
@@ -760,7 +990,7 @@ class Router:
         if not isinstance(raw, dict):
             raise RouterError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind"))
-        if fields is None or set(raw) != fields:
+        if fields is None or set(raw) not in fields:
             raise RouterError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -796,7 +1026,16 @@ class Router:
         probe = Router.__new__(Router)
         probe._bound = bound_prefix
         probe._engine = engine_prefix
+        probe._stability_payable_fn = None
+        probe._leg_fn = None
         probe._journal = []
+        hook_mode = "rate_bps" in entry
+        if hook_mode and (not _is_int(entry["now"])
+                          or entry["now"] < 0
+                          or not _is_int(entry["rate_bps"])):
+            raise RouterError(
+                "stored hook-mode entry now/rate_bps is not "
+                "valid")
         try:
             quoted = probe._quote(
                 entry["direction"], entry["amount_in_cents"],
@@ -804,10 +1043,28 @@ class Router:
                 output_vault_id=entry["output_vault_id"],
                 redeem_round=entry["redeem_round"],
                 mint_round=entry["mint_round"],
-                min_amount_out_cents=entry["min_amount_out_cents"])
+                min_amount_out_cents=entry["min_amount_out_cents"],
+                now=entry["now"] if hook_mode else None,
+                rate_bps=entry["rate_bps"] if hook_mode else None,
+                stability_payable_override=
+                entry["stability_payable_sats"] if hook_mode
+                else _NO_OVERRIDE)
         except RouterError as exc:
             raise RouterError(
                 f"stored swap does not re-quote: {exc}") from exc
+        if hook_mode:
+            stability = quoted.backstop_stability
+            if entry["stability_payable_sats"] != (
+                    stability.payable_sats if stability else None) \
+                    or entry["stability_paid_sats"] != (
+                        stability.paid_sats if stability else None) \
+                    or entry["user_net_after_stability_sats"] != (
+                        stability.user_net_after_stability_sats
+                        if stability else None):
+                raise RouterError(
+                    "stored stability amounts do not recompute "
+                    "from the recorded payable and the "
+                    "recomputed quote")
         expected_kind = "amm_swap" \
             if quoted.chosen_route == ROUTE_AMM else "backstop_swap"
         if quoted.chosen_route is None \

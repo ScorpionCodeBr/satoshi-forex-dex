@@ -327,6 +327,77 @@ sats). The payout math is scale-invariant (verified in
   insurance the same way), no unwatch, no mid-life adoption.
   Remaining: router composition and the fee-split/A/range
   decisions. 10 new tests.
+- Phase 2 keeper composition, router backstop legs through
+  insurance (2026-12-15): the composed keeper above now
+  also composes the swap router when a bound pool is handed
+  in (unopened; opened and re-centred through the composed
+  keeper with explicit terms, no A/range defaults), while
+  WP6 on-chain rolls wait for the 2026-12-22 maturity.
+  Before this slice a router backstop swap redeemed and
+  minted through the engine directly, so neither fee routed
+  to the insurance fund, the input vault's stability
+  payable never settled, the output vault was never tracked
+  open, and the insurance journal no longer loaded. Now
+  the router takes optional `stability_payable_fn`/`leg_fn`
+  hooks (default unchanged: a plain router's quotes,
+  entries and verdicts are exactly as before), quoting
+  prices the payable after accruing to the swap's `now` at
+  its explicit `rate_bps` -- fundable only if collateral
+  plus mint fee fits the redeem proceeds after settling
+  that payable (paid = min(payable, user net)), leftover
+  computed from user net after stability, a quote itself
+  accruing, booking and journaling nothing -- and execution
+  keeps the trial-clone atomicity with the trial legs run
+  on a trial insurance keeper over the cloned engine: a
+  refused mint leg (breaker pause) is presented alone, so
+  the input vault stays open and unburned and nothing
+  accrues or routes; a refused redeem leg is presented
+  alone, so its accrual stands and nothing settles; the
+  other leg is never presented, no round is burned, and
+  there is no silent reverse fallback to the AMM. An
+  applied backstop routes both fees floor-50%, settles the
+  payable floor-20% fund / remainder HP-claimable, and
+  tracks the output vault open so it can be watched,
+  stepped or redeemed through the composed keeper; a
+  watched input vault may exit through the backstop,
+  stranding its watch. The AMM route is unchanged and its
+  swap fee stays in the pool, not routed to insurance (the
+  whitepaper does not say so); stability making the
+  backstop unfundable is a backstop refusal the AMM can
+  still beat, and no route at all raises changing nothing.
+  Caller errors (bad rate, now before the accrual
+  checkpoint, untracked input vault -- required tracked
+  open even when the AMM wins, since quoting always prices
+  the backstop against its payable) raise before booking,
+  accruing or journaling anything. Without a pool there is
+  no router and the composed state and journal entries are
+  exactly the insurance + auto-roll composition's. The
+  composed journal records each swap's inputs (rounds,
+  now, rate), both quotes or refusals, route, stability
+  amounts, leftover, consumed booking seqs and
+  insurance/auto-roll/router/bound length ranges;
+  `from_dict` requires every embedded engine identical,
+  re-judges every sub-keeper, rebinds them to the one
+  engine and the hooks, and replays requiring the ranges
+  to tile every sub-journal exactly, every engine and
+  bound booking referenced exactly once, each swap's
+  payable recomputed from the tracked collateral,
+  checkpoint and payable at its explicit now and rate,
+  each swap re-quoted from the subsystem state at quote
+  time, and a refused leg re-trialled as the first refusal
+  -- a forged amount, route, rate or linkage, or a
+  transition bypassing the composition (pool opened,
+  re-centred or swapped through a retained reference,
+  output minted through the engine), fails to load even
+  with every hash chain recomputed. Honest limits:
+  one-process emulation, ledger numbers not DLC custody,
+  booking is keeper policy not an L1 lock, whole-vault
+  denominations only, output vault pre-opened and pre-sized
+  by the caller, no user wallet balances modelled, pool
+  opens only through the composed keeper, no unwatch, no
+  mid-life adoption, no composition with forwards yet.
+  Remaining: the fee-split/A/range decisions. 12 new
+  tests.
 
 - Phase 4 emulated EUR/USD forwards, early (2026-12-15):
   whitepaper section 4.4 as a one-process book (new

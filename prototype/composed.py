@@ -1,16 +1,21 @@
 # SFD Phase 2 emulated keeper composition: insurance +
-# auto-roll sharing one engine (whitepaper sections 3.2/7/8/9).
+# auto-roll + swap router sharing one engine (whitepaper
+# sections 3.2/4.1/4.2/4.5/7/8/9).
 #
-# Why this module exists. insurance.InsuranceKeeper and
-# autoroll.AutoRollKeeper each owned an engine, and each
-# bypassed the other: an auto-roll rolled through
-# engine.roll directly, so the vault's stability payable
-# never accrued to the roll time and never carried to the
-# successor -- and the insurance journal, which requires
-# every applied engine mint/redeem/roll consumed exactly
-# once, no longer loaded. This keeper composes the two over
-# ONE engine, emulated in one process under the
-# only-us-and-code rule, so neither bypasses the other:
+# Why this module exists. insurance.InsuranceKeeper,
+# autoroll.AutoRollKeeper and router.Router each owned an
+# engine, and each bypassed the others: an auto-roll rolled
+# through engine.roll directly, so the vault's stability
+# payable never accrued to the roll time and never carried
+# to the successor, and a router backstop swap redeemed and
+# minted through the engine directly, so neither fee routed
+# to the insurance fund, the payable never settled, and the
+# output vault was never tracked -- and the insurance
+# journal, which requires every applied engine
+# mint/redeem/roll consumed exactly once, no longer loaded
+# either way. This keeper composes all three over ONE
+# engine, emulated in one process under the
+# only-us-and-code rule, so none bypasses another:
 #
 # - mint, redeem, manual roll, accrue and draw go through
 #   the insurance keeper (fees routed, stability accrued,
@@ -24,7 +29,51 @@
 #   of engine.roll. The payable therefore accrues to the
 #   step's now at the step's explicit rate_bps and carries
 #   to the successor, which the auto-roll keeper then
-#   watches at the next generation.
+#   watches at the next generation;
+# - swap and quote_swap go through the router (bound AMM vs
+#   mint/redeem backstop, better net wins, tie to the AMM,
+#   exactly as router.py defines) when a bound pool is
+#   handed in, except that the backstop legs run through
+#   the insurance keeper via router's stability_payable_fn
+#   and leg_fn hooks instead of the engine. Quoting prices
+#   the input vault's stability payable after accruing to
+#   the swap's now at its explicit rate_bps, so the
+#   backstop is fundable only if collateral plus mint fee
+#   fits the redeem proceeds after settling that payable
+#   (paid = min(payable, user net)), and the leftover is
+#   computed from user net after stability; a quote itself
+#   accrues, books and journals nothing. Execution keeps
+#   the router's trial-clone atomicity, with the trial legs
+#   run on a trial insurance keeper over the cloned engine:
+#   a refused mint leg is presented alone for real, so the
+#   input vault stays open and unburned and nothing accrues
+#   or routes; a refused redeem leg is presented alone, so
+#   its accrual to now stands and nothing settles or
+#   routes; the other leg is never presented, no round is
+#   burned, and there is no silent reverse fallback to the
+#   AMM after a backstop booking refusal. An applied
+#   backstop routes both fees, settles the payable and
+#   tracks the output vault open, so it can then be
+#   watched, stepped or redeemed through here. The AMM
+#   route is unchanged and its swap fee stays in the pool,
+#   NOT routed to insurance (the whitepaper does not say
+#   so). The pool is optional: without one there is no
+#   router and swap/quote_swap/open_pool/recentre_pool
+#   refuse, while every other operation is exactly the
+#   insurance + auto-roll composition. A handed-in pool
+#   must be unopened with an empty journal (composition
+#   starts clean, below); open it through open_pool with
+#   explicit terms (no A/range defaults are invented) and
+#   re-centre through recentre_pool, so every bound-AMM
+#   booking and journal entry is evidenced here. An
+#   unopened pool still routes: the AMM refuses and the
+#   backstop executes (section 4.1). The swap's input vault
+#   must be tracked open by the insurance keeper (minted
+#   through here) even when the AMM wins, because quoting
+#   always prices the backstop against its payable; a
+#   watched input vault may swap through the backstop as
+#   exit, stranding its watch exactly as a watched redeem
+#   does, and no unwatch is invented.
 #
 # The full lifecycle is: open vaults through keeper.engine,
 # mint through here, watch the minted vault, step check
@@ -46,46 +95,67 @@
 # fee, keeper reward or cadence is added, and the fee
 # splits are insurance.py's decided ones.
 #
-# Pre-checks run before booking, as in both keepers, so a
+# Pre-checks run before booking, as in every keeper, so a
 # caller error (bad rate, now before the accrual checkpoint,
 # unwatched or untracked vault, manual roll of a watched
-# vault) raises ComposedError with nothing accrued, booked
-# or journaled in any of the three journals, and the round
-# is not burned. A booking refusal is recorded in the
-# composed journal and in whichever sub-journal the refusal
-# belongs to, the due flag and the payable stay correct (a
-# refused due roll leaves the accrual to its now standing,
-# as insurance.py defines, and carries nothing), and the
-# step is retryable with a fresh round.
+# vault, an untracked swap input vault) raises
+# ComposedError with nothing accrued, booked or journaled
+# in any journal, and the round is not burned. A swap no
+# route can execute -- including a backstop made unfundable
+# by its stability settlement while the AMM also cannot
+# fill or nets below the minimum -- likewise raises and
+# changes nothing; stability-unfundable alone is a backstop
+# refusal the AMM can still beat. A booking refusal is
+# recorded in the composed journal and in whichever
+# sub-journal the refusal belongs to, the due flag and the
+# payable stay correct (a refused due roll leaves the
+# accrual to its now standing, as insurance.py defines, and
+# carries nothing), and the attempt is retryable with fresh
+# rounds once the breaker clears.
 #
 # Composition starts clean: the engine handed in may hold
 # opened vaults only -- any booking or non-open journal
 # entry refuses construction, because a mint/redeem/roll
 # made before composition cannot be consumed by the
 # insurance journal and a booking made outside the composed
-# journal cannot be accounted for. Adopting a mid-life
-# keeper state is a later slice, not silently approximated.
+# journal cannot be accounted for; a handed-in pool must
+# likewise be unopened with an empty journal and a pin-only
+# booking ledger. Adopting a mid-life keeper state is a
+# later slice, not silently approximated.
 #
 # The composed journal is hash-chained evidence of the
 # linkage, not a third copy of the amounts: each entry
 # records the operation, its explicit inputs (now, rate,
 # round hash), the booking/engine seqs it consumed, the
 # outcome, the one cross-keeper amount (payable carried,
-# stability paid), and the insurance/auto-roll journal
-# lengths before and after. to_dict stores both sub-keeper
-# states (each embedding the engine) plus this journal.
-# from_dict requires the two embedded engines to be
-# identical, loads each sub-keeper strictly (their loaders
-# re-judge every booking and recompute every amount, flag
-# and split), rebinds both to the one loaded engine and the
-# roll hook, then replays this journal requiring the
-# recorded length ranges to tile both sub-journals exactly
-# in order, every booking-ledger booking to be referenced
+# stability paid), and the sub-journal lengths before and
+# after -- insurance/auto-roll always, plus router/bound
+# when a pool is composed (without a pool the entries and
+# the serialized shape are exactly the insurance +
+# auto-roll composition's). A swap entry additionally
+# records direction, amount, minimum, both vault ids and
+# round hashes, both route quotes or refusals, the chosen
+# route, the stability payable/paid/after amounts and the
+# leftover. to_dict stores the sub-keeper states (each
+# embedding the engine; the router state embeds the bound
+# pool too) plus this journal. from_dict requires every
+# embedded engine to be identical, loads each sub-keeper
+# strictly (their loaders re-judge every booking and
+# recompute every amount, flag, split, quote and route),
+# rebinds them to the one loaded engine and the hooks,
+# then replays this journal requiring the recorded length
+# ranges to tile every sub-journal exactly in order, every
+# engine and bound booking-ledger booking to be referenced
 # exactly once, every engine roll_check to be consumed by
-# an auto-roll check step, and each entry's inputs, outcome
-# and amount to recompute from the sub-journal slice it
-# claims -- a forged carried amount, rate, flag or linkage,
-# a swapped sub-journal, or a transition made by bypassing
+# an auto-roll check step, the tracked stability state
+# (collateral, checkpoint, payable) to recompute each
+# swap's recorded payable from its explicit now and rate,
+# a refused backstop leg to be the first leg a re-trial on
+# the quote-time engine prefix refuses, and each entry's
+# inputs, outcome and amount to recompute from the
+# sub-journal slice it claims -- a forged carried or
+# stability amount, route, rate, flag or linkage, a
+# swapped sub-journal, or a transition made by bypassing
 # this keeper fails to load even with every hash chain
 # recomputed.
 #
@@ -95,16 +165,23 @@
 # remains keeper policy, not an L1 lock. The WP6 on-chain
 # roll (manual, hedge-provider top-up verified on chain)
 # is still the Phase 1 path and waits for the 2026-12-22
-# maturity. There is no composition with the router yet
-# (its mint/redeem legs would bypass the insurance keeper
-# the same way), no unwatch, no mid-life adoption, and one
+# maturity. The backstop still swaps whole-vault
+# denominations only, the output vault is pre-opened and
+# pre-sized by the caller, no user wallet balances are
+# modelled, and the pool opens only through here with
+# caller-supplied terms. There is no unwatch, no mid-life
+# adoption, no composition with forwards yet, and one
 # keeper with no consensus or persistence discipline beyond
 # to_dict/from_dict. The sub-keepers are not exposed:
 # reaching keeper.engine directly to mint, redeem, roll or
-# roll-check bypasses the composition and the state then
-# fails to load, exactly as bypassing either keeper alone
-# did. EUR/USD only, width frozen. Signet/test design only:
-# no mainnet, no token, no real funds.
+# roll-check, or a retained pool reference to open,
+# re-centre or swap, bypasses the composition and the
+# state then fails to load, exactly as bypassing any
+# keeper alone did. No fee-split recipient, A/range
+# default, LP share, swap-pause-in-breaker rule or
+# roll/keeper fee is invented. EUR/USD only, width frozen.
+# Signet/test design only: no mainnet, no token, no real
+# funds.
 
 import copy
 import hashlib
@@ -116,8 +193,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import autoroll  # noqa: E402
 import booking  # noqa: E402
+import bound_amm  # noqa: E402
 import engine  # noqa: E402
 import insurance  # noqa: E402
+import router  # noqa: E402
 
 COMPOSED_VERSION = 1
 COMPOSED_KIND = "sfd_composed"
@@ -126,7 +205,9 @@ _ENTRY_DOMAIN = b"sfd-composed-v1\n"
 
 _RANGES = {"insurance_len_before", "insurance_len_after",
            "autoroll_len_before", "autoroll_len_after"}
-_FIELDS = {
+_ROUTER_RANGES = {"router_len_before", "router_len_after",
+                  "bound_len_before", "bound_len_after"}
+_BASE_FIELDS = {
     "mint": {"seq", "prev_hash", "kind", "vault_id",
              "round_hash", "booking_seq", "applied", "failures",
              "engine_journal_seq", "now", "entry_hash"} | _RANGES,
@@ -154,7 +235,47 @@ _FIELDS = {
     "draw": {"seq", "prev_hash", "kind", "currency",
              "shortfall_sats", "covered_sats", "uncovered_sats",
              "entry_hash"} | _RANGES,
+    "pool_open": {"seq", "prev_hash", "kind", "round_hash",
+                  "now", "stress_fired", "breaker_active",
+                  "cl_base_cents", "cl_quote_cents",
+                  "cl_range_bps", "ss_base_cents",
+                  "ss_quote_cents", "ss_amplification",
+                  "booking_seq", "applied", "failures",
+                  "bound_journal_seq", "entry_hash"}
+    | _RANGES | _ROUTER_RANGES,
+    "pool_recentre": {"seq", "prev_hash", "kind", "round_hash",
+                      "now", "stress_fired", "breaker_active",
+                      "booking_seq", "applied", "failures",
+                      "bound_journal_seq", "entry_hash"}
+    | _RANGES | _ROUTER_RANGES,
+    "swap": {"seq", "prev_hash", "kind", "direction",
+             "amount_in_cents", "min_amount_out_cents",
+             "input_vault_id", "output_vault_id",
+             "redeem_round", "mint_round",
+             "stress_fired", "breaker_active", "now",
+             "rate_bps", "route", "applied", "failures",
+             "rejected_leg", "booking_seq",
+             "redeem_booking_seq", "mint_booking_seq",
+             "router_journal_seq", "bound_journal_seq",
+             "engine_journal_len", "amm_net_out_cents",
+             "amm_refusal", "backstop_net_out_cents",
+             "backstop_refusal", "net_out_cents",
+             "stability_payable_sats", "stability_paid_sats",
+             "user_net_after_stability_sats", "leftover_sats",
+             "entry_hash"} | _RANGES | _ROUTER_RANGES,
 }
+# Kinds that exist only with a composed pool/router; every
+# other kind also loads in its pre-router shape (no router
+# ranges), so a pool-less composition serializes exactly as
+# before the router slice.
+_ROUTER_KINDS = {"pool_open", "pool_recentre", "swap"}
+_FIELDS = {
+    kind: (fields,) if kind in _ROUTER_KINDS
+    else (fields, fields | _ROUTER_RANGES)
+    for kind, fields in _BASE_FIELDS.items()}
+_POOL_TERMS = ("cl_base_cents", "cl_quote_cents",
+               "cl_range_bps", "ss_base_cents",
+               "ss_quote_cents", "ss_amplification")
 # Step actions whose insurance slice is empty: checks and
 # pre-check refusals accrue nothing (header).
 _NO_ACCRUAL_ACTIONS = {
@@ -188,12 +309,13 @@ def _is_int(value):
 
 
 class ComposedKeeper:
-    """Insurance + auto-roll over one engine (see header).
-    Open vaults through keeper.engine, then mint, watch,
-    step, redeem, roll, accrue and draw through here so
-    neither keeper bypasses the other."""
+    """Insurance + auto-roll (+ router, when a bound pool is
+    handed in) over one engine (see header). Open vaults
+    through keeper.engine, then mint, watch, step, redeem,
+    roll, accrue, draw and swap through here so no keeper
+    bypasses another."""
 
-    def __init__(self, eng):
+    def __init__(self, eng, bound_pool=None):
         if not isinstance(eng, engine.Engine):
             raise ComposedError("eng is not an Engine")
         if any(e["kind"] != "open" for e in eng.journal) \
@@ -205,10 +327,30 @@ class ComposedKeeper:
                 "vaults only), so every transition is consumed "
                 "by the composed journal -- adopting mid-life "
                 "state is not approximated")
+        if bound_pool is not None:
+            if not isinstance(bound_pool, bound_amm.BoundAmm):
+                raise ComposedError(
+                    "bound_pool is not a BoundAmm")
+            if bound_pool.opened or bound_pool.journal \
+                    or any(e["kind"] == "booking" for e in
+                           bound_pool.booking_ledger.entries):
+                raise ComposedError(
+                    "pool already holds bookings or journal "
+                    "entries; composition starts with an "
+                    "unopened pool, opened through open_pool "
+                    "here so every bound booking is consumed "
+                    "by the composed journal -- adopting "
+                    "mid-life state is not approximated")
         self._insurance = insurance.InsuranceKeeper(eng)
         self._pending_rate_bps = None
+        self._trial_keeper = None
         self._autoroll = autoroll.AutoRollKeeper(
             eng, roll_fn=self._roll_via_insurance)
+        self._router = router.Router(
+            bound_pool, eng,
+            stability_payable_fn=self._stability_payable,
+            leg_fn=self._backstop_leg) \
+            if bound_pool is not None else None
         self._journal = []
 
     # -- reporting -----------------------------------------------------
@@ -228,6 +370,42 @@ class ComposedKeeper:
     @property
     def autoroll_journal(self):
         return self._autoroll.journal
+
+    @property
+    def router_journal(self):
+        """Router journal, or None without a composed pool."""
+        return self._router.journal \
+            if self._router is not None else None
+
+    @property
+    def bound_journal(self):
+        """Bound-AMM journal, or None without a composed
+        pool."""
+        return self._router.bound_amm.journal \
+            if self._router is not None else None
+
+    @property
+    def pool_opened(self):
+        return self._router.bound_amm.opened \
+            if self._router is not None else False
+
+    def pool_fee_balances(self):
+        """AMM swap fees accumulated in the pool (never
+        routed to insurance, header)."""
+        self._require_router("reading pool fees")
+        try:
+            return self._router.bound_amm.fee_balances
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def _require_router(self, action):
+        if self._router is None:
+            raise ComposedError(
+                f"no bound pool was composed, so there is no "
+                f"router for {action}; hand an unopened "
+                "BoundAmm to the constructor to compose the "
+                "swap router -- nothing booked or journaled")
+        return self._router
 
     def watched(self):
         return self._autoroll.watched()
@@ -433,6 +611,214 @@ class ComposedKeeper:
             "uncovered_sats": entry["uncovered_sats"]})
         return entry
 
+    def open_pool(self, rnd, *, stress_fired, breaker_active,
+                  now, cl_base_cents, cl_quote_cents,
+                  cl_range_bps, ss_base_cents, ss_quote_cents,
+                  ss_amplification):
+        """Open the composed pool at the presented round's
+        rate with explicit terms (no A/range defaults,
+        bound_amm.py). A rejected booking leaves the pool
+        unopened and is recorded here and in the bound
+        booking ledger; caller errors raise journaling
+        nothing."""
+        bound = self._require_router("opening the pool").bound_amm
+        round_hash = self._round_hash(rnd)
+        terms = {"cl_base_cents": cl_base_cents,
+                 "cl_quote_cents": cl_quote_cents,
+                 "cl_range_bps": cl_range_bps,
+                 "ss_base_cents": ss_base_cents,
+                 "ss_quote_cents": ss_quote_cents,
+                 "ss_amplification": ss_amplification}
+        before = self._lens()
+        try:
+            result = bound.open(
+                rnd, stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now, **terms)
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+        self._append(before, {
+            "kind": "pool_open", "round_hash": round_hash,
+            "now": now, "stress_fired": stress_fired,
+            "breaker_active": breaker_active, **terms,
+            "booking_seq": result.booking_seq,
+            "applied": result.applied,
+            "failures": list(result.failures),
+            "bound_journal_seq": result.journal_seq})
+        return result
+
+    def recentre_pool(self, rnd, *, stress_fired,
+                      breaker_active, now):
+        """Re-centre the composed pool on the presented
+        round (bound_amm.py). A rejected booking leaves the
+        pool unchanged and is recorded; caller errors raise
+        journaling nothing."""
+        bound = self._require_router(
+            "re-centring the pool").bound_amm
+        round_hash = self._round_hash(rnd)
+        before = self._lens()
+        try:
+            result = bound.recentre(
+                rnd, stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now)
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+        self._append(before, {
+            "kind": "pool_recentre", "round_hash": round_hash,
+            "now": now, "stress_fired": stress_fired,
+            "breaker_active": breaker_active,
+            "booking_seq": result.booking_seq,
+            "applied": result.applied,
+            "failures": list(result.failures),
+            "bound_journal_seq": result.journal_seq})
+        return result
+
+    def _precheck_swap(self, input_vault_id, redeem_round,
+                       mint_round, now, rate_bps):
+        """Caller errors raise before quoting, booking,
+        accruing or journaling anything (header): composed
+        pool present, rate in band, now valid and not before
+        the input vault's accrual checkpoint, input vault
+        tracked open, rounds strict JSON."""
+        self._require_router("swapping")
+        self._require_rate(rate_bps)
+        if not _is_int(now) or now < 0:
+            raise ComposedError(
+                "now is not a non-negative integer; refusing "
+                "before booking or journaling anything")
+        state = self._insurance.stability(input_vault_id)
+        if state is None or state["status"] != "open":
+            raise ComposedError(
+                f"input vault {input_vault_id!r} is not "
+                "tracked open by the insurance keeper; mint "
+                "it through here before swapping, so the "
+                "backstop quote can price its stability "
+                "payable and its legs cannot bypass insurance "
+                "-- nothing accrued, booked or journaled")
+        if now < state["checkpoint"]:
+            raise ComposedError(
+                f"now {now} is before the accrual checkpoint "
+                f"{state['checkpoint']} for input vault "
+                f"{input_vault_id!r}; refusing before "
+                "accruing, booking or journaling anything")
+        self._round_hash(redeem_round)
+        self._round_hash(mint_round)
+
+    def quote_swap(self, direction, amount_in_cents, *,
+                   input_vault_id, output_vault_id,
+                   redeem_round, mint_round, now,
+                   rate_bps=insurance.STABILITY_DEFAULT_BPS,
+                   min_amount_out_cents=0):
+        """Price both swap routes through the router, with
+        the backstop fundability and leftover net of the
+        stability settlement at now/rate_bps (header). A
+        quote accrues, books and journals nothing; caller
+        errors raise."""
+        self._precheck_swap(input_vault_id, redeem_round,
+                            mint_round, now, rate_bps)
+        try:
+            return self._router.quote(
+                direction, amount_in_cents,
+                input_vault_id=input_vault_id,
+                output_vault_id=output_vault_id,
+                redeem_round=redeem_round,
+                mint_round=mint_round,
+                min_amount_out_cents=min_amount_out_cents,
+                now=now, rate_bps=rate_bps)
+        except router.RouterError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def swap(self, direction, amount_in_cents, *,
+             input_vault_id, output_vault_id, redeem_round,
+             mint_round, stress_fired, breaker_active, now,
+             rate_bps=insurance.STABILITY_DEFAULT_BPS,
+             min_amount_out_cents=0):
+        """Execute the better swap route through the router
+        (header). The AMM route is unchanged, its fee stays
+        in the pool and nothing routes to insurance. The
+        backstop legs run through the insurance keeper:
+        stability accrues to now at rate_bps and settles
+        from the redeem proceeds, both fees route, and the
+        output vault is tracked open. A watched input vault
+        may exit through the backstop, stranding its watch.
+        Raises ComposedError, changing and journaling
+        nothing, on caller errors and when no route can
+        execute; a backstop booking refusal is returned as
+        the router's rejected result and recorded here, with
+        no silent fallback to the AMM."""
+        self._precheck_swap(input_vault_id, redeem_round,
+                            mint_round, now, rate_bps)
+        if not isinstance(stress_fired, bool) \
+                or not isinstance(breaker_active, bool):
+            raise ComposedError(
+                "stress_fired/breaker_active must be "
+                "booleans; refusing before booking or "
+                "journaling anything")
+        before = self._lens()
+        engine_len = len(self.engine.journal)
+        try:
+            result = self._router.swap(
+                direction, amount_in_cents,
+                input_vault_id=input_vault_id,
+                output_vault_id=output_vault_id,
+                redeem_round=redeem_round,
+                mint_round=mint_round,
+                stress_fired=stress_fired,
+                breaker_active=breaker_active, now=now,
+                min_amount_out_cents=min_amount_out_cents,
+                rate_bps=rate_bps)
+        except router.RouterError as exc:
+            raise ComposedError(str(exc)) from exc
+        quoted = result.quote
+        stability = quoted.backstop_stability
+        router_entry = result.entry
+        self._append(before, {
+            "kind": "swap", "direction": direction,
+            "amount_in_cents": amount_in_cents,
+            "min_amount_out_cents": min_amount_out_cents,
+            "input_vault_id": input_vault_id,
+            "output_vault_id": output_vault_id,
+            "redeem_round": json.loads(_canonical(redeem_round)),
+            "mint_round": json.loads(_canonical(mint_round)),
+            "stress_fired": stress_fired,
+            "breaker_active": breaker_active, "now": now,
+            "rate_bps": rate_bps, "route": result.route,
+            "applied": result.applied,
+            "failures": list(result.failures),
+            "rejected_leg": result.rejected_leg,
+            "booking_seq": result.booking_seq,
+            "redeem_booking_seq":
+                router_entry["redeem_booking_seq"]
+                if router_entry and result.route
+                == router.ROUTE_BACKSTOP else None,
+            "mint_booking_seq":
+                router_entry["mint_booking_seq"]
+                if router_entry and result.route
+                == router.ROUTE_BACKSTOP else None,
+            "router_journal_seq": result.journal_seq,
+            "bound_journal_seq":
+                router_entry["bound_journal_seq"]
+                if router_entry and result.route
+                == router.ROUTE_AMM else None,
+            "engine_journal_len": engine_len,
+            "amm_net_out_cents": quoted.amm.net_out_cents
+            if quoted.amm else None,
+            "amm_refusal": quoted.amm_refusal,
+            "backstop_net_out_cents":
+                quoted.backstop.net_out_cents
+                if quoted.backstop else None,
+            "backstop_refusal": quoted.backstop_refusal,
+            "net_out_cents": quoted.net_out_cents,
+            "stability_payable_sats":
+                stability.payable_sats if stability else None,
+            "stability_paid_sats":
+                stability.paid_sats if stability else None,
+            "user_net_after_stability_sats":
+                stability.user_net_after_stability_sats
+                if stability else None,
+            "leftover_sats": quoted.backstop.leftover_sats
+            if quoted.backstop else None})
+        return result
+
     # -- wiring --------------------------------------------------------
 
     def _roll_via_insurance(self, vault_id, successor_vault_id,
@@ -457,6 +843,88 @@ class ComposedKeeper:
                 engine.EngineError) as exc:
             raise autoroll.AutoRollError(str(exc)) from exc
         return autoroll.RollOutcome(
+            result.applied, result.failures, result.booking_seq,
+            result.engine_journal_seq, result.engine_entry)
+
+    def _stability_payable(self, vault_id, now, rate_bps):
+        """router stability_payable_fn: the input vault's
+        payable after accruing to now at rate_bps, computed
+        without accruing anything (a quote books, accrues
+        and journals nothing). Caller errors raise
+        RouterError before anything is booked."""
+        try:
+            self._require_rate(rate_bps)
+        except ComposedError as exc:
+            raise router.RouterError(str(exc)) from exc
+        state = self._insurance.stability(vault_id)
+        if state is None or state["status"] != "open":
+            raise router.RouterError(
+                f"input vault {vault_id!r} is not tracked "
+                "open by the insurance keeper; mint it "
+                "through the composed keeper before swapping")
+        if not _is_int(now) or now < state["checkpoint"]:
+            raise router.RouterError(
+                f"now {now!r} is before the accrual "
+                f"checkpoint {state['checkpoint']} for input "
+                f"vault {vault_id!r}")
+        return state["payable_sats"] + \
+            insurance.stability_fee_sats(
+                state["collateral_sats_per_side"], rate_bps,
+                now - state["checkpoint"])
+
+    def _backstop_leg(self, kind, vault_id, rnd, *,
+                      stress_fired, breaker_active, now,
+                      rate_bps, trial_engine):
+        """router leg_fn: present one backstop leg through
+        the insurance keeper, so the redeem accrues to now
+        at rate_bps, routes its fee and settles the payable,
+        and the mint routes its fee and tracks the output
+        vault open. A trial leg runs on a trial insurance
+        keeper rebuilt over the router's cloned engine (the
+        redeem trial builds it, the mint trial reuses it, so
+        the trial accrual and settlement are the real ones
+        in miniature); the real presentation of a refused
+        leg is the only real touch, exactly as router.py
+        defines. Caller errors raise RouterError before
+        anything is booked or journaled by the router."""
+        if trial_engine is None:
+            keeper = self._insurance
+        elif kind == "redeem":
+            state = self._insurance.to_dict()
+            state["engine"] = trial_engine.to_dict()
+            try:
+                keeper = insurance.InsuranceKeeper.from_dict(
+                    state)
+            except insurance.InsuranceError as exc:
+                raise router.RouterError(
+                    f"trial insurance keeper does not load "
+                    f"over the cloned engine: {exc}") from exc
+            # The loader built its own copy of the identical
+            # cloned engine state; trial on the router's
+            # clone object itself.
+            keeper._engine = trial_engine
+            self._trial_keeper = keeper
+        else:
+            keeper = self._trial_keeper
+            if keeper is None or keeper.engine is not trial_engine:
+                raise router.RouterError(
+                    "trial mint leg reached without its trial "
+                    "redeem leg; the legs trial in order on "
+                    "one cloned engine")
+        try:
+            if kind == "redeem":
+                result = keeper.redeem(
+                    vault_id, rnd, stress_fired=stress_fired,
+                    breaker_active=breaker_active, now=now,
+                    rate_bps=rate_bps)
+            else:
+                result = keeper.mint(
+                    vault_id, rnd, stress_fired=stress_fired,
+                    breaker_active=breaker_active, now=now)
+        except (insurance.InsuranceError,
+                engine.EngineError) as exc:
+            raise router.RouterError(str(exc)) from exc
+        return router.LegOutcome(
             result.applied, result.failures, result.booking_seq,
             result.engine_journal_seq, result.engine_entry)
 
@@ -495,18 +963,28 @@ class ComposedKeeper:
 
     def _lens(self):
         return (len(self._insurance.journal),
-                len(self._autoroll.journal))
+                len(self._autoroll.journal),
+                len(self._router.journal)
+                if self._router is not None else 0,
+                len(self._router.bound_amm.journal)
+                if self._router is not None else 0)
 
     def _append(self, before, body):
-        insurance_after, autoroll_after = self._lens()
+        after = self._lens()
         entry = {"seq": len(self._journal),
                  "prev_hash": self._journal[-1]["entry_hash"]
                  if self._journal else GENESIS_PREV_HASH,
                  **body,
                  "insurance_len_before": before[0],
-                 "insurance_len_after": insurance_after,
+                 "insurance_len_after": after[0],
                  "autoroll_len_before": before[1],
-                 "autoroll_len_after": autoroll_after}
+                 "autoroll_len_after": after[1]}
+        if self._router is not None:
+            entry.update({
+                "router_len_before": before[2],
+                "router_len_after": after[2],
+                "bound_len_before": before[3],
+                "bound_len_after": after[3]})
         entry["entry_hash"] = _entry_hash(entry)
         self._journal.append(entry)
         return entry
@@ -514,22 +992,28 @@ class ComposedKeeper:
     # -- serialization -------------------------------------------------
 
     def to_dict(self):
-        return {"version": COMPOSED_VERSION, "kind": COMPOSED_KIND,
-                "insurance": self._insurance.to_dict(),
-                "autoroll": self._autoroll.to_dict(),
-                "journal": copy.deepcopy(self._journal)}
+        state = {"version": COMPOSED_VERSION,
+                 "kind": COMPOSED_KIND,
+                 "insurance": self._insurance.to_dict(),
+                 "autoroll": self._autoroll.to_dict(),
+                 "journal": copy.deepcopy(self._journal)}
+        if self._router is not None:
+            state["router"] = self._router.to_dict()
+        return state
 
     @classmethod
     def from_dict(cls, data):
         """Strict load (header): identical embedded engines,
-        both sub-keepers re-judged by their own loaders and
+        every sub-keeper re-judged by its own loader and
         rebound to the one engine, composed journal replayed
         with tiling, booking coverage and every linkage
         recomputed. Anything a live composed keeper could not
         have produced raises ComposedError."""
-        if not isinstance(data, dict) or set(data) != {
-                "version", "kind", "insurance", "autoroll",
-                "journal"}:
+        if not isinstance(data, dict) or set(data) not in (
+                {"version", "kind", "insurance", "autoroll",
+                 "journal"},
+                {"version", "kind", "insurance", "autoroll",
+                 "router", "journal"}):
             raise ComposedError(
                 "composed state is not the exact writer shape")
         if data["version"] != COMPOSED_VERSION \
@@ -538,19 +1022,23 @@ class ComposedKeeper:
             raise ComposedError("composed version/kind mismatch")
         if not isinstance(data["journal"], list) \
                 or not isinstance(data["insurance"], dict) \
-                or not isinstance(data["autoroll"], dict):
+                or not isinstance(data["autoroll"], dict) \
+                or ("router" in data
+                    and not isinstance(data["router"], dict)):
             raise ComposedError(
                 "composed journal/sub-keeper state is malformed")
+        embedded = [data["insurance"].get("engine"),
+                    data["autoroll"].get("engine")]
+        if "router" in data:
+            embedded.append(data["router"].get("engine"))
         try:
-            same_engine = _canonical(
-                data["insurance"].get("engine")) == _canonical(
-                data["autoroll"].get("engine"))
+            same_engine = len({_canonical(e) for e in embedded}) == 1
         except (TypeError, ValueError):
             same_engine = False
         if not same_engine:
             raise ComposedError(
-                "insurance and auto-roll states embed different "
-                "engines; composed keepers share one engine")
+                "sub-keeper states embed different engines; "
+                "composed keepers share one engine")
         try:
             insurance_keeper = insurance.InsuranceKeeper.from_dict(
                 copy.deepcopy(data["insurance"]))
@@ -560,6 +1048,8 @@ class ComposedKeeper:
         keeper = cls.__new__(cls)
         keeper._insurance = insurance_keeper
         keeper._pending_rate_bps = None
+        keeper._trial_keeper = None
+        keeper._router = None
         keeper._journal = []
         try:
             autoroll_keeper = autoroll.AutoRollKeeper.from_dict(
@@ -568,46 +1058,78 @@ class ComposedKeeper:
         except autoroll.AutoRollError as exc:
             raise ComposedError(
                 f"auto-roll state does not load: {exc}") from exc
-        # One engine object from here on: the auto-roll keeper
-        # loaded its own copy of the identical engine state.
+        # One engine object from here on: the sub-keepers
+        # loaded their own copies of the identical state.
         autoroll_keeper._engine = insurance_keeper.engine
         keeper._autoroll = autoroll_keeper
+        if "router" in data:
+            try:
+                router_keeper = router.Router.from_dict(
+                    copy.deepcopy(data["router"]),
+                    stability_payable_fn=
+                    keeper._stability_payable,
+                    leg_fn=keeper._backstop_leg)
+            except router.RouterError as exc:
+                raise ComposedError(
+                    f"router state does not load: {exc}") from exc
+            router_keeper._engine = insurance_keeper.engine
+            keeper._router = router_keeper
         keeper._replay(data["journal"])
         return keeper
 
     def _replay(self, journal):
-        insurance_journal = self._insurance.journal
-        autoroll_journal = self._autoroll.journal
+        journals = [self._insurance.journal,
+                    self._autoroll.journal]
+        bound_bookings = {}
+        if self._router is not None:
+            journals += [self._router.journal,
+                         self._router.bound_amm.journal]
+            bound_bookings = {
+                e["seq"]: e for e in
+                self._router.bound_amm.booking_ledger.entries
+                if e["kind"] == "booking"}
         bookings = {e["seq"]: e for e in
                     self.engine.booking_ledger.entries
                     if e["kind"] == "booking"}
         referenced_bookings = []
-        tracked = {}   # vault_id -> insurance status, as replayed
+        referenced_bound = []
+        # vault_id -> tracked stability state, as replayed
+        tracked = {}
         watched = set()
-        cursors = [0, 0]  # insurance, autoroll tiling cursors
+        pool = {"opened": False}
+        cursors = [0] * len(journals)
         for raw in journal:
             entry = self._load_entry_shape(raw)
-            slices = self._tile(entry, insurance_journal,
-                                autoroll_journal, cursors)
-            self._check_entry(entry, slices, bookings, tracked,
-                              watched)
-            if entry.get("booking_seq") is not None:
+            slices = self._tile(entry, journals, cursors)
+            self._check_entry(entry, slices, bookings,
+                              bound_bookings, tracked, watched,
+                              pool)
+            if entry["kind"] in ("pool_open", "pool_recentre"):
+                referenced_bound.append(entry["booking_seq"])
+            elif entry["kind"] == "swap":
+                referenced_bookings += [
+                    entry[field] for field in
+                    ("booking_seq", "redeem_booking_seq",
+                     "mint_booking_seq")
+                    if entry[field] is not None]
+            elif entry.get("booking_seq") is not None:
                 referenced_bookings.append(entry["booking_seq"])
             self._advance_state(slices, tracked, watched)
             self._journal.append(entry)
-        if cursors != [len(insurance_journal),
-                       len(autoroll_journal)]:
+        if cursors != [len(j) for j in journals]:
             raise ComposedError(
-                "composed journal does not tile both "
-                "sub-journals exactly; a sub-keeper transition "
+                "composed journal does not tile every "
+                "sub-journal exactly; a sub-keeper transition "
                 "was made by bypassing the composition")
-        if sorted(referenced_bookings) != sorted(bookings):
+        if sorted(referenced_bookings) != sorted(bookings) \
+                or sorted(referenced_bound) \
+                != sorted(bound_bookings):
             raise ComposedError(
                 "booking-ledger bookings are not referenced "
                 "exactly once by the composed journal; a "
                 "booking was made by bypassing the composition")
         check_seqs = {e["engine_journal_seq"]
-                      for e in autoroll_journal
+                      for e in journals[1]
                       if e["kind"] == "step"
                       and e["action"] in (
                           autoroll.ACTION_CHECKED_NOT_DUE,
@@ -624,7 +1146,9 @@ class ComposedKeeper:
         if not isinstance(raw, dict):
             raise ComposedError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind"))
-        if fields is None or set(raw) != fields:
+        if fields is None or set(raw) not in fields \
+                or (self._router is None) != (
+                    "router_len_before" not in raw):
             raise ComposedError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -649,14 +1173,12 @@ class ComposedKeeper:
         return entry
 
     @staticmethod
-    def _tile(entry, insurance_journal, autoroll_journal,
-              cursors):
+    def _tile(entry, journals, cursors):
+        names = ("insurance", "autoroll", "router", "bound")
         slices = []
-        for index, (journal, before, after) in enumerate((
-                (insurance_journal, entry["insurance_len_before"],
-                 entry["insurance_len_after"]),
-                (autoroll_journal, entry["autoroll_len_before"],
-                 entry["autoroll_len_after"]))):
+        for index, journal in enumerate(journals):
+            before = entry[f"{names[index]}_len_before"]
+            after = entry[f"{names[index]}_len_after"]
             if not _is_int(before) or not _is_int(after) \
                     or before != cursors[index] \
                     or not before <= after <= len(journal):
@@ -671,12 +1193,29 @@ class ComposedKeeper:
     def _advance_state(slices, tracked, watched):
         for sub in slices[0]:
             if sub["kind"] == "mint_fee":
-                tracked[sub["vault_id"]] = "open"
+                tracked[sub["vault_id"]] = {
+                    "status": "open",
+                    "collateral_sats_per_side":
+                        sub["collateral_sats_per_side"],
+                    "checkpoint": sub["created_at"],
+                    "payable_sats": 0}
+            elif sub["kind"] == "accrual":
+                state = tracked[sub["vault_id"]]
+                state["checkpoint"] = sub["checkpoint_after"]
+                state["payable_sats"] = \
+                    sub["payable_after_sats"]
             elif sub["kind"] == "redeem":
-                tracked[sub["vault_id"]] = "settled"
+                tracked[sub["vault_id"]]["status"] = "settled"
+                tracked[sub["vault_id"]]["payable_sats"] = 0
             elif sub["kind"] == "roll_carry":
-                tracked[sub["vault_id"]] = "rolled"
-                tracked[sub["successor_vault_id"]] = "open"
+                tracked[sub["vault_id"]]["status"] = "rolled"
+                tracked[sub["vault_id"]]["payable_sats"] = 0
+                tracked[sub["successor_vault_id"]] = {
+                    "status": "open",
+                    "collateral_sats_per_side":
+                        sub["new_collateral_sats_per_side"],
+                    "checkpoint": sub["checkpoint_after"],
+                    "payable_sats": sub["payable_carried_sats"]}
         for sub in slices[1]:
             if sub["kind"] == "watch":
                 watched.add(sub["vault_id"])
@@ -684,10 +1223,9 @@ class ComposedKeeper:
                 watched.discard(sub["vault_id"])
                 watched.add(sub["watched_vault_id_after"])
 
-    def _check_entry(self, entry, slices, bookings, tracked,
-                     watched):
+    def _check_entry(self, entry, slices, bookings,
+                     bound_bookings, tracked, watched, pool):
         kind = entry["kind"]
-        insurance_slice, autoroll_slice = slices
         if "now" in entry and (not _is_int(entry["now"])
                                or entry["now"] < 0):
             raise ComposedError("stored now is not valid")
@@ -697,8 +1235,17 @@ class ComposedKeeper:
                     "watch") and not isinstance(
                         entry["vault_id"], str):
             raise ComposedError("stored vault_id is not a string")
+        if kind in _ROUTER_KINDS:
+            checker = getattr(self, f"_check_{kind}")
+            checker(entry, slices, bookings, bound_bookings,
+                    tracked, watched, pool)
+            return
+        if len(slices) > 2 and (slices[2] or slices[3]):
+            raise ComposedError(
+                f"stored {kind} claims router/bound journal "
+                "entries a live keeper would not produce")
         checker = getattr(self, f"_check_{kind}")
-        checker(entry, insurance_slice, autoroll_slice, bookings,
+        checker(entry, slices[0], slices[1], bookings,
                 tracked, watched)
 
     @staticmethod
@@ -737,12 +1284,16 @@ class ComposedKeeper:
                 "vault, explicit rate and now")
 
     @staticmethod
-    def _require_tracked_open(entry, tracked, what):
-        if tracked.get(entry["vault_id"]) != "open":
+    def _require_tracked_open(entry, tracked, what,
+                              vault_id=None):
+        state = tracked.get(
+            entry["vault_id"] if vault_id is None else vault_id)
+        if state is None or state["status"] != "open":
             raise ComposedError(
                 f"stored {what} names a vault that was not "
                 "tracked open by the insurance keeper at that "
                 "point")
+        return state
 
     def _check_mint(self, entry, insurance_slice, autoroll_slice,
                     bookings, tracked, watched):
@@ -927,3 +1478,442 @@ class ComposedKeeper:
                 != entry["uncovered_sats"]:
             raise ComposedError(
                 "stored draw does not match its fund draw")
+
+    def _check_pool_booking(self, entry, bound_bookings):
+        seq = entry["booking_seq"]
+        booked = bound_bookings.get(seq) if _is_int(seq) else None
+        if booked is None \
+                or booked["vault_id"] \
+                != self._router.bound_amm.pool_id \
+                or booked["purpose"] != "amm_rate" \
+                or booked["round_hash"] != entry["round_hash"] \
+                or booked["booked_at"] != entry["now"] \
+                or booked["stress_fired"] \
+                != entry["stress_fired"] \
+                or booked["breaker_active"] \
+                != entry["breaker_active"] \
+                or booked["outcome"] != (
+                    "booked" if entry["applied"] else "rejected") \
+                or list(booked["failures"]) != entry["failures"]:
+            raise ComposedError(
+                "stored pool entry does not consume the bound "
+                "booking it claims, with matching pool, "
+                "purpose, round, time, context, outcome and "
+                "failures")
+
+    def _check_pool_common(self, entry, slices, bound_bookings,
+                           bound_kind):
+        insurance_slice, autoroll_slice, router_slice, \
+            bound_slice = slices
+        self._require_slice_kinds(insurance_slice, [],
+                                  entry["kind"])
+        self._require_slice_kinds(autoroll_slice, [],
+                                  entry["kind"])
+        self._require_slice_kinds(router_slice, [], entry["kind"])
+        if not isinstance(entry["applied"], bool) \
+                or not isinstance(entry["stress_fired"], bool) \
+                or not isinstance(entry["breaker_active"], bool):
+            raise ComposedError(
+                "stored pool entry applied/context is not "
+                "boolean")
+        self._require_slice_kinds(
+            bound_slice,
+            [bound_kind] if entry["applied"] else [],
+            entry["kind"])
+        self._check_pool_booking(entry, bound_bookings)
+        if entry["applied"]:
+            sub = bound_slice[0]
+            if sub["seq"] != entry["bound_journal_seq"] \
+                    or sub["booking_seq"] \
+                    != entry["booking_seq"] \
+                    or sub["round_hash"] != entry["round_hash"]:
+                raise ComposedError(
+                    "stored pool entry does not match its "
+                    "bound journal entry")
+            return sub
+        if entry["bound_journal_seq"] is not None:
+            raise ComposedError(
+                "stored refused pool entry claims a bound "
+                "journal entry")
+        return None
+
+    def _check_pool_open(self, entry, slices, bookings,
+                         bound_bookings, tracked, watched, pool):
+        if pool["opened"]:
+            raise ComposedError(
+                "stored pool_open after the pool already "
+                "opened")
+        sub = self._check_pool_common(entry, slices,
+                                      bound_bookings, "genesis")
+        if sub is not None:
+            if any(sub[field] != entry[field]
+                   for field in _POOL_TERMS):
+                raise ComposedError(
+                    "stored pool_open terms do not match its "
+                    "genesis entry")
+            pool["opened"] = True
+
+    def _check_pool_recentre(self, entry, slices, bookings,
+                             bound_bookings, tracked, watched,
+                             pool):
+        if not pool["opened"]:
+            raise ComposedError(
+                "stored pool_recentre before the pool opened")
+        self._check_pool_common(entry, slices, bound_bookings,
+                                "recentre")
+
+    def _check_swap(self, entry, slices, bookings,
+                    bound_bookings, tracked, watched, pool):
+        insurance_slice, autoroll_slice, router_slice, \
+            bound_slice = slices
+        self._require_slice_kinds(autoroll_slice, [], "swap")
+        if not isinstance(entry["applied"], bool) \
+                or not isinstance(entry["stress_fired"], bool) \
+                or not isinstance(entry["breaker_active"], bool) \
+                or not isinstance(entry["input_vault_id"], str) \
+                or not isinstance(entry["output_vault_id"], str):
+            raise ComposedError(
+                "stored swap applied/context/vault ids are "
+                "not valid")
+        state = self._require_tracked_open(
+            entry, tracked, "swap", entry["input_vault_id"])
+        if entry["now"] < state["checkpoint"]:
+            raise ComposedError(
+                "stored swap now is before the input vault's "
+                "accrual checkpoint at that point")
+        # The recorded payable must recompute from the
+        # tracked stability state at the explicit now/rate,
+        # whenever quoting priced it (header). When it is
+        # None the backstop refused before fundability,
+        # which the re-quote below reproduces.
+        payable = state["payable_sats"] + \
+            insurance.stability_fee_sats(
+                state["collateral_sats_per_side"],
+                entry["rate_bps"],
+                entry["now"] - state["checkpoint"])
+        if entry["stability_payable_sats"] is not None \
+                and entry["stability_payable_sats"] != payable:
+            raise ComposedError(
+                "stored swap stability payable does not "
+                "recompute from the tracked collateral, "
+                "checkpoint and payable at its explicit now "
+                "and rate")
+        self._requote_swap(entry)
+        if entry["route"] == router.ROUTE_AMM:
+            self._check_swap_amm(entry, slices, pool)
+        elif entry["route"] == router.ROUTE_BACKSTOP \
+                and entry["applied"]:
+            self._check_swap_backstop(entry, slices, bookings)
+        elif entry["route"] == router.ROUTE_BACKSTOP:
+            self._check_swap_refused(entry, slices, bookings)
+        else:
+            raise ComposedError(
+                f"stored swap route {entry['route']!r} is not "
+                "one a live keeper produces")
+
+    def _check_swap_linkage(self, entry, router_entry):
+        """Composed swap fields against the router journal
+        entry it claims (whose own loader re-quoted both
+        routes and recomputed every amount)."""
+        try:
+            rounds_match = _canonical(
+                router_entry["redeem_round"]) \
+                == _canonical(entry["redeem_round"]) \
+                and _canonical(router_entry["mint_round"]) \
+                == _canonical(entry["mint_round"])
+        except (TypeError, ValueError):
+            rounds_match = False
+        if not rounds_match or any(
+                router_entry[field] != entry[field] for field in (
+                    "direction", "amount_in_cents",
+                    "min_amount_out_cents", "input_vault_id",
+                    "output_vault_id", "amm_net_out_cents",
+                    "amm_refusal", "backstop_net_out_cents",
+                    "backstop_refusal", "net_out_cents", "now",
+                    "rate_bps", "stability_payable_sats",
+                    "stability_paid_sats",
+                    "user_net_after_stability_sats")) \
+                or router_entry["engine_journal_len"] \
+                != entry["engine_journal_len"] \
+                or router_entry["bound_journal_len"] \
+                != entry["bound_len_before"] \
+                or router_entry["seq"] \
+                != entry["router_journal_seq"]:
+            raise ComposedError(
+                "stored swap does not match the router journal "
+                "entry it claims, with matching inputs, "
+                "quotes, route amounts, stability and linkage")
+
+    def _check_swap_amm(self, entry, slices, pool):
+        insurance_slice, _, router_slice, bound_slice = slices
+        if not entry["applied"] or entry["failures"] \
+                or entry["rejected_leg"] is not None \
+                or entry["booking_seq"] is not None \
+                or entry["redeem_booking_seq"] is not None \
+                or entry["mint_booking_seq"] is not None:
+            raise ComposedError(
+                "stored AMM swap claims a booking refusal")
+        if not pool["opened"]:
+            raise ComposedError(
+                "stored AMM swap before the pool opened")
+        self._require_slice_kinds(insurance_slice, [], "AMM swap")
+        self._require_slice_kinds(router_slice, ["amm_swap"],
+                                  "AMM swap")
+        self._require_slice_kinds(bound_slice, ["swap"],
+                                  "AMM swap")
+        self._check_swap_linkage(entry, router_slice[0])
+        if bound_slice[0]["seq"] != entry["bound_journal_seq"] \
+                or router_slice[0]["bound_journal_seq"] \
+                != entry["bound_journal_seq"]:
+            raise ComposedError(
+                "stored AMM swap does not match its bound "
+                "journal entry")
+
+    def _check_swap_backstop(self, entry, slices, bookings):
+        for leg, seq_field, vault_field, purpose, round_field \
+                in (("redeem", "redeem_booking_seq",
+                     "input_vault_id", "settlement",
+                     "redeem_round"),
+                    ("mint", "mint_booking_seq",
+                     "output_vault_id", "mint", "mint_round")):
+            seq = entry[seq_field]
+            booked = bookings.get(seq) if _is_int(seq) else None
+            try:
+                round_hash = booking.round_hash(
+                    entry[round_field])
+            except (booking.BookingError, TypeError,
+                    ValueError):
+                round_hash = None
+            if booked is None \
+                    or booked["vault_id"] != entry[vault_field] \
+                    or booked["purpose"] != purpose \
+                    or booked["round_hash"] != round_hash \
+                    or booked["booked_at"] != entry["now"] \
+                    or booked["stress_fired"] \
+                    != entry["stress_fired"] \
+                    or booked["breaker_active"] \
+                    != entry["breaker_active"] \
+                    or booked["outcome"] != "booked" \
+                    or booked["failures"]:
+                raise ComposedError(
+                    f"stored backstop swap {leg} leg does not "
+                    "consume the booking it claims, with "
+                    "matching vault, purpose, round, time and "
+                    "context")
+        insurance_slice, _, router_slice, bound_slice = slices
+        if entry["failures"] \
+                or entry["rejected_leg"] is not None \
+                or entry["booking_seq"] is not None \
+                or entry["bound_journal_seq"] is not None:
+            raise ComposedError(
+                "stored applied backstop swap claims a "
+                "booking refusal")
+        self._require_slice_kinds(
+            insurance_slice, ["accrual", "redeem", "mint_fee"],
+            "backstop swap")
+        self._require_slice_kinds(router_slice, ["backstop_swap"],
+                                  "backstop swap")
+        self._require_slice_kinds(bound_slice, [],
+                                  "backstop swap")
+        router_entry = router_slice[0]
+        self._check_swap_linkage(entry, router_entry)
+        accrual, redeem, mint_fee = insurance_slice
+        if accrual["vault_id"] != entry["input_vault_id"] \
+                or accrual["rate_bps"] != entry["rate_bps"] \
+                or accrual["checkpoint_after"] != entry["now"] \
+                or accrual["payable_after_sats"] \
+                != entry["stability_payable_sats"] \
+                or redeem["vault_id"] != entry["input_vault_id"] \
+                or redeem["engine_journal_seq"] \
+                != router_entry["redeem_journal_seq"] \
+                or redeem["booking_seq"] \
+                != entry["redeem_booking_seq"] \
+                or router_entry["redeem_booking_seq"] \
+                != entry["redeem_booking_seq"] \
+                or redeem["stability_paid_sats"] \
+                != entry["stability_paid_sats"] \
+                or redeem["user_net_after_stability_sats"] \
+                != entry["user_net_after_stability_sats"] \
+                or mint_fee["vault_id"] \
+                != entry["output_vault_id"] \
+                or mint_fee["engine_journal_seq"] \
+                != router_entry["mint_journal_seq"] \
+                or mint_fee["booking_seq"] \
+                != entry["mint_booking_seq"] \
+                or router_entry["mint_booking_seq"] \
+                != entry["mint_booking_seq"] \
+                or mint_fee["fee_sats"] \
+                != router_entry["mint_fee_sats"] \
+                or entry["leftover_sats"] \
+                != router_entry["leftover_sats"]:
+            raise ComposedError(
+                "stored backstop swap does not match its "
+                "insurance accrual, stability settlement and "
+                "mint-fee routing")
+
+    def _check_swap_refused(self, entry, slices, bookings):
+        insurance_slice, _, router_slice, bound_slice = slices
+        leg = entry["rejected_leg"]
+        if leg not in ("redeem", "mint") \
+                or not entry["failures"] \
+                or entry["router_journal_seq"] is not None \
+                or entry["bound_journal_seq"] is not None \
+                or entry["redeem_booking_seq"] is not None \
+                or entry["mint_booking_seq"] is not None:
+            raise ComposedError(
+                "stored refused backstop swap does not name "
+                "exactly one rejected leg")
+        self._require_slice_kinds(router_slice, [],
+                                  "refused swap")
+        self._require_slice_kinds(bound_slice, [],
+                                  "refused swap")
+        # The redeem leg's accrual stands; a refused mint leg
+        # accrues and routes nothing (header).
+        self._require_slice_kinds(
+            insurance_slice,
+            ["accrual"] if leg == "redeem" else [],
+            "refused swap")
+        if leg == "redeem":
+            accrual = insurance_slice[0]
+            if accrual["vault_id"] != entry["input_vault_id"] \
+                    or accrual["rate_bps"] != entry["rate_bps"] \
+                    or accrual["checkpoint_after"] \
+                    != entry["now"] \
+                    or accrual["payable_after_sats"] \
+                    != entry["stability_payable_sats"]:
+                raise ComposedError(
+                    "stored refused redeem leg does not match "
+                    "its standing accrual")
+        seq = entry["booking_seq"]
+        booked = bookings.get(seq) if _is_int(seq) else None
+        try:
+            round_hash = booking.round_hash(entry[
+                "redeem_round" if leg == "redeem"
+                else "mint_round"])
+        except (booking.BookingError, TypeError, ValueError):
+            round_hash = None
+        if booked is None \
+                or booked["vault_id"] != entry[
+                    "input_vault_id" if leg == "redeem"
+                    else "output_vault_id"] \
+                or booked["purpose"] != (
+                    "settlement" if leg == "redeem" else "mint") \
+                or booked["round_hash"] != round_hash \
+                or booked["booked_at"] != entry["now"] \
+                or booked["stress_fired"] \
+                != entry["stress_fired"] \
+                or booked["breaker_active"] \
+                != entry["breaker_active"] \
+                or booked["outcome"] != "rejected" \
+                or list(booked["failures"]) != entry["failures"]:
+            raise ComposedError(
+                "stored refused swap does not consume the "
+                "rejected booking it claims")
+        self._retrial_refused_swap(entry)
+
+    def _swap_prefixes(self, entry):
+        router_state = self._router.to_dict()
+        try:
+            return (router.Router._bound_prefix(
+                        router_state["bound_amm"],
+                        entry["bound_len_before"]),
+                    router.Router._engine_prefix(
+                        router_state["engine"],
+                        entry["engine_journal_len"]))
+        except router.RouterError as exc:
+            raise ComposedError(
+                f"stored swap subsystem prefix at quote time "
+                f"does not load: {exc}") from exc
+
+    def _requote_swap(self, entry):
+        """Re-quote a stored swap from the subsystem state at
+        quote time and the recorded rounds, with the
+        recorded stability payable (already recomputed from
+        the tracked state by the caller): route choice, both
+        quotes or refusals, stability amounts and leftover
+        must all match the entry."""
+        bound_prefix, engine_prefix = self._swap_prefixes(entry)
+        probe = router.Router.__new__(router.Router)
+        probe._bound = bound_prefix
+        probe._engine = engine_prefix
+        probe._stability_payable_fn = None
+        probe._leg_fn = None
+        probe._journal = []
+        try:
+            quoted = probe._quote(
+                entry["direction"], entry["amount_in_cents"],
+                input_vault_id=entry["input_vault_id"],
+                output_vault_id=entry["output_vault_id"],
+                redeem_round=entry["redeem_round"],
+                mint_round=entry["mint_round"],
+                min_amount_out_cents=
+                entry["min_amount_out_cents"],
+                now=entry["now"], rate_bps=entry["rate_bps"],
+                stability_payable_override=
+                entry["stability_payable_sats"])
+        except router.RouterError as exc:
+            raise ComposedError(
+                f"stored swap does not re-quote: {exc}") from exc
+        stability = quoted.backstop_stability
+        if quoted.chosen_route != entry["route"] \
+                or entry["amm_net_out_cents"] != (
+                    quoted.amm.net_out_cents
+                    if quoted.amm else None) \
+                or entry["amm_refusal"] != quoted.amm_refusal \
+                or entry["backstop_net_out_cents"] != (
+                    quoted.backstop.net_out_cents
+                    if quoted.backstop else None) \
+                or entry["backstop_refusal"] \
+                != quoted.backstop_refusal \
+                or entry["net_out_cents"] != quoted.net_out_cents \
+                or entry["stability_paid_sats"] != (
+                    stability.paid_sats if stability else None) \
+                or entry["user_net_after_stability_sats"] != (
+                    stability.user_net_after_stability_sats
+                    if stability else None) \
+                or entry["leftover_sats"] != (
+                    quoted.backstop.leftover_sats
+                    if quoted.backstop else None):
+            raise ComposedError(
+                "stored swap quotes, route, stability amounts "
+                "or leftover do not recompute from the "
+                "subsystem state at quote time and the "
+                "recorded rounds")
+
+    def _retrial_refused_swap(self, entry):
+        """Re-trial a refused backstop's legs in order on the
+        engine state at quote time: the recorded leg must be
+        the first leg the booking rule refuses, with the
+        recorded failures (a refused mint leg means the
+        redeem leg booked on trial)."""
+        _, prefix = self._swap_prefixes(entry)
+        try:
+            trial_redeem = prefix.redeem(
+                entry["input_vault_id"], entry["redeem_round"],
+                stress_fired=entry["stress_fired"],
+                breaker_active=entry["breaker_active"],
+                now=entry["now"])
+            trial_mint = prefix.mint(
+                entry["output_vault_id"], entry["mint_round"],
+                stress_fired=entry["stress_fired"],
+                breaker_active=entry["breaker_active"],
+                now=entry["now"]) \
+                if trial_redeem.applied else None
+        except engine.EngineError as exc:
+            raise ComposedError(
+                f"stored refused swap legs do not re-trial: "
+                f"{exc}") from exc
+        if entry["rejected_leg"] == "redeem":
+            refused = trial_redeem
+        else:
+            if not trial_redeem.applied:
+                raise ComposedError(
+                    "stored refused mint leg's redeem leg "
+                    "refuses on re-trial; the mint leg was "
+                    "never the first refusal")
+            refused = trial_mint
+        if refused.applied \
+                or list(refused.failures) != entry["failures"]:
+            raise ComposedError(
+                "stored refused swap leg does not refuse on "
+                "re-trial with the recorded failures")

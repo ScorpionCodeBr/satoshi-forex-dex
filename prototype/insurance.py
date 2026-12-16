@@ -127,11 +127,16 @@
 # the per-holder pro-rata haircut allocation is not computed
 # -- only the uncovered total. The unallocated 50% of
 # mint/redeem fees awaits the open recipient-split decision.
-# Composition with the auto-roll keeper exists only through
-# composed.py, which shares one engine between the two and
-# routes every auto-roll through this keeper's roll() so the
-# payable accrues and carries instead of stranding; there is
-# still no composition with the router, and no unwatch-style
+# Composition with the auto-roll keeper and the swap router
+# exists only through composed.py, which shares one engine
+# between them, routes every auto-roll through this keeper's
+# roll() so the payable accrues and carries instead of
+# stranding, and routes every router backstop leg through
+# this keeper's redeem()/mint() so both fees route, the
+# payable settles from the redeem proceeds (the backstop
+# quote is fundable only net of that settlement) and the
+# output vault is tracked open; the AMM swap fee stays in
+# the pool, never routed here. There is no unwatch-style
 # removal. Minting/redeeming/rolling a tracked vault by
 # bypassing the keeper strands its payable (the next keeper
 # call raises, and the state no longer loads). Signet/test
