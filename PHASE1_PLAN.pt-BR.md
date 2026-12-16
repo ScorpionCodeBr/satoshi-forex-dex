@@ -246,6 +246,66 @@ escala (verificado no `simulate.py`); só os valores mudam.
   contornar o keeper num cofre observado encalha a
   observação. Resta: forwards e as decisões de divisão de
   taxas/A/faixa. 15 testes novos.
+- Fase 2 fundo de seguro emulado + taxa de estabilidade
+  (2026-12-15): seções 7/8 do whitepaper ligadas sobre o
+  engine emulado (novo `prototype/insurance.py`). O keeper
+  é dono de um engine entregue já montado (o formato de
+  posse do roteador/rolagem automática: abrir cofres por
+  `keeper.engine`, cunhar/resgatar/rolar pelo keeper). O
+  fundo é por moeda, nunca reunido: alvo de piso de 5% da
+  oferta daquela moeda, financiado por piso de 50% das
+  taxas de cunhagem/resgate dela (os outros 50% registrados
+  sem alocação -- a divisão do destinatário continua a
+  decisão aberta da Fase 2) mais piso de 20% da taxa de
+  estabilidade dela; taxas de swap do AMM e taxas de
+  rolagem não são roteadas (o whitepaper não diz isso). A
+  estabilidade acumula por cofre sobre o colateral do lado
+  do usuário em P0, piso(colateral * rate_bps * decorrido /
+  (10000 * 365 dias)), batendo com o exemplo da seção 7
+  (EUR 10.000 em 30 dias a 3% acumula EUR 24,66 de valor em
+  P0); a taxa é entrada do chamador/governança validada em
+  [100, 800] bps, padrão 300 -- o algoritmo "algorítmico
+  pela liquidez do HP" não é especificado, então nenhum é
+  inventado e nenhuma métrica de liquidez do HP é
+  modelada. O acúmulo só aumenta o pagável do cofre: fundo
+  e HP só são creditados quando a estabilidade é de fato
+  paga, no resgate, liquidada do user_net da entrada de
+  resgate (pago = min(pagável, user_net), piso de 20% ao
+  fundo / resto reclamável pelo HP, não pago registrado
+  como falta, user_net_after_stability reportado). Uma
+  rolagem acumula o cofre antigo e carrega o pagável para
+  o sucessor (continuação, sem liquidar do excedente).
+  Saques do fundo pagam coberto = min(fundo, falta) só do
+  fundo daquela moeda, descoberto registrado como o valor
+  do corte pro-rata, contagem de saques por moeda exposta
+  (a Fase 4 pausa a escala depois de qualquer saque).
+  Relato: por moeda, fundo/sem alocação/reclamável pelo
+  HP, target_cents e coverage_bps a um preço explícito só
+  de relato, que não move fundos. Pré-checagens (cofre
+  acompanhado aberto, limites da taxa, ordem do checkpoint,
+  faixa CET, rolagem devida/id do sucessor novo) levantam
+  antes de acumular ou registrar, deixando o estado do
+  keeper inalterado; uma recusa de registro deixa o
+  checkpoint do acúmulo de pé (o tempo passou), mas não
+  roteia, liquida nem carrega nada. O journal encadeado
+  por hash guarda cada roteamento/acúmulo/liquidação/
+  carregamento/saque com valores, saldos depois e seqs do
+  engine consumidos; `from_dict` rejulga o engine, repete
+  o journal recalculando cada divisão/acúmulo/liquidação/
+  saque e exige cada cunhagem/resgate/rolagem aplicada do
+  engine consumida exatamente uma vez, de modo que uma
+  transição contornando o keeper ou um valor/taxa/saldo
+  forjado falha ao carregar mesmo com as cadeias de hash
+  recalculadas. Limites honestos: emulação em um processo,
+  o fundo são números de ledger, não o cofre DLC separado
+  da seção 7 (essa custódia é implantação da Fase 2),
+  registro é política do keeper, não trava de L1, a
+  estabilidade só liquida no resgate e carrega na rolagem,
+  autorização de saque e alocação do corte por detentor
+  não são modeladas, e ainda não há composição com
+  roteador/rolagem automática (cada um é dono de um
+  engine). Resta: forwards e as decisões de divisão de
+  taxas/A/faixa. 16 testes novos.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

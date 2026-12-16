@@ -1,0 +1,571 @@
+# Offline tests for the SFD Phase 2 emulated insurance fund
+# + stability fee (insurance.py, whitepaper sections 7/8):
+# per-currency fund routing of mint/redeem fees, stability
+# accrual on the user-side collateral, settlement at redeem,
+# carry at roll, draws with recorded haircut, and the
+# journal re-derives on load.
+#
+# Rounds are built and signed exactly as in test_engine.py /
+# test_autoroll.py (attestation_v2.build_round_v2 +
+# oracle.sign_round under the tier keys): no signing shortcut
+# bypasses validation. A calm selection attests exactly the
+# price named.
+
+import copy
+import datetime
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle"))
+
+import attestation_v2  # noqa: E402
+import engine  # noqa: E402
+import insurance  # noqa: E402
+import lifecycle  # noqa: E402
+import oracle  # noqa: E402
+import stress_twap  # noqa: E402
+from bip340 import pubkey_from_secret  # noqa: E402
+
+NOW = 1_796_990_000
+ORACLE_SET_ID = "ab" * 32
+TIER_SECRETS = {"normal": (11).to_bytes(32, "big"),
+                "stress": (13).to_bytes(32, "big")}
+TIER_PUBKEYS = {t: pubkey_from_secret(s)
+                for t, s in TIER_SECRETS.items()}
+USER_KEY = bytes.fromhex(
+    "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+HP_KEY = bytes.fromhex(
+    "02f9308a019258c31049344f85a89d5229b531c845836f99b08601f113bce036f9")
+
+USD = 100
+BASE = 90_000 * USD
+MINT_CENTS = 10_000  # SATUSD 100.00
+DAY = 86_400
+MATURITY = NOW + lifecycle.MATURITY_SECONDS
+
+
+def signed(price_cents=BASE, tier="normal", twap_end=NOW, now=NOW,
+           ecb_date="2026-12-10"):
+    """A calm signed round attesting exactly price_cents."""
+    selection = stress_twap.select_attested_price(
+        price_cents, price_cents, price_cents, None, price_cents)
+    rnd, halts = attestation_v2.build_round_v2(
+        selection=selection, twap_end=twap_end,
+        btc_usd_spot_prices={"coinbase": 90_010.0,
+                             "kraken": 89_990.0,
+                             "bitstamp": 90_000.0},
+        btc_eur_spot_prices={"coinbase": 83_340.0,
+                             "kraken": 83_330.0,
+                             "bitstamp": 83_333.33},
+        eur_usd_prices={"ecb": 1.0855, "kraken": 1.0800,
+                        "bitstamp": 1.0801},
+        ecb_date=ecb_date, threshold_tier=tier,
+        oracle_set_id=ORACLE_SET_ID, now=now)
+    assert not halts, halts
+    return oracle.sign_round(rnd, TIER_SECRETS[tier])
+
+
+def signed_at(epoch, price_cents=BASE, tier="normal", offset=0):
+    """A calm signed round fresh at a future epoch."""
+    ecb_date = datetime.datetime.fromtimestamp(
+        epoch, datetime.timezone.utc).date().isoformat()
+    return signed(price_cents, tier=tier,
+                  twap_end=epoch - offset, now=epoch,
+                  ecb_date=ecb_date)
+
+
+def make_keeper():
+    return insurance.InsuranceKeeper(engine.Engine())
+
+
+def open_vault(keeper, vault_id="vault-1", currency="USD",
+               mint_cents=MINT_CENTS):
+    keeper.engine.open_vault(
+        vault_id, currency=currency, mint_cents=mint_cents,
+        user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+        oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
+
+
+def mint(keeper, vault_id="vault-1", twap_end=NOW - 300, **overrides):
+    kwargs = dict(stress_fired=False, breaker_active=False, now=NOW)
+    kwargs.update(overrides)
+    return keeper.mint(vault_id, signed(twap_end=twap_end), **kwargs)
+
+
+def minted_keeper(vault_id="vault-1", currency="USD",
+                  mint_cents=MINT_CENTS):
+    keeper = make_keeper()
+    open_vault(keeper, vault_id, currency, mint_cents)
+    result = mint(keeper, vault_id)
+    assert result.applied, result.failures
+    return keeper, result
+
+
+class InsuranceTest(unittest.TestCase):
+    def test_mint_fee_split_exact_and_conserved(self):
+        keeper, result = minted_keeper()
+        coll = lifecycle.collateral_sats(BASE, MINT_CENTS)
+        fee = lifecycle.fee_sats(coll, lifecycle.MINT_FEE_BPS)
+        self.assertEqual(result.engine_entry["mint_fee_sats"], fee)
+        self.assertEqual(result.entry["kind"], "mint_fee")
+        self.assertEqual(result.entry["fee_sats"], fee)
+        # Floor 50% to the fund, remainder unallocated: with an
+        # odd fee the unallocated side keeps the extra satoshi.
+        self.assertEqual(result.entry["fund_sats"], fee // 2)
+        self.assertEqual(result.entry["unallocated_sats"],
+                         fee - fee // 2)
+        self.assertEqual(result.entry["fund_sats"]
+                         + result.entry["unallocated_sats"], fee)
+        self.assertEqual(keeper.fund_sats("USD"), fee // 2)
+        self.assertEqual(keeper.unallocated_sats("USD"),
+                         fee - fee // 2)
+        self.assertEqual(keeper.fund_sats("EUR"), 0)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.stability("vault-1")["checkpoint"],
+                         NOW)
+
+    def test_redeem_routes_fee_and_settles_stability_exact(self):
+        keeper, minted = minted_keeper()
+        fund_after_mint = keeper.fund_sats("USD")
+        unallocated_after_mint = keeper.unallocated_sats("USD")
+        accrued = keeper.accrue("vault-1", NOW + 30 * DAY)
+        payable = accrued["amount_sats"]
+        self.assertGreater(payable, 0)
+        # Accrual credits nobody: fund/HP move only when paid.
+        self.assertEqual(keeper.fund_sats("USD"), fund_after_mint)
+        self.assertEqual(keeper.hp_claimable_sats("USD"), 0)
+        result = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        self.assertTrue(result.applied, result.failures)
+        entry = result.entry
+        fee = result.engine_entry["redeem_fee_sats"]
+        user_net = result.engine_entry["user_net_sats"]
+        self.assertEqual(entry["fee_sats"], fee)
+        self.assertEqual(entry["fund_from_fee_sats"], fee // 2)
+        self.assertEqual(entry["unallocated_sats"], fee - fee // 2)
+        self.assertEqual(entry["payable_before_sats"], payable)
+        self.assertEqual(entry["stability_paid_sats"], payable)
+        self.assertEqual(entry["fund_from_stability_sats"],
+                         payable // 5)  # floor 20%
+        self.assertEqual(entry["hp_claimable_sats"],
+                         payable - payable // 5)
+        self.assertEqual(entry["stability_unpaid_sats"], 0)
+        self.assertEqual(entry["user_net_after_stability_sats"],
+                         user_net - payable)
+        # Conservation: every routed satoshi is accounted for.
+        self.assertEqual(
+            keeper.fund_sats("USD"),
+            fund_after_mint + fee // 2 + payable // 5)
+        self.assertEqual(keeper.unallocated_sats("USD"),
+                         unallocated_after_mint + fee - fee // 2)
+        self.assertEqual(keeper.hp_claimable_sats("USD"),
+                         payable - payable // 5)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.engine.supply_cents("USD"), 0)
+
+    def test_per_currency_isolation(self):
+        keeper = make_keeper()
+        open_vault(keeper, "usd-1", "USD")
+        open_vault(keeper, "eur-1", "EUR")
+        self.assertTrue(mint(keeper, "usd-1").applied)
+        self.assertTrue(mint(keeper, "eur-1",
+                             twap_end=NOW - 360).applied)
+        usd_fund = keeper.fund_sats("USD")
+        eur_fund = keeper.fund_sats("EUR")
+        self.assertGreater(usd_fund, 0)
+        self.assertGreater(eur_fund, 0)
+        # A EUR draw larger than the EUR fund cannot touch USD.
+        drawn = keeper.draw("EUR", eur_fund + 1_000)
+        self.assertEqual(drawn["covered_sats"], eur_fund)
+        self.assertEqual(drawn["uncovered_sats"], 1_000)
+        self.assertEqual(keeper.fund_sats("EUR"), 0)
+        self.assertEqual(keeper.fund_sats("USD"), usd_fund)
+        self.assertEqual(keeper.draw_count("EUR"), 1)
+        self.assertEqual(keeper.draw_count("USD"), 0)
+
+    def test_stability_math_matches_whitepaper_example(self):
+        # Section 7: EUR 10,000 SATEUR over 30 days at 3% is
+        # EUR 24.66 of stability (10000 * 0.03 * 30 / 365).
+        keeper, minted = minted_keeper("eur-1", "EUR", 1_000_000)
+        p0 = minted.engine_entry["p0_cents"]
+        coll = minted.engine_entry["collateral_sats_per_side"]
+        accrued = keeper.accrue("eur-1", NOW + 30 * DAY)
+        self.assertEqual(accrued["rate_bps"], 300)
+        self.assertEqual(
+            accrued["amount_sats"],
+            coll * 300 * (30 * DAY) // (10_000 * 365 * DAY))
+        # The accrued sats valued at P0 are EUR 24.66, to the
+        # floor dust of the collateral and fee floors.
+        value_cents = (accrued["amount_sats"] * p0
+                       // lifecycle.SATS_PER_BTC)
+        self.assertLessEqual(abs(value_cents - 2_466), 2)
+        self.assertEqual(keeper.payable_sats("eur-1"),
+                         accrued["amount_sats"])
+
+    def test_rate_bounds_and_default(self):
+        keeper, _ = minted_keeper()
+        for bad in (99, 801, 0, -300, 300.0, True, "300"):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(bad)):
+                keeper.accrue("vault-1", NOW + DAY, rate_bps=bad)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        low = keeper.accrue("vault-1", NOW + DAY, rate_bps=100)
+        self.assertEqual(low["rate_bps"], 100)
+        high = keeper.accrue("vault-1", NOW + 2 * DAY,
+                             rate_bps=800)
+        self.assertEqual(high["rate_bps"], 800)
+        default = keeper.accrue("vault-1", NOW + 3 * DAY)
+        self.assertEqual(default["rate_bps"],
+                         insurance.STABILITY_DEFAULT_BPS)
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.accrue("vault-1", NOW + 2 * DAY)  # backwards
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.accrue("no-such-vault", NOW + 4 * DAY)
+
+    def test_checkpoint_accruals_vs_single_floor_dust(self):
+        split, _ = minted_keeper()
+        first = split.accrue("vault-1", NOW + 15 * DAY)
+        second = split.accrue("vault-1", NOW + 30 * DAY)
+        single, _ = minted_keeper()
+        whole = single.accrue("vault-1", NOW + 30 * DAY)
+        # Each accrual floors independently, so splitting can
+        # only lose floor dust (< 1 sat per extra checkpoint),
+        # never gain.
+        self.assertEqual(first["amount_sats"]
+                         + second["amount_sats"],
+                         split.payable_sats("vault-1"))
+        self.assertIn(whole["amount_sats"]
+                      - split.payable_sats("vault-1"), (0, 1))
+        self.assertEqual(second["checkpoint_before"], NOW + 15 * DAY)
+        self.assertEqual(second["elapsed_seconds"], 15 * DAY)
+
+    def test_redeem_unpaid_shortfall_when_user_net_small(self):
+        keeper, minted = minted_keeper()
+        coll = minted.engine_entry["collateral_sats_per_side"]
+        # Eight years at the 8% ceiling accrues 64% of the
+        # user-side collateral; redeeming at the 2.0x CET cap
+        # nets the user only ~50% of it, so part is unpaid.
+        later = NOW + 8 * 365 * DAY
+        ecb_date = datetime.datetime.fromtimestamp(
+            later, datetime.timezone.utc).date().isoformat()
+        result = keeper.redeem(
+            "vault-1",
+            signed(180_000 * USD, twap_end=later, now=later,
+                   ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False, now=later,
+            rate_bps=800)
+        self.assertTrue(result.applied, result.failures)
+        entry = result.entry
+        payable = coll * 800 * (8 * 365 * DAY) \
+            // (10_000 * 365 * DAY)
+        user_net = result.engine_entry["user_net_sats"]
+        self.assertEqual(entry["payable_before_sats"], payable)
+        self.assertGreater(payable, user_net)
+        self.assertEqual(entry["stability_paid_sats"], user_net)
+        self.assertEqual(entry["stability_unpaid_sats"],
+                         payable - user_net)
+        self.assertEqual(entry["user_net_after_stability_sats"], 0)
+        self.assertEqual(entry["fund_from_stability_sats"],
+                         user_net // 5)
+        self.assertEqual(entry["hp_claimable_sats"],
+                         user_net - user_net // 5)
+        self.assertEqual(
+            keeper.balances("USD")["stability_unpaid_sats"],
+            payable - user_net)
+
+    def test_roll_carries_payable_to_successor(self):
+        keeper, _ = minted_keeper()
+        result = keeper.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY)
+        self.assertTrue(result.applied, result.failures)
+        # The roll accrued 7 days at the default rate first;
+        # the whole payable carries, nothing settles.
+        accrual = keeper.journal[-2]
+        self.assertEqual(accrual["kind"], "accrual")
+        self.assertEqual(accrual["elapsed_seconds"],
+                         lifecycle.MATURITY_SECONDS)
+        carried = accrual["amount_sats"]
+        self.assertGreater(carried, 0)
+        self.assertEqual(result.entry["kind"], "roll_carry")
+        self.assertEqual(result.entry["payable_carried_sats"],
+                         carried)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.payable_sats("vault-2"), carried)
+        successor = keeper.stability("vault-2")
+        self.assertEqual(successor["checkpoint"], MATURITY)
+        self.assertEqual(successor["status"], "open")
+        # No roll fee is routed: fund/unallocated unchanged.
+        self.assertEqual(
+            keeper.fund_sats("USD"),
+            keeper.journal[0]["fund_balance_after"])
+        # The successor accrues on its new collateral, then a
+        # redeem settles carried + new payable together.
+        more = keeper.accrue("vault-2", MATURITY + 7 * DAY)
+        redeemed = keeper.redeem(
+            "vault-2", signed_at(MATURITY + 7 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=MATURITY + 7 * DAY)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        self.assertEqual(redeemed.entry["payable_before_sats"],
+                         carried + more["amount_sats"])
+        self.assertEqual(redeemed.entry["stability_unpaid_sats"], 0)
+
+    def test_draw_covered_uncovered_and_count(self):
+        keeper, _ = minted_keeper()
+        fund = keeper.fund_sats("USD")
+        first = keeper.draw("USD", fund - 10)
+        self.assertEqual(first["covered_sats"], fund - 10)
+        self.assertEqual(first["uncovered_sats"], 0)
+        self.assertEqual(first["fund_balance_after"], 10)
+        self.assertEqual(first["draws_after"], 1)
+        second = keeper.draw("USD", 1_000)
+        self.assertEqual(second["covered_sats"], 10)
+        self.assertEqual(second["uncovered_sats"], 990)
+        self.assertEqual(second["fund_balance_after"], 0)
+        self.assertEqual(keeper.draw_count("USD"), 2)
+        balances = keeper.balances("USD")
+        self.assertEqual(balances["drawn_sats"], fund)
+        self.assertEqual(balances["uncovered_sats"], 990)
+        for bad in (0, -1, 1.5, True):
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.draw("USD", bad)
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.draw("GBP", 1)
+        self.assertEqual(keeper.draw_count("USD"), 2)
+
+    def test_target_and_coverage_reporting(self):
+        keeper = make_keeper()
+        self.assertEqual(keeper.target_cents("EUR"), 0)
+        self.assertIsNone(keeper.coverage_bps("EUR", BASE))
+        open_vault(keeper, "eur-1", "EUR", 1_000_000)
+        minted = mint(keeper, "eur-1")
+        self.assertTrue(minted.applied, minted.failures)
+        # Target is floor 5% of supply; the fund holds half of
+        # one 0.10% mint fee, i.e. ~5 bps of supply value --
+        # far below the 500 bps target, as section 7 implies.
+        self.assertEqual(keeper.target_cents("EUR"), 50_000)
+        p0 = minted.engine_entry["p0_cents"]
+        fund_cents = (keeper.fund_sats("EUR") * p0
+                      // lifecycle.SATS_PER_BTC)
+        self.assertEqual(keeper.coverage_bps("EUR", p0),
+                         fund_cents * 10_000 // 1_000_000)
+        self.assertLess(keeper.coverage_bps("EUR", p0),
+                        insurance.FUND_TARGET_BPS)
+        # Reporting price moves nothing.
+        before = keeper.balances("EUR")
+        keeper.coverage_bps("EUR", p0 * 2)
+        self.assertEqual(keeper.balances("EUR"), before)
+        for bad in (0, -1, 1.5, True):
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.coverage_bps("EUR", bad)
+
+    def test_rejected_booking_routes_and_settles_nothing(self):
+        keeper = make_keeper()
+        open_vault(keeper)
+        # Normal tier during a breaker: booking refuses.
+        refused = keeper.mint(
+            "vault-1", signed(twap_end=NOW - 300),
+            stress_fired=False, breaker_active=True, now=NOW)
+        self.assertFalse(refused.applied)
+        self.assertEqual(keeper.journal, [])
+        self.assertEqual(keeper.fund_sats("USD"), 0)
+        self.assertTrue(mint(keeper, twap_end=NOW - 360).applied)
+        fund = keeper.fund_sats("USD")
+        # Rejected redeem: the accrual stands (time passed),
+        # but nothing routes or settles.
+        refused = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=True,
+            now=NOW + 30 * DAY)
+        self.assertFalse(refused.applied)
+        self.assertGreater(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.stability("vault-1")["checkpoint"],
+                         NOW + 30 * DAY)
+        self.assertEqual(keeper.fund_sats("USD"), fund)
+        self.assertEqual(keeper.hp_claimable_sats("USD"), 0)
+        self.assertEqual([e["kind"] for e in keeper.journal],
+                         ["mint_fee", "accrual"])
+        # The same payable settles on a stress-tier redeem.
+        settled = keeper.redeem(
+            "vault-1",
+            signed_at(NOW + 30 * DAY, tier="stress", offset=60),
+            stress_fired=False, breaker_active=True,
+            now=NOW + 30 * DAY)
+        self.assertTrue(settled.applied, settled.failures)
+        self.assertEqual(settled.entry["stability_unpaid_sats"], 0)
+        self.assertGreater(keeper.hp_claimable_sats("USD"), 0)
+
+    def test_roll_rejected_accrual_stands_no_carry(self):
+        keeper, _ = minted_keeper()
+        refused = keeper.roll(
+            "vault-1", "vault-2",
+            signed_at(NOW + DAY, 63_000 * USD),
+            stress_fired=False, breaker_active=True,
+            now=NOW + DAY)
+        self.assertFalse(refused.applied)
+        self.assertGreater(keeper.payable_sats("vault-1"), 0)
+        self.assertIsNone(keeper.stability("vault-2"))
+        self.assertIsNone(keeper.engine.vault("vault-2"))
+        rolled = keeper.roll(
+            "vault-1", "vault-2",
+            signed_at(NOW + DAY, 63_000 * USD, tier="stress",
+                      offset=60),
+            stress_fired=False, breaker_active=True,
+            now=NOW + DAY)
+        self.assertTrue(rolled.applied, rolled.failures)
+        self.assertEqual(keeper.payable_sats("vault-2"),
+                         rolled.entry["payable_carried_sats"])
+        self.assertGreater(keeper.payable_sats("vault-2"), 0)
+
+    def test_prechecks_leave_keeper_unchanged(self):
+        keeper, _ = minted_keeper()
+        journal_before = keeper.journal
+        booking_before = len(keeper.engine.booking_ledger)
+        # Out of CET range: raises before accruing or booking.
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.redeem("vault-1",
+                          signed(40_000 * USD, twap_end=NOW - 360),
+                          stress_fired=False, breaker_active=False,
+                          now=NOW + 30 * DAY)
+        # Roll not due inside the band before maturity.
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.roll("vault-1", "vault-2",
+                        signed(twap_end=NOW - 360),
+                        stress_fired=False, breaker_active=False,
+                        now=NOW + DAY)
+        # Rate outside [100, 800] on redeem.
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.redeem("vault-1", signed(twap_end=NOW - 360),
+                          stress_fired=False, breaker_active=False,
+                          now=NOW + DAY, rate_bps=900)
+        self.assertEqual(keeper.journal, journal_before)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.stability("vault-1")["checkpoint"],
+                         NOW)
+        self.assertEqual(len(keeper.engine.booking_ledger),
+                         booking_before)
+        self.assertEqual(keeper.engine.vault("vault-1")["status"],
+                         "open")
+
+    def exercised(self):
+        keeper = make_keeper()
+        open_vault(keeper, "usd-1", "USD")
+        open_vault(keeper, "eur-1", "EUR")
+        assert mint(keeper, "usd-1").applied
+        assert mint(keeper, "eur-1", twap_end=NOW - 360).applied
+        keeper.accrue("usd-1", NOW + 3 * DAY)
+        keeper.draw("EUR", 10)
+        rolled = keeper.roll(
+            "usd-1", "usd-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY)
+        assert rolled.applied, rolled.failures
+        redeemed = keeper.redeem(
+            "eur-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        assert redeemed.applied, redeemed.failures
+        return keeper
+
+    def test_roundtrip_preserves_state_and_work_continues(self):
+        keeper = self.exercised()
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        for currency in ("USD", "EUR"):
+            self.assertEqual(loaded.balances(currency),
+                             keeper.balances(currency))
+            self.assertEqual(loaded.draw_count(currency),
+                             keeper.draw_count(currency))
+        self.assertEqual(loaded.payable_sats("usd-2"),
+                         keeper.payable_sats("usd-2"))
+        # Work continues on the loaded keeper and reloads.
+        loaded.accrue("usd-2", MATURITY + 7 * DAY)
+        settled = loaded.redeem(
+            "usd-2", signed_at(MATURITY + 7 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=MATURITY + 7 * DAY)
+        self.assertTrue(settled.applied, settled.failures)
+        reloaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(loaded.to_dict()))
+        self.assertEqual(reloaded.to_dict(), loaded.to_dict())
+
+    def test_bypass_mint_or_redeem_fails_load(self):
+        # Mint bypassing the keeper: fee never routed.
+        keeper = make_keeper()
+        open_vault(keeper)
+        bypassed = keeper.engine.mint(
+            "vault-1", signed(twap_end=NOW - 300),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertTrue(bypassed.applied)
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+        # Redeem bypassing the keeper after a routed mint.
+        keeper, _ = minted_keeper()
+        bypassed = keeper.engine.redeem(
+            "vault-1", signed(twap_end=NOW - 360),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertTrue(bypassed.applied)
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.accrue("vault-1", NOW + DAY)
+
+    def rechain(self, data):
+        prev = insurance.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = insurance._entry_hash(entry)
+            prev = entry["entry_hash"]
+        return data
+
+    def test_tamper_fails_load_even_rechained(self):
+        keeper = self.exercised()
+        kinds = [e["kind"] for e in keeper.journal]
+        self.assertEqual(
+            kinds,
+            ["mint_fee", "mint_fee", "accrual", "draw",
+             "accrual", "roll_carry", "accrual", "redeem"])
+        for index, field, value in (
+                (0, "fund_sats",
+                 keeper.journal[0]["fund_sats"] + 1),
+                (0, "fund_balance_after",
+                 keeper.journal[0]["fund_balance_after"] + 1),
+                (0, "currency", "EUR"),
+                (2, "amount_sats",
+                 keeper.journal[2]["amount_sats"] + 1),
+                (2, "rate_bps", 800),
+                (2, "rate_bps", 900),
+                (2, "payable_after_sats",
+                 keeper.journal[2]["payable_after_sats"] + 1),
+                (3, "covered_sats",
+                 keeper.journal[3]["covered_sats"] + 1),
+                (3, "fund_balance_after",
+                 keeper.journal[3]["fund_balance_after"] + 1),
+                (5, "payable_carried_sats",
+                 keeper.journal[5]["payable_carried_sats"] + 1),
+                (7, "hp_claimable_sats",
+                 keeper.journal[7]["hp_claimable_sats"] + 1),
+                (7, "user_net_after_stability_sats",
+                 keeper.journal[7]
+                 ["user_net_after_stability_sats"] + 1)):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][index][field] = value
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=f"{index} {field}"):
+                insurance.InsuranceKeeper.from_dict(
+                    self.rechain(data))
+
+
+if __name__ == "__main__":
+    unittest.main()

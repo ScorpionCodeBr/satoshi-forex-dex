@@ -223,6 +223,62 @@ sats). The payout math is scale-invariant (verified in
   bypassing the keeper for a watched vault strands the
   watch. Remaining: forwards and the fee-split/A/range
   decisions. 15 new tests.
+- Phase 2 emulated insurance fund + stability fee
+  (2026-12-15): whitepaper sections 7/8 wired over the
+  emulated engine (new `prototype/insurance.py`). The keeper
+  owns one engine handed in already set up (the router/
+  auto-roll ownership shape: open vaults through
+  `keeper.engine`, mint/redeem/roll through the keeper).
+  The fund is per currency, never pooled: target floor 5%
+  of that currency's supply, funded by floor 50% of its
+  mint/redeem fees (the other 50% recorded unallocated --
+  the recipient split is still the open Phase 2 decision)
+  plus floor 20% of its stability fee; AMM swap fees and
+  roll fees are not routed (the whitepaper does not say
+  so). Stability accrues per vault on the user-side
+  collateral at P0, floor(collateral * rate_bps * elapsed /
+  (10000 * 365 days)), matching the section 7 example
+  (EUR 10,000 over 30 days at 3% accrues EUR 24.66 of
+  value at P0); the rate is a caller/governance input
+  validated to [100, 800] bps, default 300 -- the
+  "algorithmic by HP liquidity" algorithm is unspecified,
+  so none is invented and no HP-liquidity metric is
+  modelled. Accrual only grows the vault's payable: fund
+  and HP are credited only when stability is actually
+  paid, at redeem, settled from the redeem entry's
+  user_net (paid = min(payable, user_net), floor 20% fund /
+  remainder HP-claimable, unpaid recorded as a shortfall,
+  user_net_after_stability reported). A roll accrues the
+  old vault and carries the payable to the successor
+  (continuation, no settlement from the excess). Draws pay
+  covered = min(fund, shortfall) from that currency's fund
+  only, uncovered recorded as the pro-rata haircut amount,
+  draw count per currency exposed (Phase 4 pauses scaling
+  after any draw). Reporting: per-currency fund/
+  unallocated/HP-claimable, target_cents and coverage_bps
+  at an explicit reporting-only price that moves no funds.
+  Pre-checks (tracked-open vault, rate bounds, checkpoint
+  order, CET range, roll-due/successor freshness) raise
+  before accruing or booking, leaving keeper state
+  unchanged; a booking rejection leaves the accrual
+  checkpoint standing (time passed) but routes, settles
+  and carries nothing. The hash-chained journal stores
+  every routing/accrual/settlement/carry/draw with amounts,
+  balances after and consumed engine seqs; `from_dict`
+  re-judges the engine, replays the journal recomputing
+  every split/accrual/settlement/draw, and requires every
+  applied engine mint/redeem/roll consumed exactly once,
+  so a bypass transition or a forged amount/rate/balance
+  fails to load even with hash chains recomputed. Honest
+  limits: one-process emulation, the fund is ledger
+  numbers not section 7's separate DLC vault (that custody
+  is Phase 2 deployment), booking is keeper policy not an
+  L1 lock, stability settles only at redeem and carries at
+  roll, draw authorization and holder-level haircut
+  allocation are not modelled, and there is no composition
+  with router/auto-roll yet (each owns an engine).
+  Remaining: forwards and the fee-split/A/range decisions.
+  16 new tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

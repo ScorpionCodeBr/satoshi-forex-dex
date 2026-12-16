@@ -1,0 +1,892 @@
+# SFD Phase 2 emulated insurance fund + stability fee
+# (whitepaper sections 7/8).
+#
+# Why this module exists. engine.Engine charges the 0.10%
+# mint/redeem fees into one recorded fee balance with no
+# recipient split, and nothing collected the stability fee
+# or held the per-currency insurance fund section 7 defines.
+# This keeper is that wiring, emulated in one process under
+# the only-us-and-code rule: it owns one Engine handed in
+# already set up, exactly as router.Router and
+# autoroll.AutoRollKeeper own theirs. Open vaults through
+# keeper.engine, then mint, redeem and roll through here so
+# every fee is routed as it is charged. The keeper opens
+# nothing itself.
+#
+# Decided parameters only (sections 7/8); nothing else is
+# invented:
+# - The insurance fund is PER CURRENCY, never pooled or
+#   socialized across currencies: each currency's fund
+#   targets 5% of that currency's supply and is funded by
+#   50% of that currency's mint/redeem fees plus 20% of its
+#   stability fee. If a currency's fund is exhausted, the
+#   shortfall is a pro-rata haircut for that currency's
+#   holders only (draw() below).
+# - The stability fee to the hedge provider is 1-8% APY,
+#   default 3%, "algorithmic by HP liquidity". The algorithm
+#   is not specified anywhere, so none is invented here:
+#   rate_bps is a caller/governance input validated to
+#   [100, 800] with default 300 and recorded per accrual;
+#   no HP-liquidity metric is modelled.
+# - The other 50% of mint/redeem fees has no decided
+#   recipient (the open Phase 2 split engine.py records), so
+#   it is recorded as unallocated and no recipient is
+#   invented. AMM swap fees and roll fees are NOT routed to
+#   the fund: the whitepaper does not say so, and roll fees
+#   remain the engine's would-be-only records.
+#
+# Mechanics:
+# - mint delegates to engine.mint; iff it applies, the
+#   recorded mint_fee_sats is routed floor 50% to that
+#   currency's fund and the remainder to unallocated, exact
+#   conservation. A rejected booking routes nothing.
+# - accrue(vault_id, now, rate_bps=300) charges stability
+#   on an open vault for the elapsed seconds since its last
+#   accrual checkpoint (initially the vault's created_at):
+#   floor(collateral_sats_per_side * rate_bps * elapsed /
+#   (10000 * 365 * 86400)) -- on the user-side collateral
+#   value at P0, matching the section 7 example (EUR 10,000
+#   over 30 days at 3% is EUR 24.66). Accrual only increases
+#   the vault's stability payable: the fund and the HP are
+#   NOT credited until stability is actually paid, so the
+#   fund is never credited uncollected stability.
+# - redeem accrues to now first, then delegates to
+#   engine.redeem; iff it applies, the redeem fee is routed
+#   50/50 as at mint and the vault's payable is settled
+#   from the redeem entry's user_net_sats: paid =
+#   min(payable, user_net), split floor 20% to the fund and
+#   the remainder HP-claimable; unpaid = payable - paid is
+#   recorded as a shortfall (a candidate for draw/haircut),
+#   and user_net_after_stability = user_net - paid is
+#   reported in the journal entry.
+# - roll accrues the old vault to now, then delegates to
+#   engine.roll; iff it applies, the payable carries to the
+#   successor vault (continuation, the same choice the
+#   engine makes for supply: no burn/reissue, and here no
+#   settlement from the roll excess). The successor accrues
+#   on its new collateral from its created_at.
+# - draw(currency, shortfall_sats) pays covered =
+#   min(that currency's fund balance, shortfall) from that
+#   currency's fund only; uncovered is recorded (the
+#   pro-rata haircut amount) and the per-currency draw count
+#   is recorded and exposed, because Phase 4 pauses scaling
+#   for a currency after any draw. A non-positive shortfall
+#   raises.
+# - Reporting is per currency: fund, unallocated and
+#   HP-claimable sats, draw count, target_cents (floor 5%
+#   of engine supply) and coverage_bps (fund value as bps
+#   of supply value; the 5% target is 500 bps).
+#   coverage_bps takes price_cents as an explicit
+#   reporting-only input: it never moves funds, and no
+#   caller price exists in any transition -- transitions
+#   are priced by booked rounds and recorded amounts only.
+#
+# Pre-checks run BEFORE accruing or booking, mirroring
+# engine.py/autoroll.py, so a caller error leaves keeper
+# state unchanged: unknown or non-open tracked vault, rate
+# outside [100, 800], now before the accrual checkpoint,
+# non-boolean stress/breaker readings, a round that is not
+# strict JSON, a settlement price outside the CET range
+# [0.5x, 2.0x] of P0, and for roll a successor id that is
+# not fresh, a stray successor pin, a roll that is not due
+# or a reopening collateral of zero all raise (InsuranceError
+# here, EngineError propagated from the engine) with nothing
+# accrued, booked or journaled. What the booking rule itself
+# judges -- tier, breaker, pause, replay, single-use -- is
+# left to the booking: a booking rejection on redeem/roll
+# leaves the accrual checkpoint standing (time did pass and
+# the payable did grow) but routes, settles and carries
+# nothing; a rejected mint routes nothing.
+#
+# The journal is self-contained evidence like the engine's:
+# every fee routing, accrual, settlement, carry and draw is
+# hash-chained with its amounts, balances after, and the
+# engine journal seq it consumed. from_dict loads the engine
+# strictly (its loader re-judges every booking and
+# recomputes every amount), replays this journal recomputing
+# every split, accrual, settlement, carry and draw from the
+# consumed engine entries and the keeper state at that
+# point, and requires every applied engine mint, redeem and
+# roll entry to be consumed exactly once, in engine order --
+# a mint/redeem/roll made by bypassing the keeper, a forged
+# amount, rate or balance fails to load even with both hash
+# chains recomputed.
+#
+# Honest limits. Emulation in one process: the fund is
+# ledger numbers, not the separate DLC vault section 7
+# describes -- that custody is Phase 2 deployment, and
+# booking remains keeper policy, not an L1 lock. Stability
+# payable settles only at redeem and carries at roll; there
+# is no periodic collection, and an unpaid shortfall is
+# recorded, not collected from anyone. The stability-rate
+# algorithm is unspecified (rate is a recorded governance
+# input; HP liquidity is not modelled), who authorizes a
+# draw and what event proves a shortfall are open governance
+# questions (draw() records the act, it invents no
+# authorization), and holder balances are not modelled, so
+# the per-holder pro-rata haircut allocation is not computed
+# -- only the uncovered total. The unallocated 50% of
+# mint/redeem fees awaits the open recipient-split decision.
+# There is no composition with router/autoroll yet (each
+# owns an engine; composing them is a later slice), no
+# unwatch-style removal, and minting/redeeming/rolling a
+# tracked vault by bypassing the keeper strands its payable
+# (the next keeper call raises, and the state no longer
+# loads). Signet/test design only: no mainnet, no token, no
+# real funds.
+
+import copy
+import hashlib
+import json
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
+
+import engine  # noqa: E402
+import lifecycle  # noqa: E402
+
+INSURANCE_VERSION = 1
+INSURANCE_KIND = "sfd_insurance"
+GENESIS_PREV_HASH = "0" * 64
+_ENTRY_DOMAIN = b"sfd-insurance-v1\n"
+
+# Whitepaper sections 7/8 parameters.
+FUND_TARGET_BPS = 500            # 5% of that currency's supply
+FEE_FUND_PERCENT = 50            # 50% of mint/redeem fees
+STABILITY_FUND_PERCENT = 20      # 20% of the stability fee
+STABILITY_MIN_BPS = 100          # 1% APY
+STABILITY_MAX_BPS = 800          # 8% APY
+STABILITY_DEFAULT_BPS = 300      # 3% APY default
+SECONDS_PER_YEAR = 365 * 86_400
+
+_MINT_FEE_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                    "currency", "engine_journal_seq",
+                    "booking_seq", "fee_sats", "fund_sats",
+                    "unallocated_sats", "fund_balance_after",
+                    "unallocated_balance_after",
+                    "collateral_sats_per_side", "created_at",
+                    "entry_hash"}
+_ACCRUAL_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                   "currency", "rate_bps", "checkpoint_before",
+                   "checkpoint_after", "elapsed_seconds",
+                   "collateral_sats_per_side", "amount_sats",
+                   "payable_after_sats", "entry_hash"}
+_REDEEM_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                  "currency", "engine_journal_seq",
+                  "booking_seq", "fee_sats",
+                  "fund_from_fee_sats", "unallocated_sats",
+                  "user_net_sats", "payable_before_sats",
+                  "stability_paid_sats",
+                  "fund_from_stability_sats",
+                  "hp_claimable_sats", "stability_unpaid_sats",
+                  "user_net_after_stability_sats",
+                  "fund_balance_after",
+                  "unallocated_balance_after",
+                  "hp_claimable_balance_after", "entry_hash"}
+_ROLL_CARRY_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
+                      "successor_vault_id", "currency",
+                      "engine_journal_seq", "booking_seq",
+                      "payable_carried_sats",
+                      "new_collateral_sats_per_side",
+                      "checkpoint_after", "entry_hash"}
+_DRAW_FIELDS = {"seq", "prev_hash", "kind", "currency",
+                "shortfall_sats", "covered_sats",
+                "uncovered_sats", "fund_balance_after",
+                "draws_after", "entry_hash"}
+_FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
+           "accrual": _ACCRUAL_FIELDS,
+           "redeem": _REDEEM_FIELDS,
+           "roll_carry": _ROLL_CARRY_FIELDS,
+           "draw": _DRAW_FIELDS}
+# Keeper kind -> engine journal kind it must consume.
+_CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
+             "roll_carry": "roll"}
+
+
+class InsuranceError(Exception):
+    """Caller error or unloadable keeper state (never a
+    booking verdict: a well-formed attempt the booking rule
+    refuses is returned as a rejected InsuranceResult, and
+    engine caller errors propagate as engine.EngineError)."""
+
+
+@dataclass(frozen=True)
+class InsuranceResult:
+    """Outcome of one attempted mint/redeem/roll."""
+
+    applied: bool
+    failures: tuple
+    booking_seq: int
+    engine_journal_seq: int | None  # None when not applied
+    journal_seq: int | None         # keeper seq, None if rejected
+    entry: dict | None              # keeper entry when applied
+    engine_entry: dict | None       # engine entry when applied
+
+
+def _canonical(obj):
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      allow_nan=False).encode()
+
+
+def _entry_hash(entry):
+    body = {k: v for k, v in entry.items() if k != "entry_hash"}
+    return hashlib.sha256(_ENTRY_DOMAIN + _canonical(body)).hexdigest()
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def stability_fee_sats(collateral_sats_per_side, rate_bps,
+                       elapsed_seconds):
+    """Floor stability fee for one accrual interval (header)."""
+    return (collateral_sats_per_side * rate_bps * elapsed_seconds
+            // (10_000 * SECONDS_PER_YEAR))
+
+
+class InsuranceKeeper:
+    """Per-currency insurance fund + stability fee over one
+    engine (see header). Takes ownership of the engine: open
+    vaults through keeper.engine, then mint/redeem/roll
+    through here so every fee is routed as it is charged."""
+
+    def __init__(self, eng):
+        if not isinstance(eng, engine.Engine):
+            raise InsuranceError("eng is not an Engine")
+        self._engine = eng
+        self._journal = []
+        # vault_id -> tracked state (currency, collateral,
+        # checkpoint, payable, status). A vault enters the
+        # table when its mint is routed here, and its roll
+        # successor when the carry is recorded.
+        self._vaults = {}
+        # currency -> balances. Both currencies exist from
+        # the start so reporting never invents a fund lazily.
+        self._balances = {
+            currency: {"fund_sats": 0, "unallocated_sats": 0,
+                       "hp_claimable_sats": 0, "draws": 0,
+                       "drawn_sats": 0, "uncovered_sats": 0,
+                       "stability_unpaid_sats": 0}
+            for currency in lifecycle.CURRENCIES}
+
+    @property
+    def engine(self):
+        return self._engine
+
+    @property
+    def journal(self):
+        return copy.deepcopy(self._journal)
+
+    # -- reporting -----------------------------------------------------
+
+    def _require_currency(self, currency):
+        if not isinstance(currency, str) \
+                or currency not in lifecycle.CURRENCIES:
+            raise InsuranceError(
+                f"currency {currency!r} is not one of "
+                f"{sorted(lifecycle.CURRENCIES)}")
+        return self._balances[currency]
+
+    def balances(self, currency):
+        """Copy of one currency's fund balances (sats + draws)."""
+        return dict(self._require_currency(currency))
+
+    def fund_sats(self, currency):
+        return self._require_currency(currency)["fund_sats"]
+
+    def unallocated_sats(self, currency):
+        return self._require_currency(currency)["unallocated_sats"]
+
+    def hp_claimable_sats(self, currency):
+        return self._require_currency(currency)["hp_claimable_sats"]
+
+    def draw_count(self, currency):
+        """Draws against this currency's fund (Phase 4 pauses
+        scaling for a currency after any draw)."""
+        return self._require_currency(currency)["draws"]
+
+    def target_cents(self, currency):
+        """Insurance target: floor 5% of the currency's supply."""
+        self._require_currency(currency)
+        return (self._engine.supply_cents(currency)
+                * FUND_TARGET_BPS // 10_000)
+
+    def coverage_bps(self, currency, price_cents):
+        """Fund value as bps of supply value at price_cents
+        (BTC price in that currency's cents). Reporting only:
+        the price moves no funds and no transition takes a
+        caller price. None when supply is zero (undefined);
+        the section 7 target is FUND_TARGET_BPS (500)."""
+        balances = self._require_currency(currency)
+        if not _is_int(price_cents) or price_cents <= 0:
+            raise InsuranceError(
+                "price_cents is not a positive integer")
+        supply = self._engine.supply_cents(currency)
+        if supply == 0:
+            return None
+        fund_cents = (balances["fund_sats"] * price_cents
+                      // lifecycle.SATS_PER_BTC)
+        return fund_cents * 10_000 // supply
+
+    def stability(self, vault_id):
+        """Copy of a tracked vault's stability state, or None."""
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        return copy.deepcopy(state) if state is not None else None
+
+    def payable_sats(self, vault_id):
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None:
+            raise InsuranceError(
+                f"vault {vault_id!r} is not tracked by this "
+                "keeper; mint it through here first")
+        return state["payable_sats"]
+
+    # -- transitions ---------------------------------------------------
+
+    def mint(self, vault_id, rnd, *, stress_fired, breaker_active,
+             now):
+        """Delegate to engine.mint; route the mint fee iff it
+        applies (header). A rejected booking routes nothing."""
+        self._precheck_context(rnd, stress_fired, breaker_active,
+                               now)
+        result = self._engine.mint(
+            vault_id, rnd, stress_fired=stress_fired,
+            breaker_active=breaker_active, now=now)
+        if not result.applied:
+            return InsuranceResult(False, result.failures,
+                                   result.booking_seq, None, None,
+                                   None, None)
+        state = self._engine.vault(vault_id)
+        entry = self._apply_mint_fee(result.entry,
+                                     state["currency"])
+        return InsuranceResult(True, (), result.booking_seq,
+                               result.journal_seq, entry["seq"],
+                               copy.deepcopy(entry),
+                               copy.deepcopy(result.entry))
+
+    def accrue(self, vault_id, now,
+               rate_bps=STABILITY_DEFAULT_BPS):
+        """Accrue stability on an open tracked vault to now;
+        returns the journal entry. Credits nobody (header)."""
+        self._require_tracked_open(vault_id, "accrue")
+        self._require_rate(rate_bps)
+        self._require_now(now)
+        entry = self._apply_accrual(vault_id, now, rate_bps)
+        return copy.deepcopy(entry)
+
+    def redeem(self, vault_id, rnd, *, stress_fired,
+               breaker_active, now,
+               rate_bps=STABILITY_DEFAULT_BPS):
+        """Accrue to now, delegate to engine.redeem, and iff it
+        applies route the redeem fee and settle the payable
+        from user_net (header). Pre-checks raise before
+        accruing; a booking rejection leaves the accrual
+        standing and settles nothing."""
+        state = self._precheck_settlement(
+            vault_id, rnd, stress_fired, breaker_active, now,
+            rate_bps, "redeem")
+        self._apply_accrual(vault_id, now, rate_bps)
+        result = self._engine.redeem(
+            vault_id, rnd, stress_fired=stress_fired,
+            breaker_active=breaker_active, now=now)
+        if not result.applied:
+            return InsuranceResult(False, result.failures,
+                                   result.booking_seq, None, None,
+                                   None, None)
+        entry = self._apply_redeem(result.entry, state["currency"])
+        return InsuranceResult(True, (), result.booking_seq,
+                               result.journal_seq, entry["seq"],
+                               copy.deepcopy(entry),
+                               copy.deepcopy(result.entry))
+
+    def roll(self, vault_id, successor_vault_id, rnd, *,
+             stress_fired, breaker_active, now,
+             rate_bps=STABILITY_DEFAULT_BPS):
+        """Accrue the old vault to now, delegate to engine.roll,
+        and iff it applies carry the payable to the successor
+        (header). Pre-checks raise before accruing; a booking
+        rejection leaves the accrual standing and carries
+        nothing."""
+        state = self._precheck_settlement(
+            vault_id, rnd, stress_fired, breaker_active, now,
+            rate_bps, "roll")
+        self._precheck_roll(state, vault_id, successor_vault_id,
+                            rnd)
+        self._apply_accrual(vault_id, now, rate_bps)
+        result = self._engine.roll(
+            vault_id, successor_vault_id, rnd,
+            stress_fired=stress_fired,
+            breaker_active=breaker_active, now=now)
+        if not result.applied:
+            return InsuranceResult(False, result.failures,
+                                   result.booking_seq, None, None,
+                                   None, None)
+        entry = self._apply_roll_carry(result.entry,
+                                       state["currency"])
+        return InsuranceResult(True, (), result.booking_seq,
+                               result.journal_seq, entry["seq"],
+                               copy.deepcopy(entry),
+                               copy.deepcopy(result.entry))
+
+    def draw(self, currency, shortfall_sats):
+        """Pay a shortfall from this currency's fund only;
+        uncovered is the recorded pro-rata haircut amount
+        (header). Returns the journal entry."""
+        self._require_currency(currency)
+        if not _is_int(shortfall_sats) or shortfall_sats <= 0:
+            raise InsuranceError(
+                "shortfall_sats is not a positive integer")
+        entry = self._apply_draw(currency, shortfall_sats)
+        return copy.deepcopy(entry)
+
+    # -- application (shared by live path and replay) ----------------
+
+    def _apply_mint_fee(self, engine_entry, currency):
+        vault_id = engine_entry["vault_id"]
+        if vault_id in self._vaults:
+            raise InsuranceError(
+                f"vault {vault_id!r} is already tracked; its "
+                "mint fee was already routed")
+        fee = engine_entry["mint_fee_sats"]
+        fund = fee * FEE_FUND_PERCENT // 100
+        balances = self._balances[currency]
+        balances["fund_sats"] += fund
+        balances["unallocated_sats"] += fee - fund
+        entry = self._append({
+            "kind": "mint_fee", "vault_id": vault_id,
+            "currency": currency,
+            "engine_journal_seq": engine_entry["seq"],
+            "booking_seq": engine_entry["booking_seq"],
+            "fee_sats": fee, "fund_sats": fund,
+            "unallocated_sats": fee - fund,
+            "fund_balance_after": balances["fund_sats"],
+            "unallocated_balance_after":
+                balances["unallocated_sats"],
+            "collateral_sats_per_side":
+                engine_entry["collateral_sats_per_side"],
+            "created_at": engine_entry["created_at"]})
+        self._vaults[vault_id] = {
+            "currency": currency,
+            "collateral_sats_per_side":
+                engine_entry["collateral_sats_per_side"],
+            "checkpoint": engine_entry["created_at"],
+            "payable_sats": 0, "status": "open"}
+        return entry
+
+    def _apply_accrual(self, vault_id, now, rate_bps):
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None or state["status"] != "open":
+            raise InsuranceError(
+                f"vault {vault_id!r} is not an open tracked "
+                "vault; nothing accrues on it")
+        self._require_rate(rate_bps)
+        self._require_now(now)
+        if now < state["checkpoint"]:
+            raise InsuranceError(
+                f"now {now} is before the accrual checkpoint "
+                f"{state['checkpoint']} for vault {vault_id!r}; "
+                "accrual does not run backwards")
+        elapsed = now - state["checkpoint"]
+        amount = stability_fee_sats(
+            state["collateral_sats_per_side"], rate_bps, elapsed)
+        entry = self._append({
+            "kind": "accrual", "vault_id": vault_id,
+            "currency": state["currency"], "rate_bps": rate_bps,
+            "checkpoint_before": state["checkpoint"],
+            "checkpoint_after": now, "elapsed_seconds": elapsed,
+            "collateral_sats_per_side":
+                state["collateral_sats_per_side"],
+            "amount_sats": amount,
+            "payable_after_sats": state["payable_sats"] + amount})
+        state["checkpoint"] = now
+        state["payable_sats"] += amount
+        return entry
+
+    def _apply_redeem(self, engine_entry, currency):
+        vault_id = engine_entry["vault_id"]
+        state = self._vaults.get(vault_id)
+        if state is None or state["status"] != "open" \
+                or state["currency"] != currency:
+            raise InsuranceError(
+                f"vault {vault_id!r} is not an open tracked "
+                f"{currency} vault; its redeem cannot settle here")
+        fee = engine_entry["redeem_fee_sats"]
+        fund_from_fee = fee * FEE_FUND_PERCENT // 100
+        user_net = engine_entry["user_net_sats"]
+        payable = state["payable_sats"]
+        paid = min(payable, user_net)
+        fund_from_stability = paid * STABILITY_FUND_PERCENT // 100
+        hp_claimable = paid - fund_from_stability
+        balances = self._balances[currency]
+        balances["fund_sats"] += fund_from_fee + fund_from_stability
+        balances["unallocated_sats"] += fee - fund_from_fee
+        balances["hp_claimable_sats"] += hp_claimable
+        balances["stability_unpaid_sats"] += payable - paid
+        entry = self._append({
+            "kind": "redeem", "vault_id": vault_id,
+            "currency": currency,
+            "engine_journal_seq": engine_entry["seq"],
+            "booking_seq": engine_entry["booking_seq"],
+            "fee_sats": fee, "fund_from_fee_sats": fund_from_fee,
+            "unallocated_sats": fee - fund_from_fee,
+            "user_net_sats": user_net,
+            "payable_before_sats": payable,
+            "stability_paid_sats": paid,
+            "fund_from_stability_sats": fund_from_stability,
+            "hp_claimable_sats": hp_claimable,
+            "stability_unpaid_sats": payable - paid,
+            "user_net_after_stability_sats": user_net - paid,
+            "fund_balance_after": balances["fund_sats"],
+            "unallocated_balance_after":
+                balances["unallocated_sats"],
+            "hp_claimable_balance_after":
+                balances["hp_claimable_sats"]})
+        state["status"] = "settled"
+        state["payable_sats"] = 0
+        return entry
+
+    def _apply_roll_carry(self, engine_entry, currency):
+        vault_id = engine_entry["vault_id"]
+        successor = engine_entry["successor_vault_id"]
+        state = self._vaults.get(vault_id)
+        if state is None or state["status"] != "open" \
+                or state["currency"] != currency:
+            raise InsuranceError(
+                f"vault {vault_id!r} is not an open tracked "
+                f"{currency} vault; its roll cannot carry here")
+        if successor in self._vaults:
+            raise InsuranceError(
+                f"successor vault {successor!r} is already "
+                "tracked; its payable was already carried")
+        carried = state["payable_sats"]
+        entry = self._append({
+            "kind": "roll_carry", "vault_id": vault_id,
+            "successor_vault_id": successor, "currency": currency,
+            "engine_journal_seq": engine_entry["seq"],
+            "booking_seq": engine_entry["booking_seq"],
+            "payable_carried_sats": carried,
+            "new_collateral_sats_per_side":
+                engine_entry["new_collateral_sats_per_side"],
+            "checkpoint_after": engine_entry["created_at"]})
+        state["status"] = "rolled"
+        state["payable_sats"] = 0
+        self._vaults[successor] = {
+            "currency": currency,
+            "collateral_sats_per_side":
+                engine_entry["new_collateral_sats_per_side"],
+            "checkpoint": engine_entry["created_at"],
+            "payable_sats": carried, "status": "open"}
+        return entry
+
+    def _apply_draw(self, currency, shortfall_sats):
+        balances = self._balances[currency]
+        covered = min(balances["fund_sats"], shortfall_sats)
+        uncovered = shortfall_sats - covered
+        balances["fund_sats"] -= covered
+        balances["draws"] += 1
+        balances["drawn_sats"] += covered
+        balances["uncovered_sats"] += uncovered
+        return self._append({
+            "kind": "draw", "currency": currency,
+            "shortfall_sats": shortfall_sats,
+            "covered_sats": covered, "uncovered_sats": uncovered,
+            "fund_balance_after": balances["fund_sats"],
+            "draws_after": balances["draws"]})
+
+    # -- guards --------------------------------------------------------
+
+    @staticmethod
+    def _require_rate(rate_bps):
+        if not _is_int(rate_bps) \
+                or not STABILITY_MIN_BPS <= rate_bps \
+                <= STABILITY_MAX_BPS:
+            raise InsuranceError(
+                f"rate_bps {rate_bps!r} is outside the section "
+                f"7/8 range [{STABILITY_MIN_BPS}, "
+                f"{STABILITY_MAX_BPS}] (1-8% APY, default "
+                f"{STABILITY_DEFAULT_BPS}); the algorithmic "
+                "rate is unspecified, so the rate is a "
+                "validated governance input, never invented")
+
+    @staticmethod
+    def _require_now(now):
+        if not _is_int(now) or now < 0:
+            raise InsuranceError(
+                "now is not a non-negative integer")
+
+    def _require_tracked_open(self, vault_id, action):
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None:
+            raise InsuranceError(
+                f"vault {vault_id!r} is not tracked by this "
+                f"keeper; mint it through here before {action}")
+        if state["status"] != "open":
+            raise InsuranceError(
+                f"vault {vault_id!r} is {state['status']}, not "
+                f"open; refusing to {action}")
+        engine_state = self._engine.vault(vault_id)
+        if engine_state is None or engine_state["status"] != "open":
+            status = engine_state["status"] if engine_state \
+                else "missing"
+            raise InsuranceError(
+                f"tracked vault {vault_id!r} is {status} in the "
+                "engine, not open; it was settled or rolled by "
+                "bypassing the keeper, which strands its payable "
+                "-- accruing and booking nothing")
+        return state
+
+    @staticmethod
+    def _precheck_context(rnd, stress_fired, breaker_active, now):
+        # Caller-context errors the booking layer would raise
+        # on, checked before any accrual so they leave keeper
+        # state unchanged (header).
+        if not isinstance(stress_fired, bool) \
+                or not isinstance(breaker_active, bool):
+            raise InsuranceError(
+                "stress_fired/breaker_active must be booleans")
+        InsuranceKeeper._require_now(now)
+        if not isinstance(rnd, dict):
+            raise InsuranceError(
+                f"round is not an object ({type(rnd).__name__})")
+        try:
+            _canonical(rnd)
+        except (TypeError, ValueError) as exc:
+            raise InsuranceError(
+                f"round does not canonicalize as strict JSON: "
+                f"{exc}") from exc
+
+    def _precheck_settlement(self, vault_id, rnd, stress_fired,
+                             breaker_active, now, rate_bps, action):
+        """Every check that must pass before the accrual is
+        journaled (header): tracked-open vault, rate, context,
+        checkpoint order, CET range on a readable price."""
+        state = self._require_tracked_open(vault_id, action)
+        self._require_rate(rate_bps)
+        self._precheck_context(rnd, stress_fired, breaker_active,
+                               now)
+        if now < state["checkpoint"]:
+            raise InsuranceError(
+                f"now {now} is before the accrual checkpoint "
+                f"{state['checkpoint']} for vault {vault_id!r}; "
+                f"refusing to {action} before accruing, so "
+                "keeper state is unchanged")
+        engine_state = self._engine.vault(vault_id)
+        price = self._readable_price(state["currency"], rnd)
+        if price is not None and lifecycle.cet_for_price(
+                engine_state["p0_cents"],
+                engine_state["mint_cents"],
+                engine_state["total_sats"], price) is None:
+            raise InsuranceError(
+                f"attested price {price} cents is outside the "
+                f"CET range [0.5x, 2.0x] of P0 "
+                f"{engine_state['p0_cents']}; refusing to "
+                f"{action} before accruing or booking, so "
+                "keeper state is unchanged and the round is "
+                "not burned")
+        return state
+
+    def _precheck_roll(self, state, vault_id, successor_vault_id,
+                       rnd):
+        """engine.roll's pre-checks, mirrored before accruing
+        so its EngineError cannot land after the accrual."""
+        if not isinstance(successor_vault_id, str) \
+                or not successor_vault_id \
+                or successor_vault_id == vault_id \
+                or self._engine.vault(successor_vault_id) is not None:
+            raise InsuranceError(
+                f"successor vault {successor_vault_id!r} is not "
+                "a fresh vault id; refusing before accruing or "
+                "booking")
+        pins = {e["vault_id"]: e
+                for e in self._engine.booking_ledger.entries
+                if e["kind"] == "pin"}
+        pin = pins.get(vault_id)
+        stray = pins.get(successor_vault_id)
+        if stray is not None and pin is not None and (
+                stray["currency"] != pin["currency"]
+                or stray["oracle_set_id"] != pin["oracle_set_id"]
+                or stray["tier_pubkeys"] != pin["tier_pubkeys"]):
+            raise InsuranceError(
+                f"successor vault {successor_vault_id!r} is "
+                "already pinned to different oracle terms; "
+                "refusing before accruing or booking")
+        engine_state = self._engine.vault(vault_id)
+        price = self._readable_price(state["currency"], rnd)
+        signed_at = rnd.get("signed_at") \
+            if isinstance(rnd, dict) else None
+        if price is None or not _is_int(signed_at):
+            return  # unreadable: the booking judge records it
+        if price > 0 and lifecycle.collateral_sats(
+                price, engine_state["mint_cents"]) == 0:
+            raise InsuranceError(
+                "new collateral rounds to 0 sats; refusing "
+                "before accruing or booking")
+        if not lifecycle.roll_due(engine_state["p0_cents"], price,
+                                  signed_at,
+                                  engine_state["maturity"]):
+            raise InsuranceError(
+                f"roll not due: attested price {price} cents is "
+                f"within +-30% of P0 {engine_state['p0_cents']} "
+                f"and the vault matures at "
+                f"{engine_state['maturity']} (attested "
+                f"{signed_at}); refusing before accruing or "
+                "booking -- redeem stays available anytime")
+
+    @staticmethod
+    def _readable_price(currency, rnd):
+        if not isinstance(rnd, dict):
+            return None
+        price = rnd.get("btc_usd_twap_cents" if currency == "USD"
+                        else "btc_eur_derived_cents")
+        return price if _is_int(price) else None
+
+    def _append(self, body):
+        entry = {"seq": len(self._journal),
+                 "prev_hash": self._journal[-1]["entry_hash"]
+                 if self._journal else GENESIS_PREV_HASH,
+                 **body}
+        entry["entry_hash"] = _entry_hash(entry)
+        self._journal.append(entry)
+        return entry
+
+    # -- serialization -------------------------------------------------
+
+    def to_dict(self):
+        return {"version": INSURANCE_VERSION,
+                "kind": INSURANCE_KIND,
+                "engine": self._engine.to_dict(),
+                "journal": copy.deepcopy(self._journal)}
+
+    @classmethod
+    def from_dict(cls, data):
+        """Strict load (header): engine re-judged by its own
+        loader, keeper journal replayed with every split,
+        accrual, settlement, carry and draw recomputed, and
+        every applied engine mint/redeem/roll consumed exactly
+        once in engine order. Anything a live keeper could not
+        have produced raises InsuranceError."""
+        if not isinstance(data, dict) or set(data) != {
+                "version", "kind", "engine", "journal"}:
+            raise InsuranceError(
+                "keeper state is not the exact writer shape")
+        if data["version"] != INSURANCE_VERSION \
+                or isinstance(data["version"], bool) \
+                or data["kind"] != INSURANCE_KIND:
+            raise InsuranceError("keeper version/kind mismatch")
+        if not isinstance(data["journal"], list):
+            raise InsuranceError("keeper journal is not a list")
+        try:
+            eng = engine.Engine.from_dict(data["engine"])
+        except engine.EngineError as exc:
+            raise InsuranceError(
+                f"engine state does not load: {exc}") from exc
+        keeper = cls(eng)
+        engine_journal = eng.journal
+        # Vault currency never changes under a live engine:
+        # opens name it, roll successors inherit it.
+        currency_of = {}
+        for entry in engine_journal:
+            if entry["kind"] == "open":
+                currency_of[entry["vault_id"]] = entry["currency"]
+            elif entry["kind"] == "roll":
+                currency_of[entry["successor_vault_id"]] = \
+                    currency_of.get(entry["vault_id"])
+        required = {e["seq"] for e in engine_journal
+                    if e["kind"] in ("mint", "redeem", "roll")}
+        consumed = set()
+        last_consumed = -1
+        for raw in data["journal"]:
+            last_consumed = keeper._load_entry(
+                raw, engine_journal, currency_of, consumed,
+                last_consumed)
+        if consumed != required:
+            raise InsuranceError(
+                "applied engine mint/redeem/roll entries not "
+                f"consumed by the journal (seqs "
+                f"{sorted(required - consumed)}): a transition "
+                "made by bypassing the keeper does not load")
+        return keeper
+
+    def _load_entry(self, raw, engine_journal, currency_of,
+                    consumed, last_consumed):
+        if not isinstance(raw, dict):
+            raise InsuranceError("journal entry is not an object")
+        fields = _FIELDS.get(raw.get("kind"))
+        if fields is None or set(raw) != fields:
+            raise InsuranceError(
+                "journal entry kind/fields are not the writer's "
+                f"({raw.get('kind')!r})")
+        try:
+            entry = json.loads(_canonical(raw))
+        except (TypeError, ValueError) as exc:
+            raise InsuranceError(
+                f"journal entry does not canonicalize: {exc}") \
+                from exc
+        if entry["seq"] != len(self._journal) \
+                or isinstance(entry["seq"], bool):
+            raise InsuranceError("journal seq breaks the chain order")
+        expected_prev = self._journal[-1]["entry_hash"] \
+            if self._journal else GENESIS_PREV_HASH
+        if entry["prev_hash"] != expected_prev:
+            raise InsuranceError("journal prev_hash breaks the chain")
+        if entry["entry_hash"] != _entry_hash(entry):
+            raise InsuranceError(
+                "journal entry_hash does not recompute")
+        kind = entry["kind"]
+        if kind == "accrual":
+            rebuilt = self._apply_accrual(
+                entry["vault_id"], entry["checkpoint_after"],
+                entry["rate_bps"])
+        elif kind == "draw":
+            self._require_currency(entry["currency"])
+            if not _is_int(entry["shortfall_sats"]) \
+                    or entry["shortfall_sats"] <= 0:
+                raise InsuranceError(
+                    "stored draw shortfall is not positive")
+            rebuilt = self._apply_draw(entry["currency"],
+                                       entry["shortfall_sats"])
+        else:
+            seq = entry["engine_journal_seq"]
+            if not _is_int(seq) or seq <= last_consumed \
+                    or seq >= len(engine_journal):
+                raise InsuranceError(
+                    "stored entry consumes no unconsumed engine "
+                    "entry in engine order")
+            engine_entry = engine_journal[seq]
+            if not isinstance(entry["vault_id"], str) \
+                    or engine_entry["kind"] != _CONSUMES[kind] \
+                    or engine_entry["vault_id"] \
+                    != entry["vault_id"] \
+                    or engine_entry["booking_seq"] \
+                    != entry["booking_seq"]:
+                raise InsuranceError(
+                    "stored entry does not match the engine "
+                    "entry it claims to consume")
+            currency = currency_of.get(entry["vault_id"])
+            if currency is None or entry["currency"] != currency:
+                raise InsuranceError(
+                    "stored entry currency does not match the "
+                    "vault's pinned currency")
+            consumed.add(seq)
+            last_consumed = seq
+            if kind == "mint_fee":
+                rebuilt = self._apply_mint_fee(engine_entry,
+                                               currency)
+            elif kind == "redeem":
+                rebuilt = self._apply_redeem(engine_entry, currency)
+            else:
+                rebuilt = self._apply_roll_carry(engine_entry,
+                                                 currency)
+        if rebuilt != entry:
+            raise InsuranceError(
+                "journal entry does not recompute from the "
+                "consumed engine entry and keeper state: the "
+                "amount, rate or balance was forged or tampered "
+                "with")
+        return last_consumed
