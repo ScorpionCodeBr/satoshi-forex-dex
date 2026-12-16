@@ -2037,6 +2037,68 @@ escala (verificado no `simulate.py`); só os valores mudam.
   + 27 + 12 + 12 + 33 + 18 = 246 testes) e o
   `simulate.py` sai com 0.
 
+- Claim da taxa de rolagem do keeper da Fase 2
+  (2026-12-16): o resto do keeper da taxa de rolagem de
+  protocolo decidida de 1 bp (DECISIONS.md seção 5,
+  piso de 50% para o fundo / resto para o keeper que
+  executou) -- até agora só accrual
+  (`keeper_claimable_sats` crescia e nunca se movia) --
+  agora pode ser reivindicado para fora do accrual,
+  enquanto as rolagens WP6 na cadeia esperam o
+  vencimento de 2026-12-22. Nenhuma economia nova e
+  nenhuma identidade, autorização, cadência ou política
+  de pagamento inventada: o
+  `claim_keeper_fees(currency)` do `insurance.py` move
+  exatamente todo o resto acumulado daquela moeda para
+  o livro-razão acumulado `keeper_paid_sats` (o
+  reivindicável cai a zero, creditado == reivindicável
+  + pago por moeda, conservação exata;
+  `keeper_credited_sats` é derivado pelo replay dos
+  roteamentos `roll_carry`, então journals antigos
+  carregam sem mudanças), quem chama não recebe nada e
+  não existe argumento de valor, então nenhum claim
+  parcial é desenhado -- como no
+  `claim_unallocated_insurance`, o claim só move sats
+  já alocados pela divisão decidida. Claims de moeda
+  desconhecida e com nada a reivindicar (nenhuma
+  rolagem cobrada ainda, ou um segundo claim sem nova
+  taxa de rolagem) recusam inteiros, sem alterar nem
+  registrar nada; um claim depois de mais rolagens
+  cobradas paga só o incremento novo. Os claims são
+  registrados como entradas `keeper_fee_claim` que o
+  replay recalcula, então um valor/saldo forjado -- e
+  um claim gravado quando nada há a reivindicar --
+  falha mesmo com hashes recalculados. O `composed.py`
+  expõe `claim_keeper_fees` registrado por fatia como
+  o `draw` (além do acessor `keeper_paid_sats`), então
+  um claim em bypass direto no objeto do seguro falha
+  na carga do composed. Limites honestos: o accrual é
+  agrupado por moeda e a identidade do keeper que
+  executou não é registrada por rolagem, então o
+  livro-razão de pagos é coletivo -- atribuí-lo a
+  keepers individuais, quem pode disparar o claim e em
+  que cadência continuam não especificados e nada aqui
+  os inventa; a fatia do LP da metade sem destinação
+  continua sem pagamento (objeção em aberto) e a fatia
+  do protocolo continua 0% decidida, sem mecanismo;
+  emulação em um processo, sem rollup/token/dinheiro
+  real. Resta: a decisão da pausa de swaps no breaker
+  (do dono, não delegada), a cadência de recentragem do
+  amm_rate e quem paga o keeper, a
+  atribuição/autorização/cadência por keeper individual
+  deste claim, a fatia do LP da metade sem destinação,
+  a política de conversão/contagem em espécie para
+  cobertura, o pagamento do protocolo se um orçamento
+  não zero for decidido, a cadência/pagamento do keeper
+  do claim de seguro e as rolagens on-chain do WP6 no
+  vencimento de 2026-12-22. 9 novos testes
+  (6 insurance, 3 composed); suítes amm/amm_claims/
+  amm_lp/bound_amm/bound_amm_lp/router/composed/
+  composed_lp/composed_router/composed_forwards/
+  insurance/pool_params passam (18 + 23 + 19 + 17 + 34
+  + 14 + 22 + 27 + 12 + 12 + 39 + 18 = 255 testes) e o
+  `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

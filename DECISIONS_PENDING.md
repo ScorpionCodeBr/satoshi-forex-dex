@@ -329,7 +329,18 @@ authorization is invented and the caller receives
 nothing; unknown-currency and zero-claimable claims
 refuse whole, a bypass claim fails composed replay, and
 the claim does not gate on the 5% target -- reopening
-the split at the target is governance). What remains named
+the split at the target is governance). The keeper
+remainder of the decided 1 bp roll fee is now likewise
+claimable out of accrual (`insurance.py`
+`claim_keeper_fees`, exposed by `composed.py` journaled
+by slice like `draw`: the whole accrued
+`keeper_claimable_sats` for a currency moves into the
+cumulative `keeper_paid_sats` ledger, credited ==
+claimable + paid, the caller receives nothing and no
+amount argument exists, so no partial claim, cadence or
+pay policy is invented; unknown-currency and
+zero-claimable claims refuse whole and a bypass claim
+fails composed replay). What remains named
 later slices: the LP slice of the unallocated half (still
 not paid out -- the recipient for flow that never used
 the pool remains the open objection); converting the
@@ -339,7 +350,12 @@ price or policy invented); a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper
-cadence and pay, unspecified, like the recentre keeper).
+cadence and pay, unspecified, like the recentre keeper);
+and attributing the pooled keeper roll-fee accrual to
+individual keepers (no executing-keeper identity is
+recorded per roll, so the paid ledger is collective --
+authorization and cadence for that claim are likewise
+unspecified).
 The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or

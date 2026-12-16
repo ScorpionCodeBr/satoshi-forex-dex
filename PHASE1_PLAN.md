@@ -1826,6 +1826,61 @@ sats). The payout math is scale-invariant (verified in
   19 + 27 + 12 + 12 + 33 + 18 = 246 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 keeper roll-fee claim (2026-12-16): the keeper
+  remainder of the decided 1 bp protocol roll fee
+  (DECISIONS.md section 5, floor-50% fund / remainder
+  executing keeper) -- until now accrual only
+  (`keeper_claimable_sats` grew and never moved) -- is
+  now claimable out of accrual, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity. No new economics and
+  no invented identity, authorization, cadence or pay
+  policy: `insurance.py` `claim_keeper_fees(currency)`
+  moves exactly the whole accrued remainder for that
+  currency into the cumulative `keeper_paid_sats`
+  ledger (claimable falls to zero, credited ==
+  claimable + paid per currency, exact conservation;
+  `keeper_credited_sats` is derived by replay from the
+  `roll_carry` routings, so old journals load
+  unchanged), the caller receives nothing and no amount
+  argument exists, so no partial claim is designed --
+  like `claim_unallocated_insurance`, the claim only
+  moves sats already allocated by the decided split.
+  Unknown-currency and zero-claimable claims (no charged
+  roll yet, or a second claim with no new roll fee)
+  refuse whole, mutating and journaling nothing; a claim
+  after more charged rolls pays only the new increment.
+  Claims journal as `keeper_fee_claim` entries replay
+  recomputes, so a forged amount/balance -- and a stored
+  claim when nothing is claimable -- fails even with
+  hashes recomputed. `composed.py` exposes
+  `claim_keeper_fees` journaled by slice like `draw`
+  (plus the `keeper_paid_sats` accessor), so a bypass
+  claim directly on the insurance object fails composed
+  load. Honest limits: the accrual is pooled per
+  currency and the executing keeper's identity is not
+  recorded per roll, so the paid ledger is collective --
+  attributing it to individual keepers, who may trigger
+  the claim and on what cadence remain unspecified and
+  nothing here invents them; the LP slice of the
+  unallocated half still has no payout (open objection)
+  and the protocol slice stays 0% decided with no
+  mechanism; one-process emulation, no rollup/token/
+  real funds. Remaining: the breaker swap-pause
+  decision (owner, not delegated), the amm_rate
+  re-centring cadence and keeper pay, individual-keeper
+  attribution/authorization/cadence for this claim, the
+  LP slice of the unallocated half, in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim
+  keeper cadence/pay, and WP6 on-chain rolls at the
+  2026-12-22 maturity. 9 new tests (6 insurance,
+  3 composed); amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  22 + 27 + 12 + 12 + 39 + 18 = 255 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

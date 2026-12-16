@@ -73,6 +73,9 @@
 #   on-chain cost. Collection is from the user side's
 #   roll excess first, then as an added user top-up; the
 #   HP leg and the successor collateral are untouched.
+#   The keeper remainder accrues per currency as
+#   keeper_claimable_sats and is claimable out of accrual
+#   by claim_keeper_fees below.
 #
 # Mechanics:
 # - mint delegates to engine.mint; iff it applies, the
@@ -170,12 +173,32 @@
 #   allocated by the decided split, and reopening that
 #   split at the target (section 8) is governance, not
 #   something a claim decides (honest limits).
+# - claim_keeper_fees(currency) moves exactly the whole
+#   accrued roll-fee remainder for that currency out of
+#   accrual: keeper_claimable_sats falls to zero and
+#   keeper_paid_sats (cumulative claimed) rises by the
+#   same sats, so credited == claimable + paid per
+#   currency, exact conservation. The caller receives
+#   nothing and no amount argument exists, so no partial
+#   claim, cadence or pay policy is invented: like
+#   claim_unallocated_insurance, the claim only moves
+#   sats already allocated by the decided split
+#   (DECISIONS.md section 5). An unknown currency or a
+#   zero claimable (no charged roll yet, or a second
+#   claim with no new roll fee) refuses whole, mutating
+#   and journaling nothing. The accrual is pooled per
+#   currency and the executing keeper's identity is not
+#   recorded per roll, so the paid ledger is collective:
+#   attributing it to individual keepers, who may trigger
+#   the claim and on what cadence remain unspecified
+#   (honest limits) -- nothing here invents them.
 # - Reporting is per currency: fund, in-kind balance,
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
 #   unallocated (with its outstanding decided-split
-#   allocation and claimable insurance slice) and
-#   HP-claimable sats, draw count, target_cents (floor 5%
+#   allocation and claimable insurance slice),
+#   HP-claimable sats, keeper-claimable and cumulative
+#   keeper-paid sats, draw count, target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
 #   of supply value; the 5% target is 500 bps).
 #   coverage_bps takes price_cents as an explicit
@@ -201,13 +224,13 @@
 # nothing; a rejected mint routes nothing.
 #
 # The journal is self-contained evidence like the engine's:
-# every fee routing, accrual, settlement, carry, draw and
-# unallocated-insurance claim is
+# every fee routing, accrual, settlement, carry, draw,
+# unallocated-insurance claim and keeper-fee claim is
 # hash-chained with its amounts, balances after, and the
 # engine journal seq it consumed. from_dict loads the engine
 # strictly (its loader re-judges every booking and
 # recomputes every amount), replays this journal recomputing
-# every split, accrual, settlement, carry, draw and claim
+# every split, accrual, settlement, carry, draw and claims
 # from the consumed engine entries and the keeper state at that
 # point, and requires every applied engine mint, redeem and
 # roll entry to be consumed exactly once, in engine order --
@@ -244,7 +267,14 @@
 # cadence and pay) is unspecified, and the claim does not
 # gate on the 5% target: the split reopens at the target
 # per section 8, and that reopening is governance; the
-# claim only moves the slice already allocated.
+# claim only moves the slice already allocated. The
+# keeper roll-fee remainder is claimable out of accrual
+# (claim_keeper_fees above) into the collective
+# keeper_paid_sats ledger, but the accrual is pooled per
+# currency and no executing-keeper identity is recorded
+# per roll, so paying individual keepers -- attribution,
+# authorization, cadence -- is not designed and nothing
+# here invents it; the caller receives nothing.
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine
 # between them, routes every auto-roll through this keeper's
@@ -345,6 +375,10 @@ _UNALLOCATED_INSURANCE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "insurance_allocation_sats", "unallocated_balance_after",
     "fund_balance_after", "entry_hash"}
+_KEEPER_FEE_CLAIM_FIELDS = {
+    "seq", "prev_hash", "kind", "currency", "amount_sats",
+    "keeper_claimable_balance_after", "keeper_paid_after",
+    "entry_hash"}
 _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "accrual": _ACCRUAL_FIELDS,
            "redeem": _REDEEM_FIELDS,
@@ -353,7 +387,8 @@ _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "in_kind_credit": _IN_KIND_CREDIT_FIELDS,
            "in_kind_draw": _IN_KIND_DRAW_FIELDS,
            "unallocated_insurance_claim":
-               _UNALLOCATED_INSURANCE_CLAIM_FIELDS}
+               _UNALLOCATED_INSURANCE_CLAIM_FIELDS,
+           "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
              "roll_carry": "roll"}
@@ -439,7 +474,9 @@ class InsuranceKeeper:
         self._balances = {
             currency: {"fund_sats": 0, "unallocated_sats": 0,
                        "hp_claimable_sats": 0,
-                       "keeper_claimable_sats": 0, "draws": 0,
+                       "keeper_claimable_sats": 0,
+                       "keeper_credited_sats": 0,
+                       "keeper_paid_sats": 0, "draws": 0,
                        "drawn_sats": 0, "uncovered_sats": 0,
                        "stability_unpaid_sats": 0,
                        "in_kind_cents": 0,
@@ -535,9 +572,19 @@ class InsuranceKeeper:
         return self._require_currency(currency)["hp_claimable_sats"]
 
     def keeper_claimable_sats(self, currency):
-        """Roll-fee remainder owed to executing keepers."""
+        """Roll-fee remainder owed to executing keepers,
+        still in accrual (header)."""
         return self._require_currency(
             currency)["keeper_claimable_sats"]
+
+    def keeper_paid_sats(self, currency):
+        """Cumulative roll-fee remainder claimed out of
+        accrual by claim_keeper_fees; credited ==
+        keeper_claimable_sats + keeper_paid_sats per
+        currency (header). Collective ledger: individual
+        keeper attribution is not modelled."""
+        return self._require_currency(
+            currency)["keeper_paid_sats"]
 
     def draw_count(self, currency):
         """Draws against this currency's fund (Phase 4 pauses
@@ -745,6 +792,26 @@ class InsuranceKeeper:
             currency)
         return copy.deepcopy(entry)
 
+    def claim_keeper_fees(self, currency):
+        """Move the whole accrued roll-fee remainder for
+        this currency out of accrual (header): exactly
+        keeper_claimable_sats into the cumulative
+        keeper_paid_sats ledger, sats on both sides, the
+        caller receives nothing and no amount argument
+        exists, so no partial claim, cadence, pay policy
+        or caller authorization is invented. An unknown
+        currency or a zero claimable (no charged roll yet,
+        or a second claim with no new roll fee) raises
+        InsuranceError mutating and journaling nothing.
+        Returns the journal entry."""
+        self._require_currency(currency)
+        if self.keeper_claimable_sats(currency) == 0:
+            raise InsuranceError(
+                f"no keeper roll-fee remainder is claimable "
+                f"for {currency}; refusing the claim whole")
+        entry = self._apply_keeper_fee_claim(currency)
+        return copy.deepcopy(entry)
+
     # -- application (shared by live path and replay) ----------------
 
     def _apply_mint_fee(self, engine_entry, currency):
@@ -882,6 +949,7 @@ class InsuranceKeeper:
         balances = self._balances[currency]
         balances["fund_sats"] += fund
         balances["keeper_claimable_sats"] += keeper_share
+        balances["keeper_credited_sats"] += keeper_share
         excess = engine_entry["user_excess_sats"]
         entry = self._append({
             "kind": "roll_carry", "vault_id": vault_id,
@@ -986,6 +1054,25 @@ class InsuranceKeeper:
             "unallocated_balance_after":
                 balances["unallocated_sats"],
             "fund_balance_after": balances["fund_sats"]})
+
+    def _apply_keeper_fee_claim(self, currency):
+        balances = self._balances[currency]
+        amount = balances["keeper_claimable_sats"]
+        if amount == 0:
+            # Shared by live path and replay: a stored claim
+            # when nothing is claimable is one no live
+            # keeper produced, even rechained.
+            raise InsuranceError(
+                f"no keeper roll-fee remainder is claimable "
+                f"for {currency}")
+        balances["keeper_claimable_sats"] = 0
+        balances["keeper_paid_sats"] += amount
+        return self._append({
+            "kind": "keeper_fee_claim", "currency": currency,
+            "amount_sats": amount,
+            "keeper_claimable_balance_after":
+                balances["keeper_claimable_sats"],
+            "keeper_paid_after": balances["keeper_paid_sats"]})
 
     # -- guards --------------------------------------------------------
 
@@ -1156,7 +1243,7 @@ class InsuranceKeeper:
     def from_dict(cls, data):
         """Strict load (header): engine re-judged by its own
         loader, keeper journal replayed with every split,
-        accrual, settlement, carry, draw and claim
+        accrual, settlement, carry, draw and claims
         recomputed, and every applied engine mint/redeem/roll consumed exactly
         once in engine order. Anything a live keeper could not
         have produced raises InsuranceError."""
@@ -1253,6 +1340,10 @@ class InsuranceKeeper:
         elif kind == "unallocated_insurance_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_unallocated_insurance_claim(
+                entry["currency"])
+        elif kind == "keeper_fee_claim":
+            self._require_currency(entry["currency"])
+            rebuilt = self._apply_keeper_fee_claim(
                 entry["currency"])
         elif kind == "draw":
             self._require_currency(entry["currency"])

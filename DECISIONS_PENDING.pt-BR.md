@@ -353,7 +353,19 @@ inventado e quem chama não recebe nada; claims de moeda
 desconhecida e com nada a reivindicar recusam inteiros,
 um claim em bypass falha no replay do composed, e o
 claim não trava na meta de 5% -- reabrir a divisão na
-meta é governança). O que continua
+meta é governança). O resto do keeper da taxa de
+rolagem decidida de 1 bp agora também pode ser
+reivindicado para fora do accrual
+(`claim_keeper_fees` do `insurance.py`, exposto pelo
+`composed.py` registrado por fatia como o `draw`: todo
+o `keeper_claimable_sats` acumulado de uma moeda se
+move para o livro-razão acumulado `keeper_paid_sats`,
+creditado == reivindicável + pago, quem chama não
+recebe nada e não existe argumento de valor, então
+nenhum claim parcial, cadência ou política de
+pagamento é inventado; claims de moeda desconhecida e
+com nada a reivindicar recusam inteiros e um claim em
+bypass falha no replay do composed). O que continua
 fatias nomeadas posteriores: a fatia do LP da metade sem
 destinação (continua sem pagamento -- o destinatário
 para fluxo que nunca usou a pool continua a objeção em
@@ -365,7 +377,12 @@ orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e
 pagamento do keeper, não especificados, como o keeper
-de recentragem). A janela do amm_rate agora está
+de recentragem); e atribuir o accrual agrupado da taxa
+de rolagem do keeper a keepers individuais (nenhuma
+identidade do keeper que executou é registrada por
+rolagem, então o livro-razão de pagos é coletivo -- a
+autorização e a cadência desse claim também não estão
+especificadas). A janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito
 `amm_rate` no attestation_v2, em calma ou estresse,

@@ -1135,5 +1135,216 @@ class UnallocatedInsuranceClaimTest(unittest.TestCase):
             insurance.InsuranceKeeper.from_dict(data)
 
 
+
+class KeeperFeeClaimTest(unittest.TestCase):
+    """claim_keeper_fees: the roll-fee keeper remainder
+    (DECISIONS.md section 5) moves out of accrual into the
+    collective keeper-paid ledger (insurance.py header)."""
+
+    @staticmethod
+    def rechain(journal):
+        prev = insurance.GENESIS_PREV_HASH
+        for entry in journal:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = insurance._entry_hash(entry)
+            prev = entry["entry_hash"]
+
+    @staticmethod
+    def rolled_keeper():
+        keeper, _ = minted_keeper()
+        result = keeper.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY)
+        assert result.applied, result.failures
+        return keeper, result
+
+    def test_claim_moves_exact_remainder_and_conserves(self):
+        keeper, rolled = self.rolled_keeper()
+        share = rolled.entry["roll_fee_keeper_sats"]
+        self.assertGreater(share, 0)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"),
+                         share)
+        self.assertEqual(keeper.keeper_paid_sats("USD"), 0)
+        balances = keeper.balances("USD")
+        self.assertEqual(balances["keeper_credited_sats"], share)
+        fund_before = keeper.fund_sats("USD")
+        unallocated_before = keeper.unallocated_sats("USD")
+        entry = keeper.claim_keeper_fees("USD")
+        self.assertEqual(entry["kind"], "keeper_fee_claim")
+        self.assertEqual(entry["amount_sats"], share)
+        self.assertEqual(
+            entry["keeper_claimable_balance_after"], 0)
+        self.assertEqual(entry["keeper_paid_after"], share)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"), 0)
+        self.assertEqual(keeper.keeper_paid_sats("USD"), share)
+        # Conservation: credited == claimable + paid, and no
+        # other balance moves (fund, unallocated, HP, EUR).
+        balances = keeper.balances("USD")
+        self.assertEqual(
+            balances["keeper_credited_sats"],
+            keeper.keeper_claimable_sats("USD")
+            + keeper.keeper_paid_sats("USD"))
+        self.assertEqual(keeper.fund_sats("USD"), fund_before)
+        self.assertEqual(keeper.unallocated_sats("USD"),
+                         unallocated_before)
+        self.assertEqual(keeper.hp_claimable_sats("USD"), 0)
+        self.assertEqual(keeper.keeper_claimable_sats("EUR"), 0)
+        self.assertEqual(keeper.keeper_paid_sats("EUR"), 0)
+
+    def test_claim_after_more_rolls_pays_only_increment(self):
+        keeper, first_roll = self.rolled_keeper()
+        first_share = first_roll.entry["roll_fee_keeper_sats"]
+        first = keeper.claim_keeper_fees("USD")
+        self.assertEqual(first["amount_sats"], first_share)
+        # The successor rolls again at its maturity, at
+        # least 7 days after the charged roll, so the fee
+        # charges again and only its remainder is new.
+        again_at = MATURITY + 7 * DAY
+        second_roll = keeper.roll(
+            "vault-2", "vault-3", signed_at(again_at),
+            stress_fired=False, breaker_active=False,
+            now=again_at)
+        self.assertTrue(second_roll.applied,
+                        second_roll.failures)
+        second_share = second_roll.entry["roll_fee_keeper_sats"]
+        self.assertGreater(second_share, 0)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"),
+                         second_share)
+        second = keeper.claim_keeper_fees("USD")
+        self.assertEqual(second["amount_sats"], second_share)
+        self.assertEqual(second["keeper_paid_after"],
+                         first_share + second_share)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"), 0)
+        balances = keeper.balances("USD")
+        self.assertEqual(balances["keeper_credited_sats"],
+                         first_share + second_share)
+        # Journal claims sum to the cumulative paid.
+        self.assertEqual(
+            sum(e["amount_sats"] for e in keeper.journal
+                if e["kind"] == "keeper_fee_claim"),
+            keeper.keeper_paid_sats("USD"))
+
+    def test_claim_refusals_mutate_and_journal_nothing(self):
+        # No charged roll: nothing claimable anywhere, and
+        # malformed currencies refuse the same way.
+        keeper = make_keeper()
+        before = keeper.to_dict()
+        for currency in ("USD", "EUR", "GBP", "usd", None, 123,
+                         True):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.claim_keeper_fees(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        # Minted but never rolled: still zero claimable.
+        keeper, _ = minted_keeper()
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.claim_keeper_fees("USD")
+        self.assertEqual(keeper.to_dict(), before)
+        # The other currency's zero claimable and unknown
+        # currencies refuse without touching this slice.
+        keeper, _ = self.rolled_keeper()
+        before = keeper.to_dict()
+        for currency in ("EUR", "GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.claim_keeper_fees(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        for currency in ("GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.keeper_paid_sats(currency)
+        # Second claim with no new roll fee refuses whole.
+        keeper.claim_keeper_fees("USD")
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.claim_keeper_fees("USD")
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_round_trip_and_old_journal_loads_unchanged(self):
+        keeper, _ = self.rolled_keeper()
+        keeper.claim_keeper_fees("USD")
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.balances("USD"),
+                         keeper.balances("USD"))
+        self.assertEqual(loaded.keeper_claimable_sats("USD"), 0)
+        self.assertGreater(loaded.keeper_paid_sats("USD"), 0)
+        # A journal with no claim entry (pre-claim shape)
+        # loads unchanged; credited/claimable are derived
+        # by replay from the roll_carry routing.
+        old, rolled = self.rolled_keeper()
+        loaded_old = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(old.to_dict()))
+        self.assertEqual(loaded_old.to_dict(), old.to_dict())
+        share = rolled.entry["roll_fee_keeper_sats"]
+        self.assertEqual(
+            loaded_old.keeper_claimable_sats("USD"), share)
+        self.assertEqual(loaded_old.keeper_paid_sats("USD"), 0)
+        self.assertEqual(
+            loaded_old.balances("USD")["keeper_credited_sats"],
+            share)
+
+    def test_forged_claim_fails_load_even_rechained(self):
+        keeper, _ = self.rolled_keeper()
+        keeper.claim_keeper_fees("USD")
+        index = len(keeper.journal) - 1
+        for field, value in (
+                ("amount_sats", 1),
+                ("amount_sats", 0),
+                ("keeper_claimable_balance_after", 1),
+                ("keeper_paid_after", 1),
+                ("currency", "EUR")):
+            data = copy.deepcopy(keeper.to_dict())
+            if field == "amount_sats" and value == 1:
+                data["journal"][index][field] += 1
+            elif field == "keeper_paid_after":
+                data["journal"][index][field] += 1
+            else:
+                data["journal"][index][field] = value
+            self.rechain(data["journal"])
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=field):
+                insurance.InsuranceKeeper.from_dict(data)
+        # Internally consistent forgery (amount and paid
+        # shifted together, hashes recomputed) still
+        # fails: replay recomputes the claimable balance.
+        data = copy.deepcopy(keeper.to_dict())
+        claim = data["journal"][index]
+        claim["amount_sats"] += 1
+        claim["keeper_paid_after"] += 1
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
+    def test_stored_zero_claim_fails_load(self):
+        # A stored second claim with no new roll fee,
+        # balances unchanged and hashes recomputed, is one
+        # no live keeper produced and fails replay.
+        keeper, _ = self.rolled_keeper()
+        keeper.claim_keeper_fees("USD")
+        data = copy.deepcopy(keeper.to_dict())
+        second = copy.deepcopy(data["journal"][-1])
+        second["seq"] = len(data["journal"])
+        second["amount_sats"] = 0
+        data["journal"].append(second)
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+        # Same with no charged roll at all.
+        data = copy.deepcopy(make_keeper().to_dict())
+        data["journal"].append({
+            "seq": 0, "prev_hash": insurance.GENESIS_PREV_HASH,
+            "kind": "keeper_fee_claim", "currency": "USD",
+            "amount_sats": 0,
+            "keeper_claimable_balance_after": 0,
+            "keeper_paid_after": 0, "entry_hash": "0" * 64})
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
+
 if __name__ == "__main__":
     unittest.main()
