@@ -868,6 +868,64 @@ sats). The payout math is scale-invariant (verified in
   board-posted, and a real replicated board is a post-v1.0
   deployment limit. Remaining: the fee-split/A/range
   decisions. 6 new tier-operator board tests.
+- Phase 2 bulletin board for announcement signing and
+  attestation (2026-12-16): closing the limit recorded
+  above, the `board_factory` is now also asked exactly once
+  per announcement-signing attempt (`open_announcement_signing`,
+  signer or observer) and once for the attestation session
+  (`open_attestation`), with that session's id as the board
+  context -- binding announcement hash, signer set and
+  attempt, or announcement hash, outcome and signer set --
+  so slots cannot collide across attempts, events, outcomes
+  or signer sets. A signer posts slot
+  `sign_commitment:<signer>`, then
+  `announcement_share:<signer>`, and the attestation reveal
+  posts `attest_share:<signer>` (integer signer ids only,
+  so slot names cannot be separator-injected), each before
+  its envelope is delivered; only material already
+  broadcast in plaintext to all operators is posted -- the
+  public signing nonce commitments, the FROST announcement
+  signature share and the attestation share z, whose reveal
+  to all is the protocol step itself -- so posting is the
+  same disclosure as the envelope, and private shares are
+  never posted. Acceptance mirrors the DKG: a missing entry
+  is unposted and not recorded (missing at aggregation),
+  another author's entry poisons the squatter and the
+  envelope is ignored, and a divergent envelope is
+  equivocation with the sender poisoned and the board
+  payload recorded as first-seen through the unchanged
+  record path, so aggregation refuses instead of picking a
+  winner. A conflicting pre-post aborts only that broadcast
+  (own signature is equivocation evidence, another
+  author's is squatting; the rest of the round still goes
+  out) with the signing attempt/share or the attestation
+  binding staying consumed or burned, as in the DKG
+  commitment broadcast, and an identical re-post is
+  idempotent, including the attestation re-issue of the
+  identical envelope. A factory that raises or returns a
+  wrong board is refused before anything is consumed -- no
+  attempt number used, no attestation binding recorded, no
+  nonce share burned -- and returning None (or the default
+  no factory) keeps the addressed-to-all behavior
+  byte-for-byte. Restore never asks the factory; the
+  attestation board is not persisted, so a restored session
+  judges boardless until the caller re-opens the same
+  binding, which asks the factory once to reattach a board
+  and re-posts the identical reveal before re-issuing. A
+  full announcement signing and attestation over shared
+  boards sign and aggregate with verification. Honest
+  limits: one-process emulation, the caller syncs the
+  board before delivery, withholding stays possible as
+  absence (missing at aggregation; signing/attestation have
+  no phase deadlines here), forking is detectable only by
+  comparing snapshots between operators, a squatted signing
+  slot kills that attempt (retry under a new attempt) and a
+  squatted attestation slot kills that event's reveal for
+  the squatted signer, mixed board/boardless operators are
+  a liveness failure, and a real replicated board is a
+  post-v1.0 deployment limit. Remaining: the
+  fee-split/A/range decisions. 7 new signing/attestation
+  board tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

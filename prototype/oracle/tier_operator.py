@@ -87,50 +87,95 @@
 #    never a split view that signs.
 #
 # Bulletin board (bulletin_board.py): the optional
-# `board_factory` wires the board into the three live
-# ceremonies this operator runs -- the key DKG in
-# `__init__`, the event-nonce DKG in `begin_event` and the
-# resharing in `begin_reshare`. The factory is a caller
-# callable `(roster, session_id) -> BulletinBoard | None`,
-# called exactly once per live ceremony, with the roster
-# pinned at that moment (so after a rotation it is asked
-# for the successor roster's board) and the ceremony's
-# session id, which is the board context. Returning None
-# runs that ceremony boardless, with the addressed-to-all
-# semantics above; the default `board_factory=None` is
-# boardless throughout, byte-for-byte the old behavior. A
-# returned board must be bound to that roster with context
-# equal to the session id -- the binding dkg_transport.py
-# and reshare_transport.py already validate -- or the
-# ceremony refuses before anything is consumed: a failed
-# factory call in `begin_event` does not consume the
-# event_id, in `begin_reshare` it does not consume the
-# epoch, and in `__init__` it creates no state file, so a
-# retry with a fixed factory succeeds. Dead and inert
-# reconstructions never ask the factory for a board: the
-# key DKG rebuilt on the restore path, a restored event's
-# dead nonce DKG, and the inert key-DKG rebuild inside
-# `apply_roster_rotation` run no ceremony, so they post
-# nothing and judge nothing; `restore` only stores the
-# factory for the next live ceremony. The caller contract
-# is inherited from the board wiring below: every operator
-# must be given the same board view (one shared board, or
-# views the caller keeps synced) and the board must be
-# synced before envelopes are delivered
+# `board_factory` wires the board into every live
+# ceremony/session this operator runs -- the key DKG in
+# `__init__`, the event-nonce DKG in `begin_event`, the
+# resharing in `begin_reshare`, each announcement-signing
+# attempt in `open_announcement_signing` and the
+# attestation session in `open_attestation`. The factory
+# is a caller callable
+# `(roster, session_id) -> BulletinBoard | None`, called
+# exactly once per live ceremony/session (signer or
+# observer: an observer still needs the board to judge
+# what it receives), with the roster pinned at that moment
+# (so after a rotation it is asked for the successor
+# roster's board) and the session id, which is the board
+# context and already binds the announcement hash, signer
+# set and attempt (signing) or the announcement hash,
+# outcome and signer set (attestation). Returning None
+# runs that ceremony/session boardless, with the
+# addressed-to-all semantics above; the default
+# `board_factory=None` is boardless throughout,
+# byte-for-byte the old behavior. A returned board must be
+# bound to that roster with context equal to the session
+# id -- the binding dkg_transport.py and
+# reshare_transport.py already validate -- or the opening
+# refuses before anything is consumed: a failed factory
+# call in `begin_event` does not consume the event_id, in
+# `begin_reshare` it does not consume the epoch, in
+# `open_announcement_signing` it does not consume the
+# attempt, in `open_attestation` it records no binding and
+# burns no nonce share, and in `__init__` it creates no
+# state file, so a retry with a fixed factory succeeds.
+# Dead and inert reconstructions never ask the factory for
+# a board: the key DKG rebuilt on the restore path, a
+# restored event's dead nonce DKG, and the inert key-DKG
+# rebuild inside `apply_roster_rotation` run no ceremony,
+# so they post nothing and judge nothing; `restore` only
+# stores the factory for the next live opening. The one
+# session that survives a restart is the attestation: its
+# board is not persisted, so a restored attestation judges
+# boardless until the caller re-opens the same binding
+# (`open_attestation` re-issue), which asks the factory
+# once to reattach a board and re-posts the identical
+# reveal payload idempotently before returning the
+# identical envelope; a factory refusal there withholds
+# the re-issue and consumes nothing new. The caller
+# contract is inherited from the board wiring below: every
+# operator must be given the same board view (one shared
+# board, or views the caller keeps synced) and the board
+# must be synced before envelopes are delivered
 # (post-before-delivery). Mixed board/boardless operators
 # are a liveness failure, never a safety one: board
 # holders reject the boardless operator's unposted
 # broadcasts, and its broadcasts are missing at their phase
-# deadlines in every board holder's view. With a board,
-# the DKG and resharing broadcast rounds (commitments,
-# complaints, responses) are posted before their envelopes
-# are sent and accepted only when they match the board
-# entry, so a split-view dealer is caught by every board
-# holder; the private share rounds are never posted.
-# Announcement-signing and attestation broadcasts are NOT
-# board-posted -- they remain addressed-to-all, with the
-# poisoning rule below -- and neither are rotation
-# certificates.
+# deadlines (or, for signing/attestation, at aggregation)
+# in every board holder's view. With a board, every
+# broadcast round is posted before its envelope is
+# delivered and accepted only when it matches the board
+# entry, so a split-view sender is caught by every board
+# holder: the DKG and resharing rounds (commitments,
+# complaints, responses) in their modules, and here the
+# announcement-signing rounds (slot
+# `sign_commitment:<signer>`, then
+# `announcement_share:<signer>`) and the attestation
+# reveal (slot `attest_share:<signer>`), the integer
+# signer id validated so slot names cannot collide or be
+# separator-injected, and the session context keeping
+# attempts, events, outcomes and signer sets apart. Only
+# material already broadcast in plaintext to all operators
+# is posted -- the public signing nonce commitments, the
+# FROST announcement signature share and the attestation
+# share z, whose reveal to all is the protocol step itself
+# (below threshold it completes nothing; at threshold,
+# aggregating the secret is the design) -- so posting the
+# payload is the same disclosure as the envelope, never a
+# wider one; the private share rounds (DKG/resharing
+# shares, key and nonce shares) are never posted, and
+# neither are rotation certificates. Acceptance mirrors
+# the DKG: a missing entry is unposted and not recorded
+# (missing at aggregation), another author's entry poisons
+# the squatter and the envelope is ignored, and a divergent
+# envelope is equivocation -- the sender is poisoned, the
+# board payload is recorded as first-seen through the
+# unchanged record path, and aggregation refuses. A
+# conflicting pre-post aborts that one broadcast (own
+# signature is equivocation evidence, another author's is
+# squatting; the rest of the round is unaffected) with the
+# same state consumption as the DKG commitment broadcast:
+# the signing attempt / share / attestation binding stays
+# consumed or burned, so a squatted attestation reveal is
+# a liveness failure of that event, never a second reveal.
 #
 # Persistence (operator_state.py): with `state_path` set, the
 # operator's one-shot state -- key share, used event ids and
@@ -171,21 +216,27 @@
 # Honest limits: still no carrier -- envelopes are returned to
 # the caller for a relay that does not exist yet, phase closes
 # are local deadlines, and broadcast remains addressed-to-all,
-# not Byzantine agreement, except for the DKG/resharing
-# broadcast rounds a supplied board covers (all inherited
-# from transport.py / dkg_transport.py, including absence
-# being unprovable and Joint-Feldman selective-abort bias).
+# not Byzantine agreement, except for the broadcast rounds a
+# supplied board covers -- DKG, resharing,
+# announcement-signing and attestation (all inherited from
+# transport.py / dkg_transport.py, including absence being
+# unprovable and Joint-Feldman selective-abort bias).
 # The board itself is a one-process emulation: the caller
 # syncs every operator's board view before delivering
 # envelopes, withholding an entry stays possible as absence
-# at the phase deadline, a forked board is detectable only
-# by comparing snapshots between operators, and a real
-# replicated board run by mutually distrusting operators is
-# a post-v1.0 deployment limit (bulletin_board.py states
-# those limits). Announcement-signing and attestation
-# broadcasts stay addressed-to-all, not board-posted, so a
-# split view there is still caught only by an operator who
-# receives both versions (and then poisons its session).
+# at the phase deadline (or at aggregation, for
+# signing/attestation, which have no phase deadlines here),
+# a forked board is detectable only by comparing snapshots
+# between operators, and a real replicated board run by
+# mutually distrusting operators is a post-v1.0 deployment
+# limit (bulletin_board.py states those limits). Without a
+# board, announcement-signing and attestation broadcasts stay
+# addressed-to-all, so a split view there is caught only by
+# an operator who receives both versions (and then poisons
+# its session); with a board, a squatted signing slot kills
+# that attempt (retry under a new attempt) and a squatted
+# attestation slot kills that event's reveal for the
+# squatted signer, whose binding stays burned.
 # Without `state_path` the operator is in-memory only and a
 # restart breaks the one-shot discipline; with it,
 # persistence is prototype-grade (see operator_state.py:
@@ -279,6 +330,62 @@ def _board_from_factory(board_factory, roster, session):
             "board bound to this roster and session (board "
             "context is the session id)")
     return board
+
+
+# A restored attestation session whose board has not been
+# re-asked for yet: distinct from None, which means the
+# factory was asked and the session runs boardless. The
+# board is never persisted (like every ceremony board), so
+# restore leaves this sentinel and the first re-open of the
+# same binding asks the factory once to reattach one.
+_BOARD_UNASKED = object()
+
+
+def _slot_id(value):
+    # Roster ids are ints 1..participants by construction;
+    # refusing anything else keeps a slot name an unambiguous
+    # encoding of the signer it binds (no separator injection
+    # through a string id, no bool aliasing 1), mirroring
+    # dkg_transport._slot_id.
+    if not isinstance(value, int) or isinstance(value, bool) \
+            or value < 1:
+        raise TierOperatorError(
+            f"bulletin-board slot id is not a roster id: {value!r}")
+    return value
+
+
+def sign_commitment_slot(signer):
+    """Write-once bulletin-board slot for one signer's
+    announcement-signing nonce commitment.
+
+    The board context is the signing session, which already
+    binds roster, announcement hash, signer set and attempt,
+    so the slot only names the round and the signer whose
+    identity key must sign it; it cannot collide with the
+    announcement-share or attestation slots, or with another
+    attempt's, event's or signer set's board.
+    """
+    return f"sign_commitment:{_slot_id(signer)}"
+
+
+def announcement_share_slot(signer):
+    """Write-once bulletin-board slot for one signer's
+    announcement signature share (same board context as
+    `sign_commitment_slot`; the round prefix keeps the two
+    signing rounds apart)."""
+    return f"announcement_share:{_slot_id(signer)}"
+
+
+def attest_share_slot(signer):
+    """Write-once bulletin-board slot for one signer's
+    attestation share reveal.
+
+    The board context is the attestation session, which
+    already binds roster, announcement hash, outcome (step
+    + payout row) and signer set, so one signer holds
+    exactly one standing reveal per event outcome.
+    """
+    return f"attest_share:{_slot_id(signer)}"
 
 
 def _parse_payload(payload, fields):
@@ -423,15 +530,18 @@ class TierOperator:
     transport's own session check.
 
     `board_factory` optionally wires a bulletin board into
-    the live ceremonies (key DKG here, event-nonce DKG in
-    `begin_event`, resharing in `begin_reshare`): a callable
+    the live ceremonies/sessions (key DKG here, event-nonce
+    DKG in `begin_event`, resharing in `begin_reshare`,
+    announcement signing in `open_announcement_signing`,
+    attestation in `open_attestation`): a callable
     `(roster, session_id) -> BulletinBoard | None`, called
-    exactly once per live ceremony with the roster pinned at
-    that moment. Returning None runs that ceremony
-    boardless; the caller must give every operator the same
-    board view and sync it before delivering envelopes, or
-    board holders reject the unposted broadcasts (a liveness
-    failure). See the module header for the full contract.
+    exactly once per live ceremony/session with the roster
+    pinned at that moment. Returning None runs that
+    ceremony/session boardless; the caller must give every
+    operator the same board view and sync it before
+    delivering envelopes, or board holders reject the
+    unposted broadcasts (a liveness failure). See the
+    module header for the full contract.
     """
 
     def __init__(self, roster, operator_id, identity_secret, tier,
@@ -524,9 +634,12 @@ class TierOperator:
         Sessions whose secret state was not persisted (an
         unfinished key/event DKG, an open signing attempt) come
         back dead, not resumed; everything burned stays burned.
-        `board_factory` is stored for the next live ceremony
-        (`begin_event` / `begin_reshare`); the dead ceremonies
-        rebuilt here never ask it for a board.
+        `board_factory` is stored for the next live opening
+        (`begin_event` / `begin_reshare` /
+        `open_announcement_signing` / `open_attestation`); the
+        dead ceremonies rebuilt here never ask it for a
+        board, and a restored attestation asks it only when
+        its binding is re-opened.
         """
         _check_board_factory(board_factory)
         header = operator_state.read_header(state_path)
@@ -931,6 +1044,10 @@ class TierOperator:
             "hp_sats": saved["hp_sats"], "shares": shares,
             "poisoned": {}, "own_z": own_z,
             "own_envelope": copy.deepcopy(own_envelope),
+            # The board is not persisted; restore never asks
+            # the factory. The first re-open of this binding
+            # asks once to reattach one (see open_attestation).
+            "board": _BOARD_UNASKED,
         }
 
     # -- key ceremony (once per tier/key epoch) --------------------
@@ -1569,6 +1686,119 @@ class TierOperator:
             self._event = event
             raise
 
+    # -- bulletin board for signing/attestation broadcasts ----------
+    #
+    # Mirrors dkg_transport.py's _post_to_board/_check_board,
+    # with this module's poisoning rule in place of dealer
+    # disqualification: the named sender is poisoned in the
+    # session, so aggregation refuses instead of picking a
+    # winner.
+
+    _BOARD_NOUNS = {
+        "sign_commitment": "sign commitment",
+        "announcement_share": "announcement share",
+        "attest_share": "attestation share",
+    }
+
+    def _post_to_board(self, board, kind, slot, payload, poisoned):
+        # Post before the envelope is delivered, so a
+        # recipient holding this board view can judge the
+        # envelope against the standing entry. Returns None on
+        # success (including an identical re-post, which the
+        # board makes idempotent). A conflicting pre-posted
+        # entry aborts this broadcast and returns the error
+        # message: signed by this operator, it is equivocation
+        # evidence and poisons this operator here as it will
+        # for every board holder; signed by another operator,
+        # it is slot squatting -- the squatter is poisoned on
+        # the same evidence and this operator still cannot
+        # post, so the round proceeds without its broadcast
+        # rather than with an unposted one. Only this
+        # broadcast aborts; the rest of the round is
+        # unaffected, and the evidence stays in
+        # `self.equivocations` for the caller.
+        noun = self._BOARD_NOUNS[kind]
+        try:
+            board.post(self.operator_id, slot, payload,
+                       self._identity_secret)
+        except bulletin_board.SlotConflictError as exc:
+            evidence = exc.evidence
+            self.equivocations.append({
+                "sender": evidence["first"]["author"],
+                "kind": kind,
+                "first": bulletin_board.entry_hash(
+                    evidence["first"]),
+                "second": bulletin_board.entry_hash(
+                    evidence["second"]),
+                "board_evidence": evidence})
+            if evidence["first"]["author"] == self.operator_id:
+                poisoned[self.operator_id] = (
+                    f"equivocating {noun} broadcasts "
+                    "(bulletin board evidence)")
+                return (f"{noun} slot already holds a different "
+                        f"{noun} signed by this signer; broadcast "
+                        "aborted on bulletin-board equivocation "
+                        "evidence")
+            poisoned[evidence["first"]["author"]] = (
+                f"squatted another signer's {noun} slot "
+                "(bulletin board evidence)")
+            return (f"{noun} slot was squatted by another "
+                    f"operator; broadcast aborted, no unposted "
+                    f"{noun} is sent")
+        return None
+
+    def _check_board(self, board, kind, sender, slot, payload,
+                     env_hash, poisoned, already_recorded,
+                     record_board):
+        # Board-mode acceptance gate for a received broadcast
+        # envelope. Returns None when the envelope may be
+        # recorded normally, else the receive() status to
+        # report. Nothing here weakens the no-board checks: a
+        # matching envelope still goes through its record path
+        # exactly as before.
+        noun = self._BOARD_NOUNS[kind]
+        entry = board.get(slot)
+        if entry is None:
+            # Post-before-delivery is the contract; an
+            # unposted broadcast is not recorded, so it is
+            # missing at aggregation. A redelivery after the
+            # board syncs is an inbox duplicate and does not
+            # resurrect it.
+            return "unposted"
+        if entry["author"] != sender:
+            self.equivocations.append({
+                "sender": entry["author"],
+                "kind": kind,
+                "first": bulletin_board.entry_hash(entry),
+                "second": env_hash,
+                "board_entry": entry})
+            poisoned[entry["author"]] = (
+                f"squatted another signer's {noun} slot "
+                "(bulletin board evidence)")
+            return "ignored"
+        if entry["payload"] != payload.hex():
+            # The board entry stands as the first-seen
+            # broadcast (mirroring the two-envelope conflict
+            # path); the differing envelope is signed evidence
+            # against the sender for every board holder,
+            # including one who never receives the other
+            # version. Recording the board payload goes
+            # through the same record path, so a malformed or
+            # session-disagreeing board payload poisons the
+            # sender exactly as the envelope would have.
+            self.equivocations.append({
+                "sender": sender, "kind": kind,
+                "first": bulletin_board.entry_hash(entry),
+                "second": env_hash,
+                "board_entry": entry})
+            poisoned[sender] = (
+                f"{noun} envelope differs from bulletin "
+                "board entry (equivocation evidence)")
+            if not already_recorded:
+                record_board(bytes.fromhex(entry["payload"]))
+            return "equivocation"
+        return None
+
     # -- announcement signing over transport -------------------------
 
     def _validate_signer_ids(self, signer_ids):
@@ -1588,7 +1818,16 @@ class TierOperator:
     def open_announcement_signing(self, signer_ids, *, attempt=1):
         """Open one announcement-signing attempt. Returns this
         operator's broadcast nonce-commitment envelope if it is
-        a signer, else None (observer/aggregator)."""
+        a signer, else None (observer/aggregator). The board
+        factory is asked once, for this attempt's session,
+        before the attempt is consumed: a factory refusal
+        leaves the attempt number unused, so the same attempt
+        can be opened again with a fixed factory. With a
+        board, a signer's commitment is posted before its
+        envelope is returned; a conflicting pre-post aborts
+        that broadcast (the attempt stays consumed and the
+        session stays open, poisoned, for abort/retry under a
+        new attempt, mirroring the DKG commitment broadcast)."""
         self._require_open()
         event = self._require_event()
         if event["announcement"] is None:
@@ -1614,17 +1853,23 @@ class TierOperator:
                 "under a new attempt number so dead shares replay "
                 "into nothing")
         signer_ids = self._validate_signer_ids(signer_ids)
-        event["used_attempts"].add(attempt)
         channel = _Channel(self, "announcement-signing", _canonical({
             "announcement_hash": event["announcement_hash"],
             "signer_ids": signer_ids, "attempt": attempt}))
+        # Ask the board factory exactly once, before the
+        # attempt is recorded, so a factory refusal consumes
+        # nothing and the same attempt can be retried.
+        board = _board_from_factory(self._board_factory,
+                                    self.roster, channel.session)
+        event["used_attempts"].add(attempt)
         signing = {
             "channel": channel, "signer_ids": signer_ids,
             "attempt": attempt, "commitments": {}, "shares": {},
             "poisoned": {}, "session": None, "share_sent": False,
+            "board": board,
         }
         event["signing"] = signing
-        envelope = None
+        payload = None
         if self.operator_id in signer_ids:
             session = frost.SigningSession(self._key_share)
             signing["session"] = session
@@ -1638,27 +1883,47 @@ class TierOperator:
                     session.commitment[0]),
                 "binding": dkg_transport._encode_point(
                     session.commitment[1])})
-            envelope = channel.sender.send(
-                "sign_commitment", transport.BROADCAST, payload,
-                phase=PHASE_SIGN_COMMITMENT)
         try:
             # The used attempt is durable before the commitment
-            # envelope leaves; the signing nonces themselves are
-            # not persisted, so a restart kills this attempt and
-            # the retry uses a new attempt with fresh nonces.
+            # is posted or its envelope leaves; the signing
+            # nonces themselves are not persisted, so a restart
+            # kills this attempt and the retry uses a new
+            # attempt with fresh nonces. Saving before posting
+            # also means a failed save posts nothing, so the
+            # same attempt can be retried cleanly.
             self._save()
         except BaseException:
             event["signing"] = None
             event["used_attempts"].discard(attempt)
             raise
-        return envelope
+        if payload is None:
+            return None
+        if board is not None:
+            error = self._post_to_board(
+                board, "sign_commitment",
+                sign_commitment_slot(self.operator_id), payload,
+                signing["poisoned"])
+            if error is not None:
+                # This broadcast only is aborted; the attempt
+                # stays consumed and the session stays open
+                # (poisoned) so the caller can abort it and
+                # retry under a new attempt.
+                raise TierOperatorError(error)
+        return channel.sender.send(
+            "sign_commitment", transport.BROADCAST, payload,
+            phase=PHASE_SIGN_COMMITMENT)
 
     def announcement_share_envelope(self, *, share_override=None):
         """Broadcast this signer's announcement signature share.
         Requires every signer's commitment first: the binding
         factors commit to the whole commitment list, so a share
         computed early would verify against nothing.
-        `share_override` is a dishonest-signer test hook."""
+        `share_override` is a dishonest-signer test hook. With
+        a board, the share payload -- already broadcast in
+        plaintext to all operators -- is posted before its
+        envelope is returned; a conflicting pre-post aborts
+        that broadcast with the share (and its signing nonces)
+        consumed and the session poisoned."""
         self._require_open()
         event = self._require_event()
         signing = event["signing"]
@@ -1684,6 +1949,13 @@ class TierOperator:
             "v": 1, "announcement_hash": event["announcement_hash"],
             "signer": self.operator_id,
             "z": dkg_transport._encode_scalar(z)})
+        if signing["board"] is not None:
+            error = self._post_to_board(
+                signing["board"], "announcement_share",
+                announcement_share_slot(self.operator_id), payload,
+                signing["poisoned"])
+            if error is not None:
+                raise TierOperatorError(error)
         return signing["channel"].sender.send(
             "announcement_share", transport.BROADCAST, payload,
             phase=PHASE_ANNOUNCEMENT_SHARE)
@@ -1756,7 +2028,24 @@ class TierOperator:
         announcement must already be signed locally, and the
         signer set/outcome are bound into the session before
         anyone reveals, so shares for another outcome or set
-        replay into nothing."""
+        replay into nothing. The board factory is asked once,
+        for this session, before the binding is recorded or
+        any nonce share burns: a factory refusal leaves the
+        event unattested, so the same binding can be opened
+        again with a fixed factory. With a board, a signer's
+        reveal payload -- the attestation share z, already
+        broadcast in plaintext to all operators by design --
+        is posted before its envelope is returned (the durable
+        burn is saved first, so a conflicting pre-post aborts
+        the broadcast with the binding burned; the identical
+        envelope stays stored, but every re-issue re-posts
+        first and aborts the same way while the conflicting
+        entry stands, so no unposted reveal is ever sent).
+        Re-opening the same binding
+        re-issues the identical envelope, re-posting the
+        identical payload idempotently; after a restart the
+        board is not persisted, so that first re-open asks the
+        factory once to reattach one before re-issuing."""
         self._require_open()
         event = self._require_event()
         if event["announcement"] is None:
@@ -1784,8 +2073,35 @@ class TierOperator:
             # Re-issue of the identical reveal (e.g. the first
             # envelope was lost after the durable burn, or this
             # operator restarted): the same envelope bytes, and
-            # only after the burn is durable again.
+            # only after the burn is durable again. A restored
+            # session's board was not persisted and restore
+            # never asks the factory, so this first re-open asks
+            # once to reattach one; a factory refusal withholds
+            # the re-issue, consumes nothing new (the binding
+            # was already burned) and leaves the session
+            # unasked, so a retry with a fixed factory
+            # re-issues. An in-process re-issue asks nothing:
+            # the session's board (or boardlessness) stands.
+            if attestation["board"] is _BOARD_UNASKED:
+                attestation["board"] = _board_from_factory(
+                    self._board_factory, self.roster,
+                    attestation["channel"].session)
             self._save()
+            if attestation["board"] is not None \
+                    and attestation["own_envelope"] is not None:
+                # Idempotent re-post of the identical payload
+                # before the identical envelope is delivered
+                # again; a conflicting entry (posted while this
+                # operator was down, before its own post ever
+                # landed) aborts this delivery instead.
+                error = self._post_to_board(
+                    attestation["board"], "attest_share",
+                    attest_share_slot(self.operator_id),
+                    bytes.fromhex(
+                        attestation["own_envelope"]["payload"]),
+                    attestation["poisoned"])
+                if error is not None:
+                    raise TierOperatorError(error)
             return copy.deepcopy(attestation["own_envelope"])
         if self.operator_id in signer_ids and \
                 event["nonce_share"]._secret_share == 0:
@@ -1796,14 +2112,21 @@ class TierOperator:
             "announcement_hash": event["announcement_hash"],
             "step": step, "user_sats": user_sats,
             "hp_sats": hp_sats, "signer_ids": signer_ids}))
+        # Ask the board factory exactly once, before the
+        # binding is recorded or the nonce share burns, so a
+        # factory refusal consumes nothing and the same
+        # binding can be retried.
+        board = _board_from_factory(self._board_factory,
+                                    self.roster, channel.session)
         attestation = {
             "channel": channel, "signer_ids": signer_ids,
             "step": step, "user_sats": user_sats,
             "hp_sats": hp_sats, "shares": {}, "poisoned": {},
-            "own_z": None, "own_envelope": None,
+            "own_z": None, "own_envelope": None, "board": board,
         }
         event["attestation"] = attestation
         envelope = None
+        payload = None
         if self.operator_id in signer_ids:
             z = event["participant"].attestation_share(
                 event["announcement"], step=step,
@@ -1826,10 +2149,25 @@ class TierOperator:
             attestation["own_envelope"] = copy.deepcopy(envelope)
         # Burn-before-reveal: the binding, the share and the
         # exact envelope are durable (fsynced) before the
-        # envelope is returned. If the save fails, the envelope
-        # is withheld and the same binding can be re-issued
-        # above; a different outcome can never be revealed.
+        # payload is posted or the envelope returned. If the
+        # save fails, nothing is posted or returned and the
+        # same binding can be re-issued above; a different
+        # outcome can never be revealed.
         self._save()
+        if board is not None and payload is not None:
+            error = self._post_to_board(
+                board, "attest_share",
+                attest_share_slot(self.operator_id), payload,
+                attestation["poisoned"])
+            if error is not None:
+                # This broadcast only is aborted; the binding
+                # stays burned and durable, and the identical
+                # envelope stays stored, but a re-issue re-posts
+                # first and aborts the same way while the
+                # conflicting entry stands -- peers see the
+                # squatter's/equivocator's standing entry and a
+                # missing share, never an unposted reveal.
+                raise TierOperatorError(error)
         return envelope
 
     def aggregate_attestation(self):
@@ -1875,8 +2213,8 @@ class TierOperator:
 
         Returns {"status": ..., "kind": ..., "sender": ...} with
         status accepted/duplicate/ignored/conflict/equivocation
-        (plus unposted for a DKG/resharing broadcast with no
-        matching board entry, in board mode).
+        (plus unposted for a broadcast with no matching board
+        entry, in board mode).
         TransportError propagates for unverifiable envelopes;
         TierOperatorError for an envelope whose session is none
         of this operator's live sessions (replay across tiers,
@@ -1922,55 +2260,43 @@ class TierOperator:
             return {"status": "equivocation", "kind": evidence["kind"],
                     "sender": evidence["sender"], "payload": None}
 
-    def _receive_signing(self, env):
+    def _record_sign_commitment(self, sender, payload):
         event = self._event
         signing = event["signing"]
-        got = self._channel_receive(
-            signing["channel"], env, signing["poisoned"])
-        if got["status"] in ("duplicate", "equivocation"):
-            return {"status": got["status"], "kind": got["kind"],
-                    "sender": got["sender"]}
-        kind, sender = got["kind"], got["sender"]
-        expected = {"sign_commitment": PHASE_SIGN_COMMITMENT,
-                    "announcement_share": PHASE_ANNOUNCEMENT_SHARE}
-        if kind not in expected or got["phase"] != expected[kind]:
-            return {"status": "ignored", "kind": kind, "sender": sender}
-        if sender not in signing["signer_ids"]:
-            return {"status": "ignored", "kind": kind, "sender": sender}
-        if kind == "sign_commitment":
-            obj = _parse_payload(
-                got["payload"],
-                {"v", "announcement_hash", "signer", "hiding",
-                 "binding"})
-            commitment = None
-            if obj is not None and obj["signer"] == sender and \
-                    obj["announcement_hash"] == \
-                    event["announcement_hash"]:
-                try:
-                    hiding = dkg_transport._decode_point(obj["hiding"])
-                    binding = dkg_transport._decode_point(obj["binding"])
-                except ValueError:
-                    hiding = binding = None
-                if hiding is not None and binding is not None:
-                    commitment = (hiding, binding)
-            if commitment is None:
-                signing["poisoned"][sender] = \
-                    "malformed sign commitment"
-                return {"status": "conflict", "kind": kind,
-                        "sender": sender}
-            prior = signing["commitments"].get(sender)
-            if prior is not None:
-                if prior != commitment:
-                    signing["poisoned"][sender] = \
-                        "conflicting sign commitments"
-                    return {"status": "conflict", "kind": kind,
-                            "sender": sender}
-                return {"status": "duplicate", "kind": kind,
-                        "sender": sender}
-            signing["commitments"][sender] = commitment
-            return {"status": "accepted", "kind": kind, "sender": sender}
         obj = _parse_payload(
-            got["payload"],
+            payload,
+            {"v", "announcement_hash", "signer", "hiding",
+             "binding"})
+        commitment = None
+        if obj is not None and obj["signer"] == sender and \
+                obj["announcement_hash"] == \
+                event["announcement_hash"]:
+            try:
+                hiding = dkg_transport._decode_point(obj["hiding"])
+                binding = dkg_transport._decode_point(obj["binding"])
+            except ValueError:
+                hiding = binding = None
+            if hiding is not None and binding is not None:
+                commitment = (hiding, binding)
+        if commitment is None:
+            signing["poisoned"][sender] = \
+                "malformed sign commitment"
+            return "conflict"
+        prior = signing["commitments"].get(sender)
+        if prior is not None:
+            if prior != commitment:
+                signing["poisoned"][sender] = \
+                    "conflicting sign commitments"
+                return "conflict"
+            return "duplicate"
+        signing["commitments"][sender] = commitment
+        return "accepted"
+
+    def _record_announcement_share(self, sender, payload):
+        event = self._event
+        signing = event["signing"]
+        obj = _parse_payload(
+            payload,
             {"v", "announcement_hash", "signer", "z"})
         z = None
         if obj is not None and obj["signer"] == sender and \
@@ -1984,35 +2310,56 @@ class TierOperator:
         if z is None:
             signing["poisoned"][sender] = \
                 "malformed announcement share"
-            return {"status": "conflict", "kind": kind,
-                    "sender": sender}
+            return "conflict"
         prior = signing["shares"].get(sender)
         if prior is not None:
             if prior != z:
                 signing["poisoned"][sender] = \
                     "conflicting announcement shares"
-                return {"status": "conflict", "kind": kind,
-                        "sender": sender}
-            return {"status": "duplicate", "kind": kind,
-                    "sender": sender}
+                return "conflict"
+            return "duplicate"
         signing["shares"][sender] = z
-        return {"status": "accepted", "kind": kind, "sender": sender}
+        return "accepted"
 
-    def _receive_attestation(self, env):
-        event = self._event
-        attestation = event["attestation"]
+    def _receive_signing(self, env):
+        signing = self._event["signing"]
         got = self._channel_receive(
-            attestation["channel"], env, attestation["poisoned"])
+            signing["channel"], env, signing["poisoned"])
         if got["status"] in ("duplicate", "equivocation"):
             return {"status": got["status"], "kind": got["kind"],
                     "sender": got["sender"]}
         kind, sender = got["kind"], got["sender"]
-        if kind != "attest_share" or got["phase"] != PHASE_ATTEST_SHARE:
+        expected = {"sign_commitment": PHASE_SIGN_COMMITMENT,
+                    "announcement_share": PHASE_ANNOUNCEMENT_SHARE}
+        if kind not in expected or got["phase"] != expected[kind]:
             return {"status": "ignored", "kind": kind, "sender": sender}
-        if sender not in attestation["signer_ids"]:
+        if sender not in signing["signer_ids"]:
             return {"status": "ignored", "kind": kind, "sender": sender}
+        if kind == "sign_commitment":
+            slot = sign_commitment_slot(sender)
+            recorded = signing["commitments"]
+            record = self._record_sign_commitment
+        else:
+            slot = announcement_share_slot(sender)
+            recorded = signing["shares"]
+            record = self._record_announcement_share
+        if signing["board"] is not None:
+            gated = self._check_board(
+                signing["board"], kind, sender, slot,
+                got["payload"], transport.envelope_hash(env),
+                signing["poisoned"], sender in recorded,
+                lambda payload: record(sender, payload))
+            if gated is not None:
+                return {"status": gated, "kind": kind,
+                        "sender": sender}
+        return {"status": record(sender, got["payload"]),
+                "kind": kind, "sender": sender}
+
+    def _record_attestation_share(self, sender, payload):
+        event = self._event
+        attestation = event["attestation"]
         obj = _parse_payload(
-            got["payload"],
+            payload,
             {"v", "announcement_hash", "signer", "step", "user_sats",
              "hp_sats", "signer_ids", "z"})
         z = None
@@ -2032,16 +2379,46 @@ class TierOperator:
         if z is None:
             attestation["poisoned"][sender] = \
                 "malformed or session-disagreeing attestation share"
-            return {"status": "conflict", "kind": kind,
-                    "sender": sender}
+            return "conflict"
         prior = attestation["shares"].get(sender)
         if prior is not None:
             if prior != z:
                 attestation["poisoned"][sender] = \
                     "conflicting attestation shares"
-                return {"status": "conflict", "kind": kind,
-                        "sender": sender}
-            return {"status": "duplicate", "kind": kind,
-                    "sender": sender}
+                return "conflict"
+            return "duplicate"
         attestation["shares"][sender] = z
-        return {"status": "accepted", "kind": kind, "sender": sender}
+        return "accepted"
+
+    def _receive_attestation(self, env):
+        attestation = self._event["attestation"]
+        got = self._channel_receive(
+            attestation["channel"], env, attestation["poisoned"])
+        if got["status"] in ("duplicate", "equivocation"):
+            return {"status": got["status"], "kind": got["kind"],
+                    "sender": got["sender"]}
+        kind, sender = got["kind"], got["sender"]
+        if kind != "attest_share" or got["phase"] != PHASE_ATTEST_SHARE:
+            return {"status": "ignored", "kind": kind, "sender": sender}
+        if sender not in attestation["signer_ids"]:
+            return {"status": "ignored", "kind": kind, "sender": sender}
+        # A restored session that has not re-opened its
+        # binding yet holds _BOARD_UNASKED, not a board: it
+        # judges boardless until the re-open reattaches one
+        # (mixed board/boardless is a liveness failure).
+        if isinstance(attestation["board"],
+                      bulletin_board.BulletinBoard):
+            gated = self._check_board(
+                attestation["board"], kind, sender,
+                attest_share_slot(sender), got["payload"],
+                transport.envelope_hash(env),
+                attestation["poisoned"],
+                sender in attestation["shares"],
+                lambda payload: self._record_attestation_share(
+                    sender, payload))
+            if gated is not None:
+                return {"status": gated, "kind": kind,
+                        "sender": sender}
+        return {"status": self._record_attestation_share(
+                    sender, got["payload"]),
+                "kind": kind, "sender": sender}

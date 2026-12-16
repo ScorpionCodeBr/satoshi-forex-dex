@@ -973,6 +973,69 @@ escala (verificado no `simulate.py`); só os valores mudam.
   quadro real replicado é limite de implantação pós-v1.0.
   Resta: as decisões de divisão de taxas/A/faixa. 6 testes
   novos de quadro no tier operator.
+- Fase 2 quadro de avisos para assinatura do anúncio e
+  atestação (2026-12-16): fechando o limite registrado
+  acima, o `board_factory` agora também é consultado
+  exatamente uma vez por tentativa de assinatura do anúncio
+  (`open_announcement_signing`, assinante ou observador) e
+  uma vez para a sessão de atestação (`open_attestation`),
+  com o id daquela sessão como contexto do quadro --
+  vinculando hash do anúncio, conjunto de assinantes e
+  tentativa, ou hash do anúncio, resultado e conjunto de
+  assinantes -- então os slots não colidem entre
+  tentativas, eventos, resultados ou conjuntos de
+  assinantes. Um assinante posta o slot
+  `sign_commitment:<signer>`, depois
+  `announcement_share:<signer>`, e a revelação da atestação
+  posta `attest_share:<signer>` (só ids inteiros de
+  assinante, para os nomes de slot não sofrerem injeção de
+  separador), cada um antes de seu envelope ser entregue;
+  só é postado material já transmitido em texto claro a
+  todos os operadores -- os compromissos públicos de nonce
+  de assinatura, a parcela de assinatura FROST do anúncio e
+  a parcela de atestação z, cuja revelação a todos é o
+  próprio passo do protocolo -- então postar é a mesma
+  divulgação do envelope, e parcelas privadas nunca são
+  postadas. A aceitação espelha o DKG: entrada ausente é
+  não-postado e não é registrada (ausente na agregação),
+  entrada de outro autor envenena o invasor de slot
+  (squatter) e o envelope é ignorado, e um envelope
+  divergente é equivocação com o remetente envenenado e o
+  payload do quadro registrado como o primeiro visto pelo
+  caminho de registro inalterado, então a agregação recusa
+  em vez de escolher um vencedor. Um pré-post conflitante
+  aborta só aquele broadcast (assinatura própria é prova de
+  equivocação, de outro autor é invasão de slot; o resto da
+  rodada ainda sai) com a tentativa/parcela de assinatura
+  ou o vínculo de atestação seguindo consumidos ou
+  queimados, como no broadcast de compromisso do DKG, e um
+  re-post idêntico é idempotente, incluindo a reemissão do
+  envelope idêntico de atestação. Uma factory que levanta
+  exceção ou retorna um quadro errado é recusada antes de
+  qualquer coisa ser consumida -- nenhum número de
+  tentativa usado, nenhum vínculo de atestação registrado,
+  nenhuma parcela de nonce queimada -- e retornar None (ou
+  o padrão sem factory) mantém o comportamento endereçado a
+  todos byte a byte. O restore nunca consulta a factory; o
+  quadro da atestação não é persistido, então uma sessão
+  restaurada julga sem quadro até o chamador reabrir o
+  mesmo vínculo, o que consulta a factory uma vez para
+  reanexar um quadro e re-posta a revelação idêntica antes
+  de reemitir. Uma assinatura de anúncio e uma atestação
+  completas sobre quadros compartilhados assinam e agregam
+  com verificação. Limites honestos: emulação em um
+  processo, o chamador sincroniza o quadro antes da
+  entrega, a retenção segue possível como ausência (ausente
+  na agregação; assinatura/atestação não têm prazos de fase
+  aqui), o fork só é detectável comparando snapshots entre
+  operadores, um slot de assinatura invadido mata aquela
+  tentativa (repetir com nova tentativa) e um slot de
+  atestação invadido mata a revelação daquele evento para o
+  assinante invadido, operadores misturados com/sem quadro
+  são uma falha de vivacidade, e um quadro real replicado é
+  limite de implantação pós-v1.0. Resta: as decisões de
+  divisão de taxas/A/faixa. 7 testes novos de quadro de
+  assinatura/atestação.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

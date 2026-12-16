@@ -54,11 +54,15 @@
 #
 # dkg_transport.py wires the DKG broadcast rounds --
 # commitments, complaints and responses -- onto this board
-# behind an optional caller-supplied board, and
+# behind an optional caller-supplied board,
 # reshare_transport.py wires the resharing broadcast rounds
 # the same way under `reshare_`-namespaced slots that cannot
-# collide with the DKG slots: the sender posts its payload
-# before the envelope is sent, and a recipient accepts a
+# collide with the DKG slots, and tier_operator.py wires the
+# announcement-signing rounds (`sign_commitment:<signer>`,
+# `announcement_share:<signer>`) and the attestation reveal
+# (`attest_share:<signer>`) the same way, each session's id
+# as the board context: the sender posts its payload before
+# the envelope is delivered, and a recipient accepts a
 # broadcast envelope only when it matches the board entry
 # for that round's slot. A sender showing different
 # broadcasts to different subsets is then caught by every
