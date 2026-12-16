@@ -921,6 +921,58 @@ escala (verificado no `simulate.py`); só os valores mudam.
   das outras, é limite de implantação pós-v1.0. Resta: as
   decisões de divisão de taxas/A/faixa. 14 testes novos de
   quadro no resharing.
+- Fase 2 quadro de avisos ligado ao `TierOperator`
+  (2026-12-16): fechando o limite registrado acima, o
+  `TierOperator` agora aceita um `board_factory` opcional
+  -- um callable do chamador `(roster, session_id) ->
+  BulletinBoard | None` -- e o consulta exatamente uma vez
+  por cerimônia viva que executa: o DKG da chave do tier no
+  `__init__`, o DKG do nonce do evento no `begin_event` e
+  o resharing no `begin_reshare`, com o roster fixado
+  naquele momento e o id da sessão da cerimônia como
+  contexto do quadro. Retornar None executa aquela
+  cerimônia sem quadro, e o padrão `board_factory=None` é
+  o comportamento antigo byte a byte. O chamador precisa
+  dar a todos os operadores a mesma visão do quadro (um
+  quadro compartilhado, ou visões mantidas sincronizadas) e
+  sincronizá-lo antes de entregar envelopes (postar antes
+  de entregar); operadores misturados com/sem quadro são
+  uma falha de vivacidade, pois quem tem o quadro rejeita
+  os broadcasts não postados do operador sem quadro. Uma
+  factory que levanta exceção, retorna algo que não é um
+  quadro, ou retorna um quadro vinculado ao roster/contexto
+  errado é recusada como `TierOperatorError` (a exceção da
+  própria factory encadeada, não mascarada) antes de
+  qualquer coisa ser consumida -- um `begin_event` que
+  falha não consome o event_id, um `begin_reshare` que
+  falha não consome o epoch, e um `__init__` que falha não
+  cria arquivo de estado -- então repetir com uma factory
+  corrigida funciona; factory não-callable é recusada de
+  imediato. Reconstruções mortas e inertes nunca consultam
+  a factory: o DKG da chave reconstruído no caminho de
+  restore, o DKG de nonce morto de um evento restaurado, e
+  a reconstrução inerte do DKG da chave dentro de
+  `apply_roster_rotation` não executam cerimônia alguma, o
+  `TierOperator.restore(..., board_factory=...)` só guarda
+  a factory para a próxima cerimônia viva, e a primeira
+  cerimônia depois de uma rotação é consultada com o
+  roster sucessor. Uma cerimônia de chave completa, um DKG
+  de nonce de evento e um resharing sobre um quadro
+  compartilhado por sessão finalizam com uma só chave
+  pública do grupo, anúncios idênticos e a chave do grupo
+  imóvel durante o refresh; no nível do tier, um
+  compromisso não postado não é registrado e está ausente
+  no prazo da fase, e um envelope de compromisso
+  divergente é equivocação com o payload do quadro valendo
+  como o primeiro visto. Limites honestos: emulação em um
+  processo, o chamador sincroniza o quadro antes da
+  entrega, a retenção segue possível como ausência, o fork
+  só é detectável comparando snapshots entre operadores,
+  os broadcasts de assinatura do anúncio e de atestação
+  seguem endereçados a todos, não postados no quadro, e um
+  quadro real replicado é limite de implantação pós-v1.0.
+  Resta: as decisões de divisão de taxas/A/faixa. 6 testes
+  novos de quadro no tier operator.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

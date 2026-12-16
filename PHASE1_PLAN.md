@@ -822,6 +822,52 @@ sats). The payout math is scale-invariant (verified in
   by mutually distrusting operators is a post-v1.0
   deployment limit. Remaining: the fee-split/A/range
   decisions. 14 new resharing bulletin tests.
+- Phase 2 bulletin board wired into `TierOperator`
+  (2026-12-16): closing the limit recorded above,
+  `TierOperator` now takes an optional `board_factory` -- a
+  caller callable `(roster, session_id) -> BulletinBoard |
+  None` -- and asks it exactly once per live ceremony it
+  runs: the tier-key DKG in `__init__`, the event-nonce DKG
+  in `begin_event` and the resharing in `begin_reshare`,
+  with the roster pinned at that moment and the ceremony's
+  session id as the board context. Returning None runs that
+  ceremony boardless, and the default `board_factory=None`
+  is byte-for-byte the old behavior. The caller must give
+  every operator the same board view (one shared board, or
+  views kept synced) and sync it before delivering
+  envelopes (post-before-delivery); mixed board/boardless
+  operators are a liveness failure, since board holders
+  reject the boardless operator's unposted broadcasts. A
+  factory that raises, returns a non-board, or returns a
+  board bound to the wrong roster/context is refused as
+  `TierOperatorError` (the factory's own exception chained,
+  not masked) before anything is consumed -- a failed
+  `begin_event` does not consume the event_id, a failed
+  `begin_reshare` does not consume the epoch, and a failed
+  `__init__` creates no state file -- so a retry with a
+  fixed factory succeeds; a non-callable factory is refused
+  outright. Dead and inert reconstructions never ask the
+  factory: the key DKG rebuilt on the restore path, a
+  restored event's dead nonce DKG, and the inert key-DKG
+  rebuild inside `apply_roster_rotation` run no ceremony,
+  `TierOperator.restore(..., board_factory=...)` only
+  stores the factory for the next live ceremony, and the
+  first ceremony after a rotation is asked with the
+  successor roster. A full key ceremony, event-nonce DKG
+  and resharing over one shared board per session finalize
+  with one group pubkey, identical announcements and the
+  group key unmoved through the refresh; at tier level an
+  unposted commitment is not recorded and is missing at the
+  phase deadline, and a divergent commitment envelope is
+  equivocation with the board payload standing first-seen.
+  Honest limits: one-process emulation, the caller syncs
+  the board before delivery, withholding stays possible as
+  absence, forking is detectable only by comparing
+  snapshots between operators, announcement-signing and
+  attestation broadcasts are still addressed-to-all, not
+  board-posted, and a real replicated board is a post-v1.0
+  deployment limit. Remaining: the fee-split/A/range
+  decisions. 6 new tier-operator board tests.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

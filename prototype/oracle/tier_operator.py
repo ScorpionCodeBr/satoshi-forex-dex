@@ -86,6 +86,52 @@
 #    cross-reject each other's envelopes, a liveness failure,
 #    never a split view that signs.
 #
+# Bulletin board (bulletin_board.py): the optional
+# `board_factory` wires the board into the three live
+# ceremonies this operator runs -- the key DKG in
+# `__init__`, the event-nonce DKG in `begin_event` and the
+# resharing in `begin_reshare`. The factory is a caller
+# callable `(roster, session_id) -> BulletinBoard | None`,
+# called exactly once per live ceremony, with the roster
+# pinned at that moment (so after a rotation it is asked
+# for the successor roster's board) and the ceremony's
+# session id, which is the board context. Returning None
+# runs that ceremony boardless, with the addressed-to-all
+# semantics above; the default `board_factory=None` is
+# boardless throughout, byte-for-byte the old behavior. A
+# returned board must be bound to that roster with context
+# equal to the session id -- the binding dkg_transport.py
+# and reshare_transport.py already validate -- or the
+# ceremony refuses before anything is consumed: a failed
+# factory call in `begin_event` does not consume the
+# event_id, in `begin_reshare` it does not consume the
+# epoch, and in `__init__` it creates no state file, so a
+# retry with a fixed factory succeeds. Dead and inert
+# reconstructions never ask the factory for a board: the
+# key DKG rebuilt on the restore path, a restored event's
+# dead nonce DKG, and the inert key-DKG rebuild inside
+# `apply_roster_rotation` run no ceremony, so they post
+# nothing and judge nothing; `restore` only stores the
+# factory for the next live ceremony. The caller contract
+# is inherited from the board wiring below: every operator
+# must be given the same board view (one shared board, or
+# views the caller keeps synced) and the board must be
+# synced before envelopes are delivered
+# (post-before-delivery). Mixed board/boardless operators
+# are a liveness failure, never a safety one: board
+# holders reject the boardless operator's unposted
+# broadcasts, and its broadcasts are missing at their phase
+# deadlines in every board holder's view. With a board,
+# the DKG and resharing broadcast rounds (commitments,
+# complaints, responses) are posted before their envelopes
+# are sent and accepted only when they match the board
+# entry, so a split-view dealer is caught by every board
+# holder; the private share rounds are never posted.
+# Announcement-signing and attestation broadcasts are NOT
+# board-posted -- they remain addressed-to-all, with the
+# poisoning rule below -- and neither are rotation
+# certificates.
+#
 # Persistence (operator_state.py): with `state_path` set, the
 # operator's one-shot state -- key share, used event ids and
 # signing attempts, the finalized event nonce share and
@@ -125,12 +171,25 @@
 # Honest limits: still no carrier -- envelopes are returned to
 # the caller for a relay that does not exist yet, phase closes
 # are local deadlines, and broadcast remains addressed-to-all,
-# not Byzantine agreement (all inherited from transport.py /
-# dkg_transport.py, including absence being unprovable and
-# Joint-Feldman selective-abort bias). Without `state_path`
-# the operator is in-memory only and a restart breaks the
-# one-shot discipline; with it, persistence is prototype-grade
-# (see operator_state.py: snapshot rollback to a backup copy
+# not Byzantine agreement, except for the DKG/resharing
+# broadcast rounds a supplied board covers (all inherited
+# from transport.py / dkg_transport.py, including absence
+# being unprovable and Joint-Feldman selective-abort bias).
+# The board itself is a one-process emulation: the caller
+# syncs every operator's board view before delivering
+# envelopes, withholding an entry stays possible as absence
+# at the phase deadline, a forked board is detectable only
+# by comparing snapshots between operators, and a real
+# replicated board run by mutually distrusting operators is
+# a post-v1.0 deployment limit (bulletin_board.py states
+# those limits). Announcement-signing and attestation
+# broadcasts stay addressed-to-all, not board-posted, so a
+# split view there is still caught only by an operator who
+# receives both versions (and then poisons its session).
+# Without `state_path` the operator is in-memory only and a
+# restart breaks the one-shot discipline; with it,
+# persistence is prototype-grade (see operator_state.py:
+# snapshot rollback to a backup copy
 # revives unburned state -- including a pre-rotation roster
 # and state encrypted under the retired identity key -- and
 # needs an external anchor in real deployment). The stress
@@ -160,9 +219,9 @@ import copy
 import hashlib
 import json
 
-from . import (dkg_transport, frost, operator_state,
-               reshare_transport, roster_rotation,
-               threshold_dlc as td, transport)
+from . import (bulletin_board, dkg_transport, frost,
+               operator_state, reshare_transport,
+               roster_rotation, threshold_dlc as td, transport)
 from .bip340 import _N, _lift_x, pubkey_from_secret
 
 PHASE_SIGN_COMMITMENT = 1
@@ -177,6 +236,49 @@ class TierOperatorError(Exception):
 def _canonical(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=True).encode()
+
+
+def _check_board_factory(board_factory):
+    if board_factory is not None and not callable(board_factory):
+        raise TierOperatorError(
+            "board_factory must be a callable "
+            "(roster, session_id) -> BulletinBoard | None, "
+            "or None for boardless ceremonies")
+    return board_factory
+
+
+def _board_from_factory(board_factory, roster, session):
+    """Ask the caller's factory for one live ceremony's board.
+
+    None (no factory, or the factory returning None) runs the
+    ceremony boardless. A factory that raises, returns a
+    non-board, or returns a board bound to another roster or
+    context is refused as TierOperatorError before the
+    ceremony records anything, so the caller can fix the
+    factory and retry the same event_id/epoch/state path.
+    The factory's own exception is wrapped, not masked: it
+    stays chained as __cause__ for the caller to inspect.
+    """
+    if board_factory is None:
+        return None
+    try:
+        board = board_factory(roster, session)
+    except Exception as exc:
+        raise TierOperatorError(
+            f"board_factory raised {type(exc).__name__}: {exc}"
+        ) from exc
+    if board is None:
+        return None
+    board_roster = getattr(board, "roster", None)
+    if not isinstance(board, bulletin_board.BulletinBoard) \
+            or getattr(board_roster, "roster_id", None) \
+            != roster.roster_id \
+            or getattr(board, "context", None) != session:
+        raise TierOperatorError(
+            "board_factory must return None or a bulletin "
+            "board bound to this roster and session (board "
+            "context is the session id)")
+    return board
 
 
 def _parse_payload(payload, fields):
@@ -319,10 +421,22 @@ class TierOperator:
     refused, so replay
     across those boundaries fails here even before the
     transport's own session check.
+
+    `board_factory` optionally wires a bulletin board into
+    the live ceremonies (key DKG here, event-nonce DKG in
+    `begin_event`, resharing in `begin_reshare`): a callable
+    `(roster, session_id) -> BulletinBoard | None`, called
+    exactly once per live ceremony with the roster pinned at
+    that moment. Returning None runs that ceremony
+    boardless; the caller must give every operator the same
+    board view and sync it before delivering envelopes, or
+    board holders reject the unposted broadcasts (a liveness
+    failure). See the module header for the full contract.
     """
 
     def __init__(self, roster, operator_id, identity_secret, tier,
                  *, key_epoch=1, key_coeffs=None, state_path=None,
+                 board_factory=None,
                  _snapshot=None, _state_file=None):
         if tier not in td.TIER_THRESHOLDS:
             raise TierOperatorError(f"unknown tier {tier!r}")
@@ -335,6 +449,7 @@ class TierOperator:
         if not isinstance(key_epoch, int) \
                 or isinstance(key_epoch, bool) or key_epoch < 1:
             raise TierOperatorError("key_epoch must be a positive int")
+        self._board_factory = _check_board_factory(board_factory)
         self.roster = roster
         self._genesis_roster = roster
         self._roster_epoch = 0
@@ -347,9 +462,20 @@ class TierOperator:
         key_session = transport.session_id(
             roster, "tier-key-dkg",
             _canonical({"tier": tier, "key_epoch": key_epoch}))
+        # On the restore path the rebuilt key DKG is dead (its
+        # ceremony state was not persisted), so the factory is
+        # not asked for a board it would never post to; it is
+        # only stored for the next live ceremony. A live key
+        # ceremony asks exactly once, and a factory refusal
+        # here precedes state-file creation below, so no state
+        # file (or lock) is created for a ceremony that never
+        # began.
+        board = (None if _snapshot is not None else
+                 _board_from_factory(self._board_factory, roster,
+                                     key_session))
         self._key_dkg = dkg_transport.DkgOperator(
             roster, key_session, operator_id, identity_secret,
-            self.threshold, coeffs=key_coeffs)
+            self.threshold, coeffs=key_coeffs, board=board)
         self._key_share = None
         self._key_transcript = None
         self._key_verification = None
@@ -389,7 +515,8 @@ class TierOperator:
                 "snapshot restore requires a state file")
 
     @classmethod
-    def restore(cls, state_path, identity_secret):
+    def restore(cls, state_path, identity_secret, *,
+                board_factory=None):
         """Restart an operator from its encrypted state file.
 
         The identity secret is supplied by the caller and never
@@ -397,7 +524,11 @@ class TierOperator:
         Sessions whose secret state was not persisted (an
         unfinished key/event DKG, an open signing attempt) come
         back dead, not resumed; everything burned stays burned.
+        `board_factory` is stored for the next live ceremony
+        (`begin_event` / `begin_reshare`); the dead ceremonies
+        rebuilt here never ask it for a board.
         """
+        _check_board_factory(board_factory)
         header = operator_state.read_header(state_path)
         state_file = operator_state.StateFile(
             state_path, identity_secret, header=header)
@@ -412,6 +543,7 @@ class TierOperator:
                        identity_secret, header["tier"],
                        key_epoch=header["key_epoch"],
                        state_path=state_path,
+                       board_factory=board_factory,
                        _snapshot=snapshot, _state_file=state_file)
         except BaseException:
             state_file.close()
@@ -665,6 +797,8 @@ class TierOperator:
             self.roster, "event-nonce-dkg", _canonical(terms))
         event = {
             "terms": copy.deepcopy(terms),
+            # Dead reconstruction: no board is asked for, as
+            # this nonce DKG will never run again.
             "nonce_dkg": dkg_transport.DkgOperator(
                 self.roster, nonce_session, self.operator_id,
                 self._identity_secret, self.threshold),
@@ -901,7 +1035,10 @@ class TierOperator:
         stays in force until finalize_reshare. Refused before
         the key is finalized, while another resharing is open,
         and while any event is active (see the module header:
-        an event captures the key sharing it began under)."""
+        an event captures the key sharing it began under).
+        The board factory is asked once, for this resharing's
+        session; a factory refusal is a caller-input refusal
+        like the others and does not consume the epoch."""
         self._require_open()
         if self._key_share is None:
             raise TierOperatorError(
@@ -933,13 +1070,18 @@ class TierOperator:
                 group_pubkey=self._key_share.group_pubkey,
                 threshold=self.threshold,
                 old_verification_shares=self._key_verification)
+            # A board refusal raises TierOperatorError here,
+            # before the epoch is recorded below, so it is not
+            # consumed by a run that never began.
+            board = _board_from_factory(self._board_factory,
+                                        self.roster, session)
             operator = reshare_transport.ReshareOperator(
                 self.roster, session, self.operator_id,
                 self._identity_secret, self.threshold,
                 self._key_share, tier=self.tier,
                 oracle_set_id=oracle_set_id, epoch=epoch,
                 old_verification_shares=self._key_verification,
-                coeffs=coeffs)
+                coeffs=coeffs, board=board)
         except reshare_transport.ReshareTransportError as exc:
             # Caller-input refusal before anything is recorded:
             # the epoch is not consumed by a run that never
@@ -1162,7 +1304,10 @@ class TierOperator:
             certificate.to_dict()]
         # The finalized key ceremony is inert, but rebuild its
         # operator under the successor roster so no live
-        # object still pins the retired roster/secret.
+        # object still pins the retired roster/secret. The
+        # rebuild is boardless and does not ask the board
+        # factory: no ceremony runs here. The next live
+        # ceremony asks it with the successor roster.
         key_session = transport.session_id(
             successor, "tier-key-dkg",
             _canonical({"tier": self.tier,
@@ -1196,7 +1341,10 @@ class TierOperator:
         announcements) diverge visibly. An event_id is used at
         most once by this operator, ever -- re-running an event
         would put a second nonce ceremony under one event name
-        and invite replay between them."""
+        and invite replay between them. The board factory is
+        asked once, for the nonce DKG's session; a factory
+        refusal does not consume the event_id, so the same
+        event can be begun again with a fixed factory."""
         self._require_open()
         if self._key_share is None:
             raise TierOperatorError(
@@ -1243,13 +1391,20 @@ class TierOperator:
         }
         nonce_session = transport.session_id(
             self.roster, "event-nonce-dkg", _canonical(terms))
+        # Construct the nonce DKG (asking the board factory
+        # exactly once) before recording the event_id, so a
+        # factory refusal consumes nothing and the same
+        # event_id can be retried.
+        nonce_dkg = dkg_transport.DkgOperator(
+            self.roster, nonce_session, self.operator_id,
+            self._identity_secret, self.threshold,
+            coeffs=nonce_coeffs,
+            board=_board_from_factory(self._board_factory,
+                                      self.roster, nonce_session))
         self._used_event_ids.add(event_id)
         self._event = {
             "terms": terms,
-            "nonce_dkg": dkg_transport.DkgOperator(
-                self.roster, nonce_session, self.operator_id,
-                self._identity_secret, self.threshold,
-                coeffs=nonce_coeffs),
+            "nonce_dkg": nonce_dkg,
             "dkg_dead": False,
             "nonce_share": None,
             "nonce_transcript": None,
@@ -1719,7 +1874,9 @@ class TierOperator:
         """Route one envelope to the session it belongs to.
 
         Returns {"status": ..., "kind": ..., "sender": ...} with
-        status accepted/duplicate/ignored/conflict/equivocation.
+        status accepted/duplicate/ignored/conflict/equivocation
+        (plus unposted for a DKG/resharing broadcast with no
+        matching board entry, in board mode).
         TransportError propagates for unverifiable envelopes;
         TierOperatorError for an envelope whose session is none
         of this operator's live sessions (replay across tiers,
