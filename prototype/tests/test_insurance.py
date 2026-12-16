@@ -746,5 +746,144 @@ class InKindCreditTest(unittest.TestCase):
                 insurance.InsuranceKeeper.from_dict(data)
 
 
+class InKindDrawTest(unittest.TestCase):
+    """draw_in_kind: same-currency debit of the in-kind
+    ledger, draw()'s mirror without a price (header)."""
+
+    def test_draw_per_currency_exact_and_segregated(self):
+        keeper, _ = minted_keeper()
+        keeper.credit_in_kind("USD", 108)
+        keeper.credit_in_kind("EUR", 250)
+        sats_before = {c: {k: v for k, v in
+                           keeper.balances(c).items()
+                           if not k.startswith("in_kind")}
+                       for c in ("USD", "EUR")}
+        coverage_before = keeper.coverage_bps("USD", BASE)
+        target_before = keeper.target_cents("USD")
+        self.assertGreater(keeper.fund_sats("USD"), 0)
+        self.assertGreater(target_before, 0)
+        entry = keeper.draw_in_kind("USD", 50)
+        self.assertEqual(entry["kind"], "in_kind_draw")
+        self.assertEqual(entry["amount_cents"], 50)
+        self.assertEqual(entry["in_kind_balance_after"], 58)
+        self.assertEqual(entry["in_kind_drawn_after"], 50)
+        keeper.draw_in_kind("EUR", 250)  # full balance
+        self.assertEqual(keeper.in_kind_cents("USD"), 58)
+        self.assertEqual(keeper.in_kind_drawn_cents("USD"), 50)
+        self.assertEqual(keeper.in_kind_cents("EUR"), 0)
+        self.assertEqual(keeper.in_kind_drawn_cents("EUR"), 250)
+        # Conservation per currency: credited == balance +
+        # drawn, and the journal sums to both totals.
+        for currency in ("USD", "EUR"):
+            self.assertEqual(
+                keeper.in_kind_credited_cents(currency),
+                keeper.in_kind_cents(currency)
+                + keeper.in_kind_drawn_cents(currency))
+            self.assertEqual(
+                sum(e["amount_cents"] for e in keeper.journal
+                    if e["kind"] == "in_kind_draw"
+                    and e["currency"] == currency),
+                keeper.in_kind_drawn_cents(currency))
+        # No sats balance, coverage, target or sats draw
+        # count moved: no conversion was invented.
+        for currency in ("USD", "EUR"):
+            self.assertEqual(
+                {k: v for k, v in
+                 keeper.balances(currency).items()
+                 if not k.startswith("in_kind")},
+                sats_before[currency])
+        self.assertEqual(keeper.coverage_bps("USD", BASE),
+                         coverage_before)
+        self.assertEqual(keeper.target_cents("USD"),
+                         target_before)
+        self.assertEqual(keeper.draw_count("USD"), 0)
+
+    def test_draw_refusals_mutate_and_journal_nothing(self):
+        keeper = make_keeper()
+        keeper.credit_in_kind("USD", 108)
+        before = keeper.to_dict()
+        for currency, amount in (
+                ("USD", 109), ("EUR", 1), ("USD", 0),
+                ("USD", -1), ("USD", True), ("USD", 1.5),
+                ("USD", "50"), ("USD", None), ("GBP", 10),
+                ("usd", 10), (None, 10), (123, 10)):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=f"{currency} {amount!r}"):
+                keeper.draw_in_kind(currency, amount)
+            self.assertEqual(keeper.to_dict(), before)
+        # Over-balance refuses whole, never partially: the
+        # full balance is still there to draw afterwards.
+        keeper.draw_in_kind("USD", 108)
+        self.assertEqual(keeper.in_kind_cents("USD"), 0)
+        for currency in ("GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.in_kind_drawn_cents(currency)
+
+    def test_round_trip_and_old_journal_loads_unchanged(self):
+        keeper = make_keeper()
+        keeper.credit_in_kind("USD", 108)
+        keeper.draw_in_kind("USD", 50)
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.in_kind_cents("USD"), 58)
+        self.assertEqual(loaded.in_kind_drawn_cents("USD"), 50)
+        # Journals with no in-kind draw (credit-only and
+        # pre-crediting shapes) load exactly as before.
+        for old in (make_keeper(),):
+            loaded_old = insurance.InsuranceKeeper.from_dict(
+                copy.deepcopy(old.to_dict()))
+            self.assertEqual(loaded_old.to_dict(), old.to_dict())
+            self.assertEqual(
+                loaded_old.in_kind_drawn_cents("USD"), 0)
+        credit_only = make_keeper()
+        credit_only.credit_in_kind("USD", 108)
+        loaded_credit = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(credit_only.to_dict()))
+        self.assertEqual(loaded_credit.to_dict(),
+                         credit_only.to_dict())
+        self.assertEqual(loaded_credit.in_kind_cents("USD"),
+                         108)
+
+    def test_forged_draw_fails_load_even_rechained(self):
+        keeper = make_keeper()
+        keeper.credit_in_kind("USD", 108)
+        keeper.draw_in_kind("USD", 50)
+        for field, value in (
+                ("amount_cents", 51),
+                ("in_kind_balance_after", 59),
+                ("in_kind_drawn_after", 51),
+                ("currency", "EUR"),
+                ("amount_cents", 0),
+                ("amount_cents", -50),
+                ("amount_cents", True)):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][1][field] = value
+            prev = insurance.GENESIS_PREV_HASH
+            for entry in data["journal"]:
+                entry["prev_hash"] = prev
+                entry["entry_hash"] = \
+                    insurance._entry_hash(entry)
+                prev = entry["entry_hash"]
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=field):
+                insurance.InsuranceKeeper.from_dict(data)
+        # An over-balance draw with internally consistent
+        # balances and hashes recomputed still fails:
+        # replay refuses a draw no live keeper produced.
+        data = copy.deepcopy(keeper.to_dict())
+        draw = data["journal"][1]
+        draw["amount_cents"] = 109
+        draw["in_kind_balance_after"] = -1
+        draw["in_kind_drawn_after"] = 109
+        prev = insurance.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = insurance._entry_hash(entry)
+            prev = entry["entry_hash"]
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
+
 if __name__ == "__main__":
     unittest.main()

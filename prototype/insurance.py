@@ -108,8 +108,9 @@
 #   there is no conversion and no price is invented, so
 #   the in-kind balance never counts toward fund_sats,
 #   coverage_bps or the 5% target, and draw() cannot spend
-#   it (spending/conversion is not designed; until then
-#   balance == cumulative credited, by construction).
+#   it (draw_in_kind below spends it only in the same
+#   currency; conversion is not designed, so credited ==
+#   balance + drawn, by construction).
 #   Zero, negative, non-integer (bool included) amounts
 #   and unknown currencies refuse whole, mutating and
 #   journaling nothing. Like draw(), it records the act
@@ -126,8 +127,27 @@
 #   is recorded and exposed, because Phase 4 pauses scaling
 #   for a currency after any draw. A non-positive shortfall
 #   raises.
-# - Reporting is per currency: fund, in-kind balance and
-#   cumulative in-kind credited (cents, separate above),
+# - draw_in_kind(currency, amount_cents) is draw()'s
+#   in-kind mirror: it debits exactly amount_cents from
+#   that currency's in-kind balance, paying a shortfall
+#   denominated in the same currency's cents -- same
+#   units, so no price and no conversion policy is
+#   invented, and no sats balance, coverage or the 5%
+#   target moves. Unlike draw() it never pays partially:
+#   an amount exceeding the in-kind balance refuses whole
+#   (there is no uncovered/haircut recording in kind, and
+#   inventing one is policy), as do zero, negative,
+#   non-integer (bool included) amounts and unknown
+#   currencies, mutating and journaling nothing.
+#   in_kind_drawn_cents (cumulative drawn) rises by
+#   exactly the amount, so credited == balance + drawn
+#   per currency. Like draw(), it records the act and
+#   invents no authorization or shortfall proof: who may
+#   draw in kind and what event proves the shortfall are
+#   the same open governance questions as for draw().
+# - Reporting is per currency: fund, in-kind balance,
+#   cumulative in-kind credited and drawn (cents,
+#   separate above),
 #   unallocated (with its
 #   decided-split allocation) and
 #   HP-claimable sats, draw count, target_cents (floor 5%
@@ -182,10 +202,10 @@
 # questions (draw() records the act, it invents no
 # authorization), and holder balances are not modelled, so
 # the per-holder pro-rata haircut allocation is not computed
-# -- only the uncovered total. The in-kind ledger is
-#   credit-only: no conversion to sats, no draw/spend
-#   against it and no coverage/target counting is designed
-#   (any of those needs a price or a policy nobody has
+# -- only the uncovered total. The in-kind ledger can be
+#   credited and drawn in the same currency only: no
+#   conversion to sats and no coverage/target counting is
+#   designed (either needs a price or a policy nobody has
 #   decided), so in-kind cents sit segregated per currency
 #   until that slice exists. The unallocated 50% of
 # mint/redeem fees is allocated 80/20/0 by DECISIONS.md
@@ -283,12 +303,17 @@ _IN_KIND_CREDIT_FIELDS = {"seq", "prev_hash", "kind",
                           "in_kind_balance_after",
                           "in_kind_credited_after",
                           "entry_hash"}
+_IN_KIND_DRAW_FIELDS = {"seq", "prev_hash", "kind",
+                        "currency", "amount_cents",
+                        "in_kind_balance_after",
+                        "in_kind_drawn_after", "entry_hash"}
 _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "accrual": _ACCRUAL_FIELDS,
            "redeem": _REDEEM_FIELDS,
            "roll_carry": _ROLL_CARRY_FIELDS,
            "draw": _DRAW_FIELDS,
-           "in_kind_credit": _IN_KIND_CREDIT_FIELDS}
+           "in_kind_credit": _IN_KIND_CREDIT_FIELDS,
+           "in_kind_draw": _IN_KIND_DRAW_FIELDS}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
              "roll_carry": "roll"}
@@ -378,7 +403,8 @@ class InsuranceKeeper:
                        "drawn_sats": 0, "uncovered_sats": 0,
                        "stability_unpaid_sats": 0,
                        "in_kind_cents": 0,
-                       "in_kind_credited_cents": 0}
+                       "in_kind_credited_cents": 0,
+                       "in_kind_drawn_cents": 0}
             for currency in lifecycle.CURRENCIES}
 
     @property
@@ -409,15 +435,22 @@ class InsuranceKeeper:
     def in_kind_cents(self, currency):
         """In-kind insurance balance (cents of the currency),
         segregated from the sats fund: never converted, never
-        counted toward coverage/target, not drawable (header)."""
+        counted toward coverage/target; draw() cannot spend
+        it, draw_in_kind spends it in kind only (header)."""
         return self._require_currency(currency)["in_kind_cents"]
 
     def in_kind_credited_cents(self, currency):
         """Cumulative in-kind cents ever credited to the
-        currency; equals in_kind_cents while no spend or
-        conversion is designed (header)."""
+        currency; credited == in_kind_cents +
+        in_kind_drawn_cents, by construction (header)."""
         return self._require_currency(
             currency)["in_kind_credited_cents"]
+
+    def in_kind_drawn_cents(self, currency):
+        """Cumulative in-kind cents ever drawn from the
+        currency by draw_in_kind (header)."""
+        return self._require_currency(
+            currency)["in_kind_drawn_cents"]
 
     def unallocated_sats(self, currency):
         return self._require_currency(currency)["unallocated_sats"]
@@ -595,6 +628,32 @@ class InsuranceKeeper:
             raise InsuranceError(
                 "shortfall_sats is not a positive integer")
         entry = self._apply_draw(currency, shortfall_sats)
+        return copy.deepcopy(entry)
+
+    def draw_in_kind(self, currency, amount_cents):
+        """Debit exactly amount_cents from this currency's
+        in-kind balance, paying a shortfall denominated in
+        the same currency's cents (header): same units, so
+        no price or conversion policy is invented, and no
+        sats balance, coverage or the 5% target moves.
+        Never pays partially: zero/negative/malformed
+        amounts, unknown currencies and amounts exceeding
+        the in-kind balance raise InsuranceError mutating
+        and journaling nothing. Like draw(), it records
+        the act and invents no authorization or shortfall
+        proof. Returns the journal entry."""
+        balances = self._require_currency(currency)
+        if not _is_int(amount_cents) or amount_cents <= 0:
+            raise InsuranceError(
+                "amount_cents is not a positive integer; "
+                "refusing the in-kind draw whole")
+        if amount_cents > balances["in_kind_cents"]:
+            raise InsuranceError(
+                f"amount_cents {amount_cents} exceeds the "
+                f"{currency} in-kind balance "
+                f"{balances['in_kind_cents']}; refusing the "
+                "in-kind draw whole, never paying partially")
+        entry = self._apply_in_kind_draw(currency, amount_cents)
         return copy.deepcopy(entry)
 
     # -- application (shared by live path and replay) ----------------
@@ -791,6 +850,25 @@ class InsuranceKeeper:
             "covered_sats": covered, "uncovered_sats": uncovered,
             "fund_balance_after": balances["fund_sats"],
             "draws_after": balances["draws"]})
+
+    def _apply_in_kind_draw(self, currency, amount_cents):
+        balances = self._balances[currency]
+        if amount_cents > balances["in_kind_cents"]:
+            # Shared by live path and replay: a stored draw
+            # exceeding the balance at that point is one no
+            # live keeper produced, even rechained.
+            raise InsuranceError(
+                f"in-kind draw of {amount_cents} exceeds the "
+                f"{currency} in-kind balance "
+                f"{balances['in_kind_cents']}")
+        balances["in_kind_cents"] -= amount_cents
+        balances["in_kind_drawn_cents"] += amount_cents
+        return self._append({
+            "kind": "in_kind_draw", "currency": currency,
+            "amount_cents": amount_cents,
+            "in_kind_balance_after": balances["in_kind_cents"],
+            "in_kind_drawn_after":
+                balances["in_kind_drawn_cents"]})
 
     # -- guards --------------------------------------------------------
 
@@ -1045,6 +1123,15 @@ class InsuranceKeeper:
                     "stored in-kind credit amount is not "
                     "positive")
             rebuilt = self._apply_in_kind_credit(
+                entry["currency"], entry["amount_cents"])
+        elif kind == "in_kind_draw":
+            self._require_currency(entry["currency"])
+            if not _is_int(entry["amount_cents"]) \
+                    or entry["amount_cents"] <= 0:
+                raise InsuranceError(
+                    "stored in-kind draw amount is not "
+                    "positive")
+            rebuilt = self._apply_in_kind_draw(
                 entry["currency"], entry["amount_cents"])
         elif kind == "draw":
             self._require_currency(entry["currency"])

@@ -938,6 +938,92 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
         with self.assertRaises(composed.ComposedError):
             composed.ComposedKeeper.from_dict(data)
 
+    def test_draw_in_kind_journaled_by_slice(self):
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        self.assertEqual(keeper.in_kind_cents("USD"), 108)
+        # A journal with no draw_in_kind entry (the shape
+        # before this slice) loads unchanged.
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        sats_before = {c: keeper.fund_sats(c)
+                       for c in ("EUR", "USD")}
+        entry = keeper.draw_in_kind("USD", 50)
+        self.assertEqual(entry["kind"], "in_kind_draw")
+        composed_entry = keeper.journal[-1]
+        self.assertEqual(composed_entry["kind"],
+                         "draw_in_kind")
+        self.assertEqual(composed_entry["currency"], "USD")
+        self.assertEqual(composed_entry["amount_cents"], 50)
+        self.assertEqual(
+            composed_entry["in_kind_balance_after"], 58)
+        self.assertEqual(
+            composed_entry["insurance_len_after"]
+            - composed_entry["insurance_len_before"], 1)
+        self.assertEqual(
+            composed_entry["autoroll_len_after"],
+            composed_entry["autoroll_len_before"])
+        self.assertEqual(keeper.in_kind_cents("USD"), 58)
+        self.assertEqual(keeper.in_kind_credited_cents("USD"),
+                         108)
+        self.assertEqual(keeper.in_kind_drawn_cents("USD"), 50)
+        self.assertEqual({c: keeper.fund_sats(c)
+                          for c in ("EUR", "USD")},
+                         sats_before)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.in_kind_cents("USD"), 58)
+        self.assertEqual(loaded.in_kind_drawn_cents("USD"), 50)
+        # Refusals mutate and record nothing anywhere.
+        before = keeper.to_dict()
+        for currency, amount in (("USD", 59), ("EUR", 1),
+                                 ("USD", 0), ("USD", -1),
+                                 ("USD", True), ("GBP", 1)):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=f"{currency} {amount!r}"):
+                keeper.draw_in_kind(currency, amount)
+            self.assertEqual(keeper.to_dict(), before)
+
+    def test_bypass_draw_in_kind_fails_load(self):
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        # Draw directly on the insurance object, bypassing
+        # the composed journal slice.
+        keeper._insurance.draw_in_kind("USD", 50)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+
+    def test_forged_draw_in_kind_fails_load_even_rechained(self):
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        keeper.draw_in_kind("USD", 50)
+        # Forged composed amount/balance, hashes recomputed:
+        # it no longer matches the insurance slice.
+        for field in ("amount_cents", "in_kind_balance_after"):
+            data = copy.deepcopy(keeper.to_dict())
+            entry = next(e for e in data["journal"]
+                         if e["kind"] == "draw_in_kind")
+            entry[field] += 1
+            self.rechain(data["journal"], composed)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=field):
+                composed.ComposedKeeper.from_dict(data)
+        # Forged insurance draw amount with consistent
+        # balances and hashes recomputed: it no longer
+        # equals the composed entry claiming the slice.
+        data = copy.deepcopy(keeper.to_dict())
+        draw = next(e for e in data["insurance"]["journal"]
+                    if e["kind"] == "in_kind_draw")
+        draw["amount_cents"] += 1
+        draw["in_kind_balance_after"] -= 1
+        draw["in_kind_drawn_after"] += 1
+        self.rechain(data["insurance"]["journal"], insurance)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+
 
 if __name__ == "__main__":
     unittest.main()

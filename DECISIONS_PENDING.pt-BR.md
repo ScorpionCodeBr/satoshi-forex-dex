@@ -328,11 +328,23 @@ inteiros; o `claim_pool_insurance_fees` do `composed.py`
 credita cada pagamento positivo atomicamente na mesma
 fatia do journal, com o replay exigindo creditado ==
 pago por moeda e journals legados anteriores ao crédito
-carregando sem mudanças). O que continua fatias nomeadas
-posteriores: converter os centavos em espécie para sats,
-gastar ou sacar contra eles, ou contá-los para
-cobertura/meta (as unidades diferem, nenhum preço nem
-política inventados); um pagamento do protocolo só se um
+carregando sem mudanças). Sacar contra esse saldo em
+espécie na mesma moeda agora também está desenhado e
+implementado (`draw_in_kind` do `insurance.py`, exposto
+pelo `composed.py` registrado por fatia como o `draw`:
+debita exatamente o valor em centavos daquela moeda,
+então nenhum preço nem política de conversão é
+inventado, creditado == saldo + sacado por moeda,
+saques zero/negativos/malformados/desconhecidos e acima
+do saldo recusam inteiros -- nunca pagamento parcial,
+nenhum registro de descoberto/haircut em espécie
+inventado -- e um saque em bypass falha no replay do
+composed; como o `draw`, registra o ato e não inventa
+autorização nem prova de shortfall). O que continua
+fatias nomeadas posteriores: converter os centavos em
+espécie para sats ou contá-los para cobertura/meta (as
+unidades diferem, nenhum preço nem política
+inventados); um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e

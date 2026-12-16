@@ -306,11 +306,21 @@ credits refuse whole; `composed.py`
 `claim_pool_insurance_fees` credits each positive payout
 atomically in the same journal slice, replay requiring
 credited == paid per currency, legacy pre-crediting
-journals loading unchanged). What remains named later
-slices: converting the in-kind cents into sats, spending
-or drawing against them, or counting them toward
-coverage/target (units differ, no price or policy
-invented); a protocol payout
+journals loading unchanged). Drawing against that
+in-kind balance in the same currency is now likewise
+designed and implemented (`insurance.py` `draw_in_kind`,
+exposed by `composed.py` journaled by slice like `draw`:
+debits exactly the amount in that currency's cents, so
+no price or conversion policy is invented, credited ==
+balance + drawn per currency, zero/negative/malformed/
+unknown and over-balance draws refuse whole -- never a
+partial payment, no uncovered/haircut recording in kind
+invented -- and a bypass draw fails composed replay;
+like `draw` it records the act and invents no
+authorization or shortfall proof). What remains named
+later slices: converting the in-kind cents into sats or
+counting them toward coverage/target (units differ, no
+price or policy invented); a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper

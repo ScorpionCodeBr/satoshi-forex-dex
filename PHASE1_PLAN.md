@@ -1721,6 +1721,52 @@ sats). The payout math is scale-invariant (verified in
   34 + 14 + 15 + 24 + 12 + 12 + 22 + 18 = 228 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 insurance in-kind drawing (2026-12-16): the
+  spending half of the in-kind ledger is now designed
+  for the one case that needs no price -- a shortfall
+  denominated in the same currency's cents -- while WP6
+  on-chain rolls wait for the 2026-12-22 maturity.
+  `insurance.py` `draw_in_kind(currency, amount_cents)`
+  is `draw()`'s in-kind mirror: it debits exactly the
+  amount from that currency's in-kind balance
+  (`in_kind_drawn_cents` cumulative drawn; credited ==
+  balance + drawn per currency), no sats balance,
+  coverage or the 5% target moves, and unlike `draw()`
+  it never pays partially -- zero, negative, malformed
+  (bool included), unknown-currency and over-balance
+  draws refuse whole, mutating and journaling nothing
+  (no uncovered/haircut recording in kind is invented).
+  Draws journal as `in_kind_draw` entries replay
+  recomputes, so a forged amount/balance -- including
+  an over-balance draw with consistent balances -- fails
+  even with hashes recomputed, and journals without the
+  entry load unchanged. `composed.py` exposes
+  `draw_in_kind` journaled by slice naming the insurance
+  entry, exactly like `draw`; replay requires the slice
+  to match, so a bypass draw directly on the insurance
+  object fails composed load. Like `draw()`, it records
+  the act and invents no authorization or shortfall
+  proof. Honest limits: converting in-kind cents into
+  sats and counting them toward coverage/target are
+  still not designed (each needs a price or a policy
+  nobody has decided); the protocol slice stays 0%
+  decided with no claim mechanism; who triggers the
+  claim in production (keeper cadence and pay) is
+  unspecified; one-process emulation, no
+  rollup/token/real funds. Remaining: the breaker
+  swap-pause decision (owner, not delegated), the
+  amm_rate re-centring cadence and keeper pay, in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim
+  keeper cadence/pay, and WP6 on-chain rolls at the
+  2026-12-22 maturity. 7 new tests (4 insurance,
+  3 composed); amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  15 + 27 + 12 + 12 + 26 + 18 = 235 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

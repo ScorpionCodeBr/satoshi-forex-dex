@@ -18,10 +18,11 @@
 # engine, emulated in one process under the
 # only-us-and-code rule, so none bypasses another:
 #
-# - mint, redeem, manual roll, accrue and draw go through
-#   the insurance keeper (fees routed, stability accrued,
-#   settled at redeem, carried at roll, exactly as
-#   insurance.py defines);
+# - mint, redeem, manual roll, accrue, draw and
+#   draw_in_kind go through the insurance keeper (fees
+#   routed, stability accrued, settled at redeem, carried
+#   at roll, in-kind cents drawn only in the same
+#   currency, exactly as insurance.py defines);
 # - watch, unwatch and step go through the auto-roll keeper
 #   (due flagging on the +-30% trigger or maturity,
 #   deterministic successor, exactly as autoroll.py
@@ -289,10 +290,11 @@
 # (amm.py/bound_amm.py), exposed here unchanged, the
 # insurance payout is credited in kind per currency to
 # the insurance.py in-kind ledger (segregated cents,
-# credit-only: no conversion into the sats-denominated
-# fund, no draw/spend against it and no coverage/target
-# counting is designed, since each needs a price or a
-# policy nobody has decided), the protocol slice is 0%
+# creditable and drawable in the same currency only:
+# no conversion into the sats-denominated fund and no
+# coverage/target counting is designed, since either
+# needs a price or a policy nobody has decided), the
+# protocol slice is 0%
 # decided with no claim mechanism, who triggers the
 # insurance claim in production (keeper cadence and
 # pay) is unspecified, and no pool closure,
@@ -359,6 +361,9 @@ _BASE_FIELDS = {
     "draw": {"seq", "prev_hash", "kind", "currency",
              "shortfall_sats", "covered_sats", "uncovered_sats",
              "entry_hash"} | _RANGES,
+    "draw_in_kind": {"seq", "prev_hash", "kind", "currency",
+                     "amount_cents", "in_kind_balance_after",
+                     "entry_hash"} | _RANGES,
     "pool_open": {"seq", "prev_hash", "kind", "round_hash",
                   "now", "stress_fired", "breaker_active",
                   "cl_base_cents", "cl_quote_cents",
@@ -548,7 +553,8 @@ class ComposedKeeper:
     handed in; + forwards book, when one is handed in) over
     one engine (see header). Open vaults through
     keeper.engine, then mint, watch, unwatch, step,
-    redeem, roll, accrue, draw, swap and the forward
+    redeem, roll, accrue, draw, draw_in_kind, swap and
+    the forward
     operations through here so no keeper bypasses
     another."""
 
@@ -804,6 +810,11 @@ class ComposedKeeper:
         return self._report(
             self._insurance.in_kind_credited_cents, currency)
 
+    def in_kind_drawn_cents(self, currency):
+        """Cumulative in-kind cents drawn from currency."""
+        return self._report(
+            self._insurance.in_kind_drawn_cents, currency)
+
     def unallocated_sats(self, currency):
         return self._report(
             self._insurance.unallocated_sats, currency)
@@ -1019,6 +1030,25 @@ class ComposedKeeper:
             "shortfall_sats": shortfall_sats,
             "covered_sats": entry["covered_sats"],
             "uncovered_sats": entry["uncovered_sats"]})
+        return entry
+
+    def draw_in_kind(self, currency, amount_cents):
+        """Draw on a currency's in-kind balance in the same
+        currency's cents (insurance.py draw_in_kind),
+        journaled here by slice like draw. Refusals --
+        unknown currency, zero/negative/malformed amount,
+        amount exceeding the in-kind balance -- raise
+        ComposedError and mutate and record nothing. Like
+        draw, it records the act and invents no
+        authorization or shortfall proof."""
+        before = self._lens()
+        entry = self._call(self._insurance.draw_in_kind,
+                           currency, amount_cents)
+        self._append(before, {
+            "kind": "draw_in_kind", "currency": currency,
+            "amount_cents": amount_cents,
+            "in_kind_balance_after":
+                entry["in_kind_balance_after"]})
         return entry
 
     def open_pool(self, rnd, *, stress_fired, breaker_active,
@@ -2273,6 +2303,24 @@ class ComposedKeeper:
                 != entry["uncovered_sats"]:
             raise ComposedError(
                 "stored draw does not match its fund draw")
+
+    def _check_draw_in_kind(self, entry, insurance_slice,
+                            autoroll_slice, bookings, tracked,
+                            watched):
+        self._require_slice_kinds(autoroll_slice, [],
+                                  "draw_in_kind")
+        self._require_slice_kinds(insurance_slice,
+                                  ["in_kind_draw"],
+                                  "draw_in_kind")
+        sub = insurance_slice[0]
+        if sub["currency"] != entry["currency"] \
+                or sub["amount_cents"] \
+                != entry["amount_cents"] \
+                or sub["in_kind_balance_after"] \
+                != entry["in_kind_balance_after"]:
+            raise ComposedError(
+                "stored draw_in_kind does not match its "
+                "in-kind draw")
 
     def _check_pool_booking(self, entry, bound_bookings):
         seq = entry["booking_seq"]

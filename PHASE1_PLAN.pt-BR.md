@@ -1922,6 +1922,56 @@ escala (verificado no `simulate.py`); só os valores mudam.
   passam (18 + 23 + 19 + 17 + 34 + 14 + 15 + 24 + 12 + 12
   + 22 + 18 = 228 testes) e `simulate.py` sai com 0.
 
+- Saque em espécie do seguro da Fase 2 (2026-12-16): a
+  metade de gasto do livro-razão em espécie agora está
+  desenhada para o único caso que não precisa de preço
+  -- um shortfall denominado em centavos da mesma moeda
+  -- enquanto as rolagens WP6 na cadeia esperam o
+  vencimento de 2026-12-22. O
+  `draw_in_kind(currency, amount_cents)` do
+  `insurance.py` é o espelho em espécie do `draw()`:
+  debita exatamente o valor do saldo em espécie daquela
+  moeda (`in_kind_drawn_cents`, total sacado; creditado
+  == saldo + sacado por moeda), nenhum saldo em sats,
+  cobertura ou meta de 5% se move, e diferente do
+  `draw()` nunca paga parcialmente -- saques zero,
+  negativos, malformados (bool incluído), de moeda
+  desconhecida e acima do saldo recusam inteiros, sem
+  alterar nem registrar nada (nenhum registro de
+  descoberto/haircut em espécie é inventado). Os saques
+  são registrados como entradas `in_kind_draw` que o
+  replay recalcula, então um valor/saldo forjado --
+  incluindo um saque acima do saldo com saldos
+  consistentes -- falha mesmo com hashes recalculados, e
+  journals sem a entrada carregam sem mudanças. O
+  `composed.py` expõe `draw_in_kind` registrado por
+  fatia nomeando a entrada do seguro, exatamente como o
+  `draw`; o replay exige que a fatia bata, então um
+  saque em bypass direto no objeto do seguro falha na
+  carga do composed. Como o `draw()`, registra o ato e
+  não inventa autorização nem prova de shortfall.
+  Limites honestos: converter centavos em espécie para
+  sats e contá-los para cobertura/meta continuam não
+  desenhados (cada um precisa de um preço ou de uma
+  política que ninguém decidiu); a fatia do protocolo
+  continua 0% decidida, sem mecanismo de claim; quem
+  dispara o claim em produção (cadência e pagamento do
+  keeper) não está especificado; emulação em um
+  processo, sem rollup/token/dinheiro real. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada), a cadência de recentragem do amm_rate e
+  quem paga o keeper, a política de conversão/contagem
+  em espécie para cobertura, o pagamento do protocolo
+  se um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de 2026-12-22.
+  7 novos testes (4 insurance, 3 composed); suítes
+  amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/
+  composed_forwards/insurance/pool_params passam (18 +
+  23 + 19 + 17 + 34 + 14 + 15 + 27 + 12 + 12 + 26 + 18
+  = 235 testes) e `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.
