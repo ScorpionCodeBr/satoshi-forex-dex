@@ -92,6 +92,28 @@
 # Top-ups and excesses are the engine's ledger numbers, not
 # proven payments.
 #
+# Composition hook. The constructor takes an optional
+# roll_fn(vault_id, successor_vault_id, rnd, *,
+# stress_fired, breaker_active, now) returning a RollOutcome;
+# when present, a due step that reaches booking rolls through
+# it instead of engine.roll directly, after every pre-check
+# above has run, so the pre-check outcomes (collision, CET
+# range, lapse, zero collateral) never reach it and burn
+# nothing. A roll_fn caller error raises AutoRollError and
+# journals nothing, exactly like an engine caller error; a
+# booking refusal is returned as a refused RollOutcome and
+# recorded as roll_refused with the flag still due. This is
+# how composed.py routes the auto-roll through
+# insurance.InsuranceKeeper.roll on the same engine, so the
+# stability payable accrues to the roll and carries to the
+# successor instead of being stranded. The hook is live
+# wiring, not state: to_dict does not store it, and
+# from_dict(data, roll_fn=...) rebinds it on load -- loading
+# without it restores the plain engine.roll path, which is
+# the non-composed behavior and would bypass a composed
+# insurance keeper, so composed state must load through
+# composed.py, never through here alone.
+#
 # The journal is self-contained evidence like router.py's:
 # watch and step entries are hash-chained and store the
 # presented round and its hash, the booking seq and engine
@@ -124,8 +146,10 @@
 # there is no unwatch, and settling or rolling a watched
 # vault by bypassing the keeper through keeper.engine
 # strands the watch (the next step raises, booking nothing).
-# Signet/test design only: no mainnet, no token, no real
-# funds.
+# Composition with the insurance keeper exists only through
+# composed.py (the roll_fn hook above); there is still no
+# composition with the router. Signet/test design only: no
+# mainnet, no token, no real funds.
 
 import copy
 import hashlib
@@ -185,6 +209,20 @@ class AutoRollError(Exception):
     booking verdict: a well-formed attempt the booking rule
     refuses, and every pre-check outcome, is returned as an
     AutoRollResult, not raised)."""
+
+
+@dataclass(frozen=True)
+class RollOutcome:
+    """What a roll_fn (or the default engine.roll path) must
+    return for a due step that reached booking: the booking
+    verdict and, when applied, the engine journal entry the
+    roll consumed. entry is None when not applied."""
+
+    applied: bool
+    failures: tuple
+    booking_seq: int
+    engine_journal_seq: int | None  # None when not applied
+    entry: dict | None              # engine entry when applied
 
 
 @dataclass(frozen=True)
@@ -270,12 +308,17 @@ class AutoRollKeeper:
     """Auto-roll keeper over one engine (see header). Takes
     ownership of the engine: set it up first (open/mint the
     vaults through keeper.engine), then watch and step
-    through here so the journal evidences every outcome."""
+    through here so the journal evidences every outcome.
+    roll_fn, when given, replaces the direct engine.roll call
+    for a due step that reaches booking (header)."""
 
-    def __init__(self, eng):
+    def __init__(self, eng, roll_fn=None):
         if not isinstance(eng, engine.Engine):
             raise AutoRollError("eng is not an Engine")
+        if roll_fn is not None and not callable(roll_fn):
+            raise AutoRollError("roll_fn is not callable")
         self._engine = eng
+        self._roll_fn = roll_fn
         self._journal = []
         # current watched vault_id -> lineage state dict with
         # root_id, generation, due.
@@ -554,16 +597,29 @@ class AutoRollKeeper:
                     "not consumed (present it again as a check)",
                     due_after=False)
         try:
-            result = self._engine.roll(
-                vault_id, successor_id, rnd,
-                stress_fired=context["stress_fired"],
-                breaker_active=context["breaker_active"],
-                now=context["now"])
+            if self._roll_fn is not None:
+                result = self._roll_fn(
+                    vault_id, successor_id, rnd,
+                    stress_fired=context["stress_fired"],
+                    breaker_active=context["breaker_active"],
+                    now=context["now"])
+            else:
+                booked = self._engine.roll(
+                    vault_id, successor_id, rnd,
+                    stress_fired=context["stress_fired"],
+                    breaker_active=context["breaker_active"],
+                    now=context["now"])
+                result = RollOutcome(
+                    booked.applied, booked.failures,
+                    booked.booking_seq, booked.journal_seq,
+                    booked.entry)
         except engine.EngineError as exc:
             # Every engine pre-check is mirrored above, so this
             # is a caller/context error the booking layer
             # raises on (non-boolean readings, non-integer now);
-            # nothing was booked or journaled.
+            # nothing was booked or journaled. A roll_fn caller
+            # error raises AutoRollError itself, likewise
+            # booking and journaling nothing here.
             raise AutoRollError(str(exc)) from exc
         if not result.applied:
             return self._base_body(
@@ -582,7 +638,8 @@ class AutoRollKeeper:
             generation_after=generation + 1,
             successor_id=successor_id,
             booking_seq=result.booking_seq,
-            engine_journal_seq=result.journal_seq, failures=(),
+            engine_journal_seq=result.engine_journal_seq,
+            failures=(),
             detail="rolled; successor is now the watched vault "
                    "at the next generation, due flag cleared",
             amounts=amounts)
@@ -604,13 +661,14 @@ class AutoRollKeeper:
                 "journal": copy.deepcopy(self._journal)}
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data, roll_fn=None):
         """Strict load (header): engine re-judged by its own
         loader, keeper journal replayed with watch state, due
         flags, action, successor and amounts recomputed from
         the engine prefix and consumed booking/engine entries
         at each step. Anything a live keeper could not have
-        produced raises AutoRollError."""
+        produced raises AutoRollError. roll_fn rebinds the
+        live composition hook, which is not stored state."""
         if not isinstance(data, dict) or set(data) != {
                 "version", "kind", "engine", "journal"}:
             raise AutoRollError(
@@ -626,7 +684,7 @@ class AutoRollKeeper:
         except engine.EngineError as exc:
             raise AutoRollError(
                 f"engine state does not load: {exc}") from exc
-        keeper = cls(eng)
+        keeper = cls(eng, roll_fn=roll_fn)
         # Consumed seqs must strictly advance: no booking or
         # engine entry is consumed twice, and recorded lengths
         # never go backwards (external engine activity between

@@ -306,6 +306,61 @@ escala (verificado no `simulate.py`); só os valores mudam.
   roteador/rolagem automática (cada um é dono de um
   engine). Resta: forwards e as decisões de divisão de
   taxas/A/faixa. 16 testes novos.
+- Fase 2 composição de keepers, seguro + rolagem
+  automática (2026-12-15): os dois keepers acima agora
+  compartilham um engine (novo `prototype/composed.py`),
+  enquanto as rolagens WP6 na cadeia esperam o vencimento
+  de 2026-12-22. Antes desta fatia, uma rolagem automática
+  rolava direto por `engine.roll`, de modo que o pagável de
+  estabilidade nunca acumulava até o momento da rolagem nem
+  carregava para o sucessor, e o journal do seguro -- que
+  exige cada cunhagem/resgate/rolagem aplicada do engine
+  consumida exatamente uma vez -- não carregava mais. Agora
+  cunhar, resgatar, rolar manualmente, acumular e sacar do
+  fundo vão pelo keeper de seguro, observar e avançar vão
+  pelo keeper de rolagem automática, e um passo devido que
+  chega ao registro rola por `InsuranceKeeper.roll` via um
+  novo gancho opcional `roll_fn` no keeper de rolagem
+  automática (padrão inalterado: a rolagem automática pura
+  continua rolando só pelo engine), de modo que o pagável
+  acumula até o `now` do passo à sua `rate_bps` explícita
+  (a entrada decidida em [100, 800], padrão 300) e carrega
+  para o sucessor que o keeper de rolagem automática passa
+  a observar. O ciclo completo -- cunhar, observar, passos
+  de checagem marcando devido, rolagem automática, resgate
+  do sucessor liquidando o pagável carregado mais o novo --
+  roda de ponta a ponta. Uma rolagem manual de cofre
+  observado é recusada (cofres observados rolam pelo
+  passo); resgatar um cofre observado continua permitido,
+  com a observação encalhada depois (ainda sem deixar de
+  observar). A composição começa limpa (só cofres abertos;
+  adotar estado no meio da vida não é aproximado),
+  pré-checagens levantam antes de acumular, registrar ou
+  lançar em qualquer journal, e uma recusa de registro é
+  registrada com o acúmulo de pé, a marca de devido ainda
+  posta e nada carregado, repetível com uma rodada nova. O
+  journal composto encadeado por hash registra as entradas
+  de cada operação, os seqs de registro/engine consumidos,
+  o resultado, o valor carregado/pago e as faixas de
+  comprimento dos sub-journals; `from_dict` exige os dois
+  engines embutidos idênticos, rejulga os dois sub-keepers,
+  religa os dois ao engine único e ao gancho de rolagem, e
+  repete o journal exigindo que as faixas cubram os dois
+  sub-journals exatamente, cada registro referenciado
+  exatamente uma vez, cada roll_check do engine consumido
+  por um passo de checagem, e cada valor/taxa/marca
+  recalculado da fatia que ele alega, de modo que um
+  carregamento forjado, um acúmulo com taxa refeita de
+  forma consistente, um sub-journal trocado ou uma
+  transição contornando a composição falha ao carregar
+  mesmo com todas as cadeias de hash recalculadas. Limites
+  honestos: emulação em um processo, números de ledger,
+  não custódia DLC, registro é política do keeper, não
+  trava de L1, ainda sem composição com o roteador (as
+  pernas de cunhagem/resgate dele contornariam o seguro do
+  mesmo jeito), sem deixar de observar, sem adoção no meio
+  da vida. Resta: composição com o roteador e as decisões
+  de divisão de taxas/A/faixa. 10 testes novos.
 
 - Fase 4 forwards EUR/USD emulados, adiantados
   (2026-12-15): a seção 4.4 do whitepaper como livro em um

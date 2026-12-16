@@ -279,6 +279,54 @@ sats). The payout math is scale-invariant (verified in
   with router/auto-roll yet (each owns an engine).
   Remaining: forwards and the fee-split/A/range decisions.
   16 new tests.
+- Phase 2 keeper composition, insurance + auto-roll
+  (2026-12-15): the two keepers above now share one engine
+  (new `prototype/composed.py`), while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity. Before this slice an
+  auto-roll rolled through `engine.roll` directly, so the
+  stability payable never accrued to the roll time or
+  carried to the successor, and the insurance journal --
+  which requires every applied engine mint/redeem/roll
+  consumed exactly once -- no longer loaded. Now mint,
+  redeem, manual roll, accrue and draw go through the
+  insurance keeper, watch and step go through the auto-roll
+  keeper, and a due step reaching booking rolls through
+  `InsuranceKeeper.roll` via a new optional `roll_fn` hook
+  on the auto-roll keeper (default unchanged: plain
+  auto-roll still rolls through the engine alone), so the
+  payable accrues to the step's `now` at its explicit
+  `rate_bps` (the decided [100, 800] input, default 300)
+  and carries to the successor the auto-roll keeper then
+  watches. The full lifecycle -- mint, watch, check steps
+  flagging due, auto-roll, redeem of the successor settling
+  carried plus new payable -- runs end to end. A manual
+  roll of a watched vault is refused (watched vaults roll
+  through step); redeeming a watched vault stays allowed,
+  with the watch stranded afterwards (still no unwatch).
+  Composition starts clean (opened vaults only; adopting
+  mid-life state is not approximated), pre-checks raise
+  before accruing, booking or journaling in any journal,
+  and a booking refusal is recorded with the accrual
+  standing, the due flag still set and nothing carried,
+  retryable on a fresh round. The hash-chained composed
+  journal records each operation's inputs, consumed
+  booking/engine seqs, outcome, carried/paid amount and
+  sub-journal length ranges; `from_dict` requires the two
+  embedded engines identical, re-judges both sub-keepers,
+  rebinds them to the one engine and the roll hook, and
+  replays the journal requiring the ranges to tile both
+  sub-journals exactly, every booking referenced exactly
+  once, every engine roll_check consumed by a check step,
+  and each amount/rate/flag to recompute from the slice it
+  claims, so a forged carry, a consistently re-rated
+  accrual, a swapped sub-journal or a bypass transition
+  fails to load even with every hash chain recomputed.
+  Honest limits: one-process emulation, ledger numbers not
+  DLC custody, booking is keeper policy not an L1 lock, no
+  router composition yet (its mint/redeem legs would bypass
+  insurance the same way), no unwatch, no mid-life adoption.
+  Remaining: router composition and the fee-split/A/range
+  decisions. 10 new tests.
 
 - Phase 4 emulated EUR/USD forwards, early (2026-12-15):
   whitepaper section 4.4 as a one-process book (new

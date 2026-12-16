@@ -1,0 +1,568 @@
+# Offline tests for the SFD Phase 2 keeper composition
+# (composed.py): insurance + auto-roll sharing one engine,
+# so an auto-roll accrues stability to the roll time and
+# carries the payable to the successor through
+# InsuranceKeeper.roll instead of stranding it, and every
+# subsystem reloads strictly.
+#
+# Rounds are built and signed exactly as in test_engine.py /
+# test_autoroll.py / test_insurance.py
+# (attestation_v2.build_round_v2 + oracle.sign_round under
+# the tier keys): no signing shortcut bypasses validation. A
+# calm selection attests exactly the price named.
+
+import copy
+import datetime
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle"))
+
+import attestation_v2  # noqa: E402
+import autoroll  # noqa: E402
+import composed  # noqa: E402
+import engine  # noqa: E402
+import insurance  # noqa: E402
+import lifecycle  # noqa: E402
+import oracle  # noqa: E402
+import stress_twap  # noqa: E402
+from bip340 import pubkey_from_secret  # noqa: E402
+
+NOW = 1_796_990_000
+ORACLE_SET_ID = "ab" * 32
+TIER_SECRETS = {"normal": (11).to_bytes(32, "big"),
+                "stress": (13).to_bytes(32, "big")}
+TIER_PUBKEYS = {t: pubkey_from_secret(s)
+                for t, s in TIER_SECRETS.items()}
+USER_KEY = bytes.fromhex(
+    "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+HP_KEY = bytes.fromhex(
+    "02f9308a019258c31049344f85a89d5229b531c845836f99b08601f113bce036f9")
+
+USD = 100
+BASE = 90_000 * USD
+TRIGGER = 63_000 * USD  # exactly -30% of BASE
+MINT_CENTS = 10_000  # SATUSD 100.00
+DAY = 86_400
+MATURITY = NOW + lifecycle.MATURITY_SECONDS
+RATE = 500  # explicit caller rate, inside [100, 800]
+
+
+def signed(price_cents=BASE, tier="normal", twap_end=NOW, now=NOW,
+           ecb_date="2026-12-10"):
+    """A calm signed round attesting exactly price_cents."""
+    selection = stress_twap.select_attested_price(
+        price_cents, price_cents, price_cents, None, price_cents)
+    rnd, halts = attestation_v2.build_round_v2(
+        selection=selection, twap_end=twap_end,
+        btc_usd_spot_prices={"coinbase": 90_010.0,
+                             "kraken": 89_990.0,
+                             "bitstamp": 90_000.0},
+        btc_eur_spot_prices={"coinbase": 83_340.0,
+                             "kraken": 83_330.0,
+                             "bitstamp": 83_333.33},
+        eur_usd_prices={"ecb": 1.0855, "kraken": 1.0800,
+                        "bitstamp": 1.0801},
+        ecb_date=ecb_date, threshold_tier=tier,
+        oracle_set_id=ORACLE_SET_ID, now=now)
+    assert not halts, halts
+    return oracle.sign_round(rnd, TIER_SECRETS[tier])
+
+
+def signed_at(epoch, price_cents=BASE, tier="normal", offset=60):
+    """A calm signed round fresh at a future epoch."""
+    ecb_date = datetime.datetime.fromtimestamp(
+        epoch, datetime.timezone.utc).date().isoformat()
+    return signed(price_cents, tier=tier,
+                  twap_end=epoch - offset, now=epoch,
+                  ecb_date=ecb_date)
+
+
+def stability(collateral, rate_bps, elapsed):
+    return collateral * rate_bps * elapsed // (10_000 * 365 * DAY)
+
+
+def make_keeper():
+    return composed.ComposedKeeper(engine.Engine())
+
+
+def open_vault(keeper, vault_id="vault-1", currency="USD",
+               mint_cents=MINT_CENTS):
+    keeper.engine.open_vault(
+        vault_id, currency=currency, mint_cents=mint_cents,
+        user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+        oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
+
+
+def mint(keeper, vault_id="vault-1", twap_end=NOW - 300, **overrides):
+    kwargs = dict(stress_fired=False, breaker_active=False, now=NOW)
+    kwargs.update(overrides)
+    return keeper.mint(vault_id, signed(twap_end=twap_end), **kwargs)
+
+
+def minted_watched(vault_id="vault-1", currency="USD"):
+    keeper = make_keeper()
+    open_vault(keeper, vault_id, currency)
+    result = mint(keeper, vault_id)
+    assert result.applied, result.failures
+    keeper.watch(vault_id)
+    return keeper, result
+
+
+def step(keeper, vault_id, rnd, now, **overrides):
+    kwargs = dict(stress_fired=False, breaker_active=False, now=now,
+                  rate_bps=RATE)
+    kwargs.update(overrides)
+    return keeper.step(vault_id, rnd, **kwargs)
+
+
+def flagged_due(keeper, at=NOW + 3 * DAY):
+    result = step(keeper, "vault-1", signed_at(at, TRIGGER), at)
+    assert result.action == autoroll.ACTION_DUE_FLAGGED, result
+    return result
+
+
+class ComposedTest(unittest.TestCase):
+    def test_lifecycle_mint_watch_roll_redeem_exact(self):
+        keeper, minted = minted_watched()
+        coll = lifecycle.collateral_sats(BASE, MINT_CENTS)
+        mint_fee = minted.engine_entry["mint_fee_sats"]
+        self.assertEqual(keeper.fund_sats("USD"), mint_fee // 2)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+
+        # A check step flags due and accrues nothing: the
+        # recorded rate is unused until a roll reaches booking.
+        flagged_due(keeper)
+        self.assertTrue(keeper.is_due("vault-1"))
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.stability("vault-1")["checkpoint"],
+                         NOW)
+        self.assertEqual(
+            [e["kind"] for e in keeper.insurance_journal],
+            ["mint_fee"])
+
+        # The due step auto-rolls through the insurance keeper:
+        # stability accrues mint->roll (4 days at the explicit
+        # rate) and the whole payable carries to the successor.
+        roll_at = NOW + 4 * DAY
+        rolled = step(keeper, "vault-1",
+                      signed_at(roll_at, TRIGGER), roll_at)
+        self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
+        self.assertEqual(rolled.watched_vault_id, "vault-1#r1")
+        self.assertFalse(rolled.due)
+        carried = stability(coll, RATE, 4 * DAY)
+        self.assertGreater(carried, 0)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.payable_sats("vault-1#r1"), carried)
+        self.assertEqual(
+            keeper.stability("vault-1#r1")["checkpoint"], roll_at)
+        # No roll fee is routed; supply is unchanged.
+        self.assertEqual(keeper.fund_sats("USD"), mint_fee // 2)
+        self.assertEqual(keeper.engine.supply_cents("USD"),
+                         MINT_CENTS)
+        self.assertEqual(
+            [e["kind"] for e in keeper.insurance_journal],
+            ["mint_fee", "accrual", "roll_carry"])
+        self.assertEqual(keeper.journal[-1]["kind"], "step")
+        self.assertEqual(
+            keeper.journal[-1]["payable_carried_sats"], carried)
+        self.assertEqual(keeper.journal[-1]["rate_bps"], RATE)
+
+        # Redeeming the successor accrues on its new collateral
+        # for 7 more days and settles carried + new together.
+        redeem_at = roll_at + 7 * DAY
+        new_coll = lifecycle.collateral_sats(TRIGGER, MINT_CENTS)
+        payable = carried + stability(new_coll, RATE, 7 * DAY)
+        redeemed = keeper.redeem(
+            "vault-1#r1", signed_at(redeem_at, TRIGGER),
+            stress_fired=False, breaker_active=False,
+            now=redeem_at, rate_bps=RATE)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        entry = redeemed.entry
+        self.assertEqual(entry["payable_before_sats"], payable)
+        self.assertEqual(entry["stability_paid_sats"], payable)
+        self.assertEqual(entry["fund_from_stability_sats"],
+                         payable // 5)  # floor 20%
+        self.assertEqual(entry["hp_claimable_sats"],
+                         payable - payable // 5)
+        self.assertEqual(entry["stability_unpaid_sats"], 0)
+        redeem_fee = redeemed.engine_entry["redeem_fee_sats"]
+        self.assertEqual(
+            keeper.fund_sats("USD"),
+            mint_fee // 2 + redeem_fee // 2 + payable // 5)
+        self.assertEqual(keeper.hp_claimable_sats("USD"),
+                         payable - payable // 5)
+        self.assertEqual(keeper.engine.supply_cents("USD"), 0)
+
+        # Every subsystem reloads, on one shared engine.
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertIs(loaded.engine, loaded._insurance.engine)
+        self.assertIs(loaded.engine, loaded._autoroll.engine)
+        self.assertEqual(loaded.fund_sats("USD"),
+                         keeper.fund_sats("USD"))
+
+    def test_booking_refusal_accrual_stands_flag_due_retry(self):
+        keeper, minted = minted_watched()
+        coll = minted.engine_entry["collateral_sats_per_side"]
+        flagged_due(keeper)
+        refuse_at = NOW + 4 * DAY
+        refused = step(keeper, "vault-1",
+                       signed_at(refuse_at, TRIGGER), refuse_at,
+                       breaker_active=True)
+        self.assertEqual(refused.action,
+                         autoroll.ACTION_ROLL_REFUSED)
+        self.assertTrue(refused.due)
+        self.assertTrue(keeper.is_due("vault-1"))
+        # The accrual to the refusal stands, nothing carried,
+        # no successor exists.
+        accrued = stability(coll, RATE, 4 * DAY)
+        self.assertEqual(keeper.payable_sats("vault-1"), accrued)
+        self.assertEqual(keeper.stability("vault-1")["checkpoint"],
+                         refuse_at)
+        self.assertIsNone(keeper.stability("vault-1#r1"))
+        self.assertIsNone(keeper.engine.vault("vault-1#r1"))
+        self.assertIsNone(
+            keeper.journal[-1]["payable_carried_sats"])
+
+        # Retry on the stress tier a day later: only the extra
+        # day accrues, and the total carries exactly.
+        roll_at = refuse_at + DAY
+        rolled = step(
+            keeper, "vault-1",
+            signed_at(roll_at, TRIGGER, tier="stress"), roll_at,
+            breaker_active=True)
+        self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
+        self.assertEqual(
+            keeper.payable_sats("vault-1#r1"),
+            accrued + stability(coll, RATE, DAY))
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.payable_sats("vault-1#r1"),
+                         keeper.payable_sats("vault-1#r1"))
+
+    def test_prechecks_accrue_book_and_journal_nothing(self):
+        keeper, _ = minted_watched()
+        flagged_due(keeper)
+        journals_before = (keeper.journal, keeper.insurance_journal,
+                           keeper.autoroll_journal)
+        booking_before = len(keeper.engine.booking_ledger)
+        # Bad rate: caller error before anything.
+        with self.assertRaises(composed.ComposedError):
+            step(keeper, "vault-1",
+                 signed_at(NOW + 4 * DAY, TRIGGER), NOW + 4 * DAY,
+                 rate_bps=900)
+        # Now before the accrual checkpoint: the insurance
+        # pre-check raises inside the roll hook, so the
+        # auto-roll keeper journals nothing either.
+        with self.assertRaises(composed.ComposedError):
+            step(keeper, "vault-1",
+                 signed(TRIGGER, twap_end=NOW - 60), NOW - 1)
+        self.assertEqual(
+            (keeper.journal, keeper.insurance_journal,
+             keeper.autoroll_journal), journals_before)
+        self.assertEqual(len(keeper.engine.booking_ledger),
+                         booking_before)
+        self.assertTrue(keeper.is_due("vault-1"))
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+
+        # Out of CET range: recorded as blocked, still due, no
+        # accrual and the round is not burned.
+        blocked_at = NOW + 4 * DAY
+        blocked = step(keeper, "vault-1",
+                       signed_at(blocked_at, 40_000 * USD),
+                       blocked_at)
+        self.assertEqual(blocked.action,
+                         autoroll.ACTION_BLOCKED_OUT_OF_RANGE)
+        self.assertTrue(blocked.due)
+        self.assertEqual(keeper.payable_sats("vault-1"), 0)
+        self.assertEqual(keeper.stability("vault-1")["checkpoint"],
+                         NOW)
+        self.assertEqual(len(keeper.engine.booking_ledger),
+                         booking_before)
+        # An in-range round then rolls, accruing mint->roll.
+        rolled = step(keeper, "vault-1",
+                      signed_at(blocked_at, TRIGGER, offset=120),
+                      blocked_at)
+        self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
+        coll = lifecycle.collateral_sats(BASE, MINT_CENTS)
+        self.assertEqual(keeper.payable_sats("vault-1#r1"),
+                         stability(coll, RATE, 4 * DAY))
+
+    def test_reload_mid_lifecycle_and_work_continues(self):
+        keeper, _ = minted_watched()
+        flagged_due(keeper)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertTrue(loaded.is_due("vault-1"))
+        roll_at = NOW + 4 * DAY
+        rolled = step(loaded, "vault-1",
+                      signed_at(roll_at, TRIGGER), roll_at)
+        self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
+        coll = lifecycle.collateral_sats(BASE, MINT_CENTS)
+        self.assertEqual(loaded.payable_sats("vault-1#r1"),
+                         stability(coll, RATE, 4 * DAY))
+        redeemed = loaded.redeem(
+            "vault-1#r1", signed_at(roll_at + DAY, TRIGGER),
+            stress_fired=False, breaker_active=False,
+            now=roll_at + DAY, rate_bps=RATE)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        reloaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(loaded.to_dict()))
+        self.assertEqual(reloaded.to_dict(), loaded.to_dict())
+
+    def exercised(self):
+        keeper, _ = minted_watched()
+        flagged_due(keeper)
+        roll_at = NOW + 4 * DAY
+        rolled = step(keeper, "vault-1",
+                      signed_at(roll_at, TRIGGER), roll_at)
+        assert rolled.action == autoroll.ACTION_ROLLED
+        redeemed = keeper.redeem(
+            "vault-1#r1", signed_at(roll_at + DAY, TRIGGER),
+            stress_fired=False, breaker_active=False,
+            now=roll_at + DAY, rate_bps=RATE)
+        assert redeemed.applied, redeemed.failures
+        return keeper
+
+    @staticmethod
+    def rechain(journal, module):
+        prev = module.GENESIS_PREV_HASH
+        for entry in journal:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = module._entry_hash(entry)
+            prev = entry["entry_hash"]
+
+    def test_forgery_fails_load_even_rechained(self):
+        keeper = self.exercised()
+        # Composed journal: mint, watch, step (flagged),
+        # step (rolled), redeem.
+        self.assertEqual([e["kind"] for e in keeper.journal],
+                         ["mint", "watch", "step", "step",
+                          "redeem"])
+        for index, field, value in (
+                (3, "payable_carried_sats",
+                 keeper.journal[3]["payable_carried_sats"] + 1),
+                (3, "rate_bps", 800),
+                (3, "due_after", True),
+                (3, "action", "roll_refused"),
+                (4, "stability_paid_sats",
+                 keeper.journal[4]["stability_paid_sats"] + 1),
+                (0, "applied", False)):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][index][field] = value
+            self.rechain(data["journal"], composed)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=f"composed {index} {field}"):
+                composed.ComposedKeeper.from_dict(data)
+        # Insurance journal: mint_fee, accrual, roll_carry,
+        # accrual, redeem. A forged carry fails in the
+        # insurance loader itself.
+        data = copy.deepcopy(keeper.to_dict())
+        data["insurance"]["journal"][2]["payable_carried_sats"] += 1
+        self.rechain(data["insurance"]["journal"], insurance)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+        # A consistently re-rated accrual (rate, amount,
+        # payable and carry all forged to agree with each
+        # other) still fails: it disagrees with the composed
+        # step's recorded explicit rate.
+        data = copy.deepcopy(keeper.to_dict())
+        accrual = data["insurance"]["journal"][1]
+        coll = accrual["collateral_sats_per_side"]
+        forged = stability(coll, 800, accrual["elapsed_seconds"])
+        accrual["rate_bps"] = 800
+        accrual["amount_sats"] = forged
+        accrual["payable_after_sats"] = forged
+        data["insurance"]["journal"][2][
+            "payable_carried_sats"] = forged
+        # Keep the redeem settlement consistent too.
+        redeem = data["insurance"]["journal"][4]
+        delta = forged - keeper.journal[3]["payable_carried_sats"]
+        redeem["payable_before_sats"] += delta
+        redeem["stability_paid_sats"] += delta
+        redeem["fund_from_stability_sats"] = \
+            redeem["stability_paid_sats"] // 5
+        redeem["hp_claimable_sats"] = \
+            redeem["stability_paid_sats"] \
+            - redeem["fund_from_stability_sats"]
+        redeem["user_net_after_stability_sats"] -= delta
+        redeem["fund_balance_after"] += \
+            redeem["fund_from_stability_sats"] \
+            - keeper.insurance_journal[4][
+                "fund_from_stability_sats"]
+        redeem["hp_claimable_balance_after"] += \
+            redeem["hp_claimable_sats"] \
+            - keeper.insurance_journal[4]["hp_claimable_sats"]
+        self.rechain(data["insurance"]["journal"], insurance)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+        # Auto-roll journal: watch, step, step. A forged
+        # top-up fails in the auto-roll loader.
+        data = copy.deepcopy(keeper.to_dict())
+        data["autoroll"]["journal"][2]["hp_top_up_sats"] += 1
+        self.rechain(data["autoroll"]["journal"], autoroll)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+        # Dropping a composed entry breaks the tiling.
+        data = copy.deepcopy(keeper.to_dict())
+        del data["journal"][1]
+        for seq, entry in enumerate(data["journal"]):
+            entry["seq"] = seq
+        self.rechain(data["journal"], composed)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+
+    def test_bypass_transitions_fail_load(self):
+        # Mint bypassing the composition: fee never routed.
+        keeper = make_keeper()
+        open_vault(keeper)
+        bypassed = keeper.engine.mint(
+            "vault-1", signed(twap_end=NOW - 300),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertTrue(bypassed.applied)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+        # Roll-check bypassing the composition: its booking is
+        # referenced by no composed entry.
+        keeper, _ = minted_watched()
+        checked = keeper.engine.roll_check(
+            "vault-1", signed(twap_end=NOW - 60),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertTrue(checked.applied)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+
+    def test_manual_roll_unwatched_and_watched_refused(self):
+        keeper = make_keeper()
+        open_vault(keeper)
+        self.assertTrue(mint(keeper).applied)
+        rolled = keeper.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY)
+        self.assertTrue(rolled.applied, rolled.failures)
+        self.assertGreater(keeper.payable_sats("vault-2"), 0)
+        # Once watched, a manual roll is refused and journals
+        # nothing; step is the roll path.
+        keeper.watch("vault-2")
+        journals_before = (keeper.journal, keeper.insurance_journal)
+        with self.assertRaises(composed.ComposedError):
+            keeper.roll(
+                "vault-2", "vault-3",
+                signed(twap_end=MATURITY, now=MATURITY,
+                       ecb_date="2026-12-17"),
+                stress_fired=False, breaker_active=False,
+                now=MATURITY)
+        self.assertEqual(
+            (keeper.journal, keeper.insurance_journal),
+            journals_before)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_construction_and_watch_guards(self):
+        # An engine with a prior mint cannot be composed.
+        eng = engine.Engine()
+        plain = insurance.InsuranceKeeper(eng)
+        open_vault(plain)
+        self.assertTrue(mint(plain).applied)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper(eng)
+        # Watching an unminted (untracked) vault refuses and
+        # journals nothing; duplicate watch likewise.
+        keeper = make_keeper()
+        open_vault(keeper)
+        with self.assertRaises(composed.ComposedError):
+            keeper.watch("vault-1")
+        self.assertEqual(keeper.journal, [])
+        self.assertTrue(mint(keeper).applied)
+        keeper.watch("vault-1")
+        with self.assertRaises(composed.ComposedError):
+            keeper.watch("vault-1")
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper("not an engine")
+
+    def test_eur_maturity_roll_currency_isolation(self):
+        keeper = make_keeper()
+        open_vault(keeper, "usd-1", "USD")
+        open_vault(keeper, "eur-1", "EUR")
+        self.assertTrue(mint(keeper, "usd-1").applied)
+        eur_minted = mint(keeper, "eur-1", twap_end=NOW - 360)
+        self.assertTrue(eur_minted.applied, eur_minted.failures)
+        keeper.watch("eur-1")
+        usd_fund = keeper.fund_sats("USD")
+        flagged = step(
+            keeper, "eur-1",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"), MATURITY)
+        self.assertEqual(flagged.action,
+                         autoroll.ACTION_DUE_FLAGGED)
+        self.assertEqual(flagged.entry["due_reason"], "maturity")
+        rolled = step(
+            keeper, "eur-1",
+            signed(twap_end=MATURITY, now=MATURITY + 60,
+                   ecb_date="2026-12-17"), MATURITY + 60)
+        self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
+        coll = eur_minted.engine_entry["collateral_sats_per_side"]
+        self.assertEqual(
+            keeper.payable_sats("eur-1#r1"),
+            stability(coll, RATE,
+                      lifecycle.MATURITY_SECONDS + 60))
+        self.assertEqual(keeper.fund_sats("USD"), usd_fund)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_non_composed_keepers_unchanged(self):
+        # Plain auto-roll still rolls through the engine alone
+        # and reloads without any roll hook.
+        eng = engine.Engine()
+        eng.open_vault("vault-1", currency="USD",
+                       mint_cents=MINT_CENTS, user_pubkey=USER_KEY,
+                       hp_pubkey=HP_KEY,
+                       oracle_set_id=ORACLE_SET_ID,
+                       tier_pubkeys=TIER_PUBKEYS)
+        minted = eng.mint("vault-1", signed(twap_end=NOW - 300),
+                          stress_fired=False, breaker_active=False,
+                          now=NOW)
+        self.assertTrue(minted.applied)
+        plain_roll = autoroll.AutoRollKeeper(eng)
+        plain_roll.watch("vault-1")
+        flagged = plain_roll.step(
+            "vault-1", signed(TRIGGER, twap_end=NOW - 60),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertEqual(flagged.action,
+                         autoroll.ACTION_DUE_FLAGGED)
+        rolled = plain_roll.step(
+            "vault-1", signed(TRIGGER, twap_end=NOW - 120),
+            stress_fired=False, breaker_active=False, now=NOW)
+        self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
+        loaded = autoroll.AutoRollKeeper.from_dict(
+            copy.deepcopy(plain_roll.to_dict()))
+        self.assertEqual(loaded.to_dict(), plain_roll.to_dict())
+        # Plain insurance still rolls manually and reloads.
+        plain_insurance = insurance.InsuranceKeeper(engine.Engine())
+        open_vault(plain_insurance)
+        self.assertTrue(mint(plain_insurance).applied)
+        manual = plain_insurance.roll(
+            "vault-1", "vault-2",
+            signed(twap_end=MATURITY, now=MATURITY,
+                   ecb_date="2026-12-17"),
+            stress_fired=False, breaker_active=False, now=MATURITY)
+        self.assertTrue(manual.applied, manual.failures)
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(plain_insurance.to_dict()))
+        self.assertEqual(loaded.to_dict(),
+                         plain_insurance.to_dict())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -127,13 +127,15 @@
 # the per-holder pro-rata haircut allocation is not computed
 # -- only the uncovered total. The unallocated 50% of
 # mint/redeem fees awaits the open recipient-split decision.
-# There is no composition with router/autoroll yet (each
-# owns an engine; composing them is a later slice), no
-# unwatch-style removal, and minting/redeeming/rolling a
-# tracked vault by bypassing the keeper strands its payable
-# (the next keeper call raises, and the state no longer
-# loads). Signet/test design only: no mainnet, no token, no
-# real funds.
+# Composition with the auto-roll keeper exists only through
+# composed.py, which shares one engine between the two and
+# routes every auto-roll through this keeper's roll() so the
+# payable accrues and carries instead of stranding; there is
+# still no composition with the router, and no unwatch-style
+# removal. Minting/redeeming/rolling a tracked vault by
+# bypassing the keeper strands its payable (the next keeper
+# call raises, and the state no longer loads). Signet/test
+# design only: no mainnet, no token, no real funds.
 
 import copy
 import hashlib
