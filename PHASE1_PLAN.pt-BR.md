@@ -1305,6 +1305,79 @@ escala (verificado no `simulate.py`); só os valores mudam.
   amm/amm_lp/bound_amm/composed/router passam
   (18 + 19 + 15 + 10 + 12 + 12 + 14 = 100 testes) e
   `simulate.py` sai com 0.
+- Fase 2 depósito/saque de LP pela AMM bound
+  (2026-12-16): o limite nomeado "depósito/saque ainda não
+  expostos pelas camadas bound/router" se fecha na camada
+  bound, enquanto as rolagens WP6 na cadeia esperam o
+  vencimento de 2026-12-22 e as decisões de divisão de
+  taxas/A/faixa continuam com o dono. A camada bound é
+  onde as transições de LP vivem coerentemente: ela é dona
+  da pool e já registra no diário cada transição da pool
+  (gênese, recentragem, swap), o mesmo lugar onde vivem a
+  abertura da pool e a recentragem. `open()` aceita um
+  `genesis_lp_holder` opcional (padrão nenhum: as cotas de
+  gênese ficam travadas/sem dono exatamente como antes,
+  então os chamadores existentes -- router, composed --
+  não mudam nada; um titular inválido é recusado na
+  pré-checagem antes do registro, sem queimar a rodada), a
+  entrada de gênese bound agora registra o titular (nulo
+  quando travadas) e `genesis_shares`, e
+  `deposit(holder, base, quote)` / `withdraw(holder,
+  shares)` delegam à pool sem alteração, espelham a
+  entrada da pool no diário bound (os dois diários ficam
+  1:1, com `pool_journal_seq` nomeando a entrada da pool
+  consumida) e retornam um resultado nomeando essa
+  entrada; recusas levantam `BoundAmmError`, não mutam
+  nada e não registram nada, porque nenhuma rodada é
+  apresentada. A precificação do depósito usa o último
+  centro registrado, a única taxa que a camada tem; o
+  saque paga a fatia proporcional das reservas e nunca
+  taxas, que ficam sem destinação aguardando a decisão de
+  divisão de taxas; fechamento de pool / saída total do
+  último LP continua não desenhado e é recusado por
+  inteiro. O comportamento no breaker é decidido
+  explicitamente, não em silêncio: se os swaps pausam
+  durante um breaker continua sendo a questão não decidida
+  do dono e os swaps continuam no último centro
+  registrado, então nenhuma pausa de LP é inventada
+  também -- esta camada não guarda estado de breaker,
+  recusar o saque prenderia as reservas do LP atrás
+  exatamente do evento que torna a saída importante, e um
+  depósito só adiciona reservas precificadas no mesmo
+  centro em que os swaps negociam; se o dono pausar os
+  swaps depois, se as transições de LP pausam junto faz
+  parte dessa decisão. O router deliberadamente não expõe
+  depósito/saque: ele roteia swaps entre a pool e o
+  backstop de cunhagem/resgate, e uma transição de LP não
+  tem rota para escolher, pernas de cofre nem rodadas para
+  registrar, então uma entrada no router seria um segundo
+  registro de evidência da mesma transição; transições de
+  LP na pool bound entre swaps roteados já são
+  contabilizadas pela repetição de prefixo de diário do
+  router, que reconstrói a pool no momento da cotação de
+  cada swap (agora coberto por teste). A repetição em
+  `from_dict` recalcula cada alocação, cunhagem e
+  pagamento a partir das entradas registradas, de modo que
+  valores de LP forjados, titular/cotas de gênese
+  forjados ou um `pool_journal_seq` forjado falham ao
+  carregar mesmo com hashes recalculados; um diário bound
+  anterior a esta exposição, cuja entrada de gênese não
+  tem os campos de titular/cotas, não carrega mais (forma
+  estrita do escritor). Limites honestos: emulação em um
+  processo, sem rollup/token/fundos reais; taxas sem
+  destinação, sem fechamento de pool, gênese travada
+  quando nenhum titular é nomeado; o keeper composed
+  ainda não expõe transições de LP -- ele registra cada
+  transição de subsistema por fatia, então um
+  depósito/saque bound dentro de um sistema composed
+  falharia na repetição dele, fazendo da exposição de LP
+  no composed uma fatia posterior própria, não um desvio.
+  Resta: as decisões de divisão de taxas/A/faixa, e a
+  exposição de LP no composed. 21 novos testes de LP
+  bound; suítes amm/amm_lp/bound_amm/bound_amm_lp passam
+  (18 + 19 + 15 + 21 = 73 testes), suítes
+  router/composed/composed_router/engine passam
+  (54 testes), e `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

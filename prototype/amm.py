@@ -105,10 +105,12 @@
 # remains unbound. A and the CL range are
 # parameters, not adopted values; the fee-recipient split is
 # open, so fee balances stay unallocated and withdraw does
-# not pay fees; LP shares exist only in this layer (the
-# bound/router layers do not expose deposit/withdraw), with
-# no pool closure or last-LP full exit and locked genesis
-# shares when no genesis holder is named; the mint/redeem
+# not pay fees; LP deposit/withdraw are exposed through
+# bound_amm.py, the pool-owning layer (the router routes
+# swaps only and deliberately does not expose them, and the
+# composed keeper does not yet), with no pool closure or
+# last-LP full exit and locked genesis shares when no
+# genesis holder is named; the mint/redeem
 # backstop is wired in router.py, not here -- refusal is
 # where it takes over. The stableswap leg refuses only when
 # its output would drain the output reserve; short of that

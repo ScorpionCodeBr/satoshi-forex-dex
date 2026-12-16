@@ -1,0 +1,558 @@
+# Offline tests for LP deposit/withdraw exposed through the
+# bound AMM (bound_amm.py): genesis holder naming (or locked
+# genesis by default), deposit/withdraw delegating to the
+# pool and mirroring into the bound journal 1:1, atomic
+# refusals booking nothing, fees never paid out, no breaker
+# gate invented, forged amounts failing replay even with
+# hashes recomputed, and LP transitions between routed swaps
+# accounted for by the router's journal-prefix replay (the
+# router deliberately exposes no deposit/withdraw itself).
+#
+# Rounds are built and signed exactly as in test_bound_amm.py
+# (attestation_v2.build_round_v2 + oracle.sign_round under
+# the tier keys): no signing shortcut bypasses
+# attestation_v2 validation. Expected share/payout amounts
+# are recomputed here from the pre-transition reserves and
+# the booked centre with exact Fraction arithmetic, not
+# copied from the implementation's outputs.
+
+import copy
+import sys
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle"))
+
+import amm  # noqa: E402
+import attestation_v2  # noqa: E402
+import bound_amm  # noqa: E402
+import engine  # noqa: E402
+import oracle  # noqa: E402
+import router  # noqa: E402
+import stress_twap  # noqa: E402
+from bip340 import pubkey_from_secret  # noqa: E402
+
+NOW = 1_796_990_000
+ORACLE_SET_ID = "ab" * 32
+TIER_SECRETS = {"normal": (11).to_bytes(32, "big"),
+                "stress": (13).to_bytes(32, "big")}
+TIER_PUBKEYS = {t: pubkey_from_secret(s)
+                for t, s in TIER_SECRETS.items()}
+USER_KEY = bytes.fromhex(
+    "02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")
+HP_KEY = bytes.fromhex(
+    "02f9308a019258c31049344f85a89d5229b531c845836f99b08601f113bce036f9")
+
+USD = 100
+BASE = 90_000 * USD
+EUR_CENTS = 46_296_296   # 500,000 / 1.08 EUR, floored (test_amm.py)
+USD_CENTS = 50_000_000   # 500,000 USD
+TERMS = dict(cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
+             cl_range_bps=10, ss_base_cents=EUR_CENTS,
+             ss_quote_cents=USD_CENTS, ss_amplification=100)
+DEPOSIT = (1_000_000, 1_080_100)   # 10,000 EUR + ~equal USD value
+
+
+def selection(stress=False, breaker=False):
+    if stress and breaker:
+        return stress_twap.select_attested_price(
+            63_000 * USD, 44_100 * USD, 53_550 * USD, 4_646_250,
+            76_500 * USD)
+    if stress:
+        return stress_twap.select_attested_price(
+            BASE, 63_000 * USD, 76_500 * USD, 66_375 * USD, BASE)
+    return stress_twap.select_attested_price(
+        BASE, 92_000 * USD, 91_000 * USD, None,
+        70_000 * USD if breaker else BASE)
+
+
+def signed(sel=None, tier="normal", **overrides):
+    kwargs = dict(
+        selection=sel if sel is not None else selection(),
+        twap_end=NOW,
+        btc_usd_spot_prices={"coinbase": 90_010.0, "kraken": 89_990.0,
+                             "bitstamp": 90_000.0},
+        btc_eur_spot_prices={"coinbase": 83_340.0, "kraken": 83_330.0,
+                             "bitstamp": 83_333.33},
+        eur_usd_prices={"ecb": 1.0855, "kraken": 1.0800,
+                        "bitstamp": 1.0801},
+        ecb_date="2026-12-10", threshold_tier=tier,
+        oracle_set_id=ORACLE_SET_ID, now=NOW)
+    kwargs.update(overrides)
+    rnd, halts = attestation_v2.build_round_v2(**kwargs)
+    assert not halts, halts
+    return oracle.sign_round(rnd, TIER_SECRETS[tier])
+
+
+def signed_at_eur_usd_110():
+    return signed(
+        twap_end=NOW - 60,
+        btc_eur_spot_prices={"coinbase": 81_820.0, "kraken": 81_800.0,
+                             "bitstamp": 81_810.0},
+        eur_usd_prices={"ecb": 1.1055, "kraken": 1.1000,
+                        "bitstamp": 1.1001})
+
+
+def bound(base="EUR", quote="USD"):
+    return bound_amm.BoundAmm(
+        "pool-eur-usd", base, quote, oracle_set_id=ORACLE_SET_ID,
+        tier_pubkeys=TIER_PUBKEYS)
+
+
+def opened(holder="alice", base="EUR", quote="USD", terms=TERMS):
+    pool = bound(base, quote)
+    result = pool.open(signed(), stress_fired=False,
+                       breaker_active=False, now=NOW,
+                       genesis_lp_holder=holder, **terms)
+    assert result.applied, result.failures
+    return pool
+
+
+def value_quote_cents(pool, base_cents, quote_cents):
+    num, den = pool.oracle_rate
+    return Fraction(quote_cents) + Fraction(base_cents * num, den)
+
+
+def pool_value(pool):
+    return value_quote_cents(
+        pool,
+        pool.cl_reserves[pool.base_currency]
+        + pool.ss_reserves[pool.base_currency],
+        pool.cl_reserves[pool.quote_currency]
+        + pool.ss_reserves[pool.quote_currency])
+
+
+def expected_minted(pool, base_cents, quote_cents):
+    return int(pool.total_shares
+               * value_quote_cents(pool, base_cents, quote_cents)
+               / pool_value(pool))
+
+
+def expected_payout(pool, shares):
+    total = pool.total_shares
+    return tuple(
+        pool.cl_reserves[c] * shares // total
+        + pool.ss_reserves[c] * shares // total
+        for c in (pool.base_currency, pool.quote_currency))
+
+
+class BoundAmmLpTest(unittest.TestCase):
+    # -- genesis holder ------------------------------------------------
+
+    def test_genesis_holder_named_and_shares_recorded(self):
+        pool = bound()
+        result = pool.open(signed(), stress_fired=False,
+                           breaker_active=False, now=NOW,
+                           genesis_lp_holder="alice", **TERMS)
+        self.assertTrue(result.applied, result.failures)
+        expected = int(pool_value(pool))
+        self.assertEqual(pool.genesis_lp_holder, "alice")
+        self.assertEqual(pool.total_shares, expected)
+        self.assertEqual(pool.lp_shares("alice"), expected)
+        self.assertEqual(pool.locked_shares, 0)
+        self.assertEqual(pool.lp_holders, {"alice": expected})
+        self.assertEqual(result.entry["genesis_lp_holder"], "alice")
+        self.assertEqual(result.entry["genesis_shares"], expected)
+
+    def test_genesis_locked_by_default(self):
+        # Naming no holder keeps the pre-LP-exposure behaviour:
+        # genesis shares locked/unowned but counted, so a later
+        # deposit is priced against them and no one can
+        # withdraw them.
+        pool = opened(holder=None)
+        self.assertIsNone(pool.genesis_lp_holder)
+        self.assertEqual(pool.locked_shares, pool.total_shares)
+        self.assertEqual(pool.lp_holders, {})
+        self.assertIsNone(pool.journal[0]["genesis_lp_holder"])
+        minted = expected_minted(pool, *DEPOSIT)
+        result = pool.deposit("bob", *DEPOSIT)
+        self.assertEqual(result.shares_minted, minted)
+        payout = expected_payout(pool, minted)
+        withdrawn = pool.withdraw("bob", minted)
+        self.assertEqual(
+            (withdrawn.base_payout_cents,
+             withdrawn.quote_payout_cents), payout)
+        self.assertEqual(pool.lp_holders, {})
+        self.assertEqual(pool.locked_shares, pool.total_shares)
+
+    def test_bad_genesis_holder_refused_before_booking(self):
+        pool = bound()
+        genesis_round = signed()
+        for holder in ("", 123, True, 1.5):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                pool.open(genesis_round, stress_fired=False,
+                          breaker_active=False, now=NOW,
+                          genesis_lp_holder=holder, **TERMS)
+        # Nothing booked, pool unopened, and the same round
+        # still books once the terms are well-formed: the
+        # pre-check did not burn it.
+        self.assertFalse(pool.opened)
+        self.assertEqual(len(pool.booking_ledger), 1)  # pin only
+        result = pool.open(genesis_round, stress_fired=False,
+                           breaker_active=False, now=NOW,
+                           genesis_lp_holder="alice", **TERMS)
+        self.assertTrue(result.applied, result.failures)
+
+    # -- deposit / withdraw happy paths --------------------------------
+
+    def test_deposit_mirrors_into_bound_journal(self):
+        pool = opened()
+        bookings_before = len(pool.booking_ledger)
+        cl_before = dict(pool.cl_reserves)
+        ss_before = dict(pool.ss_reserves)
+        minted = expected_minted(pool, *DEPOSIT)
+        result = pool.deposit("bob", *DEPOSIT)
+        self.assertEqual(result.holder, "bob")
+        self.assertEqual(result.shares_minted, minted)
+        self.assertEqual(result.holder_shares, minted)
+        self.assertEqual(result.total_shares, pool.total_shares)
+        self.assertEqual(pool.lp_shares("bob"), minted)
+        # Reserves grow by exactly the deposit per currency,
+        # split across the sub-pools with legs summing exactly.
+        for currency, amount in zip(("EUR", "USD"), DEPOSIT):
+            self.assertEqual(
+                pool.cl_reserves[currency] - cl_before[currency]
+                + pool.ss_reserves[currency] - ss_before[currency],
+                amount)
+        entry = result.entry
+        self.assertEqual(entry["kind"], "deposit")
+        self.assertEqual(entry["seq"], result.journal_seq)
+        self.assertEqual(entry["pool_journal_seq"], entry["seq"])
+        self.assertEqual(entry["cl_base_deposit_cents"]
+                         + entry["ss_base_deposit_cents"], DEPOSIT[0])
+        self.assertEqual(entry["cl_quote_deposit_cents"]
+                         + entry["ss_quote_deposit_cents"],
+                         DEPOSIT[1])
+        self.assertEqual(pool.journal[-1], entry)
+        # No round was presented, so nothing booked.
+        self.assertEqual(len(pool.booking_ledger), bookings_before)
+
+    def test_withdraw_pays_exact_slice_and_burns(self):
+        pool = opened()
+        minted = pool.deposit("bob", *DEPOSIT).shares_minted
+        half = minted // 2
+        payout = expected_payout(pool, half)
+        result = pool.withdraw("bob", half)
+        self.assertEqual(
+            (result.base_payout_cents, result.quote_payout_cents),
+            payout)
+        self.assertEqual(result.holder_shares, minted - half)
+        self.assertEqual(pool.lp_shares("bob"), minted - half)
+        self.assertEqual(result.entry["kind"], "withdraw")
+        self.assertEqual(result.entry["pool_journal_seq"],
+                         result.entry["seq"])
+        # The depositor can exit fully; the genesis holder and
+        # her shares are untouched by his exit.
+        rest = pool.withdraw("bob", minted - half)
+        self.assertEqual(rest.holder_shares, 0)
+        self.assertNotIn("bob", pool.lp_holders)
+        self.assertEqual(pool.lp_shares("alice"),
+                         pool.total_shares)
+
+    def test_genesis_holder_partial_withdraw(self):
+        pool = opened()
+        shares = pool.total_shares // 10
+        payout = expected_payout(pool, shares)
+        result = pool.withdraw("alice", shares)
+        self.assertEqual(
+            (result.base_payout_cents, result.quote_payout_cents),
+            payout)
+        self.assertEqual(pool.locked_shares, 0)
+        self.assertGreater(pool.cl_reserves["EUR"], 0)
+        self.assertGreater(pool.ss_reserves["USD"], 0)
+
+    def test_inverse_pair_deposit_withdraw(self):
+        terms = dict(TERMS, cl_base_cents=USD_CENTS,
+                     cl_quote_cents=EUR_CENTS,
+                     ss_base_cents=USD_CENTS,
+                     ss_quote_cents=EUR_CENTS)
+        pool = opened(base="USD", quote="EUR", terms=terms)
+        deposit = (1_080_100, 1_000_000)
+        minted = expected_minted(pool, *deposit)
+        self.assertEqual(pool.deposit("bob", *deposit).shares_minted,
+                         minted)
+        payout = expected_payout(pool, minted)
+        result = pool.withdraw("bob", minted)
+        self.assertEqual(
+            (result.base_payout_cents, result.quote_payout_cents),
+            payout)
+
+    # -- refusals mutate and book nothing ------------------------------
+
+    def test_unopened_pool_refuses_lp_operations(self):
+        pool = bound()
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.deposit("bob", *DEPOSIT)
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.withdraw("bob", 100)
+        for read in (lambda: pool.total_shares,
+                     lambda: pool.locked_shares,
+                     lambda: pool.lp_holders,
+                     lambda: pool.genesis_lp_holder,
+                     lambda: pool.lp_shares("bob")):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                read()
+        self.assertEqual(len(pool.booking_ledger), 1)  # pin only
+        self.assertEqual(pool.journal, [])
+
+    def test_refusals_mutate_and_book_nothing(self):
+        pool = opened()
+        minted = pool.deposit("bob", *DEPOSIT).shares_minted
+        snapshot = copy.deepcopy(pool.to_dict())
+        attempts = [
+            lambda: pool.deposit("", *DEPOSIT),
+            lambda: pool.deposit(123, *DEPOSIT),
+            lambda: pool.deposit("bob", True, 100),
+            lambda: pool.deposit("bob", 1.5, 100),
+            lambda: pool.deposit("bob", -1, 100),
+            lambda: pool.deposit("bob", 100, -1),
+            lambda: pool.deposit("bob", 0, 0),
+            lambda: pool.withdraw("", 100),
+            lambda: pool.withdraw("mallory", 100),
+            lambda: pool.withdraw("bob", minted + 1),
+            lambda: pool.withdraw("bob", True),
+            lambda: pool.withdraw("bob", 0),
+            lambda: pool.withdraw("bob", -5),
+            lambda: pool.withdraw("bob", 1.5),
+            # Dust: one share pays zero from every reserve.
+            lambda: pool.withdraw("alice", 1),
+        ]
+        for attempt in attempts:
+            with self.assertRaises(bound_amm.BoundAmmError):
+                attempt()
+            self.assertEqual(pool.to_dict(), snapshot)
+
+    def test_last_lp_full_exit_refused(self):
+        # Pool closure / last-LP full exit is not designed:
+        # the sole holder withdrawing everything refuses whole.
+        pool = opened()
+        snapshot = copy.deepcopy(pool.to_dict())
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.withdraw("alice", pool.total_shares)
+        self.assertEqual(pool.to_dict(), snapshot)
+
+    # -- interaction with swaps, fees, recentre, breaker ---------------
+
+    def test_fees_stay_unallocated_across_lp_transitions(self):
+        pool = opened()
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        fees = pool.fee_balances
+        self.assertGreater(fees["USD"], 0)
+        minted = pool.deposit("bob", *DEPOSIT).shares_minted
+        payout = expected_payout(pool, minted)
+        result = pool.withdraw("bob", minted)
+        # Payout is exactly the reserve slice: no fee cents in
+        # it, and the fee balances did not move.
+        self.assertEqual(
+            (result.base_payout_cents, result.quote_payout_cents),
+            payout)
+        self.assertEqual(pool.fee_balances, fees)
+        self.assertEqual(result.entry["fee_base_cents"],
+                         fees["EUR"])
+        self.assertEqual(result.entry["fee_quote_cents"],
+                         fees["USD"])
+
+    def test_deposit_after_swap_priced_on_new_reserves(self):
+        pool = opened()
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        minted = expected_minted(pool, *DEPOSIT)
+        self.assertEqual(pool.deposit("bob", *DEPOSIT).shares_minted,
+                         minted)
+        # The enlarged pool still swaps, and the swap journals
+        # after the deposit in both journals.
+        applied = pool.swap(amm.QUOTE_TO_BASE, 1_100_000)
+        self.assertEqual(applied.entry["kind"], "swap")
+        self.assertEqual(
+            [e["kind"] for e in pool.journal],
+            ["genesis", "swap", "deposit", "swap"])
+
+    def test_recentre_between_deposit_and_withdraw(self):
+        pool = opened()
+        minted = pool.deposit("bob", *DEPOSIT).shares_minted
+        total_before = pool.total_shares
+        result = pool.recentre(signed_at_eur_usd_110(),
+                               stress_fired=False,
+                               breaker_active=False, now=NOW)
+        self.assertTrue(result.applied, result.failures)
+        # Re-centring moves reserves, never share counts.
+        self.assertEqual(pool.total_shares, total_before)
+        self.assertEqual(pool.lp_shares("bob"), minted)
+        payout = expected_payout(pool, minted)
+        withdrawn = pool.withdraw("bob", minted)
+        self.assertEqual(
+            (withdrawn.base_payout_cents,
+             withdrawn.quote_payout_cents), payout)
+
+    def test_lp_transitions_during_breaker_follow_swap_status_quo(self):
+        # Deliberate (bound_amm.py header): whether swaps pause
+        # during a breaker is the owner's undecided question,
+        # swaps continue at the last booked centre, and no LP
+        # pause is invented either -- a refused re-centring
+        # leaves the centre stale, and deposit/withdraw (like
+        # swaps) still apply at that centre rather than
+        # trapping LP reserves.
+        pool = opened()
+        rate_before = pool.oracle_rate
+        refused = pool.recentre(
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=True, now=NOW)
+        self.assertFalse(refused.applied)
+        self.assertEqual(pool.oracle_rate, rate_before)
+        minted = expected_minted(pool, *DEPOSIT)
+        self.assertEqual(pool.deposit("bob", *DEPOSIT).shares_minted,
+                         minted)
+        payout = expected_payout(pool, minted)
+        withdrawn = pool.withdraw("bob", minted)
+        self.assertEqual(
+            (withdrawn.base_payout_cents,
+             withdrawn.quote_payout_cents), payout)
+        applied = pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        self.assertGreater(applied.net_out_cents, 0)
+
+    # -- journal replay --------------------------------------------------
+
+    def exercised(self):
+        pool = opened()
+        pool.deposit("bob", *DEPOSIT)
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        pool.withdraw("bob", pool.lp_shares("bob") // 2)
+        pool.withdraw("alice", pool.total_shares // 20)
+        pool.recentre(signed_at_eur_usd_110(), stress_fired=False,
+                      breaker_active=False, now=NOW)
+        pool.deposit("carol", 500_000, 550_000)
+        return pool
+
+    def test_journals_stay_one_to_one(self):
+        pool = self.exercised()
+        state = pool.to_dict()
+        self.assertEqual(len(state["journal"]),
+                         len(state["amm"]["journal"]))
+        for entry in state["journal"]:
+            self.assertEqual(entry["pool_journal_seq"],
+                             entry["seq"])
+
+    def test_round_trip_and_loaded_pool_stays_usable(self):
+        pool = self.exercised()
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(pool.to_dict()))
+        self.assertEqual(loaded.to_dict(), pool.to_dict())
+        self.assertEqual(loaded.lp_holders, pool.lp_holders)
+        self.assertEqual(loaded.total_shares, pool.total_shares)
+        self.assertEqual(loaded.genesis_lp_holder, "alice")
+        minted = expected_minted(loaded, *DEPOSIT)
+        self.assertEqual(
+            loaded.deposit("dave", *DEPOSIT).shares_minted, minted)
+        reloaded = bound_amm.BoundAmm.from_dict(loaded.to_dict())
+        self.assertEqual(reloaded.to_dict(), loaded.to_dict())
+
+    def rechain(self, data):
+        prev = bound_amm.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = bound_amm._entry_hash(entry)
+            prev = entry["entry_hash"]
+        return data
+
+    def test_forged_lp_amounts_fail_load_even_rechained(self):
+        forgeries = [
+            (1, "shares_minted", 1),
+            (1, "cl_base_deposit_cents", 1),
+            (1, "holder_shares", 1),
+            (3, "base_payout_cents", 1),
+            (3, "cl_base_payout_cents", 1),
+            (3, "total_shares", -1),
+            (0, "genesis_shares", 1),
+            (1, "pool_journal_seq", 1),
+        ]
+        for index, field, delta in forgeries:
+            data = copy.deepcopy(self.exercised().to_dict())
+            data["journal"][index][field] += delta
+            with self.assertRaises(bound_amm.BoundAmmError,
+                                   msg=f"{field} forgery loaded"):
+                bound_amm.BoundAmm.from_dict(self.rechain(data))
+
+    def test_forged_genesis_holder_fails_load_even_rechained(self):
+        # Alice later withdraws genesis shares, so renaming
+        # the genesis holder breaks replay of her withdrawal.
+        data = copy.deepcopy(self.exercised().to_dict())
+        data["journal"][0]["genesis_lp_holder"] = "mallory"
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(self.rechain(data))
+
+    def test_old_genesis_without_holder_field_refused(self):
+        # Strict writer shape: a bound journal from before LP
+        # exposure, whose genesis entry has no holder/shares
+        # fields, does not load.
+        for field in ("genesis_lp_holder", "genesis_shares"):
+            data = copy.deepcopy(self.exercised().to_dict())
+            del data["journal"][0][field]
+            with self.assertRaises(bound_amm.BoundAmmError):
+                bound_amm.BoundAmm.from_dict(self.rechain(data))
+
+    def test_forged_pool_journal_lp_amount_fails_load(self):
+        # Forging inside the stored pool journal alone fails:
+        # it no longer equals the replayed pool.
+        data = copy.deepcopy(self.exercised().to_dict())
+        data["amm"]["journal"][1]["shares_minted"] += 1
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(data)
+
+    # -- router interaction ----------------------------------------------
+
+    def test_lp_transitions_between_routed_swaps_replay(self):
+        # The router routes swaps only (no deposit/withdraw on
+        # it, by design); LP transitions on the bound pool
+        # between routed swaps are accounted for by its
+        # journal-prefix replay.
+        self.assertFalse(hasattr(router.Router, "deposit"))
+        self.assertFalse(hasattr(router.Router, "withdraw"))
+        pool = opened()
+        eng = engine.Engine()
+        eng.open_vault("in-vault", currency="EUR",
+                       mint_cents=1_000_000, user_pubkey=USER_KEY,
+                       hp_pubkey=HP_KEY,
+                       oracle_set_id=ORACLE_SET_ID,
+                       tier_pubkeys=TIER_PUBKEYS)
+        minted = eng.mint("in-vault", signed(twap_end=NOW - 300),
+                          stress_fired=False, breaker_active=False,
+                          now=NOW)
+        self.assertTrue(minted.applied, minted.failures)
+        eng.open_vault("out-vault", currency="USD",
+                       mint_cents=1_070_000, user_pubkey=USER_KEY,
+                       hp_pubkey=HP_KEY,
+                       oracle_set_id=ORACLE_SET_ID,
+                       tier_pubkeys=TIER_PUBKEYS)
+        routed = router.Router(pool, eng)
+
+        def swap(twaps):
+            return routed.swap(
+                amm.BASE_TO_QUOTE, 1_000_000,
+                input_vault_id="in-vault",
+                output_vault_id="out-vault",
+                redeem_round=signed(twap_end=twaps[0]),
+                mint_round=signed(twap_end=twaps[1]),
+                stress_fired=False, breaker_active=False, now=NOW)
+
+        first = swap((NOW - 60, NOW - 120))
+        self.assertTrue(first.applied, first.failures)
+        self.assertEqual(first.route, router.ROUTE_AMM)
+        deposit = pool.deposit("bob", *DEPOSIT)
+        second = swap((NOW - 180, NOW - 240))
+        self.assertTrue(second.applied, second.failures)
+        self.assertEqual(second.route, router.ROUTE_AMM)
+        # The second swap's recorded bound prefix includes the
+        # deposit entry between the two routed swaps.
+        self.assertEqual(second.entry["bound_journal_len"],
+                         deposit.journal_seq + 1)
+        pool.withdraw("bob", deposit.shares_minted // 2)
+        loaded = router.Router.from_dict(
+            copy.deepcopy(routed.to_dict()))
+        self.assertEqual(loaded.to_dict(), routed.to_dict())
+        self.assertEqual(loaded.bound_amm.lp_holders,
+                         pool.lp_holders)
+
+
+if __name__ == "__main__":
+    unittest.main()

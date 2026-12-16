@@ -70,10 +70,37 @@
 # - Swaps delegate to the pool unchanged (atomic refusal is
 #   still the mint/redeem backstop handoff). The backstop is
 #   wired in router.py, not in this layer.
+# - LP deposit/withdraw are pool management, so they live in
+#   this layer -- the layer that owns the pool and already
+#   journals every pool transition (genesis, recentre, swap)
+#   -- exactly as pool opening and re-centring do. open()
+#   takes an optional genesis_lp_holder (default None: the
+#   genesis shares stay locked/unowned, amm.py semantics, so
+#   existing callers change nothing); deposit() and
+#   withdraw() delegate to the pool unchanged, mirror the
+#   pool entry into this journal, and raise BoundAmmError on
+#   refusal, mutating nothing (the swap pattern; there is no
+#   booking verdict to return because no round is presented).
+#   Deposit share pricing uses the last booked centre, the
+#   only rate this layer has; withdraw pays the proportional
+#   reserve slice and never fees, which stay unallocated
+#   pending the owner's fee-split decision. The router does
+#   not expose deposit/withdraw: it routes swaps between the
+#   pool and the mint/redeem backstop, and an LP transition
+#   has no route to choose, no vault legs and no rounds to
+#   book -- duplicating it into the router journal would be
+#   a second evidence record of the same transition. A
+#   deposit/withdraw on the bound pool between routed swaps
+#   is already accounted for by the router's replay, which
+#   rebuilds the bound pool from its journal prefix at each
+#   swap's quote time (router.py); pool closure / last-LP
+#   full exit stays undesigned in amm.py and here.
 #
 # The journal is self-contained evidence like engine.py's:
 # genesis and each recentre store the booking seq and round
-# hash they consumed plus every pool amount, swaps store every
+# hash they consumed plus every pool amount (genesis also
+# records the LP holder, null when locked, and the genesis
+# share count), swaps and LP deposit/withdraw store every
 # amount, and from_dict re-judges the booking ledger (its own
 # loader re-runs every booking evaluation), replays this
 # journal recomputing the rate from each consumed round and
@@ -99,13 +126,29 @@
 # whitepaper pauses minting and raises the settlement tier,
 # and says nothing about AMM swaps -- so no pause is invented
 # here; swaps continue at the last booked centre, which is
-# recorded as an open question, not a decision. The fee
-# recipient split, A/range values and the recentre
+# recorded as an open question, not a decision. Deposit and
+# withdraw follow the same status quo, deliberately: this
+# layer holds no breaker state (breaker_active is per-booking
+# context for rounds), so pausing LP transitions would mean
+# inventing a new gate and a new policy input the owner has
+# not decided, and refusing withdraw during a breaker would
+# trap LP reserves behind exactly the event that makes exit
+# matter, while a deposit only adds reserves priced at the
+# same last booked centre swaps already trade at. If the
+# owner later pauses swaps during a breaker, whether LP
+# transitions pause with them is part of that same decision
+# and must be revisited then; nothing here pre-decides it.
+# The fee recipient split, A/range values and the recentre
 # fees-exceed-cost guard remain open exactly as amm.py
-# states; none is decided here. LP shares exist in amm.py
-# but this layer does not expose deposit/withdraw, so a
-# bound pool's genesis shares stay locked. Signet/test design
-# only: no mainnet, no token, no real funds.
+# states; none is decided here, and fee balances stay
+# unallocated across deposit/withdraw. The composed keeper
+# (composed.py) does not expose LP transitions yet: it
+# journals every subsystem transition by slice, so a bound
+# deposit/withdraw inside a composed system would surface
+# in the next composed entry's bound slice and fail its
+# replay -- composed LP exposure is its own later slice,
+# not a bypass. Signet/test design only: no mainnet, no
+# token, no real funds.
 
 import copy
 import hashlib
@@ -135,6 +178,7 @@ _GENESIS_FIELDS = {"seq", "prev_hash", "kind", "pool_id",
                    "cl_base_cents", "cl_quote_cents",
                    "cl_range_bps", "ss_base_cents",
                    "ss_quote_cents", "ss_amplification",
+                   "genesis_lp_holder", "genesis_shares",
                    "pool_journal_seq", "entry_hash"}
 _RECENTRE_FIELDS = {"seq", "prev_hash", "kind", "booking_seq",
                     "round_hash", "old_rate_num", "old_rate_den",
@@ -151,8 +195,33 @@ _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "net_out_cents", "cl_base_cents", "cl_quote_cents",
                 "ss_base_cents", "ss_quote_cents", "fee_base_cents",
                 "fee_quote_cents", "pool_journal_seq", "entry_hash"}
+# Deposit/withdraw mirror the pool's entry fields (amm.py)
+# plus pool_journal_seq, exactly as swaps do.
+_DEPOSIT_FIELDS = {"seq", "prev_hash", "kind", "holder",
+                   "base_cents", "quote_cents",
+                   "cl_base_deposit_cents",
+                   "cl_quote_deposit_cents",
+                   "ss_base_deposit_cents",
+                   "ss_quote_deposit_cents", "shares_minted",
+                   "holder_shares", "total_shares",
+                   "cl_base_cents", "cl_quote_cents",
+                   "ss_base_cents", "ss_quote_cents",
+                   "fee_base_cents", "fee_quote_cents",
+                   "pool_journal_seq", "entry_hash"}
+_WITHDRAW_FIELDS = {"seq", "prev_hash", "kind", "holder",
+                    "shares", "cl_base_payout_cents",
+                    "cl_quote_payout_cents",
+                    "ss_base_payout_cents",
+                    "ss_quote_payout_cents", "base_payout_cents",
+                    "quote_payout_cents", "holder_shares",
+                    "total_shares", "cl_base_cents",
+                    "cl_quote_cents", "ss_base_cents",
+                    "ss_quote_cents", "fee_base_cents",
+                    "fee_quote_cents", "pool_journal_seq",
+                    "entry_hash"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "recentre": _RECENTRE_FIELDS,
-           "swap": _SWAP_FIELDS}
+           "swap": _SWAP_FIELDS, "deposit": _DEPOSIT_FIELDS,
+           "withdraw": _WITHDRAW_FIELDS}
 
 
 class BoundAmmError(Exception):
@@ -171,6 +240,38 @@ class BoundAmmResult:
     booking_seq: int
     journal_seq: int | None   # None when nothing was applied
     entry: dict | None        # journal entry when applied
+
+
+@dataclass(frozen=True)
+class DepositResult:
+    """One applied LP deposit: shares minted and this
+    layer's journal entry (refusals raise BoundAmmError and
+    mutate nothing, the swap pattern)."""
+
+    holder: str
+    base_cents: int
+    quote_cents: int
+    shares_minted: int
+    holder_shares: int
+    total_shares: int
+    journal_seq: int
+    entry: dict
+
+
+@dataclass(frozen=True)
+class WithdrawResult:
+    """One applied LP withdrawal: shares burned, the
+    proportional reserve payout (fees never included) and
+    this layer's journal entry."""
+
+    holder: str
+    shares: int
+    base_payout_cents: int
+    quote_payout_cents: int
+    holder_shares: int
+    total_shares: int
+    journal_seq: int
+    entry: dict
 
 
 def _canonical(obj):
@@ -297,15 +398,48 @@ class BoundAmm:
     def fee_balances(self):
         return self._require_pool("reading fees").fee_balances
 
+    @property
+    def genesis_lp_holder(self):
+        """Named genesis LP holder, or None when the genesis
+        shares are locked/unowned."""
+        return self._require_pool(
+            "reading LP shares").genesis_lp_holder
+
+    @property
+    def total_shares(self):
+        """All LP shares, locked genesis shares included."""
+        return self._require_pool("reading LP shares").total_shares
+
+    @property
+    def locked_shares(self):
+        """Genesis shares no one owns or can withdraw (zero
+        when a genesis holder was named)."""
+        return self._require_pool("reading LP shares").locked_shares
+
+    @property
+    def lp_holders(self):
+        """{holder: shares} for holders with a positive
+        balance; locked shares appear under no holder."""
+        return self._require_pool("reading LP shares").lp_holders
+
+    def lp_shares(self, holder):
+        """Shares held by holder (0 when unknown)."""
+        return self._require_pool(
+            "reading LP shares").lp_shares(holder)
+
     # -- genesis / re-centring -----------------------------------------
 
     def open(self, rnd, *, stress_fired, breaker_active, now,
              cl_base_cents, cl_quote_cents, cl_range_bps,
-             ss_base_cents, ss_quote_cents, ss_amplification):
+             ss_base_cents, ss_quote_cents, ss_amplification,
+             genesis_lp_holder=None):
         """Book the genesis amm_rate round; create the pool at
         the round's rate iff it books. Reserves, A and the CL
-        range are required with no defaults (header). A rejected
-        booking leaves the pool unopened and is recorded."""
+        range are required with no defaults (header); the
+        genesis LP holder is optional, and naming none leaves
+        the genesis shares locked/unowned (amm.py semantics).
+        A rejected booking leaves the pool unopened and is
+        recorded."""
         if self._pool is not None:
             raise BoundAmmError(
                 f"pool {self._pool_id!r} is already open; refusing "
@@ -315,7 +449,8 @@ class BoundAmm:
                  "cl_range_bps": cl_range_bps,
                  "ss_base_cents": ss_base_cents,
                  "ss_quote_cents": ss_quote_cents,
-                 "ss_amplification": ss_amplification}
+                 "ss_amplification": ss_amplification,
+                 "genesis_lp_holder": genesis_lp_holder}
         rate = _readable_rate(self._base_currency,
                               self._quote_currency, rnd)
         if rate is not None:
@@ -393,10 +528,58 @@ class BoundAmm:
                 min_amount_out_cents=min_amount_out_cents)
         except amm.AmmError as exc:
             raise BoundAmmError(str(exc)) from exc
-        entry = self._append_swap(priced)
+        entry = self._append_mirrored(priced.entry)
         return amm.SwapQuote(
             **{**priced.__dict__, "journal_seq": entry["seq"],
                "entry": copy.deepcopy(entry)})
+
+    # -- LP shares -------------------------------------------------------
+
+    def deposit(self, holder, base_cents, quote_cents):
+        """Deposit base/quote cents into the pool, minting LP
+        shares priced at the last booked centre (amm.py
+        allocation and pricing rules, delegated unchanged).
+        Returns a DepositResult naming this layer's journal
+        entry. Any refusal raises BoundAmmError and mutates
+        nothing -- no round is presented, so nothing books.
+        No breaker gate is invented here (header)."""
+        pool = self._require_pool("depositing into it")
+        try:
+            minted = pool.deposit(holder, base_cents, quote_cents)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        entry = self._append_mirrored(pool.journal[-1])
+        return DepositResult(
+            holder=holder, base_cents=base_cents,
+            quote_cents=quote_cents, shares_minted=minted,
+            holder_shares=entry["holder_shares"],
+            total_shares=entry["total_shares"],
+            journal_seq=entry["seq"],
+            entry=copy.deepcopy(entry))
+
+    def withdraw(self, holder, shares):
+        """Burn LP shares for the proportional slice of each
+        sub-pool's reserves, floored; fee balances are never
+        paid out and stay unallocated (header). Returns a
+        WithdrawResult naming this layer's journal entry.
+        Any refusal raises BoundAmmError and mutates nothing;
+        pool closure / last-LP full exit is not designed and
+        refuses in the pool. No breaker gate is invented
+        here (header)."""
+        pool = self._require_pool("withdrawing from it")
+        try:
+            payout = pool.withdraw(holder, shares)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        entry = self._append_mirrored(pool.journal[-1])
+        return WithdrawResult(
+            holder=holder, shares=shares,
+            base_payout_cents=payout[0],
+            quote_payout_cents=payout[1],
+            holder_shares=entry["holder_shares"],
+            total_shares=entry["total_shares"],
+            journal_seq=entry["seq"],
+            entry=copy.deepcopy(entry))
 
     # -- application (shared by live path and replay) -------------------
 
@@ -415,7 +598,8 @@ class BoundAmm:
             "booking_pin_seq": self._pin_seq,
             "booking_seq": booking_seq, "round_hash": round_hash,
             "oracle_rate_num": rate[0], "oracle_rate_den": rate[1],
-            **terms, "pool_journal_seq": pool_entry["seq"]})
+            **terms, "genesis_shares": pool_entry["genesis_shares"],
+            "pool_journal_seq": pool_entry["seq"]})
 
     def _apply_recentre(self, booking_seq, round_hash, rnd):
         rate = _rate_from_round(self._base_currency,
@@ -428,8 +612,12 @@ class BoundAmm:
             "round_hash": round_hash,
             "pool_journal_seq": pool_entry["seq"]})
 
-    def _append_swap(self, priced):
-        pool_entry = priced.entry
+    def _append_mirrored(self, pool_entry):
+        """Mirror one pool transition (swap, deposit or
+        withdraw) into this journal: the pool entry's amounts
+        verbatim plus the pool journal seq it consumed, so
+        the two journals stay 1:1 and replay recomputes every
+        amount from the pool."""
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
         return self._append({**body,
@@ -577,8 +765,12 @@ class BoundAmm:
                 self._load_genesis(entry, booked, consumed)
             elif entry["kind"] == "recentre":
                 self._load_recentre(entry, booked, consumed)
-            else:
+            elif entry["kind"] == "swap":
                 self._load_swap(entry)
+            elif entry["kind"] == "deposit":
+                self._load_deposit(entry)
+            else:
+                self._load_withdraw(entry)
         except (amm.AmmError, KeyError, TypeError) as exc:
             raise BoundAmmError(
                 f"stored {entry['kind']} does not replay: {exc}") \
@@ -612,7 +804,8 @@ class BoundAmm:
         rnd = self._consume(entry, booked, consumed)
         terms = {name: entry[name] for name in (
             "cl_base_cents", "cl_quote_cents", "cl_range_bps",
-            "ss_base_cents", "ss_quote_cents", "ss_amplification")}
+            "ss_base_cents", "ss_quote_cents", "ss_amplification",
+            "genesis_lp_holder")}
         self._apply_genesis(entry["booking_seq"],
                             entry["round_hash"], rnd, terms)
 
@@ -630,4 +823,18 @@ class BoundAmm:
         priced = self._pool.swap(
             entry["direction"], entry["amount_in_cents"],
             min_amount_out_cents=entry["min_amount_out_cents"])
-        self._append_swap(priced)
+        self._append_mirrored(priced.entry)
+
+    def _load_deposit(self, entry):
+        if self._pool is None:
+            raise BoundAmmError("stored deposit before any genesis")
+        self._pool.deposit(entry["holder"], entry["base_cents"],
+                           entry["quote_cents"])
+        self._append_mirrored(self._pool.journal[-1])
+
+    def _load_withdraw(self, entry):
+        if self._pool is None:
+            raise BoundAmmError(
+                "stored withdraw before any genesis")
+        self._pool.withdraw(entry["holder"], entry["shares"])
+        self._append_mirrored(self._pool.journal[-1])

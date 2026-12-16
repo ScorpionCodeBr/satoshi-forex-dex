@@ -1167,6 +1167,69 @@ sats). The payout math is scale-invariant (verified in
   amm/amm_lp/bound_amm/composed/router suites pass
   (18 + 19 + 15 + 10 + 12 + 12 + 14 = 100 tests) and
   `simulate.py` exits 0.
+- Phase 2 LP deposit/withdraw through the bound AMM
+  (2026-12-16): the named limit "deposit/withdraw not yet
+  exposed through bound/router layers" closes in the bound
+  layer, while WP6 on-chain rolls wait for the 2026-12-22
+  maturity and the fee-split/A/range decisions stay with
+  the owner. The bound layer is where LP transitions
+  coherently live: it owns the pool and already journals
+  every pool transition (genesis, recentre, swap), the same
+  place pool opening and re-centring live. `open()` takes
+  an optional `genesis_lp_holder` (default none: genesis
+  shares stay locked/unowned exactly as before, so existing
+  callers -- router, composed -- change nothing; a bad
+  holder refuses in the pre-check before booking, so no
+  round is burned), the bound genesis entry now records
+  the holder (null when locked) and `genesis_shares`, and
+  `deposit(holder, base, quote)` / `withdraw(holder,
+  shares)` delegate to the pool unchanged, mirror the pool
+  entry into the bound journal (the two journals stay 1:1,
+  `pool_journal_seq` naming the consumed pool entry) and
+  return a result naming that entry; refusals raise
+  `BoundAmmError`, mutate nothing and book nothing, because
+  no round is presented. Deposit pricing uses the last
+  booked centre, the only rate the layer has; withdraw pays
+  the proportional reserve slice and never fees, which stay
+  unallocated pending the fee-split decision; pool closure
+  / last-LP full exit stays undesigned and refuses whole.
+  Breaker behaviour is decided explicitly, not silently:
+  whether swaps pause during a breaker is still the
+  owner's undecided question and swaps continue at the
+  last booked centre, so no LP pause is invented either --
+  this layer holds no breaker state, refusing withdraw
+  would trap LP reserves behind exactly the event that
+  makes exit matter, and a deposit only adds reserves
+  priced at the same centre swaps trade at; if the owner
+  later pauses swaps, whether LP transitions pause with
+  them is part of that decision. The router deliberately
+  does not expose deposit/withdraw: it routes swaps
+  between the pool and the mint/redeem backstop, and an LP
+  transition has no route to choose, no vault legs and no
+  rounds to book, so a router entry would be a second
+  evidence record of the same transition; LP transitions
+  on the bound pool between routed swaps are already
+  accounted for by the router's journal-prefix replay,
+  which rebuilds the pool at each swap's quote time (now
+  covered by a test). `from_dict` replay recomputes every
+  allocation, mint and payout from the recorded inputs, so
+  forged LP amounts, a forged genesis holder/shares or a
+  forged `pool_journal_seq` fail to load even with hashes
+  recomputed; a bound journal from before this exposure,
+  whose genesis entry has no holder/shares fields, no
+  longer loads (strict writer shape). Honest limits:
+  one-process emulation, no rollup/token/real funds; fees
+  unallocated, no pool closure, locked genesis when no
+  holder is named; the composed keeper does not expose LP
+  transitions yet -- it journals every subsystem transition
+  by slice, so a bound deposit/withdraw inside a composed
+  system would fail its replay, making composed LP
+  exposure its own later slice, not a bypass. Remaining:
+  the fee-split/A/range decisions, and composed LP
+  exposure. 21 new bound-LP tests; amm/amm_lp/bound_amm/
+  bound_amm_lp suites pass (18 + 19 + 15 + 21 = 73 tests),
+  router/composed/composed_router/engine suites pass
+  (54 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
