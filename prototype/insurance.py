@@ -257,11 +257,14 @@
 # - Reporting is per currency: fund, in-kind balance,
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
-#   unallocated (with its outstanding decided-split
-#   allocation, claimable insurance slice, and claimable
+#   unallocated (with its cumulative credited half, its
+#   outstanding decided-split allocation, claimable and
+#   cumulative claimed insurance slice, and claimable
 #   and cumulative paid LP slice),
-#   HP-claimable and cumulative HP-paid sats,
-#   keeper-claimable and cumulative keeper-paid sats,
+#   HP-claimable, cumulative HP-credited and cumulative
+#   HP-paid sats,
+#   keeper-claimable, cumulative keeper-credited and
+#   cumulative keeper-paid sats,
 #   draw count, target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
 #   of supply value; the 5% target is 500 bps).
@@ -277,6 +280,16 @@
 #   in-kind conversion/coverage-counting policy, never
 #   used by any transition, claim, draw or target gate,
 #   and coverage_bps itself still excludes in-kind.
+#   The cumulative credited accessors
+#   (unallocated_credited_sats,
+#   unallocated_insurance_claimed_sats, hp_credited_sats,
+#   keeper_credited_sats) are likewise reporting only:
+#   they expose the replay-derived totals so conservation
+#   (credited == claimable + paid, and for the
+#   unallocated half credited == balance + insurance
+#   claimed + LP paid) is externally auditable without
+#   reading the raw balances dict; no transition, claim,
+#   draw or gate uses them.
 #
 # Pre-checks run BEFORE accruing or booking, mirroring
 # engine.py/autoroll.py, so a caller error leaves keeper
@@ -640,6 +653,18 @@ class InsuranceKeeper:
     def unallocated_sats(self, currency):
         return self._require_currency(currency)["unallocated_sats"]
 
+    def unallocated_credited_sats(self, currency):
+        """Cumulative unallocated half of mint/redeem fees
+        ever credited to the currency. Reporting only:
+        credited == unallocated_sats +
+        unallocated_insurance_claimed_sats +
+        unallocated_lp_paid_sats per currency, and the
+        decided split of this total is the cumulative
+        LP/insurance allocation (header). No transition,
+        claim, draw or gate uses this accessor."""
+        return self._require_currency(
+            currency)["unallocated_credited_sats"]
+
     def unallocated_insurance_claimable_sats(self, currency):
         """Insurance slice of the unallocated half not yet
         claimed into the fund (header): the decided split
@@ -651,6 +676,15 @@ class InsuranceKeeper:
             balances["unallocated_credited_sats"])
         return (allocation["insurance"]
                 - balances["unallocated_insurance_claimed_sats"])
+
+    def unallocated_insurance_claimed_sats(self, currency):
+        """Cumulative insurance slice of the unallocated
+        half claimed into the fund by
+        claim_unallocated_insurance; the cumulative
+        insurance allocation == claimable + claimed per
+        currency (header). Reporting only."""
+        return self._require_currency(
+            currency)["unallocated_insurance_claimed_sats"]
 
     def unallocated_lp_claimable_sats(self, currency):
         """LP slice of the unallocated half not yet claimed
@@ -704,6 +738,17 @@ class InsuranceKeeper:
         return self._require_currency(
             currency)["hp_claimable_sats"]
 
+    def hp_credited_sats(self, currency):
+        """Cumulative hedge-provider stability-fee
+        remainder ever credited to the currency.
+        Reporting only: credited == hp_claimable_sats +
+        hp_paid_sats per currency (header). Collective
+        total: individual hedge-provider attribution is
+        not modelled, and no transition, claim, draw or
+        gate uses this accessor."""
+        return self._require_currency(
+            currency)["hp_credited_sats"]
+
     def hp_paid_sats(self, currency):
         """Cumulative hedge-provider stability-fee
         remainder claimed out of accrual by
@@ -719,6 +764,17 @@ class InsuranceKeeper:
         still in accrual (header)."""
         return self._require_currency(
             currency)["keeper_claimable_sats"]
+
+    def keeper_credited_sats(self, currency):
+        """Cumulative roll-fee remainder ever credited to
+        the currency. Reporting only: credited ==
+        keeper_claimable_sats + keeper_paid_sats per
+        currency (header). Collective total: individual
+        keeper attribution is not modelled, and no
+        transition, claim, draw or gate uses this
+        accessor."""
+        return self._require_currency(
+            currency)["keeper_credited_sats"]
 
     def keeper_paid_sats(self, currency):
         """Cumulative roll-fee remainder claimed out of

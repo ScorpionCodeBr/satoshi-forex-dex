@@ -372,7 +372,19 @@ cents of the same currency, no price needed -- and
 the hypothetical `coverage_bps_including_in_kind`,
 mirrored by `composed.py` via `_report`; neither gates
 any transition, claim, draw or target, and
-`coverage_bps` still excludes in-kind). What remains
+`coverage_bps` still excludes in-kind). The cumulative
+credited totals behind those claims are now likewise
+public as reporting only (`insurance.py`
+`keeper_credited_sats`, `hp_credited_sats`,
+`unallocated_credited_sats` and
+`unallocated_insurance_claimed_sats`, mirrored by
+`composed.py` via `_report`: credited == claimable +
+paid per currency, and for the unallocated half
+credited == balance + insurance claimed + LP paid, so
+conservation is externally auditable without the raw
+balances dict; no transition, claim, draw or gate uses
+them, and no attribution, cadence or authorization is
+invented or implied). What remains
 named later slices: converting the
 in-kind cents into sats or
 counting them toward coverage/target (units differ, no

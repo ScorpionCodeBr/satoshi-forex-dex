@@ -402,6 +402,18 @@ moeda, nenhum preço necessário -- e o hipotético
 `composed.py` via `_report`; nenhum dos dois trava
 qualquer transição, claim, saque ou meta, e o
 `coverage_bps` continua excluindo o saldo em espécie).
+Os totais acumulados creditados por trás desses claims
+agora também são públicos só como reporting
+(`keeper_credited_sats`, `hp_credited_sats`,
+`unallocated_credited_sats` e
+`unallocated_insurance_claimed_sats` do `insurance.py`,
+espelhados pelo `composed.py` via `_report`: creditado
+== reivindicável + pago por moeda, e para a metade sem
+destinação creditado == saldo + seguro reivindicado +
+LP pago, então a conservação é auditável de fora sem o
+dict bruto de saldos; nenhuma transição, claim, saque
+ou trava os usa, e nenhuma atribuição, cadência ou
+autorização é inventada ou implicada).
 O que continua fatias nomeadas posteriores:
 converter os centavos em espécie
 para sats ou contá-los para cobertura/meta (as

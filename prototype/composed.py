@@ -877,12 +877,30 @@ class ComposedKeeper:
         return self._report(
             self._insurance.unallocated_split_sats, currency)
 
+    def unallocated_credited_sats(self, currency):
+        """Cumulative unallocated half of mint/redeem fees
+        ever credited to the currency (insurance.py).
+        Reporting only: credited == balance + insurance
+        claimed + LP paid."""
+        return self._report(
+            self._insurance.unallocated_credited_sats,
+            currency)
+
     def unallocated_insurance_claimable_sats(self, currency):
         """Insurance slice of the unallocated half not yet
         claimed into the fund (insurance.py)."""
         return self._report(
             self._insurance
             .unallocated_insurance_claimable_sats, currency)
+
+    def unallocated_insurance_claimed_sats(self, currency):
+        """Cumulative insurance slice of the unallocated
+        half claimed into the fund (insurance.py).
+        Reporting only: allocation == claimable +
+        claimed."""
+        return self._report(
+            self._insurance
+            .unallocated_insurance_claimed_sats, currency)
 
     def unallocated_lp_claimable_sats(self, currency):
         """LP slice of the unallocated half not yet
@@ -905,6 +923,13 @@ class ComposedKeeper:
         return self._report(
             self._insurance.keeper_claimable_sats, currency)
 
+    def keeper_credited_sats(self, currency):
+        """Cumulative roll-fee remainder ever credited to
+        the currency (insurance.py collective total).
+        Reporting only: credited == claimable + paid."""
+        return self._report(
+            self._insurance.keeper_credited_sats, currency)
+
     def keeper_paid_sats(self, currency):
         """Cumulative roll-fee remainder claimed out of
         accrual (insurance.py collective ledger)."""
@@ -916,6 +941,14 @@ class ComposedKeeper:
         still in accrual (insurance.py)."""
         return self._report(
             self._insurance.hp_claimable_sats, currency)
+
+    def hp_credited_sats(self, currency):
+        """Cumulative hedge-provider stability-fee
+        remainder ever credited to the currency
+        (insurance.py collective total). Reporting only:
+        credited == claimable + paid."""
+        return self._report(
+            self._insurance.hp_credited_sats, currency)
 
     def hp_paid_sats(self, currency):
         """Cumulative hedge-provider stability-fee

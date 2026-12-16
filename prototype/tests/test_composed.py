@@ -1352,5 +1352,125 @@ class ComposedInKindCoverageReportingTest(unittest.TestCase):
         self.assertEqual(keeper.to_dict(), before)
 
 
+class ComposedCreditedReportingTest(unittest.TestCase):
+    """keeper_credited_sats / hp_credited_sats /
+    unallocated_credited_sats /
+    unallocated_insurance_claimed_sats mirrored via
+    _report (composed.py; insurance.py header):
+    reporting only, gating nothing."""
+
+    ACCESSORS = ("keeper_credited_sats", "hp_credited_sats",
+                 "unallocated_credited_sats",
+                 "unallocated_insurance_claimed_sats")
+
+    def assert_mirrors(self, keeper):
+        for currency in ("USD", "EUR"):
+            for name in self.ACCESSORS:
+                self.assertEqual(
+                    getattr(keeper, name)(currency),
+                    getattr(keeper._insurance, name)(currency),
+                    msg=f"{name}({currency})")
+                self.assertEqual(
+                    getattr(keeper, name)(currency),
+                    keeper.balances(currency)[name],
+                    msg=f"{name}({currency})")
+
+    def test_mirrors_return_insurance_values(self):
+        # Mint + redeem: unallocated half credited by both
+        # fees, HP remainder credited at settlement.
+        keeper, _ = minted_watched()
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(keeper, name)("EUR"), 0,
+                             msg=name)
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 56)
+        self.assertEqual(keeper.hp_credited_sats("USD"), 0)
+        self.assertEqual(keeper.keeper_credited_sats("USD"),
+                         0)
+        redeem_at = NOW + 30 * DAY
+        redeemed = keeper.redeem(
+            "vault-1", signed_at(redeem_at),
+            stress_fired=False, breaker_active=False,
+            now=redeem_at)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 112)
+        self.assertGreater(keeper.hp_credited_sats("USD"), 0)
+        self.assertEqual(
+            keeper.hp_credited_sats("USD"),
+            keeper.hp_claimable_sats("USD")
+            + keeper.hp_paid_sats("USD"))
+        self.assert_mirrors(keeper)
+        # Claims do not move credited; the claimed
+        # insurance slice is reported cumulatively.
+        keeper.claim_unallocated_insurance("USD")
+        keeper.claim_unallocated_lp("USD")
+        keeper.claim_hp_fees("USD")
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 112)
+        self.assertEqual(
+            keeper.unallocated_insurance_claimed_sats("USD"),
+            23)
+        self.assertEqual(
+            keeper.unallocated_credited_sats("USD"),
+            keeper.unallocated_sats("USD")
+            + keeper.unallocated_insurance_claimed_sats(
+                "USD")
+            + keeper.unallocated_lp_paid_sats("USD"))
+        self.assertEqual(
+            keeper.hp_credited_sats("USD"),
+            keeper.hp_claimable_sats("USD")
+            + keeper.hp_paid_sats("USD"))
+        self.assert_mirrors(keeper)
+        # Journal round-trip preserves the reported values.
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        for name in self.ACCESSORS:
+            self.assertEqual(getattr(loaded, name)("USD"),
+                             getattr(keeper, name)("USD"),
+                             msg=name)
+        # Keeper remainder: credited by the charged
+        # auto-roll, unchanged by its claim.
+        rolled = ComposedKeeperFeeClaimTest.rolled_keeper()
+        share = rolled.keeper_claimable_sats("USD")
+        self.assertGreater(share, 0)
+        self.assertEqual(rolled.keeper_credited_sats("USD"),
+                         share)
+        self.assertEqual(
+            rolled.keeper_credited_sats("USD"),
+            rolled.keeper_claimable_sats("USD")
+            + rolled.keeper_paid_sats("USD"))
+        rolled.claim_keeper_fees("USD")
+        self.assertEqual(rolled.keeper_credited_sats("USD"),
+                         share)
+        self.assertEqual(
+            rolled.keeper_credited_sats("USD"),
+            rolled.keeper_claimable_sats("USD")
+            + rolled.keeper_paid_sats("USD"))
+        self.assert_mirrors(rolled)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(rolled.to_dict()))
+        self.assertEqual(loaded.to_dict(), rolled.to_dict())
+        self.assertEqual(loaded.keeper_credited_sats("USD"),
+                         share)
+        # Reporting mutates and journals nothing.
+        before = keeper.to_dict()
+        for name in self.ACCESSORS:
+            getattr(keeper, name)("USD")
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_bad_currency_raises_composed_error(self):
+        keeper, _ = minted_watched()
+        before = keeper.to_dict()
+        for currency in ("GBP", "usd", None, 123, True):
+            for name in self.ACCESSORS:
+                with self.assertRaises(
+                        composed.ComposedError,
+                        msg=f"{name}({currency!r})"):
+                    getattr(keeper, name)(currency)
+        self.assertEqual(keeper.to_dict(), before)
+
+
 if __name__ == "__main__":
     unittest.main()

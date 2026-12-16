@@ -1975,5 +1975,230 @@ class UnallocatedLpClaimTest(unittest.TestCase):
             insurance.InsuranceKeeper.from_dict(data)
 
 
+class CreditedReportingTest(unittest.TestCase):
+    """keeper_credited_sats / hp_credited_sats /
+    unallocated_credited_sats /
+    unallocated_insurance_claimed_sats: reporting-only
+    accessors over the replay-derived cumulative totals
+    (insurance.py header), so credited == claimable +
+    paid is externally auditable. No transition, claim,
+    draw or gate uses them."""
+
+    ACCESSORS = ("keeper_credited_sats", "hp_credited_sats",
+                 "unallocated_credited_sats",
+                 "unallocated_insurance_claimed_sats")
+
+    def test_zero_initially_and_bad_currency_raises(self):
+        keeper = make_keeper()
+        for currency in ("USD", "EUR"):
+            for name in self.ACCESSORS:
+                self.assertEqual(
+                    getattr(keeper, name)(currency), 0,
+                    msg=name)
+        before = keeper.to_dict()
+        journal_len = len(keeper.journal)
+        for currency in ("GBP", "usd", None, 123, True):
+            for name in self.ACCESSORS:
+                with self.assertRaises(
+                        insurance.InsuranceError,
+                        msg=f"{name}({currency!r})"):
+                    getattr(keeper, name)(currency)
+        # Reporting mutates and journals nothing.
+        self.assertEqual(keeper.to_dict(), before)
+        self.assertEqual(len(keeper.journal), journal_len)
+
+    def test_unallocated_credited_and_insurance_claimed(self):
+        # One mint credits 56 to the unallocated half
+        # (split lp 44 / insurance 12); the redeem at
+        # +30 days credits another 56 (cumulative 112,
+        # split lp 89 / insurance 23).
+        keeper, _ = minted_keeper()
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 56)
+        self.assertEqual(
+            keeper.unallocated_insurance_claimed_sats("USD"),
+            0)
+        redeemed = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 112)
+        # Conservation before any claim: credited is the
+        # balance, and each cumulative allocation is
+        # claimable + already claimed/paid.
+        self.assertEqual(
+            keeper.unallocated_credited_sats("USD"),
+            keeper.unallocated_sats("USD")
+            + keeper.unallocated_insurance_claimed_sats(
+                "USD")
+            + keeper.unallocated_lp_paid_sats("USD"))
+        self.assertEqual(
+            keeper.unallocated_insurance_claimable_sats(
+                "USD")
+            + keeper.unallocated_insurance_claimed_sats(
+                "USD"), 23)
+        self.assertEqual(
+            keeper.unallocated_lp_claimable_sats("USD")
+            + keeper.unallocated_lp_paid_sats("USD"), 89)
+        # Claims move slices out; credited does not move.
+        keeper.claim_unallocated_insurance("USD")
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 112)
+        self.assertEqual(
+            keeper.unallocated_insurance_claimed_sats("USD"),
+            23)
+        self.assertEqual(
+            keeper.unallocated_insurance_claimable_sats(
+                "USD")
+            + keeper.unallocated_insurance_claimed_sats(
+                "USD"), 23)
+        self.assertEqual(
+            keeper.unallocated_credited_sats("USD"),
+            keeper.unallocated_sats("USD")
+            + keeper.unallocated_insurance_claimed_sats(
+                "USD")
+            + keeper.unallocated_lp_paid_sats("USD"))
+        keeper.claim_unallocated_lp("USD")
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "USD"), 112)
+        self.assertEqual(keeper.unallocated_sats("USD"), 0)
+        self.assertEqual(
+            keeper.unallocated_credited_sats("USD"),
+            keeper.unallocated_sats("USD")
+            + keeper.unallocated_insurance_claimed_sats(
+                "USD")
+            + keeper.unallocated_lp_paid_sats("USD"))
+        # The other currency is untouched.
+        self.assertEqual(keeper.unallocated_credited_sats(
+            "EUR"), 0)
+        self.assertEqual(
+            keeper.unallocated_insurance_claimed_sats("EUR"),
+            0)
+
+    def test_keeper_credited_conserves_across_claims(self):
+        keeper, rolled = KeeperFeeClaimTest.rolled_keeper()
+        share = rolled.entry["roll_fee_keeper_sats"]
+        self.assertGreater(share, 0)
+        self.assertEqual(keeper.keeper_credited_sats("USD"),
+                         share)
+        self.assertEqual(
+            keeper.keeper_credited_sats("USD"),
+            keeper.keeper_claimable_sats("USD")
+            + keeper.keeper_paid_sats("USD"))
+        keeper.claim_keeper_fees("USD")
+        # The claim does not change credited.
+        self.assertEqual(keeper.keeper_credited_sats("USD"),
+                         share)
+        self.assertEqual(
+            keeper.keeper_credited_sats("USD"),
+            keeper.keeper_claimable_sats("USD")
+            + keeper.keeper_paid_sats("USD"))
+        # A second charged roll grows credited by exactly
+        # its remainder.
+        again_at = MATURITY + 7 * DAY
+        second_roll = keeper.roll(
+            "vault-2", "vault-3", signed_at(again_at),
+            stress_fired=False, breaker_active=False,
+            now=again_at)
+        self.assertTrue(second_roll.applied,
+                        second_roll.failures)
+        second_share = second_roll.entry[
+            "roll_fee_keeper_sats"]
+        self.assertGreater(second_share, 0)
+        self.assertEqual(keeper.keeper_credited_sats("USD"),
+                         share + second_share)
+        self.assertEqual(
+            keeper.keeper_credited_sats("USD"),
+            keeper.keeper_claimable_sats("USD")
+            + keeper.keeper_paid_sats("USD"))
+        self.assertEqual(keeper.keeper_credited_sats("EUR"),
+                         0)
+
+    def test_hp_credited_conserves_across_claims(self):
+        keeper = make_keeper()
+        open_vault(keeper, "vault-1")
+        open_vault(keeper, "vault-2")
+        self.assertTrue(mint(keeper, "vault-1").applied)
+        self.assertTrue(mint(keeper, "vault-2",
+                             twap_end=NOW - 360).applied)
+        # Accrual alone credits nobody: credited grows
+        # only when stability is actually paid at redeem.
+        self.assertEqual(keeper.hp_credited_sats("USD"), 0)
+        first_redeem = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        self.assertTrue(first_redeem.applied,
+                        first_redeem.failures)
+        first_share = first_redeem.entry["hp_claimable_sats"]
+        self.assertGreater(first_share, 0)
+        self.assertEqual(keeper.hp_credited_sats("USD"),
+                         first_share)
+        self.assertEqual(
+            keeper.hp_credited_sats("USD"),
+            keeper.hp_claimable_sats("USD")
+            + keeper.hp_paid_sats("USD"))
+        keeper.claim_hp_fees("USD")
+        # The claim does not change credited.
+        self.assertEqual(keeper.hp_credited_sats("USD"),
+                         first_share)
+        self.assertEqual(
+            keeper.hp_credited_sats("USD"),
+            keeper.hp_claimable_sats("USD")
+            + keeper.hp_paid_sats("USD"))
+        # A second settlement grows credited by exactly
+        # its remainder.
+        second_redeem = keeper.redeem(
+            "vault-2", signed_at(NOW + 31 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 31 * DAY)
+        self.assertTrue(second_redeem.applied,
+                        second_redeem.failures)
+        second_share = second_redeem.entry[
+            "hp_claimable_sats"]
+        self.assertGreater(second_share, 0)
+        self.assertEqual(keeper.hp_credited_sats("USD"),
+                         first_share + second_share)
+        self.assertEqual(
+            keeper.hp_credited_sats("USD"),
+            keeper.hp_claimable_sats("USD")
+            + keeper.hp_paid_sats("USD"))
+        self.assertEqual(keeper.hp_credited_sats("EUR"), 0)
+
+    def test_round_trip_preserves_credited_values(self):
+        # One keeper with every flow: mint (unallocated),
+        # charged roll (keeper), redeem of the successor
+        # (stability settlement to the HP remainder plus
+        # the redeem fee's unallocated half), then every
+        # claim.
+        keeper, rolled = KeeperFeeClaimTest.rolled_keeper()
+        redeemed = keeper.redeem(
+            "vault-2", signed_at(MATURITY + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=MATURITY + 30 * DAY)
+        self.assertTrue(redeemed.applied, redeemed.failures)
+        keeper.claim_unallocated_insurance("USD")
+        keeper.claim_unallocated_lp("USD")
+        keeper.claim_keeper_fees("USD")
+        keeper.claim_hp_fees("USD")
+        values = {name: getattr(keeper, name)("USD")
+                  for name in self.ACCESSORS}
+        for name, value in values.items():
+            self.assertGreater(value, 0, msg=name)
+            self.assertEqual(value,
+                             keeper.balances("USD")[name],
+                             msg=name)
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        for name, value in values.items():
+            self.assertEqual(getattr(loaded, name)("USD"),
+                             value, msg=name)
+            self.assertEqual(getattr(loaded, name)("EUR"), 0,
+                             msg=name)
+
+
 if __name__ == "__main__":
     unittest.main()

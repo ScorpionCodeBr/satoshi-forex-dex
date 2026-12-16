@@ -2055,6 +2055,55 @@ sats). The payout math is scale-invariant (verified in
   30 + 27 + 12 + 12 + 57 + 18 = 281 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 credited-total reporting (2026-12-16): the
+  cumulative credited totals behind the claim mechanisms
+  -- derived in replay for conservation, but until now
+  readable only through the raw `balances()` dict -- are
+  now public reporting-only accessors, while WP6
+  on-chain rolls wait for the 2026-12-22 maturity.
+  `insurance.py` gains `keeper_credited_sats(currency)`
+  and `hp_credited_sats(currency)` (credited ==
+  claimable + paid per currency, exact conservation,
+  unchanged by a claim), `unallocated_credited_sats
+  (currency)` (the cumulative unallocated half ever
+  credited; credited == unallocated balance + insurance
+  claimed + LP paid) and
+  `unallocated_insurance_claimed_sats(currency)` (the
+  cumulative insurance slice claimed into the fund;
+  cumulative insurance allocation == claimable +
+  claimed, mirroring the existing LP paid accessor);
+  `composed.py` mirrors all four via `_report`
+  (`ComposedError` on bad input), and unknown/malformed
+  currency raises exactly as the neighboring accessors.
+  Reporting only: no transition, claim, draw or gate
+  uses them, reporting mutates and journals nothing,
+  and no policy, attribution, cadence or authorization
+  is invented or implied. Honest limits unchanged: the
+  totals are collective per currency -- individual
+  keeper/hedge-provider/LP attribution, authorization
+  and cadence for the claims, the in-kind
+  conversion/coverage-counting policy and protocol
+  payout remain undecided/unspecified; decision 4
+  untouched; one-process emulation, no rollup/token/
+  real funds. Remaining: the breaker swap-pause
+  decision (owner, not delegated), the amm_rate
+  re-centring cadence and keeper pay, individual-keeper
+  attribution/authorization/cadence for the roll-fee
+  claim, individual hedge-provider
+  attribution/authorization/cadence for the stability
+  claim, individual-LP attribution/authorization/
+  cadence for the unallocated-half LP claim, the
+  in-kind conversion/coverage-counting policy, protocol
+  payout if a nonzero budget is decided,
+  insurance-claim keeper cadence/pay, and WP6 on-chain
+  rolls at the 2026-12-22 maturity. 7 new tests
+  (5 insurance, 2 composed); amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  32 + 27 + 12 + 12 + 62 + 18 = 288 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.
