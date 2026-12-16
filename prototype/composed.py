@@ -19,15 +19,18 @@
 # only-us-and-code rule, so none bypasses another:
 #
 # - mint, redeem, manual roll, accrue, draw,
-#   draw_in_kind, claim_unallocated_insurance and
-#   claim_keeper_fees go through the insurance keeper
-#   (fees routed, stability accrued, settled at redeem,
-#   carried at roll, in-kind cents drawn only in the
-#   same currency, the insurance slice of the
-#   unallocated mint/redeem half claimed into that
-#   currency's fund, and the accrued roll-fee keeper
+#   draw_in_kind, claim_unallocated_insurance,
+#   claim_keeper_fees and claim_hp_fees go through the
+#   insurance keeper (fees routed, stability accrued,
+#   settled at redeem, carried at roll, in-kind cents
+#   drawn only in the same currency, the insurance slice
+#   of the unallocated mint/redeem half claimed into that
+#   currency's fund, the accrued roll-fee keeper
 #   remainder claimed out of accrual into the collective
-#   keeper-paid ledger, exactly as insurance.py defines);
+#   keeper-paid ledger, and the accrued hedge-provider
+#   stability-fee remainder claimed out of accrual into
+#   the collective HP-paid ledger, exactly as
+#   insurance.py defines);
 # - watch, unwatch and step go through the auto-roll keeper
 #   (due flagging on the +-30% trigger or maturity,
 #   deterministic successor, exactly as autoroll.py
@@ -307,8 +310,14 @@
 # collective keeper-paid ledger but individual-keeper
 # attribution, authorization and cadence are not
 # designed (the accrual is pooled per currency and no
-# executing-keeper identity is recorded per roll), and
-# no pool closure,
+# executing-keeper identity is recorded per roll), the
+# hedge-provider stability-fee remainder is claimable
+# out of accrual (claim_hp_fees) into the collective
+# HP-paid ledger but individual hedge-provider
+# attribution, authorization and cadence are not
+# designed (the accrual is pooled per currency and no
+# individual hedge-provider identity is recorded per
+# vault or redeem), and no pool closure,
 # swap-pause-in-breaker rule, roll/keeper fee, premium
 # model or forward-points model is invented.
 # EUR/USD only, width frozen. Signet/test design only: no
@@ -383,6 +392,10 @@ _BASE_FIELDS = {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "keeper_claimable_balance_after",
         "keeper_paid_after", "entry_hash"} | _RANGES,
+    "claim_hp_fees": {
+        "seq", "prev_hash", "kind", "currency",
+        "amount_sats", "hp_claimable_balance_after",
+        "hp_paid_after", "entry_hash"} | _RANGES,
     "pool_open": {"seq", "prev_hash", "kind", "round_hash",
                   "now", "stress_fired", "breaker_active",
                   "cl_base_cents", "cl_quote_cents",
@@ -573,8 +586,8 @@ class ComposedKeeper:
     one engine (see header). Open vaults through
     keeper.engine, then mint, watch, unwatch, step,
     redeem, roll, accrue, draw, draw_in_kind,
-    claim_unallocated_insurance, claim_keeper_fees, swap
-    and the forward
+    claim_unallocated_insurance, claim_keeper_fees,
+    claim_hp_fees, swap and the forward
     operations through here so no keeper bypasses
     another."""
 
@@ -866,8 +879,17 @@ class ComposedKeeper:
             self._insurance.keeper_paid_sats, currency)
 
     def hp_claimable_sats(self, currency):
+        """Hedge-provider stability-fee remainder owed,
+        still in accrual (insurance.py)."""
         return self._report(
             self._insurance.hp_claimable_sats, currency)
+
+    def hp_paid_sats(self, currency):
+        """Cumulative hedge-provider stability-fee
+        remainder claimed out of accrual (insurance.py
+        collective ledger)."""
+        return self._report(
+            self._insurance.hp_paid_sats, currency)
 
     def draw_count(self, currency):
         return self._report(self._insurance.draw_count, currency)
@@ -1135,6 +1157,30 @@ class ComposedKeeper:
             "keeper_claimable_balance_after":
                 entry["keeper_claimable_balance_after"],
             "keeper_paid_after": entry["keeper_paid_after"]})
+        return entry
+
+    def claim_hp_fees(self, currency):
+        """Claim the accrued hedge-provider stability-fee
+        remainder for this currency out of accrual
+        (insurance.py claim_hp_fees), journaled here by
+        slice like draw. Refusals -- unknown currency, or
+        nothing claimable (no stability settlement yet, or
+        a second claim with no new settlement) -- raise
+        ComposedError and mutate and record nothing. The
+        caller receives nothing, so no caller
+        authorization, cadence or pay policy is invented;
+        individual hedge-provider attribution is not
+        modelled (insurance.py)."""
+        before = self._lens()
+        entry = self._call(
+            self._insurance.claim_hp_fees, currency)
+        self._append(before, {
+            "kind": "claim_hp_fees",
+            "currency": currency,
+            "amount_sats": entry["amount_sats"],
+            "hp_claimable_balance_after":
+                entry["hp_claimable_balance_after"],
+            "hp_paid_after": entry["hp_paid_after"]})
         return entry
 
     def open_pool(self, rnd, *, stress_fired, breaker_active,
@@ -2445,6 +2491,25 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored claim_keeper_fees does not match its "
                 "keeper fee claim")
+
+    def _check_claim_hp_fees(
+            self, entry, insurance_slice, autoroll_slice,
+            bookings, tracked, watched):
+        self._require_slice_kinds(
+            autoroll_slice, [], "claim_hp_fees")
+        self._require_slice_kinds(
+            insurance_slice, ["hp_fee_claim"],
+            "claim_hp_fees")
+        sub = insurance_slice[0]
+        if sub["currency"] != entry["currency"] \
+                or sub["amount_sats"] != entry["amount_sats"] \
+                or sub["hp_claimable_balance_after"] \
+                != entry["hp_claimable_balance_after"] \
+                or sub["hp_paid_after"] \
+                != entry["hp_paid_after"]:
+            raise ComposedError(
+                "stored claim_hp_fees does not match its "
+                "HP fee claim")
 
     def _check_pool_booking(self, entry, bound_bookings):
         seq = entry["booking_seq"]

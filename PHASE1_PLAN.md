@@ -1881,6 +1881,63 @@ sats). The payout math is scale-invariant (verified in
   22 + 27 + 12 + 12 + 39 + 18 = 255 tests) and
   `simulate.py` exits 0.
 
+- Phase 2 hedge-provider stability-fee claim
+  (2026-12-16): the hedge-provider remainder of the
+  paid stability fee (floor 20% to that currency's
+  insurance fund / remainder hedge provider) -- until
+  now accrual only (`hp_claimable_sats` grew at redeem
+  settlement and never moved) -- is now claimable out
+  of accrual, while WP6 on-chain rolls wait for the
+  2026-12-22 maturity. No new economics and no invented
+  identity, authorization, cadence or pay policy:
+  `insurance.py` `claim_hp_fees(currency)` moves exactly
+  the whole accrued remainder for that currency into
+  the cumulative `hp_paid_sats` ledger (claimable falls
+  to zero, credited == claimable + paid per currency,
+  exact conservation; `hp_credited_sats` is derived by
+  replay from the redeem routings, so old journals load
+  unchanged), the caller receives nothing and no amount
+  argument exists, so no partial claim is designed --
+  like `claim_keeper_fees`, the claim only moves sats
+  already allocated by the decided split.
+  Unknown-currency and zero-claimable claims (no
+  stability settlement yet, or a second claim with no
+  new settlement) refuse whole, mutating and journaling
+  nothing; a claim after more stability settlements
+  pays only the new increment. Claims journal as
+  `hp_fee_claim` entries replay recomputes, so a forged
+  amount/balance -- and a stored claim when nothing is
+  claimable -- fails even with hashes recomputed.
+  `composed.py` exposes `claim_hp_fees` journaled by
+  slice like `draw` (plus the `hp_paid_sats` accessor),
+  so a bypass claim directly on the insurance object
+  fails composed load. Honest limits: the accrual is
+  pooled per currency and no individual hedge-provider
+  identity is recorded per vault or redeem, so the paid
+  ledger is collective -- attributing it to individual
+  hedge providers, who may trigger the claim and on
+  what cadence remain unspecified and nothing here
+  invents them; the LP slice of the unallocated half
+  still has no payout (open objection) and the protocol
+  slice stays 0% decided with no mechanism; one-process
+  emulation, no rollup/token/real funds. Remaining: the
+  breaker swap-pause decision (owner, not delegated),
+  the amm_rate re-centring cadence and keeper pay,
+  individual-keeper attribution/authorization/cadence
+  for the roll-fee claim, individual hedge-provider
+  attribution/authorization/cadence for this claim, the
+  LP slice of the unallocated half, in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim
+  keeper cadence/pay, and WP6 on-chain rolls at the
+  2026-12-22 maturity. 9 new tests (6 insurance,
+  3 composed); amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params suites pass (18 + 23 + 19 + 17 + 34 + 14 +
+  25 + 27 + 12 + 12 + 45 + 18 = 264 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

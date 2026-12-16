@@ -2099,6 +2099,69 @@ escala (verificado no `simulate.py`); só os valores mudam.
   + 14 + 22 + 27 + 12 + 12 + 39 + 18 = 255 testes) e o
   `simulate.py` sai com 0.
 
+- Claim da taxa de estabilidade do hedge provider da
+  Fase 2 (2026-12-16): o resto do hedge provider da
+  taxa de estabilidade paga (piso de 20% para o fundo de
+  seguro daquela moeda / resto para o hedge provider)
+  -- até agora só accrual (`hp_claimable_sats` crescia
+  na liquidação do redeem e nunca se movia) -- agora
+  pode ser reivindicado para fora do accrual, enquanto
+  as rolagens WP6 na cadeia esperam o vencimento de
+  2026-12-22. Nenhuma economia nova e nenhuma
+  identidade, autorização, cadência ou política de
+  pagamento inventada: o `claim_hp_fees(currency)` do
+  `insurance.py` move exatamente todo o resto acumulado
+  daquela moeda para o livro-razão acumulado
+  `hp_paid_sats` (o reivindicável cai a zero, creditado
+  == reivindicável + pago por moeda, conservação exata;
+  `hp_credited_sats` é derivado pelo replay dos
+  roteamentos de redeem, então journals antigos
+  carregam sem mudanças), quem chama não recebe nada e
+  não existe argumento de valor, então nenhum claim
+  parcial é desenhado -- como no `claim_keeper_fees`, o
+  claim só move sats já alocados pela divisão decidida.
+  Claims de moeda desconhecida e com nada a reivindicar
+  (nenhuma liquidação de estabilidade ainda, ou um
+  segundo claim sem nova liquidação) recusam inteiros,
+  sem alterar nem registrar nada; um claim depois de
+  mais liquidações de estabilidade paga só o incremento
+  novo. Os claims são registrados como entradas
+  `hp_fee_claim` que o replay recalcula, então um
+  valor/saldo forjado -- e um claim gravado quando nada
+  há a reivindicar -- falha mesmo com hashes
+  recalculados. O `composed.py` expõe `claim_hp_fees`
+  registrado por fatia como o `draw` (além do acessor
+  `hp_paid_sats`), então um claim em bypass direto no
+  objeto do seguro falha na carga do composed. Limites
+  honestos: o accrual é agrupado por moeda e nenhuma
+  identidade individual do hedge provider é registrada
+  por cofre ou redeem, então o livro-razão de pagos é
+  coletivo -- atribuí-lo a hedge providers individuais,
+  quem pode disparar o claim e em que cadência
+  continuam não especificados e nada aqui os inventa; a
+  fatia do LP da metade sem destinação continua sem
+  pagamento (objeção em aberto) e a fatia do protocolo
+  continua 0% decidida, sem mecanismo; emulação em um
+  processo, sem rollup/token/dinheiro real. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada), a cadência de recentragem do amm_rate e
+  quem paga o keeper, a
+  atribuição/autorização/cadência por keeper individual
+  do claim da taxa de rolagem, a
+  atribuição/autorização/cadência por hedge provider
+  individual deste claim, a fatia do LP da metade sem
+  destinação, a política de conversão/contagem em
+  espécie para cobertura, o pagamento do protocolo se
+  um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de 2026-12-22.
+  9 novos testes (6 insurance, 3 composed); suítes
+  amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/
+  composed_forwards/insurance/pool_params passam
+  (18 + 23 + 19 + 17 + 34 + 14 + 25 + 27 + 12 + 12 + 45
+  + 18 = 264 testes) e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

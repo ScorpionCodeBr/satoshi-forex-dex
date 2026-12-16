@@ -340,6 +340,16 @@ claimable + paid, the caller receives nothing and no
 amount argument exists, so no partial claim, cadence or
 pay policy is invented; unknown-currency and
 zero-claimable claims refuse whole and a bypass claim
+fails composed replay). The hedge-provider remainder of
+the paid stability fee is now likewise claimable out
+of accrual (`insurance.py` `claim_hp_fees`, exposed by
+`composed.py` journaled by slice like `draw`: the
+whole accrued `hp_claimable_sats` for a currency moves
+into the cumulative `hp_paid_sats` ledger, credited ==
+claimable + paid, the caller receives nothing and no
+amount argument exists, so no partial claim, cadence or
+pay policy is invented; unknown-currency and
+zero-claimable claims refuse whole and a bypass claim
 fails composed replay). What remains named
 later slices: the LP slice of the unallocated half (still
 not paid out -- the recipient for flow that never used
@@ -355,7 +365,12 @@ and attributing the pooled keeper roll-fee accrual to
 individual keepers (no executing-keeper identity is
 recorded per roll, so the paid ledger is collective --
 authorization and cadence for that claim are likewise
-unspecified).
+unspecified); and attributing the pooled
+hedge-provider stability-fee accrual to individual
+hedge providers (no individual hedge-provider identity
+is recorded per vault or redeem, so the paid ledger is
+collective -- authorization and cadence for that claim
+are likewise unspecified).
 The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or

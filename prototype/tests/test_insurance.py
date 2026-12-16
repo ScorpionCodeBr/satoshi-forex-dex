@@ -1346,5 +1346,232 @@ class KeeperFeeClaimTest(unittest.TestCase):
             insurance.InsuranceKeeper.from_dict(data)
 
 
+
+class HpFeeClaimTest(unittest.TestCase):
+    """claim_hp_fees: the hedge-provider remainder of the
+    paid stability fee (floor 20% fund / remainder hedge
+    provider) moves out of accrual into the collective
+    HP-paid ledger (insurance.py header)."""
+
+    @staticmethod
+    def rechain(journal):
+        prev = insurance.GENESIS_PREV_HASH
+        for entry in journal:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = insurance._entry_hash(entry)
+            prev = entry["entry_hash"]
+
+    @staticmethod
+    def settled_keeper():
+        keeper, _ = minted_keeper()
+        result = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        assert result.applied, result.failures
+        return keeper, result
+
+    def test_claim_moves_exact_remainder_and_conserves(self):
+        keeper, redeemed = self.settled_keeper()
+        share = redeemed.entry["hp_claimable_sats"]
+        paid = redeemed.entry["stability_paid_sats"]
+        self.assertGreater(share, 0)
+        # The remainder after the floor-20% fund slice.
+        self.assertEqual(share, paid - paid // 5)
+        self.assertEqual(keeper.hp_claimable_sats("USD"),
+                         share)
+        self.assertEqual(keeper.hp_paid_sats("USD"), 0)
+        balances = keeper.balances("USD")
+        self.assertEqual(balances["hp_credited_sats"], share)
+        fund_before = keeper.fund_sats("USD")
+        unallocated_before = keeper.unallocated_sats("USD")
+        entry = keeper.claim_hp_fees("USD")
+        self.assertEqual(entry["kind"], "hp_fee_claim")
+        self.assertEqual(entry["amount_sats"], share)
+        self.assertEqual(
+            entry["hp_claimable_balance_after"], 0)
+        self.assertEqual(entry["hp_paid_after"], share)
+        self.assertEqual(keeper.hp_claimable_sats("USD"), 0)
+        self.assertEqual(keeper.hp_paid_sats("USD"), share)
+        # Conservation: credited == claimable + paid, and no
+        # other balance moves (fund, unallocated, keeper,
+        # EUR).
+        balances = keeper.balances("USD")
+        self.assertEqual(
+            balances["hp_credited_sats"],
+            keeper.hp_claimable_sats("USD")
+            + keeper.hp_paid_sats("USD"))
+        self.assertEqual(keeper.fund_sats("USD"), fund_before)
+        self.assertEqual(keeper.unallocated_sats("USD"),
+                         unallocated_before)
+        self.assertEqual(keeper.keeper_claimable_sats("USD"),
+                         0)
+        self.assertEqual(keeper.hp_claimable_sats("EUR"), 0)
+        self.assertEqual(keeper.hp_paid_sats("EUR"), 0)
+
+    def test_claim_after_more_settlements_pays_increment(self):
+        keeper = make_keeper()
+        open_vault(keeper, "vault-1")
+        open_vault(keeper, "vault-2")
+        self.assertTrue(mint(keeper, "vault-1").applied)
+        self.assertTrue(mint(keeper, "vault-2",
+                             twap_end=NOW - 360).applied)
+        first_redeem = keeper.redeem(
+            "vault-1", signed_at(NOW + 30 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 30 * DAY)
+        self.assertTrue(first_redeem.applied,
+                        first_redeem.failures)
+        first_share = first_redeem.entry["hp_claimable_sats"]
+        first = keeper.claim_hp_fees("USD")
+        self.assertEqual(first["amount_sats"], first_share)
+        # A second vault settling afterwards credits only
+        # its own remainder as new claimable.
+        second_redeem = keeper.redeem(
+            "vault-2", signed_at(NOW + 31 * DAY),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 31 * DAY)
+        self.assertTrue(second_redeem.applied,
+                        second_redeem.failures)
+        second_share = second_redeem.entry["hp_claimable_sats"]
+        self.assertGreater(second_share, 0)
+        self.assertEqual(keeper.hp_claimable_sats("USD"),
+                         second_share)
+        second = keeper.claim_hp_fees("USD")
+        self.assertEqual(second["amount_sats"], second_share)
+        self.assertEqual(second["hp_paid_after"],
+                         first_share + second_share)
+        self.assertEqual(keeper.hp_claimable_sats("USD"), 0)
+        balances = keeper.balances("USD")
+        self.assertEqual(balances["hp_credited_sats"],
+                         first_share + second_share)
+        # Journal claims sum to the cumulative paid.
+        self.assertEqual(
+            sum(e["amount_sats"] for e in keeper.journal
+                if e["kind"] == "hp_fee_claim"),
+            keeper.hp_paid_sats("USD"))
+
+    def test_claim_refusals_mutate_and_journal_nothing(self):
+        # No stability settlement: nothing claimable
+        # anywhere, and malformed currencies refuse the
+        # same way.
+        keeper = make_keeper()
+        before = keeper.to_dict()
+        for currency in ("USD", "EUR", "GBP", "usd", None, 123,
+                         True):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.claim_hp_fees(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        # Minted and accrued but never settled: accrual
+        # credits nobody, still zero claimable.
+        keeper, _ = minted_keeper()
+        keeper.accrue("vault-1", NOW + 30 * DAY)
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.claim_hp_fees("USD")
+        self.assertEqual(keeper.to_dict(), before)
+        # The other currency's zero claimable and unknown
+        # currencies refuse without touching this slice.
+        keeper, _ = self.settled_keeper()
+        before = keeper.to_dict()
+        for currency in ("EUR", "GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(currency)):
+                keeper.claim_hp_fees(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        for currency in ("GBP", None, 123):
+            with self.assertRaises(insurance.InsuranceError):
+                keeper.hp_paid_sats(currency)
+        # Second claim with no new settlement refuses whole.
+        keeper.claim_hp_fees("USD")
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.claim_hp_fees("USD")
+        self.assertEqual(keeper.to_dict(), before)
+
+    def test_round_trip_and_old_journal_loads_unchanged(self):
+        keeper, _ = self.settled_keeper()
+        keeper.claim_hp_fees("USD")
+        loaded = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.balances("USD"),
+                         keeper.balances("USD"))
+        self.assertEqual(loaded.hp_claimable_sats("USD"), 0)
+        self.assertGreater(loaded.hp_paid_sats("USD"), 0)
+        # A journal with no claim entry (pre-claim shape)
+        # loads unchanged; credited/claimable are derived
+        # by replay from the redeem routing.
+        old, redeemed = self.settled_keeper()
+        loaded_old = insurance.InsuranceKeeper.from_dict(
+            copy.deepcopy(old.to_dict()))
+        self.assertEqual(loaded_old.to_dict(), old.to_dict())
+        share = redeemed.entry["hp_claimable_sats"]
+        self.assertEqual(
+            loaded_old.hp_claimable_sats("USD"), share)
+        self.assertEqual(loaded_old.hp_paid_sats("USD"), 0)
+        self.assertEqual(
+            loaded_old.balances("USD")["hp_credited_sats"],
+            share)
+
+    def test_forged_claim_fails_load_even_rechained(self):
+        keeper, _ = self.settled_keeper()
+        keeper.claim_hp_fees("USD")
+        index = len(keeper.journal) - 1
+        for field, value in (
+                ("amount_sats", 1),
+                ("amount_sats", 0),
+                ("hp_claimable_balance_after", 1),
+                ("hp_paid_after", 1),
+                ("currency", "EUR")):
+            data = copy.deepcopy(keeper.to_dict())
+            if field == "amount_sats" and value == 1:
+                data["journal"][index][field] += 1
+            elif field == "hp_paid_after":
+                data["journal"][index][field] += 1
+            else:
+                data["journal"][index][field] = value
+            self.rechain(data["journal"])
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=field):
+                insurance.InsuranceKeeper.from_dict(data)
+        # Internally consistent forgery (amount and paid
+        # shifted together, hashes recomputed) still
+        # fails: replay recomputes the claimable balance.
+        data = copy.deepcopy(keeper.to_dict())
+        claim = data["journal"][index]
+        claim["amount_sats"] += 1
+        claim["hp_paid_after"] += 1
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
+    def test_stored_zero_claim_fails_load(self):
+        # A stored second claim with no new settlement,
+        # balances unchanged and hashes recomputed, is one
+        # no live keeper produced and fails replay.
+        keeper, _ = self.settled_keeper()
+        keeper.claim_hp_fees("USD")
+        data = copy.deepcopy(keeper.to_dict())
+        second = copy.deepcopy(data["journal"][-1])
+        second["seq"] = len(data["journal"])
+        second["amount_sats"] = 0
+        data["journal"].append(second)
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+        # Same with no stability settlement at all.
+        data = copy.deepcopy(make_keeper().to_dict())
+        data["journal"].append({
+            "seq": 0, "prev_hash": insurance.GENESIS_PREV_HASH,
+            "kind": "hp_fee_claim", "currency": "USD",
+            "amount_sats": 0,
+            "hp_claimable_balance_after": 0,
+            "hp_paid_after": 0, "entry_hash": "0" * 64})
+        self.rechain(data["journal"])
+        with self.assertRaises(insurance.InsuranceError):
+            insurance.InsuranceKeeper.from_dict(data)
+
 if __name__ == "__main__":
     unittest.main()

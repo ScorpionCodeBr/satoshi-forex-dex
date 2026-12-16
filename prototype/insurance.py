@@ -27,7 +27,11 @@
 #   is not specified anywhere, so none is invented here:
 #   rate_bps is a caller/governance input validated to
 #   [100, 800] with default 300 and recorded per accrual;
-#   no HP-liquidity metric is modelled.
+#   no HP-liquidity metric is modelled. Of the stability
+#   fee actually paid at redeem, floor 20% goes to that
+#   currency's fund and the remainder accrues per currency
+#   as hp_claimable_sats, claimable out of accrual by
+#   claim_hp_fees below.
 # - The other 50% of mint/redeem fees is allocated by the
 #   council decision of 2026-12-16, revised the same day
 #   (DECISIONS.md section 8), on the same split as the AMM
@@ -192,13 +196,35 @@
 #   attributing it to individual keepers, who may trigger
 #   the claim and on what cadence remain unspecified
 #   (honest limits) -- nothing here invents them.
+# - claim_hp_fees(currency) moves exactly the whole
+#   accrued hedge-provider remainder of the paid stability
+#   fee for that currency out of accrual:
+#   hp_claimable_sats falls to zero and hp_paid_sats
+#   (cumulative claimed) rises by the same sats, so
+#   credited == claimable + paid per currency, exact
+#   conservation. The caller receives nothing and no
+#   amount argument exists, so no partial claim, cadence
+#   or pay policy is invented: like claim_keeper_fees, the
+#   claim only moves sats already allocated by the
+#   decided split (floor 20% fund / remainder hedge
+#   provider, above). An unknown currency or a zero
+#   claimable (no stability settlement yet, or a second
+#   claim with no new settlement) refuses whole, mutating
+#   and journaling nothing. The accrual is pooled per
+#   currency and no individual hedge-provider identity is
+#   recorded per vault or redeem, so the paid ledger is
+#   collective: attributing it to individual hedge
+#   providers, who may trigger the claim and on what
+#   cadence remain unspecified (honest limits) -- nothing
+#   here invents them.
 # - Reporting is per currency: fund, in-kind balance,
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
 #   unallocated (with its outstanding decided-split
 #   allocation and claimable insurance slice),
-#   HP-claimable sats, keeper-claimable and cumulative
-#   keeper-paid sats, draw count, target_cents (floor 5%
+#   HP-claimable and cumulative HP-paid sats,
+#   keeper-claimable and cumulative keeper-paid sats,
+#   draw count, target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
 #   of supply value; the 5% target is 500 bps).
 #   coverage_bps takes price_cents as an explicit
@@ -225,7 +251,8 @@
 #
 # The journal is self-contained evidence like the engine's:
 # every fee routing, accrual, settlement, carry, draw,
-# unallocated-insurance claim and keeper-fee claim is
+# unallocated-insurance claim, keeper-fee claim and
+# HP-fee claim is
 # hash-chained with its amounts, balances after, and the
 # engine journal seq it consumed. from_dict loads the engine
 # strictly (its loader re-judges every booking and
@@ -273,6 +300,14 @@
 # keeper_paid_sats ledger, but the accrual is pooled per
 # currency and no executing-keeper identity is recorded
 # per roll, so paying individual keepers -- attribution,
+# authorization, cadence -- is not designed and nothing
+# here invents it; the caller receives nothing. The
+# hedge-provider stability-fee remainder is likewise
+# claimable out of accrual (claim_hp_fees above) into
+# the collective hp_paid_sats ledger, but the accrual is
+# pooled per currency and no individual hedge-provider
+# identity is recorded per vault or redeem, so paying
+# individual hedge providers -- attribution,
 # authorization, cadence -- is not designed and nothing
 # here invents it; the caller receives nothing.
 # Composition with the auto-roll keeper and the swap router
@@ -379,6 +414,10 @@ _KEEPER_FEE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "keeper_claimable_balance_after", "keeper_paid_after",
     "entry_hash"}
+_HP_FEE_CLAIM_FIELDS = {
+    "seq", "prev_hash", "kind", "currency", "amount_sats",
+    "hp_claimable_balance_after", "hp_paid_after",
+    "entry_hash"}
 _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "accrual": _ACCRUAL_FIELDS,
            "redeem": _REDEEM_FIELDS,
@@ -388,7 +427,8 @@ _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "in_kind_draw": _IN_KIND_DRAW_FIELDS,
            "unallocated_insurance_claim":
                _UNALLOCATED_INSURANCE_CLAIM_FIELDS,
-           "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS}
+           "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
+           "hp_fee_claim": _HP_FEE_CLAIM_FIELDS}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
              "roll_carry": "roll"}
@@ -474,6 +514,8 @@ class InsuranceKeeper:
         self._balances = {
             currency: {"fund_sats": 0, "unallocated_sats": 0,
                        "hp_claimable_sats": 0,
+                       "hp_credited_sats": 0,
+                       "hp_paid_sats": 0,
                        "keeper_claimable_sats": 0,
                        "keeper_credited_sats": 0,
                        "keeper_paid_sats": 0, "draws": 0,
@@ -569,7 +611,20 @@ class InsuranceKeeper:
                 "protocol": allocation["protocol"]}
 
     def hp_claimable_sats(self, currency):
-        return self._require_currency(currency)["hp_claimable_sats"]
+        """Hedge-provider stability-fee remainder owed,
+        still in accrual (header)."""
+        return self._require_currency(
+            currency)["hp_claimable_sats"]
+
+    def hp_paid_sats(self, currency):
+        """Cumulative hedge-provider stability-fee
+        remainder claimed out of accrual by
+        claim_hp_fees; credited == hp_claimable_sats +
+        hp_paid_sats per currency (header). Collective
+        ledger: individual hedge-provider attribution is
+        not modelled."""
+        return self._require_currency(
+            currency)["hp_paid_sats"]
 
     def keeper_claimable_sats(self, currency):
         """Roll-fee remainder owed to executing keepers,
@@ -812,6 +867,27 @@ class InsuranceKeeper:
         entry = self._apply_keeper_fee_claim(currency)
         return copy.deepcopy(entry)
 
+    def claim_hp_fees(self, currency):
+        """Move the whole accrued hedge-provider
+        stability-fee remainder for this currency out of
+        accrual (header): exactly hp_claimable_sats into
+        the cumulative hp_paid_sats ledger, sats on both
+        sides, the caller receives nothing and no amount
+        argument exists, so no partial claim, cadence, pay
+        policy or caller authorization is invented. An
+        unknown currency or a zero claimable (no stability
+        settlement yet, or a second claim with no new
+        settlement) raises InsuranceError mutating and
+        journaling nothing. Returns the journal entry."""
+        self._require_currency(currency)
+        if self.hp_claimable_sats(currency) == 0:
+            raise InsuranceError(
+                f"no hedge-provider stability-fee remainder "
+                f"is claimable for {currency}; refusing the "
+                "claim whole")
+        entry = self._apply_hp_fee_claim(currency)
+        return copy.deepcopy(entry)
+
     # -- application (shared by live path and replay) ----------------
 
     def _apply_mint_fee(self, engine_entry, currency):
@@ -899,6 +975,7 @@ class InsuranceKeeper:
         balances["unallocated_credited_sats"] += \
             fee - fund_from_fee
         balances["hp_claimable_sats"] += hp_claimable
+        balances["hp_credited_sats"] += hp_claimable
         balances["stability_unpaid_sats"] += payable - paid
         entry = self._append({
             "kind": "redeem", "vault_id": vault_id,
@@ -1073,6 +1150,25 @@ class InsuranceKeeper:
             "keeper_claimable_balance_after":
                 balances["keeper_claimable_sats"],
             "keeper_paid_after": balances["keeper_paid_sats"]})
+
+    def _apply_hp_fee_claim(self, currency):
+        balances = self._balances[currency]
+        amount = balances["hp_claimable_sats"]
+        if amount == 0:
+            # Shared by live path and replay: a stored claim
+            # when nothing is claimable is one no live
+            # keeper produced, even rechained.
+            raise InsuranceError(
+                f"no hedge-provider stability-fee remainder "
+                f"is claimable for {currency}")
+        balances["hp_claimable_sats"] = 0
+        balances["hp_paid_sats"] += amount
+        return self._append({
+            "kind": "hp_fee_claim", "currency": currency,
+            "amount_sats": amount,
+            "hp_claimable_balance_after":
+                balances["hp_claimable_sats"],
+            "hp_paid_after": balances["hp_paid_sats"]})
 
     # -- guards --------------------------------------------------------
 
@@ -1344,6 +1440,10 @@ class InsuranceKeeper:
         elif kind == "keeper_fee_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_keeper_fee_claim(
+                entry["currency"])
+        elif kind == "hp_fee_claim":
+            self._require_currency(entry["currency"])
+            rebuilt = self._apply_hp_fee_claim(
                 entry["currency"])
         elif kind == "draw":
             self._require_currency(entry["currency"])

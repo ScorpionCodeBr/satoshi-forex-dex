@@ -1030,5 +1030,125 @@ class ComposedKeeperFeeClaimTest(unittest.TestCase):
             composed.ComposedKeeper.from_dict(data)
 
 
+
+class ComposedHpFeeClaimTest(unittest.TestCase):
+    """claim_hp_fees journaled by slice like
+    claim_keeper_fees (composed.py; insurance.py header)."""
+
+    @staticmethod
+    def rechain(journal, module):
+        prev = module.GENESIS_PREV_HASH
+        for entry in journal:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = module._entry_hash(entry)
+            prev = entry["entry_hash"]
+
+    @staticmethod
+    def settled_keeper():
+        keeper, _ = minted_watched()
+        redeem_at = NOW + 30 * DAY
+        redeemed = keeper.redeem(
+            "vault-1", signed_at(redeem_at),
+            stress_fired=False, breaker_active=False,
+            now=redeem_at)
+        assert redeemed.applied, redeemed.failures
+        return keeper, redeemed
+
+    def test_claim_journaled_by_slice_and_replays(self):
+        keeper, redeemed = self.settled_keeper()
+        share = redeemed.entry["hp_claimable_sats"]
+        self.assertGreater(share, 0)
+        self.assertEqual(keeper.hp_claimable_sats("USD"),
+                         share)
+        self.assertEqual(keeper.hp_paid_sats("USD"), 0)
+        # A journal with no claim entry (the shape before
+        # this slice) loads unchanged.
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.hp_claimable_sats("USD"),
+                         share)
+        entry = keeper.claim_hp_fees("USD")
+        self.assertEqual(entry["kind"], "hp_fee_claim")
+        self.assertEqual(entry["amount_sats"], share)
+        composed_entry = keeper.journal[-1]
+        self.assertEqual(composed_entry["kind"],
+                         "claim_hp_fees")
+        self.assertEqual(composed_entry["currency"], "USD")
+        self.assertEqual(composed_entry["amount_sats"], share)
+        self.assertEqual(
+            composed_entry["hp_claimable_balance_after"], 0)
+        self.assertEqual(composed_entry["hp_paid_after"],
+                         share)
+        self.assertEqual(
+            composed_entry["insurance_len_after"]
+            - composed_entry["insurance_len_before"], 1)
+        self.assertEqual(
+            composed_entry["autoroll_len_after"],
+            composed_entry["autoroll_len_before"])
+        self.assertEqual(keeper.hp_claimable_sats("USD"), 0)
+        self.assertEqual(keeper.hp_paid_sats("USD"), share)
+        self.assertEqual(
+            keeper.hp_paid_sats("USD"),
+            keeper.balances("USD")["hp_paid_sats"])
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.hp_paid_sats("USD"), share)
+        # Refusals -- second claim, zero-claimable currency,
+        # unknown/malformed currency -- mutate and record
+        # nothing.
+        before = keeper.to_dict()
+        for currency in ("USD", "EUR", "GBP", None, 123, True):
+            with self.assertRaises(composed.ComposedError,
+                                   msg=repr(currency)):
+                keeper.claim_hp_fees(currency)
+            self.assertEqual(keeper.to_dict(), before)
+        for currency in ("GBP", None, 123):
+            with self.assertRaises(composed.ComposedError):
+                keeper.hp_paid_sats(currency)
+
+    def test_bypass_claim_fails_load(self):
+        keeper, _ = self.settled_keeper()
+        # Claim directly on the insurance object, bypassing
+        # the composed journal slice: the slice tiling no
+        # longer accounts for the insurance entry.
+        keeper._insurance.claim_hp_fees("USD")
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(
+                copy.deepcopy(keeper.to_dict()))
+
+    def test_forged_claim_fails_load_even_rechained(self):
+        keeper, _ = self.settled_keeper()
+        keeper.claim_hp_fees("USD")
+        # Forged composed amount/balances, hashes
+        # recomputed: they no longer match the insurance
+        # slice.
+        for field in ("amount_sats",
+                      "hp_claimable_balance_after",
+                      "hp_paid_after", "currency"):
+            data = copy.deepcopy(keeper.to_dict())
+            entry = next(
+                e for e in data["journal"]
+                if e["kind"] == "claim_hp_fees")
+            entry[field] = "EUR" if field == "currency" \
+                else entry[field] + 1
+            self.rechain(data["journal"], composed)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=field):
+                composed.ComposedKeeper.from_dict(data)
+        # Forged insurance claim amount with consistent
+        # paid balance and hashes recomputed: replay
+        # recomputes the claimable remainder and refuses.
+        data = copy.deepcopy(keeper.to_dict())
+        claim = next(
+            e for e in data["insurance"]["journal"]
+            if e["kind"] == "hp_fee_claim")
+        claim["amount_sats"] += 1
+        claim["hp_paid_after"] += 1
+        self.rechain(data["insurance"]["journal"], insurance)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
+
 if __name__ == "__main__":
     unittest.main()

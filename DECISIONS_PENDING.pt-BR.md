@@ -365,7 +365,19 @@ recebe nada e não existe argumento de valor, então
 nenhum claim parcial, cadência ou política de
 pagamento é inventado; claims de moeda desconhecida e
 com nada a reivindicar recusam inteiros e um claim em
-bypass falha no replay do composed). O que continua
+bypass falha no replay do composed). O resto do hedge
+provider da taxa de estabilidade paga agora também pode
+ser reivindicado para fora do accrual
+(`claim_hp_fees` do `insurance.py`, exposto pelo
+`composed.py` registrado por fatia como o `draw`: todo
+o `hp_claimable_sats` acumulado de uma moeda se move
+para o livro-razão acumulado `hp_paid_sats`, creditado
+== reivindicável + pago, quem chama não recebe nada e
+não existe argumento de valor, então nenhum claim
+parcial, cadência ou política de pagamento é inventado;
+claims de moeda desconhecida e com nada a reivindicar
+recusam inteiros e um claim em bypass falha no replay
+do composed). O que continua
 fatias nomeadas posteriores: a fatia do LP da metade sem
 destinação (continua sem pagamento -- o destinatário
 para fluxo que nunca usou a pool continua a objeção em
@@ -382,7 +394,12 @@ de rolagem do keeper a keepers individuais (nenhuma
 identidade do keeper que executou é registrada por
 rolagem, então o livro-razão de pagos é coletivo -- a
 autorização e a cadência desse claim também não estão
-especificadas). A janela do amm_rate agora está
+especificadas); e atribuir o accrual agrupado da taxa
+de estabilidade do hedge provider a hedge providers
+individuais (nenhuma identidade individual do hedge
+provider é registrada por cofre ou redeem, então o
+livro-razão de pagos é coletivo -- a autorização e a
+cadência desse claim também não estão especificadas). A janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito
 `amm_rate` no attestation_v2, em calma ou estresse,
