@@ -2495,6 +2495,56 @@ escala (verificado no `simulate.py`); só os valores mudam.
   composed_forwards/insurance/pool_params passam
   (308 testes) e o `simulate.py` sai com 0.
 
+- Atribuição individual de keeper da Fase 2
+  (2026-12-16): o accrual agrupado da taxa de rolagem do
+  keeper agora é atribuído por keeper que executou. A
+  rolagem do `insurance.py` e a rolagem/step do
+  `composed.py` recebem um `keeper_id` opcional (None
+  não atribuído -- toda entrada de journal anterior à
+  atribuição incluída, carregando inalterada -- ou uma
+  string não vazia registrada exatamente como dada; bool,
+  não-string, vazia ou só espaços recusa inteira antes
+  de qualquer accrual, registro ou journal; num step de
+  checagem a identidade é registrada e não usada, como a
+  taxa), a entrada `roll_carry` a registra com o saldo do
+  bucket depois, e o replay deriva buckets de
+  creditado/reivindicável/pago por (moeda, keeper) que
+  mais o não atribuído somam exatamente os totais
+  coletivos. `claim_keeper_fees(currency,
+  keeper_id=None)` reivindica um bucket inteiro para o
+  seu livro-razão de pagos; não nomear keeper reivindica
+  só o bucket não atribuído -- sem varredura coletiva do
+  accrual atribuído, então o comportamento anterior à
+  atribuição é preservado exatamente onde ele se
+  aplicava e os testes existentes passam sem modificação.
+  Quem chama não recebe nada, não existe argumento de
+  valor, e os accessors por keeper
+  (`keeper_*_sats_for`, `keeper_ids`) são espelhados pelo
+  `composed.py` via `_report`; as entradas de
+  rolagem/step/claim do composed registram a identidade
+  e o replay a confere contra a fatia do insurance no
+  mesmo formato (legado só contra legado), então uma
+  identidade ou valor forjado falha mesmo com hashes
+  recalculados e um claim em bypass falha no load do
+  composed. Limites honestos: a identidade é uma
+  afirmação não autenticada de quem chama -- quem pode
+  disparar o claim de um keeper, o que prova a
+  identidade e a cadência do claim continuam não
+  especificados, e rolagens registradas sem identidade
+  continuam não atribuídas. Resta: a cadência de
+  recentragem do amm_rate e quem paga o keeper, a
+  autorização/cadência do claim do keeper, a
+  atribuição/autorização/cadência individual dos claims
+  de hedge provider/LP sem destinação, a política de
+  conversão/contagem em espécie, o pagamento do
+  protocolo se um orçamento não zero for decidido, a
+  cadência/pagamento do keeper do claim de seguro e as
+  rolagens on-chain do WP6 no vencimento de 2026-12-22.
+  10 novos testes (keeper_attribution); suítes
+  insurance/composed/composed_lp/composed_router/
+  composed_forwards/autoroll/keeper_attribution passam
+  (188 testes) e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

@@ -361,17 +361,39 @@ um claim em bypass falha no replay do composed, e o
 claim não trava na meta de 5% -- reabrir a divisão na
 meta é governança). O resto do keeper da taxa de
 rolagem decidida de 1 bp agora também pode ser
-reivindicado para fora do accrual
-(`claim_keeper_fees` do `insurance.py`, exposto pelo
-`composed.py` registrado por fatia como o `draw`: todo
-o `keeper_claimable_sats` acumulado de uma moeda se
-move para o livro-razão acumulado `keeper_paid_sats`,
-creditado == reivindicável + pago, quem chama não
-recebe nada e não existe argumento de valor, então
-nenhum claim parcial, cadência ou política de
-pagamento é inventado; claims de moeda desconhecida e
-com nada a reivindicar recusam inteiros e um claim em
-bypass falha no replay do composed). O resto do hedge
+reivindicado para fora do accrual por keeper que
+executou (`claim_keeper_fees` do `insurance.py`,
+exposto pelo `composed.py` registrado por fatia como o
+`draw`: rolagem e step registram um `keeper_id`
+opcional -- None ou uma string não vazia, qualquer
+outra coisa recusando inteira antes de qualquer
+accrual, registro ou journal -- e o resto credita o
+bucket desse keeper, com nenhuma identidade (toda
+entrada de journal anterior à atribuição incluída,
+carregando inalterada) contando como não atribuído; um
+claim move todo o resto acumulado de um bucket para o
+seu livro-razão de pagos e para o `keeper_paid_sats`
+acumulado, creditado == reivindicável + pago por bucket
+e por moeda, os buckets mais o não atribuído somando
+exatamente os totais coletivos, e não nomear keeper
+reivindica só o bucket não atribuído -- não existe
+varredura coletiva do accrual atribuído, então o
+comportamento anterior à atribuição é preservado
+exatamente onde ele se aplicava. Quem chama não recebe
+nada e não existe argumento de valor, então nenhum
+claim parcial, cadência ou política de pagamento é
+inventado; claims de moeda desconhecida, identidade
+malformada e com nada a reivindicar recusam inteiros,
+uma identidade de keeper ou valor forjado falha no
+replay mesmo com hashes recalculados, e um claim em
+bypass falha no replay do composed. Creditado/
+reivindicável/pago por keeper e os ids de keeper
+conhecidos são accessors públicos de reporting
+(`keeper_*_sats_for`, `keeper_ids`, espelhados pelo
+`composed.py` via `_report`). A identidade é uma
+afirmação registrada de quem chama, não autenticada:
+quem pode disparar o claim de um keeper e o que prova
+a identidade continuam não especificados). O resto do hedge
 provider da taxa de estabilidade paga agora também pode
 ser reivindicado para fora do accrual
 (`claim_hp_fees` do `insurance.py`, exposto pelo
@@ -418,8 +440,8 @@ espelhados pelo `composed.py` via `_report`: creditado
 destinação creditado == saldo + seguro reivindicado +
 LP pago, então a conservação é auditável de fora sem o
 dict bruto de saldos; nenhuma transição, claim, saque
-ou trava os usa, e nenhuma atribuição, cadência ou
-autorização é inventada ou implicada). O histórico
+ou trava os usa, e nenhuma cadência ou autorização é
+inventada ou implicada). O histórico
 acumulado de shortfall do fundo por trás do
 `draw_count` agora também é público só como reporting
 (`drawn_sats`, `uncovered_sats` e
@@ -461,12 +483,13 @@ orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e
 pagamento do keeper, não especificados, como o keeper
-de recentragem); e atribuir o accrual agrupado da taxa
-de rolagem do keeper a keepers individuais (nenhuma
-identidade do keeper que executou é registrada por
-rolagem, então o livro-razão de pagos é coletivo -- a
-autorização e a cadência desse claim também não estão
-especificadas); e atribuir o accrual agrupado da taxa
+de recentragem); e autenticar a identidade do keeper que executou agora
+registrada por rolagem e autorizar o claim desse keeper
+(a identidade é uma afirmação de quem chama, rolagens
+registradas sem uma continuam não atribuídas e
+reivindicáveis só como tal, e a autorização e a
+cadência desse claim também não estão especificadas); e
+atribuir o accrual agrupado da taxa
 de estabilidade do hedge provider a hedge providers
 individuais (nenhuma identidade individual do hedge
 provider é registrada por cofre ou redeem, então o

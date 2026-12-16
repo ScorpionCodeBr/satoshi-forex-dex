@@ -337,16 +337,35 @@ refuse whole, a bypass claim fails composed replay, and
 the claim does not gate on the 5% target -- reopening
 the split at the target is governance). The keeper
 remainder of the decided 1 bp roll fee is now likewise
-claimable out of accrual (`insurance.py`
-`claim_keeper_fees`, exposed by `composed.py` journaled
-by slice like `draw`: the whole accrued
-`keeper_claimable_sats` for a currency moves into the
-cumulative `keeper_paid_sats` ledger, credited ==
-claimable + paid, the caller receives nothing and no
-amount argument exists, so no partial claim, cadence or
-pay policy is invented; unknown-currency and
-zero-claimable claims refuse whole and a bypass claim
-fails composed replay). The hedge-provider remainder of
+claimable out of accrual per executing keeper
+(`insurance.py` `claim_keeper_fees`, exposed by
+`composed.py` journaled by slice like `draw`: roll and
+step record an optional `keeper_id` -- None or a
+non-empty string, anything else refusing whole before
+anything accrues, books or journals -- and the
+remainder credits that keeper's bucket, with no
+identity (every pre-attribution journal entry included,
+loading unchanged) counting as unattributed; a claim
+moves one bucket's whole accrued remainder into its
+paid ledger and the cumulative `keeper_paid_sats`,
+credited == claimable + paid per bucket and per
+currency, the buckets plus unattributed summing exactly
+to the collective totals, and naming no keeper claims
+only the unattributed bucket -- there is no collective
+sweep of attributed accrual, so the pre-attribution
+behaviour is preserved exactly where it applied. The
+caller receives nothing and no amount argument exists,
+so no partial claim, cadence or pay policy is invented;
+unknown-currency, malformed-identity and zero-claimable
+claims refuse whole, a forged keeper identity or amount
+fails replay even rechained, and a bypass claim fails
+composed replay. Per-keeper credited/claimable/paid and
+the known keeper ids are public reporting accessors
+(`keeper_*_sats_for`, `keeper_ids`, mirrored by
+`composed.py` via `_report`). The identity is a recorded
+caller assertion, not an authenticated one: who may
+trigger a keeper's claim and what proves the identity
+remain unspecified). The hedge-provider remainder of
 the paid stability fee is now likewise claimable out
 of accrual (`insurance.py` `claim_hp_fees`, exposed by
 `composed.py` journaled by slice like `draw`: the
@@ -389,8 +408,8 @@ paid per currency, and for the unallocated half
 credited == balance + insurance claimed + LP paid, so
 conservation is externally auditable without the raw
 balances dict; no transition, claim, draw or gate uses
-them, and no attribution, cadence or authorization is
-invented or implied). The fund's cumulative shortfall
+them, and no cadence or authorization is invented or
+implied). The fund's cumulative shortfall
 history behind `draw_count` is now likewise public as
 reporting only (`insurance.py` `drawn_sats`,
 `uncovered_sats` and `stability_unpaid_sats`, mirrored
@@ -429,11 +448,12 @@ only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper
 cadence and pay, unspecified, like the recentre keeper);
-and attributing the pooled keeper roll-fee accrual to
-individual keepers (no executing-keeper identity is
-recorded per roll, so the paid ledger is collective --
-authorization and cadence for that claim are likewise
-unspecified); and attributing the pooled
+and authenticating the executing-keeper identity now
+recorded per roll and authorizing that keeper's claim
+(the identity is a caller assertion, rolls recorded
+without one stay unattributed and claimable only as
+such, and authorization and cadence for that claim are
+likewise unspecified); and attributing the pooled
 hedge-provider stability-fee accrual to individual
 hedge providers (no individual hedge-provider identity
 is recorded per vault or redeem, so the paid ledger is

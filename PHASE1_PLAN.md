@@ -2240,6 +2240,51 @@ sats). The payout math is scale-invariant (verified in
   pool_params suites pass (308 tests) and `simulate.py`
   exits 0.
 
+- Phase 2 individual keeper attribution (2026-12-16):
+  the pooled keeper roll-fee accrual is now attributed
+  per executing keeper. `insurance.py` roll and
+  `composed.py` roll/step take an optional `keeper_id`
+  (None unattributed -- every pre-attribution journal
+  entry included, loading unchanged -- or a non-empty
+  string recorded exactly as given; bool, non-string,
+  empty or whitespace-only refuses whole before anything
+  accrues, books or journals; on a check step the
+  identity is recorded and unused, like the rate), the
+  `roll_carry` entry records it with the bucket balance
+  after, and replay derives per-(currency, keeper)
+  credited/claimable/paid buckets that plus unattributed
+  sum exactly to the collective totals.
+  `claim_keeper_fees(currency, keeper_id=None)` claims
+  one bucket whole into its paid ledger; naming no
+  keeper claims only the unattributed bucket -- no
+  collective sweep of attributed accrual, so the
+  pre-attribution behaviour is preserved exactly where
+  it applied and existing tests pass unmodified. The
+  caller receives nothing, no amount argument exists,
+  and per-keeper accessors (`keeper_*_sats_for`,
+  `keeper_ids`) are mirrored by `composed.py` via
+  `_report`; the composed roll/step/claim entries record
+  the identity and replay cross-checks it against the
+  insurance slice in the same shape (legacy only against
+  legacy), so a forged identity or amount fails even
+  rechained and a bypass claim fails composed load.
+  Honest limits: the identity is an unauthenticated
+  caller assertion -- who may trigger a keeper's claim,
+  what proves the identity, and the claim cadence remain
+  unspecified, and rolls recorded without an identity
+  stay unattributed. Remaining: the amm_rate
+  re-centring cadence and keeper pay, keeper-claim
+  authorization/cadence, individual
+  attribution/authorization/cadence for the
+  hedge-provider/unallocated-LP claims, the in-kind
+  conversion/coverage-counting policy, protocol payout
+  if a nonzero budget is decided, insurance-claim keeper
+  cadence/pay, and WP6 on-chain rolls at the 2026-12-22
+  maturity. 10 new tests (keeper_attribution);
+  insurance/composed/composed_lp/composed_router/
+  composed_forwards/autoroll/keeper_attribution suites
+  pass (188 tests) and `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

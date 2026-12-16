@@ -29,7 +29,10 @@
 #   currency's fund, the LP slice of that half claimed
 #   out of accrual into the collective LP-paid ledger,
 #   the accrued roll-fee keeper remainder claimed out
-#   of accrual into the collective keeper-paid ledger,
+#   of accrual into the executing keeper's paid bucket
+#   (roll/step record the optional keeper_id; a claim
+#   naming no keeper claims only the unattributed
+#   bucket, exactly as insurance.py defines),
 #   and the accrued hedge-provider stability-fee
 #   remainder claimed out of accrual into the collective
 #   HP-paid ledger, exactly as insurance.py defines);
@@ -176,7 +179,14 @@
 # auto-roll, which is the caller's responsibility; no
 # cadence or policy is invented here.
 #
-# No policy is invented. The stability rate is the same
+# No policy is invented. The executing keeper's identity
+# is the same kind of explicit caller input: roll() and
+# step() take an optional keeper_id (None unattributed,
+# recorded on the composed entry and, when a roll
+# applies, in the insurance roll_carry it must match on
+# replay; unused on a check step, like the recorded
+# rate), and claim_keeper_fees takes the bucket to claim.
+# The stability rate is the same
 # explicit caller/governance input insurance.py validates
 # to [100, 800] bps with its decided default of 300; step()
 # takes it and records it, and a check step (not due) or a
@@ -315,10 +325,12 @@
 # insurance claim in production (keeper cadence and
 # pay) is unspecified, the keeper roll-fee remainder is
 # claimable out of accrual (claim_keeper_fees) into the
-# collective keeper-paid ledger but individual-keeper
-# attribution, authorization and cadence are not
-# designed (the accrual is pooled per currency and no
-# executing-keeper identity is recorded per roll), the
+# executing keeper's paid bucket when roll/step recorded
+# a keeper_id (the unattributed bucket otherwise, with
+# no collective sweep of attributed accrual), but the
+# identity is an unauthenticated caller assertion and
+# authorization and cadence for the claim are not
+# designed, the
 # hedge-provider stability-fee remainder is claimable
 # out of accrual (claim_hp_fees) into the collective
 # HP-paid ledger but individual hedge-provider
@@ -381,7 +393,7 @@ _BASE_FIELDS = {
              "successor_vault_id", "watched_vault_id_after",
              "generation_after", "action", "due_after",
              "round_hash", "booking_seq", "engine_journal_seq",
-             "failures", "now", "rate_bps",
+             "failures", "now", "rate_bps", "keeper_id",
              "payable_carried_sats", "entry_hash"} | _RANGES,
     "redeem": {"seq", "prev_hash", "kind", "vault_id",
                "round_hash", "booking_seq", "applied",
@@ -391,7 +403,7 @@ _BASE_FIELDS = {
     "roll": {"seq", "prev_hash", "kind", "vault_id",
              "successor_vault_id", "round_hash", "booking_seq",
              "applied", "failures", "engine_journal_seq", "now",
-             "rate_bps", "payable_carried_sats",
+             "rate_bps", "keeper_id", "payable_carried_sats",
              "entry_hash"} | _RANGES,
     "accrue": {"seq", "prev_hash", "kind", "vault_id", "now",
                "rate_bps", "amount_sats", "payable_after_sats",
@@ -413,7 +425,8 @@ _BASE_FIELDS = {
     "claim_keeper_fees": {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "keeper_claimable_balance_after",
-        "keeper_paid_after", "entry_hash"} | _RANGES,
+        "keeper_paid_after", "keeper_id",
+        "keeper_paid_for_after", "entry_hash"} | _RANGES,
     "claim_hp_fees": {
         "seq", "prev_hash", "kind", "currency",
         "amount_sats", "hp_claimable_balance_after",
@@ -546,7 +559,15 @@ _LEGACY_FIELDS = {
          "quote_in_kind_credited_cents"},
     # Pre-decision deposits carry no breaker context
     # (DECISIONS.md section 10).
-    "pool_deposit": {"breaker_active", "now"}}
+    "pool_deposit": {"breaker_active", "now"},
+    # Pre-attribution roll/step/claim entries carry no
+    # keeper identity (the unattributed bucket); only
+    # that exact legacy shape loads without it, and only
+    # against a legacy insurance slice (replay check).
+    "roll": {"keeper_id"},
+    "step": {"keeper_id"},
+    "claim_keeper_fees": {"keeper_id",
+                          "keeper_paid_for_after"}}
 
 
 def _field_variants(kind, fields):
@@ -645,6 +666,7 @@ class ComposedKeeper:
                     "mid-life state is not approximated")
         self._insurance = insurance.InsuranceKeeper(eng)
         self._pending_rate_bps = None
+        self._pending_keeper_id = None
         self._trial_keeper = None
         self._autoroll = autoroll.AutoRollKeeper(
             eng, roll_fn=self._roll_via_insurance)
@@ -967,6 +989,41 @@ class ComposedKeeper:
         return self._report(
             self._insurance.keeper_paid_sats, currency)
 
+    def keeper_ids(self, currency):
+        """Sorted attributed keeper ids this currency has
+        credited a roll-fee remainder to (insurance.py).
+        Reporting only."""
+        return self._report(
+            self._insurance.keeper_ids, currency)
+
+    def keeper_credited_sats_for(self, currency,
+                                 keeper_id=None):
+        """Cumulative roll-fee remainder ever credited to
+        one keeper bucket; keeper_id=None is the
+        unattributed bucket (insurance.py). Reporting
+        only: buckets plus unattributed sum to the
+        collective totals."""
+        return self._report(
+            self._insurance.keeper_credited_sats_for,
+            currency, keeper_id)
+
+    def keeper_claimable_sats_for(self, currency,
+                                  keeper_id=None):
+        """Roll-fee remainder owed to one keeper bucket,
+        still in accrual; keeper_id=None is the
+        unattributed bucket (insurance.py)."""
+        return self._report(
+            self._insurance.keeper_claimable_sats_for,
+            currency, keeper_id)
+
+    def keeper_paid_sats_for(self, currency, keeper_id=None):
+        """Cumulative roll-fee remainder claimed out of
+        accrual from one keeper bucket; keeper_id=None is
+        the unattributed bucket (insurance.py)."""
+        return self._report(
+            self._insurance.keeper_paid_sats_for,
+            currency, keeper_id)
+
     def hp_claimable_sats(self, currency):
         """Hedge-provider stability-fee remainder owed,
         still in accrual (insurance.py)."""
@@ -1110,15 +1167,23 @@ class ComposedKeeper:
         return entry
 
     def step(self, vault_id, rnd, *, stress_fired, breaker_active,
-             now, rate_bps=insurance.STABILITY_DEFAULT_BPS):
+             now, rate_bps=insurance.STABILITY_DEFAULT_BPS,
+             keeper_id=None):
         """Present one round to the auto-roll keeper. A due
         step reaching booking rolls through the insurance
-        keeper: stability accrues to now at rate_bps and the
-        payable carries to the successor (header)."""
+        keeper: stability accrues to now at rate_bps, the
+        payable carries to the successor and the roll-fee
+        remainder credits keeper_id's bucket (None
+        unattributed; header). A malformed keeper_id
+        refuses before anything books or journals; on a
+        check step the identity is recorded and unused,
+        like the rate."""
         self._require_rate(rate_bps)
+        self._require_keeper_id(keeper_id)
         round_hash = self._round_hash(rnd)
         before = self._lens()
         self._pending_rate_bps = rate_bps
+        self._pending_keeper_id = keeper_id
         try:
             result = self._call(
                 self._autoroll.step, vault_id, rnd,
@@ -1126,6 +1191,7 @@ class ComposedKeeper:
                 breaker_active=breaker_active, now=now)
         finally:
             self._pending_rate_bps = None
+            self._pending_keeper_id = None
         carried = None
         if result.action == autoroll.ACTION_ROLLED:
             carried = self._insurance.journal[-1][
@@ -1141,7 +1207,7 @@ class ComposedKeeper:
             "engine_journal_seq":
                 result.entry["engine_journal_seq"],
             "failures": list(result.failures), "now": now,
-            "rate_bps": rate_bps,
+            "rate_bps": rate_bps, "keeper_id": keeper_id,
             "payable_carried_sats": carried})
         return result
 
@@ -1174,11 +1240,17 @@ class ComposedKeeper:
 
     def roll(self, vault_id, successor_vault_id, rnd, *,
              stress_fired, breaker_active, now,
-             rate_bps=insurance.STABILITY_DEFAULT_BPS):
+             rate_bps=insurance.STABILITY_DEFAULT_BPS,
+             keeper_id=None):
         """Manual roll through the insurance keeper, for an
         unwatched vault only: a watched vault rolls through
         step() so its due-flag discipline is not bypassed
-        (unwatch() it first to roll manually)."""
+        (unwatch() it first to roll manually). The roll-fee
+        remainder credits keeper_id's bucket (None
+        unattributed; header); a malformed keeper_id
+        refuses before anything accrues, books or
+        journals."""
+        self._require_keeper_id(keeper_id)
         if isinstance(vault_id, str) \
                 and vault_id in self._autoroll.watched():
             raise ComposedError(
@@ -1192,7 +1264,7 @@ class ComposedKeeper:
             self._insurance.roll, vault_id, successor_vault_id,
             rnd, stress_fired=stress_fired,
             breaker_active=breaker_active, now=now,
-            rate_bps=rate_bps)
+            rate_bps=rate_bps, keeper_id=keeper_id)
         self._append(before, {
             "kind": "roll", "vault_id": vault_id,
             "successor_vault_id": successor_vault_id,
@@ -1202,6 +1274,7 @@ class ComposedKeeper:
             "failures": list(result.failures),
             "engine_journal_seq": result.engine_journal_seq,
             "now": now, "rate_bps": rate_bps,
+            "keeper_id": keeper_id,
             "payable_carried_sats":
                 result.entry["payable_carried_sats"]
                 if result.applied else None})
@@ -1298,27 +1371,35 @@ class ComposedKeeper:
             "lp_paid_after": entry["lp_paid_after"]})
         return entry
 
-    def claim_keeper_fees(self, currency):
-        """Claim the accrued roll-fee keeper remainder for
-        this currency out of accrual (insurance.py
-        claim_keeper_fees), journaled here by slice like
-        draw. Refusals -- unknown currency, or nothing
-        claimable (no charged roll yet, or a second claim
-        with no new roll fee) -- raise ComposedError and
-        mutate and record nothing. The caller receives
-        nothing, so no caller authorization, cadence or
-        pay policy is invented; individual-keeper
-        attribution is not modelled (insurance.py)."""
+    def claim_keeper_fees(self, currency, keeper_id=None):
+        """Claim one keeper bucket's accrued roll-fee
+        remainder for this currency out of accrual
+        (insurance.py claim_keeper_fees), journaled here
+        by slice like draw. keeper_id=None claims only
+        the unattributed bucket; there is no collective
+        sweep of attributed accrual. Refusals -- unknown
+        currency, malformed keeper_id, or nothing
+        claimable for that bucket (no charged roll yet, or
+        a second claim with no new roll fee) -- raise
+        ComposedError and mutate and record nothing. The
+        caller receives nothing, so no caller
+        authorization, cadence or pay policy is invented
+        (insurance.py)."""
+        self._require_keeper_id(keeper_id)
         before = self._lens()
         entry = self._call(
-            self._insurance.claim_keeper_fees, currency)
+            self._insurance.claim_keeper_fees, currency,
+            keeper_id)
         self._append(before, {
             "kind": "claim_keeper_fees",
             "currency": currency,
             "amount_sats": entry["amount_sats"],
             "keeper_claimable_balance_after":
                 entry["keeper_claimable_balance_after"],
-            "keeper_paid_after": entry["keeper_paid_after"]})
+            "keeper_paid_after": entry["keeper_paid_after"],
+            "keeper_id": entry["keeper_id"],
+            "keeper_paid_for_after":
+                entry["keeper_paid_for_after"]})
         return entry
 
     def claim_hp_fees(self, currency):
@@ -1884,7 +1965,8 @@ class ComposedKeeper:
                 vault_id, successor_vault_id, rnd,
                 stress_fired=stress_fired,
                 breaker_active=breaker_active, now=now,
-                rate_bps=self._pending_rate_bps)
+                rate_bps=self._pending_rate_bps,
+                keeper_id=self._pending_keeper_id)
         except (insurance.InsuranceError,
                 engine.EngineError) as exc:
             raise autoroll.AutoRollError(str(exc)) from exc
@@ -1984,6 +2066,17 @@ class ComposedKeeper:
                 f"7/8 range [{insurance.STABILITY_MIN_BPS}, "
                 f"{insurance.STABILITY_MAX_BPS}]; refusing "
                 "before booking or journaling anything")
+
+    @staticmethod
+    def _require_keeper_id(keeper_id):
+        if keeper_id is not None and (
+                not isinstance(keeper_id, str)
+                or not keeper_id.strip()):
+            raise ComposedError(
+                f"keeper_id {keeper_id!r} is not None "
+                "(unattributed) or a non-empty string; "
+                "refusing before booking or journaling "
+                "anything")
 
     @staticmethod
     def _round_hash(rnd):
@@ -2105,6 +2198,7 @@ class ComposedKeeper:
         keeper = cls.__new__(cls)
         keeper._insurance = insurance_keeper
         keeper._pending_rate_bps = None
+        keeper._pending_keeper_id = None
         keeper._trial_keeper = None
         keeper._router = None
         keeper._forwards = None
@@ -2328,6 +2422,8 @@ class ComposedKeeper:
             raise ComposedError("stored now is not valid")
         if "rate_bps" in entry:
             self._require_rate(entry["rate_bps"])
+        if "keeper_id" in entry:
+            self._require_keeper_id(entry["keeper_id"])
         if kind in ("mint", "redeem", "roll", "step", "accrue",
                     "watch", "unwatch") and not isinstance(
                         entry["vault_id"], str):
@@ -2380,6 +2476,21 @@ class ComposedKeeper:
                 "claims, with matching vault, purpose, round, "
                 "time, outcome and failures")
         return booked
+
+    @staticmethod
+    def _check_keeper_identity(entry, sub, what):
+        # The composed entry and its insurance slice record
+        # the same executing-keeper identity, in the same
+        # shape: a legacy (pre-attribution) entry claims
+        # only a legacy slice, a current entry only a
+        # current slice naming the same keeper (None
+        # unattributed). Forging either side alone fails.
+        if ("keeper_id" in entry) != ("keeper_id" in sub) \
+                or entry.get("keeper_id") \
+                != sub.get("keeper_id"):
+            raise ComposedError(
+                f"stored {what} keeper identity does not "
+                "match its insurance slice")
 
     @staticmethod
     def _check_accrual(entry, accrual):
@@ -2491,6 +2602,8 @@ class ComposedKeeper:
                 raise ComposedError(
                     "stored rolled step does not match its "
                     "payable carry")
+            self._check_keeper_identity(entry, carry,
+                                        "rolled step")
         elif action == autoroll.ACTION_ROLL_REFUSED \
                 and entry["booking_seq"] is not None:
             self._require_slice_kinds(
@@ -2576,6 +2689,8 @@ class ComposedKeeper:
                 raise ComposedError(
                     "stored manual roll does not match its "
                     "payable carry")
+            self._check_keeper_identity(entry, sub,
+                                        "manual roll")
         elif entry["engine_journal_seq"] is not None \
                 or entry["payable_carried_sats"] is not None:
             raise ComposedError(
@@ -2680,10 +2795,14 @@ class ComposedKeeper:
                 or sub["keeper_claimable_balance_after"] \
                 != entry["keeper_claimable_balance_after"] \
                 or sub["keeper_paid_after"] \
-                != entry["keeper_paid_after"]:
+                != entry["keeper_paid_after"] \
+                or sub.get("keeper_paid_for_after") \
+                != entry.get("keeper_paid_for_after"):
             raise ComposedError(
                 "stored claim_keeper_fees does not match its "
                 "keeper fee claim")
+        self._check_keeper_identity(entry, sub,
+                                    "claim_keeper_fees")
 
     def _check_claim_hp_fees(
             self, entry, insurance_slice, autoroll_slice,

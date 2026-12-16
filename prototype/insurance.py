@@ -83,8 +83,9 @@
 #   roll excess first, then as an added user top-up; the
 #   HP leg and the successor collateral are untouched.
 #   The keeper remainder accrues per currency as
-#   keeper_claimable_sats and is claimable out of accrual
-#   by claim_keeper_fees below.
+#   keeper_claimable_sats, attributed to the executing
+#   keeper when roll() is given a keeper_id (below), and
+#   is claimable out of accrual by claim_keeper_fees.
 #
 # Mechanics:
 # - mint delegates to engine.mint; iff it applies, the
@@ -214,25 +215,45 @@
 #   claim and on what cadence remain unspecified
 #   (honest limits) -- nothing here invents them, and
 #   nothing is distributed to pool holders.
-# - claim_keeper_fees(currency) moves exactly the whole
-#   accrued roll-fee remainder for that currency out of
-#   accrual: keeper_claimable_sats falls to zero and
-#   keeper_paid_sats (cumulative claimed) rises by the
-#   same sats, so credited == claimable + paid per
-#   currency, exact conservation. The caller receives
-#   nothing and no amount argument exists, so no partial
-#   claim, cadence or pay policy is invented: like
-#   claim_unallocated_insurance, the claim only moves
-#   sats already allocated by the decided split
-#   (DECISIONS.md section 5). An unknown currency or a
-#   zero claimable (no charged roll yet, or a second
-#   claim with no new roll fee) refuses whole, mutating
-#   and journaling nothing. The accrual is pooled per
-#   currency and the executing keeper's identity is not
-#   recorded per roll, so the paid ledger is collective:
-#   attributing it to individual keepers, who may trigger
-#   the claim and on what cadence remain unspecified
-#   (honest limits) -- nothing here invents them.
+# - roll(..., keeper_id=None) optionally records the
+#   executing keeper's identity in the roll_carry entry:
+#   None (the default, and every pre-attribution journal
+#   entry) is the unattributed bucket, a non-empty string
+#   names that keeper, and anything else (bool, non-string,
+#   empty or whitespace-only) refuses whole before any
+#   accrual, booking or journaling; the string is recorded
+#   exactly as given, never stripped or normalized. The
+#   remainder is then credited to that (currency,
+#   keeper_id) bucket as well as to the collective
+#   keeper_claimable_sats, and replay derives both, so
+#   the buckets plus unattributed sum exactly to the
+#   collective credited/claimable/paid at all times. The
+#   identity is a recorded caller assertion, not an
+#   authenticated one (honest limits).
+# - claim_keeper_fees(currency, keeper_id=None) moves
+#   exactly one bucket's whole accrued roll-fee remainder
+#   for that currency out of accrual: that bucket's
+#   claimable falls to zero and its paid ledger (and the
+#   collective keeper_paid_sats) rises by the same sats,
+#   so credited == claimable + paid per bucket and per
+#   currency, exact conservation. keeper_id=None claims
+#   only the unattributed bucket -- the pre-attribution
+#   behaviour, since legacy accrual is all unattributed
+#   -- and there is deliberately no collective sweep: a
+#   claim naming no keeper must not move an attributed
+#   keeper's accrual into the collective paid ledger.
+#   The caller receives nothing and no amount argument
+#   exists, so no partial claim, cadence or pay policy
+#   is invented: like claim_unallocated_insurance, the
+#   claim only moves sats already allocated by the
+#   decided split (DECISIONS.md section 5). An unknown
+#   currency, a malformed keeper_id or a zero bucket
+#   claimable (no charged roll yet for that bucket, or a
+#   second claim with no new roll fee) refuses whole,
+#   mutating and journaling nothing. Who may trigger a
+#   keeper's claim, what proves the keeper's identity and
+#   on what cadence remain unspecified (honest limits)
+#   -- nothing here invents them.
 # - claim_hp_fees(currency) moves exactly the whole
 #   accrued hedge-provider remainder of the paid stability
 #   fee for that currency out of accrual:
@@ -293,6 +314,17 @@
 #   claimed + LP paid) is externally auditable without
 #   reading the raw balances dict; no transition, claim,
 #   draw or gate uses them. The shortfall-history
+#   The per-keeper accessors (keeper_credited_sats_for,
+#   keeper_claimable_sats_for, keeper_paid_sats_for, with
+#   keeper_id=None reading the unattributed bucket, and
+#   keeper_ids listing the attributed keepers a currency
+#   knows) are likewise reporting only: they expose the
+#   replay-derived buckets so the identity (buckets plus
+#   unattributed == collective credited/claimable/paid)
+#   is externally auditable; an attributed keeper the
+#   currency has never credited raises, like
+#   payable_sats on an untracked vault, rather than
+#   reading a typo as zero. The shortfall-history
 #   accessors (drawn_sats, uncovered_sats,
 #   stability_unpaid_sats) are likewise reporting only:
 #   they expose the cumulative covered and uncovered
@@ -309,7 +341,8 @@
 # engine.py/autoroll.py, so a caller error leaves keeper
 # state unchanged: unknown or non-open tracked vault, rate
 # outside [100, 800], now before the accrual checkpoint,
-# non-boolean stress/breaker readings, a round that is not
+# non-boolean stress/breaker readings, a malformed
+# keeper_id on roll/claim, a round that is not
 # strict JSON, a settlement price outside the CET range
 # [0.5x, 2.0x] of P0, and for roll a successor id that is
 # not fresh, a stray successor pin, a roll that is not due
@@ -379,11 +412,15 @@
 # claims only move slices already allocated. The
 # keeper roll-fee remainder is claimable out of accrual
 # (claim_keeper_fees above) into the collective
-# keeper_paid_sats ledger, but the accrual is pooled per
-# currency and no executing-keeper identity is recorded
-# per roll, so paying individual keepers -- attribution,
-# authorization, cadence -- is not designed and nothing
-# here invents it; the caller receives nothing. The
+# keeper_paid_sats ledger and, when roll() records a
+# keeper_id, into that keeper's own paid bucket, but the
+# identity is an unauthenticated caller assertion --
+# nothing here proves the named keeper executed the roll
+# or may trigger its claim, rolls recorded without an
+# identity stay in the unattributed bucket claimable
+# only as such, and authorization and cadence for the
+# claim are not designed and nothing here invents them;
+# the caller receives nothing. The
 # hedge-provider stability-fee remainder is likewise
 # claimable out of accrual (claim_hp_fees above) into
 # the collective hp_paid_sats ledger, but the accrual is
@@ -474,6 +511,8 @@ _ROLL_CARRY_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "user_top_up_after_roll_fee_sats",
                       "fund_balance_after",
                       "keeper_claimable_balance_after",
+                      "keeper_id",
+                      "keeper_claimable_for_balance_after",
                       "checkpoint_after", "entry_hash"}
 _DRAW_FIELDS = {"seq", "prev_hash", "kind", "currency",
                 "shortfall_sats", "covered_sats",
@@ -499,24 +538,36 @@ _UNALLOCATED_LP_CLAIM_FIELDS = {
 _KEEPER_FEE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "keeper_claimable_balance_after", "keeper_paid_after",
-    "entry_hash"}
+    "keeper_id", "keeper_paid_for_after", "entry_hash"}
+# Pre-attribution roll_carry / keeper_fee_claim entries
+# carry no keeper identity (their remainder is the
+# unattributed bucket); only that exact legacy shape
+# loads without it, unchanged.
+_KEEPER_IDENTITY_FIELDS = {
+    "roll_carry": {"keeper_id",
+                   "keeper_claimable_for_balance_after"},
+    "keeper_fee_claim": {"keeper_id",
+                         "keeper_paid_for_after"}}
 _HP_FEE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "hp_claimable_balance_after", "hp_paid_after",
     "entry_hash"}
-_FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
-           "accrual": _ACCRUAL_FIELDS,
-           "redeem": _REDEEM_FIELDS,
-           "roll_carry": _ROLL_CARRY_FIELDS,
-           "draw": _DRAW_FIELDS,
-           "in_kind_credit": _IN_KIND_CREDIT_FIELDS,
-           "in_kind_draw": _IN_KIND_DRAW_FIELDS,
-           "unallocated_insurance_claim":
-               _UNALLOCATED_INSURANCE_CLAIM_FIELDS,
-           "unallocated_lp_claim":
-               _UNALLOCATED_LP_CLAIM_FIELDS,
-           "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
-           "hp_fee_claim": _HP_FEE_CLAIM_FIELDS}
+_FIELD_SETS = {"mint_fee": _MINT_FEE_FIELDS,
+               "accrual": _ACCRUAL_FIELDS,
+               "redeem": _REDEEM_FIELDS,
+               "roll_carry": _ROLL_CARRY_FIELDS,
+               "draw": _DRAW_FIELDS,
+               "in_kind_credit": _IN_KIND_CREDIT_FIELDS,
+               "in_kind_draw": _IN_KIND_DRAW_FIELDS,
+               "unallocated_insurance_claim":
+                   _UNALLOCATED_INSURANCE_CLAIM_FIELDS,
+               "unallocated_lp_claim":
+                   _UNALLOCATED_LP_CLAIM_FIELDS,
+               "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
+               "hp_fee_claim": _HP_FEE_CLAIM_FIELDS}
+_FIELDS = {kind: (fields, fields - _KEEPER_IDENTITY_FIELDS[kind])
+           if kind in _KEEPER_IDENTITY_FIELDS else (fields,)
+           for kind, fields in _FIELD_SETS.items()}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
              "roll_carry": "roll"}
@@ -615,6 +666,18 @@ class InsuranceKeeper:
                        "unallocated_credited_sats": 0,
                        "unallocated_insurance_claimed_sats": 0,
                        "unallocated_lp_paid_sats": 0}
+            for currency in lifecycle.CURRENCIES}
+        # currency -> keeper_id (None = unattributed) ->
+        # {credited, claimable, paid} roll-fee remainder
+        # buckets, derived by the same replay as the
+        # collective keeper_* balances above: the buckets
+        # plus unattributed sum exactly to those collective
+        # totals (header). The unattributed bucket exists
+        # from the start, like the balances.
+        self._keeper_ledgers = {
+            currency: {None: {"credited_sats": 0,
+                              "claimable_sats": 0,
+                              "paid_sats": 0}}
             for currency in lifecycle.CURRENCIES}
 
     @property
@@ -783,10 +846,9 @@ class InsuranceKeeper:
         """Cumulative roll-fee remainder ever credited to
         the currency. Reporting only: credited ==
         keeper_claimable_sats + keeper_paid_sats per
-        currency (header). Collective total: individual
-        keeper attribution is not modelled, and no
-        transition, claim, draw or gate uses this
-        accessor."""
+        currency (header). Collective total over every
+        keeper bucket plus unattributed; no transition,
+        claim, draw or gate uses this accessor."""
         return self._require_currency(
             currency)["keeper_credited_sats"]
 
@@ -794,10 +856,69 @@ class InsuranceKeeper:
         """Cumulative roll-fee remainder claimed out of
         accrual by claim_keeper_fees; credited ==
         keeper_claimable_sats + keeper_paid_sats per
-        currency (header). Collective ledger: individual
-        keeper attribution is not modelled."""
+        currency (header). Collective ledger over every
+        keeper bucket plus unattributed."""
         return self._require_currency(
             currency)["keeper_paid_sats"]
+
+    def _keeper_bucket(self, currency, keeper_id):
+        self._require_currency(currency)
+        self._require_keeper_id(keeper_id)
+        bucket = self._keeper_ledgers[currency].get(keeper_id)
+        if bucket is None:
+            raise InsuranceError(
+                f"keeper {keeper_id!r} has never been "
+                f"credited a roll-fee remainder in "
+                f"{currency}; refusing to read an unknown "
+                "keeper as zero")
+        return bucket
+
+    def keeper_ids(self, currency):
+        """Sorted attributed keeper ids this currency has
+        credited a roll-fee remainder to (a charged or
+        free roll recorded under that identity), for
+        auditing the bucket identity in the header.
+        Reporting only."""
+        self._require_currency(currency)
+        return tuple(sorted(
+            keeper_id for keeper_id
+            in self._keeper_ledgers[currency]
+            if keeper_id is not None))
+
+    def keeper_credited_sats_for(self, currency,
+                                 keeper_id=None):
+        """Cumulative roll-fee remainder ever credited to
+        one keeper bucket of the currency; keeper_id=None
+        is the unattributed bucket (rolls recorded with
+        no identity, every pre-attribution journal entry
+        included). Reporting only: credited == claimable
+        + paid per bucket, and the buckets plus
+        unattributed sum to keeper_credited_sats
+        (header). An attributed keeper this currency has
+        never credited raises, like payable_sats on an
+        untracked vault."""
+        return self._keeper_bucket(
+            currency, keeper_id)["credited_sats"]
+
+    def keeper_claimable_sats_for(self, currency,
+                                  keeper_id=None):
+        """Roll-fee remainder owed to one keeper bucket of
+        the currency, still in accrual; keeper_id=None is
+        the unattributed bucket. Reporting only, identity
+        and unknown-keeper rule as
+        keeper_credited_sats_for (header)."""
+        return self._keeper_bucket(
+            currency, keeper_id)["claimable_sats"]
+
+    def keeper_paid_sats_for(self, currency, keeper_id=None):
+        """Cumulative roll-fee remainder claimed out of
+        accrual from one keeper bucket of the currency by
+        claim_keeper_fees; keeper_id=None is the
+        unattributed bucket. Reporting only, identity and
+        unknown-keeper rule as keeper_credited_sats_for
+        (header)."""
+        return self._keeper_bucket(
+            currency, keeper_id)["paid_sats"]
 
     def draw_count(self, currency):
         """Draws against this currency's fund (Phase 4 pauses
@@ -994,12 +1115,15 @@ class InsuranceKeeper:
 
     def roll(self, vault_id, successor_vault_id, rnd, *,
              stress_fired, breaker_active, now,
-             rate_bps=STABILITY_DEFAULT_BPS):
+             rate_bps=STABILITY_DEFAULT_BPS, keeper_id=None):
         """Accrue the old vault to now, delegate to engine.roll,
         and iff it applies carry the payable to the successor
-        (header). Pre-checks raise before accruing; a booking
-        rejection leaves the accrual standing and carries
-        nothing."""
+        and credit the roll-fee remainder to keeper_id's
+        bucket (None: unattributed; header). Pre-checks --
+        a malformed keeper_id included -- raise before
+        accruing; a booking rejection leaves the accrual
+        standing and carries and credits nothing."""
+        self._require_keeper_id(keeper_id)
         state = self._precheck_settlement(
             vault_id, rnd, stress_fired, breaker_active, now,
             rate_bps, "roll")
@@ -1015,7 +1139,8 @@ class InsuranceKeeper:
                                    result.booking_seq, None, None,
                                    None, None)
         entry = self._apply_roll_carry(result.entry,
-                                       state["currency"])
+                                       state["currency"],
+                                       keeper_id)
         return InsuranceResult(True, (), result.booking_seq,
                                result.journal_seq, entry["seq"],
                                copy.deepcopy(entry),
@@ -1117,24 +1242,33 @@ class InsuranceKeeper:
         entry = self._apply_unallocated_lp_claim(currency)
         return copy.deepcopy(entry)
 
-    def claim_keeper_fees(self, currency):
-        """Move the whole accrued roll-fee remainder for
-        this currency out of accrual (header): exactly
-        keeper_claimable_sats into the cumulative
-        keeper_paid_sats ledger, sats on both sides, the
-        caller receives nothing and no amount argument
-        exists, so no partial claim, cadence, pay policy
-        or caller authorization is invented. An unknown
-        currency or a zero claimable (no charged roll yet,
-        or a second claim with no new roll fee) raises
-        InsuranceError mutating and journaling nothing.
-        Returns the journal entry."""
+    def claim_keeper_fees(self, currency, keeper_id=None):
+        """Move one keeper bucket's whole accrued roll-fee
+        remainder for this currency out of accrual
+        (header): exactly that bucket's claimable into its
+        paid ledger and the collective keeper_paid_sats,
+        sats on both sides, the caller receives nothing
+        and no amount argument exists, so no partial
+        claim, cadence, pay policy or caller authorization
+        is invented. keeper_id=None claims only the
+        unattributed bucket (the pre-attribution
+        behaviour); there is no collective sweep of
+        attributed accrual. An unknown currency, a
+        malformed keeper_id or a zero bucket claimable
+        (no charged roll yet for that bucket, or a second
+        claim with no new roll fee) raises InsuranceError
+        mutating and journaling nothing. Returns the
+        journal entry."""
         self._require_currency(currency)
-        if self.keeper_claimable_sats(currency) == 0:
+        self._require_keeper_id(keeper_id)
+        bucket = self._keeper_ledgers[currency].get(keeper_id)
+        if bucket is None or bucket["claimable_sats"] == 0:
             raise InsuranceError(
                 f"no keeper roll-fee remainder is claimable "
-                f"for {currency}; refusing the claim whole")
-        entry = self._apply_keeper_fee_claim(currency)
+                f"for {currency} keeper {keeper_id!r}; "
+                "refusing the claim whole")
+        entry = self._apply_keeper_fee_claim(currency,
+                                             keeper_id)
         return copy.deepcopy(entry)
 
     def claim_hp_fees(self, currency):
@@ -1270,7 +1404,10 @@ class InsuranceKeeper:
         state["payable_sats"] = 0
         return entry
 
-    def _apply_roll_carry(self, engine_entry, currency):
+    def _apply_roll_carry(self, engine_entry, currency,
+                          keeper_id=None, *,
+                          record_keeper_id=True):
+        self._require_keeper_id(keeper_id)
         vault_id = engine_entry["vault_id"]
         successor = engine_entry["successor_vault_id"]
         state = self._vaults.get(vault_id)
@@ -1297,8 +1434,20 @@ class InsuranceKeeper:
         balances["fund_sats"] += fund
         balances["keeper_claimable_sats"] += keeper_share
         balances["keeper_credited_sats"] += keeper_share
+        # Attribution (header): the same remainder credits
+        # the executing keeper's bucket (None unattributed,
+        # every legacy entry included), so the buckets plus
+        # unattributed always sum to the collective totals.
+        # record_keeper_id=False is replay of a legacy
+        # entry only: it rebuilds the exact pre-attribution
+        # shape so the journal loads unchanged.
+        bucket = self._keeper_ledgers[currency].setdefault(
+            keeper_id, {"credited_sats": 0,
+                        "claimable_sats": 0, "paid_sats": 0})
+        bucket["credited_sats"] += keeper_share
+        bucket["claimable_sats"] += keeper_share
         excess = engine_entry["user_excess_sats"]
-        entry = self._append({
+        body = {
             "kind": "roll_carry", "vault_id": vault_id,
             "successor_vault_id": successor, "currency": currency,
             "engine_journal_seq": engine_entry["seq"],
@@ -1318,7 +1467,12 @@ class InsuranceKeeper:
             "fund_balance_after": balances["fund_sats"],
             "keeper_claimable_balance_after":
                 balances["keeper_claimable_sats"],
-            "checkpoint_after": engine_entry["created_at"]})
+            "checkpoint_after": engine_entry["created_at"]}
+        if record_keeper_id:
+            body["keeper_id"] = keeper_id
+            body["keeper_claimable_for_balance_after"] = \
+                bucket["claimable_sats"]
+        entry = self._append(body)
         last_charged = engine_entry["created_at"] if fee \
             else state.get("last_roll_fee_at")
         state["status"] = "rolled"
@@ -1425,24 +1579,37 @@ class InsuranceKeeper:
             "lp_paid_after":
                 balances["unallocated_lp_paid_sats"]})
 
-    def _apply_keeper_fee_claim(self, currency):
+    def _apply_keeper_fee_claim(self, currency,
+                                keeper_id=None, *,
+                                record_keeper_id=True):
+        self._require_keeper_id(keeper_id)
         balances = self._balances[currency]
-        amount = balances["keeper_claimable_sats"]
+        bucket = self._keeper_ledgers[currency].get(keeper_id)
+        amount = bucket["claimable_sats"] if bucket else 0
         if amount == 0:
             # Shared by live path and replay: a stored claim
-            # when nothing is claimable is one no live
-            # keeper produced, even rechained.
+            # when nothing is claimable for that bucket is
+            # one no live keeper produced, even rechained.
             raise InsuranceError(
                 f"no keeper roll-fee remainder is claimable "
-                f"for {currency}")
-        balances["keeper_claimable_sats"] = 0
+                f"for {currency} keeper {keeper_id!r}")
+        bucket["claimable_sats"] = 0
+        bucket["paid_sats"] += amount
+        balances["keeper_claimable_sats"] -= amount
         balances["keeper_paid_sats"] += amount
-        return self._append({
+        body = {
             "kind": "keeper_fee_claim", "currency": currency,
             "amount_sats": amount,
             "keeper_claimable_balance_after":
                 balances["keeper_claimable_sats"],
-            "keeper_paid_after": balances["keeper_paid_sats"]})
+            "keeper_paid_after": balances["keeper_paid_sats"]}
+        if record_keeper_id:
+            # record_keeper_id=False is replay of a legacy
+            # entry only (the unattributed bucket, exact
+            # pre-attribution shape; header).
+            body["keeper_id"] = keeper_id
+            body["keeper_paid_for_after"] = bucket["paid_sats"]
+        return self._append(body)
 
     def _apply_hp_fee_claim(self, currency):
         balances = self._balances[currency]
@@ -1477,6 +1644,17 @@ class InsuranceKeeper:
                 f"{STABILITY_DEFAULT_BPS}); the algorithmic "
                 "rate is unspecified, so the rate is a "
                 "validated governance input, never invented")
+
+    @staticmethod
+    def _require_keeper_id(keeper_id):
+        if keeper_id is not None and (
+                not isinstance(keeper_id, str)
+                or not keeper_id.strip()):
+            raise InsuranceError(
+                f"keeper_id {keeper_id!r} is not None "
+                "(unattributed) or a non-empty string; "
+                "refusing whole before accruing, booking "
+                "or journaling anything")
 
     @staticmethod
     def _require_now(now):
@@ -1683,7 +1861,7 @@ class InsuranceKeeper:
         if not isinstance(raw, dict):
             raise InsuranceError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind"))
-        if fields is None or set(raw) != fields:
+        if fields is None or set(raw) not in fields:
             raise InsuranceError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -1737,7 +1915,8 @@ class InsuranceKeeper:
         elif kind == "keeper_fee_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_keeper_fee_claim(
-                entry["currency"])
+                entry["currency"], entry.get("keeper_id"),
+                record_keeper_id="keeper_id" in entry)
         elif kind == "hp_fee_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_hp_fee_claim(
@@ -1780,8 +1959,10 @@ class InsuranceKeeper:
             elif kind == "redeem":
                 rebuilt = self._apply_redeem(engine_entry, currency)
             else:
-                rebuilt = self._apply_roll_carry(engine_entry,
-                                                 currency)
+                rebuilt = self._apply_roll_carry(
+                    engine_entry, currency,
+                    entry.get("keeper_id"),
+                    record_keeper_id="keeper_id" in entry)
         if rebuilt != entry:
             raise InsuranceError(
                 "journal entry does not recompute from the "
