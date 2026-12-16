@@ -297,11 +297,20 @@ through the bound layer (`bound_amm.py`
 by mirror/slice so a bypass claim fails replay, and
 deliberately not through the router (no route to
 choose), with no breaker gate invented (refusing would
-trap fund fees; swap-pause stays decision 4). What
-remains named later slices: converting the in-kind
-insurance payout into, or crediting it to, the
-sats-denominated per-currency fund in `insurance.py`
-(units differ, no price invented); a protocol payout
+trap fund fees; swap-pause stays decision 4). Crediting
+that payout in kind is now likewise designed and
+implemented (`insurance.py` `credit_in_kind`: a
+per-currency cents ledger segregated from the sats fund,
+exact conservation, zero/negative/malformed/unknown
+credits refuse whole; `composed.py`
+`claim_pool_insurance_fees` credits each positive payout
+atomically in the same journal slice, replay requiring
+credited == paid per currency, legacy pre-crediting
+journals loading unchanged). What remains named later
+slices: converting the in-kind cents into sats, spending
+or drawing against them, or counting them toward
+coverage/target (units differ, no price or policy
+invented); a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper

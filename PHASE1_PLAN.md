@@ -1667,6 +1667,60 @@ sats). The payout math is scale-invariant (verified in
   exits 0. README checked: it mentions the fee split only
   via the DECISIONS.md row, not stale.
 
+- Phase 2 insurance in-kind crediting (2026-12-16): the
+  crediting half of the insurance payout is now designed
+  without inventing any price or conversion, while WP6
+  on-chain rolls wait for the 2026-12-22 maturity.
+  `insurance.py` gains a per-currency in-kind cents ledger
+  segregated from the sats fund (`credit_in_kind`,
+  `in_kind_cents` / `in_kind_credited_cents`): a credit
+  raises balance and cumulative credited by exactly the
+  amount, no sats balance moves, and the in-kind balance
+  never counts toward `fund_sats`, coverage or the 5%
+  target and cannot be drawn (credit-only until a
+  conversion/spend policy is decided). Zero, negative,
+  malformed (bool included) and unknown-currency credits
+  refuse whole, mutating and journaling nothing; credits
+  journal as `in_kind_credit` entries replay recomputes,
+  so a forged amount/balance fails even with hashes
+  recomputed, and journals without the entry load
+  unchanged. `composed.py` `claim_pool_insurance_fees()`
+  now credits each positive per-currency payout to that
+  currency's ledger atomically in the same composed
+  journal slice (pool currencies pre-validated against
+  the fund so the credit cannot fail after the payout; a
+  zero side credits and journals nothing), recording
+  `base/quote_in_kind_credited_cents` equal to the
+  payouts; replay requires the insurance slice credits
+  to equal the payouts per currency in base/quote order,
+  so a forged or bypass credit fails composed load even
+  with every hash recomputed, while the exact legacy
+  pre-crediting entry shape (no credited fields, empty
+  insurance slice) still loads unchanged. A standalone
+  `credit_in_kind` records the act like `draw()` and
+  invents no authorization or source proof; only the
+  composed path ties a credit to its pool payout. Honest
+  limits: converting in-kind cents into sats, spending
+  or drawing against them, and counting them toward
+  coverage/target are still not designed (each needs a
+  price or a policy nobody has decided); the protocol
+  slice stays 0% decided with no claim mechanism; who
+  triggers the claim in production (keeper cadence and
+  pay) is unspecified; one-process emulation, no
+  rollup/token/real funds. Remaining: the breaker
+  swap-pause decision (owner, not delegated), the
+  amm_rate re-centring cadence and keeper pay, in-kind
+  conversion/spend policy, protocol payout if a nonzero
+  budget is decided, insurance-claim keeper cadence/pay,
+  and WP6 on-chain rolls at the 2026-12-22 maturity.
+  8 new tests (5 insurance, 3 composed; 1 existing
+  composed claim test updated for the credit slice);
+  amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/composed_forwards/
+  insurance/pool_params suites pass (18 + 23 + 19 + 17 +
+  34 + 14 + 15 + 24 + 12 + 12 + 22 + 18 = 228 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

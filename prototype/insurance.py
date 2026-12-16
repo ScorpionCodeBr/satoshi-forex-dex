@@ -43,10 +43,12 @@
 #   decided, with the adversarial objection in section 7.
 #   AMM swap fees are NOT routed to the fund here; the pool
 #   allocates its own insurance claim in amm.py and pays
-#   it out in kind on claim_insurance_fees, to
-#   insurance-fund custody -- converting that payout into
-#   or crediting it to this sats-denominated fund is not
-#   designed (units differ, no price invented).
+#   it out in kind on claim_insurance_fees; that payout is
+#   credited here in kind (credit_in_kind below, wired
+#   atomically by composed.py claim_pool_insurance_fees),
+#   in a per-currency cents ledger kept strictly separate
+#   from this fund's sats balances -- converting it into
+#   sats is not designed (units differ, no price invented).
 # - Protocol roll fee (DECISIONS.md section 5, decided
 #   2026-12-15): 1 bp of the successor collateral per side,
 #   paid by the user side, split floor-50% to that
@@ -97,6 +99,26 @@
 #   successor accrues on its new collateral from its
 #   created_at and inherits the lineage's last-charged
 #   timestamp for the once-per-7-days ceiling.
+# - credit_in_kind(currency, amount_cents) credits an
+#   in-kind insurance payout (cents of that currency, e.g.
+#   the pool's claim_insurance_fees payout) to that
+#   currency's in-kind ledger: in_kind_cents (balance) and
+#   in_kind_credited_cents (cumulative credited) rise by
+#   exactly amount_cents, and no sats balance moves --
+#   there is no conversion and no price is invented, so
+#   the in-kind balance never counts toward fund_sats,
+#   coverage_bps or the 5% target, and draw() cannot spend
+#   it (spending/conversion is not designed; until then
+#   balance == cumulative credited, by construction).
+#   Zero, negative, non-integer (bool included) amounts
+#   and unknown currencies refuse whole, mutating and
+#   journaling nothing. Like draw(), it records the act
+#   and invents no authorization or source proof: a
+#   standalone credit is the caller's assertion, while the
+#   composed path ties every credit to the pool payout it
+#   came from in the same journal slice (composed.py), so
+#   a credit that does not equal its payout fails composed
+#   replay even with every hash recomputed.
 # - draw(currency, shortfall_sats) pays covered =
 #   min(that currency's fund balance, shortfall) from that
 #   currency's fund only; uncovered is recorded (the
@@ -104,7 +126,9 @@
 #   is recorded and exposed, because Phase 4 pauses scaling
 #   for a currency after any draw. A non-positive shortfall
 #   raises.
-# - Reporting is per currency: fund, unallocated (with its
+# - Reporting is per currency: fund, in-kind balance and
+#   cumulative in-kind credited (cents, separate above),
+#   unallocated (with its
 #   decided-split allocation) and
 #   HP-claimable sats, draw count, target_cents (floor 5%
 #   of engine supply) and coverage_bps (fund value as bps
@@ -158,7 +182,12 @@
 # questions (draw() records the act, it invents no
 # authorization), and holder balances are not modelled, so
 # the per-holder pro-rata haircut allocation is not computed
-# -- only the uncovered total. The unallocated 50% of
+# -- only the uncovered total. The in-kind ledger is
+#   credit-only: no conversion to sats, no draw/spend
+#   against it and no coverage/target counting is designed
+#   (any of those needs a price or a policy nobody has
+#   decided), so in-kind cents sit segregated per currency
+#   until that slice exists. The unallocated 50% of
 # mint/redeem fees is allocated 80/20/0 by DECISIONS.md
 # section 8 as accounting claims; paying those claims out
 # is not designed.
@@ -249,11 +278,17 @@ _DRAW_FIELDS = {"seq", "prev_hash", "kind", "currency",
                 "shortfall_sats", "covered_sats",
                 "uncovered_sats", "fund_balance_after",
                 "draws_after", "entry_hash"}
+_IN_KIND_CREDIT_FIELDS = {"seq", "prev_hash", "kind",
+                          "currency", "amount_cents",
+                          "in_kind_balance_after",
+                          "in_kind_credited_after",
+                          "entry_hash"}
 _FIELDS = {"mint_fee": _MINT_FEE_FIELDS,
            "accrual": _ACCRUAL_FIELDS,
            "redeem": _REDEEM_FIELDS,
            "roll_carry": _ROLL_CARRY_FIELDS,
-           "draw": _DRAW_FIELDS}
+           "draw": _DRAW_FIELDS,
+           "in_kind_credit": _IN_KIND_CREDIT_FIELDS}
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
              "roll_carry": "roll"}
@@ -341,7 +376,9 @@ class InsuranceKeeper:
                        "hp_claimable_sats": 0,
                        "keeper_claimable_sats": 0, "draws": 0,
                        "drawn_sats": 0, "uncovered_sats": 0,
-                       "stability_unpaid_sats": 0}
+                       "stability_unpaid_sats": 0,
+                       "in_kind_cents": 0,
+                       "in_kind_credited_cents": 0}
             for currency in lifecycle.CURRENCIES}
 
     @property
@@ -368,6 +405,19 @@ class InsuranceKeeper:
 
     def fund_sats(self, currency):
         return self._require_currency(currency)["fund_sats"]
+
+    def in_kind_cents(self, currency):
+        """In-kind insurance balance (cents of the currency),
+        segregated from the sats fund: never converted, never
+        counted toward coverage/target, not drawable (header)."""
+        return self._require_currency(currency)["in_kind_cents"]
+
+    def in_kind_credited_cents(self, currency):
+        """Cumulative in-kind cents ever credited to the
+        currency; equals in_kind_cents while no spend or
+        conversion is designed (header)."""
+        return self._require_currency(
+            currency)["in_kind_credited_cents"]
 
     def unallocated_sats(self, currency):
         return self._require_currency(currency)["unallocated_sats"]
@@ -403,7 +453,9 @@ class InsuranceKeeper:
         """Fund value as bps of supply value at price_cents
         (BTC price in that currency's cents). Reporting only:
         the price moves no funds and no transition takes a
-        caller price. None when supply is zero (undefined);
+        caller price; the in-kind cents ledger is excluded
+        (no conversion price is invented). None when supply
+        is zero (undefined);
         the section 7 target is FUND_TARGET_BPS (500)."""
         balances = self._require_currency(currency)
         if not _is_int(price_cents) or price_cents <= 0:
@@ -517,6 +569,22 @@ class InsuranceKeeper:
                                result.journal_seq, entry["seq"],
                                copy.deepcopy(entry),
                                copy.deepcopy(result.entry))
+
+    def credit_in_kind(self, currency, amount_cents):
+        """Credit an in-kind insurance payout in cents of
+        currency to that currency's in-kind ledger (header):
+        exact conservation, no sats balance moves, no price
+        or conversion invented. Zero/negative/malformed
+        amounts and unknown currencies raise InsuranceError
+        mutating and journaling nothing. Returns the journal
+        entry."""
+        self._require_currency(currency)
+        if not _is_int(amount_cents) or amount_cents <= 0:
+            raise InsuranceError(
+                "amount_cents is not a positive integer; "
+                "refusing the in-kind credit whole")
+        entry = self._apply_in_kind_credit(currency, amount_cents)
+        return copy.deepcopy(entry)
 
     def draw(self, currency, shortfall_sats):
         """Pay a shortfall from this currency's fund only;
@@ -697,6 +765,17 @@ class InsuranceKeeper:
             "payable_sats": carried, "status": "open",
             "last_roll_fee_at": last_charged}
         return entry
+
+    def _apply_in_kind_credit(self, currency, amount_cents):
+        balances = self._balances[currency]
+        balances["in_kind_cents"] += amount_cents
+        balances["in_kind_credited_cents"] += amount_cents
+        return self._append({
+            "kind": "in_kind_credit", "currency": currency,
+            "amount_cents": amount_cents,
+            "in_kind_balance_after": balances["in_kind_cents"],
+            "in_kind_credited_after":
+                balances["in_kind_credited_cents"]})
 
     def _apply_draw(self, currency, shortfall_sats):
         balances = self._balances[currency]
@@ -958,6 +1037,15 @@ class InsuranceKeeper:
             rebuilt = self._apply_accrual(
                 entry["vault_id"], entry["checkpoint_after"],
                 entry["rate_bps"])
+        elif kind == "in_kind_credit":
+            self._require_currency(entry["currency"])
+            if not _is_int(entry["amount_cents"]) \
+                    or entry["amount_cents"] <= 0:
+                raise InsuranceError(
+                    "stored in-kind credit amount is not "
+                    "positive")
+            rebuilt = self._apply_in_kind_credit(
+                entry["currency"], entry["amount_cents"])
         elif kind == "draw":
             self._require_currency(entry["currency"])
             if not _is_int(entry["shortfall_sats"]) \

@@ -319,11 +319,20 @@ espelho/fatia de modo que um claim em bypass falha no
 replay, e deliberadamente não pelo router (nenhuma rota
 para escolher), sem gate de breaker inventado (recusar
 prenderia taxas do fundo; a pausa de swaps continua a
-decisão 4). O que continua fatias nomeadas posteriores:
-converter o pagamento do seguro em espécie para, ou
-creditá-lo no, fundo por moeda denominado em sats do
-`insurance.py` (as unidades diferem, nenhum preço
-inventado); um pagamento do protocolo só se um
+decisão 4). Creditar esse pagamento em espécie agora
+também está desenhado e implementado (`credit_in_kind` do
+`insurance.py`: um livro-razão em centavos por moeda
+segregado do fundo em sats, conservação exata, créditos
+zero/negativos/malformados/desconhecidos recusam
+inteiros; o `claim_pool_insurance_fees` do `composed.py`
+credita cada pagamento positivo atomicamente na mesma
+fatia do journal, com o replay exigindo creditado ==
+pago por moeda e journals legados anteriores ao crédito
+carregando sem mudanças). O que continua fatias nomeadas
+posteriores: converter os centavos em espécie para sats,
+gastar ou sacar contra eles, ou contá-los para
+cobertura/meta (as unidades diferem, nenhum preço nem
+política inventados); um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e

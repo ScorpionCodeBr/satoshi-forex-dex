@@ -35,6 +35,7 @@ import attestation_v2  # noqa: E402
 import bound_amm  # noqa: E402
 import composed  # noqa: E402
 import engine  # noqa: E402
+import insurance  # noqa: E402
 import oracle  # noqa: E402
 import router  # noqa: E402
 import stress_twap  # noqa: E402
@@ -681,16 +682,27 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
                          - entry["bound_len_before"], 1)
         self.assertEqual(entry["router_len_after"],
                          entry["router_len_before"])
-        self.assertEqual(entry["insurance_len_after"],
-                         entry["insurance_len_before"])
+        # The positive USD payout is credited in kind in
+        # the same slice (one insurance entry); the zero
+        # EUR side credits and journals nothing.
+        self.assertEqual(entry["insurance_len_after"]
+                         - entry["insurance_len_before"], 1)
+        self.assertEqual(entry["base_in_kind_credited_cents"],
+                         0)
+        self.assertEqual(entry["quote_in_kind_credited_cents"],
+                         108)
+        self.assertEqual(keeper.in_kind_cents("USD"), 108)
+        self.assertEqual(keeper.in_kind_credited_cents("USD"),
+                         108)
+        self.assertEqual(keeper.in_kind_cents("EUR"), 0)
         for field in ("base_payout_cents",
                       "quote_payout_cents",
                       "base_insurance_allocation_cents",
                       "quote_insurance_allocation_cents"):
             self.assertEqual(entry[field], bound_entry[field])
         # Fee balances drop by exactly the payout; LP
-        # claims untouched; the payout is not credited to
-        # the insurance keeper's sats fund.
+        # claims untouched; the credit is in-kind cents
+        # only -- the sats fund does not move.
         self.assertEqual(keeper.pool_fee_balances(), {
             "EUR": fees_before["EUR"],
             "USD": fees_before["USD"] - 108})
@@ -788,6 +800,8 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
                       "quote_payout_cents",
                       "base_insurance_allocation_cents",
                       "quote_insurance_allocation_cents",
+                      "base_in_kind_credited_cents",
+                      "quote_in_kind_credited_cents",
                       "bound_journal_seq"):
             data = copy.deepcopy(keeper.to_dict())
             index = kinds.index("pool_claim_insurance_fees")
@@ -841,6 +855,88 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
         with self.assertRaises(composed.ComposedError):
             composed.ComposedKeeper.from_dict(
                 copy.deepcopy(keeper.to_dict()))
+
+    def test_credit_conservation_across_claims(self):
+        keeper = self.keeper_with_fees()
+        sats_before = {c: keeper.fund_sats(c)
+                       for c in ("EUR", "USD")}
+        first = keeper.claim_pool_insurance_fees()
+        second_swap = keeper.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                                  **swap_kwargs(SWAP_AT + DAY))
+        assert second_swap.applied, second_swap.failures
+        claimable = keeper.pool_insurance_claimable()
+        self.assertGreater(claimable["USD"], 0)
+        second = keeper.claim_pool_insurance_fees()
+        self.assertEqual(second.quote_payout_cents,
+                         claimable["USD"])
+        # Credited == paid, cumulatively and per claim; the
+        # sats fund never moved (no conversion invented).
+        paid = keeper.pool_fee_claim_balances()["USD"][
+            "insurance_paid"]
+        self.assertEqual(paid, first.quote_payout_cents
+                         + second.quote_payout_cents)
+        self.assertEqual(keeper.in_kind_cents("USD"), paid)
+        self.assertEqual(keeper.in_kind_credited_cents("USD"),
+                         paid)
+        self.assertEqual(keeper.in_kind_cents("EUR"), 0)
+        self.assertEqual({c: keeper.fund_sats(c)
+                          for c in ("EUR", "USD")}, sats_before)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        self.assertEqual(loaded.in_kind_cents("USD"), paid)
+
+    def test_legacy_pre_crediting_journal_loads_unchanged(self):
+        # Rebuild the exact pre-crediting shape: no credited
+        # fields, empty insurance slice for the claim.
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        data = copy.deepcopy(keeper.to_dict())
+        journal = data["insurance"]["journal"]
+        credit = next(e for e in journal
+                      if e["kind"] == "in_kind_credit")
+        journal.remove(credit)
+        entry = next(e for e in data["journal"]
+                     if e["kind"] == "pool_claim_insurance_fees")
+        del entry["base_in_kind_credited_cents"]
+        del entry["quote_in_kind_credited_cents"]
+        entry["insurance_len_after"] -= 1
+        self.rechain(data["journal"], composed)
+        loaded = composed.ComposedKeeper.from_dict(data)
+        self.assertEqual(loaded.in_kind_cents("USD"), 0)
+        self.assertEqual(
+            loaded.pool_fee_claim_balances()["USD"]
+            ["insurance_paid"], 108)
+
+    def test_forged_credit_fails_load_even_rechained(self):
+        keeper = self.keeper_with_fees()
+        keeper.claim_pool_insurance_fees()
+        # Forged credit amount in the insurance journal,
+        # balances and hashes recomputed: it no longer
+        # equals the pool payout in the composed slice.
+        for field in ("amount_cents", "in_kind_balance_after",
+                      "in_kind_credited_after"):
+            data = copy.deepcopy(keeper.to_dict())
+            credit = next(
+                e for e in data["insurance"]["journal"]
+                if e["kind"] == "in_kind_credit")
+            credit[field] += 1
+            if field == "amount_cents":
+                credit["in_kind_balance_after"] += 1
+                credit["in_kind_credited_after"] += 1
+            self.rechain(data["insurance"]["journal"],
+                         insurance)
+            with self.assertRaises(composed.ComposedError,
+                                   msg=field):
+                composed.ComposedKeeper.from_dict(data)
+        # Credit in the wrong currency, rechained.
+        data = copy.deepcopy(keeper.to_dict())
+        credit = next(e for e in data["insurance"]["journal"]
+                      if e["kind"] == "in_kind_credit")
+        credit["currency"] = "EUR"
+        self.rechain(data["insurance"]["journal"], insurance)
+        with self.assertRaises(composed.ComposedError):
+            composed.ComposedKeeper.from_dict(data)
 
 
 if __name__ == "__main__":

@@ -102,9 +102,9 @@
 #   no caller authorization is invented or needed), and
 #   claim_insurance_fees() here exposes it the same way,
 #   with insurance_claimable as its read view; the
-#   payout leaves the pool in kind to insurance-fund
-#   custody and crediting the sats-denominated
-#   insurance.py fund is not designed (amm.py header).
+#   payout leaves the pool in kind and composed.py
+#   credits it to the insurance.py in-kind cents ledger
+#   (conversion into sats is not designed; amm.py header).
 #   The protocol slice is 0% decided, so it has no claim
 #   mechanism; a nonzero budget's payout is a later
 #   slice.
@@ -181,9 +181,9 @@
 # fees-exceed-cost guard remains open. Fee balances are
 # allocated as claims across deposit/withdraw; the LP
 # slice is paid out on claim_lp_fees and the insurance
-# slice on claim_insurance_fees (in kind, to
-# insurance-fund custody; crediting the
-# sats-denominated insurance.py fund is not designed),
+# slice on claim_insurance_fees (in kind; composed.py
+# credits it to the insurance.py in-kind cents ledger,
+# conversion into sats is not designed),
 # while the protocol slice is 0% decided and has no
 # claim mechanism. Who triggers the insurance claim in
 # production (keeper cadence and pay) is unspecified,
@@ -763,9 +763,10 @@ class BoundAmm:
         payout and the LP slice, protocol slice and
         recentre dust are untouched. The caller receives
         nothing -- the payout is to the insurance fund, so
-        no caller authorization is invented or needed --
-        and crediting the sats-denominated insurance.py
-        fund is not designed (header). Returns a
+        no caller authorization is invented or needed.
+        Composed.py credits the payout to the insurance.py
+        in-kind cents ledger (conversion into sats is not
+        designed; header). Returns a
         ClaimInsuranceFeesResult naming this layer's
         journal entry. Zero outstanding (including a
         second claim after payout, until new swap fees

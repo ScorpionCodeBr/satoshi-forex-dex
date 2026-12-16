@@ -231,10 +231,10 @@
 # through the bound layer and composed keeper, the
 # protocol slice is 0% decided and has no claim
 # mechanism (a nonzero budget's payout is a later
-# slice), the insurance payout leaves in kind and its
-# conversion into / crediting of the sats-denominated
-# insurance.py fund is not designed, the locked genesis
-# portion of LP
+# slice), the insurance payout leaves in kind and is
+# credited to the insurance.py in-kind cents ledger by
+# composed.py (conversion into sats is not designed),
+# the locked genesis portion of LP
 # fees accrues to nobody and stays stranded in the fee
 # balance, and withdraw does not pay fees; LP
 # deposit/withdraw, the LP fee claim and the insurance
@@ -1245,10 +1245,10 @@ class HybridAmm:
         invented or needed. Zero outstanding in both
         currencies refuses whole and mutates and journals
         nothing, so a second claim refuses until new swap
-        fees accrue. The payout leaves the pool in kind to
-        insurance-fund custody; crediting the
-        sats-denominated insurance.py fund is not designed
-        here (module header)."""
+        fees accrue. The payout leaves the pool in kind;
+        composed.py credits it to the insurance.py in-kind
+        cents ledger (conversion into sats is not designed;
+        module header)."""
         allocation = [split_fee_amount(total)["insurance"]
                       for total in self._swap_fees]
         payout = [allocation[idx]

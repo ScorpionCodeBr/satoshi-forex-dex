@@ -1864,6 +1864,64 @@ escala (verificado no `simulate.py`); só os valores mudam.
   divisão de taxas só pela linha do DECISIONS.md, não
   está desatualizado.
 
+- Crédito em espécie do seguro da Fase 2 (2026-12-16): a
+  metade de crédito do pagamento do seguro agora está
+  desenhada sem inventar nenhum preço nem conversão,
+  enquanto as rolagens WP6 na cadeia esperam o vencimento
+  de 2026-12-22. O `insurance.py` ganha um livro-razão em
+  espécie em centavos por moeda, segregado do fundo em
+  sats (`credit_in_kind`, `in_kind_cents` /
+  `in_kind_credited_cents`): um crédito eleva saldo e
+  total creditado exatamente pelo valor, nenhum saldo em
+  sats se move, e o saldo em espécie nunca conta para
+  `fund_sats`, cobertura ou a meta de 5% e não pode ser
+  sacado via draw (só crédito até uma política de
+  conversão/gasto ser decidida). Créditos zero, negativos,
+  malformados (bool incluído) e de moeda desconhecida
+  recusam inteiros, sem alterar nem registrar nada; os
+  créditos são registrados como entradas `in_kind_credit`
+  que o replay recalcula, então um valor/saldo forjado
+  falha mesmo com hashes recalculados, e journals sem a
+  entrada carregam sem mudanças. O
+  `claim_pool_insurance_fees()` do `composed.py` agora
+  credita cada pagamento positivo por moeda no livro
+  daquela moeda atomicamente na mesma fatia do journal
+  composto (moedas da pool pré-validadas contra o fundo,
+  para o crédito não falhar depois do pagamento; um lado
+  zero não credita nem registra nada), gravando
+  `base/quote_in_kind_credited_cents` iguais aos
+  pagamentos; o replay exige que os créditos da fatia do
+  seguro sejam iguais aos pagamentos por moeda na ordem
+  base/quote, então um crédito forjado ou em bypass falha
+  na carga do composed mesmo com todos os hashes
+  recalculados, enquanto o formato exato legado anterior
+  ao crédito (sem campos de crédito, fatia do seguro
+  vazia) continua carregando sem mudanças. Um
+  `credit_in_kind` isolado registra o ato como o `draw()`
+  e não inventa autorização nem prova de origem; só o
+  caminho composto amarra um crédito ao seu pagamento da
+  pool. Limites honestos: converter centavos em espécie
+  para sats, gastar ou sacar contra eles e contá-los para
+  cobertura/meta continuam não desenhados (cada um precisa
+  de um preço ou de uma política que ninguém decidiu); a
+  fatia do protocolo continua 0% decidida, sem mecanismo
+  de claim; quem dispara o claim em produção (cadência e
+  pagamento do keeper) não está especificado; emulação em
+  um processo, sem rollup/token/dinheiro real. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada), a cadência de recentragem do amm_rate e quem
+  paga o keeper, a política de conversão/gasto em espécie,
+  o pagamento do protocolo se um orçamento não zero for
+  decidido, a cadência/pagamento do keeper do claim de
+  seguro e as rolagens on-chain do WP6 no vencimento de
+  2026-12-22. 8 novos testes (5 insurance, 3 composed; 1
+  teste composto de claim existente atualizado para a
+  fatia de crédito); suítes amm/amm_claims/amm_lp/
+  bound_amm/bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/pool_params
+  passam (18 + 23 + 19 + 17 + 34 + 14 + 15 + 24 + 12 + 12
+  + 22 + 18 = 228 testes) e `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

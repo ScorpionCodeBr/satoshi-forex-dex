@@ -61,10 +61,11 @@
 #   allocated on the decided split as claims (DECISIONS.md
 #   section 8): the LP slice is paid out only on an LP fee
 #   claim through here (below), the insurance slice only
-#   on an insurance fee claim through here (below; in
-#   kind to insurance-fund custody, never routed to or
-#   credited in the insurance keeper -- converting it
-#   into the sats-denominated fund is not designed), the
+#   on an insurance fee claim through here (below; paid
+#   in kind and credited in the same operation to the
+#   insurance keeper's per-currency in-kind cents ledger,
+#   segregated from its sats fund -- converting it into
+#   sats is not designed, no price invented), the
 #   protocol slice is 0% decided and stays outstanding
 #   at zero with no claim mechanism. The pool is
 #   optional: without one there is no router and
@@ -96,10 +97,14 @@
 #   it in kind (amm.py/bound_amm.py accrual and payout,
 #   delegated unchanged, claimable after a full exit), and
 #   claim_pool_insurance_fees pays the outstanding
-#   insurance allocation in kind to insurance-fund
-#   custody (the caller receives nothing, so no caller
-#   authorization is invented or needed; crediting the
-#   sats-denominated insurance.py fund is not designed),
+#   insurance allocation in kind and credits each
+#   positive per-currency payout to that currency's
+#   in-kind ledger in the insurance keeper, atomically
+#   in the same composed journal slice (the caller
+#   receives nothing, so no caller authorization is
+#   invented or needed; a zero side credits nothing and
+#   journals no credit; converting the in-kind cents
+#   into the sats-denominated fund is not designed),
 #   while the protocol slice is 0% decided and has no
 #   claim mechanism. No LP or claim breaker gate is
 #   invented either, for the bound layer's stated reasons
@@ -282,9 +287,12 @@
 # section 8 (amm.py), mirrored here, not invented; LP
 # shares and both fee claims are the pool's
 # (amm.py/bound_amm.py), exposed here unchanged, the
-# insurance payout leaves in kind and its conversion
-# into / crediting of the sats-denominated insurance.py
-# fund is not designed, the protocol slice is 0%
+# insurance payout is credited in kind per currency to
+# the insurance.py in-kind ledger (segregated cents,
+# credit-only: no conversion into the sats-denominated
+# fund, no draw/spend against it and no coverage/target
+# counting is designed, since each needs a price or a
+# policy nobody has decided), the protocol slice is 0%
 # decided with no claim mechanism, who triggers the
 # insurance claim in production (keeper cadence and
 # pay) is unspecified, and no pool closure,
@@ -381,6 +389,8 @@ _BASE_FIELDS = {
         "quote_payout_cents",
         "base_insurance_allocation_cents",
         "quote_insurance_allocation_cents",
+        "base_in_kind_credited_cents",
+        "quote_in_kind_credited_cents",
         "bound_journal_seq", "entry_hash"}
     | _RANGES | _ROUTER_RANGES,
     "pool_recentre": {"seq", "prev_hash", "kind", "round_hash",
@@ -464,6 +474,18 @@ _FORWARD_KINDS = {"forward_open", "forward_check",
                   "forward_settle", "forward_roll"}
 
 
+# Pre-in-kind-crediting shape of pool_claim_insurance_fees
+# (no credited fields, empty insurance slice): journals
+# written before crediting was wired load unchanged, and
+# only that exact legacy shape may claim an empty
+# insurance slice -- a current-shape entry must claim
+# credit entries equalling its payouts (replay check).
+_LEGACY_FIELDS = {
+    "pool_claim_insurance_fees":
+        {"base_in_kind_credited_cents",
+         "quote_in_kind_credited_cents"}}
+
+
 def _field_variants(kind, fields):
     variants = []
     for with_router in (False, True):
@@ -478,6 +500,9 @@ def _field_variants(kind, fields):
             if with_forwards and kind not in _FORWARD_KINDS:
                 variant |= _FORWARD_RANGES
             variants.append(variant)
+            legacy = _LEGACY_FIELDS.get(kind)
+            if legacy:
+                variants.append(variant - legacy)
     return tuple(variants)
 
 
@@ -767,6 +792,17 @@ class ComposedKeeper:
 
     def fund_sats(self, currency):
         return self._report(self._insurance.fund_sats, currency)
+
+    def in_kind_cents(self, currency):
+        """In-kind insurance balance in cents of currency
+        (insurance.py ledger, segregated from sats)."""
+        return self._report(
+            self._insurance.in_kind_cents, currency)
+
+    def in_kind_credited_cents(self, currency):
+        """Cumulative in-kind cents credited to currency."""
+        return self._report(
+            self._insurance.in_kind_credited_cents, currency)
 
     def unallocated_sats(self, currency):
         return self._report(
@@ -1144,23 +1180,42 @@ class ComposedKeeper:
     def claim_pool_insurance_fees(self):
         """Pay the pool's outstanding insurance allocation
         in kind per currency (bound_amm.py, delegated
-        unchanged). The caller receives nothing -- the
-        payout is to the insurance fund, so no caller
-        authorization is invented or needed -- and it is
-        not routed to or credited in the insurance keeper
-        (header). Returns the bound layer's
-        ClaimInsuranceFeesResult. Zero outstanding, a
-        second claim after payout, or an unopened/absent
-        pool raises ComposedError and mutates and records
-        nothing; no round is presented, so nothing books.
-        No breaker gate is invented here (header)."""
+        unchanged) and credit each positive payout to that
+        currency's in-kind ledger in the insurance keeper
+        (insurance.py credit_in_kind), atomically in this
+        operation's journal slice: credited == paid per
+        currency, no sats balance moves, no conversion or
+        price is invented, and a zero side credits and
+        journals nothing. The caller receives nothing --
+        the payout is to the insurance fund, so no caller
+        authorization is invented or needed. Returns the
+        bound layer's ClaimInsuranceFeesResult. Zero
+        outstanding, a second claim after payout, or an
+        unopened/absent pool raises ComposedError and
+        mutates and records nothing (the pool currencies
+        are validated against the fund before claiming, so
+        a credit cannot fail after the payout); no round
+        is presented, so nothing books. No breaker gate is
+        invented here (header)."""
         bound = self._require_router(
             "claiming pool insurance fees").bound_amm
+        # Pre-validate both pool currencies against the
+        # fund so the credit leg cannot fail after the
+        # payout leg has mutated the pool.
+        for currency in (bound.base_currency,
+                         bound.quote_currency):
+            self._report(self._insurance.balances, currency)
         before = self._lens()
         try:
             result = bound.claim_insurance_fees()
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
+        for currency, payout in (
+                (bound.base_currency, result.base_payout_cents),
+                (bound.quote_currency,
+                 result.quote_payout_cents)):
+            if payout > 0:
+                self._insurance.credit_in_kind(currency, payout)
         self._append(before, {
             "kind": "pool_claim_insurance_fees",
             "base_payout_cents": result.base_payout_cents,
@@ -1169,6 +1224,10 @@ class ComposedKeeper:
                 result.base_insurance_allocation_cents,
             "quote_insurance_allocation_cents":
                 result.quote_insurance_allocation_cents,
+            "base_in_kind_credited_cents":
+                result.base_payout_cents,
+            "quote_in_kind_credited_cents":
+                result.quote_payout_cents,
             "bound_journal_seq": result.journal_seq})
         return result
 
@@ -2316,12 +2375,15 @@ class ComposedKeeper:
                                 "recentre")
 
     def _check_pool_lp(self, entry, slices, pool, bound_kind,
-                       fields):
+                       fields, insurance_kinds=()):
         if not pool["opened"]:
             raise ComposedError(
                 f"stored {entry['kind']} before the pool "
                 "opened")
-        for name in ("insurance", "autoroll", "router"):
+        self._require_slice_kinds(
+            slices["insurance"], list(insurance_kinds),
+            entry["kind"])
+        for name in ("autoroll", "router"):
             self._require_slice_kinds(
                 slices[name], [], entry["kind"])
         self._require_slice_kinds(
@@ -2364,11 +2426,47 @@ class ComposedKeeper:
     def _check_pool_claim_insurance_fees(
             self, entry, slices, bookings, bound_bookings,
             tracked, watched, pool):
+        if "base_in_kind_credited_cents" not in entry:
+            # Legacy pre-crediting shape (_LEGACY_FIELDS):
+            # empty insurance slice, loads unchanged.
+            self._check_pool_lp(
+                entry, slices, pool, "claim_insurance_fees",
+                ("base_payout_cents", "quote_payout_cents",
+                 "base_insurance_allocation_cents",
+                 "quote_insurance_allocation_cents"))
+            return
+        bound = self._router.bound_amm
+        expected = []
+        for currency, payout, credited in (
+                (bound.base_currency,
+                 entry["base_payout_cents"],
+                 entry["base_in_kind_credited_cents"]),
+                (bound.quote_currency,
+                 entry["quote_payout_cents"],
+                 entry["quote_in_kind_credited_cents"])):
+            if not _is_int(payout) or payout < 0 \
+                    or credited != payout:
+                raise ComposedError(
+                    "stored pool_claim_insurance_fees credited "
+                    "amount does not equal its payout per "
+                    "currency; in-kind crediting is exact "
+                    "conservation, never a conversion")
+            if payout > 0:
+                expected.append((currency, payout))
         self._check_pool_lp(
             entry, slices, pool, "claim_insurance_fees",
             ("base_payout_cents", "quote_payout_cents",
              "base_insurance_allocation_cents",
-             "quote_insurance_allocation_cents"))
+             "quote_insurance_allocation_cents"),
+            insurance_kinds=["in_kind_credit"] * len(expected))
+        claimed = [(sub["currency"], sub["amount_cents"])
+                   for sub in slices["insurance"]]
+        if claimed != expected:
+            raise ComposedError(
+                "stored pool_claim_insurance_fees insurance "
+                "slice credits do not equal its per-currency "
+                "payouts in base/quote order; a forged or "
+                "bypass in-kind credit does not load")
 
     def _check_swap(self, entry, slices, bookings,
                     bound_bookings, tracked, watched, pool):
