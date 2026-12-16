@@ -498,8 +498,13 @@ keeper -- still unspecified, no SLA invented, and since
 section 10 that cadence also carries swap availability
 during breakers. The Phase 4 per-currency supply-cap
 ladder (ROADMAP.md Phases 3-4) is now likewise designed
-and implemented locally (`prototype/cap_ladder.py`,
-standalone and not wired into the mint path): its
+and implemented locally (`prototype/cap_ladder.py`) and
+wired opt-in into the composed mint path (2026-12-16:
+a handed-in clean-start ladder gates mint and the
+backstop mint leg on caller-supplied USD-equivalent
+figures, journaled and re-judged on replay; prototype
+code, not Phase 3's immutable mainnet cap, whose audits
+and mainnet remain future and owner-gated): its
 labelled design choices -- "6 months" as half a 365-day
 year, clean clock restarting at the post-mortem, one
 tier per promotion, no demotion -- are reopenable

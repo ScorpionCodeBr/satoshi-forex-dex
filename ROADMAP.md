@@ -79,12 +79,19 @@
 - Cap-ladder evidence engine implemented locally ahead of this
   phase (2026-12-16, `prototype/cap_ladder.py`, 24 tests): the
   per-currency ladder above (US$ 100,000 → 1,000,000 → 10,000,000)
-  as a standalone, journaled, replay-verified module, not yet
-  wired into the mint path. Labelled design choices where this
-  roadmap is silent: "6 months" operationalised as half a
-  365-day year, the clean clock restarts at the post-mortem, one
-  tier per promotion, and no demotion (none is specified, so none
-  is invented).
+  as a standalone, journaled, replay-verified module. Labelled
+  design choices where this roadmap is silent: "6 months"
+  operationalised as half a 365-day year, the clean clock
+  restarts at the post-mortem, one tier per promotion, and no
+  demotion (none is specified, so none is invented).
+- Cap ladder wired opt-in into the composed mint path ahead of
+  Phase 3 (2026-12-16, `prototype/composed.py`, 15 tests): a
+  handed-in clean-start ladder gates mint and the backstop mint
+  leg on caller-supplied USD-equivalent figures, journaled and
+  re-judged on replay against the ladder journal. This is
+  prototype wiring only -- not the immutable mainnet cap of
+  Phase 3, and neither audits nor mainnet are done or implied;
+  both remain future and owner-gated.
 
 ## Phase 5 — Long tail
 

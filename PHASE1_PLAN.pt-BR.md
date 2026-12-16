@@ -2642,6 +2642,59 @@ escala (verificado no `simulate.py`); só os valores mudam.
   testes (cap_ladder, valores esperados calculados à
   mão) passam e o `simulate.py` sai com 0.
 
+- Escada de teto de oferta da Fase 3 ligada ao caminho
+  de mint composto, opt-in (2026-12-16, enquanto as
+  rolagens on-chain do WP6 aguardam o vencimento de
+  2026-12-22): o `ComposedKeeper` aceita um
+  `cap_ladder` opcional de início limpo (só a entrada
+  de gênese; adotar no meio da vida é recusado, como
+  pool/livro de forwards); com uma escada composta,
+  `mint()`, `swap()` e `quote_swap()` exigem valores
+  equivalentes em USD fornecidos por quem chama
+  (`current_supply_usd_cents`, `mint_usd_cents` -- num
+  swap, o mint de saída potencial do backstop),
+  validados como inteiros estritos (bool não é int)
+  antes de qualquer acréscimo, booking ou registro, e
+  um mint acima do teto do nível atual da moeda do
+  cofre recusa inteiro, sem registrar nada em lugar
+  nenhum; nenhuma conversão de preço/câmbio é
+  inventada. A checagem de teto do swap roda antes da
+  escolha de rota, então um mint de backstop acima do
+  teto recusa o swap inteiro mesmo se a perna da AMM
+  pudesse preencher (conservador), os fatos do teto são
+  registrados na entrada do swap em qualquer rota e o
+  `_backstop_leg` re-checa os fatos pendentes na
+  própria perna de mint; um sucessor de rolagem/step é
+  continuação da mesma oferta, não um mint novo, e não
+  é checado contra o teto. A evidência da escada é
+  registrada pelo keeper composto (`record_cap_draw`/
+  `record_cap_depeg`/`record_cap_post_mortem`/
+  `advance_cap_tier`), registrada por fatia, então o
+  replay ladrilha o journal da escada e re-julga a
+  moeda, o nível, o teto e os valores registrados de
+  cada entrada de mint/swap contra o nível naquele
+  ponto -- nível/teto/moeda forjados, ou valores
+  forjados acima do teto, falham no carregamento mesmo
+  com hashes recalculados. Sem escada, operações,
+  entradas de journal e o formato serializado são
+  idênticos byte a byte aos de antes (journals antigos
+  carregam sem mudança; fornecer valores de teto sem
+  escada recusa em vez de ignorá-los em silêncio).
+  Limites honestos: os valores equivalentes em USD e
+  os fatos de evidência da escada são afirmações não
+  autenticadas de quem chama (um valor forjado para
+  baixo dentro do teto é indetectável), a ligação é
+  código de protótipo opt-in, não o teto imutável de
+  mainnet da Fase 3, e auditorias/mainnet da Fase 3
+  continuam futuras e dependentes do dono. Restante:
+  rolagens on-chain do WP6 no vencimento de 2026-12-22
+  e os portões de auditoria/mainnet da Fase 3. 15 novos
+  testes (composed_cap_ladder, valores esperados
+  calculados à mão); suítes composed/composed_router/
+  composed_forwards/composed_lp/composed_cap_ladder/
+  insurance/cap_ladder/router/forwards passam (223
+  testes) e o `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

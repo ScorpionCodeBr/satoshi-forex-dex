@@ -162,7 +162,43 @@
 #   ledger/purpose exactly as today -- composing the book
 #   does not merge the ledgers or burn a round across
 #   them. Forwards launch stays Phase 4, after spot is
-#   proven; this is emulation of the book layer only.
+#   proven; this is emulation of the book layer only;
+# - mint and the backstop mint leg of a swap are gated by
+#   the per-currency supply-cap ladder
+#   (cap_ladder.CapLadder, ROADMAP.md Phases 3-4) when one
+#   is handed in: mint(), swap() and quote_swap() then
+#   require caller-supplied USD-equivalent figures
+#   (current_supply_usd_cents, mint_usd_cents -- for a
+#   swap, the potential backstop output mint), validated
+#   as strict ints before anything accrues, books or
+#   journals, and a mint that would take the currency
+#   over its current tier cap refuses whole, journaling
+#   nothing anywhere. No price or FX conversion is
+#   invented: the USD-equivalent figures are the caller's
+#   assertion. The cap check runs before route choice on
+#   a swap, so an over-cap backstop mint refuses the
+#   whole swap even if the AMM leg could have filled --
+#   conservative, and recorded: the cap facts are
+#   journaled on the swap entry whether or not the
+#   backstop route applies, like the recorded hp_id.
+#   _backstop_leg re-checks the pending cap facts on the
+#   mint leg itself, so no internal path mints past the
+#   gate. A roll/step successor is a continuation of the
+#   same supply, not a new mint, and is not cap-checked.
+#   Ladder evidence (record_cap_draw, record_cap_depeg,
+#   record_cap_post_mortem, advance_cap_tier) is recorded
+#   through here, journaled by slice like every other
+#   subsystem transition, so the tier a mint was judged
+#   against recomputes on replay from the ladder journal
+#   prefix the composed journal tiles. The ladder is
+#   optional: without one, mint/swap/quote_swap take no
+#   cap figures (supplying them refuses, rather than
+#   silently ignoring a cap figure) and every operation,
+#   journal entry and serialized shape is exactly as
+#   before this slice. A handed-in ladder must be
+#   clean-start (its genesis entry only); adopting a
+#   ladder with evidence already recorded is refused,
+#   like a mid-life pool or forwards book.
 #
 # The full lifecycle is: open vaults through keeper.engine,
 # mint through here, watch the minted vault, step check
@@ -242,9 +278,11 @@
 # insurance journal and a booking made outside the composed
 # journal cannot be accounted for; a handed-in pool must
 # likewise be unopened with an empty journal and a pin-only
-# booking ledger, and a handed-in forwards book must be
+# booking ledger, a handed-in forwards book must be
 # clean-start (empty journal, no forwards, empty booking
-# ledger), refused rather than adopted mid-life. Adopting
+# ledger), and a handed-in cap ladder must hold its
+# genesis entry only, refused rather than adopted
+# mid-life. Adopting
 # a mid-life keeper state is a later slice, not silently
 # approximated.
 #
@@ -255,9 +293,15 @@
 # outcome, the one cross-keeper amount (payable carried,
 # stability paid), and the sub-journal lengths before and
 # after -- insurance/auto-roll always, plus router/bound
-# when a pool is composed and forwards when a book is
-# composed (without a pool or a book the entries and the
+# when a pool is composed, forwards when a book is
+# composed and cap-ladder when a ladder is composed
+# (without a pool, a book or a ladder the entries and the
 # serialized shape are exactly as before those slices). A
+# mint or swap entry under a composed ladder additionally
+# records the cap-check facts (currency, tier, cap and
+# the caller-supplied USD-equivalent supply/mint figures)
+# it was judged by, and a cap-evidence entry records the
+# ladder event it claims. A
 # forward entry additionally records its explicit terms
 # (strike, premium, tenor, collateral, successor premium),
 # outcome, due flag/reason or payout/top-up amounts, cap
@@ -316,9 +360,21 @@
 # reference to open, re-centre, swap, deposit, withdraw
 # or claim LP or insurance fees, or a retained
 # forwards-book reference to open, check, settle or roll
-# a forward, bypasses the composition and the state then
-# fails to load, exactly as bypassing any keeper alone
-# did. The fee split and A/range genesis defaults are
+# a forward, or a retained cap-ladder reference to record
+# evidence or advance a tier, bypasses the composition
+# and the state then fails to load, exactly as bypassing
+# any keeper alone did. The cap wiring is opt-in
+# prototype code, not Phase 3's immutable mainnet cap:
+# the USD-equivalent supply/mint figures and the ladder
+# evidence facts (timestamps, draws, depegs,
+# post-mortems) are unauthenticated caller assertions, so
+# replay binds the tier and cap to the ladder journal and
+# re-judges the recorded figures against that cap, but
+# cannot authenticate the figures themselves -- a forged
+# figure lowered within the cap is undetectable here,
+# exactly as a forged evidence fact is in cap_ladder.py.
+# Phase 3 audits and any mainnet remain future and
+# owner-gated. The fee split and A/range genesis defaults are
 # the council decision recorded in DECISIONS.md
 # section 8 (amm.py), mirrored here, not invented; LP
 # shares and both fee claims are the pool's
@@ -378,6 +434,7 @@ import amm  # noqa: E402
 import autoroll  # noqa: E402
 import booking  # noqa: E402
 import bound_amm  # noqa: E402
+import cap_ladder as cap_ladder_module  # noqa: E402
 import engine  # noqa: E402
 import forwards  # noqa: E402
 import insurance  # noqa: E402
@@ -393,6 +450,13 @@ _RANGES = {"insurance_len_before", "insurance_len_after",
 _ROUTER_RANGES = {"router_len_before", "router_len_after",
                   "bound_len_before", "bound_len_after"}
 _FORWARD_RANGES = {"forwards_len_before", "forwards_len_after"}
+_CAP_RANGES = {"cap_ladder_len_before", "cap_ladder_len_after"}
+# Cap-check facts recorded on a mint/swap entry judged by
+# a composed ladder (header): the currency whose tier
+# judged it, that tier and cap, and the caller-supplied
+# USD-equivalent current-supply and mint figures.
+_CAP_FACTS = {"cap_currency", "cap_tier", "cap_usd_cents",
+              "cap_supply_usd_cents", "cap_mint_usd_cents"}
 _BASE_FIELDS = {
     "mint": {"seq", "prev_hash", "kind", "vault_id",
              "round_hash", "booking_seq", "applied", "failures",
@@ -548,6 +612,31 @@ _BASE_FIELDS = {
                      "hp_excess_sats", "forwards_journal_seq",
                      "entry_hash"}
     | _RANGES | _FORWARD_RANGES,
+    "cap_draw": {"seq", "prev_hash", "kind", "currency",
+                 "now", "tier_after", "clean_since_after",
+                 "scaling_paused_after",
+                 "cap_ladder_journal_seq", "entry_hash"}
+    | _RANGES,
+    "cap_depeg": {"seq", "prev_hash", "kind", "currency",
+                  "magnitude_bps", "duration_seconds", "now",
+                  "disqualifying", "tier_after",
+                  "clean_since_after",
+                  "scaling_paused_after",
+                  "cap_ladder_journal_seq", "entry_hash"}
+    | _RANGES,
+    "cap_post_mortem": {"seq", "prev_hash", "kind",
+                        "currency", "now", "tier_after",
+                        "clean_since_after",
+                        "scaling_paused_after",
+                        "cap_ladder_journal_seq",
+                        "entry_hash"} | _RANGES,
+    "cap_advance": {"seq", "prev_hash", "kind", "currency",
+                    "now", "tier_before", "tier_after",
+                    "cap_usd_cents_after",
+                    "clean_since_after",
+                    "scaling_paused_after",
+                    "cap_ladder_journal_seq", "entry_hash"}
+    | _RANGES,
 }
 # Kinds that exist only with a composed pool/router or
 # forwards book; every other kind also loads in its
@@ -560,6 +649,14 @@ _ROUTER_KINDS = {"pool_open", "pool_recentre", "swap",
                  "pool_claim_insurance_fees"}
 _FORWARD_KINDS = {"forward_open", "forward_check",
                   "forward_settle", "forward_roll"}
+# Kinds that exist only with a composed cap ladder; mint
+# and swap additionally carry the cap facts then, and
+# every kind carries the cap-ladder ranges then.
+_CAP_KINDS = {"cap_draw", "cap_depeg", "cap_post_mortem",
+              "cap_advance"}
+_CAP_SUB_KINDS = {"cap_draw": "draw", "cap_depeg": "depeg",
+                  "cap_post_mortem": "post_mortem",
+                  "cap_advance": "advance"}
 
 
 # Pre-in-kind-crediting shape of pool_claim_insurance_fees
@@ -601,15 +698,23 @@ def _field_variants(kind, fields):
         for with_forwards in (False, True):
             if kind in _FORWARD_KINDS and not with_forwards:
                 continue
-            variant = set(fields)
-            if with_router and kind not in _ROUTER_KINDS:
-                variant |= _ROUTER_RANGES
-            if with_forwards and kind not in _FORWARD_KINDS:
-                variant |= _FORWARD_RANGES
-            variants.append(variant)
-            legacy = _LEGACY_FIELDS.get(kind)
-            if legacy:
-                variants.append(variant - legacy)
+            for with_cap in (False, True):
+                if kind in _CAP_KINDS and not with_cap:
+                    continue
+                variant = set(fields)
+                if with_router and kind not in _ROUTER_KINDS:
+                    variant |= _ROUTER_RANGES
+                if with_forwards \
+                        and kind not in _FORWARD_KINDS:
+                    variant |= _FORWARD_RANGES
+                if with_cap:
+                    variant |= _CAP_RANGES
+                    if kind in ("mint", "swap"):
+                        variant |= _CAP_FACTS
+                variants.append(variant)
+                legacy = _LEGACY_FIELDS.get(kind)
+                if legacy:
+                    variants.append(variant - legacy)
     return tuple(variants)
 
 
@@ -652,8 +757,9 @@ def _is_int(value):
 
 class ComposedKeeper:
     """Insurance + auto-roll (+ router, when a bound pool is
-    handed in; + forwards book, when one is handed in) over
-    one engine (see header). Open vaults through
+    handed in; + forwards book, when one is handed in;
+    + supply-cap ladder gating mint, when one is handed
+    in) over one engine (see header). Open vaults through
     keeper.engine, then mint, watch, unwatch, step,
     redeem, roll, accrue, draw, draw_in_kind,
     claim_unallocated_insurance, claim_unallocated_lp,
@@ -661,7 +767,8 @@ class ComposedKeeper:
     operations through here so no keeper bypasses
     another."""
 
-    def __init__(self, eng, bound_pool=None, forward_book=None):
+    def __init__(self, eng, bound_pool=None, forward_book=None,
+                 cap_ladder=None):
         if not isinstance(eng, engine.Engine):
             raise ComposedError("eng is not an Engine")
         if any(e["kind"] != "open" for e in eng.journal) \
@@ -691,6 +798,7 @@ class ComposedKeeper:
         self._pending_rate_bps = None
         self._pending_keeper_id = None
         self._pending_hp_id = None
+        self._pending_cap_facts = None
         self._trial_keeper = None
         self._autoroll = autoroll.AutoRollKeeper(
             eng, roll_fn=self._roll_via_insurance)
@@ -710,12 +818,30 @@ class ComposedKeeper:
                     "consumed by the composed journal -- "
                     "adopting mid-life state is not "
                     "approximated")
+        if cap_ladder is not None:
+            if not isinstance(cap_ladder,
+                              cap_ladder_module.CapLadder):
+                raise ComposedError(
+                    "cap_ladder is not a CapLadder")
+            ladder_journal = cap_ladder.journal
+            if len(ladder_journal) != 1 \
+                    or ladder_journal[0]["kind"] != "genesis":
+                raise ComposedError(
+                    "cap ladder already holds evidence "
+                    "entries; composition starts clean, with "
+                    "the genesis entry only and ladder "
+                    "evidence recorded through here so every "
+                    "tier a mint is judged against is "
+                    "consumed by the composed journal -- "
+                    "adopting mid-life state is not "
+                    "approximated")
         self._router = router.Router(
             bound_pool, eng,
             stability_payable_fn=self._stability_payable,
             leg_fn=self._backstop_leg) \
             if bound_pool is not None else None
         self._forwards = forward_book
+        self._cap_ladder = cap_ladder
         self._journal = []
 
     # -- reporting -----------------------------------------------------
@@ -755,6 +881,108 @@ class ComposedKeeper:
         book."""
         return self._forwards.journal \
             if self._forwards is not None else None
+
+    @property
+    def cap_ladder_journal(self):
+        """Cap-ladder journal, or None without a composed
+        ladder."""
+        return self._cap_ladder.journal \
+            if self._cap_ladder is not None else None
+
+    def _require_cap_ladder(self, action):
+        if self._cap_ladder is None:
+            raise ComposedError(
+                f"no cap ladder was composed, so there is "
+                f"no ladder for {action}; hand a clean-start "
+                "CapLadder to the constructor to compose "
+                "the supply-cap gate -- nothing booked or "
+                "journaled")
+        return self._cap_ladder
+
+    def cap_tier(self, currency):
+        """Current supply-cap tier of a currency
+        (cap_ladder.py)."""
+        try:
+            return self._require_cap_ladder(
+                "reading a cap tier").tier(currency)
+        except cap_ladder_module.CapLadderError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def cap_usd_cents(self, currency):
+        """Current supply cap of a currency, in
+        USD-equivalent cents (cap_ladder.py)."""
+        try:
+            return self._require_cap_ladder(
+                "reading a supply cap").cap_usd_cents(
+                    currency)
+        except cap_ladder_module.CapLadderError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def cap_scaling_paused(self, currency):
+        """Whether scaling is paused for a currency after
+        an insurance draw (cap_ladder.py)."""
+        try:
+            return self._require_cap_ladder(
+                "reading cap scaling").scaling_paused(
+                    currency)
+        except cap_ladder_module.CapLadderError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def _cap_check(self, currency, current_supply_usd_cents,
+                   mint_usd_cents, action):
+        """The supply-cap gate (header). Returns the cap
+        facts to journal, or None without a composed
+        ladder. Caller errors -- figures supplied with no
+        ladder to judge them, figures missing or malformed
+        under a ladder, or a mint over the currency's
+        current tier cap -- raise ComposedError before
+        anything accrues, books or journals anywhere. The
+        USD-equivalent figures are the caller's assertion;
+        no conversion is invented here."""
+        if self._cap_ladder is None:
+            if current_supply_usd_cents is not None \
+                    or mint_usd_cents is not None:
+                raise ComposedError(
+                    "USD-equivalent cap figures were supplied "
+                    f"for {action} but no cap ladder was "
+                    "composed to judge them; refusing rather "
+                    "than silently ignoring a cap figure -- "
+                    "nothing accrued, booked or journaled")
+            return None
+        if current_supply_usd_cents is None \
+                or mint_usd_cents is None:
+            raise ComposedError(
+                f"a cap ladder is composed, so {action} "
+                "requires caller-supplied "
+                "current_supply_usd_cents and "
+                "mint_usd_cents (USD-equivalent cents; no "
+                "conversion is invented here); refusing "
+                "before accruing, booking or journaling "
+                "anything")
+        try:
+            fits = self._cap_ladder.check_mint(
+                currency, current_supply_usd_cents,
+                mint_usd_cents)
+            tier = self._cap_ladder.tier(currency)
+            cap = self._cap_ladder.cap_usd_cents(currency)
+        except cap_ladder_module.CapLadderError as exc:
+            raise ComposedError(
+                f"{exc}; refusing {action} before accruing, "
+                "booking or journaling anything") from exc
+        if not fits:
+            raise ComposedError(
+                f"mint of {mint_usd_cents} USD-equivalent "
+                f"cents on current {currency} supply of "
+                f"{current_supply_usd_cents} USD-equivalent "
+                f"cents exceeds the tier {tier} supply cap "
+                f"of {cap} USD-equivalent cents; refusing "
+                f"{action} whole, journaling nothing "
+                "anywhere")
+        return {"cap_currency": currency, "cap_tier": tier,
+                "cap_usd_cents": cap,
+                "cap_supply_usd_cents":
+                    current_supply_usd_cents,
+                "cap_mint_usd_cents": mint_usd_cents}
 
     def forward(self, forward_id):
         """Forward state, or None if not in the composed
@@ -1171,22 +1399,108 @@ class ComposedKeeper:
     # -- transitions ---------------------------------------------------
 
     def mint(self, vault_id, rnd, *, stress_fired, breaker_active,
-             now):
-        """Mint through the insurance keeper (fee routed)."""
+             now, current_supply_usd_cents=None,
+             mint_usd_cents=None):
+        """Mint through the insurance keeper (fee routed).
+        Under a composed cap ladder the caller-supplied
+        USD-equivalent figures are required and judged
+        against the vault currency's current tier cap
+        before anything books or journals, and the cap
+        facts are journaled on the mint entry (header);
+        without a ladder the figures must be absent."""
+        cap_facts = None
+        if self._cap_ladder is not None:
+            state = self.engine.vault(vault_id) \
+                if isinstance(vault_id, str) else None
+            if state is None:
+                raise ComposedError(
+                    f"vault {vault_id!r} is not open in the "
+                    "engine, so its currency's supply cap "
+                    "cannot judge this mint; refusing before "
+                    "booking or journaling anything")
+            cap_facts = self._cap_check(
+                state["currency"], current_supply_usd_cents,
+                mint_usd_cents, "minting")
+        else:
+            self._cap_check(None, current_supply_usd_cents,
+                            mint_usd_cents, "minting")
         round_hash = self._round_hash(rnd)
         before = self._lens()
         result = self._call(self._insurance.mint, vault_id, rnd,
                             stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
-        self._append(before, {
+        body = {
             "kind": "mint", "vault_id": vault_id,
             "round_hash": round_hash,
             "booking_seq": result.booking_seq,
             "applied": result.applied,
             "failures": list(result.failures),
             "engine_journal_seq": result.engine_journal_seq,
-            "now": now})
+            "now": now}
+        if cap_facts is not None:
+            body.update(cap_facts)
+        self._append(before, body)
         return result
+
+    # -- cap-ladder evidence (header) --------------------------------
+
+    def _cap_evidence(self, kind, method, *args):
+        ladder = self._require_cap_ladder(
+            f"recording {kind} evidence")
+        before = self._lens()
+        try:
+            entry = method(ladder, *args)
+        except cap_ladder_module.CapLadderError as exc:
+            raise ComposedError(str(exc)) from exc
+        body = {"kind": kind,
+                "cap_ladder_journal_seq": entry["seq"]}
+        for field in _BASE_FIELDS[kind]:
+            if field in entry and field not in (
+                    "seq", "prev_hash", "kind", "entry_hash"):
+                body[field] = entry[field]
+        self._append(before, body)
+        return entry
+
+    def record_cap_draw(self, currency, now):
+        """Record an insurance-fund draw on the composed
+        cap ladder: scaling pauses for the currency until
+        a post-mortem (cap_ladder.py). Journaled here by
+        slice; refusals journal nothing anywhere."""
+        return self._cap_evidence(
+            "cap_draw",
+            cap_ladder_module.CapLadder.record_draw,
+            currency, now)
+
+    def record_cap_depeg(self, currency, magnitude_bps,
+                         duration_seconds, now):
+        """Record an observed depeg on the composed cap
+        ladder (cap_ladder.py). Journaled here by slice;
+        refusals journal nothing anywhere."""
+        return self._cap_evidence(
+            "cap_depeg",
+            cap_ladder_module.CapLadder.record_depeg,
+            currency, magnitude_bps, duration_seconds, now)
+
+    def record_cap_post_mortem(self, currency, now):
+        """Record the public post-mortem clearing a
+        currency's scaling pause on the composed cap
+        ladder (cap_ladder.py). Journaled here by slice;
+        refusals journal nothing anywhere."""
+        return self._cap_evidence(
+            "cap_post_mortem",
+            cap_ladder_module.CapLadder.record_post_mortem,
+            currency, now)
+
+    def advance_cap_tier(self, currency, now):
+        """Promote a currency one supply-cap tier on the
+        composed cap ladder iff its clean period elapsed
+        (cap_ladder.py). Journaled here by slice; an
+        unmet advance refuses whole, journaling nothing
+        anywhere."""
+        return self._cap_evidence(
+            "cap_advance",
+            cap_ladder_module.CapLadder.advance,
+            currency, now)
 
     def watch(self, vault_id):
         """Watch a vault minted through here for auto-roll.
@@ -1868,14 +2182,43 @@ class ComposedKeeper:
                 "hp_top_up_sats": entry["hp_top_up_sats"],
                 "hp_excess_sats": entry["hp_excess_sats"]})
 
+    def _swap_output_currency(self, direction):
+        bound = self._router.bound_amm
+        if direction == amm.BASE_TO_QUOTE:
+            return bound.quote_currency
+        if direction == amm.QUOTE_TO_BASE:
+            return bound.base_currency
+        raise ComposedError(
+            f"direction {direction!r} is not one of "
+            f"{(amm.BASE_TO_QUOTE, amm.QUOTE_TO_BASE)}, so "
+            "the backstop output currency's supply cap "
+            "cannot judge this swap; refusing before "
+            "quoting, booking or journaling anything")
+
     def _precheck_swap(self, input_vault_id, redeem_round,
-                       mint_round, now, rate_bps):
+                       mint_round, now, rate_bps,
+                       direction=None,
+                       current_supply_usd_cents=None,
+                       mint_usd_cents=None):
         """Caller errors raise before quoting, booking,
         accruing or journaling anything (header): composed
         pool present, rate in band, now valid and not before
         the input vault's accrual checkpoint, input vault
-        tracked open, rounds strict JSON."""
+        tracked open, rounds strict JSON, and -- under a
+        composed cap ladder -- the potential backstop
+        output mint inside its currency's current tier
+        cap. Returns the cap facts to journal (None
+        without a ladder)."""
         self._require_router("swapping")
+        if self._cap_ladder is not None:
+            cap_facts = self._cap_check(
+                self._swap_output_currency(direction),
+                current_supply_usd_cents, mint_usd_cents,
+                "swapping")
+        else:
+            cap_facts = self._cap_check(
+                None, current_supply_usd_cents,
+                mint_usd_cents, "swapping")
         self._require_rate(rate_bps)
         if not _is_int(now) or now < 0:
             raise ComposedError(
@@ -1898,19 +2241,29 @@ class ComposedKeeper:
                 "accruing, booking or journaling anything")
         self._round_hash(redeem_round)
         self._round_hash(mint_round)
+        return cap_facts
 
     def quote_swap(self, direction, amount_in_cents, *,
                    input_vault_id, output_vault_id,
                    redeem_round, mint_round, now,
                    rate_bps=insurance.STABILITY_DEFAULT_BPS,
-                   min_amount_out_cents=0, breaker_active=False):
+                   min_amount_out_cents=0, breaker_active=False,
+                   current_supply_usd_cents=None,
+                   mint_usd_cents=None):
         """Price both swap routes through the router, with
         the backstop fundability and leftover net of the
-        stability settlement at now/rate_bps (header). A
-        quote accrues, books and journals nothing; caller
-        errors raise."""
-        self._precheck_swap(input_vault_id, redeem_round,
-                            mint_round, now, rate_bps)
+        stability settlement at now/rate_bps (header).
+        Under a composed cap ladder the potential backstop
+        output mint's USD-equivalent figures are required
+        and judged before quoting, exactly as execution
+        judges them, so a quote never prices a backstop
+        mint the cap would refuse. A quote accrues, books
+        and journals nothing; caller errors raise."""
+        self._precheck_swap(
+            input_vault_id, redeem_round, mint_round, now,
+            rate_bps, direction=direction,
+            current_supply_usd_cents=current_supply_usd_cents,
+            mint_usd_cents=mint_usd_cents)
         try:
             return self._router.quote(
                 direction, amount_in_cents,
@@ -1928,7 +2281,9 @@ class ComposedKeeper:
              input_vault_id, output_vault_id, redeem_round,
              mint_round, stress_fired, breaker_active, now,
              rate_bps=insurance.STABILITY_DEFAULT_BPS,
-             min_amount_out_cents=0, hp_id=None):
+             min_amount_out_cents=0, hp_id=None,
+             current_supply_usd_cents=None,
+             mint_usd_cents=None):
         """Execute the better swap route through the router
         (header). The AMM route is unchanged, its fee stays
         in the pool and nothing routes to insurance. The
@@ -1945,10 +2300,20 @@ class ComposedKeeper:
         nothing, on caller errors and when no route can
         execute; a backstop booking refusal is returned as
         the router's rejected result and recorded here, with
-        no silent fallback to the AMM."""
+        no silent fallback to the AMM. Under a composed cap
+        ladder the potential backstop output mint's
+        USD-equivalent figures are required and judged
+        before route choice (header): an over-cap mint
+        refuses the whole swap, journaling nothing, even
+        if the AMM leg could have filled, and the cap
+        facts are journaled on the swap entry either
+        route."""
         self._require_hp_id(hp_id)
-        self._precheck_swap(input_vault_id, redeem_round,
-                            mint_round, now, rate_bps)
+        cap_facts = self._precheck_swap(
+            input_vault_id, redeem_round, mint_round, now,
+            rate_bps, direction=direction,
+            current_supply_usd_cents=current_supply_usd_cents,
+            mint_usd_cents=mint_usd_cents)
         if not isinstance(stress_fired, bool) \
                 or not isinstance(breaker_active, bool):
             raise ComposedError(
@@ -1958,6 +2323,7 @@ class ComposedKeeper:
         before = self._lens()
         engine_len = len(self.engine.journal)
         self._pending_hp_id = hp_id
+        self._pending_cap_facts = cap_facts
         try:
             result = self._router.swap(
                 direction, amount_in_cents,
@@ -1973,10 +2339,11 @@ class ComposedKeeper:
             raise ComposedError(str(exc)) from exc
         finally:
             self._pending_hp_id = None
+            self._pending_cap_facts = None
         quoted = result.quote
         stability = quoted.backstop_stability
         router_entry = result.entry
-        self._append(before, {
+        body = {
             "kind": "swap", "direction": direction,
             "amount_in_cents": amount_in_cents,
             "min_amount_out_cents": min_amount_out_cents,
@@ -2022,7 +2389,10 @@ class ComposedKeeper:
                 stability.user_net_after_stability_sats
                 if stability else None,
             "leftover_sats": quoted.backstop.leftover_sats
-            if quoted.backstop else None})
+            if quoted.backstop else None}
+        if cap_facts is not None:
+            body.update(cap_facts)
+        self._append(before, body)
         return result
 
     # -- wiring --------------------------------------------------------
@@ -2118,6 +2488,25 @@ class ComposedKeeper:
                     "trial mint leg reached without its trial "
                     "redeem leg; the legs trial in order on "
                     "one cloned engine")
+        if kind == "mint" and self._cap_ladder is not None:
+            # Defense in depth (header): swap() judged the
+            # cap before route choice and left the facts
+            # pending; the mint leg itself refuses if they
+            # are absent or judge another currency, so no
+            # internal path mints past the gate.
+            facts = self._pending_cap_facts
+            state = keeper.engine.vault(vault_id)
+            if facts is None or state is None \
+                    or facts["cap_currency"] \
+                    != state["currency"] \
+                    or facts["cap_supply_usd_cents"] \
+                    + facts["cap_mint_usd_cents"] \
+                    > facts["cap_usd_cents"]:
+                raise router.RouterError(
+                    "backstop mint leg reached without cap "
+                    "facts judging its currency inside its "
+                    "supply cap; refusing before booking or "
+                    "journaling anything")
         try:
             if kind == "redeem":
                 result = keeper.redeem(
@@ -2199,7 +2588,9 @@ class ComposedKeeper:
                 len(self._router.bound_amm.journal)
                 if self._router is not None else 0,
                 len(self._forwards.journal)
-                if self._forwards is not None else 0)
+                if self._forwards is not None else 0,
+                len(self._cap_ladder.journal)
+                if self._cap_ladder is not None else 0)
 
     def _append(self, before, body):
         after = self._lens()
@@ -2221,6 +2612,10 @@ class ComposedKeeper:
             entry.update({
                 "forwards_len_before": before[4],
                 "forwards_len_after": after[4]})
+        if self._cap_ladder is not None:
+            entry.update({
+                "cap_ladder_len_before": before[5],
+                "cap_ladder_len_after": after[5]})
         entry["entry_hash"] = _entry_hash(entry)
         self._journal.append(entry)
         return entry
@@ -2237,6 +2632,8 @@ class ComposedKeeper:
             state["router"] = self._router.to_dict()
         if self._forwards is not None:
             state["forwards"] = self._forwards.to_dict()
+        if self._cap_ladder is not None:
+            state["cap_ladder"] = self._cap_ladder.to_dict()
         return state
 
     @classmethod
@@ -2250,8 +2647,12 @@ class ComposedKeeper:
         shapes = [{"version", "kind", "insurance", "autoroll",
                    "journal"} | extra
                   for extra in (set(), {"router"},
-                                {"forwards"},
-                                {"router", "forwards"})]
+                                {"forwards"}, {"cap_ladder"},
+                                {"router", "forwards"},
+                                {"router", "cap_ladder"},
+                                {"forwards", "cap_ladder"},
+                                {"router", "forwards",
+                                 "cap_ladder"})]
         if not isinstance(data, dict) or set(data) not in shapes:
             raise ComposedError(
                 "composed state is not the exact writer shape")
@@ -2265,7 +2666,10 @@ class ComposedKeeper:
                 or ("router" in data
                     and not isinstance(data["router"], dict)) \
                 or ("forwards" in data
-                    and not isinstance(data["forwards"], dict)):
+                    and not isinstance(data["forwards"], dict)) \
+                or ("cap_ladder" in data
+                    and not isinstance(data["cap_ladder"],
+                                       dict)):
             raise ComposedError(
                 "composed journal/sub-keeper state is malformed")
         embedded = [data["insurance"].get("engine"),
@@ -2291,9 +2695,11 @@ class ComposedKeeper:
         keeper._pending_rate_bps = None
         keeper._pending_keeper_id = None
         keeper._pending_hp_id = None
+        keeper._pending_cap_facts = None
         keeper._trial_keeper = None
         keeper._router = None
         keeper._forwards = None
+        keeper._cap_ladder = None
         keeper._journal = []
         try:
             autoroll_keeper = autoroll.AutoRollKeeper.from_dict(
@@ -2327,6 +2733,15 @@ class ComposedKeeper:
                 raise ComposedError(
                     f"forwards state does not load: {exc}") \
                     from exc
+        if "cap_ladder" in data:
+            try:
+                keeper._cap_ladder = \
+                    cap_ladder_module.CapLadder.from_dict(
+                        copy.deepcopy(data["cap_ladder"]))
+            except cap_ladder_module.CapLadderError as exc:
+                raise ComposedError(
+                    f"cap ladder state does not load: {exc}") \
+                    from exc
         keeper._replay(data["journal"])
         return keeper
 
@@ -2348,6 +2763,8 @@ class ComposedKeeper:
             forward_ledger = {
                 e["seq"]: e for e in
                 self._forwards.booking_ledger.entries}
+        if self._cap_ladder is not None:
+            journals["cap_ladder"] = self._cap_ladder.journal
         bookings = {e["seq"]: e for e in
                     self.engine.booking_ledger.entries
                     if e["kind"] == "booking"}
@@ -2357,8 +2774,31 @@ class ComposedKeeper:
         # vault_id -> tracked stability state, as replayed
         tracked = {}
         watched = set()
-        pool = {"opened": False}
+        # Vault currencies from the engine journal (a roll
+        # successor inherits its predecessor's), so a mint
+        # entry's cap currency binds to the vault it
+        # minted even when the booking was refused.
+        vault_currencies = {}
+        for sub in self.engine.journal:
+            if sub["kind"] == "open":
+                vault_currencies[sub["vault_id"]] = \
+                    sub["currency"]
+            elif sub["kind"] == "roll" \
+                    and sub["vault_id"] in vault_currencies:
+                vault_currencies[sub["successor_vault_id"]] = \
+                    vault_currencies[sub["vault_id"]]
+        pool = {"opened": False,
+                "vault_currencies": vault_currencies,
+                "cap_tiers": {
+                    currency: 0 for currency in
+                    journals["cap_ladder"][0]["currencies"]}
+                if self._cap_ladder is not None else {}}
         cursors = {name: 0 for name in journals}
+        if self._cap_ladder is not None:
+            # The ladder genesis entry is composition
+            # start, like an engine vault open: tiling
+            # covers every evidence entry after it.
+            cursors["cap_ladder"] = 1
         for raw in journal:
             entry = self._load_entry_shape(raw)
             slices = self._tile(entry, journals, cursors)
@@ -2383,7 +2823,7 @@ class ComposedKeeper:
                         entry["successor_pin_seq"])
             elif entry.get("booking_seq") is not None:
                 referenced_bookings.append(entry["booking_seq"])
-            self._advance_state(slices, tracked, watched)
+            self._advance_state(slices, tracked, watched, pool)
             self._journal.append(entry)
         if cursors != {name: len(j)
                        for name, j in journals.items()}:
@@ -2423,7 +2863,9 @@ class ComposedKeeper:
                 or (self._router is None) != (
                     "router_len_before" not in raw) \
                 or (self._forwards is None) != (
-                    "forwards_len_before" not in raw):
+                    "forwards_len_before" not in raw) \
+                or (self._cap_ladder is None) != (
+                    "cap_ladder_len_before" not in raw):
             raise ComposedError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -2464,7 +2906,7 @@ class ComposedKeeper:
         return slices
 
     @staticmethod
-    def _advance_state(slices, tracked, watched):
+    def _advance_state(slices, tracked, watched, pool):
         for sub in slices["insurance"]:
             if sub["kind"] == "mint_fee":
                 tracked[sub["vault_id"]] = {
@@ -2498,6 +2940,12 @@ class ComposedKeeper:
             elif sub["kind"] == "step":
                 watched.discard(sub["vault_id"])
                 watched.add(sub["watched_vault_id_after"])
+        for sub in slices.get("cap_ladder", []):
+            # The ladder's own loader recomputed tier_after
+            # from its evidence; tiling binds it here, so a
+            # later mint's recorded tier must match it.
+            pool["cap_tiers"][sub["currency"]] = \
+                sub["tier_after"]
 
     def _check_entry(self, entry, slices, bookings,
                      bound_bookings, forward_ledger, tracked,
@@ -2523,6 +2971,27 @@ class ComposedKeeper:
                     "watch", "unwatch") and not isinstance(
                         entry["vault_id"], str):
             raise ComposedError("stored vault_id is not a string")
+        if kind in _CAP_KINDS:
+            if any(slices.get(name) for name in (
+                    "insurance", "autoroll", "router",
+                    "bound", "forwards")):
+                raise ComposedError(
+                    f"stored {kind} claims sub-journal "
+                    "entries a live keeper would not produce")
+            self._check_cap_evidence(entry, slices)
+            return
+        if slices.get("cap_ladder"):
+            raise ComposedError(
+                f"stored {kind} claims cap-ladder journal "
+                "entries a live keeper would not produce")
+        if kind == "mint" and self._cap_ladder is not None:
+            self._check_cap_facts(
+                entry, pool["vault_currencies"].get(
+                    entry["vault_id"]), pool)
+        if kind == "swap" and self._cap_ladder is not None:
+            self._check_cap_facts(
+                entry, self._swap_output_currency(
+                    entry["direction"]), pool)
         if kind in _ROUTER_KINDS:
             if slices.get("forwards"):
                 raise ComposedError(
@@ -2601,6 +3070,59 @@ class ComposedKeeper:
             raise ComposedError(
                 f"stored {what} hedge-provider identity does "
                 "not match its insurance slice")
+
+    @staticmethod
+    def _check_cap_facts(entry, expected_currency, pool):
+        # Re-judge a mint/swap entry's recorded cap check
+        # (header): the currency must be the one the mint
+        # actually issued (or would issue), the tier the
+        # ladder journal prefix tiled up to this entry
+        # recomputes, the cap that tier's cap, and the
+        # recorded caller-supplied figures strict ints
+        # inside it. Forged tier/cap/currency, or figures
+        # forged over the cap, fail even rechained; the
+        # figures' truth itself is a caller assertion no
+        # replay can authenticate (header).
+        tier = pool["cap_tiers"].get(expected_currency) \
+            if isinstance(expected_currency, str) else None
+        if tier is None \
+                or entry.get("cap_currency") \
+                != expected_currency \
+                or not _is_int(entry.get("cap_tier")) \
+                or entry["cap_tier"] != tier \
+                or entry.get("cap_usd_cents") \
+                != cap_ladder_module.CAP_TIERS_USD_CENTS[tier] \
+                or not _is_int(
+                    entry.get("cap_supply_usd_cents")) \
+                or entry["cap_supply_usd_cents"] < 0 \
+                or not _is_int(
+                    entry.get("cap_mint_usd_cents")) \
+                or entry["cap_mint_usd_cents"] <= 0 \
+                or entry["cap_supply_usd_cents"] \
+                + entry["cap_mint_usd_cents"] \
+                > entry["cap_usd_cents"]:
+            raise ComposedError(
+                "stored mint/swap cap facts do not "
+                "recompute: currency, tier and cap must "
+                "match the cap-ladder journal at that point "
+                "and the recorded USD-equivalent figures "
+                "must fit inside the cap")
+
+    def _check_cap_evidence(self, entry, slices):
+        sub_kind = _CAP_SUB_KINDS[entry["kind"]]
+        self._require_slice_kinds(
+            slices.get("cap_ladder", []), [sub_kind],
+            entry["kind"])
+        sub = slices["cap_ladder"][0]
+        if sub["seq"] != entry["cap_ladder_journal_seq"] \
+                or any(entry[field] != sub[field]
+                       for field in _BASE_FIELDS[entry["kind"]]
+                       if field in sub and field not in (
+                           "seq", "prev_hash", "kind",
+                           "entry_hash")):
+            raise ComposedError(
+                f"stored {entry['kind']} does not match "
+                "its cap-ladder journal entry")
 
     @staticmethod
     def _check_accrual(entry, accrual):

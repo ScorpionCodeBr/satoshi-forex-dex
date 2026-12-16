@@ -2372,6 +2372,52 @@ sats). The payout math is scale-invariant (verified in
   (cap_ladder, hand-computed expected values) pass and
   `simulate.py` exits 0.
 
+- Phase 3 supply-cap ladder wired into the composed mint
+  path, opt-in (2026-12-16, while WP6 on-chain rolls wait
+  for the 2026-12-22 maturity): `ComposedKeeper` takes an
+  optional clean-start `cap_ladder` (genesis entry only,
+  like a mid-life pool/forwards book refused); with one
+  composed, `mint()`, `swap()` and `quote_swap()` require
+  caller-supplied USD-equivalent figures
+  (`current_supply_usd_cents`, `mint_usd_cents` -- for a
+  swap, the potential backstop output mint), validated
+  as strict ints (bool is not an int) before anything
+  accrues, books or journals, and a mint over the vault
+  currency's current tier cap refuses whole, journaling
+  nothing anywhere; no price/FX conversion is invented.
+  The swap cap check runs before route choice, so an
+  over-cap backstop mint refuses the whole swap even if
+  the AMM leg could fill (conservative), the cap facts
+  journal on the swap entry either route, and
+  `_backstop_leg` re-checks the pending facts on the
+  mint leg itself; a roll/step successor is a supply
+  continuation, not a new mint, and is not cap-checked.
+  Ladder evidence is recorded through the composed
+  keeper (`record_cap_draw`/`record_cap_depeg`/
+  `record_cap_post_mortem`/`advance_cap_tier`), journaled
+  by slice, so replay tiles the ladder journal and
+  re-judges every mint/swap entry's recorded currency,
+  tier, cap and figures against the tier at that point
+  -- forged tier/cap/currency, or figures forged over
+  the cap, fail load even rechained. Without a ladder,
+  operations, journal entries and the serialized shape
+  are byte-identical to before (legacy journals load
+  unchanged; supplying cap figures with no ladder
+  refuses rather than silently ignoring them). Honest
+  limits: the USD-equivalent figures and the ladder
+  evidence facts are unauthenticated caller assertions
+  (a figure forged downward within the cap is
+  undetectable), the wiring is opt-in prototype code,
+  not Phase 3's immutable mainnet cap, and Phase 3
+  audits/mainnet remain future and owner-gated.
+  Remaining: WP6 on-chain rolls at the 2026-12-22
+  maturity and the Phase 3 audit/mainnet gates. 15 new
+  tests (composed_cap_ladder, hand-computed expected
+  values); composed/composed_router/composed_forwards/
+  composed_lp/composed_cap_ladder/insurance/cap_ladder/
+  router/forwards suites pass (223 tests) and
+  `simulate.py` exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

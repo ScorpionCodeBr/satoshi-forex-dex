@@ -53,10 +53,14 @@ labelled design choices where the roadmap is silent:
   nothing. Malformed input (bool is not an int anywhere)
   likewise refuses whole and journals nothing.
 
-Honest limits. Standalone design/test module: it is NOT
-wired into the mint path (engine/insurance/composed do not
-consult it), so nothing here caps any actual mint yet --
-wiring is a later slice. No mainnet, no real funds, no
+Honest limits. Design/test module, wired opt-in into the
+composed mint path (composed.py: a handed-in clean-start
+ladder gates mint and the backstop mint leg on
+caller-supplied USD-equivalent figures, with ladder
+evidence recorded through the composed keeper); without
+that opt-in composition nothing here caps any actual
+mint, and the wiring is prototype code, not Phase 3's
+immutable mainnet cap. No mainnet, no real funds, no
 token. Timestamps, draw/depeg facts and magnitudes are
 caller assertions: there is no oracle authentication, no
 proof a draw really happened, and the existence or quality

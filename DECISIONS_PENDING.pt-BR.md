@@ -538,8 +538,15 @@ a seção 10 essa cadência também carrega a
 disponibilidade dos swaps durante breakers. A escada
 de teto de oferta por moeda da Fase 4 (ROADMAP.md Fases
 3-4) agora também está desenhada e implementada
-localmente (`prototype/cap_ladder.py`, isolada e ainda
-não ligada ao caminho de mint): suas escolhas de desenho
+localmente (`prototype/cap_ladder.py`) e ligada de
+forma opt-in ao caminho de mint composto (2026-12-16:
+uma escada de início limpo entregue ao keeper barra o
+mint e a perna de mint do backstop com base em valores
+equivalentes em USD fornecidos por quem chama,
+registrados e re-julgados no replay; código de
+protótipo, não o teto imutável de mainnet da Fase 3,
+cujas auditorias e mainnet continuam futuras e
+dependentes do dono): suas escolhas de desenho
 rotuladas -- "6 meses" como metade de um ano de 365
 dias, relógio limpo reiniciando no post-mortem, um nível
 por promoção, sem rebaixamento -- são escolhas de
