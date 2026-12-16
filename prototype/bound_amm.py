@@ -84,29 +84,42 @@
 #   booking verdict to return because no round is presented).
 #   Deposit share pricing uses the last booked centre, the
 #   only rate this layer has; withdraw pays the proportional
-#   reserve slice and never fees: the decided split
-#   (DECISIONS.md section 7) allocates fee balances to
-#   LP/insurance/protocol claims, but no claim payout is
-#   designed. The router does
-#   not expose deposit/withdraw: it routes swaps between the
-#   pool and the mint/redeem backstop, and an LP transition
-#   has no route to choose, no vault legs and no rounds to
-#   book -- duplicating it into the router journal would be
-#   a second evidence record of the same transition. A
-#   deposit/withdraw on the bound pool between routed swaps
-#   is already accounted for by the router's replay, which
-#   rebuilds the bound pool from its journal prefix at each
-#   swap's quote time (router.py); pool closure / last-LP
-#   full exit stays undesigned in amm.py and here.
+#   reserve slice and never fees. The LP fee claim is
+#   separate: the decided split (DECISIONS.md section 8)
+#   allocates fee balances to LP/insurance/protocol claims,
+#   the LP slice's payout is designed at pool level
+#   (amm.py claim_lp_fees: pro-rata fee-per-share accrual,
+#   settlement on deposit/withdraw, claimable after a full
+#   exit), and claim_lp_fees(holder) here exposes it exactly
+#   as deposit/withdraw are exposed -- delegating to the
+#   pool unchanged, mirroring the pool entry into this
+#   journal, BoundAmmError on refusal mutating and
+#   journaling nothing, lp_claimable / fee_claim_balances
+#   as the read views. The insurance and protocol slices
+#   still have no payout designed and stay outstanding.
+#   The router does not expose deposit/withdraw, and does
+#   not expose the claim either, for the same reason: it
+#   routes swaps between the pool and the mint/redeem
+#   backstop, and an LP transition or fee claim has no
+#   route to choose, no vault legs and no rounds to book
+#   -- duplicating it into the router journal would be a
+#   second evidence record of the same transition. A
+#   deposit/withdraw/claim on the bound pool between
+#   routed swaps is already accounted for by the router's
+#   replay, which rebuilds the bound pool from its journal
+#   prefix at each swap's quote time (router.py); pool
+#   closure / last-LP full exit stays undesigned in amm.py
+#   and here.
 #
 # The journal is self-contained evidence like engine.py's:
 # genesis and each recentre store the booking seq and round
 # hash they consumed plus every pool amount (genesis also
 # records the LP holder, null when locked, and the genesis
-# share count), swaps and LP deposit/withdraw store every
-# amount, and from_dict re-judges the booking ledger (its own
-# loader re-runs every booking evaluation), replays this
-# journal recomputing the rate from each consumed round and
+# share count), swaps, LP deposit/withdraw and LP fee
+# claims store every amount, and from_dict re-judges the
+# booking ledger (its own loader re-runs every booking
+# evaluation), replays this journal recomputing the rate
+# from each consumed round and
 # every amount from the pool, requires every booked amm_rate
 # entry to be consumed exactly once (genesis or recentre), and
 # requires the stored pool state to equal the replayed pool --
@@ -129,18 +142,24 @@
 # whitepaper pauses minting and raises the settlement tier,
 # and says nothing about AMM swaps -- so no pause is invented
 # here; swaps continue at the last booked centre, which is
-# recorded as an open question, not a decision. Deposit and
-# withdraw follow the same status quo, deliberately: this
-# layer holds no breaker state (breaker_active is per-booking
-# context for rounds), so pausing LP transitions would mean
-# inventing a new gate and a new policy input the owner has
-# not decided, and refusing withdraw during a breaker would
-# trap LP reserves behind exactly the event that makes exit
+# recorded as an open question, not a decision. Deposit,
+# withdraw and the LP fee claim follow the same status
+# quo, deliberately: this layer holds no breaker state
+# (breaker_active is per-booking context for rounds), so
+# pausing LP transitions would mean inventing a new gate
+# and a new policy input the owner has not decided, and
+# refusing withdraw during a breaker would trap LP
+# reserves behind exactly the event that makes exit
 # matter, while a deposit only adds reserves priced at the
-# same last booked centre swaps already trade at. If the
-# owner later pauses swaps during a breaker, whether LP
-# transitions pause with them is part of that same decision
-# and must be revisited then; nothing here pre-decides it.
+# same last booked centre swaps already trade at. No gate
+# is invented for the claim either, for the same reasoning
+# as withdraw: a claim only pays fees already accrued to
+# the holder, so refusing it would trap earned fees behind
+# the breaker without protecting reserves, pricing or
+# anyone else. If the owner later pauses swaps during a
+# breaker, whether LP transitions and claims pause with
+# them is part of that same decision and must be revisited
+# then; nothing here pre-decides it.
 # The fee split (80/20/0 LP/insurance/protocol until the
 # fund target) and the genesis defaults (A = 25, 50 bp
 # range for a major pair) were decided by the council on
@@ -148,14 +167,17 @@
 # section 8), and live in amm.py; this layer
 # mirrors them and decides nothing itself. The recentre
 # fees-exceed-cost guard remains open. Fee balances are
-# allocated as claims across deposit/withdraw, never paid
-# out. The composed keeper
-# (composed.py) exposes LP transitions through
-# deposit_pool/withdraw_pool (and genesis_lp_holder on
+# allocated as claims across deposit/withdraw; the LP
+# slice is paid out on claim_lp_fees, while the
+# insurance/protocol slices have no payout designed and
+# stay outstanding. The composed keeper
+# (composed.py) exposes LP transitions and the LP fee
+# claim through deposit_pool/withdraw_pool/
+# claim_pool_lp_fees (and genesis_lp_holder on
 # open_pool), journaling them by slice like every other
-# subsystem transition; a bound deposit/withdraw made by
-# bypassing it still surfaces in the next composed
-# entry's bound slice and fails its replay.
+# subsystem transition; a bound deposit/withdraw/claim
+# made by bypassing it still surfaces in the next
+# composed entry's bound slice and fails its replay.
 # The centre's window. An amm_rate round attests the
 # 5-minute (300s) TWAP whitepaper section 5 specifies for
 # AMM re-centring -- attestation_v2 requires exactly that
@@ -216,8 +238,9 @@ _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "net_out_cents", "cl_base_cents", "cl_quote_cents",
                 "ss_base_cents", "ss_quote_cents", "fee_base_cents",
                 "fee_quote_cents", "pool_journal_seq", "entry_hash"}
-# Deposit/withdraw mirror the pool's entry fields (amm.py)
-# plus pool_journal_seq, exactly as swaps do.
+# Deposit/withdraw and the LP fee claim mirror the pool's
+# entry fields (amm.py) plus pool_journal_seq, exactly as
+# swaps do.
 _DEPOSIT_FIELDS = {"seq", "prev_hash", "kind", "holder",
                    "base_cents", "quote_cents",
                    "cl_base_deposit_cents",
@@ -240,9 +263,16 @@ _WITHDRAW_FIELDS = {"seq", "prev_hash", "kind", "holder",
                     "ss_quote_cents", "fee_base_cents",
                     "fee_quote_cents", "pool_journal_seq",
                     "entry_hash"}
+_CLAIM_LP_FEES_FIELDS = {"seq", "prev_hash", "kind", "holder",
+                         "base_payout_cents",
+                         "quote_payout_cents", "holder_shares",
+                         "total_shares", "fee_base_cents",
+                         "fee_quote_cents", "pool_journal_seq",
+                         "entry_hash"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "recentre": _RECENTRE_FIELDS,
            "swap": _SWAP_FIELDS, "deposit": _DEPOSIT_FIELDS,
-           "withdraw": _WITHDRAW_FIELDS}
+           "withdraw": _WITHDRAW_FIELDS,
+           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS}
 
 
 class BoundAmmError(Exception):
@@ -282,11 +312,28 @@ class DepositResult:
 @dataclass(frozen=True)
 class WithdrawResult:
     """One applied LP withdrawal: shares burned, the
-    proportional reserve payout (fees never included) and
+    proportional reserve payout (fees never included; the
+    accrued LP fee claim stays claimable separately) and
     this layer's journal entry."""
 
     holder: str
     shares: int
+    base_payout_cents: int
+    quote_payout_cents: int
+    holder_shares: int
+    total_shares: int
+    journal_seq: int
+    entry: dict
+
+
+@dataclass(frozen=True)
+class ClaimLpFeesResult:
+    """One applied LP fee claim: the in-kind payout per
+    currency, the holder/total share counts at claim time
+    (a full exit keeps its claim, so holder_shares may be
+    zero) and this layer's journal entry."""
+
+    holder: str
     base_payout_cents: int
     quote_payout_cents: int
     holder_shares: int
@@ -455,6 +502,25 @@ class BoundAmm:
         return self._require_pool(
             "reading LP shares").lp_shares(holder)
 
+    @property
+    def fee_claim_balances(self):
+        """Paid/outstanding view of the decided fee split
+        (amm.py): lp_paid / lp_outstanding and the insurance
+        and protocol outstanding balances, whose payout is
+        still not designed."""
+        return self._require_pool(
+            "reading fees").fee_claim_balances
+
+    def lp_claimable(self, holder):
+        """{currency: cents} the holder could claim now
+        (amm.py). An unknown holder raises BoundAmmError,
+        mutating nothing."""
+        pool = self._require_pool("reading LP fee claims")
+        try:
+            return pool.lp_claimable(holder)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+
     # -- genesis / re-centring -----------------------------------------
 
     def open(self, rnd, *, stress_fired, breaker_active, now,
@@ -565,7 +631,7 @@ class BoundAmm:
             **{**priced.__dict__, "journal_seq": entry["seq"],
                "entry": copy.deepcopy(entry)})
 
-    # -- LP shares -------------------------------------------------------
+    # -- LP shares and fee claims ----------------------------------------
 
     def deposit(self, holder, base_cents, quote_cents):
         """Deposit base/quote cents into the pool, minting LP
@@ -592,7 +658,8 @@ class BoundAmm:
     def withdraw(self, holder, shares):
         """Burn LP shares for the proportional slice of each
         sub-pool's reserves, floored; fee balances are never
-        paid out (allocated as claims, header). Returns a
+        paid on withdraw (the accrued LP fee claim is
+        separate and stays claimable, header). Returns a
         WithdrawResult naming this layer's journal entry.
         Any refusal raises BoundAmmError and mutates nothing;
         pool closure / last-LP full exit is not designed and
@@ -606,6 +673,34 @@ class BoundAmm:
         entry = self._append_mirrored(pool.journal[-1])
         return WithdrawResult(
             holder=holder, shares=shares,
+            base_payout_cents=payout[0],
+            quote_payout_cents=payout[1],
+            holder_shares=entry["holder_shares"],
+            total_shares=entry["total_shares"],
+            journal_seq=entry["seq"],
+            entry=copy.deepcopy(entry))
+
+    def claim_lp_fees(self, holder):
+        """Pay the holder's accrued LP fee claim in kind per
+        currency (amm.py accrual and payout rules, delegated
+        unchanged): the fee balances drop by exactly the
+        payout, the insurance/protocol slices and recentre
+        dust are untouched, and the claim zeroes. Works
+        after a full exit. Returns a ClaimLpFeesResult
+        naming this layer's journal entry. An unknown
+        holder, or a known holder with zero total claimable
+        (including a second claim after payout), raises
+        BoundAmmError and mutates and journals nothing --
+        no round is presented, so nothing books. No breaker
+        gate is invented here (header)."""
+        pool = self._require_pool("claiming LP fees from it")
+        try:
+            payout = pool.claim_lp_fees(holder)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        entry = self._append_mirrored(pool.journal[-1])
+        return ClaimLpFeesResult(
+            holder=holder,
             base_payout_cents=payout[0],
             quote_payout_cents=payout[1],
             holder_shares=entry["holder_shares"],
@@ -645,11 +740,11 @@ class BoundAmm:
             "pool_journal_seq": pool_entry["seq"]})
 
     def _append_mirrored(self, pool_entry):
-        """Mirror one pool transition (swap, deposit or
-        withdraw) into this journal: the pool entry's amounts
-        verbatim plus the pool journal seq it consumed, so
-        the two journals stay 1:1 and replay recomputes every
-        amount from the pool."""
+        """Mirror one pool transition (swap, deposit,
+        withdraw or LP fee claim) into this journal: the
+        pool entry's amounts verbatim plus the pool journal
+        seq it consumed, so the two journals stay 1:1 and
+        replay recomputes every amount from the pool."""
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
         return self._append({**body,
@@ -801,8 +896,10 @@ class BoundAmm:
                 self._load_swap(entry)
             elif entry["kind"] == "deposit":
                 self._load_deposit(entry)
-            else:
+            elif entry["kind"] == "withdraw":
                 self._load_withdraw(entry)
+            else:
+                self._load_claim_lp_fees(entry)
         except (amm.AmmError, KeyError, TypeError) as exc:
             raise BoundAmmError(
                 f"stored {entry['kind']} does not replay: {exc}") \
@@ -869,4 +966,11 @@ class BoundAmm:
             raise BoundAmmError(
                 "stored withdraw before any genesis")
         self._pool.withdraw(entry["holder"], entry["shares"])
+        self._append_mirrored(self._pool.journal[-1])
+
+    def _load_claim_lp_fees(self, entry):
+        if self._pool is None:
+            raise BoundAmmError(
+                "stored claim_lp_fees before any genesis")
+        self._pool.claim_lp_fees(entry["holder"])
         self._append_mirrored(self._pool.journal[-1])

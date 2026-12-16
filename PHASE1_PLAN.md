@@ -1554,6 +1554,52 @@ sats). The payout math is scale-invariant (verified in
   insurance/pool_params suites pass (18 + 19 + 14 + 17 +
   21 + 14 + 15 + 9 + 12 + 12 + 17 + 18 = 186 tests) and
   `simulate.py` exits 0.
+- Phase 2 LP fee-claim exposure through bound/composed
+  (2026-12-16): the named next slice closes -- a claim
+  inside a bound or composed system is no longer a bypass
+  that fails replay. `bound_amm.py` gains
+  `claim_lp_fees(holder)`, delegating to the pool
+  unchanged exactly as deposit/withdraw do: the pool entry
+  mirrors into the bound journal as a `claim_lp_fees`
+  entry (pool fields plus `pool_journal_seq`, journals
+  stay 1:1), refusals (unknown holder, zero claimable,
+  second claim, unopened pool) raise `BoundAmmError`
+  mutating and journaling nothing, and `lp_claimable` /
+  `fee_claim_balances` are the read views; replay
+  re-executes each claim, so a forged payout fails even
+  with hashes recomputed. `composed.py` gains
+  `claim_pool_lp_fees(holder)` (named with
+  deposit_pool/withdraw_pool), journaled by slice as a
+  `pool_claim_lp_fees` entry whose holder, payouts and
+  share counts must recompute from the bound slice, with
+  `pool_lp_claimable` / `pool_fee_claim_balances`
+  accessors; a claim made by bypassing the keeper through
+  a retained pool reference fails composed load, as
+  deposit/withdraw bypasses already did. The router
+  deliberately still exposes no LP transition or claim
+  (no route to choose, no vault legs, no rounds to book;
+  a router entry would duplicate the evidence), and a
+  claim on the bound pool between routed swaps is
+  accounted for by its journal-prefix replay, now proven
+  by test. No breaker gate is invented for the claim,
+  for the withdraw reasoning: it only pays fees already
+  accrued, so refusing it would trap earned fees; whether
+  claims pause with swaps stays part of the owner's
+  undecided swap-pause decision. Honest limits:
+  insurance/protocol payout is still not designed and
+  those slices stay outstanding; the locked-genesis
+  portion and accumulator dust stay in LP outstanding;
+  one-process emulation, no rollup/token/real funds.
+  Remaining: the breaker swap-pause decision (owner, not
+  delegated -- not touched here), the amm_rate
+  re-centring cadence and keeper pay, insurance/protocol
+  payout, and WP6 on-chain rolls at the 2026-12-22
+  maturity. 14 new claim tests (8 bound, 6 composed);
+  amm/amm_claims/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_lp/composed_router/composed_forwards/
+  insurance/pool_params suites pass (18 + 14 + 19 + 17 +
+  29 + 14 + 15 + 15 + 12 + 12 + 17 + 18 = 200 tests) and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

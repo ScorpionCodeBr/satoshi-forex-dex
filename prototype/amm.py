@@ -114,11 +114,14 @@
 #   recentre dust + insurance allocation + protocol
 #   allocation + LP allocation - LP paid; accumulator
 #   rounding dust stays inside LP outstanding, never
-#   created or lost. This is the pool-level mechanism
-#   only: exposing claims through bound_amm/composed (and
-#   any insurance/protocol payout) is a named later slice,
-#   and no new economics is decided here -- the split
-#   itself is DECISIONS.md section 8.
+#   created or lost. This is the pool-level mechanism;
+#   bound_amm.py exposes it as claim_lp_fees and the
+#   composed keeper as claim_pool_lp_fees, delegating
+#   unchanged and journaling by mirror/slice (the router
+#   deliberately does not expose it -- no route to
+#   choose), while any insurance/protocol payout is still
+#   a named later slice, and no new economics is decided
+#   here -- the split itself is DECISIONS.md section 8.
 # - recentre(new rate) is the explicit re-centring action
 #   (bound_amm.py supplies the rate from a booked round): the
 #   CL range re-centres on the new oracle rate (the stableswap
@@ -186,19 +189,18 @@
 # decided major-pair genesis defaults (DECISIONS.md
 # section 8), not measured optima; the fee split allocates
 # swap fees 80/20/0 (LP/insurance/protocol), the LP slice
-# is claimable at pool level only (claim_lp_fees above;
-# bound/composed exposure is a named later slice, so a
-# composed pool's LP fees cannot be claimed through the
-# keeper yet), the insurance/protocol slices have no
-# payout designed and stay outstanding, the locked
-# genesis portion of LP fees accrues to nobody and stays
-# stranded in the fee balance, and withdraw does not pay
-# fees; LP deposit/withdraw are exposed through
-# bound_amm.py, the pool-owning layer, and through the
-# composed keeper (the router routes swaps only and
-# deliberately does not expose them), with no pool closure or
-# last-LP full exit and locked genesis shares when no
-# genesis holder is named; the mint/redeem
+# is claimable through claim_lp_fees above and through
+# the bound layer and composed keeper, the
+# insurance/protocol slices have no payout designed and
+# stay outstanding, the locked genesis portion of LP
+# fees accrues to nobody and stays stranded in the fee
+# balance, and withdraw does not pay fees; LP
+# deposit/withdraw and the LP fee claim are exposed
+# through bound_amm.py, the pool-owning layer, and
+# through the composed keeper (the router routes swaps
+# only and deliberately does not expose them), with no
+# pool closure or last-LP full exit and locked genesis
+# shares when no genesis holder is named; the mint/redeem
 # backstop is wired in router.py, not here -- refusal is
 # where it takes over. The stableswap leg refuses only when
 # its output would drain the output reserve; short of that

@@ -172,16 +172,19 @@
 # fee balance); the fee-recipient split, the stableswap A, the
 # CL range and the swap-pause-in-breaker question remain
 # open exactly as amm.py/bound_amm.py state, and none
-# is decided here. LP deposit/withdraw are deliberately not
-# exposed through this layer: they are pool management with
-# no route to choose, no vault legs and no rounds to book,
-# so they live in bound_amm.py with pool opening and
-# re-centring; a deposit/withdraw on the bound pool between
-# routed swaps is accounted for here by the journal-prefix
+# is decided here. LP deposit/withdraw and the LP fee
+# claim are deliberately not exposed through this layer:
+# they are pool management with no route to choose, no
+# vault legs and no rounds to book, so they live in
+# bound_amm.py with pool opening and re-centring (and in
+# the composed keeper, journaled by slice); a
+# deposit/withdraw/claim on the bound pool between routed
+# swaps is accounted for here by the journal-prefix
 # replay above, which rebuilds the pool at each swap's
-# quote time. Forwards are not here. A plain router's
-# backstop legs bypass the insurance keeper (fees unrouted,
-# stability unsettled, output vault untracked); composition
+# quote time, claim entries included. Forwards are not
+# here. A plain router's backstop legs bypass the
+# insurance keeper (fees unrouted, stability unsettled,
+# output vault untracked); composition
 # exists only through composed.py and the hooks above.
 # Signet/test design only: no mainnet, no token, no real
 # funds.

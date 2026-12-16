@@ -1,12 +1,14 @@
-# Offline tests for LP deposit/withdraw exposed through the
-# bound AMM (bound_amm.py): genesis holder naming (or locked
-# genesis by default), deposit/withdraw delegating to the
-# pool and mirroring into the bound journal 1:1, atomic
-# refusals booking nothing, fees never paid out, no breaker
-# gate invented, forged amounts failing replay even with
-# hashes recomputed, and LP transitions between routed swaps
-# accounted for by the router's journal-prefix replay (the
-# router deliberately exposes no deposit/withdraw itself).
+# Offline tests for LP deposit/withdraw and the LP fee
+# claim exposed through the bound AMM (bound_amm.py):
+# genesis holder naming (or locked genesis by default),
+# deposit/withdraw/claim delegating to the pool and
+# mirroring into the bound journal 1:1, atomic refusals
+# booking nothing, fees paid only on claim (never on
+# withdraw), no breaker gate invented, forged amounts
+# failing replay even with hashes recomputed, and LP
+# transitions and claims between routed swaps accounted
+# for by the router's journal-prefix replay (the router
+# deliberately exposes no deposit/withdraw/claim itself).
 #
 # Rounds are built and signed exactly as in test_bound_amm.py
 # (attestation_v2.build_round_v2 + oracle.sign_round under
@@ -511,12 +513,13 @@ class BoundAmmLpTest(unittest.TestCase):
     # -- router interaction ----------------------------------------------
 
     def test_lp_transitions_between_routed_swaps_replay(self):
-        # The router routes swaps only (no deposit/withdraw on
-        # it, by design); LP transitions on the bound pool
-        # between routed swaps are accounted for by its
-        # journal-prefix replay.
+        # The router routes swaps only (no deposit/withdraw/
+        # claim on it, by design); LP transitions and fee
+        # claims on the bound pool between routed swaps are
+        # accounted for by its journal-prefix replay.
         self.assertFalse(hasattr(router.Router, "deposit"))
         self.assertFalse(hasattr(router.Router, "withdraw"))
+        self.assertFalse(hasattr(router.Router, "claim_lp_fees"))
         pool = opened()
         eng = engine.Engine()
         eng.open_vault("in-vault", currency="EUR",
@@ -550,20 +553,260 @@ class BoundAmmLpTest(unittest.TestCase):
         first = swap((NOW - 60, NOW - 120))
         self.assertTrue(first.applied, first.failures)
         self.assertEqual(first.route, router.ROUTE_AMM)
+        # Alice, the genesis holder, claims the LP fees the
+        # first routed swap accrued, on the bound pool
+        # between the two routed swaps.
+        claimable = pool.lp_claimable("alice")
+        self.assertGreater(claimable["USD"], 0)
+        claim = pool.claim_lp_fees("alice")
+        self.assertEqual(
+            (claim.base_payout_cents, claim.quote_payout_cents),
+            (claimable["EUR"], claimable["USD"]))
         deposit = pool.deposit("bob", *DEPOSIT)
         second = swap((NOW - 180, NOW - 240))
         self.assertTrue(second.applied, second.failures)
         self.assertEqual(second.route, router.ROUTE_AMM)
         # The second swap's recorded bound prefix includes the
-        # deposit entry between the two routed swaps.
+        # claim and deposit entries between the two routed
+        # swaps, so its quote-time pool state (fee balances
+        # after the payout included) rebuilds from the prefix.
         self.assertEqual(second.entry["bound_journal_len"],
                          deposit.journal_seq + 1)
+        self.assertEqual(
+            [e["kind"] for e in pool.journal],
+            ["genesis", "swap", "claim_lp_fees", "deposit",
+             "swap"])
         pool.withdraw("bob", deposit.shares_minted // 2)
         loaded = router.Router.from_dict(
             copy.deepcopy(routed.to_dict()))
         self.assertEqual(loaded.to_dict(), routed.to_dict())
         self.assertEqual(loaded.bound_amm.lp_holders,
                          pool.lp_holders)
+
+
+class BoundAmmClaimsTest(unittest.TestCase):
+    # Fixture arithmetic (TERMS pool, alice genesis holder,
+    # bob deposits DEPOSIT, then swaps of 1,000,000 base
+    # cents and 1,100,000 quote cents): swap fees 540 USD
+    # and 509 EUR cents, LP allocation 432 / 407 on the
+    # decided 80% split, and pro-rata claimable floored by
+    # share fraction -- alice 427 USD / 402 EUR, bob 4 / 4
+    # (the missing cents are accumulator dust inside LP
+    # outstanding, amm.py).
+
+    def two_holder_pool_with_fees(self):
+        pool = opened()
+        pool.deposit("bob", *DEPOSIT)
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        pool.swap(amm.QUOTE_TO_BASE, 1_100_000)
+        return pool
+
+    def test_claim_pays_claimable_and_mirrors_journal(self):
+        pool = self.two_holder_pool_with_fees()
+        self.assertEqual(pool.fee_balances,
+                         {"EUR": 509, "USD": 540})
+        self.assertEqual(pool.lp_claimable("alice"),
+                         {"EUR": 402, "USD": 427})
+        self.assertEqual(pool.lp_claimable("bob"),
+                         {"EUR": 4, "USD": 4})
+        bookings_before = len(pool.booking_ledger)
+        result = pool.claim_lp_fees("bob")
+        self.assertEqual(result.holder, "bob")
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents), (4, 4))
+        self.assertEqual(result.holder_shares,
+                         pool.lp_shares("bob"))
+        self.assertEqual(result.total_shares, pool.total_shares)
+        entry = result.entry
+        self.assertEqual(entry["kind"], "claim_lp_fees")
+        self.assertEqual(entry["seq"], result.journal_seq)
+        self.assertEqual(entry["pool_journal_seq"], entry["seq"])
+        self.assertEqual(entry["base_payout_cents"], 4)
+        self.assertEqual(entry["quote_payout_cents"], 4)
+        self.assertEqual(pool.journal[-1], entry)
+        # Fee balances drop by exactly the payout; the
+        # insurance slice is untouched, alice's claim is
+        # unchanged, and bob's is zeroed.
+        self.assertEqual(pool.fee_balances,
+                         {"EUR": 505, "USD": 536})
+        self.assertEqual(entry["fee_base_cents"], 505)
+        self.assertEqual(entry["fee_quote_cents"], 536)
+        self.assertEqual(pool.fee_claim_balances, {
+            "EUR": {"lp_paid": 4, "lp_outstanding": 403,
+                    "insurance_outstanding": 102,
+                    "protocol_outstanding": 0},
+            "USD": {"lp_paid": 4, "lp_outstanding": 428,
+                    "insurance_outstanding": 108,
+                    "protocol_outstanding": 0}})
+        self.assertEqual(pool.lp_claimable("bob"),
+                         {"EUR": 0, "USD": 0})
+        self.assertEqual(pool.lp_claimable("alice"),
+                         {"EUR": 402, "USD": 427})
+        # No round was presented, so nothing booked.
+        self.assertEqual(len(pool.booking_ledger), bookings_before)
+
+    def test_claim_refusals_mutate_and_journal_nothing(self):
+        pool = opened()
+        pool.deposit("bob", *DEPOSIT)
+        # Known holders with no fees yet, a stranger, and
+        # malformed holders all refuse; the accessor refuses
+        # only the unknown/malformed ones.
+        snapshot = copy.deepcopy(pool.to_dict())
+        journal_len = len(pool.journal)
+        for holder in ("alice", "bob", "mallory", "", 123,
+                       True, None):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                pool.claim_lp_fees(holder)
+            self.assertEqual(pool.to_dict(), snapshot)
+            self.assertEqual(len(pool.journal), journal_len)
+        for holder in ("mallory", "", 123, True, None):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                pool.lp_claimable(holder)
+        self.assertEqual(pool.lp_claimable("alice"),
+                         {"EUR": 0, "USD": 0})
+        # A second claim after a payout refuses the same way.
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        pool.claim_lp_fees("alice")
+        snapshot = copy.deepcopy(pool.to_dict())
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.claim_lp_fees("alice")
+        self.assertEqual(pool.to_dict(), snapshot)
+
+    def test_unopened_pool_refuses_claim_and_accessors(self):
+        pool = bound()
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.claim_lp_fees("alice")
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.lp_claimable("alice")
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.fee_claim_balances
+        self.assertEqual(len(pool.booking_ledger), 1)  # pin only
+        self.assertEqual(pool.journal, [])
+
+    def test_claim_after_full_withdraw(self):
+        pool = opened()
+        minted = pool.deposit("bob", *DEPOSIT).shares_minted
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        claimable = pool.lp_claimable("bob")
+        self.assertGreater(claimable["USD"], 0)
+        pool.withdraw("bob", minted)
+        self.assertEqual(pool.lp_shares("bob"), 0)
+        # The accrued claim survives the full exit and pays
+        # out with zero shares held.
+        self.assertEqual(pool.lp_claimable("bob"), claimable)
+        result = pool.claim_lp_fees("bob")
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents),
+            (claimable["EUR"], claimable["USD"]))
+        self.assertEqual(result.holder_shares, 0)
+        self.assertEqual(pool.lp_claimable("bob"),
+                         {"EUR": 0, "USD": 0})
+
+    def test_locked_genesis_portion_stays_stranded(self):
+        # Genesis locked: bob accrues only his share fraction
+        # of the LP allocation; the locked portion stays in
+        # LP outstanding after his claim.
+        pool = opened(holder=None)
+        pool.deposit("bob", *DEPOSIT)
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        claimable = pool.lp_claimable("bob")
+        lp_allocation = pool.fee_split_balances["USD"]["lp"]
+        self.assertGreater(claimable["USD"], 0)
+        self.assertLess(claimable["USD"], lp_allocation)
+        result = pool.claim_lp_fees("bob")
+        self.assertEqual(result.quote_payout_cents,
+                         claimable["USD"])
+        claims = pool.fee_claim_balances["USD"]
+        self.assertEqual(claims["lp_paid"], claimable["USD"])
+        self.assertGreater(claims["lp_outstanding"], 0)
+
+    def test_claim_during_breaker_follows_swap_status_quo(self):
+        # Deliberate (bound_amm.py header): no claim gate is
+        # invented -- a claim only pays fees already accrued,
+        # so refusing it during a breaker would trap earned
+        # fees; the swap-pause decision stays the owner's.
+        pool = opened()
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        refused = pool.recentre(
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=True, now=NOW)
+        self.assertFalse(refused.applied)
+        claimable = pool.lp_claimable("alice")
+        result = pool.claim_lp_fees("alice")
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents),
+            (claimable["EUR"], claimable["USD"]))
+
+    def exercised(self):
+        pool = self.two_holder_pool_with_fees()
+        pool.claim_lp_fees("bob")
+        pool.withdraw("bob", pool.lp_shares("bob"))
+        pool.swap(amm.BASE_TO_QUOTE, 500_000)
+        return pool
+
+    def test_round_trip_and_loaded_pool_stays_usable(self):
+        pool = self.exercised()
+        state = pool.to_dict()
+        self.assertEqual(len(state["journal"]),
+                         len(state["amm"]["journal"]))
+        for entry in state["journal"]:
+            self.assertEqual(entry["pool_journal_seq"],
+                             entry["seq"])
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(state))
+        self.assertEqual(loaded.to_dict(), state)
+        self.assertEqual(loaded.lp_claimable("alice"),
+                         pool.lp_claimable("alice"))
+        self.assertEqual(loaded.fee_claim_balances,
+                         pool.fee_claim_balances)
+        result = loaded.claim_lp_fees("alice")
+        self.assertGreater(result.quote_payout_cents, 0)
+        reloaded = bound_amm.BoundAmm.from_dict(loaded.to_dict())
+        self.assertEqual(reloaded.to_dict(), loaded.to_dict())
+
+    def rechain(self, data):
+        prev = bound_amm.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = bound_amm._entry_hash(entry)
+            prev = entry["entry_hash"]
+        return data
+
+    def test_forged_claim_fails_load_even_rechained(self):
+        # Journal: genesis, deposit, swap, swap, claim, ...
+        forgeries = [
+            (4, "base_payout_cents", 1),
+            (4, "quote_payout_cents", 1),
+            (4, "fee_base_cents", -1),
+            (4, "fee_quote_cents", -1),
+            (4, "holder_shares", 1),
+            (4, "total_shares", -1),
+            (4, "pool_journal_seq", 1),
+        ]
+        for index, field, delta in forgeries:
+            data = copy.deepcopy(self.exercised().to_dict())
+            self.assertEqual(data["journal"][index]["kind"],
+                             "claim_lp_fees")
+            data["journal"][index][field] += delta
+            with self.assertRaises(bound_amm.BoundAmmError,
+                                   msg=f"{field} forgery loaded"):
+                bound_amm.BoundAmm.from_dict(self.rechain(data))
+        # Forged claimant: alice's claimable differs from
+        # bob's payout, so replay recomputes a different
+        # entry and the label fails.
+        data = copy.deepcopy(self.exercised().to_dict())
+        data["journal"][4]["holder"] = "alice"
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(self.rechain(data))
+        # Forging inside the stored pool journal alone fails:
+        # it no longer equals the replayed pool.
+        data = copy.deepcopy(self.exercised().to_dict())
+        data["amm"]["journal"][4]["quote_payout_cents"] += 1
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(data)
 
 
 if __name__ == "__main__":

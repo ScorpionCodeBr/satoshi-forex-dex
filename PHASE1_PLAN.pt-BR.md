@@ -1738,6 +1738,57 @@ escala (verificado no `simulate.py`); só os valores mudam.
   composed_forwards/insurance/pool_params passam (18 +
   19 + 14 + 17 + 21 + 14 + 15 + 9 + 12 + 12 + 17 + 18
   = 186 testes) e `simulate.py` sai com 0.
+- Exposição do claim de taxas do LP da Fase 2 pelo
+  bound/composed (2026-12-16): a fatia nomeada seguinte
+  fecha -- um claim dentro de um sistema bound ou
+  composto não é mais um bypass que falha no replay. O
+  `bound_amm.py` ganha `claim_lp_fees(holder)`, delegando
+  à pool sem mudanças exatamente como depósito/saque: a
+  entrada da pool é espelhada no journal bound como uma
+  entrada `claim_lp_fees` (campos da pool mais
+  `pool_journal_seq`, os journals continuam 1:1), as
+  recusas (titular desconhecido, claim zero, segundo
+  claim, pool não aberta) levantam `BoundAmmError` sem
+  alterar nem registrar nada, e `lp_claimable` /
+  `fee_claim_balances` são as visões de leitura; o replay
+  reexecuta cada claim, então um pagamento forjado falha
+  mesmo com hashes recalculados. O `composed.py` ganha
+  `claim_pool_lp_fees(holder)` (nomeado junto de
+  deposit_pool/withdraw_pool), registrado por fatia como
+  uma entrada `pool_claim_lp_fees` cujo titular,
+  pagamentos e contagens de cotas precisam recalcular a
+  partir da fatia bound, com os acessores
+  `pool_lp_claimable` / `pool_fee_claim_balances`; um
+  claim feito contornando o keeper por uma referência
+  retida à pool falha na carga do composed, como os
+  bypasses de depósito/saque já falhavam. O router
+  deliberadamente continua sem expor transição de LP nem
+  claim (nenhuma rota para escolher, nenhuma perna de
+  cofre, nenhuma rodada para registrar; uma entrada no
+  router duplicaria a evidência), e um claim na pool
+  bound entre swaps roteados é contabilizado pelo replay
+  de prefixo do journal dele, agora provado por teste.
+  Nenhum gate de breaker é inventado para o claim, pelo
+  raciocínio do saque: ele só paga taxas já acumuladas,
+  então recusá-lo prenderia taxas ganhas; se os claims
+  pausam com os swaps continua parte da decisão não
+  decidida do dono sobre a pausa de swaps. Limites
+  honestos: o pagamento do seguro/protocolo continua sem
+  desenho e essas fatias ficam em aberto; a porção da
+  gênese travada e a poeira do acumulador ficam no LP em
+  aberto; emulação em um processo, sem
+  rollup/token/dinheiro real. Resta: a decisão da pausa
+  de swaps no breaker (do dono, não delegada -- não
+  tocada aqui), a cadência de recentragem do amm_rate e
+  quem paga o keeper, o pagamento do seguro/protocolo e
+  as rolagens on-chain do WP6 no vencimento de
+  2026-12-22. 14 novos testes de claim (8 bound, 6
+  composed); suítes amm/amm_claims/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_lp/
+  composed_router/composed_forwards/insurance/
+  pool_params passam (18 + 14 + 19 + 17 + 29 + 14 + 15 +
+  15 + 12 + 12 + 17 + 18 = 200 testes) e `simulate.py`
+  sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
