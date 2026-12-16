@@ -109,11 +109,19 @@
 # constructor defaults, still overridable by the caller;
 # the journal records the values actually used, so a
 # non-default genesis replays as itself. The reserve split
-# between the sub-pools is NOT decided and stays a
-# caller-supplied genesis term; A and the range reopen
-# with it, and with measured centre lag / LVR after launch.
-# Every other open decision keeps the same discipline:
-# this module decides none of them.
+# between the sub-pools was decided by the same council on
+# the same day (DECISIONS.md section 9, the reserve-split
+# sweep in simulate.py): the CL sub-pool takes 50% of the
+# genesis reserves of each currency by default --
+# genesis_reserves() splits caller-supplied totals on that
+# share (CL leg floored, exact remainder to stableswap) --
+# and an explicit split still overrides, replaying as
+# itself, because the constructor takes the four reserve
+# amounts and the journal records them, not the share.
+# A, the range and the split reopen together with measured
+# centre lag / LVR / volume after launch. Every other open
+# decision keeps the same discipline: this module decides
+# none of them.
 #
 # The journal is self-contained evidence like engine.py's:
 # a genesis entry records every constructor term (the genesis
@@ -139,9 +147,9 @@
 # swap fees 80/20/0 (LP/insurance/protocol) as accounting
 # claims
 # with no payout designed, and withdraw does not pay fees; LP deposit/withdraw are exposed through
-# bound_amm.py, the pool-owning layer (the router routes
-# swaps only and deliberately does not expose them, and the
-# composed keeper does not yet), with no pool closure or
+# bound_amm.py, the pool-owning layer, and through the
+# composed keeper (the router routes swaps only and
+# deliberately does not expose them), with no pool closure or
 # last-LP full exit and locked genesis shares when no
 # genesis holder is named; the mint/redeem
 # backstop is wired in router.py, not here -- refusal is
@@ -175,6 +183,13 @@ SWAP_FEE_BPS = 5  # 0.05%, whitepaper section 4.2
 # edit of these constants.
 GENESIS_CL_RANGE_BPS = 50
 GENESIS_SS_AMPLIFICATION = 25
+# CL share of genesis reserves, per currency, decided by
+# the council on 2026-12-16 (DECISIONS.md section 9) on
+# the reserve-split sweep in simulate.py. A genesis
+# default, not a live-pool invariant: flow, deposits and
+# withdrawals move the realised split, and an explicit
+# caller split overrides it (see genesis_reserves).
+GENESIS_CL_RESERVE_SHARE_PERCENT = 50
 FEE_SPLIT_LP_PERCENT = 80
 FEE_SPLIT_INSURANCE_PERCENT = 20
 FEE_SPLIT_PROTOCOL_PERCENT = 0
@@ -226,6 +241,56 @@ def split_fee_amount(total):
     protocol = total * FEE_SPLIT_PROTOCOL_PERCENT // 100
     return {"lp": lp, "insurance": total - lp - protocol,
             "protocol": protocol}
+
+
+def genesis_reserves(total_base_cents, total_quote_cents,
+                     cl_share_percent=
+                     GENESIS_CL_RESERVE_SHARE_PERCENT):
+    """Split genesis reserve totals between the sub-pools:
+    (cl_base_cents, cl_quote_cents, ss_base_cents,
+    ss_quote_cents), ready to pass to HybridAmm (or to the
+    bound/composed open calls, which take the four amounts
+    as explicit terms and journal them).
+
+    The CL leg takes cl_share_percent of each currency,
+    floored; the stableswap leg takes the exact remainder,
+    so the legs sum to the totals per currency exactly and
+    no cent is created or lost -- the same floor/remainder
+    discipline as deposit allocation and the fee split.
+    The default share is the council-decided 50%
+    (DECISIONS.md section 9); an explicit share overrides
+    it and the resulting pool replays as itself, because
+    the journal records the four amounts, not the share.
+
+    Strict validation, refusing whole (AmmError, nothing
+    computed): totals must be positive integers (bool is
+    not an integer here, as everywhere in this module) and
+    the share an integer in [1, 99] -- 0 and 100 are
+    refused because each would zero one sub-pool, and a
+    hybrid pool with an empty leg is not this design (the
+    constructor refuses zero stableswap reserves and an
+    empty CL pool anyway; refusing here names the actual
+    mistake). A split whose flooring would still zero any
+    of the four legs (dust totals) is refused for the same
+    reason."""
+    for name, value in (("total_base_cents", total_base_cents),
+                        ("total_quote_cents", total_quote_cents)):
+        if not _is_int(value) or value <= 0:
+            raise AmmError(f"{name} is not a positive integer")
+    if not _is_int(cl_share_percent) \
+            or not 1 <= cl_share_percent <= 99:
+        raise AmmError(
+            "cl_share_percent is not an integer in [1, 99]; "
+            "0 and 100 would zero a sub-pool")
+    cl_base = total_base_cents * cl_share_percent // 100
+    cl_quote = total_quote_cents * cl_share_percent // 100
+    ss_base = total_base_cents - cl_base
+    ss_quote = total_quote_cents - cl_quote
+    if 0 in (cl_base, cl_quote, ss_base, ss_quote):
+        raise AmmError(
+            "genesis totals are too small for this share: "
+            "flooring would zero a sub-pool leg")
+    return cl_base, cl_quote, ss_base, ss_quote
 
 BASE_TO_QUOTE = "base_to_quote"
 QUOTE_TO_BASE = "quote_to_base"
@@ -459,7 +524,7 @@ class HybridAmm:
     def fee_split_balances(self):
         """{currency: {lp, insurance, protocol}} allocation
         of the cumulative swap fees on the decided split
-        (DECISIONS.md section 7). Derived from the journaled
+        (DECISIONS.md section 8). Derived from the journaled
         fee totals, so replay recomputes it; claims only --
         no payout is designed (module header)."""
         return {currency: split_fee_amount(total)

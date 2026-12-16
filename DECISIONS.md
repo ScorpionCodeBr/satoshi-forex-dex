@@ -620,3 +620,174 @@ under section 7 values are unaffected. Allocation is
 accounting claims only: no claim payout is designed and
 withdraw never pays fees. Emulation only: no token, no
 deployment, no real funds.
+
+## 9. Genesis reserve split: CL 50% / stableswap 50%
+
+Decided 2026-12-16 by the council (risk, LP/insurance
+economics, user cost, adversarial) under the same
+delegation as sections 7-8: the owner reviews the
+result, the council decides. This closes reopening
+gate 1 of section 8 -- the sub-pool reserve split was
+the one genesis term still caller-supplied without a
+default, and section 8's numbers were all priced at an
+assumed 50/50. Reversible by the owner at any time
+before Phase 2 deployment, like every decision above.
+The breaker swap-pause question was again not delegated
+and stays open in DECISIONS_PENDING.md; nothing here
+decides it.
+
+**Decision.** Genesis default: the CL sub-pool takes
+**50% of the genesis reserves of each currency**, the
+stableswap sub-pool the other 50%
+(`prototype/amm.py`: `GENESIS_CL_RESERVE_SHARE_PERCENT
+= 50` and `genesis_reserves(total_base_cents,
+total_quote_cents, cl_share_percent=50)` returning
+`(cl_base, cl_quote, ss_base, ss_quote)`, CL leg
+floored per currency, exact remainder to stableswap,
+so the legs sum to the totals exactly). The share is
+the same for every pair: the volatility-scaled range
+of section 8 is what holds the LVR bound roughly
+constant across pairs, so the split does not need a
+second scaling dial. It is a genesis default, not a
+live-pool invariant -- flow, deposits and withdrawals
+move the realised split -- and an explicit caller
+split still overrides and replays as itself, because
+the constructor and the journal record the four
+reserve amounts, not the share.
+
+**Evidence.** `simulate.py` "Reserve-split sweep": the
+decided terms held fixed (A = 25, range 50 bps, US$ 1M
+TVL, oracle 1.08, fee 5 bp), only the CL share varied.
+Criteria were fixed before the vote: normal user cost
+against the 20 bp mint/redeem backstop, LP adverse
+selection (expected toxic profit per stale-centre
+event; annualised LVR upper bound, vol 8%, 15-minute
+centre lag, same method as section 8), the EUR 400k
+tail (legitimate exit at a correct centre -- the
+mint-paused price -- and attacker profit at a 500 bp
+centre error), CL capacity, and simplicity.
+
+| CL share | cost 50k (bp) | cost 100k (bp) | cost 200k (bp) | CL max fill (EUR) | toxic/event, sigma 10 bp (US$) | LVR bound (% TVL/yr) | tail 400k legit (bp) | tail attacker @500 bp (US$) |
+|---|---|---|---|---|---|---|---|---|
+| 10% | 28.23 | 30.24 | 73.96 | 46,412 | 2.06 | 0.308 | 396.5 | 4,470 |
+| 20% | 18.42 | 28.38 | 49.38 | 92,824 | 4.11 | 0.623 | 321.2 | 7,722 |
+| 30% | 13.95 | 22.89 | 33.84 | 139,236 | 6.17 | 0.940 | 251.1 | 10,751 |
+| 40% | 11.72 | 18.42 | 28.84 | 185,648 | 8.23 | 1.248 | 187.5 | 13,500 |
+| **50%** | **10.37** | **15.74** | **26.46** | **232,059** | **10.29** | **1.561** | **131.9** | **15,904** |
+| 60% | 9.48 | 13.95 | 22.89 | 278,471 | 12.36 | 1.870 | 86.1 | 17,882 |
+| 80% | 8.36 | 11.72 | 18.42 | 371,295 | 16.50 | 2.495 | 32.9 | 20,180 |
+
+(EUR 10k costs, same sweep: 10.37 / 7.69 / 6.79 /
+6.34 / 6.08 / 5.90 / 5.67 bp. The 50% row reproduces
+section 8's composed numbers exactly, as it must.)
+
+**Votes (2-1-1 for 50%).** LP/insurance economics and
+adversarial for 50%; risk for 40%; user cost for 60%.
+
+- **Economics (50%).** 50% is the knee of both curves
+  that pay the LP. Below it, user cost crosses the
+  backstop at sizes the pool exists to serve -- at 30%
+  EUR 100k already costs 22.89 bp, so that flow routes
+  to mint/redeem and the fee pool the LVR bound is
+  compared against never materialises. Above it, the
+  LVR bound closes on the LP's fee share: at 50x
+  annual volume gross swap fees are 2.50% of TVL and
+  the LP's 80% share 2.00%, against bounds of 1.561%
+  (50%), 1.870% (60%) and 2.495% (80%, past the LP
+  share and level with the whole gross pool). 50%
+  keeps a real margin on both sides: EUR 100k at
+  15.74 bp, 4.26 bp under the backstop, and 0.44% of
+  TVL/yr of fee cover above the LVR bound at 50x
+  volume.
+- **Adversarial (50%).** Every column is monotone and
+  near-linear in the share -- there is no measured
+  optimum in this grid, only a choice of which side to
+  err on, and a finer grid would manufacture precision
+  the model does not have (unmeasured lag, fixed
+  volume). 50% is also the split section 8's A/range/
+  fee evidence was priced at, so adopting it keeps
+  that record true of the genesis pool instead of
+  silently re-basing it; and it is the only share a
+  future reader can verify at a glance. Recorded
+  objection, accepted: half the reserves sit in a
+  fallback leg that normal flow rarely touches, which
+  is capital the CL leg could quote with -- that is
+  the price of the tail exit below, stated plainly.
+- **Risk (40%, dissent).** The LVR bound falls to
+  1.248% and the 500 bp tail extraction to US$ 13,500,
+  while EUR 100k still beats the backstop (18.42 bp).
+  Answered: the margin there is 1.58 bp, which drift,
+  an unbalanced sub-pool or a smaller launch TVL
+  erases, and CL capacity (EUR 185,648) no longer
+  absorbs a EUR 200k trade inside the range; the
+  legitimate mint-paused EUR 400k exit also worsens
+  from 131.9 to 187.5 bp. If measured centre lag after
+  launch is far above the 15-minute assumption, 40%
+  is the first retest.
+- **User cost (60%, dissent).** EUR 100k falls to
+  13.95 bp and the legitimate tail exit to 86.1 bp --
+  the stressed exit is exactly when the user has no
+  backstop. Answered: 60% buys that with an LVR bound
+  (1.870%) within 0.13% of TVL/yr of the LP's whole
+  fee share at 50x volume, so a volume shortfall or a
+  longer lag puts the LP underwater and the depth the
+  user is exiting through disappears; and even 60%
+  still loses to the backstop at EUR 200k (22.89 bp),
+  so it does not actually win the large-trade flow it
+  pays for. If launch data shows the tail is mostly
+  legitimate breaker exit and measured LVR is far
+  below the bound, 60% is the first retest -- the same
+  condition that reopens A in section 8.
+
+**Limits of this evidence.** The section 8 limits
+apply unchanged: the annualised LVR is an upper bound
+(attacker exploits every lag opportunity against a
+freshly re-centred pool, zero external spread,
+unlimited attacker capital, free re-centring, a centre
+lag nobody has measured), and volume is held fixed
+while the price worsens, which flatters the low shares
+(their worse prices would in reality route flow to the
+backstop) and penalises none. One pool size (US$ 1M),
+one oracle rate (1.08), one tail shape (a single
+EUR 400k sale), balanced sub-pools at genesis; the
+split's interaction with drift, deposit allocation and
+re-centring over time is not simulated. The decision
+is a robustness choice at the knee of two monotone
+curves, not a measured optimum.
+
+**Reopening gates.** (1) Measured centre lag, LVR,
+volume/TVL and trade-size mix from genesis, with the
+mandatory review of A/range/split/fee-split together
+at US$ 250k TVL or six months (section 8 gate 2): lag
+far above assumption retests 40%, LVR far below the
+bound with a mostly-legitimate tail retests 60%.
+(2) The breaker swap-pause decision, still the
+owner's: if swaps pause in a breaker, the mint-paused
+tail exit this split prices is partly designed away
+and the user-cost dissent weakens; if they continue at
+a stale centre, the risk dissent strengthens.
+(3) Claim payout design and the amm_rate cadence/
+latency specification (section 8 gates 3-4), unchanged.
+
+**Implemented with the decision.** `prototype/amm.py`:
+the constant and `genesis_reserves()` above, with
+strict validation -- positive integer totals, integer
+share in [1, 99] (0 and 100 refused: each would zero
+one sub-pool, and a hybrid pool with an empty leg is
+not this design), and any split whose flooring would
+zero one of the four legs refused whole. Constructor,
+journal format and existing pools are untouched: the
+four amounts are the genesis terms, however the caller
+derived them. `bound_amm.py`, `composed.py` and
+`router.py` are deliberately not touched: bound and
+composed `open`/`open_pool` already take the four
+amounts as explicit journaled terms, so a caller
+computes them with `amm.genesis_reserves()` and passes
+them in -- a pass-through would duplicate the helper
+in two more signatures and, if journaled, change the
+evidence shape for no new information; the router
+routes swaps and has no genesis to split. The stale
+header line claiming the composed keeper does not yet
+expose LP (it does, since the composed-LP round) is
+corrected in the same change. Emulation only: no
+token, no deployment, no real funds.

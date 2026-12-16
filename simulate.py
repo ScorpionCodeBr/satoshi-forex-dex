@@ -632,6 +632,117 @@ if __name__ == "__main__":
     print("\nRe-examination complete — see DECISIONS.md section 8.")
 
     # ================================================================
+    # Reserve-split sweep (DECISIONS.md section 9). Section 8
+    # decided A = 25, the 50 bp major-pair CL range and the
+    # 80/20/0 fee split on a composed pool whose sub-pool
+    # reserve split was assumed 50/50 and left undecided --
+    # reopening gate 1 of that section. This sweep holds the
+    # decided terms fixed ($1M TVL, oracle 1.08, 5 bp fee) and
+    # varies only the CL share of genesis reserves. Criteria
+    # were fixed before the vote: normal user cost at
+    # EUR 10k/50k/100k/200k against the 20 bp mint/redeem
+    # backstop, LP adverse selection (expected toxic profit
+    # per stale-centre event and the annualised LVR upper
+    # bound, same method as the re-examination above: vol 8%,
+    # 15-minute centre lag, attacker optimal size, 200-point
+    # quantile quadrature), the EUR 400k tail (legitimate exit
+    # cost at a correct centre -- the mint-paused price -- and
+    # attacker profit at a 500 bp centre error), CL capacity,
+    # and simplicity. Same model limits as section 8: zero
+    # external spread, unlimited attacker capital, free
+    # re-centring, an unmeasured centre lag, and volume held
+    # fixed while the price worsens.
+    # ================================================================
+    print("\n== Reserve-split sweep: CL share, decided terms ==")
+    print("A = 25, range 50 bp, $1M TVL, oracle 1.08, fee 5 bp;")
+    print("only the CL share of genesis reserves varies.")
+    rs_shares = [0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.80]
+    rs_rows = {}
+    rs_sigma_15m = 0.08 * math.sqrt(0.25 / 8760) * 10_000
+    for rs_share in rs_shares:
+        rs_costs = {}
+        for rs_dx in [10_000.0, 50_000.0, 100_000.0, 200_000.0]:
+            rs_net = hybrid_net(rs_dx, 25, 50, cl_share=rs_share)
+            rs_costs[rs_dx] = (1 - rs_net / (rs_dx * ORACLE)) * 10_000
+        # CL capacity (max fill, EUR) at this share.
+        rs_x_cl = 1_000_000.0 * rs_share / 2 / ORACLE
+        rs_r = 50 / 10_000
+        rs_pa, rs_pb = ORACLE / (1 + rs_r), ORACLE * (1 + rs_r)
+        rs_L = cl_liquidity(rs_x_cl, ORACLE, rs_pa, rs_pb)
+        rs_capacity = max(cl_max_fill(rs_x_cl, rs_L, rs_pa, rs_pb), 0.0)
+        # Expected toxic profit per stale-centre event, sigma
+        # 10 bp and the 15-minute-lag sigma; annualised bound
+        # as in the re-examination (every lag opportunity
+        # exploited against a freshly re-centred pool).
+        rs_nets = {dx: hybrid_net(dx, 25, 50, cl_share=rs_share)
+                   for dx in attack_sizes}
+
+        def rs_expected(rs_sigma_bps, rs_nets=rs_nets):
+            rs_total = 0.0
+            for rs_z in _z:
+                rs_true = ORACLE * (1 - rs_z * rs_sigma_bps / 10_000)
+                rs_total += max([0.0] + [net - dx * rs_true
+                                         for dx, net
+                                         in rs_nets.items()])
+            return rs_total / len(_z)
+
+        rs_exp10 = rs_expected(10.0)
+        rs_exp15 = rs_expected(rs_sigma_15m)
+        rs_lvr = rs_exp15 * (8760 / 0.25) / 10_000  # % of TVL/yr
+        rs_net400 = hybrid_net(400_000.0, 25, 50, cl_share=rs_share)
+        rs_tail_cost = (1 - rs_net400 / (400_000.0 * ORACLE)) * 10_000
+        rs_profit500 = rs_net400 - 400_000.0 * ORACLE * 0.95
+        rs_rows[rs_share] = (rs_costs, rs_capacity, rs_exp10,
+                             rs_exp15, rs_lvr, rs_tail_cost,
+                             rs_profit500)
+        print(f"CL {rs_share:.0%} | cost bp 10k {rs_costs[10_000.0]:6.2f} "
+              f"50k {rs_costs[50_000.0]:6.2f} "
+              f"100k {rs_costs[100_000.0]:6.2f} "
+              f"200k {rs_costs[200_000.0]:6.2f} | "
+              f"CL max fill EUR {rs_capacity:9,.0f} | "
+              f"toxic/event sigma10 ${rs_exp10:6.2f} "
+              f"sigma15m ${rs_exp15:5.2f} | "
+              f"LVR bound {rs_lvr:5.3f}% TVL/yr | "
+              f"tail 400k legit {rs_tail_cost:6.1f} bp, "
+              f"attacker @500bp ${rs_profit500:9,.0f}")
+    # Monotone trade-off, asserted not assumed: more CL share
+    # is cheaper for the normal user and the legitimate tail
+    # exit, and bleeds more to the stale-centre attacker on
+    # every toxic measure; capacity scales with the share.
+    for rs_prev, rs_cur in zip(rs_shares, rs_shares[1:]):
+        rs_a, rs_b = rs_rows[rs_prev], rs_rows[rs_cur]
+        for rs_dx in rs_a[0]:
+            assert rs_b[0][rs_dx] < rs_a[0][rs_dx], (rs_prev, rs_cur)
+        assert rs_b[1] > rs_a[1]              # capacity rises
+        assert rs_b[2] > rs_a[2]              # toxic/event rises
+        assert rs_b[4] > rs_a[4]              # LVR bound rises
+        assert rs_b[5] < rs_a[5]              # tail exit cheaper
+        assert rs_b[6] > rs_a[6]              # tail extraction rises
+    # The backstop crossing: at 30% CL the EUR 100k normal
+    # cost already loses to the 20 bp mint/redeem backstop;
+    # 40% is the first swept share that beats it there, and
+    # even 60% still loses at EUR 200k.
+    assert rs_rows[0.30][0][100_000.0] > backstop_bps
+    assert rs_rows[0.40][0][100_000.0] < backstop_bps
+    assert rs_rows[0.60][0][200_000.0] > backstop_bps
+    assert rs_rows[0.80][0][200_000.0] < backstop_bps
+    # LP fee cover at 50x annual volume: gross swap fees are
+    # 2.50% of TVL, the LP's 80% share 2.00%. The LVR bound
+    # stays under the LP share through 60% CL and exceeds it
+    # at 80% -- there the bound eats the LP's whole fee share.
+    assert rs_rows[0.60][4] < 2.00 < rs_rows[0.80][4]
+    # The 50% row reproduces section 8's composed numbers
+    # (EUR 100k 15.7 bp, LVR bound 1.56%, tail 132 bp /
+    # $15,904), so the sweep and the re-examination agree.
+    assert abs(rs_rows[0.50][0][100_000.0] - 15.7) < 0.1
+    assert abs(rs_rows[0.50][4] - 1.56) < 0.01
+    assert abs(rs_rows[0.50][5] - 132) < 1
+    assert abs(rs_rows[0.50][6] - 15_904) < 5
+    print("Reading: 40% is the first swept share beating the")
+    print("20 bp backstop at EUR 100k; 80% breaks LP fee cover")
+    print("in the LVR bound. Decision: DECISIONS.md section 9.")
+
+    # ================================================================
     # SATBRL design (WHITEPAPER.md section 3.5, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 90,000 (same illustrative base as the rest of the paper)

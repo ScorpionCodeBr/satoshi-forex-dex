@@ -1,4 +1,4 @@
-# Parâmetros da pool da Fase 2 — decisões 1–3 decididas, 4 pendente
+# Parâmetros da pool da Fase 2 — decisões 1–3 e a divisão de reservas decididas, 4 pendente
 
 Estado: **as decisões 1–3 foram decididas pelo conselho
 em 2026-12-16, por delegação do dono do projeto, e
@@ -18,7 +18,17 @@ estão implementados em `prototype/amm.py`,
 `prototype/insurance.py`. A evidência da revisão é a
 seção "Pool re-examination" do `simulate.py` (pool
 composta, centro velho); a grade abaixo é a evidência do
-primeiro conselho.
+primeiro conselho. **A divisão de reservas entre as
+sub-pools — o gatilho de reabertura nº 1 da seção 8 —
+foi decidida pelo conselho no mesmo dia: CL 50% /
+stableswap 50% das reservas de gênese por moeda
+(DECISIONS.md seção 9**, votos 2-1-1, risco dissentindo
+por 40% e custo do usuário por 60%), implementada como
+`amm.GENESIS_CL_RESERVE_SHARE_PERCENT` e
+`amm.genesis_reserves()` sobre a evidência da
+"Reserve-split sweep" do `simulate.py`; uma divisão
+explícita de quem chama continua valendo e replayando
+como si mesma.
 **A decisão 4 (swaps durante o circuit breaker) não foi
 delegada e continua aberta**, menor e sem travar nada. O
 material abaixo fica como a evidência sobre a qual o
@@ -31,7 +41,8 @@ da taxa de swap de 5 bp salvo quando a linha diz o
 contrário); nenhum foi digitado de outra fonte. Cada
 desenho é precificado isolado sobre os US$ 1M inteiros — a
 divisão das reservas da pool híbrida entre as duas
-sub-pools faz parte da mesma decisão aberta de gênese,
+sub-pools fazia parte da mesma decisão aberta de gênese
+(desde então decidida: 50/50, DECISIONS.md seção 9),
 então estes são números de comparação, não uma alocação
 de gênese. As recomendações estão rotuladas como
 recomendações; onde o conselho decidiu diferente, o
@@ -274,21 +285,29 @@ nível já implementada para a recentragem.
 
 ## O que continua aberto
 
-As decisões 1–3 estão decididas e implementadas como
-padrões de gênese e contabilidade da divisão
-(DECISIONS.md seção 7); a emulação, o roteador e as
-rolagens WP6 na cadeia (devidas nos vencimentos de
-2026-12-22) não são afetados. A decisão 4 — swaps durante
-o circuit breaker — continua aberta e só trava no
-lançamento da pool da Fase 2, junto com a divisão de
-reservas entre as sub-pools, que reabre A e a faixa com
-evidência do caminho composto (seção 7). Nada aqui está
-esperando o dono do projeto hoje.
+As decisões 1–3 e a divisão de reservas entre as
+sub-pools estão decididas e implementadas como padrões
+de gênese e contabilidade da divisão (DECISIONS.md
+seções 8–9); a emulação, o roteador e as rolagens WP6 na
+cadeia (devidas nos vencimentos de 2026-12-22) não são
+afetados. A decisão 4 — swaps durante o circuit
+breaker — continua aberta, não foi delegada e só trava
+no lançamento da pool da Fase 2. A, a faixa, a divisão de
+reservas e a divisão de taxas reabrem juntos com lag do
+centro / LVR / volume medidos (revisão obrigatória a
+US$ 250k de TVL ou seis meses, seção 8, gatilho 2); o
+desenho do pagamento das reivindicações e a
+especificação de cadência/latência do amm_rate continuam
+fatias nomeadas posteriores. Nada aqui está esperando o
+dono do projeto hoje além da decisão 4, que é dele e
+ainda não trava nada.
 
 ## Limites honestos deste material
 
-Desenhos isolados numa pool ilustrativa, não a divisão de
-reservas da híbrida; uma taxa de oráculo (1.08) e uma
+Desenhos isolados numa pool ilustrativa (a divisão de
+reservas da híbrida em si é a varredura da seção 9, com
+seus próprios limites registrados); uma taxa de oráculo
+(1.08) e uma
 forma de fluxo tóxico (uma venda única de EUR 400,000);
 cenários de volume são cenários, não previsões; o APR do
 LP é bruto de perdas com fluxo tóxico, custos de

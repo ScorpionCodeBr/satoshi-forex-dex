@@ -1,8 +1,10 @@
 # Offline tests for the council-decided pool parameters
 # (DECISIONS.md section 8, 2026-12-16, superseding
-# section 7): major-pair genesis defaults A = 25 and CL
+# section 7; reserve split section 9, same day):
+# major-pair genesis defaults A = 25 and CL
 # range 50 bps in amm.py / bound_amm.py / composed.py, the
-# volatility-scaled genesis rule, and the 80/20/0
+# volatility-scaled genesis rule, the 50% CL genesis
+# reserve share (amm.genesis_reserves), and the 80/20/0
 # LP/insurance/protocol fee
 # split allocating cumulative swap fees (amm.py) and the
 # unallocated half of mint/redeem fees (insurance.py).
@@ -202,6 +204,114 @@ class MintRedeemFeeSplitTest(unittest.TestCase):
         coll = lifecycle.collateral_sats(BASE, 10_000)
         fee = lifecycle.fee_sats(coll, lifecycle.MINT_FEE_BPS)
         self.assertEqual(keeper.fund_sats("USD"), fee // 2)
+
+
+
+class GenesisReserveSplitTest(unittest.TestCase):
+    # DECISIONS.md section 9: CL takes 50% of genesis
+    # reserves per currency by default, CL leg floored,
+    # exact remainder to stableswap.
+
+    def test_constant_is_the_council_value(self):
+        self.assertEqual(
+            amm.GENESIS_CL_RESERVE_SHARE_PERCENT, 50)
+
+    def test_default_share_used_when_omitted(self):
+        self.assertEqual(
+            amm.genesis_reserves(101, 1_000_001),
+            (50, 500_000, 51, 500_001))
+        self.assertEqual(
+            amm.genesis_reserves(101, 1_000_001),
+            amm.genesis_reserves(101, 1_000_001, 50))
+
+    def test_exact_sums_and_floor_remainder(self):
+        for total_base, total_quote in (
+                (200, 200), (301, 701), (101, 1_000_001),
+                (92_592_592, 100_000_000),
+                (999_999_937, 123_456_789)):
+            for share in (1, 10, 40, 50, 60, 99):
+                cl_base, cl_quote, ss_base, ss_quote = \
+                    amm.genesis_reserves(
+                        total_base, total_quote, share)
+                self.assertEqual(cl_base + ss_base, total_base)
+                self.assertEqual(
+                    cl_quote + ss_quote, total_quote)
+                # CL leg floored, remainder to stableswap.
+                self.assertEqual(
+                    cl_base, total_base * share // 100)
+                self.assertEqual(
+                    cl_quote, total_quote * share // 100)
+                self.assertGreater(min(cl_base, cl_quote,
+                                       ss_base, ss_quote), 0)
+
+    def test_explicit_share_overrides_default(self):
+        self.assertEqual(
+            amm.genesis_reserves(101, 1_000_001, 40),
+            (40, 400_000, 61, 600_001))
+        self.assertEqual(
+            amm.genesis_reserves(101, 1_000_001,
+                                 cl_share_percent=80),
+            (80, 800_000, 21, 200_001))
+
+    def test_invalid_totals_refused(self):
+        for bad in (0, -100, 1.5, True, "100", None):
+            with self.assertRaises(amm.AmmError):
+                amm.genesis_reserves(bad, 1_000_000)
+            with self.assertRaises(amm.AmmError):
+                amm.genesis_reserves(1_000_000, bad)
+
+    def test_invalid_share_refused(self):
+        # 0 and 100 would zero a sub-pool; outside [1, 99]
+        # and non-integers refuse the same way.
+        for bad in (0, 100, -10, 101, 50.0, True, "50", None):
+            with self.assertRaises(amm.AmmError):
+                amm.genesis_reserves(1_000_000, 1_000_000, bad)
+
+    def test_dust_totals_that_zero_a_leg_refused(self):
+        # Flooring 50% of 1 cent zeroes the CL leg, and a
+        # 1% share of 50 cents floors the CL leg to zero.
+        with self.assertRaises(amm.AmmError):
+            amm.genesis_reserves(1, 1_000_000)
+        with self.assertRaises(amm.AmmError):
+            amm.genesis_reserves(1_000_000, 1)
+        with self.assertRaises(amm.AmmError):
+            amm.genesis_reserves(50, 1_000_000, 1)
+
+    def test_pool_from_helper_swaps_and_replays(self):
+        # $1M TVL at oracle 1.08, balanced totals, default
+        # split: each sub-pool holds half of each currency.
+        cl_base, cl_quote, ss_base, ss_quote = \
+            amm.genesis_reserves(92_592_592, 100_000_000)
+        pool = amm.HybridAmm(
+            "EUR", "USD", oracle_rate_num=108,
+            oracle_rate_den=100, cl_base_cents=cl_base,
+            cl_quote_cents=cl_quote, ss_base_cents=ss_base,
+            ss_quote_cents=ss_quote)
+        self.assertEqual(pool.cl_reserves,
+                         {"EUR": 46_296_296, "USD": 50_000_000})
+        self.assertEqual(pool.ss_reserves,
+                         {"EUR": 46_296_296, "USD": 50_000_000})
+        quote = pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        self.assertGreater(quote.net_out_cents, 0)
+        loaded = amm.HybridAmm.from_dict(pool.to_dict())
+        self.assertEqual(loaded.journal, pool.journal)
+        self.assertEqual(loaded.cl_reserves, pool.cl_reserves)
+        self.assertEqual(loaded.ss_reserves, pool.ss_reserves)
+
+    def test_pool_from_explicit_share_replays_as_itself(self):
+        cl_base, cl_quote, ss_base, ss_quote = \
+            amm.genesis_reserves(92_592_592, 100_000_000, 40)
+        pool = amm.HybridAmm(
+            "EUR", "USD", oracle_rate_num=108,
+            oracle_rate_den=100, cl_base_cents=cl_base,
+            cl_quote_cents=cl_quote, ss_base_cents=ss_base,
+            ss_quote_cents=ss_quote)
+        pool.swap(amm.QUOTE_TO_BASE, 1_000_000)
+        loaded = amm.HybridAmm.from_dict(pool.to_dict())
+        self.assertEqual(loaded.journal, pool.journal)
+        genesis = loaded.journal[0]
+        self.assertEqual(genesis["cl_base_cents"], cl_base)
+        self.assertEqual(genesis["ss_base_cents"], ss_base)
 
 
 if __name__ == "__main__":

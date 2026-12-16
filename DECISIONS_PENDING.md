@@ -1,4 +1,4 @@
-# Phase 2 pool parameters — decisions 1-3 decided, 4 pending
+# Phase 2 pool parameters — decisions 1-3 and the reserve split decided, 4 pending
 
 Status: **decisions 1-3 were decided by the council on
 2026-12-16 under the owner's delegation, then revised
@@ -17,7 +17,15 @@ accounting are implemented in `prototype/amm.py`,
 `prototype/insurance.py`. The revision evidence is the
 "Pool re-examination" section of `simulate.py` (composed
 pool, stale centre); the grid below is the first
-council's evidence.
+council's evidence. **The sub-pool reserve split --
+section 8's reopening gate 1 -- was decided by the
+council the same day: CL 50% / stableswap 50% of genesis
+reserves per currency (DECISIONS.md section 9**, votes
+2-1-1, risk dissenting for 40% and user cost for 60%),
+implemented as `amm.GENESIS_CL_RESERVE_SHARE_PERCENT`
+and `amm.genesis_reserves()` on the "Reserve-split
+sweep" evidence in `simulate.py`; an explicit caller
+split still overrides and replays as itself.
 **Decision 4 (swaps during a circuit breaker) was not
 delegated and remains open**, smaller and non-blocking.
 The material below is kept as the evidence the council
@@ -28,8 +36,9 @@ printed by the "Decision grid" section of `simulate.py`
 1.08 USD/EUR, slippage gross of the 5 bp swap fee unless a
 line says otherwise); none is typed from elsewhere. Each
 design is priced standalone on the full US$ 1M — the hybrid
-pool's reserve split between its two sub-pools is part of
-the same open genesis decision, so these are comparison
+pool's reserve split between its two sub-pools was then
+part of the same open genesis decision (since decided:
+50/50, DECISIONS.md section 9), so these are comparison
 numbers, not a genesis allocation. Recommendations are
 labelled as recommendations; where the council decided
 otherwise, DECISIONS.md section 7 is the record.
@@ -258,20 +267,26 @@ tier rule already implemented for re-centring.
 
 ## What remains open
 
-Decisions 1-3 are decided and implemented as genesis
-defaults and split accounting (DECISIONS.md section 7);
-the emulation, the router, and the WP6 on-chain rolls
-(due at the 2026-12-22 maturities) are unaffected.
-Decision 4 -- swaps during a circuit breaker -- remains
-open and becomes blocking only at Phase 2 pool launch,
-together with the sub-pool reserve split, which reopens
-A and the range with composed-path evidence (section 7).
-Nothing here waits on the owner today.
+Decisions 1-3 and the sub-pool reserve split are decided
+and implemented as genesis defaults and split accounting
+(DECISIONS.md sections 8-9); the emulation, the router,
+and the WP6 on-chain rolls (due at the 2026-12-22
+maturities) are unaffected. Decision 4 -- swaps during a
+circuit breaker -- remains open, was not delegated, and
+becomes blocking only at Phase 2 pool launch. A, the
+range, the reserve split and the fee split reopen
+together on measured centre lag / LVR / volume (mandatory
+review at US$ 250k TVL or six months, section 8 gate 2);
+claim payout design and the amm_rate cadence/latency
+specification remain named later slices. Nothing here
+waits on the owner today beyond decision 4, which is his
+and not blocking yet.
 
 ## Honest limits of this material
 
-Standalone designs on one illustrative pool, not the
-hybrid reserve split; one oracle rate (1.08) and one
+Standalone designs on one illustrative pool (the hybrid
+reserve split itself is section 9's sweep, with its own
+recorded limits); one oracle rate (1.08) and one
 toxic-flow shape (a single EUR 400,000 sell); volume
 scenarios are scenarios, not forecasts; LP APR is gross
 of toxic-flow losses, re-centring costs, and gas;

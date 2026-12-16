@@ -1398,6 +1398,72 @@ sats). The payout math is scale-invariant (verified in
   12 + 12 + 9 + 17 + 18 = 107 tests) and `simulate.py`
   exits 0.
 
+- Phase 2 genesis reserve split decided (2026-12-16):
+  reopening gate 1 of DECISIONS.md section 8 closes --
+  the sub-pool reserve split, until now a caller-supplied
+  genesis term with no default, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity. Quantified first
+  (`simulate.py` "Reserve-split sweep", criteria fixed
+  before the vote: normal user cost vs the 20 bp
+  backstop, LP LVR, EUR 400k tail with minting paused,
+  CL capacity, simplicity): at the decided terms
+  (A = 25, range 50 bp, US$ 1M TVL, oracle 1.08, fee
+  5 bp), sweeping CL share 10-80% moves EUR 100k cost
+  30.24 -> 11.72 bp, the annualised LVR upper bound
+  (vol 8%, 15-minute centre lag) 0.308% -> 2.495% of
+  TVL/yr, the legitimate EUR 400k exit 396.5 -> 32.9 bp
+  and attacker profit at a 500 bp centre error
+  US$ 4,470 -> US$ 20,180, every column monotone. 40%
+  is the first swept share beating the backstop at
+  EUR 100k (18.42 bp; 30% already loses at 22.89 bp);
+  80% breaks LP fee cover in the bound (2.495% against
+  the LP's 2.00% fee share at 50x volume). The council
+  (risk, LP/insurance economics, user cost, adversarial)
+  decided **CL 50% / stableswap 50%** of genesis
+  reserves per currency, 2-1-1 (economics and
+  adversarial for 50% -- the knee of both curves, EUR
+  100k at 15.74 bp and LVR bound 1.561%, and the split
+  section 8's evidence was priced at; risk dissenting
+  for 40%, user cost for 60%, both recorded with their
+  retest conditions in DECISIONS.md section 9).
+  Implemented in `amm.py` only:
+  `GENESIS_CL_RESERVE_SHARE_PERCENT = 50` and
+  `genesis_reserves(total_base, total_quote,
+  cl_share_percent=50)` returning the four sub-pool
+  amounts (CL leg floored per currency, exact remainder
+  to stableswap, sums exact; strict validation --
+  positive integer totals, integer share in [1, 99]
+  with 0/100 refused because each would zero a
+  sub-pool, flooring that zeroes a leg refused whole).
+  Constructor, journal format and existing pools are
+  untouched, and an explicit caller split still
+  overrides and replays as itself (the journal records
+  the four amounts, not the share). `bound_amm.py`,
+  `composed.py` and `router.py` deliberately not
+  touched: bound/composed open already take the four
+  amounts as explicit journaled terms, so callers
+  compute them with the helper -- a pass-through would
+  duplicate it and change the evidence shape for no new
+  information; the router has no genesis. The stale
+  `amm.py` header line claiming the composed keeper
+  does not yet expose LP is corrected in the same
+  change. Honest limits: the section 8 model limits
+  stand (zero external spread, unlimited attacker
+  capital, free re-centring, unmeasured centre lag,
+  volume fixed while price worsens); one pool size, one
+  rate, one tail shape, drift/deposit/re-centring
+  interaction not simulated; a robustness choice at a
+  knee, not a measured optimum. Remaining: the breaker
+  swap-pause decision (owner, not delegated -- not
+  touched here), claim payout design, the amm_rate
+  cadence/latency specification, and WP6 on-chain rolls
+  at the 2026-12-22 maturity. 9 new pool-parameter
+  tests; amm/amm_lp/bound_amm/bound_amm_lp/router/
+  composed/composed_router/composed_lp/pool_params/
+  insurance suites pass (18 + 19 + 15 + 21 + 14 + 15 +
+  12 + 9 + 18 + 17 = 158 tests) and `simulate.py`
+  exits 0.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

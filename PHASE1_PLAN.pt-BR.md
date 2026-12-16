@@ -1567,6 +1567,77 @@ escala (verificado no `simulate.py`); só os valores mudam.
   12 + 9 + 17 + 18 = 107 testes) e `simulate.py` sai
   com 0.
 
+- Divisão de reservas de gênese da Fase 2 decidida
+  (2026-12-16): fecha o gatilho de reabertura nº 1 da
+  seção 8 do DECISIONS.md — a divisão de reservas entre
+  as sub-pools, até aqui um termo de gênese fornecido
+  por quem chama, sem padrão, enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22.
+  Quantificado antes (`simulate.py` "Reserve-split
+  sweep", critérios fixados antes do voto: custo normal
+  do usuário vs o backstop de 20 bp, LVR do LP, cauda
+  de EUR 400k com mint pausado, capacidade CL,
+  simplicidade): nos termos decididos (A = 25, faixa
+  50 bp, US$ 1M de TVL, oráculo 1.08, taxa 5 bp),
+  varrer a fatia CL de 10–80% move o custo de EUR 100k
+  de 30.24 → 11.72 bp, o bound anualizado de LVR (vol
+  8%, lag do centro de 15 minutos) de 0.308% → 2.495%
+  do TVL/ano, a saída legítima de EUR 400k de 396.5 →
+  32.9 bp e o lucro do atacante a erro de centro de
+  500 bp de US$ 4,470 → US$ 20,180, toda coluna
+  monótona. 40% é a primeira fatia varrida que vence o
+  backstop em EUR 100k (18.42 bp; 30% já perde, com
+  22.89 bp); 80% quebra a cobertura de taxas do LP no
+  bound (2.495% contra os 2.00% da fatia de taxas do LP
+  a 50x de volume). O conselho (risco, economia
+  LP/seguro, custo do usuário, adversarial) decidiu
+  **CL 50% / stableswap 50%** das reservas de gênese
+  por moeda, 2-1-1 (economia e adversarial por 50% — o
+  joelho das duas curvas, EUR 100k a 15.74 bp e bound de
+  LVR de 1.561%, e a divisão sobre a qual a evidência
+  da seção 8 foi precificada; risco dissentindo por
+  40%, custo do usuário por 60%, ambos registrados com
+  suas condições de reteste na seção 9 do DECISIONS.md).
+  Implementado só em `amm.py`:
+  `GENESIS_CL_RESERVE_SHARE_PERCENT = 50` e
+  `genesis_reserves(total_base, total_quote,
+  cl_share_percent=50)` retornando os quatro valores
+  das sub-pools (perna CL com piso por moeda, resto
+  exato na stableswap, somas exatas; validações
+  estritas — totais inteiros positivos, fatia inteira
+  em [1, 99] com 0/100 recusados porque cada um zeraria
+  uma sub-pool, piso que zera uma perna recusado por
+  inteiro). Construtor, formato do journal e pools
+  existentes intactos, e uma divisão explícita de quem
+  chama continua valendo e replayando como si mesma (o
+  journal registra os quatro valores, não a fatia).
+  `bound_amm.py`, `composed.py` e `router.py`
+  deliberadamente não tocados: o open de bound/composed
+  já recebe os quatro valores como termos explícitos
+  registrados no journal, então quem chama os calcula
+  com o helper — um pass-through duplicaria o helper e
+  mudaria o formato da evidência sem informação nova; o
+  router não tem gênese. A linha velha do header de
+  `amm.py` dizendo que o keeper composto ainda não
+  expõe LP é corrigida na mesma mudança. Limites
+  honestos: os limites de modelo da seção 8 continuam
+  (spread externo zero, capital do atacante ilimitado,
+  recentragem grátis, lag do centro não medido, volume
+  fixo enquanto o preço piora); um tamanho de pool, uma
+  taxa, uma forma de cauda, interação com
+  deriva/depósito/recentragem não simulada; uma escolha
+  de robustez num joelho, não um ótimo medido. Resta: a
+  decisão da pausa de swaps no breaker (do dono, não
+  delegada — não tocada aqui), o desenho do pagamento
+  das reivindicações, a especificação de
+  cadência/latência do amm_rate e as rolagens on-chain
+  do WP6 no vencimento de 2026-12-22. 9 novos testes de
+  parâmetros de pool; suítes amm/amm_lp/bound_amm/
+  bound_amm_lp/router/composed/composed_router/
+  composed_lp/pool_params/insurance passam (18 + 19 +
+  15 + 21 + 14 + 15 + 12 + 9 + 18 + 17 = 158 testes) e
+  `simulate.py` sai com 0.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.
