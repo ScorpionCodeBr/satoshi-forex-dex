@@ -317,88 +317,32 @@ class ComposedRouterTest(unittest.TestCase):
     def test_mint_leg_refusal_atomic_then_retry(self):
         keeper, _ = make_keeper()
         kwargs = swap_kwargs(
-            redeem_round=signed_at(SWAP_AT, tier="stress",
-                                   offset=60),
+            redeem_round=signed_at(SWAP_AT, tier="stress", offset=60),
             breaker_active=True)
-        result = keeper.swap(amm.BASE_TO_QUOTE, AMOUNT, **kwargs)
-        self.assertFalse(result.applied)
-        self.assertEqual(result.route, router.ROUTE_BACKSTOP)
-        self.assertEqual(result.rejected_leg, "mint")
-        self.assertTrue(any("paused" in f for f in result.failures),
-                        result.failures)
-        # Input open and unburned, nothing accrued or routed,
-        # output unminted and untracked, no router entry; the
-        # refusal is recorded in the composed journal.
-        self.assertEqual(keeper.engine.vault("in-vault")["status"],
-                         "open")
-        self.assertEqual(keeper.payable_sats("in-vault"), 0)
-        self.assertEqual(
-            keeper.stability("in-vault")["checkpoint"], NOW)
-        self.assertEqual(
-            [e["kind"] for e in keeper.insurance_journal],
-            ["mint_fee"])
-        self.assertIsNone(keeper.stability("out-vault"))
-        self.assertEqual(keeper.router_journal, [])
-        self.assertEqual(keeper.journal[-1]["kind"], "swap")
-        self.assertEqual(keeper.journal[-1]["rejected_leg"],
-                         "mint")
-        self.assertFalse(keeper.journal[-1]["applied"])
-        # No silent fallback: the pool was never swapped.
-        self.assertEqual(
-            [e["kind"] for e in keeper.bound_journal],
-            ["genesis"])
-        # The same rounds execute once the breaker clears.
+        snapshot = copy.deepcopy(keeper.to_dict())
+        with self.assertRaises(composed.ComposedError):
+            keeper.swap(amm.BASE_TO_QUOTE, AMOUNT, **kwargs)
+        self.assertEqual(keeper.to_dict(), snapshot)
         retry = keeper.swap(
             amm.BASE_TO_QUOTE, AMOUNT,
             **swap_kwargs(redeem_round=kwargs["redeem_round"],
                           mint_round=kwargs["mint_round"]))
         self.assertTrue(retry.applied, retry.failures)
         self.assertEqual(retry.route, router.ROUTE_BACKSTOP)
-        self.assertEqual(
-            [e["kind"] for e in keeper.insurance_journal],
-            ["mint_fee", "accrual", "redeem", "mint_fee"])
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
 
     def test_redeem_leg_refusal_accrual_stands_then_retry(self):
-        keeper, minted = make_keeper()
-        coll_in = minted.engine_entry["collateral_sats_per_side"]
-        result = keeper.swap(amm.BASE_TO_QUOTE, AMOUNT,
-                             **swap_kwargs(breaker_active=True))
-        self.assertFalse(result.applied)
-        self.assertEqual(result.rejected_leg, "redeem")
-        self.assertTrue(any("6-of-7" in f for f in result.failures),
-                        result.failures)
-        # The accrual to now stands; nothing settled, routed
-        # or minted, and the mint leg was never presented.
-        payable = stability(coll_in, RATE, 30 * DAY)
-        self.assertEqual(keeper.payable_sats("in-vault"), payable)
-        self.assertEqual(
-            keeper.stability("in-vault")["checkpoint"], SWAP_AT)
-        self.assertEqual(
-            [e["kind"] for e in keeper.insurance_journal],
-            ["mint_fee", "accrual"])
-        self.assertEqual(keeper.engine.vault("out-vault")["status"],
-                         "unminted")
-        self.assertIsNone(keeper.stability("out-vault"))
-        self.assertEqual(keeper.router_journal, [])
-        self.assertEqual(keeper.journal[-1]["rejected_leg"],
-                         "redeem")
-        loaded = composed.ComposedKeeper.from_dict(
-            copy.deepcopy(keeper.to_dict()))
-        self.assertEqual(loaded.to_dict(), keeper.to_dict())
-        self.assertEqual(loaded.payable_sats("in-vault"), payable)
-        # Retry at the same now once the breaker clears: no
-        # further accrual, the standing payable settles.
-        retry = loaded.swap(amm.BASE_TO_QUOTE, AMOUNT,
-                            **swap_kwargs())
+        # P6: validated quote refuses before accrual too.
+        keeper, _ = make_keeper()
+        snapshot = copy.deepcopy(keeper.to_dict())
+        with self.assertRaises(composed.ComposedError):
+            keeper.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                        **swap_kwargs(breaker_active=True))
+        self.assertEqual(keeper.to_dict(), snapshot)
+        retry = keeper.swap(amm.BASE_TO_QUOTE, AMOUNT, **swap_kwargs())
         self.assertTrue(retry.applied, retry.failures)
-        self.assertEqual(retry.entry["stability_paid_sats"],
-                         payable)
-        reloaded = composed.ComposedKeeper.from_dict(
-            copy.deepcopy(loaded.to_dict()))
-        self.assertEqual(reloaded.to_dict(), loaded.to_dict())
 
     def test_caller_errors_raise_changing_nothing(self):
         keeper, _ = make_keeper()
@@ -541,10 +485,10 @@ class ComposedRouterTest(unittest.TestCase):
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
 
         keeper, _ = make_keeper(open_pool=False)
-        refused = keeper.open_pool(
-            signed(amm=True, twap_end=NOW - 60), stress_fired=False,
-            breaker_active=True, now=NOW, **TERMS)
-        self.assertFalse(refused.applied)
+        with self.assertRaises(composed.ComposedError):
+            keeper.open_pool(
+                signed(amm=True, twap_end=NOW - 60), stress_fired=False,
+                breaker_active=True, now=NOW, **TERMS)
         self.assertFalse(keeper.pool_opened)
         opened = keeper.open_pool(
             signed(amm=True), stress_fired=False, breaker_active=False,
@@ -560,7 +504,7 @@ class ComposedRouterTest(unittest.TestCase):
         self.assertTrue(recentred.applied, recentred.failures)
         self.assertEqual(
             [e["kind"] for e in keeper.journal],
-            ["mint", "pool_open", "pool_open", "pool_recentre"])
+            ["mint", "pool_open", "pool_recentre"])
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
