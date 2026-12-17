@@ -12,6 +12,7 @@
 
 pub mod adaptor;
 pub mod cet;
+pub mod cohort;
 pub mod keys;
 pub mod oracle_set;
 pub mod terms;
