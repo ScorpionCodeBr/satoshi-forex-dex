@@ -132,10 +132,11 @@ class TestCadencePropertiesReducedGrid(unittest.TestCase):
         # boundary can flip the judgement.
         self.assertEqual(
             worst_max["measured_age_fuzz_window_seconds"][0], 600)
-        # Narrowest legal pool: hard override at 0.75 bps.
+        # Narrowest legal pool: hard override at 18.75 bps
+        # (audit P3 effective-half-width floor).
         self.assertEqual(
             worst_min["measured_narrow_pool_hard_override_bps"][0],
-            Fraction(3, 4))
+            Fraction(75, 4))
 
 
 class TestHandComputedVectors(unittest.TestCase):
@@ -201,16 +202,15 @@ class TestMeasuredFindings(unittest.TestCase):
     re-examined, not silently updated."""
 
     def test_degenerate_half_width_regimes(self):
-        # Half-width 1 bp: the hard override (0.75 bps) sits
-        # far below the floored 15 bps soft trigger, so a
-        # 1 bp drift is a hard override in normal operation
-        # yet a breaker hold inside a breaker, whose refresh
-        # keys on the soft trigger. Half-widths 1..19 share
-        # hard < trigger; at 100+ both caps coincide at 50
-        # and the soft reason never fires.
+        # Audit P3 fixed: half-width 1 bp uses the 25 bps
+        # effective floor (soft 15, hard 18.75), so a 1 bp
+        # drift is not_due / breaker_hold, never a trapped
+        # emergency; hard >= trigger at every width. At
+        # 100+ both caps coincide at 50 and the soft reason
+        # never fires.
         self.assertEqual(
             recentre.judge(10_000, 1, 10_001, 1, 1, 3_600).reason,
-            "hard_deviation")
+            "not_due")
         self.assertEqual(
             recentre.judge(10_000, 1, 10_001, 1, 1, 0,
                            breaker_active=True,

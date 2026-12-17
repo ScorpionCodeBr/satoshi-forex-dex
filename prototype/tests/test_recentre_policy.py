@@ -312,13 +312,21 @@ class TestAdversarialInputRegression(unittest.TestCase):
                     RecentreJudgement(**{**base, **patch})
 
     def test_narrow_breaker_hold_shape_is_genuine(self):
-        # Breaker branch precedes the hard check: a hold may
-        # sit above the hard override at a narrow half-width.
+        # Audit P3 fixed: at a narrow half-width the
+        # effective-width floor makes hard (18.75) >= soft
+        # (15), so a 10 bp deviation is genuinely below both
+        # and the breaker hold traps no emergency deviation;
+        # at 15 bps the breaker refresh fires.
         j = judge(10_000, 1, 10_010, 1, 1, 0,
                   breaker_active=True,
                   centre_booked_during_breaker=True)
         self.assertEqual(j.reason, "breaker_hold")
-        self.assertGreater(j.deviation_bps, j.hard_bps)
+        self.assertLess(j.deviation_bps, j.trigger_bps)
+        self.assertLessEqual(j.trigger_bps, j.hard_bps)
+        j = judge(10_000, 1, 10_015, 1, 1, 0,
+                  breaker_active=True,
+                  centre_booked_during_breaker=True)
+        self.assertEqual(j.reason, "breaker_stress")
 
 
 if __name__ == "__main__":

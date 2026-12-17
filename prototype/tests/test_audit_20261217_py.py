@@ -99,3 +99,51 @@ class TestTask05InsuranceAccumulator(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+import recentre_policy  # noqa: E402
+
+
+class TestTask06RecentringPrecedence(unittest.TestCase):
+    """P3: breaker_hold vs hard_override inversion at
+    narrow CL half-widths (hard < soft for hw 1..19)."""
+
+    def judge(self, deviation_bps_num, hw, **kw):
+        # centre 1.0, oracle 1 + deviation/10000 exactly
+        return recentre_policy.judge(
+            100, 100, 10_000 + deviation_bps_num, 10_000,
+            hw, kw.pop("age", 3600), **kw)
+
+    def test_hard_never_below_soft_any_half_width(self):
+        for hw in range(1, 10_000):
+            j = self.judge(0, hw)
+            self.assertGreaterEqual(j.hard_bps, j.trigger_bps,
+                                    f"hw={hw}")
+
+    def test_narrow_pool_thresholds_floored_at_25(self):
+        for hw in (1, 10, 19, 24, 25):
+            j = self.judge(0, hw)
+            self.assertEqual(j.trigger_bps, Fraction(15))
+            self.assertEqual(j.hard_bps, Fraction(75, 4))
+
+    def test_emergency_deviation_not_trapped_in_breaker_hold(self):
+        # hw=10, deviation 16 bps: pre-fix soft=15, hard=7.5,
+        # breaker branch held it (16>=15 actually stress)...
+        # the trapped band was hard<=dev<soft, e.g. dev=10:
+        # above hard (emergency) yet breaker_hold pre-fix.
+        j = self.judge(10, 10, breaker_active=True,
+                       centre_booked_during_breaker=True, age=60)
+        # Post-fix hard=18.75 > dev=10: genuinely not due.
+        self.assertEqual(j.reason, "breaker_hold")
+        # At/above hard, breaker refresh fires (min(soft,hard)
+        # = soft = 15 post-fix, so 15 already refreshes).
+        j = self.judge(15, 10, breaker_active=True,
+                       centre_booked_during_breaker=True, age=60)
+        self.assertEqual(j.reason, "breaker_stress")
+        j = self.judge(19, 10, breaker_active=True,
+                       centre_booked_during_breaker=True, age=60)
+        self.assertEqual(j.reason, "breaker_stress")
+        # Non-breaker: 19 bps is hard deviation, 16 trigger.
+        self.assertEqual(self.judge(19, 10).reason,
+                         "hard_deviation")
+        self.assertEqual(self.judge(16, 10).reason, "trigger")
