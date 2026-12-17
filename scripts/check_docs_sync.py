@@ -156,7 +156,11 @@ def main():
         check(label, needle in text, f"missing {needle!r}")
 
     # --- 2. EN/PT-BR numbered-section parity --------------------------
-    for base in ("WHITEPAPER", "PHASE1_PLAN", "MANIFESTO"):
+    # MANUAL and the operator runbook joined in slice C4 (2026-12-17):
+    # the runbook was English-only, so a Portuguese reader had no
+    # procedure at all; parity here keeps the pair from drifting.
+    for base in ("WHITEPAPER", "PHASE1_PLAN", "MANIFESTO", "MANUAL",
+                 "prototype/runbook"):
         en = section_numbers(read(root, f"{base}.md"))
         pt = section_numbers(read(root, f"{base}.pt-BR.md"))
         check(f"section parity {base} ({len(en)} sections)", en == pt,
@@ -193,6 +197,9 @@ def main():
                   or f"{count} testes" in read(root, "PHASE1_PLAN.pt-BR.md"))
             check(f"declared {rel} count {count} in runbook",
                   f"{count} tests counted" in runbook)
+            check(f"declared {rel} count {count} in runbook.pt-BR",
+                  f"{count} testes contados"
+                  in read(root, "prototype/runbook.pt-BR.md"))
     rust_src = root / "prototype" / "sfd-vault" / "src"
     if rust_src.is_dir():
         rust_count = sum(
@@ -229,6 +236,43 @@ def main():
         entries = appendix.count("12,499/2025") + appendix.count("12.499/2025")
         check(f"single decree entry in {label} Appendix B", entries == 1,
               f"found {entries}")
+
+    # --- 5. Documented commands exist (slice C4) ---------------------
+    # Every cli.py/wp5.py subcommand the manual or either runbook tells
+    # a reader to run must be a subcommand the code actually defines
+    # (quoted in its source), and every repo-relative .py path they
+    # name must exist. A manual promising a command that is not there
+    # is a defect this catches; flags are verified by --help in review,
+    # not here.
+    docs = {rel: read(root, rel) for rel in
+            ("MANUAL.md", "MANUAL.pt-BR.md", "prototype/runbook.md",
+             "prototype/runbook.pt-BR.md")}
+    for rel, text in docs.items():
+        check(f"{rel} exists and is non-trivial", len(text) > 2000)
+    for tool in ("cli", "wp5"):
+        source = read(root, f"prototype/{tool}.py")
+        documented = set()
+        for text in docs.values():
+            documented |= set(re.findall(
+                tool + r"\.py (?:--ledger \S+ )?([a-z][a-z-]+)", text))
+        missing = sorted(c for c in documented
+                          if f'"{c}"' not in source and f"'{c}'" not in source)
+        check(f"documented {tool}.py subcommands exist "
+              f"({len(documented)} documented)", not missing,
+              f"not in prototype/{tool}.py: {missing}")
+    named = set()
+    for text in docs.values():
+        named |= set(re.findall(
+            r"(?:scripts|prototype|tests)/[\w/.-]+\.py|simulate\.py", text))
+    gone = sorted(rel for rel in named if not (root / rel).exists())
+    check(f"documented .py paths exist ({len(named)} named)", not gone,
+          f"missing: {gone}")
+    # The honest label must survive in both manuals.
+    for rel, needles in [("MANUAL.md", ("adoption zero", "C6")),
+                         ("MANUAL.pt-BR.md", ("adoção zero", "C6"))]:
+        for needle in needles:
+            check(f"honest label {needle!r} in {rel}",
+                  needle in docs[rel])
 
     return report()
 

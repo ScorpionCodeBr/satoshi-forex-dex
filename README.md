@@ -13,7 +13,8 @@ Portuguese: [README.pt-BR.md](README.pt-BR.md) ·
 Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
-Design version **0.3.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
+Manual (start here): [MANUAL.md](MANUAL.md) ·
+Design version **0.7.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.

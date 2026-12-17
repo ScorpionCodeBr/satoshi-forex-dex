@@ -1,5 +1,15 @@
 # SFD Phase 1 operator runbook (WP7)
 
+[Português](runbook.pt-BR.md) · New reader? Start with the
+[manual](../MANUAL.md); this file is the operator procedure for the
+recorded Signet run and its repetition.
+
+Working-directory rule (a real defect in an earlier edition, which
+mixed roots silently): every block below states where it runs.
+`scripts/…` paths are from the repository root; `cli.py`, `wp5.py`
+and `preflight.py` are from `prototype/`. When a block does not say
+`cd`, it continues in the previous block's directory.
+
 Signet only. No mainnet transaction, no real BTC, no token. This
 runbook is written so a second operator can repeat the Phase 1 run
 from scratch: one SATUSD vault and one SATEUR vault, one oracle,
@@ -46,6 +56,7 @@ is green.
 ## 1. Environment (WP1)
 
 ```bash
+cd ..                                   # repository root
 python3 scripts/check_signet_env.py     # tools, node, public APIs
 bitcoind -daemon                        # Signet; block 0 / 0 peers is
                                         # expected on this VM (P2P
@@ -78,6 +89,7 @@ Turnstile failure history are in `WP1_ENVIRONMENT.md`. Check the
 corroborated view with:
 
 ```bash
+cd prototype
 python3 cli.py chain-status   # exit 0 only when both wallets ready
 python3 cli.py chain-utxos    # corroborated UTXO sets for the
                               # funding PSBT (exit 0 only when both
@@ -95,7 +107,7 @@ collateral per wallet). The payout math is scale-invariant
 Full procedure in `oracle/RUNBOOK.md`. Short form:
 
 ```bash
-cd oracle && python3 attest.py attest   # writes runs/attestation-*.json
+cd prototype/oracle && python3 attest.py attest   # from the repository root   # writes runs/attestation-*.json
 python3 attest.py verify runs/attestation-<stamp>.json \
     --pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
 ```
@@ -142,7 +154,9 @@ python3 cli.py --ledger ledger/sfd.jsonl status
 python3 cli.py --ledger ledger/sfd.jsonl settle --vault-id <64 hex> \
     --attestation oracle/runs/attestation-<stamp>.json \
     --oracle-pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
-python3 cli.py --ledger ledger/sfd.jsonl roll   ... (same flags)
+python3 cli.py --ledger ledger/sfd.jsonl roll --vault-id <64 hex> \
+    --attestation oracle/runs/attestation-<stamp>.json \
+    --oracle-pubkey 40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
 python3 cli.py --ledger ledger/sfd.jsonl cross-check
 ```
 
@@ -329,23 +343,30 @@ python3 wp5.py confirm-roll --currency EUR
 # reopened vault, plus the HP withdrawal -- header/sequences
 # exact, reopened output unspent) -> roll-confirmed, the
 # reopened vault is live
+# refund exit, instead of a roll (oracle never attested): only
+# at/after the refund locktime (maturity + 1 day); broadcast
+# refuses earlier and against an unconfirmed or settled vault
+python3 wp5.py broadcast --currency USD --what refund
 python3 wp5.py confirm-refund --currency USD
 # bound corroborated chain read (quorum, confirmed, the single
-# funding outpoint in, user/HP payout scripts and grid amounts
-# out -- HP share minus the CET fee -- header/sequence exact;
-# expectations derived from the setup + payout) ->
-# cet-confirmed; a not-ready view refuses, state unchanged
-``` Fund both
-vaults from the two wallets, settle both on one oracle round,
-compare on-chain payouts with `simulate.py` (tolerance 1 satoshi
-plus documented fees), verify every txid through the public API,
-then the WP6 cross check (implied EUR/USD within 0.5%) and one
-manual SATEUR roll with the exact top-up. The funding transaction
+# funding outpoint in, collateral minus fee share to each payout
+# script out, locktime maturity+grace, sequence 0xfffffffe)
+# -> refund-confirmed, the terminal exit. (An earlier edition of
+# this runbook printed the CET confirmation comment under this
+# command and omitted the broadcast line; corrected 2026-12-17.)
+```
+
+That sequence is what ran: both vaults were funded from the two
+wallets and settled on one oracle round (record above); on-chain
+payouts are compared with `simulate.py` (tolerance 1 satoshi plus
+documented fees), every txid is verified through the public API,
+and the WP6 cross check (implied EUR/USD within 0.5%) plus the
+manual rolls fall due at maturity, 2026-12-22 — a dated
+observation, not a result claimed here. The funding transaction
 construction exists since 2026-12-13 (`funding_psbt` in
 `sfd-vault/src/tx.rs`: BIP 174 PSBT from wallet UTXOs, output 0
 fixed as the funding output, per-side collateral + explicit fee
-shares, duplicate-UTXO and dust-change refusals); what remains
-once coins arrive is signing it in both wallets
+shares, duplicate-UTXO and dust-change refusals); the operator steps around it are signing it in both wallets
 (`walletprocesspsbt`), combining, finalizing, verifying the
 finalized transaction with `verify_final_funding_tx` (agreed tx
 re-derived, every witness checked — never broadcast a finalizer
@@ -409,17 +430,23 @@ need a roomy `TMPDIR`; a 512 MB tmpfs `/tmp` filled and failed
 them with `No space left on device` on 2026-12-17, which is an
 environment limit, not a pass.
 
-Counts above were measured 2026-12-17: audit and simulate were run
-(exit 0); Python counts are unittest discovery counts from the repo
-root; `prototype/tests` was run in full at the hard-mode integration
-that day (954 OK with 24 skipped), the touched threshold oracle
-suites targeted (20 OK), and no full re-run is claimed for the 461; at hard-mode integration 6 the touched suites ran targeted: tier-operator round + tier operator + liveness 24 OK, root tests 93 OK with 14 expected failures, WP5 gate proven loud without a binary). Run the Python suites
-from the repo root, as written above: several oracle tests import
+Counts above are not hand-maintained impressions:
+`python3 scripts/check_docs_sync.py` (from the repository root)
+re-derives the audit check count by running it, the Python counts
+by unittest discovery and the Rust count from `#[test]` functions
+in source, and fails if this file declares anything else — it
+passed 106/106 when this edition was checked (2026-12-17),
+including the manual-parity and documented-command checks it adds. A discovery count is
+not a pass: only a suite you actually ran, with its exit code, is
+evidence, and a skip is never a pass. Run the Python suites from
+the repository root, as written above: several oracle tests import
 `prototype.*`, so running discovery from inside `prototype/` is not
 the documented invocation (the cargo line is a subshell for exactly
-that reason); the Rust count is `#[test]` functions in source (a
-`cargo test --offline -- --list` run did not finish compiling within
-180 s in the counting environment, so no cargo pass is claimed).
+that reason). First cargo build needs the crates in
+`prototype/Cargo.lock` already in the local cargo cache or network
+access to fetch them; `--offline` then proves no further network
+is used. Full from-zero acceptance by a reader following only the
+manual is slice C6 of `V1_RULER.md` and is not claimed here.
 
 ## 7. Phase 2 notes (decisions recorded in DECISIONS.md)
 
@@ -433,9 +460,11 @@ that reason); the Rust count is `#[test]` functions in source (a
   absolute 6-of-7 enforcement).
 - AMM first pool SATEUR/SATUSD, hybrid design (owner decision
   2026-12-07; genesis A = 25, CL range 50 bps vol-scaled, fee split
-  80/20/0, reserves 50/50 — DECISIONS.md §§8–9). SATBRL is the next
-  currency (width frozen until the Signet prototype runs).
-- Decided since this runbook was drafted (DECISIONS.md §§1–20;
+  80/20/0, reserves 50/50 — DECISIONS.md §§8–9). SATBRL has since settled and rolled on regtest
+  with a test oracle (`regtest/SATBRL.md`, ruler slice A11); that is
+  a rehearsal, not a live feed or a peg.
+- Decided since this runbook was drafted (DECISIONS.md §§1–35 at
+  this edition; the file itself is the authority, not this list;
   `spec/params.json`): rollup target Citrea (§1), BULL2 per currency and class,
   tradability gated on the omnibus pool (§2 as amended by §21), oracle lag (§3), protocol roll fee 1 bp with
   50% insurance / 50% keeper split (§5), breaker swap pause (§10),

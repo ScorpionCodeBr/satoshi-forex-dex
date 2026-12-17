@@ -1,8 +1,12 @@
 # Regtest rehearsal (WP5/WP6)
 
-Signet acceptance is blocked on faucet coins, so
 `rehearse_wp5.py` rehearses the exact on-chain legs on a
-throwaway regtest bitcoind where coins are free:
+throwaway regtest bitcoind where coins are free. (When this file
+was drafted Signet acceptance was still blocked on faucet coins;
+WP5 has since run on Signet, 2026-12-15, block 335268 — the
+regtest rehearsal remains the repeatable, free version, and it
+has grown legs since: the tier priority window and the floor
+settlement, described in the script header.)
 
 1. SATUSD vault funded with 222,222 sats; the step-120 (+10%)
    CET adapted with the neighbouring step-121 attestation
@@ -34,7 +38,11 @@ only). Run:
 python3 prototype/regtest/rehearse_wp5.py
 ```
 
-Exit code 0 only if all 36 checks pass. This proves the
-transaction shapes and witnesses under real consensus rules; it
-proves nothing about Signet — WP5/WP6 there still need faucet
-coins. No mainnet, no real funds, no token.
+Run from the repository root; needs `bitcoind`/`bitcoin-cli` on
+PATH and the Rust example built (the script says what is missing
+rather than passing quietly). Exit code 0 only if every check it
+prints passes — the printed count is the authority, not a number
+copied into this file, which went stale once already. This proves
+the transaction shapes and witnesses under real consensus rules
+on a local chain; it proves nothing about live fees, peers,
+liquidity or a peg. No mainnet, no real funds, no token.
