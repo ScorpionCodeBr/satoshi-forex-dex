@@ -524,6 +524,28 @@
 # non-JSON constants NaN/Infinity now refuse at fetch time, the
 # same strict load the ledger and the oracle registry already
 # use; the endpoint counts as not answering, never as funded.
+#
+# Property verification (scripts/verify_chainview_properties.py,
+# 2026-12-17) found the remaining shape leaks, all reproduced
+# before the fix: nesting deep enough to exhaust the JSON
+# parser leaked RecursionError from inside the body cap; only
+# the confirmed balance was supply-bound, so a mempool (or
+# confirmed-plus-mempool) balance above the whole supply, and
+# a UTXO set summing above it, parsed clean; the coinbase
+# marker 0xFFFFFFFF passed as a real vout; a transaction
+# weight above four times its size (impossible under BIP 141)
+# parsed; one endpoint listed twice with a trailing slash was
+# two sources, and malformed endpoint lists or wallet mappings
+# leaked TypeError/ValueError instead of refusing; outspends
+# accepted a bool/float output count, an unvalidated txid and
+# a spender vin past the input cap; a merkle proof accepted
+# equal-valued type flips of the block height and leaked
+# KeyError/ValueError on an unvalidated status or txid; and
+# address_from_script named a payee for non-canonical hex
+# (spaces, uppercase) bytes.fromhex tolerates. Each now
+# refuses as ChainViewError (or names no payee), with
+# regression tests; lifetime funded/spent sums stay unbounded,
+# because coins revisit an address.
 
 import hashlib
 import http.client
@@ -701,7 +723,10 @@ def strict_json_loads(text, what="endpoint payload"):
                           parse_constant=no_constants)
     except ChainViewError:
         raise
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:
+        # Nesting deep enough to exhaust the parser fits well
+        # inside the body caps; it is a bad payload, not a
+        # crash of the gate.
         raise ChainViewError(f"{what} is not valid JSON: {exc}") from exc
 
 
@@ -883,6 +908,14 @@ def parse_address_stats(payload, address):
         raise ChainViewError(
             f"confirmed balance above total supply for {address}")
     mempool = _balance(mempool_stats)
+    # The projected balance is supply-bound too: lifetime
+    # funded/spent sums may exceed the supply (coins revisit
+    # an address), but confirmed plus mempool net is coins
+    # held at once, and no address holds more than exist.
+    if confirmed + mempool > MAX_MONEY_SATS:
+        raise ChainViewError(
+            f"confirmed plus mempool balance above total "
+            f"supply for {address}")
     return {
         "address": address,
         "confirmed_sats": confirmed,
@@ -915,7 +948,7 @@ def address_status(address, fetch=_fetch_json, endpoints=ENDPOINTS):
     repeats a label or a base (one endpoint twice is not two).
     """
     validate_signet_address(address)
-    _check_endpoints(endpoints)
+    endpoints = _check_endpoints(endpoints)
     errors, views = [], []
     for label, base in endpoints:
         try:
@@ -1143,7 +1176,7 @@ def parse_utxos(payload, address):
         txid, vout, value = entry["txid"], entry["vout"], entry["value"]
         if not _is_hex64(txid) \
                 or not isinstance(vout, int) or isinstance(vout, bool) \
-                or not 0 <= vout < 2**32 \
+                or not 0 <= vout < 0xFFFFFFFF \
                 or not isinstance(value, int) \
                 or isinstance(value, bool) \
                 or not 0 <= value <= MAX_MONEY_SATS:
@@ -1190,18 +1223,51 @@ def parse_utxos(payload, address):
          for u in confirmed]
         + [(u["txid"], {"confirmed": False}) for u in mempool],
         f"utxo set for {address}")
+    for side, entries in (("confirmed", confirmed),
+                          ("mempool", mempool)):
+        if sum(u["value_sats"] for u in entries) > MAX_MONEY_SATS:
+            raise ChainViewError(
+                f"{side} utxos for {address} sum above the "
+                "whole supply; no address holds more coins "
+                "than exist")
     key = lambda u: (u["txid"], u["vout"])  # noqa: E731
     return {"confirmed": sorted(confirmed, key=key),
             "mempool": sorted(mempool, key=key)}
 
 
 def _check_endpoints(endpoints):
-    labels = [label for label, _ in endpoints]
-    bases = [base for _, base in endpoints]
+    # A non-empty sequence of (label, base) string pairs, no
+    # label or base twice -- a trailing slash does not make
+    # one endpoint into a second corroborating source.
+    if isinstance(endpoints, (str, bytes, dict)) or not endpoints:
+        raise ChainViewError(
+            f"endpoints must be a non-empty sequence of "
+            f"(label, base) pairs, got {endpoints!r}")
+    try:
+        pairs = [pair if isinstance(pair, (str, bytes, dict))
+                 else tuple(pair) for pair in endpoints]
+    except TypeError as exc:
+        raise ChainViewError(
+            f"endpoints must be a sequence of (label, base) "
+            f"pairs, got {endpoints!r}") from exc
+    if not pairs or any(
+            not isinstance(pair, tuple) or len(pair) != 2
+           or not all(isinstance(part, str) and part
+                      for part in pair)
+           for pair in pairs):
+        raise ChainViewError(
+            f"each endpoint must be a (label, base) pair of "
+            f"non-empty strings, got {endpoints!r}")
+    labels = [label for label, _ in pairs]
+    bases = [base.rstrip("/") for _, base in pairs]
     if len(set(labels)) != len(labels) \
             or len(set(bases)) != len(bases):
         raise ChainViewError(
             f"duplicate endpoint label or base: {endpoints!r}")
+    # The caller reads the pairs, not the original iterable:
+    # a one-shot generator consumed here must not read as
+    # nobody answering there.
+    return pairs
 
 
 def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
@@ -1249,7 +1315,7 @@ def address_utxos(address, fetch=None, endpoints=ENDPOINTS):
     count toward the need.
     """
     validate_signet_address(address)
-    _check_endpoints(endpoints)
+    endpoints = _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
             if "/block-height/" in url or url.endswith("/header"):
@@ -1408,7 +1474,7 @@ def _validate_wallet_roles(addresses):
             or set(addresses) != set(DEFAULT_ADDRESSES):
         raise ChainViewError(
             "funding gate needs exactly the sfd-user and sfd-hp "
-            f"wallets, got {sorted(addresses) if isinstance(addresses, dict) else addresses!r}")
+            f"wallets, got {list(addresses) if isinstance(addresses, dict) else addresses!r}")
     for addr in addresses.values():
         validate_signet_address(addr)
     if addresses["sfd-user"] == addresses["sfd-hp"]:
@@ -1537,10 +1603,14 @@ def address_from_script(script_hex):
     (OP_RETURN, bare multisig, nonstandard) has none, so an
     endpoint attaching an address to it is inventing a payee.
     """
-    try:
-        script = bytes.fromhex(script_hex)
-    except (ValueError, TypeError):
+    # Canonical lowercase hex only: bytes.fromhex tolerates
+    # spaces and uppercase, and a script no endpoint may
+    # serve in that shape names no payee here either.
+    if not isinstance(script_hex, str) or len(script_hex) % 2 \
+            or any(c not in "0123456789abcdef"
+                   for c in script_hex):
         return None
+    script = bytes.fromhex(script_hex)
     if len(script) == 25 and script[:3] == bytes.fromhex("76a914") \
             and script[23:] == bytes.fromhex("88ac"):
         return _base58check_encode(b"\x6f" + script[3:23])
@@ -1593,7 +1663,8 @@ def parse_tx(payload, txid):
             or not _is_int(payload.get("locktime"), 0, 2**32 - 1) \
             or not _is_int(payload.get("size"), 1, 4_000_000) \
             or not _is_int(payload.get("weight"), 1, 4_000_000) \
-            or payload["weight"] < payload["size"] \
+            or not payload["size"] <= payload["weight"] \
+            <= 4 * payload["size"] \
             or not _is_int(payload.get("fee"), 0, MAX_MONEY_SATS):
         raise ChainViewError(f"bad tx header fields for {txid}")
     vin, vout = payload.get("vin"), payload.get("vout")
@@ -1617,7 +1688,7 @@ def parse_tx(payload, txid):
             continue
         prev_txid, prev_vout = entry.get("txid"), entry.get("vout")
         if not _is_hex64(prev_txid) or prev_txid == txid \
-                or not _is_int(prev_vout, 0, 2**32 - 1) \
+                or not _is_int(prev_vout, 0, 0xFFFFFFFF - 1) \
                 or (prev_txid, prev_vout) in seen:
             raise ChainViewError(
                 f"bad or duplicate vin outpoint for {txid}")
@@ -1664,7 +1735,9 @@ def parse_outspends(payload, txid, output_count):
     the spenders. Mempool spends count as spent -- a funding
     output with a mempool CET against it is not unspent.
     """
-    if not isinstance(payload, list) \
+    if not _is_hex64(txid) \
+            or not _is_int(output_count, 1, MAX_TX_IO) \
+            or not isinstance(payload, list) \
             or len(payload) != output_count:
         raise ChainViewError(
             f"outspends for {txid} do not cover {output_count} "
@@ -1683,7 +1756,7 @@ def parse_outspends(payload, txid, output_count):
         if set(entry) != {"spent", "txid", "vin", "status"} \
                 or not _is_hex64(entry["txid"]) \
                 or entry["txid"] == txid \
-                or not _is_int(entry["vin"], 0, MAX_TX_IO):
+                or not _is_int(entry["vin"], 0, MAX_TX_IO - 1):
             raise ChainViewError(f"bad spender for {txid}")
         view.append({"spent": True, "spender_txid": entry["txid"],
                      "spender_vin": entry["vin"],
@@ -3158,8 +3231,20 @@ def verify_inclusion(txid, status, proof, header_hex):
     header's merkle root at the claimed height. Returns the
     inclusion record both endpoints must agree on.
     """
+    if not _is_hex64(txid):
+        raise ChainViewError(f"not a canonical txid: {txid!r}")
+    # The claimed status is judged in the same canonical shape
+    # as every parsed status, and only a confirmed one can be
+    # proven in a block; an equal-valued type flip of the
+    # height (true for 1, 1.0 for 1) is not the claimed block.
+    status = _parse_tx_status(status, txid)
+    if not status["confirmed"]:
+        raise ChainViewError(
+            f"unconfirmed transaction {txid} has no inclusion "
+            "to prove")
     if not isinstance(proof, dict) \
             or set(proof) != {"block_height", "merkle", "pos"} \
+            or not _is_int(proof["block_height"], 0, 10_000_000) \
             or proof["block_height"] != status["block_height"] \
             or not isinstance(proof["merkle"], list) \
             or len(proof["merkle"]) > 32 \
@@ -3373,7 +3458,7 @@ def tx_status(txid, fetch=None, endpoints=ENDPOINTS,
                for s in parsed_sequences):
             raise ChainViewError(
                 f"bad expected sequences: {expected_sequences!r}")
-    _check_endpoints(endpoints)
+    endpoints = _check_endpoints(endpoints)
     if fetch is None:
         def fetch(url):
             if "/block-height/" in url or url.endswith("/header"):

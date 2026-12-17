@@ -3530,5 +3530,120 @@ class TxStatusTest(unittest.TestCase):
                                            coinbase_txid)
 
 
+class PropertyVerificationRegressionTest(unittest.TestCase):
+    """Defects scripts/verify_chainview_properties.py found.
+
+    Each case reproduced against the pre-fix module (accepted,
+    or leaked a wrong exception) before the fix.
+    """
+
+    def test_deep_json_refuses_instead_of_leaking(self):
+        # 20 KiB of nesting fits the 64 KiB body cap.
+        with self.assertRaises(chainview.ChainViewError):
+            chainview.strict_json_loads("[" * 10_000 + "]" * 10_000)
+
+    def test_projected_balance_is_supply_bound(self):
+        supply = chainview.MAX_MONEY_SATS
+        for bad in (payload(mempool=(supply + 1, 0, 1)),
+                    payload(chain=(supply, 0, 1),
+                            mempool=(1, 0, 1))):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_address_stats(bad, ADDR)
+        # Lifetime sums over the supply stay legal.
+        view = chainview.parse_address_stats(
+            payload(chain=(3 * supply, 3 * supply, 9)), ADDR)
+        self.assertEqual(view["confirmed_sats"], 0)
+
+    def test_endpoint_gate_shape_and_slash_duplicate(self):
+        fetch = lambda url: payload()  # noqa: E731
+        for endpoints in (None, "ab", (), (("a",),),
+                          (("a", "x", 1),), ((["a"], "x"),),
+                          ((1, "x"),), (("a", 1),), (("", "x"),),
+                          (("a", ""),), {"a": "x"}, 3, ("ab",),
+                          (("a", "x/api"), ("b", "x/api/"))):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.address_status(ADDR, fetch=fetch,
+                                         endpoints=endpoints)
+        view = chainview.address_status(
+            ADDR, fetch=fetch,
+            endpoints=(pair for pair in
+                       (("a", "base-a"), ("b", "base-b"))))
+        self.assertTrue(view["corroborated"])
+
+    def test_wallet_mapping_mixed_keys_refuse_cleanly(self):
+        with self.assertRaises(chainview.ChainViewError):
+            chainview.funding_status(
+                {1: ADDR, "sfd-hp": ADDR},
+                fetch=lambda url: payload())
+
+    def test_utxo_set_supply_and_coinbase_marker(self):
+        supply = chainview.MAX_MONEY_SATS
+
+        def entry(txid, value, vout=0, confirmed=False):
+            status = ({"confirmed": True, "block_height": 100,
+                       "block_hash": "aa" * 32,
+                       "block_time": 1_700_000_000}
+                      if confirmed else {"confirmed": False})
+            return {"txid": txid, "vout": vout,
+                    "status": status, "value": value}
+        for bad in ([entry("ab" * 32, supply),
+                     entry("cd" * 32, 1)],
+                    [entry("ab" * 32, supply, confirmed=True),
+                     entry("cd" * 32, 1, confirmed=True)],
+                    [entry("ab" * 32, 1, vout=0xFFFFFFFF)]):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_utxos(bad, ADDR)
+
+    def test_tx_weight_and_prev_vout_bounds(self):
+        good = tx_payload(confirmed=False)
+        for mutate in (
+                lambda p: p.update(weight=4 * p["size"] + 1),
+                lambda p: p["vin"][0].update(vout=0xFFFFFFFF)):
+            bad = json.loads(json.dumps(good))
+            mutate(bad)
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_tx(bad, good["txid"])
+
+    def test_outspends_caller_shape(self):
+        spent = {"spent": True, "txid": "cc" * 32, "vin": 10_000,
+                 "status": {"confirmed": False}}
+        for args in (([{"spent": False}], "aa" * 32, True),
+                     ([{"spent": False}], "aa" * 32, 1.0),
+                     ([], "aa" * 32, 0),
+                     ([{"spent": False}], "zz", 1),
+                     ([spent], "aa" * 32, 1)):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.parse_outspends(*args)
+
+    def test_inclusion_type_flips_and_unvalidated_callers(self):
+        txid = "11" * 32
+        header_hex, block_hash = block_header(txid)
+        status = {"confirmed": True, "block_height": 1,
+                  "block_hash": block_hash,
+                  "block_time": 1_700_000_000}
+        proof = {"block_height": 1, "merkle": [], "pos": 0}
+        self.assertEqual(chainview.verify_inclusion(
+            txid, status, proof, header_hex)["pos"], 0)
+        for args in ((txid, status,
+                      dict(proof, block_height=True), header_hex),
+                     (txid, status,
+                      dict(proof, block_height=1.0), header_hex),
+                     (txid, {}, proof, header_hex),
+                     (txid, {"confirmed": False}, proof,
+                      header_hex),
+                     (txid, dict(status, block_height=True),
+                      proof, header_hex),
+                     ("zz" * 32, status, proof, header_hex),
+                     (123, status, proof, header_hex)):
+            with self.assertRaises(chainview.ChainViewError):
+                chainview.verify_inclusion(*args)
+
+    def test_script_address_canonical_hex_only(self):
+        good = "0014" + "ab" * 20
+        self.assertIsNotNone(chainview.address_from_script(good))
+        for bad in ("0014 " + "ab" * 20, good.upper(),
+                    good[:10] + " " + good[10:]):
+            self.assertIsNone(chainview.address_from_script(bad))
+
 if __name__ == "__main__":
     unittest.main()
