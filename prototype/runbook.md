@@ -167,6 +167,39 @@ sats on the prototype SATEUR vault at −30%). This layer builds no
 transaction, signs nothing, broadcasts nothing; `--broadcast` is
 refused explicitly.
 
+### 4.1 Runnable replay, no operator needed (added by C6)
+
+The block above is the operator shape; its placeholders cannot be
+run from zero, a recorded round is refused as stale without
+`--now`, `cross-check` refuses unless one USD **and** one EUR vault
+are closed, and a roll is refused unless due (maturity or +-30%) —
+all found by executing it in slice C6. This replay uses the signed
+rounds already in the tree, historical `--now`/`--created-at`
+(labelled replay, never a live price) and two test-only public keys
+(the curve generator and its double; never use them for anything
+real). Measured 2026-12-17: EUR 240,588 sats/side, USD 224,165
+sats/side, both settled at CET step 103, cross-check deviation 0 bps
+within the 50 bps tolerance. A roll of these vaults is correctly
+refused as not due; roll arithmetic is proved by the suites and the
+regtest rehearsal, not by this replay.
+
+```bash
+cd prototype
+K=40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+U=0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+H=02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+A1=oracle/runs/attestation-2026-12-15T054748Z.json
+A2=oracle/runs/attestation-2026-12-15T113553Z.json
+python3 cli.py --ledger ledger/replay.jsonl pin-oracle --oracle-pubkey $K
+python3 cli.py --ledger ledger/replay.jsonl mint --currency EUR --p0-cents 4156483 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668
+python3 cli.py --ledger ledger/replay.jsonl mint --currency USD --p0-cents 4460987 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668
+python3 cli.py --ledger ledger/replay.jsonl status
+# settle with the vault_id each mint printed (EUR, then USD):
+python3 cli.py --ledger ledger/replay.jsonl settle --vault-id <EUR vault_id> --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger ledger/replay.jsonl settle --vault-id <USD vault_id> --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger ledger/replay.jsonl cross-check
+```
+
 ## 5. On-chain acceptance (WP5 done 2026-12-15; WP6 rolls due 2026-12-22)
 
 Coins landed (§2) and the corroborated chain view is green
@@ -411,7 +444,8 @@ file.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
-(cd prototype && cargo test --offline)                # 131 Rust #[test] fns counted in source (2026-12-17); also builds target/debug/wp5_setup
+(cd prototype && cargo test --offline)                # 131 Rust #[test] fns counted in source (2026-12-17); does NOT leave target/debug/wp5_setup (C6)
+(cd prototype && cargo build --offline --bin wp5_setup)  # required by the gate below
 SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1096 tests counted from repo root (2026-12-17, binary gate included)
 python3 -m unittest discover -s prototype/oracle/tests # 483 tests counted from repo root (2026-12-17)
 python3 -m unittest discover -s tests                  # 93 independent simulate/whitepaper-math tests (2026-12-17; the 14 isolated simulate.py defects are fixed and their regressions pass at full strength, slice B9 closed); omitted here until the 2026-12-17 correction pass
@@ -435,7 +469,7 @@ Counts above are not hand-maintained impressions:
 re-derives the audit check count by running it, the Python counts
 by unittest discovery and the Rust count from `#[test]` functions
 in source, and fails if this file declares anything else — it
-passed 106/106 when this edition was checked (2026-12-17),
+passed 114/114 when this edition was checked (2026-12-17, C6 regressions included),
 including the manual-parity and documented-command checks it adds. A discovery count is
 not a pass: only a suite you actually ran, with its exit code, is
 evidence, and a skip is never a pass. Run the Python suites from

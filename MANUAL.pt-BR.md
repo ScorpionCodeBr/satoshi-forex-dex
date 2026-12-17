@@ -9,13 +9,18 @@ não existe. É um guia de um laboratório. Não há produto para instalar,
 token para comprar, conta para abrir, nem dinheiro real em lugar
 nenhum.
 
-**Uma reivindicação que este manual não faz.** A aceitação do zero —
-um leitor partindo de um clone limpo e seguindo só este manual, de
-ponta a ponta — é a fatia **C6** de [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md).
-Essa aceitação **ainda não foi executada**. Escrever este manual não
-fecha a C6 nem a reivindica. Se você seguir este manual e um passo
-falhar, é exatamente o tipo de defeito que a C6 existe para encontrar:
-reporte (seção 11) em vez de presumir que o erro foi seu.
+**Este manual foi executado do zero.** A aceitação do zero —
+partindo de um clone limpo e seguindo só este manual — é a fatia
+**C6** de [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md), executada em
+2026-12-17 contra o commit `4b92ccc` e registrada, defeitos
+incluídos, em [ACCEPTANCE_C6.pt-BR.md](ACCEPTANCE_C6.pt-BR.md).
+Ela achou defeitos reais (a suíte documentada não construía o
+binário WP5 que ela mesma exigia; o ledger de ensaio não tinha
+exemplo executável), corrigidos nesta edição e travados pelo
+docs-sync. A trilha D (Signet) não foi repetida: precisa de moedas
+de faucet e tempo de calendário, e o relatório diz isso com
+clareza. Se um passo ainda falhar para você, reporte (seção 11)
+em vez de presumir que o erro foi seu.
 
 ## 1. O que o SFD é, e o que ele não é
 
@@ -206,8 +211,10 @@ saída e a saída, e reporte (seção 11).
 ### 4.3 Trilha B — a suíte completa, na ordem
 
 É a seção 6 de `prototype/runbook.pt-BR.md`, rodada da raiz do repositório,
-nessa ordem. A ordem importa: a linha do cargo também constrói o
-binário `wp5_setup` que o portão da linha seguinte exige.
+nessa ordem. A ordem importa, e a linha explícita de build não é
+opcional: a aceitação do zero (C6) provou que `cargo test
+--offline` sozinho **não** deixa `target/debug/wp5_setup` numa
+árvore limpa, e a suíte falhou no próprio portão do binário.
 
 ```bash
 export TMPDIR="$HOME/sfd-tmp"
@@ -215,6 +222,7 @@ mkdir -p "$TMPDIR"
 python3 simulate.py
 python3 scripts/audit_currency_math.py
 (cd prototype && cargo test --offline)
+(cd prototype && cargo build --offline --bin wp5_setup)
 SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests
 python3 -m unittest discover -s prototype/oracle/tests
 python3 -m unittest discover -s tests
@@ -227,7 +235,10 @@ Notas antes de rodar:
   já aquecido para as crates de `prototype/Cargo.lock` (seção 3). Se o
   `--offline` falhar num cache frio, o problema é o cache, não o
   código: busque as crates fixadas uma vez e rode offline de novo.
-- Espere que a suíte do protótipo demore. Os 24 testes WP5 de ida e
+- Reserve tempo real. Medido na C6 no ambiente de referência
+  (máquina compartilhada, build Rust limpa): testes cargo 665 s,
+  suíte do protótipo 431 s mais 263 s das idas e voltas WP5, suíte
+  do oráculo 717 s. A trilha A levou menos de um minuto. Espere que a suíte do protótipo demore. Os 24 testes WP5 de ida e
   volta constroem, cada um, uma grade inteira de CETs. Lento é normal;
   `No space left on device` significa que o seu `TMPDIR` continua
   pequeno demais.
@@ -374,7 +385,7 @@ construído, por melhor que o texto do desenho soe.
                                      | para um cofre sucessor; top-up ou|
                                      | saque do HP, sats exatos         |
                                      | formas PROVADAS em regtest;      |
-                                     | roll no driver aberto; roll na   |
+                                     | rolls driver+keeper regtest;    |
                                      | Signet 2026-12-22 = observacao   |
                                      +----------------------------------+
                                                      |

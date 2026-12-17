@@ -274,6 +274,26 @@ def main():
             check(f"honest label {needle!r} in {rel}",
                   needle in docs[rel])
 
+    # --- 6. From-zero acceptance regressions (slice C6, 2026-12-17) --
+    # Executing the manual from a clean tree proved `cargo test
+    # --offline` does NOT leave target/debug/wp5_setup in place, so
+    # the documented suite failed its own binary gate (1 failure, 24
+    # skipped). Every documented suite must carry the explicit build
+    # line; the dry-run ledger must keep its runnable recorded-round
+    # replay; stale "driver roll open" wording stays gone.
+    for rel, text in docs.items():
+        check(f"{rel} documents explicit wp5_setup build",
+              "(cd prototype && cargo build --offline --bin wp5_setup)"
+              in text)
+    for rel in ("prototype/runbook.md", "prototype/runbook.pt-BR.md"):
+        check(f"{rel} keeps runnable ledger replay",
+              "attestation-2026-12-15T054748Z.json" in docs[rel]
+              and "--now 1797313668" in docs[rel])
+    check("stale driver-roll-open absent in MANUAL.md",
+          "driver-level roll open" not in docs["MANUAL.md"])
+    check("stale driver-roll-open absent in MANUAL.pt-BR.md",
+          "roll no driver aberto" not in docs["MANUAL.pt-BR.md"])
+
     return report()
 
 

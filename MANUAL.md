@@ -9,14 +9,17 @@ what is not. It is a guide to a laboratory. There is no product to
 install, no token to buy, no account to open, and no real money
 anywhere in it.
 
-**One claim this manual does not make.** From-zero acceptance —
-a reader starting from a clean clone and following only this manual,
-end to end — is slice **C6** of [V1_RULER.md](V1_RULER.md). That
-acceptance run has **not been executed yet**. Writing this manual
-does not close C6 and does not claim it. If you follow this manual
-and a step fails, that is exactly the kind of defect C6 exists to
-find: please report it (section 11) instead of assuming you made a
-mistake.
+**This manual was executed from zero.** From-zero acceptance —
+starting from a clean clone and following only this manual — is
+slice **C6** of [V1_RULER.md](V1_RULER.md), executed 2026-12-17
+against commit `4b92ccc` and recorded, defects included, in
+[ACCEPTANCE_C6.md](ACCEPTANCE_C6.md). It found real defects (the
+documented suite did not build the WP5 binary it gated on; the
+dry-run ledger had no runnable example), which are fixed in this
+edition and locked by docs-sync. Track D (Signet) was not repeated:
+it needs faucet coins and calendar time, and the report says so
+plainly. If a step still fails for you, report it (section 11)
+instead of assuming you made a mistake.
 
 ## 1. What SFD is, and what it is not
 
@@ -198,8 +201,10 @@ report it (section 11).
 ### 4.3 Track B — the full suite, in order
 
 This is `prototype/runbook.md` section 6, run from the repository
-root, in that order. Order matters: the cargo line also builds the
-`wp5_setup` binary that the next line's gate requires.
+root, in that order. Order matters, and the explicit build line is
+not optional: from-zero acceptance (C6) proved `cargo test
+--offline` alone does **not** leave `target/debug/wp5_setup` in a
+clean tree, so the suite failed its own binary gate.
 
 ```bash
 export TMPDIR="$HOME/sfd-tmp"
@@ -207,6 +212,7 @@ mkdir -p "$TMPDIR"
 python3 simulate.py
 python3 scripts/audit_currency_math.py
 (cd prototype && cargo test --offline)
+(cd prototype && cargo build --offline --bin wp5_setup)
 SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests
 python3 -m unittest discover -s prototype/oracle/tests
 python3 -m unittest discover -s tests
@@ -219,7 +225,10 @@ Notes before you run it:
   cache for the crates in `prototype/Cargo.lock` (section 3). If
   `--offline` fails on a cold cache, that is the cache, not the code:
   fetch the locked crates once, then re-run offline.
-- Expect the prototype suite to take a while. The 24 WP5 round-trip
+- Budget real time. Measured in C6 on the reference environment
+  (shared machine, clean Rust build): cargo tests 665 s, prototype
+  suite 431 s plus 263 s for the WP5 round trips, oracle suite
+  717 s. Track A took under a minute. Expect the prototype suite to take a while. The 24 WP5 round-trip
   tests each build a full CET grid. Slow is normal; `No space left on
   device` means your `TMPDIR` is still too small.
 - Read the skips, do not just read the final word. With
@@ -361,7 +370,7 @@ built, however good the design text sounds.
                                      | into a successor vault; HP       |
                                      | top-up or withdrawal, exact sats |
                                      | shapes PROVEN on regtest;        |
-                                     | driver-level roll open; Signet   |
+                                     | driver+keeper rolls regtest;   |
                                      | roll 2026-12-22 = observation    |
                                      +----------------------------------+
                                                      |

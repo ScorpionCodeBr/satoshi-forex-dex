@@ -383,7 +383,7 @@ def main():
               str(raw["vout"][0]["scriptPubKey"].get("address")))
 
         print(f"\nAll {len(CHECKS)} checks passed. "
-              "Regtest only — WP5/WP6 on Signet still need faucet coins.")
+              "Regtest only — WP5 ran on Signet 2026-12-15 (block 335268); the WP6 roll due 2026-12-22 is a dated observation, not this rehearsal.")
     finally:
         try:
             node.cli("stop")
