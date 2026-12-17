@@ -576,83 +576,141 @@ Each task counts as done only when its validation command exits 0.
 
 ## Remediation status
 
-Integrated 2026-12-17 from seven audit branches over `f3ba4d9` (docs,
-catalog, ABM, SOL architecture, SOL economics, Rust L1, Python; zero
-merge conflicts). **Fixed** means a commit plus a test that reproduced
-or judges the defect. **Designed/simulated** is not solvency, adoption,
-or a live build. **Open / honest limit** stays open. The verdict below
-is unchanged: nothing here authorises mainnet.
+**Dated update, 2026-12-17 (gate C8 remainder 7 in `GATES_C7_C8.md`).**
+This table was re-checked row by row against the tree at `8036f00`
+(design 0.10.0; **35/37 v1.0 slices = 94.6%, beside 40.8% of the
+full Phases 0–5 vision**, `V1_RULER.md`), because the earlier
+integration snapshot still listed slices that have since closed as
+open — exactly what this document's own update rule forbids. The
+catalog of findings above is unchanged, word for word; only the
+status below moved, and the original integration suite is kept,
+labelled as the snapshot it was. **Fixed / closed** means a commit
+plus a test that reproduced or judges the defect; where the closure
+is emulation, the row says emulation and names what emulation does
+not prove. **Designed/simulated** is not solvency, adoption, or a
+live build. **Open / honest limit** stays open. Where the evidence
+in the tree did not settle a row, the row stays open with the reason.
+The verdict is unchanged: nothing here authorises mainnet.
+
+Count of the 34 audited findings at `8036f00`, by this table:
+**24 fixed or closed** (several in labelled emulation, limits in
+their rows), **5 partial or open** (D2, D7, E1, E3, E4), and **5
+honest post-v1.0 limits** (C2, C3, C5, E2, G5). That count is a
+catalog bookkeeping line, not a progress percentage: progress is
+35/37 = 94.6% of v1.0 beside 40.8% of the full vision, gates C7 and
+C8 open. A critical defect found *after* this audit, by the C8
+adversarial pass, is recorded in its own dated addendum below; it is
+not one of the 34 and is not hidden inside their count.
 
 | Item | Status | Evidence (commit + test) |
 |---|---|---|
-| D1 — roll fee missing in PT-BR | fixed | `a8e06ef`; `check_docs_sync.py` EN/PT-BR pairs |
-| D2 — decided items listed as open | fixed | `21d2054`; stale-phrase checks |
-| D3 — contradictory Signet status | fixed | `c595053` (WP5 done block 335268, WP6 rolls due 2026-12-22) |
-| D4 — obsolete FROST specification | fixed | `21d2054` two group keys + per-event nonce DKG, EN/PT-BR/architecture |
-| D5 — inconsistent test/check counts | fixed as checked counts | `c595053`, `aa9f2a2`; integration counts 902 prototype + 410 oracle tests, 113 Rust, 167 currency checks; `check_docs_sync` fails on drift |
+| D1 — roll fee missing in PT-BR | fixed | `a8e06ef`; `check_docs_sync.py` EN/PT-BR pairs (114 checks, 0 failed, re-run for this update) |
+| D2 — decided items listed as open | audited items fixed; rewrite open | `21d2054` fixed the items the audit named. Since then the design moved again: the whitepaper/architecture body is v0.3.0 text (no cohort buckets, no tails) under a dated superseding note, and the full rewrite is a named open C7 remainder (`GATES_C7_C8.md`). A note is not the rewrite, so this row does not close |
+| D3 — contradictory Signet status | fixed | `c595053` (WP5 done, block 335268; the WP6 Signet roll maturing 2026-12-22 is a dated observation, not a result, and its failure reopens ruler slice A8) |
+| D4 — obsolete FROST specification | fixed | `21d2054` two group keys + per-event nonce DKG, EN/PT-BR/architecture; actual 5-of-7/6-of-7 shares later completed both tier CETs on regtest (`6d72560`, slice A9, 21/21) |
+| D5 — inconsistent test/check counts | fixed as checked counts | `c595053`, `aa9f2a2`; docs-sync fails on drift. Current counts were re-measured by collection at `8036f00` (1,128 prototype / 507 oracle / 142 Rust `#[test]` / 98 root), which is not a complete run on that head — the complete 1,128/507 suites and regtest re-runs on the new head are an open C7 remainder, and there is no hosted CI |
 | D6 — circular SATCAD, SATNOK omitted | fixed | `21d2054` |
-| D7 — mixed BTC regimes, stale EUR/USD | labelled, not rewritten | `21d2054`: regimes and the 0.39-0.81% EUR/USD difference stated before the sections; historical numbers kept dated |
-| D8 — duplicated reference, JPY inconsistency | fixed | `21d2054` text; integration synced code: TTB 159.40, bank net ¥1,592,500, saving +¥13,196.75 (~US$82.14) in `simulate.py` and `audit_currency_math.py` (167/167) |
-| C1 — floor CET deadlock (−50%) | fixed | `24fe91b` dust HP output omitted, user 2C minus fee shortfall, regression failed before; `97337d3` regtest step-0 confirmed (single output, 222,022 sats) |
-| C2 — 6-of-7 not enforced on L1 | priority window built; absolute enforcement open post-v1.0 | `b0e1d29`: stress final at maturity, normal at maturity+3,600 s, CSV rejected with proof, regtest 49/49. Script cannot see breaker state; after the window 5-of-7 is valid again if no stress CET confirmed |
-| C3 — weekly roll vs passive self-custody | honest limit | `54984e9` weekly co-sign and L1 cost stated; omnibus/batching (M2, SOL-09 Tier 2) unbuilt by decision (DECISIONS section 23, option C: Tier 1 bilateral for now) |
-| C4 — daily fixing vs 5-minute TWAP | limit stated; partial mitigation | `54984e9`; `bd31352` opt-in weekend surcharge 25-50 bp, off by default, no CL widening |
-| C5 — Joint-Feldman bias, no BFT board | honest limit / scheduled | `a49a3d0` deterministic pre-FROST QC consensus emulation (vote-once, HALT evidence) is not BFT transport or a DKG fix; Noise_XX is a spec only (`docs/sol10-noise-xx.md`) |
-| C6 — `vault_id` privacy and censorship | honest limit / scheduled | M4 digit decomposition not implemented |
-| P1 — unauthenticated safety assertions | fixed in emulation, stated residue | `0141dd7` breaker derived from signed ledger rounds, contradicting bool refuses; `3bb1b28` supply derived from engine + attested round. `now`/identity remain emulation inputs; ABI rule in `docs/sol11-tcb-abi.md` |
+| D7 — mixed BTC regimes, stale EUR/USD | labelled, not rewritten; open | `21d2054`: regimes and the 0.39–0.81% EUR/USD difference stated before the sections, historical numbers kept dated. Harmonising them belongs to the open whitepaper rewrite (D2), not to a silent edit |
+| D8 — duplicated reference, JPY inconsistency | fixed | `21d2054` text; code synced at integration: TTB 159.40, bank net ¥1,592,500, saving +¥13,196.75 (~US$ 82.14) in `simulate.py` and `audit_currency_math.py` (167/167) |
+| C1 — floor CET deadlock (−50%) | fixed, and extended past the floor | `24fe91b` dust HP output omitted, user 2C minus fee shortfall, regression failed before; `97337d3` regtest step-0 confirmed (single output, 222,022 sats). The C8 pass then found the same cliff one step further out (no CET below the floor at all); per-vault tails 301/302 are built and regtest-confirmed single-oracle 19/19 (`82f854c`, DECISIONS 37) — see the C8 addendum for what still has no chain spend |
+| C2 — 6-of-7 not enforced on L1 | priority window built; absolute enforcement an honest post-v1.0 limit | `b0e1d29`: stress final at maturity, normal at maturity+3,600 s, CSV rejected with proof, regtest 49/49. Script cannot see breaker state; after the window 5-of-7 is valid again if no stress CET confirmed. Trigger to reopen: new covenant/introspection capability in production Bitcoin |
+| C3 — weekly roll vs passive self-custody | honest limit | `54984e9` weekly co-sign and L1 cost stated. What now exists is machinery, not passive custody: the driver's own regtest roll end to end (`7521a60`, slice A8, 33 checks) and a keeper roll whose co-sign refusal settles the attested CET alone (`d4a8717`, slice A13) — both with test oracles and caller-supplied co-sign status, no interactive MuSig2 transport session. Omnibus/batching (M2, SOL-09 Tier 2) unbuilt by decision (DECISIONS 23, option C); a user offline for weeks still cannot roll |
+| C4 — daily fixing vs 5-minute TWAP | closed in emulation, unbound | `54984e9` limit stated; `bd31352` opt-in weekend surcharge 25–50 bp; then slice B11 (`49c1dbf`, DECISIONS 27): fail-closed weekend/30 h-staleness pause of swaps and deposits, wide genesis (CL ≥ 200 bps, A ≤ 10), sqrt-age staleness fee, withdrawals/claims never pause, 8/8; temporal CL widening rejected with numbers. Limit in the row, not under it: no bound class-B pool, signed class-B round or fixing feed exists, so clock and fixing time are caller-asserted, and the constants are scenario-chosen, not calibrated on real fixing gaps. "Same rate at 3 a.m. on Sunday" remains false and is not claimed |
+| C5 — Joint-Feldman bias, no BFT board | honest limit | Still real, and not closed by the liveness work. `a49a3d0` deterministic pre-FROST QC consensus emulation and slice A14 (`4ddc84d`, DECISIONS 31: leaderless signed-evidence flood, partition/drop/delay/crash harness, 11/11, fail-closed outside the stated bound) remove the board from the critical path in emulation; neither fixes the Joint-Feldman rushing-dealer bias in the DKG, anchors anything on a rollup, or proves Byzantine liveness (late adaptive injection can cost a round, measured fail-closed). Noise_XX is still a specification only (`docs/sol10-noise-xx.md`, "not implemented"): no vetted library, transport not confidential or forward-secret today. One process still holds the operators |
+| C6 — `vault_id` privacy and censorship | closed in emulation (cohort buckets, not digit decomposition) | Slice A15 (`e06e25d`, DECISIONS 33 and 36): literal digit decomposition rejected with numbers, one vault-id-free announcement per (currency, maturity) cohort built instead — variable-length cohort pre-signing in Rust, regtest cohort CET spends from real threshold shares (26/26, including a 1.5x cushion bucket), driver pinning `cohort_set_id`, per-operator DKG/transport, 1.5x band [P0/3, 2.0x]; cohort tails by full enumeration, 5,501 buckets a tier in emulation (`b0cec4f`, DECISIONS 38). Limits: logical operators in one physical process, **no cohort tail CET spent in regtest** (C8 remainder), WP5 cohort complete/roll refuse by name, driver 2x only. Privacy precisely: non-singling-out by the oracle, not anonymity — funding amounts and timing stay public |
+| P1 — unauthenticated safety assertions | fixed in emulation, stated residue | `0141dd7` breaker derived from signed ledger rounds, contradicting bool refuses; `3bb1b28` supply derived from engine + attested round; slice A10 then signed the round itself with actual FROST tier shares and a per-operator signing session (`ec791b0`, `5135f01`, `33aef0c`), engine fail-closed. `now` and caller identity remain emulation inputs, the unsigned round is still caller-supplied (no independent price verification per operator), and the ABI rule in `docs/sol11-tcb-abi.md` has no deployed contract behind it |
 | P2 — stability fee floored to zero | fixed | `9b2a5c8` exact sub-satoshi accumulator; insurance verifier 240,845 checks, 0 failures |
-| P3 — `breaker_hold` / `hard_override` inversion | fixed | `30a4d28` 25 bp effective half-width floor, hard>=soft; cadence verifier 523,382/0 |
-| P4 — 52 vs 53 bp roll-fee cap | fixed | `9b2a5c8` literal 52 in any rolling 365-day window; exact semi-open statement in DECISIONS section 22 |
-| P5 — cap-ladder gaps | fixed | `3bb1b28` depeg accumulator/budget, fund >=2.5% promotion gate, draw pauses mint; verifier 1,613,004/0 |
-| P6 — suboptimal router | fixed for whole vaults | `f55d69e` leftover-aware objective, validated quote rounds; router verifier 212,803/0. Fractional routing M11 open |
-| P7 — circular validation in `simulate.py` | partial, open | `3ee5726` hand Fraction vectors and `a49a3d0` isolated `tests/test_whitepaper_math.py` (6 tests); the rest of `simulate.py` remains self-referential illustrative. Full independent rewrite not done |
+| P3 — `breaker_hold` / `hard_override` inversion | fixed | `30a4d28` 25 bp effective half-width floor, hard ≥ soft; cadence verifier 523,382/0 |
+| P4 — 52 vs 53 bp roll-fee cap | fixed | `9b2a5c8` literal 52 in any rolling 365-day window; exact semi-open statement in DECISIONS 22 |
+| P5 — cap-ladder gaps | fixed in emulation | `3bb1b28` depeg accumulator/budget, fund ≥ 2.5% promotion gate, draw pauses mint; verifier 1,613,004/0. Slice B5 (`78986da`, DECISIONS 24) then wired the effective cap into `check_mint` itself, ledger-derived fund, journaled and re-judged on replay. The cap is code in one process, not an immutable contract, and has no L1 carrier between bilateral strangers (C8 remainder 3) |
+| P6 — suboptimal router | fixed, whole vaults and fractional in emulation | `f55d69e` leftover-aware objective, validated quote rounds; router verifier 212,803/0. Fractional routing (M11) closed as slice B13 (`e0d6916`, DECISIONS 26): denomination ladder + exact multi-vault subset router, 13/13, no buffer pool; exact only at the ladder unit, re-laddering at roll not wired. The router backstop still refuses out-of-band quotes — admitting tail 302 needs a versioned quote decision (C8 remainder 5) |
+| P7 — circular validation in `simulate.py` | closed | Slice B9: all 30 inline sections re-derived from published literals without importing `simulate` (`a5ed37d`; `tests/test_simulate_independent.py` and siblings), and the 14 real defects that isolated were fixed (`bea1983`), every expected failure converted to a passing regression at full strength, numbers moved in DECISIONS/whitepaper/plan EN+PT-BR and roadmap with them. Declared scenarios, not measurements: a correct simulation proves nothing about a real peg |
 | P8 — whitespace holder identities | fixed | `f55d69e` single `validate_id` |
-| E1 — HP structural insolvency | designed/simulated, not proven | `44d1611` capped kinked funding (disabled, 12 tests), `0b62e61` ABM, `f7a004c` council, DECISIONS 21-22. Uncapped 30-50% rejected; no holder-tolerable fee makes a 2x long whole in a bear year |
-| E2 — BULL2 moral hazard | decision closed, build open | DECISIONS section 21 + dated section 2 amendment: tradability gated on omnibus pool; pool unbuilt |
-| E3 — isolation illusion, underfunded fund | corrected + gate; tail open | `3bb1b28` 2.5% gate; council: 5% fund covers a 2x gap only to about -51.5%, BTC tranche rejected, haircut beyond |
-| E4 — asymmetric LP risk, fragile margin | corrected, measured | `54984e9` risk statement; `0b62e61` ABM LVR (base margin +0.34%/yr, negative in stated stresses) |
-| E5 — forwards do not guarantee the rate | fixed in docs; capped candidate | `54984e9` 2x collateral, [0.5x, 2.0x]; `1138b1a` disabled SATX collar, wrong-way risk stated |
-| E6 — full-journey costs omitted | fixed in docs | `54984e9` protocol vs all-in two-column costs |
-| G1 — TWAP-lag arbitrage | designed/simulated, disabled | `44d1611` divergence fee; ABM crash-hour net 17.55 -> 0.90 per 100. Not live |
+| E1 — HP structural insolvency | designed, simulated and wired in emulation; **not proven, open** | `44d1611` capped kinked funding, `0b62e61` ABM, `f7a004c` council, DECISIONS 21–22; uncapped 30–50% rejected. Since then the decided economics were wired (slice B10: bonded capacity registry `7601131`, journaled funding and capped mining-fee pass-through `f481f42`, 1.5x class across L1 terms, CET grid and journal `ce16d46`) and judged with a complete who-pays ledger (slice B8, `bd4c3f8`, DECISIONS 30) — which found the opposite of comfort: at 20 sat/vB and 3% funding a 10,000 vault loses the HP **161 bp a year on a flat price**, mining-fee breakeven notional 16,701. No holder-tolerable fee makes a 2x long whole in a bear year, and whether any HP capital shows up at these terms is unanswered. This row closes only on real-market observation, which v1.0 does not contain |
+| E2 — BULL2 moral hazard | decision closed, build an honest post-v1.0 limit | DECISIONS 21 + dated section 2 amendment: tradability gated on the omnibus pool; DECISIONS 23 keeps Tier 1 bilateral and non-fungible. The pool is unbuilt, so the decoupled token does not exist — the hazard is removed by not shipping the instrument, not by solving it. Trigger: the DECISIONS 23 Tier-2 gates |
+| E3 — isolation illusion, underfunded fund | corrected and gated; **tail carrier and deductible open** | `3bb1b28` 2.5% gate, wired into `check_mint` (B5); haircut quantified (`bd4c3f8`: a 5% fund covers a 2x gap only to −51.46%, −60% recovery 82.00%, BTC tranche rejected with numbers); the L1 settlement the fund was supposed to top up now exists per vault (tails, `82f854c`). Still open, named in `GATES_C7_C8.md`: the fund, protocol fees and cap have **no L1 carrier** between two bilateral strangers — who holds the fund BTC, pays the draw or enforces the cap is unbuilt; worst CET-grid deviation swept every US$ 1 is 50.4 bp at 2x and **83.0 bp at 1.5x**, past the fund's 50 bp deductible, question undecided; B8 time-to-fund includes swap revenue from a pool Tier 1 does not have (declared scenario) |
+| E4 — asymmetric LP risk, fragile margin | statement corrected, margin measured; **real margin open** | `54984e9` risk statement; `0b62e61` ABM LVR (base margin +0.34%/yr, negative in stated stresses); class-B pause (B11) bounds the stale-fixing leg in emulation. No live pool, liquidity or informed flow exists, so the measured margin is a scenario result, and the C8 pass states its own limit here: no own AMM invariant exhaustion |
+| E5 — forwards do not guarantee the rate | fixed in docs; capped candidate disabled | `54984e9` 2x collateral, [0.5x, 2.0x]; `1138b1a` disabled SATX collar, wrong-way risk stated; `simulate.py` no longer prints "Guaranteed" for the capped forward, locked by `tests/test_gate_surface_claims.py` (`8036f00`) |
+| E6 — full-journey costs omitted | fixed in docs and in the ledger | `54984e9` protocol vs all-in two-column costs; slice B8 (`bd4c3f8`) put L1 mining fees from real transaction vsizes and whole-journey costs into the who-pays ledger with conservation asserts, and slice A12 (`35a3abd`) priced fee-market survival with a mandatory cap. Fiat on/off-ramp spreads and tax incidence remain declared assumptions, not measurements |
+| G1 — TWAP-lag arbitrage | closed in emulation, not live | `44d1611` divergence fee (ABM crash-hour net 17.55 → 0.90 per 100); slice B10 (`f481f42`, DECISIONS 34) wired the signed v2 spot pair, 10% mint pause and M8 fee to the fund in the journal. Spot signing is not venue truth, and no live market has tried to drain anything |
 | G2 — Sybil vault fragmentation | fixed | `9b2a5c8` accumulator (split equals single exactly) |
 | G3 — keeper griefing, 31 minutes | fixed | `6cb012c` non-due recentre does not reset age/fees clocks; bound verifier 9,796/0 |
-| G4 — weekend free option | partial | `bd31352` opt-in surcharge; KKT/class-B pause (SOL-04) not implemented |
-| G5 — L1 bypass by 5 oracles | window only | with C2 (`b0e1d29`); absolute 6-of-7 enforcement post-v1.0 |
-| G6 — CL vs StableSwap cross-arbitrage | fixed for creatable shapes | `bd31352` SS genesis >100 bp from oracle refused; measured +262,344c shape uncreatable, grid <=0; AMM verifier 190,102/0 |
-| M1 — dynamic funding rate | adopted modified, disabled | DECISIONS 21: 3% to 12% hard cap, not 50% |
-| M2 — omnibus DLC vaults + batching | honest limit, decided | SOL-09 decided 2026-12-17 by delegation, option C: Tier 1 bilateral for now, fungible Tier 2 a post-v1.0 limit (DECISIONS section 23) |
-| M3 — weekend surcharge & widening | surcharge opt-in; widening open | `bd31352` |
-| M4 — digit decomposition | honest limit / scheduled | — |
-| M5 — BFT bulletin board | honest limit / scheduled | QC emulation only (`a49a3d0`) |
-| M6 — configurable HP leverage | adopted design, disabled | 1.5x class, DECISIONS 21; ABM bear ruin 0.85% -> 0.00% under stated assumptions |
-| M7 — insurance-fund tranching | rejected with numbers | BTC tranche needs 43.8% of supply pre-funded for a -60% residual, paid 1.14% at 10x churn |
-| M8 — anti-TWAP-arbitrage fee | adopted, disabled | DECISIONS 21-22 (over worst-of pricing) |
-| M9 — docs-as-code sync CI | built | `e8baa01` `spec/params.json`, `aa9f2a2` `check_docs_sync.py` (91 checks at integration). No hosted CI claim |
-| M10 — agent-based simulator | built | `0b62e61`, seed 20261217, deterministic, conservation asserts; limits in council record section 9 |
-| M11 — fractional backstop routing | honest limit / scheduled | — |
+| G4 — weekend free option | closed in emulation, unbound | With C4: `bd31352` opt-in surcharge, then B11 class-B pause (`49c1dbf`). No bound class-B pool or fixing feed, so the weekend it pauses is a caller-asserted clock |
+| G5 — L1 bypass by 5 oracles | window only; honest post-v1.0 limit | With C2 (`b0e1d29`). Added by C8 and still open: unilateral early settlement does not exist on the threshold and cohort paths (tier CETs carry `lock_time = maturity` or +3,600 s), so the ±30% early roll there is cooperative only — refusal plus a further fall settles at the tail clamp at maturity, nothing can be locked in early |
+| G6 — CL vs StableSwap cross-arbitrage | fixed for creatable shapes | `bd31352` SS genesis >100 bp from oracle refused; measured +262,344c shape uncreatable, grid ≤ 0; AMM verifier 190,102/0 |
+| M1 — dynamic funding rate | adopted modified, wired in emulation | DECISIONS 21: 3% to 12% hard cap, not 50%; journaled accrual without widening the 800 bp governance bound (`f481f42`). Wired is not funded: see E1 |
+| M2 — omnibus DLC vaults + batching | honest limit, decided | SOL-09 decided 2026-12-17 by delegation, option C: Tier 1 bilateral for now, fungible Tier 2 a post-v1.0 limit (DECISIONS 23). Cohort buckets (A15) batch the *announcement*, not the collateral or the rolls |
+| M3 — weekend surcharge & widening | closed in emulation; temporal widening rejected with numbers | `bd31352` surcharge; B11 (`49c1dbf`, DECISIONS 27) wide genesis and staleness pause, temporal CL widening measured and rejected rather than left pending |
+| M4 — digit decomposition | closed in emulation by cohort buckets | With C6 (`e06e25d`, DECISIONS 33/36): the literal proposal was rejected with numbers and the vault-id-free cohort announcement built instead |
+| M5 — BFT bulletin board | honest limit | QC emulation (`a49a3d0`) and the A14 leaderless flood (`4ddc84d`) only; no rollup anchoring, no vetted Noise_XX, DKG bias untouched — see C5 |
+| M6 — configurable HP leverage | adopted and wired in emulation | 1.5x class, DECISIONS 21; ABM bear ruin 0.85% → 0.00% under stated assumptions; `ce16d46` carried it across Rust L1 terms/vault id, the per-vault grid, oracle sets, transactions and the Python journal (at −60% the 1.5x CET still pays the holder 100.00% vs 82.00% gap recovery at 2x). The WP5 driver stays 2x only, HP funding share is halved on lock, and no live HP has chosen either class |
+| M7 — insurance-fund tranching | rejected with numbers | BTC tranche needs 43.8% of supply pre-funded for a −60% residual, paid 1.14% at 10x churn. A non-BTC tranche is a post-v1.0 limit with a stated trigger (a design answering custody/issuer, or fee revenue 10x larger) |
+| M8 — anti-TWAP-arbitrage fee | adopted, wired in emulation | DECISIONS 21–22 (over worst-of pricing); `f481f42` |
+| M9 — docs-as-code sync CI | checker built; hosted CI open | `e8baa01` `spec/params.json`, `aa9f2a2` `check_docs_sync.py`, now 114 checks including manual/runbook commands and section parity (`6a19825`). It runs when someone runs it: **no hosted CI**, and it still checks no version string (C7 remainders) |
+| M10 — agent-based simulator | built, then given a who-pays ledger | `0b62e61`, seed 20261217, deterministic, conservation asserts; `scripts/who_pays_abm.py` (`bd4c3f8`, 12 tests) names the payer per line. Limits in the council record and DECISIONS 30: daily steps, constant funding/supply, no HP hedging or capital cost |
+| M11 — fractional backstop routing | closed in emulation | Slice B13 (`e0d6916`, DECISIONS 26): denomination ladder + exact subset router, 13/13, no buffer pool; limits in the P6 row |
 | M12 — anti-griefing keeper protection | fixed by no-reset | `6cb012c`; a deposit/5 bp minimum was not adopted, with reasons |
+
+### Dated addendum — the critical the C8 pass found after this audit
+
+Not one of the 34, and recorded here so this catalog never reads as
+the whole list of what was wrong. On 2026-12-17 the final adversarial
+pass (`GATES_C7_C8.md`) reproduced that **out-of-band settlement did
+not exist on L1**: no tail CET in any path, so on the README's own
+example −50.0% paid 100% of face and −50.1% fell through to the
+refund at 49.9%, and −60% refunded US$ 4,000 where the README printed
+the intended clamped US$ 8,000. It was known in the depths (DECISIONS
+30 and 33 call the clamp a model, not settlement proof) and had
+vanished from the surface. The tails were then built the same day —
+per-vault 303 CETs a tier, regtest-confirmed single-oracle 19/19
+(`82f854c`, DECISIONS 37); cohort full enumeration, 5,501 buckets a
+tier in emulation, cliff regression failing on the old code and
+passing now (`b0cec4f`, DECISIONS 38) — and **gate C8 still does not
+close**. Its remainders at `8036f00`, exactly as recorded there: no
+cohort tail spend in regtest and threshold-tier tails library-tested
+only; no unilateral early settlement on the threshold/cohort paths;
+no L1 carrier for the fund, protocol fees and cap; grid deviation
+50.4/83.0 bp against a 50 bp deductible, undecided; WP5 driver
+completion not wired to tails, router backstop refusing out-of-band
+quotes, a lifecycle-vs-engine fee line disagreeing on 301; no minimum
+grace in the refund builder; and the closing council on the ruler not
+held. Gate C7 is open beside it: no graded manual-only client report
+(the rigorous technician graded 7.5/10, the hurried user 6/10, and no
+third grade was invented), no hosted CI or complete run recorded on
+the new head, the whitepaper/architecture rewrite, and manual
+cohort/tail coverage. This addendum is a pointer; `GATES_C7_C8.md`
+governs.
 
 ### Formal-solutions map (SOL-01 to SOL-15)
 
 | ID | Outcome |
 |---|---|
-| SOL-01 k classes / volatility funding / discount | algebra exact above floor only; kappa1 under-compensates by factor k, corrected term busts the 12% cap — volatility fee and `rmax>=35%` rejected; issuance discount a capped Phase-2 candidate (`1138b1a`, DECISIONS 22) |
-| SOL-02 worst-of / commit-and-settle / real band | worst-of proof exact but rejected as default (honest cost); disabled code `3ee5726`; zero-EV claim refuted (14/15 of face); real band as cost identity |
-| SOL-03 conditioned cap / R factor | fund gate and `dynamic_cap` built (`3bb1b28`, not in `check_mint`: zero-fund genesis); **R factor not adopted; corrected form now built as a disabled candidate** (`cap_ladder.corrected_redemption_factor`, exact Fractions, nothing calls it): the audited `Rold*(1-Uvalue/S)` cut only `Rold*Uvalue` (50 vs 100 measured) and went negative for Uvalue>S; the subtractive form `Rnew = Rold - min(Uvalue, S*Rold)/S` cuts exactly Uvalue when liability suffices (the measured case now cuts 100), clamps in [0, Rold], and returns the uncovered shortfall instead of hiding it behind the clamp (10 independent tests, `prototype/tests/test_sol03_r_factor.py`). **Adoption stays open**: a global haircut factor is an economic decision for the internal council with numbers, and any wiring, atomicity or bank-run property is unbuilt and unclaimed |
-| SOL-04 KKT / class-B pause | **not implemented, open**; only opt-in weekend surcharge (`bd31352`) |
-| SOL-05 SATX collar forwards | adopted modified, disabled, capped and wrong-way (`1138b1a`) |
-| SOL-06 Mmin / 52 window / TCO | formula exact, stale-price headline rejected, inception-only minimum; 52 semi-open window exact |
-| SOL-07 TRUC v3 + Pay-to-Anchor | measured on regtest (`97337d3`): package works, no hybrid self-relaying anchor; **option, not default** — fee-shortfall CET is default |
-| SOL-08 asymmetric timelocks | adapted: absolute maturity / maturity+3,600 s (`b0e1d29`); CSV and commit variants disproved as written; absolute enforcement post-v1.0 |
-| SOL-09 two-tier omnibus | Tier 1 is the prototype; **Tier 2 fungible SATX unbuilt by decision** (DECISIONS section 23, option C delegated by the owner 2026-12-17: not rollup-held collateral, not a custom bridge, not bonded brokers; `docs/sol09-two-tier-omnibus.md`, exit accounting emulation) |
-| SOL-10 QC consensus / Noise_XX | deterministic pre-FROST QC emulation built; **Noise_XX specification only**, no vetted library, transport not confidential/forward-secret today |
-| SOL-11 TCB / ABI | specification (`docs/sol11-tcb-abi.md`) + emulation derivation (TASK-07/08); no contract deployed, Schnorr-precompile gate open |
+| SOL-01 k classes / volatility funding / discount | algebra exact above floor only; kappa1 under-compensates by factor k, corrected term busts the 12% cap — volatility fee and `rmax>=35%` rejected; issuance discount a capped Phase-2 candidate (`1138b1a`, DECISIONS 22). The 1.5x class itself is wired in emulation (`ce16d46`); the rejected terms stay rejected |
+| SOL-02 worst-of / commit-and-settle / real band | worst-of proof exact but rejected as default (honest cost); disabled code `3ee5726`; zero-EV claim refuted (14/15 of face); real band as cost identity. M8, the adopted alternative, is wired in emulation (`f481f42`) |
+| SOL-03 conditioned cap / R factor | **closed by decision** (slice B12, `917335f`, DECISIONS 28). The fund-conditioned cap is built and enforced in `check_mint` (`78986da`, DECISIONS 24 — the earlier "not in `check_mint`" note is superseded). The corrected R candidate (`cap_ladder.corrected_redemption_factor`, exact Fractions, 10 independent tests in `prototype/tests/test_sol03_r_factor.py`: the audited form cut only 50 where 100 was owed and went negative; the subtractive form cuts exactly the uncovered value, clamps in [0, Rold] and returns the shortfall) was then judged by council with numbers and **a global R rejected for Tier-1 bilateral** — no atomic carrier, the cut pays the safe vault's HP, a run is manufactured, par is broken — candidate pinned disabled by test (`prototype/tests/test_r_factor_decision.py`, 5/5). Reopening gate: the DECISIONS 23 Tier-2 gates plus an atomic ledger, in-transaction recipient and par-mint rule, all with numbers. Rejected is a decision, not a haircut that exists: beyond the fund, the holder bears the gap (E3) |
+| SOL-04 KKT / class-B pause | **closed in emulation** (slice B11, `49c1dbf`, DECISIONS 27): fail-closed weekend/30 h-staleness pause, wide genesis, sqrt-age staleness fee, withdrawals never pause, 8/8; temporal widening rejected with numbers. Unbound — no signed class-B round or fixing feed, caller-asserted clock (C4/G4 rows) |
+| SOL-05 SATX collar forwards | adopted modified, disabled, capped and wrong-way (`1138b1a`); nothing since has enabled it, and live forwards are a post-v1.0 limit |
+| SOL-06 Mmin / 52 window / TCO | formula exact, stale-price headline rejected, inception-only minimum; 52 semi-open window exact. The small-vault question it left was decided with numbers in DECISIONS 32 (capped mining-fee pass-through; hard minimum and longer cycle rejected) and wired in emulation (`f481f42`) — the fee rate is a keeper observation, bounded by the cap, not authenticated |
+| SOL-07 TRUC v3 + Pay-to-Anchor | measured on regtest (`97337d3`): package works, no hybrid self-relaying anchor; **option, not default** — fee-shortfall CET is default, and slice A12 (`35a3abd`, DECISIONS 29) built plain CPFP with a mandatory cap beside it, no live auto-bump driver |
+| SOL-08 asymmetric timelocks | adapted: absolute maturity / maturity+3,600 s (`b0e1d29`); CSV and commit variants disproved as written; absolute enforcement post-v1.0 (C2/G5) |
+| SOL-09 two-tier omnibus | Tier 1 is the prototype; **Tier 2 fungible SATX unbuilt by decision** (DECISIONS 23, option C delegated by the owner 2026-12-17: not rollup-held collateral, not a custom bridge, not bonded brokers; `docs/sol09-two-tier-omnibus.md`, exit accounting emulation). Cohort buckets do not change this: collateral stays bilateral and non-fungible |
+| SOL-10 QC consensus / Noise_XX | deterministic pre-FROST QC emulation and the A14 leaderless flood built (`4ddc84d`); **Noise_XX specification only**, no vetted library, transport not confidential/forward-secret today, and the Joint-Feldman DKG bias untouched (C5). An honest limit, not a scheduled promise with a date |
+| SOL-11 TCB / ABI | specification (`docs/sol11-tcb-abi.md`) + emulation derivation (TASK-07/08, signed v2 rounds in A10); no contract deployed, Schnorr-precompile gate open, rollup mint/redeem a post-v1.0 limit (trigger: target-testnet forced-exit demonstration) |
 | SOL-12 thresholds / budgets / ids | depeg budget and `validate_id` built; threshold table verified w20-200 but not adopted (TASK-06 floor covers 1-9999); RAY dominated by exact rational |
-| SOL-13 stratified immutability / oracle revenue | adopted modified: 50/25/25 fund/LP/oracles, not 50/30/20; hysteresis reduces chatter, does not eliminate it (DECISIONS 22) |
+| SOL-13 stratified immutability / oracle revenue | adopted modified as a decision: 50/25/25 fund/LP/oracles, not 50/30/20; hysteresis reduces chatter, does not eliminate it (DECISIONS 22). Stated plainly for this update: immutability has no contract to be immutable in, and B8 corrected the fund's mint/redeem share in the ledger to 60% (50% direct plus 20% of the other half, DECISIONS 30) — anyone reconciling the two sections should start there, not assume either number is live revenue |
 | SOL-14 keeper griefing | fixed by no-reset clocks (`6cb012c`) |
-| SOL-15 SSOT state / fixture isolation | `spec/state.toml`, archived-snapshot registry, isolated whitepaper-math tests (`a49a3d0`); P7 full rewrite still open |
+| SOL-15 SSOT state / fixture isolation | `spec/state.toml`, archived-snapshot registry, isolated whitepaper-math tests (`a49a3d0`); the P7 rewrite this row used to leave open is closed as slice B9 (`bea1983`) |
 
-### Integration suite (TASK-17/18, run 2026-12-17)
+### Integration suite (TASK-17/18, run 2026-12-17) — historical snapshot
+
+Kept as recorded; it describes the tree of that integration, not the
+tree at `8036f00`. What was and was not run on the current head is
+`GATES_C7_C8.md` section 3 — in short, counts re-measured by
+collection (1,128 / 507 / 142 Rust / 98 root), Rust full release
+141 lib + 1 bin passed, the oracle's complete 501/501 run belongs to
+the pre-tail head `c65e835`, and the complete 1,128/507 suites on the
+new head have not been run. No green number below may be quoted as
+current.
 
 Rust `cargo test --offline --release` 113 passed (112+1), exit 0;
 `prototype/tests` 902 tests OK (24 skipped); `prototype/oracle/tests`
@@ -666,16 +724,32 @@ with stronger assertions, then the full suite passed.
 
 ### Still open, plainly
 
-KKT/class-B pause (SOL-04); council adoption and any wiring of the
-corrected R factor (SOL-03: the disabled candidate is built and
-tested, the economic decision and live path are not); complete
-independent validation of `simulate.py` (P7); any omnibus/batching build (SOL-09 itself decided,
-DECISIONS section 23: Tier 1 bilateral for now); Noise_XX implementation;
-C5 BFT/DKG and C6 digit decomposition; absolute 6-of-7 L1 enforcement
-beyond the implemented 3,600 s priority window (post-v1.0); fractional
-routing; CL widening; and every real-market question — whether HP/LP
-capital shows up, solvency through a real gap, adoption. TRUC/P2A is a
-measured non-default option, not an open defect.
+At `8036f00`, with `GATES_C7_C8.md` governing the gate lists: the
+whitepaper/architecture rewrite and the labelled price regimes inside
+it (D2, D7); whether HP or LP capital shows up at the decided terms,
+and solvency through a real gap (E1, E4 — unanswerable inside v1.0);
+the insurance fund's L1 custody/carrier, protocol-fee collection and
+cap enforcement between bilateral strangers, and the 83.0 bp grid
+deviation against a 50 bp deductible (E3); a cohort tail regtest
+spend and a threshold-tail rehearsal; unilateral early settlement on
+the threshold/cohort paths; WP5 completion wired to tails, the router
+quote decision on 302, the lifecycle/engine fee line on 301, and a
+minimum grace in the refund builder; hosted CI and a complete run
+recorded on the current head; the graded manual-only client report
+and manual cohort/tail coverage; and the closing council on the
+ruler, which has not been held. Honest post-v1.0 limits, never gates:
+absolute 6-of-7 L1 enforcement beyond the 3,600 s window (C2/G5);
+omnibus, batching, passive self-custody and tradable BULL2 (C3, E2,
+DECISIONS 23); the Joint-Feldman DKG bias, rollup-anchored BFT and a
+vetted Noise_XX transport (C5); independent operators, a real
+network, commercial intraday FX, external audits, adoption and live
+liquidity. Closed since the previous snapshot and no longer listed
+here: KKT/class-B pause (B11), the SOL-03 R decision (B12, rejected
+for Tier 1), independent validation of `simulate.py` (B9), fractional
+routing (B13), vault-id-free cohort attestation (A15), the wired
+funding/1.5x/M8 economics (B10) and temporal CL widening (rejected
+with numbers, DECISIONS 27). TRUC/P2A is a measured non-default
+option, not an open defect.
 
 ## How this document is kept honest
 
@@ -692,10 +766,15 @@ measured non-default option, not an open defect.
   side, and whether the peg holds through a real gapping crash, are
   questions only real-market observation over real time can answer; they
   stay labeled as unproven until then.
-- Honest limits stay limits: Byzantine consensus for the bulletin board
-  (C5/M5), vault-agnostic digit decomposition (C6/M4), omnibus batching and
-  passive self-custody (C3/M2), and fractional routing (M11) are scheduled
-  builds, not present properties of the system.
+- Honest limits stay limits: Byzantine consensus and the Joint-Feldman
+  DKG bias (C5/M5), a vetted Noise_XX transport, omnibus batching and
+  passive self-custody (C3/M2), and absolute 6-of-7 L1 enforcement
+  (C2/G5) are not present properties of the system. (Dated correction,
+  2026-12-17: this bullet used to list vault-agnostic attestation
+  (C6/M4) and fractional routing (M11) beside them; both have since
+  closed in labelled emulation, slices A15 and B13, with the limits
+  their rows state — emulation closing a slice never upgrades it to a
+  live property.)
 - If a finding above turns out to be wrong, the correction is annotated in
   the status table with evidence. The catalog is never silently rewritten
   to make the history look better.
