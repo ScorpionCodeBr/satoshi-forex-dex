@@ -3432,6 +3432,47 @@ sats). The payout math is scale-invariant (verified in
   pending with the lifecycle ledger dry-run only. 33
   offline tests pass in the file
   (`test_btc_brl_feed.py`).
+- Phase 2 Signet SATBRL vault path prepared offline
+  (2026-12-17, `prototype/wp5.py` + `wp5_setup`): what
+  blocked a BRL vault was only the WP5 layer -- the
+  scaled-mint cap table had no BRL, `plan` had no BRL
+  leg, every `wp5.py` subcommand limited `--currency` to
+  USD/EUR, and the Rust `wp5_setup` currency parser
+  refused `brl` (setup/complete/status, the DLC
+  announcement and the lifecycle math were already
+  currency-generic). BRL now joins the caps at the
+  prototype scale -- R$ 100 mint (10,000 centavos) at the
+  section 3.5 design rate BTC/BRL R$ 511,200
+  (51,120,000 centavos) locks floor(10,000 * 1e8 /
+  51,120,000) = 19,561 sats/side -- `plan` takes an
+  optional BRL leg priced at the live BTC/BRL spot median
+  (a mint executes at a live quote; the PTAX-derived fix
+  binds settlement) and reports the exact per-wallet
+  shortfall against the funded 241,111-sat USD/EUR
+  wallets (250,672 collateral + 1,500 fees at the design
+  rates = 11,061 sats/wallet still to fund; the BRL cap
+  was not in the faucet sizing, and the two-vault plan is
+  unchanged), all subcommands and the Rust parser accept
+  BRL as a separate vault (the WP5 pair gate still
+  requires one SATUSD + one SATEUR and refuses a BRL leg
+  by name), and the BRL setup/complete records label the
+  section 3.5 price sources (P0 live spot median, P1
+  PTAX-derived fix, both operator-supplied -- this driver
+  fetches and verifies neither feed; that stays
+  `attest --with-brl`). Honest limits: nothing was
+  broadcast and no SATBRL vault has run on Signet --
+  funding one still needs faucet coins in both wallets
+  plus the runbook operator steps; the lifecycle ledger
+  remains dry-run only. 5 new Python tests
+  (`test_wp5.py`, 31 in the file: hand literals at the
+  design rate, at the R$ 513,000 live median -- mint
+  10,035 at the same 19,561 cap -- and at half the design
+  rate, plan totals/fee budget/shortfall, offline BRL
+  setup + complete at the PTAX fix through the Rust
+  builder -- step 99, user 19,660 / HP 19,462 -- and
+  unknown-currency refusal on both sides) plus 1 new
+  Rust bin test (`cargo test` 111 tests) pass, and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

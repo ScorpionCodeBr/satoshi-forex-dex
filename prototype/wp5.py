@@ -23,6 +23,20 @@ by the broadcast POST).
 State (party secrets, oracle nonce secrets, announcements, setup
 files, used-nonce registry) lives outside the repo, default
 ~/.config/sfd-wp5-run, mode 0600. Signet only; never mainnet.
+
+SATBRL (Phase 2, WHITEPAPER.md section 3.5) rides the same
+pre-broadcast path as a third, separate vault -- never a WP5
+pair leg (the Rust pair gate still requires one SATUSD + one
+SATEUR). Its two prices stay apart, as everywhere else: the
+setup P0 is the live BTC/BRL spot median a mint executes at,
+while the `complete` P1 is the PTAX-derived settlement fix
+(attested BTC/USD x PTAX USD/BRL midpoint), not live spot.
+This driver only labels which price the operator supplied; it
+does not fetch or verify either feed (that is
+`attest --with-brl` / the oracle leg). Preparing the path
+broadcasts nothing: funding a SATBRL vault on Signet still
+needs faucet coins in both wallets and the operator steps in
+runbook.md section 5.
 """
 
 import argparse
@@ -50,7 +64,16 @@ SATS_PER_BTC = 100_000_000
 # Per-side collateral caps: the design-rate collaterals the faucet
 # funding was sized for (111,111 SATUSD + 120,000 SATEUR = 231,111,
 # leaving a 10,000-sat fee budget in each 241,111-sat wallet).
-COLLATERAL_CAP_SATS = {"USD": 111_111, "EUR": 120_000}
+# BRL joins at the same prototype scale -- a R$ 100 mint
+# (10,000 centavos) at the section 3.5 design rate BTC/BRL
+# R$ 511,200 (51,120,000 centavos): floor(10,000 * 1e8 /
+# 51,120,000) = floor(19,561.81...) = 19,561 sats per side.
+# That cap was NOT in the faucet sizing: a three-vault plan at
+# the design rates needs 231,111 + 19,561 = 250,672 sats of
+# collateral plus 1,500 of fees per wallet, 11,061 more than
+# each funded 241,111-sat wallet holds, and `plan` says so
+# instead of quietly shrinking a leg.
+COLLATERAL_CAP_SATS = {"USD": 111_111, "EUR": 120_000, "BRL": 19_561}
 WALLET_BALANCE_SATS = 241_111
 CET_FEE_SATS = 200
 REFUND_FEE_EACH_SATS = 100
@@ -90,10 +113,23 @@ def scaled_mint(p0_cents, currency):
     return mint, collateral
 
 
-def plan(p0_usd_cents, p0_eur_cents):
-    """WP5 mint plan at attested entry prices; pure arithmetic."""
+def plan(p0_usd_cents, p0_eur_cents, p0_brl_cents=None):
+    """WP5 mint plan at attested entry prices; pure arithmetic.
+
+    The BRL leg is optional so existing two-vault callers plan
+    exactly what they planned before. When given, `p0_brl_cents`
+    is the live BTC/BRL spot median (WHITEPAPER.md section 3.5:
+    a mint executes at a live quote; the PTAX-derived fix binds
+    settlement later, at `complete`), and the leg is sized by
+    the same scaled-mint cap discipline. Feasibility is still
+    judged against the funded 241,111-sat wallets, so a
+    three-vault plan that outgrows them reports the exact
+    per-wallet shortfall the operator must fund first."""
+    legs = [("USD", p0_usd_cents), ("EUR", p0_eur_cents)]
+    if p0_brl_cents is not None:
+        legs.append(("BRL", p0_brl_cents))
     vaults = {}
-    for currency, p0 in (("USD", p0_usd_cents), ("EUR", p0_eur_cents)):
+    for currency, p0 in legs:
         mint, collateral = scaled_mint(p0, currency)
         vaults[currency] = {
             "p0_cents": p0,
@@ -101,16 +137,21 @@ def plan(p0_usd_cents, p0_eur_cents):
             "collateral_sats_per_side": collateral,
             "total_sats": 2 * collateral,
         }
+        if currency == "BRL":
+            vaults[currency]["p0_price_source"] = \
+                "live-btc-brl-spot-median"
     per_wallet = sum(v["collateral_sats_per_side"]
                      for v in vaults.values())
-    fees = 2 * (FUNDING_FEE_EACH_SATS + CET_FEE_SATS
-                + REFUND_FEE_EACH_SATS)
+    fees = len(vaults) * (FUNDING_FEE_EACH_SATS + CET_FEE_SATS
+                          + REFUND_FEE_EACH_SATS)
     return {
         "vaults": vaults,
         "collateral_per_wallet_sats": per_wallet,
         "fee_budget_sats": fees,
         "wallet_balance_sats": WALLET_BALANCE_SATS,
         "headroom_sats": WALLET_BALANCE_SATS - per_wallet - fees,
+        "additional_sats_needed_per_wallet":
+            max(0, per_wallet + fees - WALLET_BALANCE_SATS),
         "feasible": per_wallet + fees <= WALLET_BALANCE_SATS,
     }
 
@@ -314,6 +355,17 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             "hp_change_script_hex": hp_change_script,
             "status": "setup-built-not-broadcast",
         }
+        if currency == "BRL":
+            # Section 3.5 price discipline, labelled on the
+            # record so a later reader cannot mistake which
+            # price P0 was: the live spot median at mint, with
+            # settlement still owed at the PTAX-derived fix.
+            # Operator-supplied, like every WP5 P0; this driver
+            # verifies neither feed.
+            record["p0_price_source"] = \
+                "live-btc-brl-spot-median (operator-supplied)"
+            record["settlement_price_source"] = \
+                "ptax-derived-fix (operator-supplied at complete)"
         state["vaults"][currency] = record
         _save_state(state_path, state)
     except BaseException:
@@ -530,7 +582,16 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     then never lands. The
     completed CET is recorded in state; repeating with the same
     settlement price returns the recording, a different price
-    refuses instead of attempting a second outcome."""
+    refuses instead of attempting a second outcome.
+
+    For BRL, `p1_cents` must be the PTAX-derived settlement fix
+    (WHITEPAPER.md section 3.5), never the live BTC/BRL spot
+    median the mint executed at: the fix is what is owed, live
+    spot is only where a mint/redeem executes. The driver
+    cannot check the fix itself (the oracle leg / `attest
+    --with-brl` is where it is derived and halted on), so it
+    records the claimed source on the vault instead of letting
+    a spot price pass unlabelled as a settlement."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
     state = json.loads(state_path.read_text())
@@ -595,6 +656,9 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     if int(out["user_sats"]) != payout["user_sats"] or \
             int(out["hp_sats"]) != payout["hp_sats"] - CET_FEE_SATS:
         raise Wp5Error("completed CET payouts disagree with the grid")
+    if currency == "BRL":
+        record["settlement_price_source"] = \
+            "ptax-derived-fix (operator-supplied at complete)"
     record.update({
         "settlement_p1_cents": p1_cents,
         "attestation": attestation,
@@ -1745,6 +1809,7 @@ _STATUS_FIELDS = (
     "funding_confirmed_at", "funding_confirmations",
     "funding_block_height", "funding_block_hash",
     "settlement_p1_cents", "cet_completed_at",
+    "p0_price_source", "settlement_price_source",
     "cet_broadcast_at", "cet_broadcast_via",
     "cet_broadcast_already_known", "cet_confirmed_at",
     "cet_confirmations", "cet_block_height", "cet_block_hash",
@@ -1920,9 +1985,14 @@ def main(argv=None):
     p = sub.add_parser("plan", help="scaled mint plan at attested P0s")
     p.add_argument("--p0-usd-cents", type=int, required=True)
     p.add_argument("--p0-eur-cents", type=int, required=True)
+    p.add_argument("--p0-brl-cents", type=int,
+                   help="optional SATBRL leg at the live BTC/BRL "
+                        "spot median (WHITEPAPER 3.5)")
     s = sub.add_parser("setup", help="build one vault's setup")
-    s.add_argument("--currency", choices=["USD", "EUR"], required=True)
-    s.add_argument("--p0-cents", type=int, required=True)
+    s.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
+    s.add_argument("--p0-cents", type=int, required=True,
+                   help="entry price; for BRL the live BTC/BRL "
+                        "spot median (WHITEPAPER 3.5)")
     s.add_argument("--user-utxo", required=True,
                    help="txid:vout:value_sats:script_hex")
     s.add_argument("--hp-utxo", required=True)
@@ -1932,11 +2002,11 @@ def main(argv=None):
         "discard",
         help="discard a never-broadcast vault setup (wrong input/"
              "stale price recovery; refuses once broadcast)")
-    d.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    d.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
     r = sub.add_parser("record-funding",
                        help="verify + record signed funding tx "
                             "(pre-broadcast gate)")
-    r.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    r.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
     r.add_argument("--tx-hex", required=True)
     r.add_argument("--user-utxo")
     r.add_argument("--hp-utxo")
@@ -1946,25 +2016,28 @@ def main(argv=None):
         "confirm-funding",
         help="record corroborated on-chain funding confirmation "
              "(gate for complete)")
-    f.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    f.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
     c = sub.add_parser("complete", help="attest + complete the CET")
-    c.add_argument("--currency", choices=["USD", "EUR"], required=True)
-    c.add_argument("--p1-cents", type=int, required=True)
+    c.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
+    c.add_argument("--p1-cents", type=int, required=True,
+                   help="settlement price; for BRL the "
+                        "PTAX-derived fix, not live spot "
+                        "(WHITEPAPER 3.5)")
     k = sub.add_parser(
         "confirm-cet",
         help="record corroborated on-chain CET confirmation "
              "(settled)")
-    k.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    k.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
     g = sub.add_parser(
         "confirm-refund",
         help="record corroborated on-chain refund confirmation "
              "(terminal exit)")
-    g.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    g.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
     b = sub.add_parser(
         "broadcast",
         help="broadcast a recorded funding/CET/refund/top-up/roll tx "
              "(status-gated, idempotent re-post)")
-    b.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    b.add_argument("--currency", choices=["USD", "EUR", "BRL"], required=True)
     b.add_argument("--what",
                    choices=["funding", "cet", "refund", "topup", "roll"],
                    required=True)
@@ -1972,7 +2045,7 @@ def main(argv=None):
         "roll-plan",
         help="read-only WP6 roll plan: exact HP top-up, shape, "
              "when due (trigger step or maturity)")
-    rp.add_argument("--currency", choices=["USD", "EUR"],
+    rp.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
     rp.add_argument("--roll-fee-sats", type=int,
                     default=ROLL_FEE_SATS)
@@ -1981,7 +2054,7 @@ def main(argv=None):
         help="build WP6 manual roll + reopened vault setup "
              "(due-gated, top-up or withdrawal shape, CET "
              "payouts verified unspent on chain)")
-    rs.add_argument("--currency", choices=["USD", "EUR"],
+    rs.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
     rs.add_argument("--topup-utxo",
                     help="txid:vout:value_sats:script_hex "
@@ -1992,7 +2065,7 @@ def main(argv=None):
         "topup-setup",
         help="build the PSBT funding the exact HP roll top-up "
              "from the HP change UTXO (verified on chain first)")
-    tu.add_argument("--currency", choices=["USD", "EUR"],
+    tu.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
     tu.add_argument("--change-utxo", required=True,
                     help="txid:vout:value_sats:script_hex")
@@ -2001,30 +2074,31 @@ def main(argv=None):
         "record-topup",
         help="verify + record the finalized top-up tx against "
              "the recorded PSBT setup (pre-broadcast gate)")
-    rt.add_argument("--currency", choices=["USD", "EUR"],
+    rt.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
     rt.add_argument("--tx-hex", required=True)
     ct = sub.add_parser(
         "confirm-topup",
         help="record corroborated on-chain top-up confirmation "
              "(stores the UTXO spec roll-setup uses by default)")
-    ct.add_argument("--currency", choices=["USD", "EUR"],
+    ct.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
     cr = sub.add_parser(
         "confirm-roll",
         help="record corroborated on-chain roll confirmation "
              "(reopened vault live)")
-    cr.add_argument("--currency", choices=["USD", "EUR"],
+    cr.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
     t = sub.add_parser(
         "status",
         help="read-only vault summary + next operator step "
              "(allowlisted; never prints tx hex/PSBT/secrets)")
-    t.add_argument("--currency", choices=["USD", "EUR"])
+    t.add_argument("--currency", choices=["USD", "EUR", "BRL"])
     args = parser.parse_args(argv)
     try:
         if args.cmd == "plan":
-            result = plan(args.p0_usd_cents, args.p0_eur_cents)
+            result = plan(args.p0_usd_cents, args.p0_eur_cents,
+                          args.p0_brl_cents)
         elif args.cmd == "setup":
             result = setup_vault(
                 args.run_dir, currency=args.currency,

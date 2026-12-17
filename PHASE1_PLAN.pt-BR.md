@@ -3827,6 +3827,51 @@ escala (verificado no `simulate.py`); só os valores mudam.
   cofre SATBRL na Signet segue pendente, com o
   livro-razão do lifecycle só em dry-run. 33 testes
   offline passam no arquivo (`test_btc_brl_feed.py`).
+- Fase 2 caminho do cofre SATBRL na Signet preparado
+  offline (2026-12-17, `prototype/wp5.py` + `wp5_setup`):
+  o que bloqueava um cofre BRL era só a camada WP5 -- a
+  tabela de tetos do mint escalado não tinha BRL, o
+  `plan` não tinha perna BRL, todo subcomando do
+  `wp5.py` limitava `--currency` a USD/EUR e o parser de
+  moeda do Rust `wp5_setup` recusava `brl` (setup/
+  complete/status, o anúncio DLC e a matemática do
+  lifecycle já eram genéricos quanto à moeda). O BRL
+  agora entra nos tetos na escala do protótipo -- mint
+  de R$ 100 (10.000 centavos) à taxa de desenho da seção
+  3.5, BTC/BRL R$ 511.200 (51.120.000 centavos), trava
+  floor(10.000 * 1e8 / 51.120.000) = 19.561 sats/lado --
+  o `plan` aceita uma perna BRL opcional precificada
+  pela mediana spot ao vivo de BTC/BRL (o mint executa
+  numa cotação ao vivo; a fixação derivada da PTAX
+  vincula a liquidação) e reporta a falta exata por
+  carteira contra as carteiras USD/EUR financiadas de
+  241.111 sats (250.672 de colateral + 1.500 de taxas às
+  taxas de desenho = 11.061 sats/carteira ainda a
+  financiar; o teto BRL não estava no dimensionamento
+  da faucet, e o plano de dois cofres não muda), todos
+  os subcomandos e o parser Rust aceitam BRL como cofre
+  separado (o portão do par WP5 segue exigindo um
+  SATUSD + um SATEUR e recusa uma perna BRL pelo nome),
+  e os registros de setup/complete BRL rotulam as fontes
+  de preço da seção 3.5 (P0 mediana spot ao vivo, P1
+  fixação derivada da PTAX, ambos fornecidos pelo
+  operador -- este driver não busca nem verifica nenhum
+  dos feeds; isso continua no `attest --with-brl`).
+  Limites honestos: nada foi transmitido e nenhum cofre
+  SATBRL rodou na Signet -- financiar um ainda exige
+  moedas da faucet nas duas carteiras mais os passos do
+  operador no runbook; o livro-razão do lifecycle segue
+  só em dry-run. 5 novos testes Python (`test_wp5.py`,
+  31 no arquivo: literais calculados à mão à taxa de
+  desenho, à mediana ao vivo de R$ 513.000 -- mint
+  10.035 no mesmo teto de 19.561 -- e à metade da taxa
+  de desenho, totais/orçamento de taxas/falta do plan,
+  setup + complete BRL offline na fixação PTAX pelo
+  construtor Rust -- passo 99, usuário 19.660 / HP
+  19.462 -- e recusa de moeda desconhecida dos dois
+  lados) mais 1 novo teste Rust do binário
+  (`cargo test` 111 testes) passam, e o `simulate.py`
+  sai 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -52,9 +52,76 @@ class ScaledMintTests(unittest.TestCase):
                              231_111)
         self.assertGreater(result["headroom_sats"], 0)
 
+    def test_brl_design_rate_reproduces_prototype_scale(self):
+        # SATBRL at the section 3.5 design rate BTC/BRL
+        # R$ 511,200 = 51,120,000 centavos, same R$ 100
+        # prototype scale as US$ 100 / EUR 100: collateral
+        # floor(10,000 * 1e8 / 51,120,000)
+        # = floor(19,561.81...) = 19,561 sats per side, the
+        # BRL cap. One centavo more of mint would need
+        # floor(10,001 * 1e8 / 51,120,000) = 19,563 sats.
+        self.assertEqual(wp5.COLLATERAL_CAP_SATS["BRL"], 19_561)
+        self.assertEqual(wp5.scaled_mint(51_120_000, "BRL"),
+                         (10_000, 19_561))
+        self.assertEqual(
+            lifecycle.collateral_sats(51_120_000, 10_001), 19_563)
+
+    def test_brl_moved_rate_scales_inside_the_cap(self):
+        # Live spot median R$ 513,000 (51,300,000 centavos, the
+        # price a mint executes at): the largest mint inside
+        # the 19,561-sat cap is 10,035 centavos --
+        # floor(10,035 * 1e8 / 51,300,000) = floor(19,561.40...)
+        # = 19,561, while 10,036 needs 19,563. At half the
+        # design rate (25,560,000) the mint halves to 5,000
+        # centavos at the same 19,561 sats.
+        self.assertEqual(wp5.scaled_mint(51_300_000, "BRL"),
+                         (10_035, 19_561))
+        self.assertEqual(
+            lifecycle.collateral_sats(51_300_000, 10_036), 19_563)
+        self.assertEqual(wp5.scaled_mint(25_560_000, "BRL"),
+                         (5_000, 19_561))
+
+    def test_plan_brl_leg_totals_and_fee_budget(self):
+        # Design rates, all three vaults at the 100-unit scale:
+        # per wallet 111,111 + 120,000 + 19,561 = 250,672 sats
+        # of collateral and 3 * (200 + 200 + 100) = 1,500 of
+        # fees, against the funded 241,111-sat wallets -- the
+        # BRL cap was not in the faucet sizing, so the plan
+        # reports the 11,061-sat per-wallet shortfall instead
+        # of calling the three-vault plan feasible.
+        result = wp5.plan(9_000_000, 8_333_333, 51_120_000)
+        self.assertEqual(result["vaults"]["BRL"], {
+            "p0_cents": 51_120_000,
+            "mint_cents": 10_000,
+            "collateral_sats_per_side": 19_561,
+            "total_sats": 39_122,
+            "p0_price_source": "live-btc-brl-spot-median",
+        })
+        self.assertEqual(result["collateral_per_wallet_sats"],
+                         250_672)
+        self.assertEqual(result["fee_budget_sats"], 1_500)
+        self.assertEqual(result["headroom_sats"], -11_061)
+        self.assertEqual(
+            result["additional_sats_needed_per_wallet"], 11_061)
+        self.assertFalse(result["feasible"])
+        # Without the BRL leg the two-vault plan is unchanged:
+        # 231,111 collateral + 1,000 fees, 9,000 headroom.
+        two = wp5.plan(9_000_000, 8_333_333)
+        self.assertNotIn("BRL", two["vaults"])
+        self.assertEqual(two["collateral_per_wallet_sats"],
+                         231_111)
+        self.assertEqual(two["fee_budget_sats"], 1_000)
+        self.assertEqual(two["headroom_sats"], 9_000)
+        self.assertEqual(
+            two["additional_sats_needed_per_wallet"], 0)
+        self.assertTrue(two["feasible"])
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.plan(9_000_000, 8_333_333, 0)
+
     def test_bad_inputs_refuse(self):
         for p0, currency in ((0, "USD"), (-1, "USD"), (True, "USD"),
-                             (9_000_000, "BRL")):
+                             (0, "BRL"), (51_120_000, "brl"),
+                             (9_000_000, "JPY")):
             with self.assertRaises(wp5.Wp5Error):
                 wp5.scaled_mint(p0, currency)
 
@@ -162,6 +229,91 @@ class SetupCompleteTests(unittest.TestCase):
                 user_change_script=USER_SCRIPT,
                 hp_change_script=HP_SCRIPT,
                 created_at=self.created, oracle_secret=ORACLE_SECRET, tx_status_fn=_ready_read)
+
+    def test_brl_setup_and_complete_offline(self):
+        # The SATBRL pre-broadcast path end to end, offline:
+        # setup at the live spot median R$ 513,000
+        # (51,300,000 centavos -> mint 10,035, collateral
+        # 19,561/side, hand literals above) through the Rust
+        # builder, then complete at the PTAX-derived fix
+        # R$ 511,200 (51,120,000). Grid: 51,120,000 /
+        # 51,300,000 = 9,965 bps -> step 99 (9,950 bps, CET
+        # price 51,043,500); user share round-half-up
+        # (10,035 * 1e8 / 51,043,500) = round(19,659.70...)
+        # = 19,660, HP 39,122 - 19,660 = 19,462, CET HP net
+        # of the 200-sat fee 19,262. Nothing is broadcast:
+        # the funding UTXOs are fakes behind the ready-read
+        # stand-in and complete only builds the CET.
+        import json
+        brl_dir = Path(self.tmp.name) / "brl-run"
+        record = wp5.setup_vault(
+            brl_dir, currency="BRL", p0_cents=51_300_000,
+            user_utxo=f"{'ee' * 32}:0:241111:{USER_SCRIPT}",
+            hp_utxo=f"{'ff' * 32}:1:241111:{HP_SCRIPT}",
+            user_change_script=USER_SCRIPT,
+            hp_change_script=HP_SCRIPT,
+            created_at=self.created, oracle_secret=ORACLE_SECRET,
+            tx_status_fn=_ready_read)
+        self.assertEqual(record["status"],
+                         "setup-built-not-broadcast")
+        self.assertEqual(record["mint_cents"], 10_035)
+        self.assertEqual(record["collateral_sats_per_side"],
+                         19_561)
+        self.assertIn("live-btc-brl-spot-median",
+                      record["p0_price_source"])
+        self.assertIn("ptax-derived-fix",
+                      record["settlement_price_source"])
+        ann = json.loads(
+            (brl_dir / "announcement-brl.json").read_text())
+        self.assertEqual(ann["currency"], "BRL")
+        entry = wp5.status_summary(
+            brl_dir, currency="BRL")["vaults"]["BRL"]
+        self.assertIn("live-btc-brl-spot-median",
+                      entry["p0_price_source"])
+        self.assertIn("record-funding --currency BRL",
+                      entry["next_step"])
+        # Stand-in for record-funding + confirm-funding, as in
+        # the USD complete tests.
+        state = json.loads((brl_dir / "state.json").read_text())
+        state["vaults"]["BRL"]["status"] = "funding-confirmed"
+        (brl_dir / "state.json").write_text(json.dumps(state))
+        result = wp5.complete(brl_dir, currency="BRL",
+                              p1_cents=51_120_000,
+                              oracle_secret=ORACLE_SECRET)
+        self.assertEqual(result["payout"]["step"], 99)
+        self.assertEqual(result["payout"]["price_cents"],
+                         51_043_500)
+        self.assertEqual(result["payout"]["user_sats"], 19_660)
+        self.assertEqual(result["payout"]["hp_sats"], 19_462)
+        self.assertEqual(int(result["cet"]["user_sats"]), 19_660)
+        self.assertEqual(int(result["cet"]["hp_sats"]), 19_262)
+        state = json.loads((brl_dir / "state.json").read_text())
+        self.assertIn(
+            "ptax-derived-fix",
+            state["vaults"]["BRL"]["settlement_price_source"])
+
+    def test_rust_setup_refuses_unknown_currency(self):
+        # The Rust currency parser widened to brl and no
+        # further: an unknown code still refuses by name
+        # before any file is read or written.
+        import subprocess
+        # setup loads the party secret files before it parses
+        # the currency into terms, so give it real throwaway
+        # ones (0600, outside the repo) to reach that refusal.
+        secrets = []
+        for name, byte in (("jpy-user.key", 1), ("jpy-hp.key", 2)):
+            path = Path(self.tmp.name) / name
+            path.write_text(f"{byte:064x}\n")
+            os.chmod(path, 0o600)
+            secrets.append(str(path))
+        proc = subprocess.run(
+            [str(wp5.RUST_BIN), "setup", "jpy", "1", "1", "1",
+             secrets[0], secrets[1], "x", "x", "1", "1", "1", "1",
+             "x", "x", "x", "x", "x"],
+            capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("unknown currency jpy (usd|eur|brl)",
+                      proc.stderr)
 
     def test_setup_verifies_utxos_on_chain_and_discard_recovers(self):
         # The UTXO spec is operator-asserted and every later gate

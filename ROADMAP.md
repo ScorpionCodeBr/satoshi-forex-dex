@@ -152,9 +152,25 @@
   2026-12-17, which is not a guarantee they stay as
   verified (the Bitso removal is the proof), and
   counting venue names does not by itself verify
-  operator independence. Still pending, honestly: the
-  Signet SATBRL vault; the lifecycle ledger remains
-  dry-run only. PTAX side decided
+  operator independence. Signet SATBRL vault path prepared
+  offline 2026-12-17 (`prototype/wp5.py` +
+  `wp5_setup`): BRL joins the scaled-mint caps at the
+  prototype scale (R$ 100 mint at the R$ 511,200 design
+  rate = 19,561 sats/side), `plan` takes an optional BRL
+  leg priced at the live spot median and reports the exact
+  per-wallet shortfall against the funded USD/EUR wallets
+  (11,061 sats at the design rates -- the BRL cap was not
+  in the faucet sizing), every `wp5.py` subcommand and the
+  Rust `wp5_setup` currency parser accept BRL as a
+  separate vault (the WP5 pair gate still requires one
+  SATUSD + one SATEUR and refuses a BRL leg), and the
+  setup/complete records label the section 3.5 price
+  sources (P0 live spot median, P1 PTAX-derived fix,
+  operator-supplied -- this driver verifies neither feed).
+  Still pending, honestly: actually funding and
+  broadcasting a SATBRL vault on Signet (faucet coins plus
+  the operator steps; no SATBRL vault has run on Signet),
+  and the lifecycle ledger remains dry-run only. PTAX side decided
   2026-12-17 (DECISIONS.md §20, internal council): the leg
   binds to the exact midpoint of the PTAX buy and sell
   sides -- both required and named separately, a missing

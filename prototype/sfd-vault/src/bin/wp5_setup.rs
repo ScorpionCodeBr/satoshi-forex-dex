@@ -3,6 +3,8 @@
 //! pre-broadcast setup -- funding PSBT, pre-signed CET grid, signed
 //! refund -- from party secret files and an oracle announcement, and
 //! completes a CET once the oracle reveals its attestation secret.
+//! A SATBRL vault (Phase 2) builds through the same modes with
+//! currency `brl`; it is a separate vault, not a WP5 pair leg.
 //! It broadcasts nothing and touches no network; the Python driver
 //! (`prototype/wp5.py`) owns prices, announcements, wallet signing,
 //! and broadcast. Signet only; never mainnet, never real funds.
@@ -10,7 +12,7 @@
 //! Usage:
 //!   wp5_setup keygen <secret-file>
 //!   wp5_setup pubkey <secret-file>
-//!   wp5_setup setup <usd|eur> <p0_cents> <mint_cents> <created_at>
+//!   wp5_setup setup <usd|eur|brl> <p0_cents> <mint_cents> <created_at>
 //!       <user-secret-file> <hp-secret-file>
 //!       <oracle-pubkey33-hex> <oracle-nonce-pubkey33-hex>
 //!       <cet-fee-sats> <refund-locktime> <refund-fee-each-sats>
@@ -19,17 +21,17 @@
 //!       <hp-utxo txid:vout:value_sats:script_hex>
 //!       <user-change-script-hex> <hp-change-script-hex>
 //!       <setup-out-file>
-//!   wp5_setup verify-funding <usd|eur> <p0_cents> <mint_cents>
+//!   wp5_setup verify-funding <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
 //!       <funding-fee-each-sats>
 //!       <user-utxo txid:vout:value_sats:script_hex>
 //!       <hp-utxo txid:vout:value_sats:script_hex>
 //!       <user-change-script-hex> <hp-change-script-hex>
 //!       <finalized-tx-hex>
-//!   wp5_setup complete <usd|eur> <p0_cents> <mint_cents>
+//!   wp5_setup complete <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
 //!       <setup-file> <step>   (attestation secret hex on stdin)
-//!   wp5_setup roll-setup <usd|eur> <p0_cents> <mint_cents>
+//!   wp5_setup roll-setup <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-secret-file> <hp-secret-file>
 //!       <oracle-pubkey33-hex> <oracle-nonce-pubkey33-hex>
 //!       <cet-fee-sats> <step> <cet-txid>
@@ -40,7 +42,7 @@
 //!       plus the exact HP top-up into the reopened vault, whose
 //!       CET grid + refund are pre-signed under a fresh oracle
 //!       announcement before the roll is broadcast)
-//!   wp5_setup roll-withdraw-setup <usd|eur> <p0_cents> <mint_cents>
+//!   wp5_setup roll-withdraw-setup <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-secret-file> <hp-secret-file>
 //!       <oracle-pubkey33-hex> <oracle-nonce-pubkey33-hex>
 //!       <cet-fee-sats> <step> <cet-txid>
@@ -133,10 +135,15 @@ fn parse_pubkey33(s: &str, what: &str) -> PublicKey {
 }
 
 fn currency(s: &str) -> Currency {
+    // BRL is a separate SATBRL vault on the same pre-broadcast
+    // path (Phase 2, WHITEPAPER.md section 3.5), never a WP5
+    // pair leg: the library pair gate still requires exactly
+    // one SATUSD + one SATEUR and refuses a BRL leg by name.
     match s {
         "usd" => Currency::Usd,
         "eur" => Currency::Eur,
-        other => fail(&format!("unknown currency {other} (usd|eur)")),
+        "brl" => Currency::Brl,
+        other => fail(&format!("unknown currency {other} (usd|eur|brl)")),
     }
 }
 
@@ -243,7 +250,7 @@ fn main() {
         "setup" => {
             if args.len() != 18 {
                 fail(
-                    "usage: wp5_setup setup <usd|eur> <p0> <mint> <created_at> \
+                    "usage: wp5_setup setup <usd|eur|brl> <p0> <mint> <created_at> \
                       <user-secret> <hp-secret> <oracle-pk> <nonce-pk> <cet-fee> \
                       <refund-locktime> <refund-fee-each> <funding-fee-each> \
                       <user-utxo> <hp-utxo> <user-change-script> <hp-change-script> \
@@ -379,7 +386,7 @@ fn main() {
         "verify-funding" => {
             if args.len() != 13 {
                 fail(
-                    "usage: wp5_setup verify-funding <usd|eur> <p0> <mint> \
+                    "usage: wp5_setup verify-funding <usd|eur|brl> <p0> <mint> \
                       <created_at> <user-pk> <hp-pk> <funding-fee-each> \
                       <user-utxo> <hp-utxo> <user-change-script> \
                       <hp-change-script> <finalized-tx-hex>",
@@ -423,7 +430,7 @@ fn main() {
         "complete" => {
             if args.len() != 9 {
                 fail(
-                    "usage: wp5_setup complete <usd|eur> <p0> <mint> <created_at> \
+                    "usage: wp5_setup complete <usd|eur|brl> <p0> <mint> <created_at> \
                       <user-pk> <hp-pk> <setup-file> <step>  (secret hex on stdin)",
                 );
             }
@@ -485,7 +492,7 @@ fn main() {
             let withdrawal = args[0] == "roll-withdraw-setup";
             if args.len() != if withdrawal { 17 } else { 18 } {
                 fail(
-                    "usage: wp5_setup roll-setup|roll-withdraw-setup <usd|eur> <p0> \
+                    "usage: wp5_setup roll-setup|roll-withdraw-setup <usd|eur|brl> <p0> \
                       <mint> <created_at> <user-secret> <hp-secret> <oracle-pk> \
                       <nonce-pk> <cet-fee> <step> <cet-txid> [<topup-utxo>] \
                       <reopened-created-at> <roll-fee> <refund-locktime> \
@@ -696,5 +703,37 @@ fn main() {
             println!("cet_count={}", presigned.len());
         }
         other => fail(&format!("unknown command {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn currency_parses_brl_as_a_separate_satbrl_vault() {
+        assert_eq!(currency("usd"), Currency::Usd);
+        assert_eq!(currency("eur"), Currency::Eur);
+        assert_eq!(currency("brl"), Currency::Brl);
+        // Design-rate SATBRL terms at the wp5.py prototype scale:
+        // R$ 100 mint (10,000 centavos) at BTC/BRL R$ 511,200
+        // (51,120,000 centavos) locks floor(10,000 * 1e8 /
+        // 51,120,000) = floor(19,561.81...) = 19,561 sats per
+        // side, the COLLATERAL_CAP_SATS["BRL"] literal pinned in
+        // prototype/tests/test_wp5.py.
+        let user_sk = SecretKey::from_byte_array([1u8; 32]).expect("valid secret");
+        let hp_sk = SecretKey::from_byte_array([2u8; 32]).expect("valid secret");
+        let terms = VaultTerms::new(
+            pubkey(&user_sk).serialize(),
+            pubkey(&hp_sk).serialize(),
+            currency("brl"),
+            51_120_000,
+            10_000,
+            1_700_000_000,
+        )
+        .expect("design-rate SATBRL terms are valid");
+        assert_eq!(terms.currency, Currency::Brl);
+        assert_eq!(terms.collateral_sats, 19_561);
+        assert_eq!(terms.total_sats(), 39_122);
     }
 }
