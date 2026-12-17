@@ -79,7 +79,7 @@ def check_quadrature(case, section, printed, exact):
     v = num(s)
     case.assertLessEqual(v, exact + 0.51 * 10 ** -dec + 1e-9,
                          f"{section}: printed {s} above exact {exact}")
-    case.assertGreaterEqual(v, 0.93 * exact - 0.51 * 10 ** -dec - 1.0,
+    case.assertGreaterEqual(v, 0.93 * exact - 0.51 * 10 ** -dec,
                             f"{section}: printed {s} vs exact {exact}")
     COUNTS[section] = COUNTS.get(section, 0) + 1
 
@@ -793,6 +793,15 @@ class Output(unittest.TestCase):
                                  s)[1], fix * Fraction(1005, 1000))
         self.assertIn("halts []", s)          # exactly +0.5% does not halt
         self.assertIn("1 halt (cross divergence)", s)
+
+    def test_98_quadrature_floor_has_teeth_at_percent_scale(self):
+        # Regression (B9 review): the floor once carried an absolute
+        # -1.0, which made it negative -- toothless -- for every
+        # LVR row whose exact value is under ~1.07 (% of TVL rows
+        # run ~0.3). A printed tenth of the exact integral must fail.
+        with self.assertRaises(AssertionError):
+            check_quadrature(self, "regression", "0.032", 0.3223)
+        COUNTS.pop("regression", None)
 
     def test_99_coverage_counts(self):
         # Filled from the run itself; asserted so coverage cannot
