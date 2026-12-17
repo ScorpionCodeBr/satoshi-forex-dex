@@ -48,13 +48,15 @@ class TestInsurancePropertiesReducedGrid(unittest.TestCase):
             "roll_fee_dust_floor", "roll_fee_monotonic_collateral",
             "roll_fee_splitting_bounds",
             "roll_fee_annual_charges_bounded",
+            "roll_fee_rolling_window_cap_52",
             "stability_fee_floor", "stability_fee_zero_cases",
             "stability_fee_monotonic_elapsed",
             "stability_fee_monotonic_collateral",
             "stability_fee_monotonic_rate",
             "stability_fee_annual_apy",
             "stability_fee_whitepaper_example",
-            "stability_fee_splitting_bounds",
+            "stability_accumulator_split_exact",
+            "stability_hourly_accrual_loss_zero",
             "gap_owed_ceiling", "gap_owed_covers_face",
             "gap_deductible_floor_50bp",
             "gap_shortfall_conservation", "gap_shortfall_bounds",
@@ -111,10 +113,10 @@ class TestInsurancePropertiesReducedGrid(unittest.TestCase):
         # gain is at most 1 sat on the grid.
         self.assertLessEqual(
             worst_max["haircut_splitting_gain_sats"][0], 1)
-        # A 365-day window holds at most 53 weekly roll charges
-        # (both endpoints); the long-run rate is 365/7 per year.
+        # Literal ceiling (audit P4): at most 52 roll charges
+        # in the first year / any rolling 365-day window.
         self.assertLessEqual(worst_max["roll_fee_annual_charges"][0],
-                             53)
+                             52)
 
 
 class TestHandComputedVectors(unittest.TestCase):
@@ -228,37 +230,41 @@ class TestMeasuredFindings(unittest.TestCase):
         self.assertEqual(shortfall, 2)
         self.assertEqual(coll + ded + shortfall, owed)
 
-    def test_hourly_accrual_floors_small_vault_to_zero(self):
-        # Accruing hourly at 3% on 100,000 sats of collateral:
-        # each hour's exact fee is 0.034 sats, floored to 0, so
-        # a year of hourly accrual collects 0 where one annual
-        # accrual collects 3,000 sats. Accrual cadence is a
-        # flooring decision for small vaults (threshold for a
-        # 1-sat hourly fee at 3% is ~292,000 sats collateral).
-        self.assertEqual(
-            insurance.stability_fee_sats(100_000, 300, 3_600), 0)
+    def test_hourly_accrual_small_vault_accumulates_exactly(self):
+        # Audit P2/G2 fixed: hourly accrual at 3% on 100,000
+        # sats (exact 0.034 sats/hour, floored to 0 per piece
+        # pre-fix) now accumulates the exact remainder, so a
+        # year of hourly accrual collects the same 3,000 sats
+        # as one annual accrual.
+        remainder, total = 0, 0
+        for _ in range(8_760):
+            amount, remainder = insurance.stability_accrual(
+                100_000, 300, 3_600, remainder)
+            total += amount
+        self.assertEqual(total, 3_000)
         self.assertEqual(
             insurance.stability_fee_sats(100_000, 300, YEAR), 3_000)
 
-    def test_weekly_roll_fee_53_charges_in_first_year(self):
-        # DECISIONS.md section 5 states a 52 bps/year ceiling;
-        # measured, a lineage charged at t=0 and then every
-        # 7 days is charged 53 times inside the first 365-day
-        # window (t = 0..364 days, both endpoints), i.e. 53 bps
-        # of a constant collateral in year one, settling to the
-        # long-run 365/7 = 52.14 charges/year thereafter.
+    def test_weekly_roll_fee_52_charges_in_first_year(self):
+        # Audit P4 fixed: DECISIONS.md section 5's 52 bps/year
+        # ceiling is literal -- a lineage charged at t=0 and
+        # then every 7 days is charged 52 times in year one
+        # (the t=364d charge is inside the rolling window and
+        # free), i.e. exactly 52 bps of constant collateral.
         coll = 100_000_000
-        last, charges, total = None, 0, 0
+        last, charges, total, history = None, 0, 0, []
         t = 0
         while t < YEAR:
-            fee = insurance.roll_fee_sats(coll, last, t)
+            fee = insurance.roll_fee_sats(
+                coll, last, t, charge_history=history)
             if fee:
                 charges += 1
                 total += fee
                 last = t
+                history.append(t)
             t += 3_600
-        self.assertEqual(charges, 53)
-        self.assertEqual(total * 10_000 // coll, 53)
+        self.assertEqual(charges, 52)
+        self.assertEqual(total * 10_000 // coll, 52)
 
 
 if __name__ == "__main__":

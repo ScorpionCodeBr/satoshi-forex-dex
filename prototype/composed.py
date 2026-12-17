@@ -3600,9 +3600,10 @@ class ComposedKeeper:
                 f"checkpoint {state['checkpoint']} for input "
                 f"vault {vault_id!r}")
         return state["payable_sats"] + \
-            insurance.stability_fee_sats(
+            insurance.stability_accrual(
                 state["collateral_sats_per_side"], rate_bps,
-                now - state["checkpoint"])
+                now - state["checkpoint"],
+                state.get("payable_remainder_num", 0))[0]
 
     def _backstop_leg(self, kind, vault_id, rnd, *,
                       stress_fired, breaker_active, now,
@@ -4093,12 +4094,15 @@ class ComposedKeeper:
                     "collateral_sats_per_side":
                         sub["collateral_sats_per_side"],
                     "checkpoint": sub["created_at"],
-                    "payable_sats": 0}
+                    "payable_sats": 0,
+                    "payable_remainder_num": 0}
             elif sub["kind"] == "accrual":
                 state = tracked[sub["vault_id"]]
                 state["checkpoint"] = sub["checkpoint_after"]
                 state["payable_sats"] = \
                     sub["payable_after_sats"]
+                state["payable_remainder_num"] = sub.get(
+                    "payable_remainder_after_num", 0)
             elif sub["kind"] == "redeem":
                 tracked[sub["vault_id"]]["status"] = "settled"
                 tracked[sub["vault_id"]]["payable_sats"] = 0
@@ -4114,7 +4118,9 @@ class ComposedKeeper:
                     "collateral_sats_per_side":
                         sub["new_collateral_sats_per_side"],
                     "checkpoint": sub["checkpoint_after"],
-                    "payable_sats": sub["payable_carried_sats"]}
+                    "payable_sats": sub["payable_carried_sats"],
+                    "payable_remainder_num": sub.get(
+                        "payable_remainder_carried_num", 0)}
         for sub in slices["autoroll"]:
             if sub["kind"] == "watch":
                 watched.add(sub["vault_id"])
@@ -5031,10 +5037,11 @@ class ComposedKeeper:
         # None the backstop refused before fundability,
         # which the re-quote below reproduces.
         payable = state["payable_sats"] + \
-            insurance.stability_fee_sats(
+            insurance.stability_accrual(
                 state["collateral_sats_per_side"],
                 entry["rate_bps"],
-                entry["now"] - state["checkpoint"])
+                entry["now"] - state["checkpoint"],
+                state.get("payable_remainder_num", 0))[0]
         if entry["stability_payable_sats"] is not None \
                 and entry["stability_payable_sats"] != payable:
             raise ComposedError(

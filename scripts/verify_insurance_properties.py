@@ -23,7 +23,11 @@ The oracle is the specification, not the implementation:
 - DECISIONS.md section 5: the roll fee is 1 bp of the successor
   collateral per side, floor-rounded with a 0-sat floor (dust
   vaults pay nothing, no minimum), charged at most once per
-  7 days per lineage (annualised ceiling 52 bps of notional).
+  7 days per lineage and at most 52 charges in any rolling
+  365-day window (literal 52 bps/year ceiling; 2026-12-17
+  audit P4). The stability fee accumulates as an exact
+  rational per vault (sub-satoshi remainder carried), so
+  accrual cadence cannot floor it away (audit P2/G2).
 - DECISIONS.md section 12: in-kind cents (the insured
   currency's own token) count zero toward coverage and the 5%
   target and are never converted into sats; they are spent
@@ -218,29 +222,40 @@ def check_roll_fee(r, reduced):
                     f"a={a} b={b} fa+fb={fa + fb} fab={fab}")
             r.measure_max("roll_fee_splitting_loss_sats",
                           fab - fa - fb, f"a={a} b={b}")
-    # Annualised ceiling (section 5: 52 bps/year). Model the
-    # keeper's lineage rule -- the last-charged timestamp moves
-    # only when a positive fee is charged -- under attempts
-    # every hour for a year, at a collateral where the fee is
-    # exactly 1 bp. Charges are at least 7 days apart, so a
-    # 365-day window holds at most 53 of them (both endpoints
-    # of a 364-day span); the long-run rate is 365/7 = 52.14
-    # charges/year. Measured, with the count asserted.
+    # Annualised ceiling (section 5: literal 52 bps/year,
+    # audit P4). Model the keeper's lineage rule -- charge
+    # history recorded, last-charged moves only on a
+    # positive fee -- under attempts every hour for three
+    # years. No rolling (t-365d, t] window may hold more
+    # than 52 charges (pre-fix weekly charges at t=0..364d
+    # were 53 in the first year).
     coll = 100_000_000  # fee exactly 10,000 sats = 1 bp
     for attempt_step in (3_600, 86_400, WEEK):
         last = None
+        history = []
         charges = 0
         total = 0
         t = 0
-        while t < YEAR:
-            fee = insurance.roll_fee_sats(coll, last, t)
+        while t < 3 * YEAR:
+            fee = insurance.roll_fee_sats(
+                coll, last, t, charge_history=history)
             if fee:
                 charges += 1
                 total += fee
                 last = t
+                history.append(t)
+                in_window = sum(1 for c in history
+                                if t - YEAR < c <= t)
+                r.check("roll_fee_rolling_window_cap_52",
+                        in_window <= 52,
+                        f"step={attempt_step} t={t} "
+                        f"in_window={in_window}")
             t += attempt_step
-        r.check("roll_fee_annual_charges_bounded", charges <= 53,
-                f"step={attempt_step} charges={charges}")
+        first_year = sum(1 for c in history if c < YEAR)
+        r.check("roll_fee_annual_charges_bounded",
+                first_year <= 52,
+                f"step={attempt_step} charges={first_year}")
+        charges = first_year
         r.measure_max("roll_fee_annual_charges", charges,
                       f"attempt_step={attempt_step}s")
         r.measure_max("roll_fee_annual_bps",
@@ -324,38 +339,47 @@ def check_stability_fee(r, reduced):
             and abs(Fraction(fee * 10_000, SATS)
                     - Fraction(2466, 100)) < Fraction(1, 100),
             f"fee={fee} exact={exact}")
-    # Splitting an accrual interval never raises the total and
-    # loses less than 1 sat per split (floor subadditivity) --
-    # but splitting finely enough floors every piece to zero:
-    # measured below, not asserted away. Frequent accrual on a
-    # small vault collects nothing where one accrual collects.
+    # Splitting an accrual interval through the exact
+    # accumulator (audit P2/G2) equals the single interval
+    # EXACTLY, whole sats and remainder: cadence and vault
+    # fragmentation cannot floor the fee away.
     splits = [(86_400, 86_400), (3_600, 82_800), (1, YEAR - 1),
               (30 * 86_400, 60 * 86_400)]
     for coll in collaterals:
         for rate in (100, 300, 800):
             for t1, t2 in splits:
-                f1 = insurance.stability_fee_sats(coll, rate, t1)
-                f2 = insurance.stability_fee_sats(coll, rate, t2)
-                f12 = insurance.stability_fee_sats(coll, rate, t1 + t2)
-                r.check("stability_fee_splitting_bounds",
-                        f1 + f2 <= f12 <= f1 + f2 + 1,
+                f1, rem = insurance.stability_accrual(
+                    coll, rate, t1)
+                f2, rem2 = insurance.stability_accrual(
+                    coll, rate, t2, rem)
+                f12, rem12 = insurance.stability_accrual(
+                    coll, rate, t1 + t2)
+                r.check("stability_accumulator_split_exact",
+                        f1 + f2 == f12 and rem2 == rem12
+                        and 0 <= rem12
+                        < insurance.STABILITY_REMAINDER_DENOMINATOR,
                         f"coll={coll} rate={rate} t=({t1},{t2}) "
                         f"f1+f2={f1 + f2} f12={f12}")
-    # Measured finding: hourly accrual for a year vs one annual
-    # accrual, by collateral size at the 3% default. Below a
-    # collateral threshold each hourly piece floors to 0 and
-    # the whole year's fee is lost to flooring.
-    for coll in (10_000, 100_000, 1_000_000, 10_000_000, SATS):
-        hourly = insurance.stability_fee_sats(coll, 300, 3_600)
-        annual = insurance.stability_fee_sats(coll, 300, YEAR)
-        lost = annual - 8_760 * hourly
+    # Hourly accrual for a year through the accumulator vs
+    # one annual accrual: zero loss at every collateral,
+    # including dust vaults that floored to 0 pre-fix.
+    for coll in (10_000, 100_000, 111_111, 1_000_000,
+                 10_000_000, SATS):
+        remainder = 0
+        hourly_total = 0
+        for _ in range(8_760):
+            amount, remainder = insurance.stability_accrual(
+                coll, 300, 3_600, remainder)
+            hourly_total += amount
+        annual, annual_remainder = insurance.stability_accrual(
+            coll, 300, YEAR)
+        lost = annual - hourly_total
+        r.check("stability_hourly_accrual_loss_zero",
+                lost == 0 and remainder == annual_remainder,
+                f"coll={coll} hourly_total={hourly_total} "
+                f"annual={annual}")
         r.measure_max("stability_hourly_accrual_loss_sats", lost,
-                      f"coll={coll} hourly={hourly} annual={annual}")
-        if annual > 0:
-            r.measure_max("stability_hourly_accrual_loss_frac",
-                          Fraction(lost, annual),
-                          f"coll={coll} hourly={hourly} "
-                          f"annual={annual}")
+                      f"coll={coll} annual={annual}")
 
 
 # Gap grid: burned face and attested price around realistic

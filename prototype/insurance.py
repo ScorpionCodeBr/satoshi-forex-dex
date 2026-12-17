@@ -91,9 +91,13 @@
 #   paid by the user side, split floor-50% to that
 #   currency's insurance fund and the remainder to the
 #   keeper that executed the roll (keeper_claimable).
-#   Charged at most once per 7 days per vault lineage, so
+#   Charged at most once per 7 days per vault lineage and
+#   at most 52 times in any rolling 365-day window
+#   (now-365d, now] (2026-12-17 audit P4: the 7-day rule
+#   alone allowed 53 charges in the first 365 days), so
 #   early rolls inside the interval are free and the
-#   annualised ceiling is 52 bps of notional; the floor is
+#   annualised ceiling is a literal 52 bps of notional;
+#   the floor is
 #   0 sats (floor rounding, dust vaults pay nothing, no
 #   minimum). It is NOT the would-be redeem+mint legs the
 #   engine records (10+10 bps per roll would cost the
@@ -114,9 +118,20 @@
 #   conservation. A rejected booking routes nothing.
 # - accrue(vault_id, now, rate_bps=300) charges stability
 #   on an open vault for the elapsed seconds since its last
-#   accrual checkpoint (initially the vault's created_at):
-#   floor(collateral_sats_per_side * rate_bps * elapsed /
-#   (10000 * 365 * 86400)) -- on the user-side collateral
+#   accrual checkpoint (initially the vault's created_at).
+#   The exact fee collateral * rate_bps * elapsed /
+#   (10000 * 365 * 86400) is accumulated per vault as an
+#   exact rational: whole sats move to the payable and the
+#   sub-satoshi remainder (numerator over
+#   STABILITY_REMAINDER_DENOMINATOR, journaled on every
+#   accrual and carried across rolls) stays for the next
+#   accrual, so accrual cadence cannot change the fee and
+#   splitting into dust vaults cannot floor it away
+#   (2026-12-17 audit P2/G2; pre-fix hourly accrual floored
+#   to 0 forever below ~292,000 sats at 3% APY). Only the
+#   final sub-satoshi remainder at redeem/gap settlement
+#   (< 1 sat once per vault lifetime) is uncollectible in
+#   whole sats. The fee is on the user-side collateral
 #   value at P0, matching the section 7 example (EUR 10,000
 #   over 30 days at 3% is EUR 24.66). Accrual only increases
 #   the vault's stability payable: the fund and the HP are
@@ -637,7 +652,12 @@ STABILITY_DEFAULT_BPS = 300      # 3% APY default
 ROLL_FEE_BPS = 1                 # 0.01% of successor collateral
 ROLL_FEE_FUND_PERCENT = 50       # remainder: executing keeper
 ROLL_FEE_MIN_INTERVAL_SECONDS = 604_800  # at most 1 charge / 7d
+ROLL_FEE_MAX_CHARGES_PER_YEAR = 52  # rolling 365d window cap
 SECONDS_PER_YEAR = 365 * 86_400
+# Exact sub-satoshi stability remainder denominator: the
+# remainder numerator is kept in [0, denominator), so the
+# carried fraction is remainder_num / denominator sats.
+STABILITY_REMAINDER_DENOMINATOR = 10_000 * SECONDS_PER_YEAR
 # DECISIONS.md section 19: holder first-loss deductible on
 # a gap-settlement peg shortfall, 50 bps of the sats owed
 # at the attested settlement price (floor-rounded).
@@ -654,7 +674,15 @@ _ACCRUAL_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                    "currency", "rate_bps", "checkpoint_before",
                    "checkpoint_after", "elapsed_seconds",
                    "collateral_sats_per_side", "amount_sats",
-                   "payable_after_sats", "entry_hash"}
+                   "payable_after_sats",
+                   "payable_remainder_before_num",
+                   "payable_remainder_after_num", "entry_hash"}
+# Pre-accumulator accrual entries carry no remainder and
+# floored each interval independently; only that exact
+# legacy shape loads without it (remainder restarts at 0).
+_LEGACY_ACCRUAL_FIELDS = _ACCRUAL_FIELDS - {
+    "payable_remainder_before_num",
+    "payable_remainder_after_num"}
 _REDEEM_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                   "currency", "engine_journal_seq",
                   "booking_seq", "fee_sats",
@@ -683,6 +711,8 @@ _ROLL_CARRY_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "keeper_claimable_balance_after",
                       "keeper_id",
                       "keeper_claimable_for_balance_after",
+                      "payable_remainder_carried_num",
+                      "roll_fee_charge_times_after",
                       "checkpoint_after", "entry_hash"}
 # Section 19 draw shapes. The current shape names only the
 # obligation reference (the gap_settlement journal seq);
@@ -786,6 +816,18 @@ _IDENTITY_FIELDS = {**_KEEPER_IDENTITY_FIELDS,
 _FIELDS = {kind: (fields, fields - _IDENTITY_FIELDS[kind])
            if kind in _IDENTITY_FIELDS else (fields,)
            for kind, fields in _FIELD_SETS.items()}
+_FIELDS["accrual"] = (_ACCRUAL_FIELDS, _LEGACY_ACCRUAL_FIELDS)
+# roll_carry: current shape, pre-accumulator shape (keeper
+# identity but no remainder/history), and the original
+# pre-attribution shape.
+_FIELDS["roll_carry"] = (
+    _ROLL_CARRY_FIELDS,
+    _ROLL_CARRY_FIELDS - {"payable_remainder_carried_num",
+                          "roll_fee_charge_times_after"},
+    _ROLL_CARRY_FIELDS - {"payable_remainder_carried_num",
+                          "roll_fee_charge_times_after",
+                          "keeper_id",
+                          "keeper_claimable_for_balance_after"})
 _FIELDS["draw"] = (_DRAW_FIELDS, _LEGACY_DRAW_FIELDS)
 _FIELDS["in_kind_draw"] = (_IN_KIND_DRAW_FIELDS,
                            _LEGACY_IN_KIND_DRAW_FIELDS)
@@ -830,28 +872,52 @@ def _is_int(value):
 
 
 def roll_fee_sats(new_collateral_sats_per_side,
-                  last_charged_at, now):
+                  last_charged_at, now, charge_history=()):
     """Protocol roll fee for one roll (DECISIONS.md sec. 5).
 
     1 bp of the successor collateral, floor-rounded (floor
-    0 sats), and 0 when this lineage was already charged
-    inside the last 7 days -- the ceiling that keeps
-    crisis-frequency early rolls from compounding the fee
-    past 52 bps/year. Pure function of recorded inputs so
+    0 sats), 0 when this lineage was already charged
+    inside the last 7 days, and 0 when it already has 52
+    charges in the rolling window (now-365d, now] -- the
+    literal 52 bps/year ceiling (audit P4: weekly charges
+    at t=0..364d would otherwise be 53 in the first year;
+    the charge at t=365d is allowed again as t=0 leaves
+    the window). charge_history is the lineage's recorded
+    charge timestamps. Pure function of recorded inputs so
     journal replay recomputes it exactly."""
     if last_charged_at is not None \
             and now - last_charged_at \
             < ROLL_FEE_MIN_INTERVAL_SECONDS:
         return 0
+    in_window = sum(1 for t in charge_history
+                    if now - SECONDS_PER_YEAR < t <= now)
+    if in_window >= ROLL_FEE_MAX_CHARGES_PER_YEAR:
+        return 0
     return (new_collateral_sats_per_side * ROLL_FEE_BPS
             // 10_000)
 
 
+def stability_accrual(collateral_sats_per_side, rate_bps,
+                      elapsed_seconds, remainder_num=0):
+    """(whole_sats, remainder_num_after) for one accrual
+    interval with the exact sub-satoshi accumulator
+    (header): the exact fee plus the carried remainder,
+    floored to whole sats, the new remainder kept exact.
+    Splitting an interval at any cadence therefore sums
+    to the single-interval result exactly."""
+    total = (collateral_sats_per_side * rate_bps
+             * elapsed_seconds + remainder_num)
+    return (total // STABILITY_REMAINDER_DENOMINATOR,
+            total % STABILITY_REMAINDER_DENOMINATOR)
+
+
 def stability_fee_sats(collateral_sats_per_side, rate_bps,
                        elapsed_seconds):
-    """Floor stability fee for one accrual interval (header)."""
-    return (collateral_sats_per_side * rate_bps * elapsed_seconds
-            // (10_000 * SECONDS_PER_YEAR))
+    """Whole sats of one interval from a zero remainder;
+    the keeper itself accrues through stability_accrual
+    so no sub-satoshi fraction is ever floored away."""
+    return stability_accrual(
+        collateral_sats_per_side, rate_bps, elapsed_seconds)[0]
 
 
 def gap_obligation_sats(burned_cents, p1_cents,
@@ -2003,11 +2069,13 @@ class InsuranceKeeper:
             "collateral_sats_per_side":
                 engine_entry["collateral_sats_per_side"],
             "checkpoint": engine_entry["created_at"],
-            "payable_sats": 0, "status": "open",
-            "last_roll_fee_at": None}
+            "payable_sats": 0, "payable_remainder_num": 0,
+            "status": "open", "last_roll_fee_at": None,
+            "roll_fee_charge_times": []}
         return entry
 
-    def _apply_accrual(self, vault_id, now, rate_bps):
+    def _apply_accrual(self, vault_id, now, rate_bps, *,
+                       legacy=False):
         state = self._vaults.get(vault_id) \
             if isinstance(vault_id, str) else None
         if state is None or state["status"] != "open":
@@ -2022,9 +2090,20 @@ class InsuranceKeeper:
                 f"{state['checkpoint']} for vault {vault_id!r}; "
                 "accrual does not run backwards")
         elapsed = now - state["checkpoint"]
-        amount = stability_fee_sats(
-            state["collateral_sats_per_side"], rate_bps, elapsed)
-        entry = self._append({
+        remainder_before = state.get("payable_remainder_num", 0)
+        if legacy:
+            # Pre-accumulator shape: each interval floored
+            # independently and the fraction was lost; the
+            # remainder restarts at 0 from here.
+            amount = stability_fee_sats(
+                state["collateral_sats_per_side"], rate_bps,
+                elapsed)
+            remainder_after = 0
+        else:
+            amount, remainder_after = stability_accrual(
+                state["collateral_sats_per_side"], rate_bps,
+                elapsed, remainder_before)
+        body = {
             "kind": "accrual", "vault_id": vault_id,
             "currency": state["currency"], "rate_bps": rate_bps,
             "checkpoint_before": state["checkpoint"],
@@ -2032,9 +2111,15 @@ class InsuranceKeeper:
             "collateral_sats_per_side":
                 state["collateral_sats_per_side"],
             "amount_sats": amount,
-            "payable_after_sats": state["payable_sats"] + amount})
+            "payable_after_sats": state["payable_sats"] + amount}
+        if not legacy:
+            body["payable_remainder_before_num"] = \
+                remainder_before
+            body["payable_remainder_after_num"] = remainder_after
+        entry = self._append(body)
         state["checkpoint"] = now
         state["payable_sats"] += amount
+        state["payable_remainder_num"] = remainder_after
         return entry
 
     def _apply_redeem(self, engine_entry, currency,
@@ -2100,6 +2185,7 @@ class InsuranceKeeper:
         entry = self._append(body)
         state["status"] = "settled"
         state["payable_sats"] = 0
+        state["payable_remainder_num"] = 0
         return entry
 
     def _apply_gap_settlement(self, engine_entry, currency):
@@ -2165,11 +2251,13 @@ class InsuranceKeeper:
         self._draw_cutover = True
         state["status"] = "gap_settled"
         state["payable_sats"] = 0
+        state["payable_remainder_num"] = 0
         return entry
 
     def _apply_roll_carry(self, engine_entry, currency,
                           keeper_id=None, *,
-                          record_keeper_id=True):
+                          record_keeper_id=True,
+                          legacy=False):
         self._require_keeper_id(keeper_id)
         vault_id = engine_entry["vault_id"]
         successor = engine_entry["successor_vault_id"]
@@ -2184,13 +2272,18 @@ class InsuranceKeeper:
                 f"successor vault {successor!r} is already "
                 "tracked; its payable was already carried")
         carried = state["payable_sats"]
+        carried_remainder = state.get(
+            "payable_remainder_num", 0)
+        charge_history = list(
+            state.get("roll_fee_charge_times", []))
         # Protocol roll fee (DECISIONS.md section 5): user
         # side pays, from its roll excess first, then as an
         # added top-up; split fund / executing keeper.
         fee = roll_fee_sats(
             engine_entry["new_collateral_sats_per_side"],
             state.get("last_roll_fee_at"),
-            engine_entry["created_at"])
+            engine_entry["created_at"],
+            charge_history=() if legacy else charge_history)
         fund = fee * ROLL_FEE_FUND_PERCENT // 100
         keeper_share = fee - fund
         balances = self._balances[currency]
@@ -2235,18 +2328,29 @@ class InsuranceKeeper:
             body["keeper_id"] = keeper_id
             body["keeper_claimable_for_balance_after"] = \
                 bucket["claimable_sats"]
+        charge_times_after = charge_history + (
+            [engine_entry["created_at"]] if fee else [])
+        if not legacy:
+            body["payable_remainder_carried_num"] = \
+                carried_remainder
+            body["roll_fee_charge_times_after"] = \
+                charge_times_after
         entry = self._append(body)
         last_charged = engine_entry["created_at"] if fee \
             else state.get("last_roll_fee_at")
         state["status"] = "rolled"
         state["payable_sats"] = 0
+        state["payable_remainder_num"] = 0
         self._vaults[successor] = {
             "currency": currency,
             "collateral_sats_per_side":
                 engine_entry["new_collateral_sats_per_side"],
             "checkpoint": engine_entry["created_at"],
-            "payable_sats": carried, "status": "open",
-            "last_roll_fee_at": last_charged}
+            "payable_sats": carried,
+            "payable_remainder_num": carried_remainder,
+            "status": "open",
+            "last_roll_fee_at": last_charged,
+            "roll_fee_charge_times": charge_times_after}
         return entry
 
     def _apply_in_kind_credit(self, currency, amount_cents):
@@ -2843,7 +2947,9 @@ class InsuranceKeeper:
         if kind == "accrual":
             rebuilt = self._apply_accrual(
                 entry["vault_id"], entry["checkpoint_after"],
-                entry["rate_bps"])
+                entry["rate_bps"],
+                legacy="payable_remainder_after_num"
+                not in entry)
         elif kind == "in_kind_credit":
             self._require_currency(entry["currency"])
             if not _is_int(entry["amount_cents"]) \
@@ -2947,7 +3053,9 @@ class InsuranceKeeper:
                 rebuilt = self._apply_roll_carry(
                     engine_entry, currency,
                     entry.get("keeper_id"),
-                    record_keeper_id="keeper_id" in entry)
+                    record_keeper_id="keeper_id" in entry,
+                    legacy="roll_fee_charge_times_after"
+                    not in entry)
         if rebuilt != entry:
             raise InsuranceError(
                 "journal entry does not recompute from the "

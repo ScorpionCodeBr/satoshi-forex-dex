@@ -298,14 +298,17 @@ class InsuranceTest(unittest.TestCase):
         second = split.accrue("vault-1", NOW + 30 * DAY)
         single, _ = minted_keeper()
         whole = single.accrue("vault-1", NOW + 30 * DAY)
-        # Each accrual floors independently, so splitting can
-        # only lose floor dust (< 1 sat per extra checkpoint),
-        # never gain.
+        # The exact sub-satoshi accumulator (audit P2/G2):
+        # splitting equals the single accrual exactly,
+        # whole sats and remainder -- cadence loses nothing.
         self.assertEqual(first["amount_sats"]
                          + second["amount_sats"],
                          split.payable_sats("vault-1"))
-        self.assertIn(whole["amount_sats"]
-                      - split.payable_sats("vault-1"), (0, 1))
+        self.assertEqual(whole["amount_sats"],
+                         split.payable_sats("vault-1"))
+        self.assertEqual(
+            second["payable_remainder_after_num"],
+            whole["payable_remainder_after_num"])
         self.assertEqual(second["checkpoint_before"], NOW + 15 * DAY)
         self.assertEqual(second["elapsed_seconds"], 15 * DAY)
 
