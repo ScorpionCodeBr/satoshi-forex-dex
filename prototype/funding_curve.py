@@ -129,3 +129,24 @@ def mint_paused_at_funding_cap(utilisation_bps):
             or isinstance(utilisation_bps, bool):
         raise ValueError("utilisation_bps must be int")
     return utilisation_bps > 10_000
+
+
+def signed_divergence_bps(twap_cents, spot_cents):
+    """(1 - spot/TWAP) in bp, truncated toward zero, integers only.
+
+    Positive when spot crashed below the TWAP (the mint-side
+    arbitrage), negative in the mirror rally. Truncation toward
+    zero, not floor, so the sign never inflates the fee by a bp
+    the prices do not contain."""
+    for name, value in (("twap_cents", twap_cents),
+                        ("spot_cents", spot_cents)):
+        if not isinstance(value, int) or isinstance(value, bool) \
+                or value <= 0:
+            raise ValueError(f"{name} must be a positive int")
+    numerator = (twap_cents - spot_cents) * 10_000
+    return numerator // twap_cents if numerator >= 0 \
+        else -((-numerator) // twap_cents)
+
+
+# DECISIONS.md 21: mint pauses while |divergence| exceeds 10%.
+DIVERGENCE_MINT_PAUSE_BPS = 1_000

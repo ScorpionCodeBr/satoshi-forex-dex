@@ -2139,9 +2139,8 @@ class TierOperator:
             raise TierOperatorError(
                 "round already carries a signature; refusing "
                 "to re-sign")
-        fields = (attestation_v2.ROUND_V2_FIELDS - {"signature"},
-                  attestation_v2.ROUND_V2_FIELDS_BRL
-                  - {"signature"})
+        fields = tuple(shape - {"signature"} for shape in
+                       attestation_v2.ROUND_V2_FIELD_SETS)
         if set(unsigned_round) not in fields:
             raise TierOperatorError(
                 "round fields are not the v2 writer's (or that "
