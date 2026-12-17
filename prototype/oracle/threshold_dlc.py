@@ -431,28 +431,16 @@ def announcement_signing_bytes(announcement):
     return ANNOUNCEMENT_SIGNING_DOMAIN + canonical
 
 
-def sign_announcement(event, signer_ids):
-    """FROST-sign one tier event's announcement with its key shares.
+def _frost_sign_tier(event, signer_ids, message, label):
+    """FROST-aggregate one message under a tier's key shares.
 
-    Fresh signing nonces only: the event nonce shares are not
-    touched and stay unburned for the one attestation. Refuses
-    below-threshold or malformed signer sets before any session is
-    opened, a tampered announcement whose oracle_pubkey is not
-    this event's tier key, signing after any participant has
-    attested (the announcement precedes funding; after attestation
-    it certifies nothing), a signature share that fails per-share
+    Fresh signing nonces only -- the event nonce shares are never
+    touched. Refuses malformed or below-threshold signer sets
+    before any session is opened, a share that fails per-share
     verification (identifiable abort), and an aggregate whose R
-    collides with a pinned point (see the module header)."""
+    collides with a pinned point (R == event nonce would leak the
+    tier key against the attestation, R == tier key directly)."""
     announcement = event.announcement
-    message = announcement_signing_bytes(announcement)
-    if _even_compressed(event._key_shares[1].group_pubkey) \
-            != announcement["oracle_pubkey"]:
-        raise ThresholdDlcError(
-            "announcement oracle_pubkey is not this event's tier key")
-    if any(p.burned for p in event.participants.values()):
-        raise ThresholdDlcError(
-            "a participant already attested; announcement signing "
-            "is closed for this event")
     signer_ids = list(signer_ids)
     if len(set(signer_ids)) != len(signer_ids) or any(
             not isinstance(i, int) or isinstance(i, bool)
@@ -478,7 +466,7 @@ def sign_announcement(event, signer_ids):
                 event._key_shares[i].verification_share,
                 group_pubkey):
             raise ThresholdDlcError(
-                f"announcement signature share from signer {i} does "
+                f"{label} signature share from signer {i} does "
                 "not verify; identifiable abort, nothing aggregated")
     signature = frost.aggregate(message, commitments, shares,
                                 group_pubkey)
@@ -486,8 +474,74 @@ def sign_announcement(event, signer_ids):
                 for field in ("oracle_pubkey", "nonce_pubkey")}
     if signature[:32] in pinned_x:
         raise ThresholdDlcError(
-            "announcement signature R collides with a pinned point; "
+            f"{label} signature R collides with a pinned point; "
             "refusing to release it, retry with fresh sessions")
+    return signature
+
+
+def sign_tier_message(event, signer_ids, message):
+    """FROST-sign a non-announcement, non-CET message under a tier.
+
+    This is the v2 price round's signing path (threshold_round.py):
+    the same key shares, fresh signing nonces, per-share
+    verification and pinned-point R check as the announcement,
+    with the cross-protocol doors shut first. A message carrying
+    the announcement domain is refused (announcements sign only
+    through sign_announcement, with its burned-event rule), and a
+    bare 32-byte message is refused because the CET outcome
+    message is exactly a 32-byte digest -- a tier must never be
+    usable as a signing oracle for another protocol's bytes.
+    Callers sign domain-shaped bytes (the v2 round's canonical
+    JSON); what those bytes mean stays the caller's validation.
+    Signing after the event attestation is not refused here: the
+    FROST nonces are fresh and the R-collision check above is what
+    keeps the public attestation secret from combining with this
+    signature into the tier key."""
+    if not isinstance(message, (bytes, bytearray)) or not message:
+        raise ThresholdDlcError("message must be non-empty bytes")
+    message = bytes(message)
+    if message.startswith(ANNOUNCEMENT_SIGNING_DOMAIN):
+        raise ThresholdDlcError(
+            "announcement-domain bytes sign only through "
+            "sign_announcement")
+    if len(message) == 32:
+        raise ThresholdDlcError(
+            "a bare 32-byte message is the CET outcome shape; "
+            "refusing to be a cross-protocol signing oracle")
+    failures = verify_announcement(event.announcement)
+    if failures:
+        raise ThresholdDlcError(f"unusable announcement: {failures}")
+    if _even_compressed(event._key_shares[1].group_pubkey) \
+            != event.announcement["oracle_pubkey"]:
+        raise ThresholdDlcError(
+            "announcement oracle_pubkey is not this event's tier key")
+    return _frost_sign_tier(event, signer_ids, message, "tier")
+
+
+def sign_announcement(event, signer_ids):
+    """FROST-sign one tier event's announcement with its key shares.
+
+    Fresh signing nonces only: the event nonce shares are not
+    touched and stay unburned for the one attestation. Refuses
+    below-threshold or malformed signer sets before any session is
+    opened, a tampered announcement whose oracle_pubkey is not
+    this event's tier key, signing after any participant has
+    attested (the announcement precedes funding; after attestation
+    it certifies nothing), a signature share that fails per-share
+    verification (identifiable abort), and an aggregate whose R
+    collides with a pinned point (see the module header)."""
+    announcement = event.announcement
+    message = announcement_signing_bytes(announcement)
+    if _even_compressed(event._key_shares[1].group_pubkey) \
+            != announcement["oracle_pubkey"]:
+        raise ThresholdDlcError(
+            "announcement oracle_pubkey is not this event's tier key")
+    if any(p.burned for p in event.participants.values()):
+        raise ThresholdDlcError(
+            "a participant already attested; announcement signing "
+            "is closed for this event")
+    signature = _frost_sign_tier(event, signer_ids, message,
+                                 "announcement")
     signed = {"announcement": announcement,
               "announcement_signature": signature.hex()}
     failures = verify_signed_announcement(signed)
