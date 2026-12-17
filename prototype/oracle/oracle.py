@@ -39,10 +39,11 @@
 # leg failing the cross check returns the round unsigned with the
 # halt recorded. Without BRL inputs the round and its canonical
 # message are byte-identical to the Phase 1 shape. The leg is
-# caller-fed: no live PTAX/spot feed is wired here, which PTAX side
-# (buy/sell/midpoint) the micro value binds to stays undecided, and
+# caller-fed: no live PTAX/spot feed is wired here; the leg binds
+# to the exact midpoint of the PTAX buy and sell sides, both
+# required and named separately (DECISIONS.md section 20), and
 # the emulated engine consumes the field per transition
-# purpose (prototype/engine.py); lifecycle/Rust carry no BRL yet.
+# purpose (prototype/engine.py), as does the lifecycle ledger.
 #
 # Signet only. No mainnet, no token, no real funds. The oracle never
 # holds funds; it only attests prices. One operator key in Phase 1,
@@ -100,9 +101,11 @@ ROUND_FIELDS_BRL = ROUND_FIELDS | {"brl_leg"}
 # it; the verifier judges every subfield, not just the
 # signature over them.
 BRL_LEG_FIELDS = {
-    "kind", "btc_usd_cents", "ptax_usd_brl_micro", "ptax_date",
-    "settlement_btc_brl_cents", "mint_redeem_btc_brl_cents",
-    "cross_divergence_bps", "sources", "discarded",
+    "kind", "btc_usd_cents", "ptax_buy_usd_brl_micro",
+    "ptax_sell_usd_brl_micro", "ptax_midpoint_twice_micro",
+    "ptax_date", "settlement_btc_brl_cents",
+    "mint_redeem_btc_brl_cents", "cross_divergence_bps",
+    "sources", "discarded",
 }
 LEG_SOURCES = {
     "btc_usd_spot": BTC_SOURCES,
@@ -459,7 +462,8 @@ def _brl_leg_module():
 
 def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
                 btc_eur_spot_prices, eur_usd_prices, ecb_date, now=None,
-                ptax_usd_brl_micro=None, ptax_date=None,
+                ptax_buy_usd_brl_micro=None,
+                ptax_sell_usd_brl_micro=None, ptax_date=None,
                 btc_brl_spot_prices=None):
     """Build one unsigned oracle round; returns (round, halt_reasons).
 
@@ -469,8 +473,11 @@ def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
     1_080_000), divergence in bps rounded to 2 decimals.
 
     The SATBRL inputs are optional and all-or-nothing in effect:
-    supplying any of ptax_usd_brl_micro (PTAX USD/BRL in
-    micro-units, 5.68 = 5_680_000), ptax_date and
+    supplying any of ptax_buy_usd_brl_micro and
+    ptax_sell_usd_brl_micro (the two PTAX USD/BRL sides in
+    micro-units; the leg binds to their exact midpoint,
+    DECISIONS.md section 20 -- both sides required, a missing
+    or inverted pair halts by name), ptax_date and
     btc_brl_spot_prices (live BTC/BRL venue prices in BRL) asks
     for the BRL leg, built by brl_leg.build_brl_leg off this
     round's attested BTC/USD TWAP cents and carried as the
@@ -550,11 +557,14 @@ def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
             "eur_usd": eur_disc,
         },
     }
-    if ptax_usd_brl_micro is not None or ptax_date is not None \
+    if ptax_buy_usd_brl_micro is not None \
+            or ptax_sell_usd_brl_micro is not None \
+            or ptax_date is not None \
             or btc_brl_spot_prices is not None:
         leg, brl_halts = _brl_leg_module().build_brl_leg(
             btc_usd_cents=btc_usd_cents,
-            ptax_usd_brl_micro=ptax_usd_brl_micro,
+            ptax_buy_usd_brl_micro=ptax_buy_usd_brl_micro,
+            ptax_sell_usd_brl_micro=ptax_sell_usd_brl_micro,
             ptax_date=ptax_date,
             btc_brl_spot_prices=btc_brl_spot_prices,
             now=now)
@@ -629,10 +639,20 @@ def _brl_leg_failures(rnd):
         failures.append(
             "brl_leg btc_usd_cents does not match the round's "
             "btc_usd_twap_cents (leg priced off another BTC/USD)")
-    ptax_micro = leg.get("ptax_usd_brl_micro")
-    if not _is_positive_int(ptax_micro):
+    if "ptax_usd_brl_micro" in leg:
         failures.append(
-            "brl_leg ptax_usd_brl_micro is not a positive integer")
+            "brl_leg carries the legacy single ambiguous "
+            "ptax_usd_brl_micro (side unrecorded); the leg must "
+            "name both PTAX sides (DECISIONS.md section 20)")
+    ptax_buy = leg.get("ptax_buy_usd_brl_micro")
+    ptax_sell = leg.get("ptax_sell_usd_brl_micro")
+    pair_failure = brl._ptax_pair_failure(ptax_buy, ptax_sell)
+    if pair_failure:
+        failures.append(f"brl_leg {pair_failure}")
+    elif leg.get("ptax_midpoint_twice_micro") != ptax_buy + ptax_sell:
+        failures.append(
+            "brl_leg ptax_midpoint_twice_micro does not equal "
+            "buy + sell (midpoint not the pair's midpoint)")
     settlement_cents = leg.get("settlement_btc_brl_cents")
     if not _is_positive_int(settlement_cents):
         failures.append(
@@ -644,13 +664,13 @@ def _brl_leg_failures(rnd):
             "brl_leg mint_redeem_btc_brl_cents is not a positive "
             "integer")
     if _is_positive_int(leg_btc_cents) \
-            and _is_positive_int(ptax_micro) \
+            and pair_failure is None \
             and _is_positive_int(settlement_cents) \
             and settlement_cents != brl.derived_btc_brl_cents(
-                leg_btc_cents, ptax_micro):
+                leg_btc_cents, ptax_buy, ptax_sell):
         failures.append(
             "brl_leg settlement_btc_brl_cents does not recompute "
-            "from btc_usd_cents x ptax_usd_brl_micro")
+            "from btc_usd_cents x PTAX midpoint")
     signed_at = rnd.get("signed_at")
     if isinstance(signed_at, int) and not isinstance(signed_at, bool):
         ptax_failure = brl.ptax_reference_failure(

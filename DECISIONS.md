@@ -2566,3 +2566,162 @@ composed parity; existing draw call sites migrated to
 the reference-only flow or exact legacy history without
 weakening assertions). Emulation only: no token, no
 deployment, no real funds.
+
+## 20. PTAX side: the exact midpoint of buy and sell
+
+Decided 2026-12-17 by the internal council (risk,
+economics, implementation seats) under the delegated
+technical decision method of 2026-12-16. The question
+`prototype/oracle/brl_leg.py` left open since the SATBRL
+leg was prototyped: PTAX is published as two rates, buy
+and sell (WHITEPAPER.md section 3.5) -- which one does
+the settlement/roll fix bind to? **Carried 3-0.**
+Reversible by a later council with measurement, at the
+reopening gate below.
+
+**What the two sides are.** Under Resolution BCB 45/2020
+(arts. 1-4), each accredited dealer answers each of the
+four daily polls with a buy quote and a sell quote for
+the dollar in the interbank spot market (settlement
+D+2); the central bank drops the two highest and two
+lowest quotes on each side, averages the rest per poll,
+and publishes the day's PTAX buy and PTAX sell as the
+averages of the four polls. The buy side is the dealers'
+average price for buying dollars; the sell side is
+their average price for selling them. Neither is a price
+anyone transacts at in the vault: no dollars change
+hands at the fix, the user is owed a fixed BRL amount
+and the hedge provider takes the residual collateral.
+
+**Decision.** The leg binds to the **exact midpoint**
+of the PTAX buy and sell sides. Both sides are required
+inputs, named separately (`ptax_buy_usd_brl_micro`,
+`ptax_sell_usd_brl_micro`, micro-units); the settlement
+price is `btc_usd_cents x (buy + sell) / 2_000_000` in
+integers only, rounding half to even at the centavo --
+the midpoint itself is never rounded to a micro first,
+so an odd buy+sell sum prices as the exact half-micro
+midpoint it is. The leg carries both sides and
+`ptax_midpoint_twice_micro` (= buy + sell) and the
+verifier recomputes all three. A missing side, a
+non-positive or non-integer side, or an inverted pair
+(buy above sell -- a swapped or corrupted feed, not a
+dealer market) halts/refuses by name before any price
+is selected, booked or journaled. The pre-decision leg
+shape -- one `ptax_usd_brl_micro` whose side was never
+recorded -- refuses by name everywhere (selection,
+round verification, engine, lifecycle); it is never
+reinterpreted as buy, sell or midpoint. Mint/redeem is
+unchanged: live spot median between fixings (section
+3.5).
+
+**Measurement.** The section 3.5 average PTAX buy/sell
+gap is 0.012% (1.2 bps, July 2026), so either side alone
+sits about 0.6 bps from the midpoint. At the design
+rates with the pair straddling 5.68 at that gap -- buy
+5.679660, sell 5.680340, midpoint 5.68 exactly -- BTC/USD
+90,000 gives: buy-only fix R$ 511,169.40, midpoint fix
+R$ 511,200.00, sell-only fix R$ 511,230.60. For the
+section 3.5 R$ 10,000 vault the user's exact entitlement
+is 1,956,299 sats at the buy fix, 1,956,182 at the
+midpoint, 1,956,064 at the sell fix: choosing a side
+moves about 117 sats (about R$ 0.60, 0.60 bps of face)
+from one party to the other at every settle and every
+roll, in the same direction every time -- sell side to
+the hedge provider, buy side to the user. Small per
+event, but systematic, predictable and unearned: a rent
+for naming a side, compounding across weekly rolls and
+across supply. The midpoint pays it to nobody. It is
+also the centre the live-spot cross-check already
+compares against (a venue median is a mid-like price),
+so the 0.5% divergence halt stays centred instead of
+biased half a spread toward one side; and moving the
+midpoint a given distance through one poll side alone
+takes twice the quote distortion moving that side's own
+average the same distance would, on top of the trimming
+both sides already get. The NDF precedent does not
+choose a side for us: a cash-settled BRL contract names
+its PTAX side in its own terms, which is exactly the
+choice being made here, and a two-party vault with no
+dollar leg has no dealer side to inherit.
+
+**Votes.** 3-0.
+
+- **Risk.** Both sides required and inverted pairs
+  refused turns a swapped feed from a silently wrong
+  fix into a named halt. Legacy single-micro legs
+  refusing by name closes the ambiguity instead of
+  laundering it into a side nobody chose.
+- **Economics.** The half-spread is tiny and entirely
+  one-directional; neutrality is worth more than the
+  0.6 bps, because a known rent invites the party it
+  favours to defend it and the other to price it in.
+- **Implementation.** Exact integer midpoint with no
+  pre-rounding (odd sums are half-micro midpoints,
+  carried as `ptax_midpoint_twice_micro`) is the
+  smallest change that makes the fix recomputable from
+  named inputs in every consumer.
+
+**Rejected.**
+
+- **Sell side** (the side a BRL NDF term sheet often
+  names): pays the hedge provider ~0.6 bps at every
+  settle/roll for a dollar sale that never happens.
+- **Buy side**: the same rent, reversed, to the user.
+- **One side with the other as a sanity bound**: keeps
+  the rent and adds a second rule; the bound's only
+  real content -- inverted or absurd pairs -- is kept
+  as the inverted-pair refusal.
+- **Reinterpreting legacy legs as midpoint**: the old
+  value's side was never recorded; assuming it would
+  settle vaults on an ambiguity.
+
+**Risks and honest limits.** The midpoint is still a
+daily morning average nobody transacts at -- section
+3.5's lag, weekend-gap and single-publisher limits are
+unchanged, and the live-spot cross halt remains the
+guard, not a replacement fix. Inputs are still
+caller-supplied: no live PTAX feed is wired, so nothing
+here measures the real buy/sell gap distribution or
+proves a feed reports the sides unswapped beyond the
+inverted-pair refusal. No Signet SATBRL vault exists
+yet. Emulation/test design only: no token, no
+deployment, no real funds.
+
+**Reopening gate.** A wired live PTAX feed measuring a
+materially wider or systematically asymmetric gap, the
+central bank publishing a single PTAX rate, or an audit
+finding against midpoint settlement -- whichever first.
+
+**Implemented with the decision.**
+`prototype/oracle/brl_leg.py` (both sides required,
+exact integer midpoint, inverted/missing/malformed
+refusals, legacy-leg refusal in `select_price_cents`,
+settlement recomputation on selection),
+`prototype/oracle/oracle.py` and
+`prototype/oracle/attestation_v2.py` (builders take both
+named sides; the shared leg judge verifies both sides,
+the midpoint field and the recomputed fix, and refuses
+the legacy field), engine/lifecycle headers and refusal
+paths (a legacy or one-sided leg refuses before booking
+/ journaling through the same selection check),
+WHITEPAPER.md and WHITEPAPER.pt-BR.md section 3.5,
+ROADMAP.md Phase 2, the measurement in `simulate.py`
+with hand-literal asserts (buy-only R$ 511,169.40 /
+midpoint R$ 511,200.00 / sell-only R$ 511,230.60;
+missing-side and inverted-pair halts), and
+hand-computed tests (design pair straddling 5.68 so the
+R$ 511,200 literals stand, odd-sum half-micro midpoint
+51,120,004 centavos, missing/inverted/malformed sides,
+legacy-leg refusal in selection, round verification,
+engine and lifecycle). 52 BRL tests pass (2 new), the oracle suite passes from
+the repo root (349 tests), the prototype suite passes
+(766 tests), and `simulate.py` exits 0.
+
+**Sources.** Banco Central do Brasil, Resolution BCB
+45/2020, arts. 1-4 (PTAX buy/sell construction: dealer
+polls, per-side trimming, daily averages) -- text at
+https://www.normasbrasil.com.br/norma/resolucao-45-2020_404869.html
+(consulted 2026-12-17). Section 3.5's July 2026 average
+buy/sell gap (0.012%) is the whitepaper's researched
+figure, reused here, not re-measured.

@@ -75,7 +75,8 @@ def signed_round(now=NOW, btc_usd=90_000.0, live_brl=513_000.0,
     kwargs = {}
     if with_brl:
         kwargs = dict(
-            ptax_usd_brl_micro=5_680_000, ptax_date=ptax_date,
+            ptax_buy_usd_brl_micro=5_679_660,
+            ptax_sell_usd_brl_micro=5_680_340, ptax_date=ptax_date,
             btc_brl_spot_prices={"venue_a": live_brl - 100.0,
                                  "venue_b": live_brl,
                                  "venue_c": live_brl + 100.0})
@@ -297,6 +298,9 @@ class LifecycleBrlTest(unittest.TestCase):
         bool_price = copy.deepcopy(good)
         bool_price["brl_leg"]["mint_redeem_btc_brl_cents"] = True
         malformed.append(oracle.sign_round(bool_price, SECRET))
+        legacy = copy.deepcopy(good)
+        legacy["brl_leg"]["ptax_usd_brl_micro"] = 5_680_000
+        malformed.append(oracle.sign_round(legacy, SECRET))
         before = self.snapshot()
         for rnd in malformed:
             with self.assertRaises(lifecycle.LifecycleError):

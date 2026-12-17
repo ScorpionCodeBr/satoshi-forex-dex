@@ -4,6 +4,10 @@
 # the section 3.5 researched December 2026 design rates
 # (BTC/USD 90,000, USD/BRL 5.68, BTC/BRL R$ 511,200), not a
 # live quote and not the module's formula run backwards.
+# PTAX sides straddle the design rate at the section 3.5
+# average gap: buy 5.679660, sell 5.680340 (spread 0.000680
+# = 1.20 bps), midpoint 5.68 exactly (DECISIONS.md
+# section 20), so every R$ 511,200 literal below stands.
 
 import sys
 import unittest
@@ -19,11 +23,12 @@ NOW = 1_796_745_600
 
 def design_leg(**overrides):
     """Leg at the section 3.5 design rates: BTC/USD US$ 90,000
-    (9_000_000 cents), PTAX USD/BRL 5.68 (5_680_000 micro),
-    live BTC/BRL spot median R$ 511,200."""
+    (9_000_000 cents), PTAX buy 5.679660 / sell 5.680340
+    (midpoint 5.68), live BTC/BRL spot median R$ 511,200."""
     kwargs = dict(
         btc_usd_cents=9_000_000,
-        ptax_usd_brl_micro=5_680_000,
+        ptax_buy_usd_brl_micro=5_679_660,
+        ptax_sell_usd_brl_micro=5_680_340,
         ptax_date="2026-12-08",
         btc_brl_spot_prices={"venue_a": 511_000.0,
                              "venue_b": 511_200.0,
@@ -35,28 +40,63 @@ def design_leg(**overrides):
 
 class DerivedPriceTest(unittest.TestCase):
     def test_section_3_5_derivation_exact(self):
+        # Midpoint of buy 5.679660 / sell 5.680340 is 5.68;
         # 90,000 x 5.68 = 511,200 -> 51,120,000 centavos.
         self.assertEqual(
-            brl_leg.derived_btc_brl_cents(9_000_000, 5_680_000),
+            brl_leg.derived_btc_brl_cents(
+                9_000_000, 5_679_660, 5_680_340),
             51_120_000)
+        # Either side alone would move the fix by the
+        # half-spread: buy-only 90,000 x 5.679660 =
+        # R$ 511,169.40, sell-only 90,000 x 5.680340 =
+        # R$ 511,230.60 -- R$ 30.60 each way, 0.60 bps.
+        self.assertEqual(
+            brl_leg.derived_btc_brl_cents(
+                9_000_000, 5_679_660, 5_679_660),
+            51_116_940)
+        self.assertEqual(
+            brl_leg.derived_btc_brl_cents(
+                9_000_000, 5_680_340, 5_680_340),
+            51_123_060)
 
     def test_rounding_half_to_even_in_integers(self):
         # 1 x 1.50 = 1.5 centavos -> 2; 1 x 2.50 = 2.5 -> 2;
         # 3 x 1.50 = 4.5 -> 4 (half to even, no float).
-        self.assertEqual(brl_leg.derived_btc_brl_cents(1, 1_500_000), 2)
-        self.assertEqual(brl_leg.derived_btc_brl_cents(1, 2_500_000), 2)
-        self.assertEqual(brl_leg.derived_btc_brl_cents(3, 1_500_000), 4)
+        self.assertEqual(
+            brl_leg.derived_btc_brl_cents(1, 1_500_000, 1_500_000), 2)
+        self.assertEqual(
+            brl_leg.derived_btc_brl_cents(1, 2_500_000, 2_500_000), 2)
+        self.assertEqual(
+            brl_leg.derived_btc_brl_cents(3, 1_500_000, 1_500_000), 4)
         # 90,000.01 x 5.68 = 511,200.0568 -> 51,120,006 centavos.
         self.assertEqual(
-            brl_leg.derived_btc_brl_cents(9_000_001, 5_680_000),
+            brl_leg.derived_btc_brl_cents(
+                9_000_001, 5_679_660, 5_680_340),
             51_120_006)
+        # Odd buy+sell sum = exact half-micro midpoint, never
+        # pre-rounded: buy 5.679660 / sell 5.680341 midpoint
+        # 5.6800005; 90,000 x 5.6800005 = R$ 511,200.045 =
+        # 51,120,004.5 centavos -> half-to-even 51,120,004.
+        self.assertEqual(
+            brl_leg.derived_btc_brl_cents(
+                9_000_000, 5_679_660, 5_680_341),
+            51_120_004)
 
     def test_derived_refuses_malformed_inputs(self):
         for bad in (True, 0, -9_000_000, 9_000_000.0, "9000000", None):
             with self.assertRaises(ValueError):
-                brl_leg.derived_btc_brl_cents(bad, 5_680_000)
+                brl_leg.derived_btc_brl_cents(
+                    bad, 5_679_660, 5_680_340)
             with self.assertRaises(ValueError):
-                brl_leg.derived_btc_brl_cents(9_000_000, bad)
+                brl_leg.derived_btc_brl_cents(
+                    9_000_000, bad, 5_680_340)
+            with self.assertRaises(ValueError):
+                brl_leg.derived_btc_brl_cents(
+                    9_000_000, 5_679_660, bad)
+        # Inverted pair: buy above sell is not a dealer market.
+        with self.assertRaises(ValueError):
+            brl_leg.derived_btc_brl_cents(
+                9_000_000, 5_680_340, 5_679_660)
 
 
 class DesignLegTest(unittest.TestCase):
@@ -71,6 +111,10 @@ class DesignLegTest(unittest.TestCase):
                                            "venue_c"]})
         self.assertEqual(leg["discarded"], {"btc_brl_spot": []})
         self.assertEqual(leg["ptax_date"], "2026-12-08")
+        self.assertEqual(leg["ptax_buy_usd_brl_micro"], 5_679_660)
+        self.assertEqual(leg["ptax_sell_usd_brl_micro"], 5_680_340)
+        # Twice the midpoint in micro: 5,679,660 + 5,680,340.
+        self.assertEqual(leg["ptax_midpoint_twice_micro"], 11_360_000)
 
     def test_ptax_fixes_settlement_live_quote_moves_mint_redeem(self):
         # Live median R$ 512,000 vs PTAX-derived R$ 511,200:
@@ -132,7 +176,8 @@ class CrossDivergenceHaltTest(unittest.TestCase):
         # PTAX passed in units (5) instead of micro (5_680_000)
         # derives 45 centavos; the live cross-check halts it
         # rather than settling a vault at R$ 0.45.
-        leg, halts = design_leg(ptax_usd_brl_micro=5)
+        leg, halts = design_leg(ptax_buy_usd_brl_micro=5,
+                                ptax_sell_usd_brl_micro=5)
         self.assertEqual(leg["settlement_btc_brl_cents"], 45)
         self.assertTrue(any("cross divergence" in h for h in halts))
 
@@ -170,9 +215,63 @@ class PtaxFreshnessTest(unittest.TestCase):
             self.assertTrue(any("ptax" in h for h in halts), bad)
 
     def test_missing_ptax_leg_halts(self):
-        leg, halts = design_leg(ptax_usd_brl_micro=None)
+        # Each side missing halts by name; the midpoint is
+        # never silently replaced by the surviving side.
+        leg, halts = design_leg(ptax_buy_usd_brl_micro=None)
         self.assertIsNone(leg)
-        self.assertIn("ptax: PTAX reference leg missing", halts)
+        self.assertTrue(any("ptax_buy_usd_brl_micro missing" in h
+                            for h in halts), halts)
+        leg, halts = design_leg(ptax_sell_usd_brl_micro=None)
+        self.assertIsNone(leg)
+        self.assertTrue(any("ptax_sell_usd_brl_micro missing" in h
+                            for h in halts), halts)
+        leg, halts = design_leg(ptax_buy_usd_brl_micro=None,
+                                ptax_sell_usd_brl_micro=None)
+        self.assertIsNone(leg)
+        self.assertTrue(any("ptax_buy_usd_brl_micro missing" in h
+                            for h in halts), halts)
+
+    def test_inverted_or_malformed_ptax_pair_halts(self):
+        # Buy above sell: swapped/corrupted feed, refused.
+        leg, halts = design_leg(ptax_buy_usd_brl_micro=5_680_340,
+                                ptax_sell_usd_brl_micro=5_679_660)
+        self.assertIsNone(leg)
+        self.assertTrue(any("inverted pair" in h for h in halts),
+                        halts)
+        for field in ("ptax_buy_usd_brl_micro",
+                      "ptax_sell_usd_brl_micro"):
+            for bad in (True, 0, -5_680_000, 5.68, "5.68"):
+                leg, halts = design_leg(**{field: bad})
+                self.assertIsNone(leg, (field, bad))
+                self.assertTrue(any(field in h for h in halts),
+                                (field, bad, halts))
+
+    def test_legacy_single_micro_leg_refuses_selection(self):
+        # Pre-section-20 leg: one micro value, side unrecorded.
+        # Selection refuses by name instead of reinterpreting
+        # it as buy, sell or midpoint.
+        leg, halts = design_leg()
+        self.assertEqual(halts, [])
+        legacy = dict(leg)
+        del legacy["ptax_buy_usd_brl_micro"]
+        del legacy["ptax_sell_usd_brl_micro"]
+        del legacy["ptax_midpoint_twice_micro"]
+        legacy["ptax_usd_brl_micro"] = 5_680_000
+        for purpose in ("settlement", "roll", "mint", "redeem"):
+            with self.assertRaises(ValueError) as ctx:
+                brl_leg.select_price_cents(legacy, purpose)
+            self.assertIn("legacy", str(ctx.exception))
+        # A tampered midpoint field or inverted pair in a
+        # presented leg refuses the same way.
+        for mutate in (
+                lambda l: l.update(ptax_midpoint_twice_micro=11_360_002),
+                lambda l: l.update(ptax_buy_usd_brl_micro=5_680_340,
+                                   ptax_sell_usd_brl_micro=5_679_660),
+                lambda l: l.pop("ptax_sell_usd_brl_micro")):
+            bad = dict(leg)
+            mutate(bad)
+            with self.assertRaises(ValueError):
+                brl_leg.select_price_cents(bad, "settlement")
 
 
 class SpotSourceTest(unittest.TestCase):

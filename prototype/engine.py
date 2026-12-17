@@ -85,9 +85,10 @@
 # free-form name ("SATBRL"); lifecycle.CURRENCIES and the Rust
 # terms currency set were widened to BRL on 2026-12-17 (tag
 # 0x42), so a lifecycle ledger record can carry BRL too, priced
-# off the same leg the same way. A live PTAX/spot feed, the
-# PTAX buy/sell/midpoint side choice and a Signet SATBRL vault
-# remain pending. A BRL vault prices every
+# off the same leg the same way. The leg binds to the exact
+# midpoint of the PTAX buy/sell sides (DECISIONS.md section
+# 20; a legacy single-micro leg refuses before booking). A
+# live PTAX/spot feed and a Signet SATBRL vault remain pending. A BRL vault prices every
 # transition off the booked round's "brl_leg" through
 # brl_leg.select_price_cents, never mixing the two section 3.5
 # prices (PTAX fixes the amount owed; a live quote moves the

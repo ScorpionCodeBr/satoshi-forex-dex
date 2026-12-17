@@ -72,8 +72,9 @@
 # The optional Phase 2 SATBRL leg (brl_leg.py, WHITEPAPER.md
 # section 3.5) rides this format the same way it rides the v1
 # round: build_round_v2 takes optional PTAX + live BTC/BRL spot
-# inputs and carries the leg as the round's "brl_leg" field,
-# validate_round_v2 judges a present leg field by field (the
+# inputs (both PTAX sides; the leg binds to their exact
+# midpoint, DECISIONS.md section 20) and carries the leg as
+# the round's "brl_leg" field; validate_round_v2 judges a present leg field by field (the
 # oracle._brl_leg_failures semantic half: priced off this
 # round's BTC/USD cents, settlement recomputing, PTAX fresh,
 # live median within the exact 50 bps cross threshold), and a
@@ -167,7 +168,8 @@ class Verdict:
 def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
                    btc_eur_spot_prices, eur_usd_prices, ecb_date,
                    threshold_tier, oracle_set_id, now=None,
-                   ptax_usd_brl_micro=None, ptax_date=None,
+                   ptax_buy_usd_brl_micro=None,
+                   ptax_sell_usd_brl_micro=None, ptax_date=None,
                    btc_brl_spot_prices=None):
     """Build one unsigned v2 round from a stress-TWAP selection.
 
@@ -258,11 +260,14 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
         "threshold_tier": threshold_tier,
         "oracle_set_id": oracle_set_id,
     }
-    if ptax_usd_brl_micro is not None or ptax_date is not None \
+    if ptax_buy_usd_brl_micro is not None \
+            or ptax_sell_usd_brl_micro is not None \
+            or ptax_date is not None \
             or btc_brl_spot_prices is not None:
         leg, brl_halts = _brl_leg_module().build_brl_leg(
             btc_usd_cents=btc_usd_cents,
-            ptax_usd_brl_micro=ptax_usd_brl_micro,
+            ptax_buy_usd_brl_micro=ptax_buy_usd_brl_micro,
+            ptax_sell_usd_brl_micro=ptax_sell_usd_brl_micro,
             ptax_date=ptax_date,
             btc_brl_spot_prices=btc_brl_spot_prices,
             now=now)

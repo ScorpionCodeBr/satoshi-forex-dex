@@ -24,7 +24,8 @@ PUBKEY = pubkey_from_secret(SECRET)
 NOW = 1_796_990_000
 
 BRL_INPUTS = dict(
-    ptax_usd_brl_micro=5_680_000,
+    ptax_buy_usd_brl_micro=5_679_660,
+    ptax_sell_usd_brl_micro=5_680_340,
     ptax_date="2026-12-11",
     btc_brl_spot_prices={"venue_a": 511_900.0,
                          "venue_b": 512_000.0,
@@ -34,7 +35,8 @@ BRL_INPUTS = dict(
 def design_round(**overrides):
     """Round at the design rates, BRL inputs included unless
     overridden away: BTC/USD 90,000, EUR/USD median 1.0801,
-    PTAX 5.68, live BTC/BRL spot median R$ 512,000."""
+    PTAX buy 5.679660 / sell 5.680340 (midpoint 5.68),
+    live BTC/BRL spot median R$ 512,000."""
     kwargs = dict(
         btc_usd_twap=90_000.0, twap_start=NOW - 3600, twap_end=NOW,
         btc_usd_spot_prices={"coinbase": 90_010.0, "kraken": 89_990.0,
@@ -62,7 +64,9 @@ class BrlRoundHappyPathTest(unittest.TestCase):
         leg = rnd["brl_leg"]
         self.assertEqual(leg["kind"], "sfd_brl_leg")
         self.assertEqual(leg["btc_usd_cents"], 9_000_000)
-        self.assertEqual(leg["ptax_usd_brl_micro"], 5_680_000)
+        self.assertEqual(leg["ptax_buy_usd_brl_micro"], 5_679_660)
+        self.assertEqual(leg["ptax_sell_usd_brl_micro"], 5_680_340)
+        self.assertEqual(leg["ptax_midpoint_twice_micro"], 11_360_000)
         self.assertEqual(leg["ptax_date"], "2026-12-11")
         # 90,000.00 x 5.68 = R$ 511,200.00 settlement fix;
         # live median R$ 512,000.00 moves mint/redeem;
@@ -84,7 +88,9 @@ class BrlRoundHappyPathTest(unittest.TestCase):
         self.assertIn('"brl_leg":{', message)
         self.assertIn('"settlement_btc_brl_cents":51120000', message)
         self.assertIn('"mint_redeem_btc_brl_cents":51200000', message)
-        self.assertIn('"ptax_usd_brl_micro":5680000', message)
+        self.assertIn('"ptax_buy_usd_brl_micro":5679660', message)
+        self.assertIn('"ptax_sell_usd_brl_micro":5680340', message)
+        self.assertIn('"ptax_midpoint_twice_micro":11360000', message)
         self.assertIn('"ptax_date":"2026-12-11"', message)
 
     def test_exactly_fifty_bps_brl_round_verifies(self):
@@ -99,7 +105,8 @@ class BrlRoundHappyPathTest(unittest.TestCase):
 
 class NoBrlRoundUnchangedTest(unittest.TestCase):
     def test_no_brl_round_is_byte_identical_to_phase1_shape(self):
-        rnd, halts = design_round(ptax_usd_brl_micro=None,
+        rnd, halts = design_round(ptax_buy_usd_brl_micro=None,
+                                  ptax_sell_usd_brl_micro=None,
                                   ptax_date=None,
                                   btc_brl_spot_prices=None)
         self.assertEqual(halts, [])
@@ -161,11 +168,23 @@ class BrlHaltTest(unittest.TestCase):
         rnd, halts = design_round(btc_brl_spot_prices=None)
         self.assertIsNone(rnd)
         self.assertTrue(any("brl:" in h for h in halts), halts)
-        rnd, halts = design_round(ptax_usd_brl_micro=None,
+        rnd, halts = design_round(ptax_buy_usd_brl_micro=None,
+                                  ptax_sell_usd_brl_micro=None,
                                   ptax_date=None)
         self.assertIsNone(rnd)
-        self.assertTrue(any("PTAX reference leg missing" in h
+        self.assertTrue(any("ptax_buy_usd_brl_micro missing" in h
                             for h in halts), halts)
+        # One side alone is not a midpoint: named halt, no round.
+        rnd, halts = design_round(ptax_sell_usd_brl_micro=None)
+        self.assertIsNone(rnd)
+        self.assertTrue(any("ptax_sell_usd_brl_micro missing" in h
+                            for h in halts), halts)
+        # Inverted pair halts the same way.
+        rnd, halts = design_round(ptax_buy_usd_brl_micro=5_680_340,
+                                  ptax_sell_usd_brl_micro=5_679_660)
+        self.assertIsNone(rnd)
+        self.assertTrue(any("inverted pair" in h for h in halts),
+                        halts)
 
 
 class BrlTamperTest(unittest.TestCase):
@@ -175,7 +194,9 @@ class BrlTamperTest(unittest.TestCase):
         tampers = [
             ("kind", "sfd_brl_leg_v2"),
             ("btc_usd_cents", 9_000_001),
-            ("ptax_usd_brl_micro", 5_680_001),
+            ("ptax_buy_usd_brl_micro", 5_679_661),
+            ("ptax_sell_usd_brl_micro", 5_680_341),
+            ("ptax_midpoint_twice_micro", 11_360_002),
             ("ptax_date", "2026-12-10"),
             ("settlement_btc_brl_cents", 51_120_001),
             ("mint_redeem_btc_brl_cents", 51_200_001),
@@ -219,7 +240,12 @@ class BrlMalformedVerifyTest(unittest.TestCase):
             lambda leg: leg.update(beneficiary="attacker"),
             lambda leg: leg.update(settlement_btc_brl_cents=-51_120_000),
             lambda leg: leg.update(settlement_btc_brl_cents=51_120_000.0),
-            lambda leg: leg.update(ptax_usd_brl_micro=True),
+            lambda leg: leg.update(ptax_buy_usd_brl_micro=True),
+            lambda leg: leg.update(ptax_sell_usd_brl_micro=None),
+            lambda leg: leg.update(ptax_usd_brl_micro=5_680_000),
+            lambda leg: leg.update(ptax_midpoint_twice_micro=11_360_002),
+            lambda leg: (leg.update(ptax_buy_usd_brl_micro=5_680_340),
+                         leg.update(ptax_sell_usd_brl_micro=5_679_660)),
             lambda leg: leg.update(mint_redeem_btc_brl_cents="51200000"),
             lambda leg: leg.update(ptax_date=20261211),
             lambda leg: leg.update(cross_divergence_bps="15.65"),

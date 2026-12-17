@@ -72,7 +72,8 @@ def signed_brl(price_usd=90_000, live_brl=513_000.0, **overrides):
                         "bitstamp": 1.0801},
         ecb_date="2026-12-10", threshold_tier="normal",
         oracle_set_id=ORACLE_SET_ID, now=NOW,
-        ptax_usd_brl_micro=5_680_000, ptax_date="2026-12-11",
+        ptax_buy_usd_brl_micro=5_679_660,
+        ptax_sell_usd_brl_micro=5_680_340, ptax_date="2026-12-11",
         btc_brl_spot_prices={"venue_a": live_brl - 100.0,
                              "venue_b": live_brl,
                              "venue_c": live_brl + 100.0})
@@ -83,7 +84,8 @@ def signed_brl(price_usd=90_000, live_brl=513_000.0, **overrides):
 
 
 def signed_no_brl(**overrides):
-    kwargs = dict(ptax_usd_brl_micro=None, ptax_date=None,
+    kwargs = dict(ptax_buy_usd_brl_micro=None,
+                  ptax_sell_usd_brl_micro=None, ptax_date=None,
                   btc_brl_spot_prices=None)
     kwargs.update(overrides)
     return signed_brl(**kwargs)
@@ -272,7 +274,11 @@ class EngineBrlTest(unittest.TestCase):
                     mint_redeem_btc_brl_cents=0),
                 lambda leg: leg.update(
                     settlement_btc_brl_cents=-1),
-                lambda leg: leg.update(kind="sfd_brl_leg_v2")):
+                lambda leg: leg.update(kind="sfd_brl_leg_v2"),
+                # Legacy single-micro leg (side unrecorded):
+                # refuses before booking, never reinterpreted.
+                lambda leg: leg.update(ptax_usd_brl_micro=5_680_000),
+                lambda leg: leg.pop("ptax_sell_usd_brl_micro")):
             rnd = signed_brl(twap_end=NOW - 60)
             mutate(rnd["brl_leg"])
             before = len(eng.booking_ledger)

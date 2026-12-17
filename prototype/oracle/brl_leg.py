@@ -6,7 +6,8 @@
 # never mixes them:
 #
 #   - Settlement/roll price: derived BTC/BRL = attested BTC/USD
-#     (the 1-hour TWAP cents of the oracle round) x PTAX USD/BRL.
+#     (the 1-hour TWAP cents of the oracle round) x the PTAX
+#     USD/BRL midpoint (DECISIONS.md section 20).
 #     PTAX is the Banco Central do Brasil daily reference rate
 #     (Resolution BCB 45/2020: four 2-minute polls of accredited
 #     dealers at random starts inside the 10:00-13:10 Brasilia
@@ -71,11 +72,21 @@
 #     to fall back to, unlike the EUR leg's live feeds beside
 #     the ECB reference. The live-spot cross-check detects a
 #     wrong fix; it does not replace it. (d) PTAX is published
-#     as buy and sell rates; section 3.5 does not say which
-#     side (or the midpoint) the leg binds to. This module
-#     takes one caller-supplied micro value and does not
-#     decide the side -- that choice stays open and must be
-#     recorded before wiring, not defaulted here.
+#     as buy and sell rates (the dealers' average price for
+#     buying dollars, and for selling them; Res. BCB
+#     45/2020 arts. 1-4). DECIDED 2026-12-17 by the internal
+#     council (DECISIONS.md section 20): the leg binds to
+#     the exact midpoint of the two sides. Neither vault
+#     party is a dealer buying or selling dollars at the
+#     fix -- the user is owed a fixed BRL amount and the
+#     hedge provider takes the residual -- so either side
+#     alone would hand one party a systematic half-spread
+#     rent at every settle/roll (about 0.6 bps at the
+#     section 3.5 average 0.012% buy/sell gap). Both sides
+#     are therefore required inputs, named separately; a
+#     missing side, an inverted pair (buy above sell) or
+#     the old single ambiguous micro value refuses by name,
+#     never a silent fallback to one side.
 #
 # Inference vs measured: the rates in the tests and in
 # simulate.py are the section 3.5 researched December 2026
@@ -102,8 +113,8 @@
 # Currency::Brl, mint P0 at the live price and settle/roll at
 # the PTAX fix, refusing a leg-less BRL round before
 # journaling; 2026-12-17). Not wired into any live PTAX/spot
-# feed; the PTAX side choice above and a Signet SATBRL vault
-# remain pending. Signet/test design
+# feed; a live feed and a Signet SATBRL vault remain
+# pending. Signet/test design
 # only. No mainnet, no token, no real funds.
 
 import datetime
@@ -136,28 +147,58 @@ def _is_positive_int(value):
         and value > 0
 
 
-def derived_btc_brl_cents(btc_usd_cents, ptax_usd_brl_micro):
-    """BTC/BRL centavos = BTC/USD cents x PTAX USD/BRL, exact.
+def _ptax_pair_failure(buy_micro, sell_micro):
+    """Named failure for a PTAX buy/sell pair, else None.
 
-    PTAX is carried in micro-units (5.68 = 5_680_000), the
-    eur_usd_micro convention of oracle.py. The product is
-    divided by 1_000_000 in integers only -- no float in the
-    derived price path -- rounding half to even, the rounding
-    derived_btc_eur_cents gets from round(). At the section
-    3.5 design rates: 9_000_000 x 5_680_000 / 1_000_000 =
-    51_120_000 centavos = R$ 511,200 exactly.
+    Both sides are required (DECISIONS.md section 20): the
+    midpoint is only defined by the pair, so a missing side
+    is not a price, and an inverted pair (buy above sell)
+    is not a dealer market -- it is a swapped or corrupted
+    feed, refused rather than averaged into plausibility.
+    """
+    for label, value in (("ptax_buy_usd_brl_micro", buy_micro),
+                         ("ptax_sell_usd_brl_micro", sell_micro)):
+        if value is None:
+            return f"{label} missing (both PTAX sides are required)"
+        if not _is_positive_int(value):
+            return f"{label} {value!r} is not a positive integer"
+    if buy_micro > sell_micro:
+        return (f"PTAX buy {buy_micro} is above sell {sell_micro} "
+                "(inverted pair; refusing to average a swapped "
+                "or corrupted feed)")
+    return None
+
+
+def derived_btc_brl_cents(btc_usd_cents, ptax_buy_usd_brl_micro,
+                          ptax_sell_usd_brl_micro):
+    """BTC/BRL centavos = BTC/USD cents x PTAX midpoint, exact.
+
+    Each PTAX side is carried in micro-units (5.68 =
+    5_680_000), the eur_usd_micro convention of oracle.py.
+    The midpoint is never rounded to a micro first: the
+    settlement price is btc_usd_cents x (buy + sell) /
+    2_000_000 in integers only -- no float in the derived
+    price path -- rounding half to even at the centavo, the
+    rounding derived_btc_eur_cents gets from round(). An
+    odd buy+sell sum is an exact half-micro midpoint and
+    prices as one. At the section 3.5 design rates (buy
+    5.679660, sell 5.680340, midpoint 5.68 exactly):
+    9_000_000 x 11_360_000 / 2_000_000 = 51_120_000
+    centavos = R$ 511,200 exactly.
     """
     if not _is_positive_int(btc_usd_cents):
         raise ValueError(
             f"btc_usd_cents {btc_usd_cents!r} is not a positive integer")
-    if not _is_positive_int(ptax_usd_brl_micro):
-        raise ValueError(
-            f"ptax_usd_brl_micro {ptax_usd_brl_micro!r} is not a "
-            "positive integer")
+    failure = _ptax_pair_failure(ptax_buy_usd_brl_micro,
+                                 ptax_sell_usd_brl_micro)
+    if failure:
+        raise ValueError(failure)
     quotient, remainder = divmod(
-        btc_usd_cents * ptax_usd_brl_micro, 1_000_000)
-    if remainder > 500_000 or (remainder == 500_000
-                               and quotient % 2 == 1):
+        btc_usd_cents
+        * (ptax_buy_usd_brl_micro + ptax_sell_usd_brl_micro),
+        2_000_000)
+    if remainder > 1_000_000 or (remainder == 1_000_000
+                                 and quotient % 2 == 1):
         quotient += 1
     return quotient
 
@@ -202,7 +243,8 @@ def cross_divergence_exceeds(derived_cents, live_cents):
         > CROSS_TOL_BPS * derived_cents
 
 
-def build_brl_leg(*, btc_usd_cents, ptax_usd_brl_micro, ptax_date,
+def build_brl_leg(*, btc_usd_cents, ptax_buy_usd_brl_micro,
+                  ptax_sell_usd_brl_micro, ptax_date,
                   btc_brl_spot_prices, now):
     """Build one SATBRL oracle leg; returns (leg, halt_reasons).
 
@@ -212,8 +254,9 @@ def build_brl_leg(*, btc_usd_cents, ptax_usd_brl_micro, ptax_date,
     (None, halts); a built leg that then fails the discard or
     cross-divergence check returns (leg, halts), mirroring
     oracle.build_round. Prices in the leg are integer
-    centavos: settlement_btc_brl_cents is the PTAX-derived
-    fix, mint_redeem_btc_brl_cents the live spot median.
+    centavos: settlement_btc_brl_cents is the PTAX-midpoint-
+    derived fix (both PTAX sides required, DECISIONS.md
+    section 20), mint_redeem_btc_brl_cents the live median.
     Spot prices arrive as floats in BRL, the shape the EUR
     legs take; the derived price path is integer-only.
     """
@@ -221,15 +264,13 @@ def build_brl_leg(*, btc_usd_cents, ptax_usd_brl_micro, ptax_date,
     if not _is_positive_int(btc_usd_cents):
         halts.append(f"btc_usd_cents {btc_usd_cents!r} is not a "
                      "positive integer")
-    if ptax_usd_brl_micro is None:
-        halts.append("ptax: PTAX reference leg missing")
-    elif not _is_positive_int(ptax_usd_brl_micro):
-        halts.append(f"ptax_usd_brl_micro {ptax_usd_brl_micro!r} "
-                     "is not a positive integer")
-    else:
-        ptax_failure = ptax_reference_failure(ptax_date, now)
-        if ptax_failure:
-            halts.append(f"ptax: {ptax_failure}")
+    pair_failure = _ptax_pair_failure(ptax_buy_usd_brl_micro,
+                                      ptax_sell_usd_brl_micro)
+    if pair_failure:
+        halts.append(f"ptax: {pair_failure}")
+    ptax_failure = ptax_reference_failure(ptax_date, now)
+    if ptax_failure:
+        halts.append(f"ptax: {ptax_failure}")
     if not isinstance(btc_brl_spot_prices, dict):
         halts.append("btc_brl spot: prices are not a source dict")
         spot = {}
@@ -257,7 +298,8 @@ def build_brl_leg(*, btc_usd_cents, ptax_usd_brl_micro, ptax_date,
                      "source set (fallback)")
     live_cents = int(round(live_spot * 100))
     derived_cents = derived_btc_brl_cents(
-        btc_usd_cents, ptax_usd_brl_micro)
+        btc_usd_cents, ptax_buy_usd_brl_micro,
+        ptax_sell_usd_brl_micro)
     divergence_bps = abs(live_cents - derived_cents) \
         / derived_cents * 10_000
     if cross_divergence_exceeds(derived_cents, live_cents):
@@ -267,7 +309,14 @@ def build_brl_leg(*, btc_usd_cents, ptax_usd_brl_micro, ptax_date,
     leg = {
         "kind": "sfd_brl_leg",
         "btc_usd_cents": btc_usd_cents,
-        "ptax_usd_brl_micro": ptax_usd_brl_micro,
+        "ptax_buy_usd_brl_micro": ptax_buy_usd_brl_micro,
+        "ptax_sell_usd_brl_micro": ptax_sell_usd_brl_micro,
+        # Twice the midpoint in micro-units (buy + sell), so
+        # an odd sum carries the exact half-micro midpoint
+        # with no rounding; settlement recomputes from the
+        # two sides, and this field must equal their sum.
+        "ptax_midpoint_twice_micro": (ptax_buy_usd_brl_micro
+                                      + ptax_sell_usd_brl_micro),
         "ptax_date": ptax_date,
         "settlement_btc_brl_cents": derived_cents,
         "mint_redeem_btc_brl_cents": live_cents,
@@ -294,6 +343,43 @@ def select_price_cents(leg, purpose, halt_reasons=()):
             "no price may be selected")
     if not isinstance(leg, dict) or leg.get("kind") != "sfd_brl_leg":
         raise ValueError("not a brl leg built by build_brl_leg")
+    if "ptax_usd_brl_micro" in leg:
+        # Pre-section-20 shape: one micro value whose side
+        # (buy/sell/midpoint) was never recorded. Reinterpreting
+        # it as any side would settle on an ambiguity, so it
+        # refuses by name; the round must be rebuilt with both
+        # named sides.
+        raise ValueError(
+            "legacy brl leg carries a single ambiguous "
+            "ptax_usd_brl_micro (side unrecorded); refusing -- "
+            "rebuild with ptax_buy_usd_brl_micro and "
+            "ptax_sell_usd_brl_micro (DECISIONS.md section 20)")
+    pair_failure = _ptax_pair_failure(
+        leg.get("ptax_buy_usd_brl_micro"),
+        leg.get("ptax_sell_usd_brl_micro"))
+    if pair_failure:
+        raise ValueError(f"brl leg {pair_failure}")
+    if leg.get("ptax_midpoint_twice_micro") != (
+            leg["ptax_buy_usd_brl_micro"]
+            + leg["ptax_sell_usd_brl_micro"]):
+        raise ValueError(
+            "brl leg ptax_midpoint_twice_micro does not equal "
+            "buy + sell (midpoint not the pair's midpoint)")
+    if not _is_positive_int(leg.get("btc_usd_cents")) \
+            or not _is_positive_int(
+                leg.get("settlement_btc_brl_cents")) \
+            or leg["settlement_btc_brl_cents"] != \
+            derived_btc_brl_cents(
+                leg["btc_usd_cents"],
+                leg["ptax_buy_usd_brl_micro"],
+                leg["ptax_sell_usd_brl_micro"]):
+        raise ValueError(
+            "brl leg settlement_btc_brl_cents does not recompute "
+            "from btc_usd_cents x PTAX midpoint")
+    if not _is_positive_int(leg.get("mint_redeem_btc_brl_cents")):
+        raise ValueError(
+            "brl leg mint_redeem_btc_brl_cents is not a "
+            "positive integer")
     if purpose in _SETTLEMENT_PURPOSES:
         return leg["settlement_btc_brl_cents"]
     if purpose in _LIVE_PURPOSES:

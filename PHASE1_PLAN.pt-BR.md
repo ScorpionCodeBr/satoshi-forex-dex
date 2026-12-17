@@ -3686,6 +3686,40 @@ escala (verificado no `simulate.py`); só os valores mudam.
   repo (347 testes), o `cargo test` passa (110 testes) e o
   `simulate.py` sai com 0.
 
+- Fase 2 lado da PTAX decidido: ponto médio exato
+  (2026-12-17, DECISIONS.md seção 20, conselho interno
+  3-0): a perna SATBRL se vincula ao ponto médio exato dos
+  lados de compra e de venda da PTAX (Res. BCB 45/2020
+  arts. 1-4: cotações médias de compra e de venda dos
+  dealers), porque nenhuma parte do cofre compra ou vende
+  dólares na fixação -- um lado sozinho pagaria a uma das
+  partes uma renda sistemática de meio spread (~0,6 bps
+  na diferença média de 0,012% da seção 3.5; par de desenho
+  compra 5,679660 / venda 5,680340: fixação só-compra
+  R$ 511.169,40, ponto médio R$ 511.200,00, só-venda
+  R$ 511.230,60). Os dois lados são agora entradas
+  obrigatórias nomeadas em todo lugar (`brl_leg`,
+  `oracle.build_round`, `attestation_v2.build_round_v2`);
+  a liquidação é `btc_usd_cents x (compra + venda) /
+  2_000_000` em inteiros exatos (somas ímpares são pontos
+  médios exatos de meio micro, carregados como
+  `ptax_midpoint_twice_micro`), um lado ausente/malformado
+  ou um par invertido (compra acima da venda) para/recusa
+  pelo nome, e uma perna legada com um único
+  `ptax_usd_brl_micro` ambíguo recusa na seleção, na
+  verificação da rodada, no engine (antes do booking) e
+  no lifecycle (antes de journalar), em vez de ser
+  reinterpretada. WHITEPAPER.md/.pt-BR.md seção 3.5 e
+  ROADMAP.md Fase 2 atualizados em sincronia. Limites
+  honestos, inalterados: entradas fornecidas pelo chamador,
+  sem feed ao vivo de PTAX/spot; sem cofre SATBRL na
+  Signet; lifecycle só dry-run. 2 novos testes do oráculo
+  mais casos BRL ampliados nas suítes de wiring, engine e
+  lifecycle (52 testes BRL) passam, a suíte do oráculo
+  passa a partir da raiz do repo (349 testes), a suíte do
+  protótipo passa (766 testes) e o `simulate.py` sai com 0
+  com a medição da seção 20 afirmada.
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.

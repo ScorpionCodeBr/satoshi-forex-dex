@@ -66,7 +66,9 @@
   venues, why PTAX alone cannot execute mint/redeem, residual
   lag/weekend/single-fix risks). Wiring into the attestation
   round done 2026-12-17: `oracle.build_round` takes optional
-  PTAX (micro rate + date) and live BTC/BRL spot inputs and
+  PTAX (buy + sell micro rates + date; the leg binds to the
+  exact midpoint, DECISIONS.md §20) and live BTC/BRL spot
+  inputs and
   carries the leg as the round's `brl_leg` field, signed and
   verified field by field (`sign_round`/`verify_round`); a BRL
   halt (stale PTAX, fewer than 3 spot venues, divergence over
@@ -96,10 +98,19 @@
   explicitly and the WP5 pair gate refuses a BRL leg by name
   (10 new Python tests, `prototype/tests/test_lifecycle_brl.py`,
   plus Rust terms/oracle-set/pair tests). Still pending,
-  honestly: which PTAX side (buy/sell/midpoint) the leg binds
-  to, a live PTAX/spot feed (inputs are caller-supplied), and
-  the Signet SATBRL vault; the lifecycle ledger remains
-  dry-run only.
+  honestly: a live PTAX/spot feed (inputs are
+  caller-supplied) and the Signet SATBRL vault; the
+  lifecycle ledger remains dry-run only. PTAX side decided
+  2026-12-17 (DECISIONS.md §20, internal council): the leg
+  binds to the exact midpoint of the PTAX buy and sell
+  sides -- both required and named separately, a missing
+  side or an inverted pair (buy above sell) halts/refuses
+  by name, and a legacy leg carrying one ambiguous micro
+  value refuses instead of being reinterpreted. At the
+  design pair (buy 5.679660 / sell 5.680340, midpoint 5.68)
+  the R$ 511,200 fix stands; either side alone would move
+  it R$ 30.60 (0.60 bps) toward one vault party at every
+  settle/roll.
 - AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
   `simulate.py`): no design dominates — CL cheapest in-range but
   hard-caps, high-A stableswap drains at near-peg prices; hybrid

@@ -3302,6 +3302,36 @@ sats). The payout math is scale-invariant (verified in
   root (347 tests), `cargo test` passes (110 tests), and
   `simulate.py` exits 0.
 
+- Phase 2 PTAX side decided: exact midpoint (2026-12-17,
+  DECISIONS.md section 20, internal council 3-0): the SATBRL
+  leg binds to the exact midpoint of the PTAX buy and sell
+  sides (Res. BCB 45/2020 arts. 1-4: dealers' average buy
+  and sell quotes), because neither vault party buys or
+  sells dollars at the fix -- either side alone would pay
+  one party a systematic half-spread rent (~0.6 bps at the
+  section 3.5 average 0.012% gap; design pair buy 5.679660 /
+  sell 5.680340: buy-only fix R$ 511,169.40, midpoint
+  R$ 511,200.00, sell-only R$ 511,230.60). Both sides are
+  now required named inputs everywhere (`brl_leg`,
+  `oracle.build_round`, `attestation_v2.build_round_v2`);
+  settlement is `btc_usd_cents x (buy + sell) / 2_000_000`
+  in exact integers (odd sums are exact half-micro
+  midpoints, carried as `ptax_midpoint_twice_micro`), a
+  missing/malformed side or an inverted pair (buy above
+  sell) halts/refuses by name, and a legacy leg carrying
+  one ambiguous `ptax_usd_brl_micro` refuses in selection,
+  round verification, engine (before booking) and
+  lifecycle (before journaling) instead of being
+  reinterpreted. WHITEPAPER.md/.pt-BR.md section 3.5 and
+  ROADMAP.md Phase 2 updated in sync. Honest limits,
+  unchanged: inputs caller-supplied, no live PTAX/spot
+  feed; no Signet SATBRL vault; lifecycle dry-run only.
+  2 new oracle tests plus widened BRL cases in the wiring,
+  engine and lifecycle suites (52 BRL tests) pass, the
+  oracle suite passes from the repo root (349 tests), the
+  prototype suite passes (766 tests), and `simulate.py`
+  exits 0 with the section 20 measurement asserted.
+
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
 the public API.

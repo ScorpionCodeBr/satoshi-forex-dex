@@ -132,13 +132,14 @@
 # for BRL. An operator-asserted fixture mint stays available for
 # BRL under the same label as USD/EUR. The settlement record
 # shape is unchanged (attested_price_cents carries the selected
-# price; the PTAX micro/date stay in the round, which the ledger
+# price; the PTAX sides/date stay in the round, which the ledger
 # does not store -- the same limit USD/EUR closes already carry).
 # cross_check stays the WP6 USD/EUR check explicitly and ignores
-# BRL closes. Honest limits: no live PTAX/spot feed (inputs are
-# caller-supplied), which PTAX side (buy/sell/midpoint) the leg
-# binds to is undecided, no Signet SATBRL vault, and this ledger
-# is still dry-run only.
+# BRL closes. The leg binds to the exact midpoint of the PTAX
+# buy/sell sides (DECISIONS.md section 20; a legacy
+# single-micro leg refuses before journaling). Honest limits:
+# no live PTAX/spot feed (inputs are caller-supplied), no
+# Signet SATBRL vault, and this ledger is still dry-run only.
 #
 # Signet only. No mainnet, no token, no real funds.
 

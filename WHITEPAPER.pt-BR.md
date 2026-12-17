@@ -240,7 +240,15 @@ início aleatório dentro das janelas 10:00–10:10, 11:00–11:10,
 maiores e as duas menores cotações de cada lado; a PTAX do dia é a média
 das quatro pesquisas, publicada por volta das 13:05. A diferença entre
 a PTAX de compra e de venda é mínima (média de 0,012% em julho de
-2026), então o próprio preço de referência quase não custa nada.
+2026), então o próprio preço de referência quase não custa nada. A
+perna se vincula ao **ponto médio** exato dos dois lados
+(DECISIONS.md §20): nenhuma das partes do cofre é um dealer comprando
+ou vendendo dólares na fixação — o usuário tem direito a um valor
+fixo em BRL e o provedor de hedge fica com o resíduo —, então um lado
+sozinho entregaria a uma das partes uma renda sistemática de meio
+spread (cerca de 0,6 bps) em cada liquidação e rolagem. Os dois lados
+são entradas obrigatórias; um lado ausente ou um par invertido recusa
+pelo nome.
 
 O projeto do DLC segue o precedente do próprio mercado: as NDFs de real
 liquidam em dinheiro pela PTAX. Assim, os cofres SATBRL liquidam e rolam

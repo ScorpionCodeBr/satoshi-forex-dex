@@ -235,7 +235,13 @@ windows 10:00–10:10, 11:00–11:10, 12:00–12:10 and 13:00–13:10 Brasília
 time, the two highest and two lowest quotes dropped on each side, the
 day's PTAX being the average of the four polls, published about 13:05.
 The PTAX buy/sell gap is tiny (average 0.012% over July 2026), so the
-fix itself costs almost nothing.
+fix itself costs almost nothing. The leg binds to the exact
+**midpoint** of the two sides (DECISIONS.md §20): neither vault party
+is a dealer buying or selling dollars at the fix — the user is owed a
+fixed BRL amount and the hedge provider takes the residual — so
+either side alone would hand one party a systematic half-spread rent
+(about 0.6 bps) at every settle and roll. Both sides are required
+inputs; a missing side or an inverted pair refuses by name.
 
 The DLC design follows the market's own precedent: Brazilian-real NDFs
 settle in cash against PTAX. So SATBRL vaults settle and roll on the

@@ -2720,18 +2720,25 @@ if __name__ == "__main__":
                            / "prototype" / "oracle"))
     import brl_leg
     # 2026-12-08 16:00 UTC; BTC/USD US$ 90,000 = 9,000,000
-    # cents, PTAX USD/BRL 5.68 = 5,680,000 micro.
+    # cents, PTAX buy 5.679660 / sell 5.680340 (midpoint
+    # 5.68 exactly, DECISIONS.md section 20).
     brl_now = 1_796_745_600
     brl_leg_clean, brl_halts = brl_leg.build_brl_leg(
-        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        btc_usd_cents=9_000_000,
+        ptax_buy_usd_brl_micro=5_679_660,
+        ptax_sell_usd_brl_micro=5_680_340,
         ptax_date="2026-12-08",
         btc_brl_spot_prices={"venue_a": 511_900.0,
                              "venue_b": 512_000.0,
                              "venue_c": 512_100.0},
         now=brl_now)
-    print(f"  PTAX-derived settlement BTC/BRL: "
+    assert brl_leg_clean["ptax_buy_usd_brl_micro"] == 5_679_660
+    assert brl_leg_clean["ptax_sell_usd_brl_micro"] == 5_680_340
+    assert brl_leg_clean["ptax_midpoint_twice_micro"] == 11_360_000
+    print(f"  PTAX-midpoint-derived settlement BTC/BRL: "
           f"R$ {brl_leg_clean['settlement_btc_brl_cents'] / 100:,.2f} "
-          f"(90,000 x 5.68); live spot median (mint/redeem): "
+          f"(90,000 x midpoint(5.679660, 5.680340) = 90,000 x "
+          f"5.68); live spot median (mint/redeem): "
           f"R$ {brl_leg_clean['mint_redeem_btc_brl_cents'] / 100:,.2f}; "
           f"cross divergence "
           f"{brl_leg_clean['cross_divergence_bps']:.2f} bps")
@@ -2743,17 +2750,50 @@ if __name__ == "__main__":
         brl_leg_clean, "settlement") == 51_120_000
     assert brl_leg.select_price_cents(
         brl_leg_clean, "mint") == 51_200_000
+    # Section 20 measurement, hand literals: either PTAX side
+    # alone moves the fix by the half-spread (buy-only
+    # R$ 511,169.40, sell-only R$ 511,230.60, midpoint
+    # R$ 511,200.00); a missing side and an inverted pair
+    # halt by name, never a silent one-sided fallback.
+    assert brl_leg.derived_btc_brl_cents(
+        9_000_000, 5_679_660, 5_679_660) == 51_116_940
+    assert brl_leg.derived_btc_brl_cents(
+        9_000_000, 5_680_340, 5_680_340) == 51_123_060
+    for brl_bad_buy, brl_bad_sell, brl_needle in (
+            (None, 5_680_340, "ptax_buy_usd_brl_micro missing"),
+            (5_679_660, None, "ptax_sell_usd_brl_micro missing"),
+            (5_680_340, 5_679_660, "inverted pair")):
+        brl_bad_leg, brl_bad_halts = brl_leg.build_brl_leg(
+            btc_usd_cents=9_000_000,
+            ptax_buy_usd_brl_micro=brl_bad_buy,
+            ptax_sell_usd_brl_micro=brl_bad_sell,
+            ptax_date="2026-12-08",
+            btc_brl_spot_prices={"venue_a": 511_200.0,
+                                 "venue_b": 511_200.0,
+                                 "venue_c": 511_200.0},
+            now=brl_now)
+        assert brl_bad_leg is None
+        assert any(brl_needle in h for h in brl_bad_halts), \
+            brl_bad_halts
+    print("  PTAX side decided (DECISIONS.md section 20): "
+          "exact midpoint of buy/sell; either side alone "
+          "would move the fix R$ 30.60 (0.60 bps) toward one "
+          "party at every settle/roll.")
     # Boundary: live median R$ 513,756 is exactly +0.5% over
     # the fix (50.00 bps, no halt); one centavo more halts.
     _, brl_edge_halts = brl_leg.build_brl_leg(
-        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        btc_usd_cents=9_000_000,
+        ptax_buy_usd_brl_micro=5_679_660,
+        ptax_sell_usd_brl_micro=5_680_340,
         ptax_date="2026-12-08",
         btc_brl_spot_prices={"venue_a": 513_700.0,
                              "venue_b": 513_756.0,
                              "venue_c": 513_800.0},
         now=brl_now)
     _, brl_over_halts = brl_leg.build_brl_leg(
-        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        btc_usd_cents=9_000_000,
+        ptax_buy_usd_brl_micro=5_679_660,
+        ptax_sell_usd_brl_micro=5_680_340,
         ptax_date="2026-12-08",
         btc_brl_spot_prices={"venue_a": 513_700.0,
                              "venue_b": 513_756.01,
@@ -2767,7 +2807,9 @@ if __name__ == "__main__":
     assert "cross divergence" in brl_over_halts[0]
     # A PTAX fix 8 days old is stale, not a settlement anchor.
     brl_stale_leg, brl_stale_halts = brl_leg.build_brl_leg(
-        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        btc_usd_cents=9_000_000,
+        ptax_buy_usd_brl_micro=5_679_660,
+        ptax_sell_usd_brl_micro=5_680_340,
         ptax_date="2026-11-30",
         btc_brl_spot_prices={"venue_a": 511_200.0,
                              "venue_b": 511_200.0,
