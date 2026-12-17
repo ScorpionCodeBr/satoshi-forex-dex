@@ -335,3 +335,38 @@ class TestM12AntiGriefing(unittest.TestCase):
         self.assertTrue(r2.applied, r2.failures)
         self.assertEqual(r2.entry["keeper_due_reason"], "max_age")
         self.assertGreater(r2.entry["keeper_bounty_quote_cents"], 0)
+
+
+class TestSolAlgebraExact(unittest.TestCase):
+    def test_sol02_profit_bounds(self):
+        import lifecycle
+        for twap in (5000000, 9000000, 12000000):
+            for spot in (4000000, 9000000, 15000000):
+                m = Fraction(1000000); fee = Fraction(10, 10000)
+                pm = lifecycle.worst_of_spot_twap_cents(
+                    "mint", twap, spot, enabled=True)
+                pr = lifecycle.worst_of_spot_twap_cents(
+                    "redeem", twap, spot, enabled=True)
+                self.assertLessEqual(m*(1-fee) - m*spot/pm, -m*fee)
+                self.assertLessEqual(m*(1-fee)*spot/pr - m, -m*fee)
+        self.assertEqual(lifecycle.worst_of_spot_twap_cents(
+            "mint", 9, 1), 9)  # default off
+
+    def test_sol03_r_factor_divergence(self):
+        # Rnew=Rold*(1-U*P/(S*1e8)): liability cut = Rold*Uvalue,
+        # so for Rold<1 it under-covers U; and Uvalue>S gives
+        # R<0. Needs clamp + divide by Rold. Not adopted.
+        R, Uv, S = Fraction(1,2), Fraction(100), Fraction(1000)
+        Rn = R*(1-Uv/S)
+        self.assertEqual(S*(R-Rn), 50)  # not 100
+        self.assertLess(Fraction(1)*(1-Fraction(2000,1000)), 0)
+
+    def test_sol12_thresholds_and_ray(self):
+        for w in range(20, 201):
+            soft = min(40, max(10, w//2))
+            hard = min(min(75, w-5), max(soft+5, 3*w//4))
+            self.assertTrue(0 < soft < hard < w, w)
+        # Exact rational accumulator (TASK-05) dominates RAY:
+        # RAY index floors each update, ours floors never.
+        self.assertEqual(Fraction(300*3600, 10000*31536000),
+                         Fraction(1, 292000))

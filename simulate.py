@@ -62,7 +62,26 @@ def vault_swap(amount, rate):
     return gross, gross * (1 - REDEEM_FEE) * (1 - MINT_FEE)
 
 
+def _independent_checks():
+    """P7: fixed vectors in exact Fraction arithmetic, computed
+    by hand, not via settle()/amm_swap() above."""
+    from fractions import Fraction as F
+    # Mint 10000 at 80000, settle 100000: C=1/8, T=1/4,
+    # user=1/10 BTC, HP=3/20, HP return +50%.
+    r = settle(10000.0, 80000.0, 100000.0)
+    assert abs(r["user_btc"] - float(F(1,10))) < 1e-12
+    assert abs(r["hp_btc"] - float(F(3,20))) < 1e-12
+    assert abs(r["hp_return"] - float(F(1,2))) < 1e-12
+    # Floor: P1=P0/2 user gets all 1/4, HP 0.
+    r = settle(10000.0, 80000.0, 40000.0)
+    assert abs(r["hp_btc"]) < 1e-12 and abs(r["user_btc"]-.25) < 1e-12
+    # AMM 10000*108/100=10800 gross, fee 5bps=27/5, net 10794.6
+    g, n = amm_swap(10000.0, 1.08)
+    assert abs(g-10800) < 1e-9 and abs(n-float(F(53973,5))) < 1e-9
+
+
 if __name__ == "__main__":
+    _independent_checks()
     print("== SFD rates (illustrative, not live quotes) ==")
     print(f"BTC/USD {BTC_USD:,.0f} | EUR/USD {EUR_USD} | USD/BRL {USD_BRL}")
     print(f"BTC/EUR {BTC_EUR:,.2f} | BTC/BRL {BTC_BRL:,.0f} | EUR/BRL {EUR_BRL:.3f}\n")
