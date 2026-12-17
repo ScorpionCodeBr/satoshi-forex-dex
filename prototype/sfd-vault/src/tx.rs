@@ -45,7 +45,17 @@
 //! every step, and makes every grid CET relayable when the agreed
 //! fee is positive. With `fee_sats = 0` a two-output CET still
 //! reproduces the section 3.3 rows exactly (and, carrying no fee,
-//! still refuses completion).
+//! still refuses completion). SOL-07's TRUC v3 + Pay-to-Anchor +
+//! CPFP package was measured on this machine's Core 32.1.0 regtest
+//! (`prototype/regtest/probe_truc_p2a.py`): it works, but an unspent
+//! ephemeral anchor is rejected as dust even on a fee-paying v3
+//! transaction, so a CET is either package-only or self-relaying,
+//! never both; and its "peg error 0" only moves the fee (plus the
+//! child's ~150 vB) to whoever funds the child, requiring a
+//! separate fee UTXO in the crash state. The shortfall CET above
+//! self-relays and its user output can still be CPFP-bumped if the
+//! agreed fee is ever too low; a keeper-paid P2A variant stays a
+//! documented option, not the default.
 //!
 //! Signet only. No mainnet transaction, no real BTC, no token.
 

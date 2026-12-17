@@ -40,6 +40,13 @@ bitcoind in a temp datadir.
    shape was library-tested only; consensus had never seen it.
    The example also runs the secret-free
    verify_signed_roll_withdraw gate before emitting the hex.
+5. Floor settlement (adversarial audit 2026-12-17 C1/P0-1,
+   TASK-03): a fresh SATUSD vault settles at grid step 0 (-50%),
+   where the HP share is 0. Before the fix this CET carried fee 0
+   and a zero-value HP output and could not relay at all; it must
+   now be a single-output transaction paying the user
+   222,222 - 200 agreed fee = 222,022 sats, accepted by the
+   mempool and confirmed under real consensus rules.
 
 Both vaults share the test party keys, so both funding outputs
 pay the same Taproot address (the MuSig2 aggregate is a pure
@@ -315,6 +322,33 @@ def main():
         check("withdrawal output pays the HP payout address",
               raw["vout"][1]["scriptPubKey"].get("address") == hp_addr,
               str(raw["vout"][1]["scriptPubKey"].get("address")))
+
+        # --- Leg 5: floor settlement at -50% (step 0, audit C1) ---
+        txid, vout = fund("usd", 222_222)
+        floor = cargo_example("cet", "usd", txid, vout, 0, 200)
+        check("floor CET is single-output, HP output omitted",
+              int(floor["outputs"]) == 1 and int(floor["hp_sats"]) == 0,
+              f'outputs={floor["outputs"]} hp={floor["hp_sats"]}')
+        check("floor CET pays the user 2C - agreed fee (222,022) "
+              "with a positive fee",
+              int(floor["user_output_sats"]) == 222_022
+              and int(floor["fee_sats"]) == 200,
+              f'user={floor["user_output_sats"]} fee={floor["fee_sats"]}')
+        verdict = node.rpc("testmempoolaccept",
+                           json.dumps([floor["tx_hex"]]))[0]
+        check("floor CET accepted by mempool (relayable, no dust)",
+              verdict["allowed"], verdict.get("reject-reason", ""))
+        floor_txid = node.cli("sendrawtransaction", floor["tx_hex"])
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", floor_txid, "true")
+        outs = [round(o["value"] * 1e8) for o in raw["vout"]]
+        check("floor CET confirmed with the single 222,022-sat output",
+              outs == [222_022] and raw.get("confirmations", 0) >= 1,
+              str(outs))
+        user_addr = cargo_example("payout-address", "user")["address"]
+        check("floor output pays the user payout address",
+              raw["vout"][0]["scriptPubKey"].get("address") == user_addr,
+              str(raw["vout"][0]["scriptPubKey"].get("address")))
 
         print(f"\nAll {len(CHECKS)} checks passed. "
               "Regtest only — WP5/WP6 on Signet still need faucet coins.")
