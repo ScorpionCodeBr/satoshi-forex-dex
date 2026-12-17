@@ -22,7 +22,7 @@ a coincidence of two different denominators.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **15/37 slices closed = 41%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **18/37 slices closed = 49%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -45,7 +45,13 @@ Decided, and therefore not "waiting on the owner" anywhere:
 Proven so far, precisely: USD and EUR vaults were funded and settled on
 Signet under one oracle round (both CETs confirmed in block 335268,
 2026-12-15); the transaction set, refund and roll shapes pass a regtest
-consensus rehearsal; threshold cryptography works in loopback/emulation.
+consensus rehearsal; and actual DKG 5-of-7/6-of-7 threshold shares
+completed both tier CETs on regtest (21/21, consensus rejecting the
+cross-tier secret — one process held the operators, so independence is
+not proved), with the v2 price round now signed by those shares on the
+producer side. The mint cap is fund-gated in code (DECISIONS 24):
+promotion without a funded insurance fund unlocks nothing past the
+bootstrap cap.
 That proves the prototype path on test networks. It does **not** prove a
 peg, solvency under a real gap, that hedge-provider or LP capital shows up,
 or that seven independent operators exist. The WP6 Signet roll maturing
@@ -58,7 +64,7 @@ flowchart LR
     U["User<br/>(own key)"] -->|"locks M/P0 BTC"| V["Bilateral Taproot DLC vault<br/>301 CETs + timelocked refund<br/>PROVEN: regtest + Signet USD/EUR"]
     H["Hedge provider<br/>(own key)"] -->|"locks M/P0 BTC"| V
     O1["Single oracle, TWAP<br/>PROVEN on Signet"] -->|"attestation"| V
-    O2["Threshold oracle 5-of-7 / 6-of-7<br/>EMULATION: loopback crypto;<br/>shares have not completed a real CET"] -.->|"signed v2 round (open slice)"| V
+    O2["Threshold oracle 5-of-7 / 6-of-7<br/>PROVEN on regtest: shares completed<br/>both tier CETs; one process, no independence"] -.->|"signed v2 round: producer built,<br/>engine/transport open"| V
     V -->|"CET in range [0.5x, 2.0x]"| S["Settlement in BTC<br/>user: M worth, before fees;<br/>provider: the rest"]
     V -->|"oracle silent"| R["Timelocked refund"]
     V -->|"7 days or ±30%"| RO["Roll into a successor vault<br/>shapes proven; driver-level<br/>and Signet roll still open"]
@@ -91,7 +97,9 @@ flowchart LR
    fall back to refund, and proving that path is part of the ruler.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
-   Signet, threshold FROST in emulation. Seven independent operators, a
+   Signet; threshold FROST shares proven on regtest in one process, the
+   signed v2 round not yet consumed by the engine or carried over
+   transport. Seven independent operators, a
    real network and commercial intraday FX are post-v1.0 limits.
 4. **Market layer is emulation.** The engine, oracle-bound hybrid AMM
    (0.05% swap fee in the model), router, insurance, cap ladder and

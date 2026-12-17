@@ -2963,16 +2963,23 @@ growth a year, so it rations growth, it does not freeze it. Who
 pays: growth speed above US$ 100,000, in exchange for coverage
 that is true at every supply, not only on promotion day.
 
-**Integration bit, named.** The composed caller must pass the
-fund derived exactly as `advance_cap_tier` already derives it
-(insurance `fund_sats` at the attested round's BTC/USD TWAP),
-never a caller assertion, and journal it with the cap facts.
-Until that lands, composed mint above tier 0 refuses loudly
-(two composed cap-ladder tests encode the old unfunded-tier
-behaviour and must be redesigned around a funded fund, not
-weakened). B5 is not closed until that bit is in. Fund valued at
-TWAP, not spot, is inherited from the promotion gate and noted,
-not silently improved here.
+**Integration bit, landed 2026-12-17 (same round, sequential
+integrator).** The composed caller passes the fund derived
+exactly as `advance_cap_tier` derives it (insurance `fund_sats`
+at the attested round's BTC/USD TWAP, floor, judged before the
+mint's own fee lands), never a caller assertion, and journals
+the fund figure and effective cap with the cap facts; replay
+recomputes the effective cap from tier and fund and refuses the
+pre-section-24 shape after the first fund-carrying entry (the
+round itself is not journaled, so replay cannot re-derive the
+figures from prices). The two tests that encoded the unfunded
+tier were redesigned around a fund financed by 28 real
+fee-paying mint+redeem cycles at the tier-0 cap (3,113,208 sats;
+effective cap 11,207,520 cents, not the 100,000,000 tier), plus
+a regression that promotion with an empty fund refuses one cent
+past the bootstrap floor. B5 is closed on that evidence. Fund
+valued at TWAP, not spot, is inherited from the promotion gate
+and noted, not silently improved here.
 
 ## 25. Supply shrink in Tier 1: settle, do not socialise; B10 prerequisites named
 

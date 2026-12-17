@@ -22,7 +22,7 @@ dois denominadores diferentes.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **15/37 fatias fechadas = 41%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **18/37 fatias fechadas = 49%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -48,8 +48,14 @@ Decidido, e portanto sem "esperando o dono" em lugar nenhum:
 Provado até aqui, com precisão: cofres em USD e EUR foram financiados e
 liquidados na Signet sob uma rodada de oráculo (os dois CETs confirmados no
 bloco 335268, 2026-12-15); o conjunto de transações, o reembolso e as
-formas de rolagem passam num ensaio de consenso em regtest; a criptografia
-de limiar funciona em loopback/emulação. Isso prova o caminho do protótipo
+formas de rolagem passam num ensaio de consenso em regtest; e shares
+reais de DKG 5-de-7/6-de-7 completaram os dois CETs de tier em regtest
+(21/21, o consenso rejeitando o segredo cross-tier — um processo
+segurava os operadores, então independência não está provada), com a
+rodada de preço v2 agora assinada por essas shares no lado produtor. O
+teto de mint é condicionado ao fundo no código (DECISIONS 24): promoção
+sem fundo de seguro financiado não destrava nada além do teto de
+bootstrap. Isso prova o caminho do protótipo
 em redes de teste. **Não** prova peg, solvência sob um gap real, que capital
 de provedor de hedge ou de LP apareça, nem que sete operadores
 independentes existam. A rolagem WP6 na Signet, com vencimento em
@@ -62,7 +68,7 @@ flowchart LR
     U["Usuário<br/>(chave própria)"] -->|"trava M/P0 BTC"| V["Cofre DLC Taproot bilateral<br/>301 CETs + reembolso com timelock<br/>PROVADO: regtest + Signet USD/EUR"]
     H["Provedor de hedge<br/>(chave própria)"] -->|"trava M/P0 BTC"| V
     O1["Oráculo único, TWAP<br/>PROVADO na Signet"] -->|"atestação"| V
-    O2["Oráculo de limiar 5-de-7 / 6-de-7<br/>EMULAÇÃO: cripto em loopback;<br/>shares não completaram CET real"] -.->|"rodada v2 assinada (fatia aberta)"| V
+    O2["Oráculo de limiar 5-de-7 / 6-de-7<br/>PROVADO em regtest: shares completaram<br/>os dois CETs; um processo, sem independência"] -.->|"rodada v2 assinada: produtor pronto,<br/>engine/transporte abertos"| V
     V -->|"CET na faixa [0,5x, 2,0x]"| S["Liquidação em BTC<br/>usuário: valor de M, antes das taxas;<br/>provedor: o resto"]
     V -->|"oráculo silencioso"| R["Reembolso com timelock"]
     V -->|"7 dias ou ±30%"| RO["Rolagem para cofre sucessor<br/>formas provadas; rolagem pelo driver<br/>e na Signet ainda abertas"]
@@ -97,7 +103,9 @@ flowchart LR
    provar esse caminho faz parte da régua.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
-   um oráculo na Signet, FROST de limiar em emulação. Sete operadores
+   um oráculo na Signet; shares FROST de limiar provadas em regtest num
+   processo, a rodada v2 assinada ainda não consumida pelo engine nem
+   levada pelo transporte. Sete operadores
    independentes, rede real e câmbio intradiário comercial são limites
    pós-v1.0.
 4. **A camada de mercado é emulação.** Motor, AMM híbrido ligado ao oráculo

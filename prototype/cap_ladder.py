@@ -438,10 +438,10 @@ class CapLadder:
         shrunken cap; it forces no burn or settlement here
         (supply shrink is DECISIONS.md section 25). The fund
         figure is a caller-supplied USD-equivalent like the
-        supply figure: deriving it from the insurance ledger
-        and an attested round is the composed caller's job,
-        and until that caller passes it, composed mint above
-        tier 0 refuses loudly instead of bypassing the gate.
+        supply figure: the composed caller derives it from
+        the insurance ledger's sats at the attested round's
+        BTC/USD TWAP (composed.py _cap_check, never a caller
+        assertion) and journals it with the cap facts.
         """
         tier_cap = self.cap_usd_cents(currency)
         if fund_usd_cents is not None and (

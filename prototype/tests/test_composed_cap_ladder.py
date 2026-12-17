@@ -52,6 +52,17 @@ DAY = 86_400
 RATE = 500
 CAP0 = 10_000_000            # US$ 100,000 in cents
 CAP1 = 100_000_000           # US$ 1,000,000 in cents
+# Section 24 fund financing, by hand: one mint+redeem of
+# exactly CAP0 at BTC US$ 90,000 leaves 111,186 sats in
+# the fund (half the 0.10% mint fee, half the redeem fee
+# and the hour's stability slice); 28 cycles leave
+# 3,113,208 sats = 280,188 USD cents at the TWAP, whose
+# fund/2.5% is 11,207,520 -- the first cycle count whose
+# effective cap admits a US$ 110,000 mint (27 cycles:
+# 270,181 cents, cap 10,807,240, refuses it).
+FUNDED_SATS = 3_113_208
+FUNDED_USD = 280_188
+FUNDED_EFFECTIVE = 11_207_520
 PERIOD = 15_768_000          # 182.5 * 86,400, by hand
 SMALL_TERMS = dict(cl_base_cents=925, cl_quote_cents=1_000,
                    cl_range_bps=10, ss_base_cents=925,
@@ -121,6 +132,35 @@ def mint(keeper, vault_id="vault-1", supply=0, mint_usd=10_000):
         mint_usd_cents=mint_usd)
 
 
+def finance_fund(keeper, currency="USD", cycles=28):
+    """Finance the insurance fund the only way the ledger
+    allows: real mint+redeem cycles of exactly the tier-0
+    cap, fees landing in the fund, supply back to zero.
+    No seed, no asserted balance (section 24)."""
+    n = 0
+    for i in range(cycles):
+        vault = f"fund-{currency}-{i}"
+        open_vault(keeper, vault, currency, CAP0)
+        n += 1
+        at = NOW + n * 3_600
+        minted = keeper.mint(
+            vault, signed_at(at, offset=300),
+            stress_fired=False, breaker_active=False, now=at)
+        assert minted.applied, minted.failures
+        n += 1
+        at = NOW + n * 3_600
+        redeemed = keeper.redeem(
+            vault, signed_at(at, offset=300),
+            stress_fired=False, breaker_active=False, now=at)
+        assert redeemed.applied, redeemed.failures
+
+
+def mint_at(keeper, vault_id, at):
+    return keeper.mint(
+        vault_id, signed_at(at, offset=300),
+        stress_fired=False, breaker_active=False, now=at)
+
+
 def rechain(journal):
     """Recompute seq/prev_hash/entry_hash over a (possibly
     forged) composed journal, so replay must catch the
@@ -160,6 +200,11 @@ class ComposedCapLadderTest(unittest.TestCase):
         self.assertEqual(entry["cap_usd_cents"], CAP0)
         self.assertEqual(entry["cap_supply_usd_cents"], 0)
         self.assertEqual(entry["cap_mint_usd_cents"], 10_000)
+        # Section 24 facts, derived before this mint's own
+        # fee lands: empty fund, tier-0 bootstrap floor.
+        self.assertEqual(entry["cap_fund_usd_cents"], 0)
+        self.assertEqual(entry["cap_effective_usd_cents"],
+                         CAP0)
         # The check itself journals nothing in the ladder:
         # genesis only, ranges tile it exactly.
         self.assertEqual(len(keeper.cap_ladder_journal), 1)
@@ -268,6 +313,12 @@ class ComposedCapLadderTest(unittest.TestCase):
         self.assert_refuses_unchanged(
             keeper,
             lambda: mint(keeper, supply=None, mint_usd=None))
+        # Promotion alone unlocks nothing past the
+        # bootstrap cap (section 24): the fund is financed
+        # first, by 28 real fee-paying cycles at the cap.
+        finance_fund(keeper)
+        self.assertEqual(keeper.fund_sats("USD"), FUNDED_SATS)
+        self.assertEqual(keeper.engine.supply_cents("USD"), 0)
         # Too early by one second refuses, journaling
         # nothing; exactly one clean period promotes.
         self.assert_refuses_unchanged(
@@ -286,13 +337,21 @@ class ComposedCapLadderTest(unittest.TestCase):
             composed_entry["cap_ladder_len_before"], 1)
         self.assertEqual(
             composed_entry["cap_ladder_len_after"], 2)
-        # The same mint now fits under the tier 1 cap and
-        # journals the tier it was judged against.
-        result = mint(keeper, supply=None, mint_usd=None)
+        # The same mint now fits -- not under the tier 1
+        # cap alone, but under the fund-gated effective
+        # cap, journaled with the derived fund figure.
+        result = mint_at(keeper, "vault-1",
+                         NOW + PERIOD + 3_600)
         self.assertTrue(result.applied, result.failures)
         mint_entry = keeper.journal[-1]
         self.assertEqual(mint_entry["cap_tier"], 1)
         self.assertEqual(mint_entry["cap_usd_cents"], CAP1)
+        self.assertEqual(mint_entry["cap_fund_usd_cents"],
+                         FUNDED_USD)
+        self.assertEqual(
+            mint_entry["cap_effective_usd_cents"],
+            FUNDED_EFFECTIVE)
+        self.assertLess(FUNDED_EFFECTIVE, CAP1)
         self.assertEqual(mint_entry["cap_ladder_len_before"],
                          2)
         loaded = composed.ComposedKeeper.from_dict(
@@ -309,31 +368,93 @@ class ComposedCapLadderTest(unittest.TestCase):
 
     def test_currency_isolation_eur_judged_on_eur_tier(self):
         keeper = make_keeper()
+        # USD fund financed by USD fees only; EUR's fund
+        # stays empty and EUR stays on its own tier.
+        finance_fund(keeper)
         keeper.advance_cap_tier("USD", NOW + PERIOD)
         open_vault(keeper, "eur-big", "EUR", 10_000_000)
         open_vault(keeper, "eur-vault", "EUR")
         open_vault(keeper, "usd-vault", "USD", 11_000_000)
+        at = NOW + PERIOD + 3_600
         self.assert_refuses_unchanged(
             keeper,
-            lambda: mint(keeper, "eur-big",
-                         supply=None, mint_usd=None))
-        eur = mint(keeper, "eur-vault", supply=None,
-                   mint_usd=None)
+            lambda: mint_at(keeper, "eur-big", at))
+        eur = mint_at(keeper, "eur-vault", at + 3_600)
         self.assertTrue(eur.applied, eur.failures)
         self.assertEqual(keeper.journal[-1]["cap_currency"],
                          "EUR")
         self.assertEqual(keeper.journal[-1]["cap_tier"], 0)
         self.assertEqual(keeper.journal[-1]["cap_usd_cents"],
                          CAP0)
-        usd = mint(keeper, "usd-vault", supply=None,
-                   mint_usd=None)
+        self.assertEqual(keeper.journal[-1]["cap_fund_usd_cents"],
+                         0)
+        usd = mint_at(keeper, "usd-vault", at + 7_200)
         self.assertTrue(usd.applied, usd.failures)
         self.assertEqual(keeper.journal[-1]["cap_currency"],
                          "USD")
         self.assertEqual(keeper.journal[-1]["cap_tier"], 1)
+        self.assertEqual(keeper.journal[-1]["cap_fund_usd_cents"],
+                         FUNDED_USD)
+        self.assertEqual(
+            keeper.journal[-1]["cap_effective_usd_cents"],
+            FUNDED_EFFECTIVE)
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
+
+    def test_promotion_without_fund_unlocks_nothing(self):
+        # The section 24 regression: a tier-1 currency
+        # with an empty fund refuses one cent past the
+        # tier-0 bootstrap cap -- promotion alone used to
+        # let supply jump to the tier cap at near-zero
+        # coverage -- while exactly the floor still mints.
+        keeper = make_keeper()
+        keeper.advance_cap_tier("USD", NOW + PERIOD)
+        open_vault(keeper, "over", "USD", CAP0 + 1)
+        open_vault(keeper, "small", "USD")
+        open_vault(keeper, "floor", "USD", CAP0 - 10_000)
+        at = NOW + PERIOD + 3_600
+        self.assert_refuses_unchanged(
+            keeper, lambda: mint_at(keeper, "over", at))
+        self.assertTrue(
+            mint_at(keeper, "small", at + 3_600).applied)
+        self.assertTrue(
+            mint_at(keeper, "floor", at + 7_200).applied)
+        entry = keeper.journal[-1]
+        self.assertEqual(entry["cap_tier"], 1)
+        self.assertEqual(entry["cap_usd_cents"], CAP1)
+        self.assertEqual(entry["cap_effective_usd_cents"],
+                         CAP0)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        # Forged fund facts fail replay even rechained: an
+        # effective cap the recorded fund does not produce,
+        # a fund inflated under the same effective cap, and
+        # stripping the fund facts after the cutover.
+        for mutate in (
+                lambda e: e.update(
+                    cap_effective_usd_cents=CAP1),
+                lambda e: e.update(
+                    cap_fund_usd_cents=10_000_000),
+                lambda e: [e.pop(f) for f in (
+                    "cap_fund_usd_cents",
+                    "cap_effective_usd_cents")]):
+            data = copy.deepcopy(keeper.to_dict())
+            mutate(data["journal"][-1])
+            data["journal"] = rechain(data["journal"])
+            with self.assertRaises(composed.ComposedError):
+                composed.ComposedKeeper.from_dict(data)
+        # The exact pre-section-24 shape still loads when
+        # no fund-carrying entry precedes it (legacy
+        # journal), judged on the tier alone as written.
+        data = copy.deepcopy(keeper.to_dict())
+        for e in data["journal"]:
+            e.pop("cap_fund_usd_cents", None)
+            e.pop("cap_effective_usd_cents", None)
+        data["journal"] = rechain(data["journal"])
+        legacy = composed.ComposedKeeper.from_dict(data)
+        self.assertEqual(legacy.cap_tier("USD"), 1)
 
     def test_draw_pause_and_post_mortem_through_composed(self):
         keeper = make_keeper()

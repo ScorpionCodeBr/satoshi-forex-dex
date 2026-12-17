@@ -7377,12 +7377,12 @@ segundo operador. Contagens atuais, medidas em 2026-12-17 nesta
 dia, não totais atuais): `scripts/audit_currency_math.py` 167
 checagens, 0 falhas (executado, saída 0); `simulate.py` saída 0
 (executado); a descoberta de testes Python a partir da raiz do
-repositório conta 945 testes em `prototype/tests` e 438 testes em
-`prototype/oracle/tests` (ambos executados por inteiro em 2026-12-17
-após a integração das branches do loop, com 935 OK e 24 pulados e
-431 OK; 7 testes de limites da TWAP e 10 testes do fator R corrigido
-do SOL-03 foram acrescentados depois dessa execução e passaram com
-as suítes afetadas, sem afirmar aqui uma reexecução completa); a crate Rust carrega 113 funções `#[test]` (contadas no
+repositório conta 954 testes em `prototype/tests` e 445 testes em
+`prototype/oracle/tests` (`prototype/tests` executado por inteiro em
+2026-12-17 na integração do modo hard: 954 OK com 24 pulados; a
+contagem do oráculo é de descoberta, com as suítes de limiar tocadas
+executadas de forma direcionada, 20 OK, sem afirmar aqui uma
+reexecução completa do oráculo); a crate Rust carrega 113 funções `#[test]` (contadas no
 código-fonte; `cargo test --offline -- --list` não terminou de
 compilar em 180 s no ambiente de contagem, então nenhuma execução do
 cargo é afirmada aqui). Nada neste plano promove uma meta a

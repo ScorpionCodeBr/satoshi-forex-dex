@@ -391,16 +391,15 @@ file.
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
 (cd prototype && cargo test --offline)                # 113 Rust #[test] fns counted in source (2026-12-17)
-python3 -m unittest discover -s prototype/tests       # 945 tests counted from repo root (2026-12-17)
-python3 -m unittest discover -s prototype/oracle/tests # 438 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s prototype/tests       # 954 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s prototype/oracle/tests # 445 tests counted from repo root (2026-12-17)
 ```
 
 Counts above were measured 2026-12-17: audit and simulate were run
 (exit 0); Python counts are unittest discovery counts from the repo
-root, and both suites were run in full that day after the loop-branch
-integration (935 OK with 24 skipped; 431 OK, before 7 TWAP-bounds
-tests were added and passed with the affected suites; no full re-run
-is claimed for the 438). Run the Python suites
+root; `prototype/tests` was run in full at the hard-mode integration
+that day (954 OK with 24 skipped), the touched threshold oracle
+suites targeted (20 OK), and no full re-run is claimed for the 445). Run the Python suites
 from the repo root, as written above: several oracle tests import
 `prototype.*`, so running discovery from inside `prototype/` is not
 the documented invocation (the cargo line is a subshell for exactly

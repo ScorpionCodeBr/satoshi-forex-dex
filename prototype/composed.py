@@ -202,15 +202,25 @@
 #   the per-currency supply-cap ladder
 #   (cap_ladder.CapLadder, ROADMAP.md Phases 3-4) when one
 #   is handed in: mint(), swap() and quote_swap() then
-#   require caller-supplied USD-equivalent figures
-#   (current_supply_usd_cents, mint_usd_cents -- for a
-#   swap, the potential backstop output mint), validated
-#   as strict ints before anything accrues, books or
-#   journals, and a mint that would take the currency
-#   over its current tier cap refuses whole, journaling
-#   nothing anywhere. No price or FX conversion is
-#   invented: the USD-equivalent figures are the caller's
-#   assertion. The cap check runs before route choice on
+#   derive every USD-equivalent figure before anything
+#   accrues, books or journals (audit P0-4) -- supply
+#   from the engine, the mint (for a swap, the potential
+#   backstop output mint) from the vault terms, both at
+#   the attested round, and the insurance fund from the
+#   insurance ledger's sats at that round's BTC/USD
+#   TWAP, exactly as advance_cap_tier derives it;
+#   caller figures, if supplied, must equal the derived
+#   ones. A mint that would take the currency over its
+#   effective cap -- min(tier cap, max(tier-0 cap, fund
+#   / 2.5%)), DECISIONS.md section 24, judged before
+#   this mint's own fee lands so a mint never funds its
+#   own permission -- refuses whole, journaling nothing
+#   anywhere. The fund figure and effective cap journal
+#   with the cap facts; replay recomputes the effective
+#   cap from tier and fund and refuses the pre-section-24
+#   shape after the first fund-carrying entry, but the
+#   round itself is not journaled (its hash is), so
+#   replay cannot re-derive the figures from prices. The cap check runs before route choice on
 #   a swap, so an over-cap backstop mint refuses the
 #   whole swap even if the AMM leg could have filled --
 #   conservative, and recorded: the cap facts are
@@ -601,10 +611,15 @@ _FORWARD_RANGES = {"forwards_len_before", "forwards_len_after"}
 _CAP_RANGES = {"cap_ladder_len_before", "cap_ladder_len_after"}
 # Cap-check facts recorded on a mint/swap entry judged by
 # a composed ladder (header): the currency whose tier
-# judged it, that tier and cap, and the caller-supplied
-# USD-equivalent current-supply and mint figures.
+# judged it, that tier and cap, the derived
+# USD-equivalent current-supply and mint figures, and
+# (DECISIONS.md section 24) the derived insurance-fund
+# figure and the effective fund-gated cap it produced.
+_CAP_FUND_FACTS = {"cap_fund_usd_cents",
+                   "cap_effective_usd_cents"}
 _CAP_FACTS = {"cap_currency", "cap_tier", "cap_usd_cents",
-              "cap_supply_usd_cents", "cap_mint_usd_cents"}
+              "cap_supply_usd_cents",
+              "cap_mint_usd_cents"} | _CAP_FUND_FACTS
 _BASE_FIELDS = {
     "mint": {"seq", "prev_hash", "kind", "vault_id",
              "round_hash", "booking_seq", "applied", "failures",
@@ -916,10 +931,19 @@ def _field_variants(kind, fields):
                     variant |= _CAP_RANGES
                     if kind in ("mint", "swap"):
                         variant |= _CAP_FACTS
-                variants.append(variant)
+                shapes = [variant]
+                if with_cap and kind in ("mint", "swap"):
+                    # Pre-section-24 cap facts carry no fund
+                    # figure; only that exact legacy shape
+                    # loads without it, and replay refuses it
+                    # after the first fund-carrying cap entry
+                    # (cutover, _check_cap_facts).
+                    shapes.append(variant - _CAP_FUND_FACTS)
                 legacy = _LEGACY_FIELDS.get(kind)
                 if legacy:
-                    variants.append(variant - legacy)
+                    shapes += [shape - legacy
+                               for shape in shapes]
+                variants += shapes
     return tuple(variants)
 
 
@@ -1426,10 +1450,14 @@ class ComposedKeeper:
         ladder. Caller errors -- figures supplied with no
         ladder to judge them, figures missing or malformed
         under a ladder, or a mint over the currency's
-        current tier cap -- raise ComposedError before
-        anything accrues, books or journals anywhere. The
-        USD-equivalent figures are the caller's assertion;
-        no conversion is invented here."""
+        effective cap -- raise ComposedError before
+        anything accrues, books or journals anywhere. Every
+        figure is derived, never asserted (audit P0-4):
+        supply and mint from the engine and the attested
+        round, and the insurance fund exactly as
+        advance_cap_tier derives it (fund sats times the
+        round's BTC/USD TWAP, floor), so the section 24
+        fund gate judges the ledger's own fund."""
         if self._cap_ladder is None:
             if current_supply_usd_cents is not None \
                     or mint_usd_cents is not None:
@@ -1463,12 +1491,24 @@ class ComposedKeeper:
                     "(audit P0-4); refusing whole")
         current_supply_usd_cents = derived_supply
         mint_usd_cents = derived_mint
+        # The fund, derived exactly as advance_cap_tier
+        # derives it: the insurance ledger's sats at the
+        # attested round's BTC/USD TWAP, floor. derived_*
+        # above already proved the TWAP a positive int.
+        # Judged before this mint's own fee lands, so a
+        # mint never funds its own permission.
+        fund_usd_cents = self._insurance.fund_sats(currency) \
+            * rnd["btc_usd_twap_cents"] // 100_000_000
         try:
             fits = self._cap_ladder.check_mint(
                 currency, current_supply_usd_cents,
-                mint_usd_cents)
+                mint_usd_cents,
+                fund_usd_cents=fund_usd_cents)
             tier = self._cap_ladder.tier(currency)
             cap = self._cap_ladder.cap_usd_cents(currency)
+            effective = self._cap_ladder \
+                .effective_cap_usd_cents(currency,
+                                         fund_usd_cents)
         except cap_ladder_module.CapLadderError as exc:
             raise ComposedError(
                 f"{exc}; refusing {action} before accruing, "
@@ -1478,15 +1518,20 @@ class ComposedKeeper:
                 f"mint of {mint_usd_cents} USD-equivalent "
                 f"cents on current {currency} supply of "
                 f"{current_supply_usd_cents} USD-equivalent "
-                f"cents exceeds the tier {tier} supply cap "
-                f"of {cap} USD-equivalent cents; refusing "
+                f"cents exceeds the effective supply cap "
+                f"of {effective} USD-equivalent cents "
+                f"(tier {tier} cap {cap}, insurance fund "
+                f"{fund_usd_cents} USD-equivalent cents, "
+                f"DECISIONS.md section 24); refusing "
                 f"{action} whole, journaling nothing "
-                "anywhere")
+                f"anywhere")
         return {"cap_currency": currency, "cap_tier": tier,
                 "cap_usd_cents": cap,
                 "cap_supply_usd_cents":
                     current_supply_usd_cents,
-                "cap_mint_usd_cents": mint_usd_cents}
+                "cap_mint_usd_cents": mint_usd_cents,
+                "cap_fund_usd_cents": fund_usd_cents,
+                "cap_effective_usd_cents": effective}
 
     def forward(self, forward_id):
         """Forward state, or None if not in the composed
@@ -3723,7 +3768,7 @@ class ComposedKeeper:
                     != state["currency"] \
                     or facts["cap_supply_usd_cents"] \
                     + facts["cap_mint_usd_cents"] \
-                    > facts["cap_usd_cents"]:
+                    > facts["cap_effective_usd_cents"]:
                 raise router.RouterError(
                     "backstop mint leg reached without cap "
                     "facts judging its currency inside its "
@@ -4334,11 +4379,20 @@ class ComposedKeeper:
         # actually issued (or would issue), the tier the
         # ladder journal prefix tiled up to this entry
         # recomputes, the cap that tier's cap, and the
-        # recorded caller-supplied figures strict ints
-        # inside it. Forged tier/cap/currency, or figures
-        # forged over the cap, fail even rechained; the
-        # figures' truth itself is a caller assertion no
-        # replay can authenticate (header).
+        # recorded figures strict ints inside it. A
+        # section 24 entry also carries the derived fund
+        # figure: the effective cap must recompute from
+        # tier and fund by the ladder's own formula and
+        # the figures must fit inside that, not merely the
+        # tier. The pre-section-24 shape (no fund facts)
+        # loads only before the first fund-carrying cap
+        # entry -- after the cutover, stripping the fund
+        # facts fails even rechained. Forged
+        # tier/cap/currency, or figures forged over the
+        # effective cap, fail even rechained; the round
+        # itself is not journaled (its hash is), so replay
+        # re-judges the recorded derived figures and
+        # cannot re-derive them from prices (header).
         tier = pool["cap_tiers"].get(expected_currency) \
             if isinstance(expected_currency, str) else None
         if tier is None \
@@ -4363,6 +4417,34 @@ class ComposedKeeper:
                 "match the cap-ladder journal at that point "
                 "and the recorded USD-equivalent figures "
                 "must fit inside the cap")
+        if "cap_fund_usd_cents" not in entry:
+            if pool.get("cap_fund_seen"):
+                raise ComposedError(
+                    "stored mint/swap cap facts carry no "
+                    "fund figure after the section 24 "
+                    "cutover; the pre-gate shape loads only "
+                    "before the first fund-carrying cap "
+                    "entry")
+            return
+        pool["cap_fund_seen"] = True
+        fund = entry["cap_fund_usd_cents"]
+        tiers = cap_ladder_module.CAP_TIERS_USD_CENTS
+        if not _is_int(fund) or fund < 0 \
+                or entry.get("cap_effective_usd_cents") \
+                != min(tiers[tier],
+                       max(tiers[0],
+                           fund * 10_000
+                           // cap_ladder_module
+                           .FUND_GATE_BPS)) \
+                or entry["cap_supply_usd_cents"] \
+                + entry["cap_mint_usd_cents"] \
+                > entry["cap_effective_usd_cents"]:
+            raise ComposedError(
+                "stored mint/swap fund-gated cap facts do "
+                "not recompute: the effective cap must be "
+                "min(tier cap, max(tier-0 cap, fund / "
+                "2.5%)) and the recorded figures must fit "
+                "inside it (DECISIONS.md section 24)")
 
     def _check_cap_evidence(self, entry, slices):
         sub_kind = _CAP_SUB_KINDS[entry["kind"]]
