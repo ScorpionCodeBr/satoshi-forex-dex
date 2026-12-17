@@ -1755,8 +1755,11 @@ class BoundAmm:
             pool_entry = self._pool.recentre(
                 *rate, keeper_id=keeper_id,
                 keeper_due_reason=judgement.reason)
-        self._centre_context = centre_context
-        self._centre_swap_fees = self._swap_fees_snapshot()
+        if legacy or judgement.due:
+            self._centre_context = centre_context
+            self._centre_swap_fees = self._swap_fees_snapshot()
+        # else M12: non-due centre moves but age/fees clocks
+        # stay, so max_age/bounty cannot be griefed away.
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
         return self._append({
