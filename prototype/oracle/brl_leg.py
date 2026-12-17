@@ -87,17 +87,21 @@
 # choice, labelled as such where it is defined.
 #
 # Pure module: nothing journals, nothing signs, no network.
-# Wired into the attestation round (oracle.build_round carries
-# the leg as the round's optional "brl_leg" field when PTAX and
-# live spot inputs are supplied, sign_round/verify_round cover
-# and judge it field by field, and a BRL halt halts the round
-# like a EUR halt; rounds without BRL inputs are byte-identical
-# to the Phase 1 shape). Not wired into attestation_v2.py
-# (v2 round shape unchanged), the engine (nothing consumes the
-# field for mint/redeem yet), or any live PTAX/spot feed; the
-# PTAX side choice above, that wiring, and a Signet SATBRL
-# vault remain pending. Signet/test design only. No mainnet,
-# no token, no real funds.
+# Wired into the attestation round (oracle.build_round and
+# attestation_v2.build_round_v2 carry the leg as the round's
+# optional "brl_leg" field when PTAX and live spot inputs are
+# supplied, sign/verify cover and judge it field by field,
+# and a BRL halt halts the round like a EUR halt; rounds
+# without BRL inputs are byte-identical to their prior shape)
+# and consumed by the emulated engine (prototype/engine.py
+# selects mint/redeem at the live price and gap-settle/roll/
+# roll-check at the PTAX-derived settlement price through
+# select_price_cents, refusing a leg-less BRL round before
+# booking). Not wired into any live PTAX/spot feed, and
+# lifecycle.CURRENCIES / the Rust currency set do not carry
+# BRL yet; the PTAX side choice above, that widening, and a
+# Signet SATBRL vault remain pending. Signet/test design
+# only. No mainnet, no token, no real funds.
 
 import datetime
 import math

@@ -3588,6 +3588,49 @@ escala (verificado no `simulate.py`); só os valores mudam.
   bytes sem BRL) passam, a suíte do oráculo passa a partir da
   raiz do repo (347 testes), a suíte do protótipo passa (747
   testes) e o `simulate.py` sai com 0.
+- Motor da Fase 2 consome a perna SATBRL (2026-12-17): a
+  rodada v2 agora também carrega a perna --
+  `attestation_v2.build_round_v2` aceita as mesmas entradas
+  opcionais de PTAX/spot ao vivo que `oracle.build_round` e
+  `validate_round_v2` julga um `brl_leg` presente campo a
+  campo (a mesma checagem semântica compartilhada), rodadas
+  sem entradas BRL byte-idênticas às de antes -- porque o
+  livro de booking julga rodadas v2, então uma perna que só
+  a rodada v1 pudesse carregar nunca conseguiria bookar. O
+  motor emulado (`prototype/engine.py`) abre cofres na moeda
+  "BRL" (pin de booking "SATBRL"; `lifecycle.CURRENCIES` e o
+  conjunto de moedas do Rust não são ampliados -- só
+  emulação no motor) e precifica cada transição BRL a partir
+  da perna da rodada bookada via
+  `brl_leg.select_price_cents`: mint e redeem na mediana
+  spot ao vivo (o P0 de um mint é o preço ao vivo),
+  gap-settle e rolagem no preço de liquidação derivado da
+  PTAX (uma rolagem vincula tanto a divisão CET de
+  fechamento quanto o colateral/P0 de reabertura do sucessor
+  à fixação), roll-check registrando e julgando a rolagem
+  devida no preço de liquidação ao qual uma rolagem se
+  vincularia. Uma rodada BRL sem perna, com perna malformada
+  ou preço não positivo levanta erro antes do booking --
+  rodada não queimada, nenhuma entrada no diário -- e as
+  pré-checagens de faixa CET, abaixo do piso, rolagem devida
+  e colateral zero leem o mesmo preço por transição que a
+  etapa de aplicação usa; os formatos do diário não mudam e
+  o replay recalcula os valores BRL a partir das rodadas
+  consumidas (top-up forjado recusado). Preços e formatos do
+  diário de USD/EUR ficam intocados. Limites honestos,
+  inalterados: entradas vêm de quem chama, nenhum feed ao
+  vivo de PTAX/spot; lado compra/venda/ponto médio da PTAX
+  indeciso; sem BRL no lifecycle/Rust, sem cofre SATBRL na
+  Signet. 9 novos testes
+  (`prototype/tests/test_engine_brl.py`: literais calculados
+  à mão a BTC/USD 90.000 x PTAX 5,68 = 51.120.000 centavos
+  de liquidação vs 51.300.000 ao vivo, mint/redeem ao vivo,
+  rolagem/gap-settle/roll-check na liquidação, recusa
+  pré-booking sem perna e com perna malformada com a rodada
+  ainda utilizável para um cofre USD, moeda desconhecida
+  recusada, round-trip de replay e recusa de valor forjado)
+  passam, a suíte do protótipo passa (756 testes) e o
+  `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

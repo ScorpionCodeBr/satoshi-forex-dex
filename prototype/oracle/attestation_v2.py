@@ -69,6 +69,19 @@
 # mint still attests the shortened window, so a new vault's P0 is
 # never priced off the lagged 1-hour TWAP the decision rejects.
 #
+# The optional Phase 2 SATBRL leg (brl_leg.py, WHITEPAPER.md
+# section 3.5) rides this format the same way it rides the v1
+# round: build_round_v2 takes optional PTAX + live BTC/BRL spot
+# inputs and carries the leg as the round's "brl_leg" field,
+# validate_round_v2 judges a present leg field by field (the
+# oracle._brl_leg_failures semantic half: priced off this
+# round's BTC/USD cents, settlement recomputing, PTAX fresh,
+# live median within the exact 50 bps cross threshold), and a
+# round without BRL inputs is byte-identical to the shape
+# above. Which price a transition binds to -- PTAX-derived
+# settlement/roll vs live mint/redeem -- is the consumer's
+# rule (engine.py), not this validator's.
+#
 # This module is pure and NOT wired into Phase 1 signing:
 # oracle.build_round / verify_round / attest.py are untouched, and
 # a v2 round fails v1 verification (version and field set), so the
@@ -86,6 +99,8 @@ from dataclasses import dataclass
 
 from bip340 import schnorr_verify
 from oracle import (
+    _brl_leg_failures,
+    _brl_leg_module,
     BTC_DISCARD_TOL,
     CROSS_TOL_BPS,
     EUR_DISCARD_TOL,
@@ -124,6 +139,9 @@ ROUND_V2_FIELDS = {
     "ecb_reference_date", "cross_divergence_bps", "sources",
     "discarded", "threshold_tier", "oracle_set_id", "signature",
 }
+# Same writer shape plus the optional SATBRL leg; a round
+# without BRL inputs carries exactly ROUND_V2_FIELDS.
+ROUND_V2_FIELDS_BRL = ROUND_V2_FIELDS | {"brl_leg"}
 
 _ORACLE_SET_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -148,7 +166,9 @@ class Verdict:
 
 def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
                    btc_eur_spot_prices, eur_usd_prices, ecb_date,
-                   threshold_tier, oracle_set_id, now=None):
+                   threshold_tier, oracle_set_id, now=None,
+                   ptax_usd_brl_micro=None, ptax_date=None,
+                   btc_brl_spot_prices=None):
     """Build one unsigned v2 round from a stress-TWAP selection.
 
     ``selection`` is a stress_twap.StressTwapSelection (3600s /
@@ -238,6 +258,18 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
         "threshold_tier": threshold_tier,
         "oracle_set_id": oracle_set_id,
     }
+    if ptax_usd_brl_micro is not None or ptax_date is not None \
+            or btc_brl_spot_prices is not None:
+        leg, brl_halts = _brl_leg_module().build_brl_leg(
+            btc_usd_cents=btc_usd_cents,
+            ptax_usd_brl_micro=ptax_usd_brl_micro,
+            ptax_date=ptax_date,
+            btc_brl_spot_prices=btc_brl_spot_prices,
+            now=now)
+        halts.extend(f"brl: {halt}" for halt in brl_halts)
+        if leg is None:
+            return None, halts
+        rnd["brl_leg"] = leg
     return rnd, halts
 
 
@@ -264,10 +296,12 @@ def validate_round_v2(rnd, tier_pubkeys, *, purpose, stress_fired,
                         "from the keeper's own reading",))
     if not isinstance(rnd, dict):
         return Verdict((f"round is not an object ({type(rnd).__name__})",))
-    if set(rnd) != ROUND_V2_FIELDS:
+    if set(rnd) not in (ROUND_V2_FIELDS, ROUND_V2_FIELDS_BRL):
         failures.append(
             f"round fields {sorted(rnd)} are not the v2 writer's "
-            f"{sorted(ROUND_V2_FIELDS)}")
+            f"{sorted(ROUND_V2_FIELDS)} (or that set plus 'brl_leg')")
+    if "brl_leg" in rnd:
+        failures.extend(_brl_leg_failures(rnd))
     if rnd.get("version") != ATTESTATION_VERSION_V2 \
             or isinstance(rnd.get("version"), bool):
         failures.append(f"version {rnd.get('version')!r} is not 2")

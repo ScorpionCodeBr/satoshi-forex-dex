@@ -73,11 +73,22 @@
   50 bps) halts the round like a EUR halt, and a round without
   BRL inputs is byte-identical to the Phase 1 shape (13 new
   tests, `prototype/oracle/tests/test_brl_round_wiring.py`).
-  Still pending, honestly: which PTAX side (buy/sell/midpoint)
-  the leg binds to, a live PTAX/spot feed (inputs are
-  caller-supplied), engine mint/redeem consumption of the
-  field (nothing reads it yet; the v2 round shape is also
-  unchanged), and the Signet SATBRL vault.
+  Engine consumption done 2026-12-17: the v2 round
+  (`attestation_v2.build_round_v2`/`validate_round_v2`) carries
+  and judges the optional leg the same way, and the emulated
+  engine (`prototype/engine.py`) opens BRL vaults and prices
+  each transition off the booked round's leg -- mint/redeem at
+  the live spot median (a mint's P0 is live), gap-settle,
+  roll (closing CET and successor reopening) and roll-check
+  at the PTAX-derived settlement price -- refusing a leg-less
+  or malformed-leg BRL round before booking so it is not
+  burned (9 new tests, `prototype/tests/test_engine_brl.py`,
+  hand-computed literals at the design rates). Still pending,
+  honestly: which PTAX side (buy/sell/midpoint) the leg binds
+  to, a live PTAX/spot feed (inputs are caller-supplied),
+  widening `lifecycle.CURRENCIES` and the Rust currency set
+  beyond USD/EUR (BRL is engine emulation only), and the
+  Signet SATBRL vault.
 - AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
   `simulate.py`): no design dominates — CL cheapest in-range but
   hard-caps, high-A stableswap drains at near-peg prices; hybrid

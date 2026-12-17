@@ -2709,7 +2709,8 @@ if __name__ == "__main__":
     # prototype/oracle/brl_leg.py at the section 3.5 design
     # rates; asserts are hand-computed literals. Wired into
     # the attestation round (oracle.build_round's optional
-    # brl_leg field); the engine does not consume it yet.
+    # brl_leg field, likewise on the v2 round) and consumed
+    # by the emulated engine per transition purpose.
     # ================================================================
     print("\n== SATBRL oracle leg: PTAX settlement fix vs live "
           "spot (section 3.5) ==")
@@ -2778,5 +2779,6 @@ if __name__ == "__main__":
     assert len(brl_stale_halts) == 1
     print("  PTAX fixes the amount owed; a live quote moves "
           "the money. Wired into the attestation round as the "
-          "optional brl_leg field; engine consumption, a live "
-          "feed and a Signet SATBRL vault remain pending.")
+          "optional brl_leg field and consumed by the engine "
+          "(mint/redeem live, settlement/roll at the fix); a "
+          "live feed and a Signet SATBRL vault remain pending.")

@@ -80,6 +80,33 @@
 # pause, replay, single-use -- is left to the booking, so those
 # refusals ARE recorded.
 #
+# SATBRL (Phase 2, WHITEPAPER.md section 3.5): open_vault also
+# accepts currency "BRL" -- engine emulation only. The booking
+# pin currency is a free-form name ("SATBRL"), but
+# lifecycle.CURRENCIES and the Rust terms currency set are NOT
+# extended by this slice, so no lifecycle ledger record or
+# on-chain vault can carry BRL yet; that widening, a live
+# PTAX/spot feed, the PTAX buy/sell/midpoint side choice and a
+# Signet SATBRL vault remain pending. A BRL vault prices every
+# transition off the booked round's "brl_leg" through
+# brl_leg.select_price_cents, never mixing the two section 3.5
+# prices (PTAX fixes the amount owed; a live quote moves the
+# money): mint and redeem execute at the live spot median
+# (mint_redeem_btc_brl_cents, so a mint's P0 is the live price),
+# while gap_settle and roll bind to the PTAX-derived
+# settlement price (settlement_btc_brl_cents) -- for a roll,
+# both the closing CET split and the successor's reopening
+# collateral/P0 -- and roll_check records and judges roll-due
+# on that same settlement price, the price a roll would bind
+# to. A BRL transition whose round carries no brl_leg, or a
+# malformed leg / non-positive price, raises EngineError
+# BEFORE booking (round not burned, no journal entry), the
+# same pre-booking discipline as the CET-range check; the
+# CET-range, below-floor and roll-due pre-checks read the
+# same per-transition price the apply step will use. Journal
+# entry shapes are unchanged: p0_cents/p1_cents/price_cents
+# carry the selected price. USD/EUR pricing is untouched.
+#
 # The journal is self-contained evidence like the booking
 # ledger: every applied transition stores the booking seq and
 # round hash it consumed, and from_dict re-derives the booking
@@ -116,7 +143,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import booking  # noqa: E402
+import brl_leg  # noqa: E402
 import lifecycle  # noqa: E402
+
+# Currencies this engine emulates. BRL is engine-only (header):
+# lifecycle.CURRENCIES / Rust terms stay USD/EUR for now.
+ENGINE_CURRENCIES = frozenset(lifecycle.CURRENCIES) | {"BRL"}
 
 ENGINE_VERSION = 1
 ENGINE_KIND = "sfd_engine"
@@ -199,11 +231,51 @@ def _is_positive_int(value):
         and not isinstance(value, bool) and value > 0
 
 
-def _price_cents(currency, rnd):
+def _price_cents(currency, rnd, purpose):
     # USD settles on the attested BTC/USD TWAP; EUR on the derived
     # BTC/EUR cross (whitepaper section 3.4), as in lifecycle.py.
-    return rnd["btc_usd_twap_cents"] if currency == "USD" \
-        else rnd["btc_eur_derived_cents"]
+    # BRL selects per transition purpose from the round's
+    # brl_leg (header): "mint"/"redeem" the live spot median,
+    # "settlement"/"roll" the PTAX-derived fix. A missing or
+    # malformed leg raises EngineError; callers run this before
+    # booking so the round is not burned.
+    if currency == "USD":
+        return rnd["btc_usd_twap_cents"]
+    if currency == "EUR":
+        return rnd["btc_eur_derived_cents"]
+    leg = rnd.get("brl_leg") if isinstance(rnd, dict) else None
+    try:
+        price = brl_leg.select_price_cents(leg, purpose)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise EngineError(
+            "BRL transition round carries no usable brl_leg "
+            f"({exc}); refusing before booking so the round is "
+            "not burned") from exc
+    if not _is_positive_int(price) or not _is_positive_int(
+            leg.get("settlement_btc_brl_cents")) \
+            or not _is_positive_int(
+                leg.get("mint_redeem_btc_brl_cents")):
+        raise EngineError(
+            "brl_leg prices are not positive integers; refusing "
+            "before booking so the round is not burned")
+    return price
+
+
+def _presented_price(state, rnd, purpose):
+    # Pre-booking price read. USD/EUR: a malformed round has no
+    # readable price (None) and is left to the booking judge,
+    # which records the refusal. BRL: a missing/malformed leg
+    # raises EngineError here, before booking (header).
+    if state["currency"] == "BRL":
+        return _price_cents("BRL", rnd, purpose)
+    if not isinstance(rnd, dict):
+        return None
+    price = rnd.get("btc_usd_twap_cents"
+                    if state["currency"] == "USD"
+                    else "btc_eur_derived_cents")
+    if not isinstance(price, int) or isinstance(price, bool):
+        return None
+    return price
 
 
 class Engine:
@@ -242,10 +314,10 @@ class Engine:
                    tier_pubkeys):
         """Pin terms + oracle set; returns the journal entry.
         Identical re-open is idempotent; different terms refuse."""
-        if currency not in lifecycle.CURRENCIES:
+        if currency not in ENGINE_CURRENCIES:
             raise EngineError(
                 f"currency {currency!r} is not one of "
-                f"{sorted(lifecycle.CURRENCIES)}")
+                f"{sorted(ENGINE_CURRENCIES)}")
         if not isinstance(mint_cents, int) \
                 or isinstance(mint_cents, bool) or mint_cents <= 0:
             raise EngineError("mint_cents is not a positive integer")
@@ -292,12 +364,11 @@ class Engine:
         # Same pre-booking discipline as the CET range check: a
         # mint whose collateral rounds to 0 sats must not burn
         # its single booking on an issuance the engine refuses.
-        if isinstance(rnd, dict):
-            price = rnd.get("btc_usd_twap_cents"
-                            if state["currency"] == "USD"
-                            else "btc_eur_derived_cents")
-            if isinstance(price, int) \
-                    and not isinstance(price, bool) and price > 0 \
+        # For BRL this also raises on a missing/malformed leg,
+        # priced at the live mint price P0 will bind to.
+        price = _presented_price(state, rnd, "mint")
+        if price is not None:
+            if price > 0 \
                     and lifecycle.collateral_sats(
                         price, state["mint_cents"]) == 0:
                 raise EngineError(
@@ -318,7 +389,7 @@ class Engine:
                now):
         """Book a settlement round; pay the CET split iff it books."""
         state = self._require_open(vault_id, "redeem")
-        self._require_cet_in_range(state, rnd)
+        self._require_cet_in_range(state, rnd, "redeem")
         result = self._book(vault_id, rnd, purpose="settlement",
                             stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
@@ -354,6 +425,9 @@ class Engine:
                    breaker_active, now):
         """Book a roll-check round; record price + due iff it books."""
         state = self._require_open(vault_id, "roll-check")
+        # BRL: refuse a leg-less round before booking; the
+        # recorded/judged price is the settlement price.
+        _presented_price(state, rnd, "roll")
         result = self._book(vault_id, rnd, purpose="roll_check",
                             stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
@@ -391,7 +465,7 @@ class Engine:
                 f"successor vault {successor_vault_id!r} is "
                 "already pinned to different oracle terms; "
                 "refusing before booking")
-        self._require_cet_in_range(state, rnd)
+        self._require_cet_in_range(state, rnd, "roll")
         self._require_roll_due(state, rnd)
         result = self._book(vault_id, rnd, purpose="settlement",
                             stress_fired=stress_fired,
@@ -419,7 +493,7 @@ class Engine:
     # -- application (shared by live path and replay) ----------------
 
     def _apply_mint(self, state, vault_id, booked, rnd, now):
-        p0 = _price_cents(state["currency"], rnd)
+        p0 = _price_cents(state["currency"], rnd, "mint")
         coll = lifecycle.collateral_sats(p0, state["mint_cents"])
         if coll == 0:
             raise EngineError(
@@ -442,7 +516,7 @@ class Engine:
         return entry
 
     def _apply_redeem(self, state, vault_id, booked, rnd):
-        p1 = _price_cents(state["currency"], rnd)
+        p1 = _price_cents(state["currency"], rnd, "redeem")
         cet = lifecycle.cet_for_price(state["p0_cents"],
                                       state["mint_cents"],
                                       state["total_sats"], p1)
@@ -470,7 +544,7 @@ class Engine:
 
     def _apply_gap_settlement(self, state, vault_id, booked,
                               rnd):
-        p1 = _price_cents(state["currency"], rnd)
+        p1 = _price_cents(state["currency"], rnd, "settlement")
         if not _is_positive_int(p1) \
                 or 2 * p1 >= state["p0_cents"]:
             raise EngineError(
@@ -492,7 +566,7 @@ class Engine:
         return entry
 
     def _apply_roll_check(self, state, vault_id, booked, rnd):
-        price = _price_cents(state["currency"], rnd)
+        price = _price_cents(state["currency"], rnd, "roll")
         return self._append({
             "kind": "roll_check", "vault_id": vault_id,
             "booking_seq": booked.seq, "round_hash": booked.round_hash,
@@ -503,7 +577,7 @@ class Engine:
 
     def _apply_roll(self, state, vault_id, successor_vault_id,
                     booked, rnd, now, pin_seq):
-        p1 = _price_cents(state["currency"], rnd)
+        p1 = _price_cents(state["currency"], rnd, "roll")
         if not lifecycle.roll_due(state["p0_cents"], p1,
                                   rnd["signed_at"],
                                   state["maturity"]):
@@ -581,18 +655,16 @@ class Engine:
                 "(the round is not burned)")
         return state
 
-    def _require_cet_in_range(self, state, rnd):
-        # Pre-booking range check on the presented round's price:
-        # an out-of-range round must not burn its single booking
-        # on a settlement the engine cannot pay. A malformed round
-        # has no readable price; leave it to the booking judge,
-        # which records the refusal.
-        if not isinstance(rnd, dict):
-            return
-        price = rnd.get("btc_usd_twap_cents"
-                        if state["currency"] == "USD"
-                        else "btc_eur_derived_cents")
-        if not isinstance(price, int) or isinstance(price, bool):
+    def _require_cet_in_range(self, state, rnd, purpose):
+        # Pre-booking range check on the presented round's price
+        # for this transition (BRL redeem: live; BRL roll:
+        # settlement): an out-of-range round must not burn its
+        # single booking on a settlement the engine cannot pay.
+        # A malformed USD/EUR round has no readable price; leave
+        # it to the booking judge, which records the refusal.
+        # A BRL leg-less/malformed round raises here.
+        price = _presented_price(state, rnd, purpose)
+        if price is None:
             return
         if lifecycle.cet_for_price(state["p0_cents"],
                                    state["mint_cents"],
@@ -608,13 +680,10 @@ class Engine:
         # burn the single settlement booking on a gap
         # settlement the engine cannot apply. A malformed
         # round has no readable price; leave it to the
-        # booking judge, which records the refusal.
-        if not isinstance(rnd, dict):
-            return
-        price = rnd.get("btc_usd_twap_cents"
-                        if state["currency"] == "USD"
-                        else "btc_eur_derived_cents")
-        if not isinstance(price, int) or isinstance(price, bool):
+        # booking judge, which records the refusal. BRL reads
+        # the settlement price and raises on a missing leg.
+        price = _presented_price(state, rnd, "settlement")
+        if price is None:
             return
         if price > 0 and 2 * price >= state["p0_cents"]:
             raise EngineError(
@@ -637,13 +706,12 @@ class Engine:
         # single settlement booking. A malformed round has no
         # readable price/signed_at; leave it to the booking
         # judge, which records the refusal.
-        if not isinstance(rnd, dict):
-            return
-        price = rnd.get("btc_usd_twap_cents"
-                        if state["currency"] == "USD"
-                        else "btc_eur_derived_cents")
-        signed_at = rnd.get("signed_at")
-        if not isinstance(price, int) or isinstance(price, bool) \
+        # BRL roll-due is judged on the settlement price, the
+        # price the roll would bind to; a missing leg raises.
+        price = _presented_price(state, rnd, "roll")
+        signed_at = rnd.get("signed_at") \
+            if isinstance(rnd, dict) else None
+        if price is None \
                 or not isinstance(signed_at, int) \
                 or isinstance(signed_at, bool):
             return
@@ -774,7 +842,7 @@ class Engine:
                 lifecycle.LifecycleError) as exc:
             raise EngineError(f"stored open keys malformed: {exc}") \
                 from exc
-        if entry["currency"] not in lifecycle.CURRENCIES \
+        if entry["currency"] not in ENGINE_CURRENCIES \
                 or not isinstance(entry["mint_cents"], int) \
                 or isinstance(entry["mint_cents"], bool) \
                 or entry["mint_cents"] <= 0:

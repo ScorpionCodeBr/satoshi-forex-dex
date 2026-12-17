@@ -3215,6 +3215,44 @@ sats). The payout math is scale-invariant (verified in
   failing cleanly, no-BRL byte identity) pass, the oracle
   suite passes from the repo root (347 tests), the prototype
   suite passes (747 tests), and `simulate.py` exits 0.
+- Phase 2 engine consumes the SATBRL leg (2026-12-17): the v2
+  round now carries the leg too --
+  `attestation_v2.build_round_v2` takes the same optional
+  PTAX/live-spot inputs as `oracle.build_round` and
+  `validate_round_v2` judges a present `brl_leg` field by
+  field (the shared semantic check), rounds without BRL
+  inputs byte-identical to before -- because the booking
+  ledger judges v2 rounds, so a leg only the v1 round could
+  carry could never book. The emulated engine
+  (`prototype/engine.py`) opens currency "BRL" vaults
+  (booking pin "SATBRL"; `lifecycle.CURRENCIES` and the Rust
+  currency set are not widened -- engine emulation only) and
+  prices every BRL transition off the booked round's leg via
+  `brl_leg.select_price_cents`: mint and redeem at the live
+  spot median (a mint's P0 is the live price), gap-settle
+  and roll at the PTAX-derived settlement price (a roll
+  binds both the closing CET split and the successor's
+  reopening collateral/P0 to the fix), roll-check recording
+  and judging roll-due on the settlement price a roll would
+  bind to. A BRL round with no leg, a malformed leg or a
+  non-positive price raises before booking -- round not
+  burned, no journal entry -- and the CET-range,
+  below-floor, roll-due and zero-collateral pre-checks read
+  the same per-transition price the apply step uses;
+  journal shapes are unchanged and replay recomputes BRL
+  amounts from the consumed rounds (forged top-up refused).
+  USD/EUR pricing and journal shapes are untouched. Honest
+  limits, unchanged: inputs caller-supplied, no live
+  PTAX/spot feed; PTAX buy/sell/midpoint side undecided; no
+  lifecycle/Rust BRL, no Signet SATBRL vault. 9 new tests
+  (`prototype/tests/test_engine_brl.py`: hand-computed
+  literals at BTC/USD 90,000 x PTAX 5.68 = 51,120,000
+  centavos settlement vs 51,300,000 live, mint/redeem live,
+  roll/gap-settle/roll-check settlement, leg-less and
+  malformed-leg pre-booking refusal with the round still
+  usable for a USD vault, unknown currency refused, replay
+  round-trip and forged-amount refusal) pass, the prototype
+  suite passes (756 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

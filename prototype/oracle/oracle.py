@@ -41,7 +41,8 @@
 # message are byte-identical to the Phase 1 shape. The leg is
 # caller-fed: no live PTAX/spot feed is wired here, which PTAX side
 # (buy/sell/midpoint) the micro value binds to stays undecided, and
-# the engine does not consume the field yet.
+# the emulated engine consumes the field per transition
+# purpose (prototype/engine.py); lifecycle/Rust carry no BRL yet.
 #
 # Signet only. No mainnet, no token, no real funds. The oracle never
 # holds funds; it only attests prices. One operator key in Phase 1,
