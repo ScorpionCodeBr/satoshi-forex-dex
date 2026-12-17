@@ -7377,9 +7377,9 @@ segundo operador. Contagens atuais, medidas em 2026-12-17 nesta
 dia, não totais atuais): `scripts/audit_currency_math.py` 167
 checagens, 0 falhas (executado, saída 0); `simulate.py` saída 0
 (executado); a descoberta de testes Python a partir da raiz do
-repositório conta 984 testes em `prototype/tests` e 445 testes em
+repositório conta 1017 testes em `prototype/tests` e 445 testes em
 `prototype/oracle/tests` (`prototype/tests` executado por inteiro em
-2026-12-17 na integração 3 do modo hard: 984 executados, OK, 24 pulados; a
+2026-12-17 na integração 3 do modo hard: 984 executados, OK, 24 pulados; os 33 testes acrescentados desde então (A12 mercado de taxas 21 + B8 quem-paga 12) rodam OK na integração 5 do modo hard, sem afirmar aqui reexecução completa dos 1017; a
 contagem do oráculo é de descoberta, com as suítes de limiar tocadas
 executadas de forma direcionada, 20 OK, sem afirmar aqui uma
 reexecução completa do oráculo); a crate Rust carrega 113 funções `#[test]` (contadas no

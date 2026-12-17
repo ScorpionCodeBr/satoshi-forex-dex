@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.3.0 (2026-12-17).**
+**Versão atual do desenho: 0.4.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,50 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.4.0 — 2026-12-17
+
+Bump minor pela regra acima: três fatias fechadas e duas mudanças
+de desenho decididas. Estado nesta versão: 26/37 fatias da v1.0
+fechadas (70%) ao lado de 40,8% da visão completa das Fases 0-5
+(`V1_RULER.pt-BR.md`) — nenhuma das três moveu a régua do roadmap:
+SATBRL em regtest com oráculo de teste segue a entrega SATBRL já
+parcial da Fase 2, e o construtor de mercado de taxas e o ABM de
+quem-paga são evidência dentro de entregas já parciais, não itens
+do roadmap.
+
+- **A11 (regtest).** O cofre SATBRL fixado foi financiado,
+  liquidado e rolado nos dois formatos (top-up a -30%, saque a
+  +30%), 23/23, fixings sintéticos rotulados pelo ponto médio da
+  PTAX através da `brl_leg` real, com o consenso rejeitando a
+  atestação de passo errado. Limites: oráculo de teste, fixings
+  sintéticos exatamente no passo, um único output de financiamento
+  pago pelo minerador, mocktime; nada sobre Signet ou peg real.
+- **A12 / DECISIONS 29.** Construtor de bump CPFP v2 simples com
+  teto de taxa obrigatório e quem-paga por linha (21/21 testes);
+  roll planejado precificado como o próprio filho CPFP, pago pelo
+  HP nos dois formatos; avaliação do prazo do refund; ensaio de
+  congestionamento em regtest com mempool/RBF/seleção do minerador
+  reais em escala emulada. Limites: sem driver vivo de bump
+  automático (transação não assinada, estado/mercado/relógio
+  observados por quem chama), não ligado ao Rust/CLI, sat/vB
+  inteiro, e financiamento com inputs exatos ou roll de top-up não
+  têm caminho unilateral de bump.
+- **B8 / DECISIONS 30 (emulação).** ABM de estresse de quem-paga
+  com taxas de mineração L1 dos vsizes reais das transações e
+  custos da jornada inteira (12 testes, asserts de conservação);
+  churn corrigido para um sentido só (fundo com 60% de
+  mint/redeem, não 50%); fundo de 5% cobre um gap de 2x só até
+  -51,46% (recuperação de 82,00% a -60%) e é divulgado como
+  franquia-e-um-pouco, nunca seguro de gap. Achado duro: cofre de
+  10.000 a 20 sat/vB e 3% de funding faz o HP perder 161 pb com
+  preço parado (nocional de equilíbrio 16.701); nocional mínimo,
+  repasse da taxa ou ciclo mais longo é item aberto de conselho
+  dentro da B10, não decidido em silêncio.
+- A versão da crate Rust passa a acompanhar a versão do desenho
+  (tinha ficado 0.2.0 durante a 0.3.0); nenhum código mudou com
+  esse alinhamento.
+- A aceitação do zero (C6) segue pendente; nada aqui a afirma.
 
 ## 0.3.0 — 2026-12-17
 

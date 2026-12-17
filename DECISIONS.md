@@ -3242,3 +3242,125 @@ demand, a single ledger where the update is genuinely atomic
 with settlement, a recipient for the cut inside the settlement
 transaction, and a par-mint rule after R < 1 -- all four, with
 numbers, before any wiring.
+
+## 29. Fee-market survival: plain CPFP, mandatory cap, the roll is the child (A12)
+
+Decided 2026-12-17 (hard mode, slice A12), implemented in
+`prototype/fee_market.py` (21/21 tests), rehearsed on regtest in
+`prototype/regtest/rehearse_fee_market.py`, full record in
+`docs/fee-market-survival.md`. Every vault transaction carries its
+miner fee inside pre-signed or co-signed signatures, so RBF is not a
+unilateral escape: a replacement needs signatures the losing party
+has no reason to give. The escape production Bitcoin actually
+offers is plain CPFP, and that is the mechanism adopted. TRUC v3
+and Pay-to-Anchor exist in production and were measured on this
+machine's regtest, then rejected as the CET default: an unspent
+ephemeral anchor is dust, so a CET is either package-only or
+self-relaying, never both. Nothing depends on v3, package relay,
+or any unactivated proposal.
+
+**Mechanism and who pays.** A settling CET or a refund is bumped by
+either party spending its own payout, at the bumper's cost alone;
+the counterparty's output never moves. A rolling CET gets no
+standalone child -- the roll spends both payouts, so the roll
+itself is the CPFP child, priced by `roll_cpfp_fee_sats`, and the
+HP pays in both roll shapes (larger top-up or smaller withdrawal;
+the user pays 0); a standalone CET bump while a roll is planned is
+refused. Funding can be bumped only through a party's own change
+output; a roll only through the HP withdrawal output when one
+exists. Limits stated plainly, not papered over: exact-input
+funding with no change, and a top-up roll, have **no unilateral
+bump path** -- keep a change output, or co-sign a replacement
+while both parties still cooperate. In a fee spike the HP may
+rationally refuse to roll at market, since the roll fee is HP's;
+the fallback is settle plus the user's own CPFP bump, not a forced
+roll.
+
+**Numbers.** A two-output CET is 154 vB (1.30 sat/vB at the 200-sat
+agreed fee); a one-input, one-output P2TR child is 111 vB, so
+lifting the package to 50 sat/vB costs the bumper 13,050 sats, and
+to 100 sat/vB on the single-output floor CET 22,000 sats -- 9.9%
+of a 222,222-sat vault. A CPFP bump is therefore a peg leak for
+the bumper alone, which is why the fee cap is a mandatory caller
+argument with no default, and a bump past the cap is refused with
+the reachable feerate named, never silently shrunk. The deadline
+that makes this survival is the refund locktime: a CET still
+unconfirmed then races a refund the party who profits from
+unwinding at par can bump at will; `assess_deadline` answers on
+caller-observed market and clock and says `cap_insufficient`, with
+the shortfall, when the cap does not reach the market in time.
+The module fetches no feerate and invents none. The child is v2
+and signals RBF, so the bumper can replace its own child if the
+market moves again -- unlike the pre-signed parent.
+
+**Evidence and limits.** The regtest rehearsal uses real mempool
+acceptance, RBF replacement and miner block assembly with the
+block shrunk so twenty competitors are a spike: real selection,
+emulated scale. Neither it nor the snapshot emulation claims
+anything about mainnet mempool depths or future feerates. No
+driver yet watches a live mempool and fires a bump automatically;
+the builder returns an unsigned transaction on caller-observed
+state, market and clock, is not wired into Rust/CLI, and works in
+integer sat/vB. Wiring a live driver is post-slice work, not a
+claim made here.
+
+## 30. Churn fixed one-way, haircut quantified, small-vault mining fees (B8)
+
+Decided 2026-12-17 (hard mode, slice B8), measured in
+`scripts/who_pays_abm.py` (12 tests, conservation asserts on every
+path), full ledger in `docs/b8-who-pays-ledger-2026-12-17.md`.
+Emulation only: declared scenarios, no real funds. This closes
+the churn / time-to-target-fund / quantified-haircut items the
+ruler left to the internal council, and section 28's fund-size and
+disclosure question gets its numbers here.
+
+**Definitions fixed.** Churn c is **one-way** -- notional minted
+per year over average supply; steady supply redeems the same c, so
+fee-bearing volume is 2c. The base ABM's "10x" was the two-way
+total (c = 5); reading it one-way doubles mint/redeem income.
+Second correction: the fund gets **60%** of mint/redeem fees (50%
+direct plus 20% of the other half), not the 50% the base ABM
+credited. Time from empty to the 5% fund, chained paths with
+draws, 300 paths: base c=1 median 3.86 years (92% within 10);
+c=5, 2.33 years (99%); bear c=1 median 4.97 years and only 62%
+within 10 -- a BTC-held fund in a bear market may simply never
+arrive, and supply growth (not modelled) would move the target
+away.
+
+**Haircut beyond the fund.** A 5% fund covers a 2x gap only to
+**-51.46%** (bisection, not a quote); 10% buys only -52.62%. At
+-60% the haircut is 17.50 per 100 supply (82.00% recovery; a
+48.8% fund would be needed), at -70% 38.00 (61.50%), at -80%
+58.50 (41.00%). The 1.5x class holds to -67.38%. Decision: the
+fund is disclosed as deductible-plus-a-little, never as gap
+insurance; the roll trigger and the collateral class are the real
+protection, and any claim beyond that is false. No fund target in
+reach of fee income changes this, so the 5% target stands as a
+disclosure number, not a solvency promise.
+
+**The hard finding, and the open item it creates.** L1 mining
+fees from the actual transaction shapes (CET 154 vB, rolls
+212-226 vB) are paid by the HP. In a flat-price weekly-roll year
+at 20 sat/vB and 3% funding, miners take 403 bp of a 10,000
+vault's notional against the HP's 240 bp funding share -- **the
+HP loses 161 bp on a flat price before any BTC risk**. Mining-fee
+breakeven notional: 16,701 at 20 sat/vB / 3% funding, 83,506 at
+100 sat/vB, 250,519 at 300 sat/vB. Weekly L1 rolls are a
+large-vault product; at small sizes a rational HP would not show
+up. Which answer v1.0 adopts -- a minimum vault notional, a
+mining-fee pass-through to the holder, or a longer roll cycle
+(with its wider gap exposure priced) -- is an open internal
+council item inside slice B10, to be decided with numbers before
+the decided economics are wired; batching/omnibus remains gated
+by section 23. It is not decided silently here, and it does not
+wait on the owner: it is a technical/economic decision with the
+numbers now in the tree.
+
+**Limits.** 2x class in the ledger (1.5x in the base ABM and the
+haircut table), daily steps, constant funding and supply, no
+demand elasticity, no HP hedging or capital cost, no tax;
+out-of-range settlements are clamped to the boundary split plus a
+fund draw and counted -- an economic model of the intended
+outcome, not settlement proof, since no CET exists there on
+chain. Nothing here proves demand, liquidity, or that an HP shows
+up at these terms.

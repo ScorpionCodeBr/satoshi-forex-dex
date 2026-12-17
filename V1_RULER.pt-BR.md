@@ -10,7 +10,7 @@ engine/economia, docs/portões.
 
 ## Duas réguas, sempre lado a lado
 
-- **v1.0 (este arquivo): 23/37 fatias fechadas = 62% (62,2%).** Escopo: o desenho
+- **v1.0 (este arquivo): 26/37 fatias fechadas = 70% (70,3%).** Escopo: o desenho
   Tier-1 bilateral, não fungível, decidido na DECISIONS 23, para USD/EUR/BRL —
   desenho, motor e simulações alcançáveis só com nós e código: offline,
   regtest, Signet e emulação rotulada. Emulação conta, e diz que é emulação.
@@ -27,7 +27,13 @@ engine/economia, docs/portões.
   do roadmap; nem B11/B12 moveram: a pausa classe-B é emulação não
   vinculada dentro dessa mesma entrega já parcial de pool/AMM da Fase 2
   (nenhum pool classe-B vinculado pode abrir), e a B12 é decisão do
-  conselho rejeitando um mecanismo, não uma entrega. Redefinir
+  conselho rejeitando um mecanismo, não uma entrega; nem A11/A12/B8:
+  SATBRL em regtest com oráculo de teste e fixings sintéticos exatamente
+  no passo segue a mesma entrega SATBRL já parcial (0,5) da Fase 2, cujo
+  critério não é um ensaio em regtest, e o construtor de mercado de
+  taxas e o ABM de quem-paga são evidência de sobrevivência/economia
+  dentro de entregas já parciais, não itens próprios do roadmap.
+  Redefinir
   a v1.0 nunca pode parecer um salto de progresso: os dois números são
   reportados juntos, toda vez.
 
@@ -38,7 +44,7 @@ não como uma fila separada infinita. O calendário não se espera nem se finge:
 o roll on-chain do WP6, com vencimento em 2026-12-22, é uma observação datada
 pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 
-## A — L1 / DLC / oráculo (8/15)
+## A — L1 / DLC / oráculo (10/15)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -52,13 +58,13 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | A8 | Roll do WP6 de ponta a ponta conduzido pelo próprio driver | parcial | formatos provados via exemplo Rust; falta roll em regtest no nível do driver (top-up + saque). Roll em Signet em 2026-12-22 = observação datada |
 | A9 | Shares de limiar completam uma CET real | fechada (regtest) | shares reais de DKG 5-of-7/6-of-7 completaram os dois CETs de tier, 21/21, o consenso rejeitou o segredo cross-tier; um processo segurava os operadores, independência não provada |
 | A10 | Rodada de preço v2 assinada | parcial | produtor e consumidor fechados: rodada v2 assinada por shares FROST reais dos tiers (7/7 + 13/13), e o engine emite/resgata/confere roll com essas rodadas, fail-closed e sem mudar estado na recusa (4/4 + 7/7); falta só a sessão de assinatura da rodada v2 no `tier_operator` sobre transporte (um processo ainda segura os operadores) |
-| A11 | Cofre SATBRL liquidado | parcial | perna/feeds/caminho offline prontos, nunca financiado; falta liquidação + roll em regtest |
-| A12 | Sobrevivência no mercado de taxas | parcial | sem construtor de bump CPFP, sem ensaio de congestionamento; quem-paga por linha exigido |
+| A11 | Cofre SATBRL liquidado | fechada (regtest) | financiado, liquidado e rolado nos dois formatos (top-up −30%, saque +30%), 23/23, fixings sintéticos rotulados pelo ponto médio da PTAX através da `brl_leg` real, o consenso rejeitou a atestação de passo errado (`prototype/regtest/SATBRL.pt-BR.md`). Limites: oráculo de teste, não conjunto de limiar nem rodada assinada; fixings sintéticos exatamente nos passos da grade; um único output de financiamento pago pelo minerador; mocktime; nada sobre Signet, feeds ao vivo ou peg real |
+| A12 | Sobrevivência no mercado de taxas | fechada | construtor de bump CPFP v2 simples (`prototype/fee_market.py`, 21/21), quem-paga por linha, teto de taxa obrigatório com recusa além dele, roll planejado precificado como o próprio filho CPFP (bump avulso da CET recusado então), avaliação do prazo do refund; ensaio de congestionamento em regtest com mempool/RBF/seleção do minerador reais em escala emulada (DECISIONS 29). Limites: sem driver vivo de bump automático — transação não assinada, estado/mercado/relógio observados por quem chama; não ligado ao Rust/CLI; sat/vB inteiro; financiamento com inputs exatos sem troco e roll de top-up não têm caminho unilateral de bump |
 | A13 | Keeper de auto-roll on-chain | parcial | keeper fechado só sobre engine emulado; falta keeper → roll em regtest, recusa/timeout de coassinatura → refund |
 | A14 | Vivacidade do oráculo sob falha | parcial | segurança/fail-closed provados; falta harness de partição/perda provando o limite de vivacidade declarado ou o fail-closed, decisão de transporte registrada |
 | A15 | Decomposição em dígitos (vazamento do vault-id, C6/M4) | aberta | alcançável com nós e código; construir ou mover para os limites por decisão datada do conselho — nunca em silêncio |
 
-## B — Engine / AMM / economia (10/13)
+## B — Engine / AMM / economia (11/13)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -69,7 +75,7 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | B5 | Seguro + taxa de estabilidade + escada de tetos | fechada (emulação) | teto efetivo min(tier, max(tier-0, fundo/2,5%)) em `check_mint` (DECISIONS 24); o composed passa o fundo derivado do ledger, journalizado e rejulgado no replay; regressão de promoção sem fundo |
 | B6 | Auto-roll + composição (seguro+autoroll+roteador, journal/replay) | fechada (emulação) | autoroll/composed + testes |
 | B7 | Forwards bilaterais, colateral 2x, banda [0.5x, 2.0x] | fechada (emulação) | forwards + testes |
-| B8 | ABM de estresse com ledger completo de quem-paga | parcial | faltam taxas de mineração L1 dos rolls, spread/slippage da jornada inteira; definição de churn a corrigir; asserts de conservação, pagador por linha |
+| B8 | ABM de estresse com ledger completo de quem-paga | fechada (emulação) | `scripts/who_pays_abm.py`, 12 testes, taxas de mineração L1 dos vsizes reais das transações, custos da jornada inteira, churn corrigido para um sentido só (o fundo recebe 60% de mint/redeem, não 50%), haircut quantificado (fundo de 5% cobre um gap de 2x só até −51,46%; recuperação de 82,00% a −60%), asserts de conservação por caminho (DECISIONS 30). Achado duro: cofre de 10.000 a 20 sat/vB e 3% de funding faz o HP perder 161 pb com preço parado; nocional de equilíbrio das taxas de mineração 16.701. Limites: só a classe 2x no ledger, passos diários, funding/supply constantes, sem custo de hedge nem de capital do HP, cenários declarados, não medições |
 | B9 | Validação independente de `simulate.py` (P7, prova não circular) | parcial | fatias 2–3 feitas; ~30 seções inline ainda autorreferentes |
 | B10 | Ligar a economia já decidida (DECISIONS 21–22) | parcial | encolhimento do supply decidido com números (DECISIONS 25), padrão do funding é a curva com teto decidida; faltam, dentro desta fatia: registro de capacidade HP bonded, campo assinado de spot na rodada v2, classe 1.5x entre frentes, depois ligação + regressões |
 | B11 | Pausa classe-B da SOL-04 + alargamento de CL (C4/G4/M3) | fechada (emulação) | pausa fail-closed de swaps+depósitos no fim de semana e com fixing de mais de 30 h, gênese larga (CL >= 200 bps, A <= 10), taxa de obsolescência por raiz da idade, saques/claims nunca pausam, 8/8; alargamento temporal de CL rejeitado com números (DECISIONS 27). Limites: emulação não vinculada — não existe pool classe-B vinculado, rodada classe-B assinada nem feed de fixing, então relógio e hora do fixing são afirmados por quem chama até a ligação ao oráculo derivá-los da rodada assinada; constantes escolhidas por cenário, não calibradas em gaps reais de fixing |
@@ -79,11 +85,12 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 Já decidido, não se reabre sem fato novo: funding dinâmico adotado em forma
 modificada (teto rígido de 12%), classe 1.5x, tranche subordinada em BTC
 rejeitada com números, taxa de divergência worst-of, Tier-1 bilateral /
-BULL2 condicionado ao pool (DECISIONS 21–23). Ainda precisam de decisões
-internas do conselho com números:
-churn e tempo-até-o-fundo-alvo (B8),
-haircut quantificado além do fundo (um fundo de 5% cobre um gap de 2x só até
-cerca de −51.5%).
+BULL2 condicionado ao pool (DECISIONS 21–23). Churn, tempo-até-o-fundo-alvo e o
+haircut quantificado além do fundo estão decididos com números na
+DECISIONS 30 (B8). Ainda precisa de decisão interna do conselho com
+números, dentro da B10: a resposta ao achado das taxas de mineração
+em cofres pequenos da B8 — nocional mínimo do cofre, repasse da taxa
+de mineração ou ciclo de roll mais longo.
 
 ## C — Docs / aceitação / portões (5/9)
 
@@ -97,7 +104,7 @@ cerca de −51.5%).
 | C6 | Aceitação do zero (clone limpo, só o manual) | aberta | aceitação ainda pendente: suítes de integração existem; ainda sem execução em clone limpo só com o manual |
 | C7 | Clientes ocultos rigorosos (só o manual, técnico rigoroso, usuário apressado) com notas | aberta | sem evidência na árvore |
 | C8 | Passada adversarial final + conselhão de fechamento sobre esta régua | aberta | auditorias/conselhos anteriores existem; falta a passada pós-correções |
-| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0 e depois 0.3.0 (B11/B12), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
+| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, 0.3.0 (B11/B12) e depois 0.4.0 (A11/A12/B8), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
 
 ## Limites honestos pós-v1.0 (nunca travas, nunca "esperando")
 
@@ -123,9 +130,11 @@ sequencial; testes, aceitação, adversarial e clientes ocultos nunca são
 cortados. Verificação exaustiva só quando ela bloqueia uma fatia, é uma falha
 crítica ou é exposta pela fatia — fim das "partes" em série como rodada
 inteira. Gargalos atuais: A10 (sessão de assinatura da rodada v2 sobre transporte),
-B8/B10 (ledger de quem-paga sob estresse; economia decidida ainda desativada
-atrás de pré-requisitos nomeados), B9 (prova não circular), C6 (aceitação do
-zero pendente).
+A8/A13/A14/A15 (roll do driver, keeper on-chain, vivacidade do oráculo,
+decomposição em dígitos), B10 (economia decidida ainda desativada atrás
+de pré-requisitos nomeados, agora incluindo a decisão das taxas de
+mineração em cofres pequenos), B9 (prova não circular), C4/C6 (manual
+como produto; aceitação do zero pendente), depois os portões C7/C8.
 
 Rótulo obrigatório ao fechar: **100% do desenho/motor/simulações nesta régua
 fechada, NÃO um produto — adoção zero, sem liquidez viva, estabilidade/peg

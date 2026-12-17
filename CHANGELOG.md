@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.3.0 (2026-12-17).**
+**Current design version: 0.4.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,46 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.4.0 — 2026-12-17
+
+Minor bump per the rule above: three closed slices and two decided
+design changes. State at this version: 26/37 v1.0 slices closed
+(70%) beside 40.8% of the full Phases 0-5 vision (`V1_RULER.md`) —
+none of the three moved the roadmap ruler: SATBRL on regtest with
+a test oracle stays the already-partial Phase-2 SATBRL deliverable,
+and the fee-market builder and who-pays ABM are evidence inside
+already-partial deliverables, not roadmap bullets.
+
+- **A11 (regtest).** The pinned SATBRL vault funded, settled and
+  rolled in both shapes (top-up at -30%, withdrawal at +30%),
+  23/23, synthetic labelled PTAX-midpoint fixes through the real
+  `brl_leg`, consensus rejecting the wrong-step attestation.
+  Limits: test oracle, synthetic exact-step fixes, one miner-paid
+  funding output, mocktime; nothing about Signet or a real peg.
+- **A12 / DECISIONS 29.** Plain v2 CPFP bump builder with a
+  mandatory fee cap and who-pays per line (21/21 tests); a planned
+  roll is priced as the CPFP child itself and the HP pays it in
+  both shapes; refund-deadline assessment; regtest congestion
+  rehearsal with real mempool/RBF/miner selection at emulated
+  scale. Limits: no live auto-bump driver (unsigned transaction,
+  caller-observed state/market/clock), not wired into Rust/CLI,
+  integer sat/vB, and exact-input funding or a top-up roll has no
+  unilateral bump path.
+- **B8 / DECISIONS 30 (emulation).** Who-pays stress ABM with L1
+  mining fees from the real transaction vsizes and whole-journey
+  costs (12 tests, conservation asserts); churn fixed one-way
+  (fund 60% of mint/redeem, not 50%); a 5% fund covers a 2x gap
+  only to -51.46% (-60% recovery 82.00%) and is disclosed as
+  deductible-plus-a-little, never gap insurance. Hard finding: a
+  10,000 vault at 20 sat/vB and 3% funding loses the HP 161 bp on
+  a flat price (breakeven notional 16,701); minimum notional,
+  fee pass-through or a longer cycle is an open council item
+  inside B10, not decided silently.
+- The Rust crate version follows the design version (it had stayed
+  0.2.0 through 0.3.0); no code changed by that alignment.
+- From-zero acceptance (C6) is still pending; nothing here claims
+  it.
 
 ## 0.3.0 — 2026-12-17
 
