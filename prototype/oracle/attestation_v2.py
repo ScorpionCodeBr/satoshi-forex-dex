@@ -143,6 +143,20 @@ ROUND_V2_FIELDS = {
 # Same writer shape plus the optional SATBRL leg; a round
 # without BRL inputs carries exactly ROUND_V2_FIELDS.
 ROUND_V2_FIELDS_BRL = ROUND_V2_FIELDS | {"brl_leg"}
+# B10 signed spot (DECISIONS.md 21/22/25): the median spot prices
+# the builder already computed and then discarded, keeping only
+# source names. Both legs or neither, integer cents, covered by
+# the same tier signature as every other field. The spotless shape
+# stays valid for legacy/settlement consumers; the economics motor
+# (prototype/economics_wiring.py) refuses a spotless round, so the
+# M8 divergence input is never caller-asserted. Spot is a median
+# of caller-fed venue quotes at build time: signing authenticates
+# what the oracle set attested, not that venues told the truth.
+SPOT_FIELDS = {"btc_usd_spot_cents", "btc_eur_spot_cents"}
+ROUND_V2_FIELDS_SPOT = ROUND_V2_FIELDS | SPOT_FIELDS
+ROUND_V2_FIELD_SETS = (
+    ROUND_V2_FIELDS, ROUND_V2_FIELDS_BRL, ROUND_V2_FIELDS_SPOT,
+    ROUND_V2_FIELDS_BRL | SPOT_FIELDS)
 
 _ORACLE_SET_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 
@@ -179,7 +193,8 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
                    threshold_tier, oracle_set_id, now=None,
                    ptax_buy_usd_brl_micro=None,
                    ptax_sell_usd_brl_micro=None, ptax_date=None,
-                   btc_brl_spot_prices=None):
+                   btc_brl_spot_prices=None,
+                   include_signed_spot=False):
     """Build one unsigned v2 round from a stress-TWAP selection.
 
     ``selection`` is a stress_twap.StressTwapSelection (3600s /
@@ -311,6 +326,15 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
         "threshold_tier": threshold_tier,
         "oracle_set_id": oracle_set_id,
     }
+    if include_signed_spot:
+        # Median-discard results are floats in whole currency
+        # units; cents are rounded half-even by round(), stated
+        # here so no consumer re-derives a different cent.
+        rnd["btc_usd_spot_cents"] = int(round(btc_spot * 100))
+        rnd["btc_eur_spot_cents"] = int(round(btc_eur_spot * 100))
+        if rnd["btc_usd_spot_cents"] <= 0 \
+                or rnd["btc_eur_spot_cents"] <= 0:
+            halts.append("signed spot median is not positive")
     if ptax_buy_usd_brl_micro is not None \
             or ptax_sell_usd_brl_micro is not None \
             or ptax_date is not None \
@@ -352,10 +376,11 @@ def validate_round_v2(rnd, tier_pubkeys, *, purpose, stress_fired,
                         "from the keeper's own reading",))
     if not isinstance(rnd, dict):
         return Verdict((f"round is not an object ({type(rnd).__name__})",))
-    if set(rnd) not in (ROUND_V2_FIELDS, ROUND_V2_FIELDS_BRL):
+    if set(rnd) not in ROUND_V2_FIELD_SETS:
         failures.append(
             f"round fields {sorted(rnd)} are not the v2 writer's "
-            f"{sorted(ROUND_V2_FIELDS)} (or that set plus 'brl_leg')")
+            f"{sorted(ROUND_V2_FIELDS)} (or that set plus 'brl_leg' "
+            "and/or the signed spot pair)")
     if "brl_leg" in rnd:
         failures.extend(_brl_leg_failures(rnd))
     if rnd.get("version") != ATTESTATION_VERSION_V2 \
@@ -517,6 +542,12 @@ def validate_round_v2(rnd, tier_pubkeys, *, purpose, stress_fired,
     elif rnd.get("btc_eur_derived_cents") != derived_btc_eur_cents(
             btc_cents, eur_micro):
         failures.append("btc_eur_derived_cents does not recompute from the legs")
+
+    for field in sorted(SPOT_FIELDS & set(rnd)):
+        value = rnd.get(field)
+        if not (isinstance(value, int)
+                and not isinstance(value, bool) and value > 0):
+            failures.append(f"{field} is not a positive integer")
 
     return Verdict(tuple(failures), tier=tier,
                    window_seconds=window if isinstance(window, int) else None)

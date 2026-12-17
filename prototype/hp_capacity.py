@@ -302,7 +302,8 @@ class BondedCapacityRegistry:
 
     # ------------------------------------------------ reservations
     def reserve(self, vault_id, currency, leverage_class,
-                notional_cents, *, now, price_cents_per_btc):
+                notional_cents, *, now, price_cents_per_btc,
+                hp_pubkey=None):
         """Reserve one bilateral vault against one HP offer.
 
         The bond is re-checked at reservation time (the coins may
@@ -322,7 +323,8 @@ class BondedCapacityRegistry:
             free = c["capacity_cents"] - self._reserved_cents(
                 currency, leverage_class, c["hp_pubkey"],
                 c["sequence"])
-            if free >= notional_cents:
+            if free >= notional_cents and (hp_pubkey is None
+                                           or c["hp_pubkey"] == hp_pubkey):
                 candidates.append((free, c["hp_pubkey"], c))
         if not candidates:
             raise CapacityError(
@@ -356,6 +358,42 @@ class BondedCapacityRegistry:
                 "funding_rate_bps": rate,
                 "funding_hp_bps": hp_bps,
                 "funding_fund_bps": fund_bps}
+
+    # --------------------------------------------------- public views
+    def live_capacity_cents(self, currency, leverage_class, *, now):
+        """Live bonded capacity, integer cents (0 when none)."""
+        return sum(r["commitment"]["capacity_cents"]
+                   for r in self._live(currency, leverage_class, now))
+
+    def reserved_cents(self, currency, leverage_class):
+        """All reservations, live or grandfathered, integer cents."""
+        return self._reserved_cents(currency, leverage_class)
+
+    def reservation(self, vault_id):
+        record = self._reservations.get(vault_id)
+        return dict(record) if record is not None else None
+
+    def transfer(self, vault_id, successor_vault_id, *, now):
+        """Move a reservation to a roll successor, grandfathered.
+
+        A roll is continuation, not a new mint: the same signed
+        commitment, cap and notional carry even if the offer has
+        since expired or been revoked, and no bond re-check can
+        strand a funded vault mid-roll (the funded 2-of-2 output
+        is the collateral; the bond was an offer check)."""
+        if vault_id not in self._reservations:
+            raise CapacityError("unknown vault reservation")
+        if successor_vault_id in self._reservations \
+                or successor_vault_id == vault_id:
+            raise CapacityError("successor already reserved")
+        record = self._reservations.pop(vault_id)
+        record = {**record, "vault_id": successor_vault_id}
+        self._reservations[successor_vault_id] = record
+        self.journal.append({"event": "transfer", "now": now,
+                             "vault_id": vault_id,
+                             "successor_vault_id": successor_vault_id})
+        self.assert_conserved(now)
+        return dict(record)
 
     def release(self, vault_id, *, now):
         """Settlement or shrink frees the reservation. Releasing an

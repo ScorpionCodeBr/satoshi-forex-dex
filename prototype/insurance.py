@@ -630,7 +630,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import amm  # noqa: E402
 import engine  # noqa: E402
+import funding_curve  # noqa: E402
 import lifecycle  # noqa: E402
+import mining_fee_pass_through  # noqa: E402
 
 INSURANCE_VERSION = 2
 INSURANCE_KIND = "sfd_insurance"
@@ -797,6 +799,38 @@ _HP_FEE_CLAIM_FIELDS = {
 _HP_IDENTITY_FIELDS = {
     "redeem": {"hp_id", "hp_claimable_for_balance_after"},
     "hp_fee_claim": {"hp_id", "hp_paid_for_after"}}
+
+# B10 wired economics (DECISIONS.md 21/22/25/32). Funding has its
+# OWN accrual shape: replay recomputes utilisation from the
+# journaled reserved/capacity cents and the rate from the decided
+# capped kink, so the governance 800 bp forgery bound above is
+# never widened. Whether reserved/capacity were the bonded
+# registry's real state is cross-checked by economics_wiring.py
+# replay, which owns the registry; this journal alone authenticates
+# arithmetic, not capacity, and says so.
+_FUNDING_ACCRUAL_FIELDS = _ACCRUAL_FIELDS | {
+    "leverage_class", "reserved_cents", "capacity_cents",
+    "utilisation_bps"}
+_FUNDING_SETTLEMENT_FIELDS = {
+    "seq", "prev_hash", "kind", "vault_id", "currency",
+    "holder_pays_sats", "fund_sats", "hp_claimable_sats", "hp_id",
+    "fund_balance_after", "hp_claimable_balance_after",
+    "hp_claimable_for_balance_after", "payable_after_sats",
+    "entry_hash"}
+_DIVERGENCE_FEE_FIELDS = {
+    "seq", "prev_hash", "kind", "vault_id", "currency",
+    "engine_journal_seq", "booking_seq", "transition",
+    "twap_cents", "spot_cents", "divergence_bps", "fee_bps",
+    "base_sats", "holder_pays_sats", "fund_balance_after",
+    "entry_hash"}
+_MINING_SURCHARGE_FIELDS = {
+    "seq", "prev_hash", "kind", "vault_id", "currency",
+    "engine_journal_seq", "booking_seq", "shape", "vsize_vb",
+    "actual_fee_rate_sat_vb", "cap_fee_rate_sat_vb",
+    "miner_fee_sats", "holder_reimburses_hp_sats",
+    "hp_bears_above_cap_sats", "hp_id",
+    "hp_claimable_balance_after", "hp_claimable_for_balance_after",
+    "entry_hash"}
 _FIELD_SETS = {"mint_fee": _MINT_FEE_FIELDS,
                "accrual": _ACCRUAL_FIELDS,
                "redeem": _REDEEM_FIELDS,
@@ -810,7 +844,11 @@ _FIELD_SETS = {"mint_fee": _MINT_FEE_FIELDS,
                    _UNALLOCATED_LP_CLAIM_FIELDS,
                "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
                "hp_fee_claim": _HP_FEE_CLAIM_FIELDS,
-               "gap_settlement": _GAP_SETTLEMENT_FIELDS}
+               "gap_settlement": _GAP_SETTLEMENT_FIELDS,
+               "funding_accrual": _FUNDING_ACCRUAL_FIELDS,
+               "funding_settlement": _FUNDING_SETTLEMENT_FIELDS,
+               "divergence_fee": _DIVERGENCE_FEE_FIELDS,
+               "mining_surcharge": _MINING_SURCHARGE_FIELDS}
 _IDENTITY_FIELDS = {**_KEEPER_IDENTITY_FIELDS,
                     **_HP_IDENTITY_FIELDS}
 _FIELDS = {kind: (fields, fields - _IDENTITY_FIELDS[kind])
@@ -2039,6 +2077,209 @@ class InsuranceKeeper:
 
     # -- application (shared by live path and replay) ----------------
 
+
+    # -- B10 wired economics -------------------------------------
+    # Public entry points are for economics_wiring.py, which
+    # derives capacity from the bonded registry and the surcharge
+    # cap from the signed commitment. Direct callers get correct
+    # arithmetic, not authenticated inputs.
+
+    def accrue_funding(self, vault_id, now, *, leverage_class,
+                       reserved_cents, capacity_cents):
+        self._require_tracked_open(vault_id, "accrue funding")
+        return copy.deepcopy(self._apply_funding_accrual(
+            vault_id, now, leverage_class, reserved_cents,
+            capacity_cents))
+
+    def settle_funding(self, vault_id, *, hp_id=None):
+        """Holder pays the whole payable now (weekly, at a roll):
+        floor-20% fund, remainder HP claimable. Zero payable
+        journals nothing and returns None."""
+        self._require_hp_id(hp_id)
+        state = self._require_tracked_open(vault_id, "settle funding")
+        if state["payable_sats"] == 0:
+            return None
+        return copy.deepcopy(self._apply_funding_settlement(
+            vault_id, hp_id))
+
+    def charge_divergence_fee(self, engine_entry):
+        """M8 on an applied mint/redeem, spot read from the booked
+        signed round itself. Returns None inside the 100 bp band."""
+        entry = self._apply_divergence_fee(engine_entry)
+        return copy.deepcopy(entry) if entry is not None else None
+
+    def charge_mining_surcharge(self, engine_entry, *, shape,
+                                actual_fee_rate_sat_vb,
+                                cap_fee_rate_sat_vb, hp_id=None):
+        self._require_hp_id(hp_id)
+        return copy.deepcopy(self._apply_mining_surcharge(
+            engine_entry, shape, actual_fee_rate_sat_vb,
+            cap_fee_rate_sat_vb, hp_id))
+
+    def _credit_hp(self, currency, hp_id, amount):
+        balances = self._balances[currency]
+        balances["hp_claimable_sats"] += amount
+        balances["hp_credited_sats"] += amount
+        bucket = self._hp_ledgers[currency].setdefault(
+            hp_id, {"credited_sats": 0, "claimable_sats": 0,
+                    "paid_sats": 0})
+        bucket["credited_sats"] += amount
+        bucket["claimable_sats"] += amount
+        return balances, bucket
+
+    def _apply_funding_accrual(self, vault_id, now, leverage_class,
+                               reserved_cents, capacity_cents):
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None or state["status"] != "open":
+            raise InsuranceError("funding accrual on a non-open vault")
+        if leverage_class not in ("2x", "1.5x") \
+                or not _is_int(reserved_cents) or reserved_cents <= 0 \
+                or not _is_int(capacity_cents) or capacity_cents <= 0:
+            raise InsuranceError(
+                "funding accrual needs a class and positive "
+                "reserved/capacity cents; no capacity is a paused "
+                "mint, never a 0% rate")
+        self._require_now(now)
+        if now < state["checkpoint"]:
+            raise InsuranceError("funding accrual does not run backwards")
+        utilisation = reserved_cents * 10_000 // capacity_cents
+        rate = funding_curve.kinked_funding_rate_bps(utilisation)
+        assert 300 <= rate <= 1_200
+        elapsed = now - state["checkpoint"]
+        remainder_before = state.get("payable_remainder_num", 0)
+        amount, remainder_after = stability_accrual(
+            state["collateral_sats_per_side"], rate, elapsed,
+            remainder_before)
+        entry = self._append({
+            "kind": "funding_accrual", "vault_id": vault_id,
+            "currency": state["currency"], "rate_bps": rate,
+            "checkpoint_before": state["checkpoint"],
+            "checkpoint_after": now, "elapsed_seconds": elapsed,
+            "collateral_sats_per_side":
+                state["collateral_sats_per_side"],
+            "amount_sats": amount,
+            "payable_after_sats": state["payable_sats"] + amount,
+            "payable_remainder_before_num": remainder_before,
+            "payable_remainder_after_num": remainder_after,
+            "leverage_class": leverage_class,
+            "reserved_cents": reserved_cents,
+            "capacity_cents": capacity_cents,
+            "utilisation_bps": utilisation})
+        state["checkpoint"] = now
+        state["payable_sats"] += amount
+        state["payable_remainder_num"] = remainder_after
+        return entry
+
+    def _apply_funding_settlement(self, vault_id, hp_id):
+        self._require_hp_id(hp_id)
+        state = self._vaults.get(vault_id) \
+            if isinstance(vault_id, str) else None
+        if state is None or state["status"] != "open" \
+                or state["payable_sats"] <= 0:
+            raise InsuranceError(
+                "funding settlement needs an open vault with a "
+                "positive payable")
+        paid = state["payable_sats"]
+        fund = paid * STABILITY_FUND_PERCENT // 100
+        balances, bucket = self._credit_hp(
+            state["currency"], hp_id, paid - fund)
+        balances["fund_sats"] += fund
+        assert fund + (paid - fund) == paid
+        state["payable_sats"] = 0
+        return self._append({
+            "kind": "funding_settlement", "vault_id": vault_id,
+            "currency": state["currency"], "holder_pays_sats": paid,
+            "fund_sats": fund, "hp_claimable_sats": paid - fund,
+            "hp_id": hp_id,
+            "fund_balance_after": balances["fund_sats"],
+            "hp_claimable_balance_after":
+                balances["hp_claimable_sats"],
+            "hp_claimable_for_balance_after": bucket["claimable_sats"],
+            "payable_after_sats": 0})
+
+    def _booked_round(self, engine_entry):
+        for entry in self._engine.booking_ledger.entries:
+            if entry.get("seq") == engine_entry.get("booking_seq") \
+                    and entry.get("kind") == "booking":
+                return entry["round"]
+        raise InsuranceError("engine entry consumes no booked round")
+
+    def _apply_divergence_fee(self, engine_entry, *, replay=False):
+        kind = engine_entry.get("kind")
+        vault_id = engine_entry.get("vault_id")
+        state = self._vaults.get(vault_id)
+        if kind not in ("mint", "redeem") or state is None:
+            raise InsuranceError("M8 needs an applied mint/redeem")
+        currency = state["currency"]
+        field = {"USD": "btc_usd_spot_cents",
+                 "EUR": "btc_eur_spot_cents"}.get(currency)
+        if field is None:
+            raise InsuranceError(
+                "M8 is not wired for BRL: mint/redeem already "
+                "execute at the live leg, so a TWAP divergence fee "
+                "would price the wrong gap")
+        rnd = self._booked_round(engine_entry)
+        spot = rnd.get(field)
+        if not _is_int(spot) or spot <= 0:
+            raise InsuranceError(
+                "booked round carries no signed spot; M8 refuses "
+                "a caller-asserted divergence (DECISIONS.md 21/25)")
+        twap = engine_entry["p0_cents" if kind == "mint"
+                            else "p1_cents"]
+        divergence = funding_curve.signed_divergence_bps(twap, spot)
+        fee_bps = funding_curve.dynamic_divergence_fee_bps(divergence)
+        if fee_bps == 0 and not replay:
+            return None
+        if fee_bps == 0:
+            raise InsuranceError("stored M8 fee inside the free band")
+        base = engine_entry["collateral_sats_per_side"] \
+            if kind == "mint" else \
+            engine_entry["burned_cents"] * 100_000_000 // twap
+        amount = base * fee_bps // 10_000
+        balances = self._balances[currency]
+        balances["fund_sats"] += amount
+        return self._append({
+            "kind": "divergence_fee", "vault_id": vault_id,
+            "currency": currency,
+            "engine_journal_seq": engine_entry["seq"],
+            "booking_seq": engine_entry["booking_seq"],
+            "transition": kind, "twap_cents": twap,
+            "spot_cents": spot, "divergence_bps": divergence,
+            "fee_bps": fee_bps, "base_sats": base,
+            "holder_pays_sats": amount,
+            "fund_balance_after": balances["fund_sats"]})
+
+    def _apply_mining_surcharge(self, engine_entry, shape, actual,
+                                cap, hp_id):
+        self._require_hp_id(hp_id)
+        vault_id = engine_entry.get("vault_id")
+        state = self._vaults.get(vault_id)
+        if state is None or engine_entry.get("kind") not in (
+                "roll", "redeem", "gap_settlement"):
+            raise InsuranceError(
+                "mining surcharge needs an applied roll/settlement")
+        try:
+            ledger = mining_fee_pass_through.mining_surcharge(
+                shape, actual, cap)
+        except mining_fee_pass_through.PassThroughError as exc:
+            raise InsuranceError(str(exc)) from exc
+        balances, bucket = self._credit_hp(
+            state["currency"], hp_id,
+            ledger["holder_reimburses_hp_sats"])
+        assert ledger["holder_reimburses_hp_sats"] \
+            + ledger["hp_bears_above_cap_sats"] \
+            == ledger["miner_fee_sats"]
+        return self._append({
+            "kind": "mining_surcharge", "vault_id": vault_id,
+            "currency": state["currency"],
+            "engine_journal_seq": engine_entry["seq"],
+            "booking_seq": engine_entry["booking_seq"], **ledger,
+            "hp_id": hp_id,
+            "hp_claimable_balance_after":
+                balances["hp_claimable_sats"],
+            "hp_claimable_for_balance_after": bucket["claimable_sats"]})
+
     def _apply_mint_fee(self, engine_entry, currency):
         vault_id = engine_entry["vault_id"]
         if vault_id in self._vaults:
@@ -2950,6 +3191,32 @@ class InsuranceKeeper:
                 entry["rate_bps"],
                 legacy="payable_remainder_after_num"
                 not in entry)
+        elif kind == "funding_accrual":
+            rebuilt = self._apply_funding_accrual(
+                entry["vault_id"], entry["checkpoint_after"],
+                entry["leverage_class"], entry["reserved_cents"],
+                entry["capacity_cents"])
+        elif kind == "funding_settlement":
+            rebuilt = self._apply_funding_settlement(
+                entry["vault_id"], entry["hp_id"])
+        elif kind in ("divergence_fee", "mining_surcharge"):
+            seq = entry["engine_journal_seq"]
+            if not _is_int(seq) or not 0 <= seq < len(engine_journal):
+                raise InsuranceError(
+                    "stored B10 entry names no engine entry")
+            engine_entry = engine_journal[seq]
+            if engine_entry["vault_id"] != entry["vault_id"] \
+                    or engine_entry.get("booking_seq") \
+                    != entry["booking_seq"]:
+                raise InsuranceError(
+                    "stored B10 entry does not match its engine entry")
+            rebuilt = self._apply_divergence_fee(
+                engine_entry, replay=True) \
+                if kind == "divergence_fee" else \
+                self._apply_mining_surcharge(
+                    engine_entry, entry["shape"],
+                    entry["actual_fee_rate_sat_vb"],
+                    entry["cap_fee_rate_sat_vb"], entry["hp_id"])
         elif kind == "in_kind_credit":
             self._require_currency(entry["currency"])
             if not _is_int(entry["amount_cents"]) \
