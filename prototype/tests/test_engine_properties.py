@@ -105,6 +105,10 @@ class TestEnginePropertiesReducedGrid(unittest.TestCase):
             "measured_journal_prefix_loads_as_earlier_state",
             "supply_is_open_vault_mint_sum",
             "fees_are_journal_mint_plus_redeem_fees",
+            "redeem_above_cap_settles_tail_302",
+            "redeem_tail_302_cap_split_exact",
+            "redeem_tail_302_dense_one_split",
+            "gap_split_is_tail_301",
         }
         for name in expected:
             self.assertGreater(self.results.counts.get(name, 0), 0,
@@ -118,8 +122,8 @@ class TestEnginePropertiesReducedGrid(unittest.TestCase):
                      "mint_zero_collateral_refused",
                      "mint_zero_collateral_dense",
                      "redeem_below_floor_refused",
-                     "redeem_above_cap_refused",
-                     "redeem_out_of_range_dense",
+                     "redeem_after_tail_302_refused",
+                     "redeem_below_floor_dense",
                      "gap_at_floor_refused",
                      "gap_at_or_above_floor_dense",
                      "roll_not_due_refused",

@@ -40,9 +40,14 @@
 # - no attestation at all (oracle silent) -> wait until the
 #   pre-signed refund locktime, then broadcast the refund, the
 #   only exit a 2-of-2 without an attestation has;
-# - attested price outside the CET grid -> blocked, nothing
-#   broadcast, exactly as the emulated keeper records it (the
-#   gap path is ledger policy, not an on-chain transaction).
+# - attested price outside the CET grid -> the tail CET
+#   settles alone (301 below the floor: whole vault, booked in
+#   the ledger as the gap settlement it is; 302 above the cap:
+#   exactly the cap split, booked as a redeem). A tail never
+#   rolls -- it carries no real reopening price -- and never
+#   refunds: before the tails this case blocked with nothing
+#   broadcast and the refund cliff behind it. Only a
+#   non-positive (non-)price still blocks.
 # CET-first ordering makes reneging safe: the CET confirms before
 # the roll spends its payouts (the runbook order), so a party
 # that promises to co-sign and then does not leaves both payouts
@@ -156,7 +161,8 @@ def _price_cents(currency, rnd):
 
 def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
     """The exact chain plan for settling `state` (an engine vault
-    record) at an attested price, or None outside the CET grid.
+    record) at an attested price, or None for a non-positive
+    price. A tail price plans its tail CET, settlement-only.
 
     Amounts follow the Rust builders: CET fee out of the HP
     share, successor collateral at the CET step price, roll fee
@@ -167,12 +173,12 @@ def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
     cet_fee_sats = _require_int("cet_fee_sats", cet_fee_sats, 1)
     roll_fee_sats = _require_int("roll_fee_sats", roll_fee_sats, 1)
     cls = state.get("leverage_class", "2x")
-    cet = lifecycle.cet_for_price(state["p0_cents"],
-                                  state["mint_cents"],
-                                  state["total_sats"], price_cents,
-                                  cls)
-    if cet is None:
+    if type(price_cents) is int and price_cents <= 0:
         return None
+    cet = lifecycle.outcome_for_price(state["p0_cents"],
+                                      state["mint_cents"],
+                                      state["total_sats"],
+                                      price_cents, cls)
     new_collateral = lifecycle.collateral_sats(cet["price_cents"],
                                                state["mint_cents"])
     plan = {
@@ -192,6 +198,28 @@ def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
         "top_up_outlay_sats": 0, "withdrawal_sats": 0,
         "settlement_only_reason": None,
     }
+    if lifecycle.is_tail_step(cet["step"]):
+        # Settlement-only by construction: the successor fields
+        # above are boundary figures (a tail's price_cents is
+        # the edge it crossed), never a reopening anyone may
+        # build. Outputs follow the same fee/dust rules as a
+        # grid CET: 301 is single-output (HP 0), 302 pays the
+        # cap split with the fee out of the HP share.
+        if cet["hp_sats"] < cet_fee_sats + P2TR_DUST_SATS:
+            plan.update(hp_output_sats=0,
+                        user_output_sats=state["total_sats"]
+                        - max(cet_fee_sats, cet["hp_sats"]))
+        else:
+            plan.update(user_output_sats=cet["user_sats"],
+                        hp_output_sats=cet["hp_sats"] - cet_fee_sats)
+        plan.update(shape="settlement_only",
+                    settlement_only_reason=(
+                        f"tail outcome {cet['step']}: the attested "
+                        "price is outside the grid and a tail "
+                        "carries no real reopening price; the tail "
+                        "CET settles alone, never rolls, never "
+                        "refunds"))
+        return plan
     if cet["hp_sats"] < cet_fee_sats + P2TR_DUST_SATS:
         # The Rust CET is single-output here (fee out of the
         # whole vault); both roll builders spend two payouts.
@@ -429,8 +457,8 @@ class ChainKeeper:
             entry = self._append({
                 "kind": "blocked_out_of_range", "vault_id": vault_id,
                 "attested_price_cents": price, "now": now,
-                "detail": "attested price outside the CET grid; "
-                          "no CET exists, nothing broadcast"})
+                "detail": "attested price is not a positive "
+                          "price; nothing broadcast"})
             return {"action": "blocked_out_of_range", "plan": None,
                     "deadline": None, "entry": entry}
         deadline = cosign_deadline(
@@ -586,7 +614,16 @@ class ChainKeeper:
         plan = pending["plan"]
 
         def call():
-            result = self._keeper.engine.redeem(
+            # Tail 301 in the ledger is the gap settlement
+            # (whole vault, no redeem fee, obligation derived
+            # from it); everything else, tail 302 included, is
+            # a redeem. Booking 301 as a redeem would refuse
+            # and leave the ledger open behind a settled chain.
+            transition = (self._keeper.engine.gap_settle
+                          if plan["step"]
+                          == lifecycle.TAIL_BELOW_FLOOR_STEP
+                          else self._keeper.engine.redeem)
+            result = transition(
                 vault_id, pending["round"],
                 stress_fired=pending["stress_fired"],
                 breaker_active=pending["breaker_active"], now=now)
@@ -603,7 +640,7 @@ class ChainKeeper:
             "now": now, "cause": cause, "plan": plan, "cet": cet,
             "ledger_sync": sync,
             "redeem_fee_sats_ledger_only":
-                engine_entry["redeem_fee_sats"]
+                engine_entry.get("redeem_fee_sats")
                 if engine_entry else None,
             "detail": "the attested CET settled alone; no refund "
                       "was broadcast, so refusing to co-sign "

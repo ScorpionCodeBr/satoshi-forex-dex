@@ -25,7 +25,8 @@
 # adaptor point T_m = R + e_m*P is derivable before funding,
 # exactly as in Phase 1 (dlc.py), per tier: normal 5-of-7 and
 # stress 6-of-7 get distinct keys, distinct event nonces and
-# therefore distinct 301-point grids for the same vault.
+# therefore distinct 303-point grids (301 steps + 2 tails)
+# for the same vault.
 #
 # Attestation: for signer set S (|S| >= threshold) each signer
 # reveals one share z_i = lambda_i*(k_i + e_m*x_i), where k_i and
@@ -105,9 +106,29 @@ GRID_STEP_BPS = 50
 RANGE_MIN_BPS = 5_000
 RANGE_MAX_BPS = 20_000
 
-# Leverage classes (DECISIONS.md section 21). The 2x descriptor
-# is the legacy WP2 dict, byte for byte, so existing signed
-# announcements verify unchanged. 1.5x keeps 301 steps over
+# Enumerated tail outcomes (shared spec, lifecycle.py): step
+# 301 = price strictly below the step-0 price (whole vault to
+# the user), step 302 = strictly above the step-300 price
+# (exactly the cap split). Without them an out-of-band price
+# had no CET on L1, only the refund -- a ~50-point cliff at
+# the 2x floor, mirrored above the cap. price_bps sentinels,
+# never prices: 0 (unbounded below), 4294967295 (u32 max,
+# unbounded above); the outcome message binds them exactly,
+# so a wrong sentinel is a different, unannounced outcome.
+TAIL_BELOW_FLOOR_STEP = 301
+TAIL_ABOVE_CAP_STEP = 302
+TAIL_OUTCOMES = 2
+OUTCOME_COUNT = GRID_STEPS + TAIL_OUTCOMES
+TAIL_BELOW_PRICE_BPS = 0
+TAIL_ABOVE_PRICE_BPS = 4_294_967_295
+
+# Leverage classes (DECISIONS.md section 21). Both descriptors
+# now carry "tail_outcomes": 2 (steps stays the 301-step grid):
+# a pre-tail announcement is a DIFFERENT event -- its parties
+# never pre-signed steps 301/302 -- and the exact-dict match in
+# announcement_leverage_class fails it closed, by design. It
+# must be re-announced, never reinterpreted as carrying tails
+# nobody signed. 1.5x keeps 301 steps over
 # [P0/3, 2.0x] -- price_i = round_half_up(P0*(60+i)/180) in
 # lifecycle.py -- whose 1/180-of-P0 step is not a whole number
 # of bps, so its descriptor names the class instead of inventing
@@ -120,10 +141,12 @@ LEVERAGE_CLASSES = ("2x", "1.5x")
 GRIDS = {
     "2x": {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
            "range_min_bps": RANGE_MIN_BPS,
-           "range_max_bps": RANGE_MAX_BPS},
+           "range_max_bps": RANGE_MAX_BPS,
+           "tail_outcomes": TAIL_OUTCOMES},
     "1.5x": {"steps": GRID_STEPS, "leverage_class": "1.5x",
              "range_min_bps": 3_333,
-             "range_max_bps": RANGE_MAX_BPS},
+             "range_max_bps": RANGE_MAX_BPS,
+             "tail_outcomes": TAIL_OUTCOMES},
 }
 
 
@@ -134,6 +157,10 @@ def price_bps_for_step(step, leverage_class="2x"):
     if leverage_class not in LEVERAGE_CLASSES:
         raise ValueError(
             f"unknown leverage class {leverage_class!r}")
+    if step == TAIL_BELOW_FLOOR_STEP:
+        return TAIL_BELOW_PRICE_BPS
+    if step == TAIL_ABOVE_CAP_STEP:
+        return TAIL_ABOVE_PRICE_BPS
     if leverage_class == "2x":
         return RANGE_MIN_BPS + GRID_STEP_BPS * step
     return (2 * (60 + step) * 500 + 9) // 18
@@ -727,9 +754,11 @@ def _outcome_message(announcement, step, user_sats, hp_sats):
                         ("hp_sats", hp_sats)):
         if not isinstance(value, int) or isinstance(value, bool):
             raise ThresholdDlcError(f"{name} {value!r} is not an integer")
-    if not 0 <= step < GRID_STEPS:
+    if not 0 <= step < OUTCOME_COUNT:
         raise ThresholdDlcError(
-            f"step {step} outside the {GRID_STEPS}-step grid")
+            f"step {step} outside the {GRID_STEPS}-step grid "
+            f"plus tails {TAIL_BELOW_FLOOR_STEP}/"
+            f"{TAIL_ABOVE_CAP_STEP}")
     if user_sats < 0 or hp_sats < 0:
         raise ThresholdDlcError("payout satoshis cannot be negative")
     cls = announcement_leverage_class(announcement)
@@ -769,12 +798,16 @@ def outcome_adaptor_point(announcement, *, step, user_sats, hp_sats):
 
 
 def adaptor_grid(announcement, payouts):
-    """The tier's full CET adaptor grid: 301 points for the 301
-    (user_sats, hp_sats) payout rows, in step order."""
-    if len(payouts) != GRID_STEPS:
+    """The tier's full CET adaptor grid: 303 points for the 303
+    (user_sats, hp_sats) payout rows -- the 301 grid steps then
+    tails 301/302 -- in step order. A 301-row table is the
+    pre-tail event and refuses: pre-signing it under a tail
+    announcement would fund a vault whose tails nobody signed.
+    """
+    if len(payouts) != OUTCOME_COUNT:
         raise ThresholdDlcError(
             f"payout table has {len(payouts)} rows, grid needs "
-            f"{GRID_STEPS}")
+            f"{OUTCOME_COUNT} ({GRID_STEPS} steps plus tails)")
     return [outcome_adaptor_point(announcement, step=step,
                                   user_sats=user, hp_sats=hp)
             for step, (user, hp) in enumerate(payouts)]

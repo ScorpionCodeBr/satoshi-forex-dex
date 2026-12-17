@@ -3728,3 +3728,95 @@ the key leak, lifecycle confusion deserves its own decision. No
 live oracle, liquidity, peg or operator independence is proved.
 Privacy precisely: non-singling-out by the oracle, not anonymity --
 funding amounts and timing stay public.
+
+## 37. Per-vault tail CETs: the refund cliff is closed, cohort tails are not (C8 adversarial)
+
+Decided and built 2026-12-17 (hard mode, from the C8 final
+adversarial pass). Prototype only: no real funds, no mainnet, no
+live oracle. Sections 30 and 33 recorded the clamped tail split as
+"the model of the intended outcome, not settlement proof" and
+"its own decision"; this is that decision, for the per-vault path.
+The defect it closes was measured, not hypothetical: on the
+US$ 10,000 / P0 US$ 90,000 example (C = 11,111,111 sats), the 2x
+grid paid the whole vault at -50.0% and had no CET at -50.1%, so
+the only L1 exit was the refund -- each side's own collateral,
+49.9% of face to the user, a ~50-point cliff for a 0.1% print and
+a direct bribe incentive at the floor. Above the cap the refund
+mirrored it: at +100.1% the user kept BTC worth 200.1% of face and
+the HP lost the upside it had bought.
+
+**Design, and why it is attestable.** The per-vault oracle event
+in this code is an enumerated-outcome DLC, not digit
+decomposition: the outcome message binds (vault id, step,
+price_bps, user sats, HP sats), the adaptor point is
+`T_m = R + e_m*P` under the announced nonce, and the oracle
+reveals exactly one `s_m`. Tails therefore need no new
+cryptography and no mechanism Bitcoin does not have today: two
+more announced outcomes. Step 301, price strictly below the
+step-0 price: the whole vault to the user, HP 0, stated directly
+as total/0 (never re-settled at the rounded boundary cent, which
+on an odd or rounded P0 could leave the HP a few sats).
+Step 302, price strictly above the step-300 price: exactly the
+cap split. `price_bps` carries sentinels (0 and 4,294,967,295 --
+unbounded below/above, never a price and never a roll trigger);
+`price_cents` is the boundary, labelled as such. Boundary prices
+themselves still settle steps 0/300; one cent outside settles
+the tail, cent-for-cent in both classes, judged against the
+grid's own rounded end prices. The announcement descriptor now
+commits `"tail_outcomes": 2` (steps stays 301) in Rust and both
+Python oracle modules, byte-identical; a pre-tail announcement
+is a different event with a different set id and fails closed,
+never silently upgraded. Pre-tail SFD1 encodings likewise fail
+closed by length. 303 CETs per tier are pre-signed in the
+single-oracle and both threshold-tier paths; fees follow the
+existing rule (301 single output, fee off the user because the
+HP share is 0; 302 fee off the HP share). Conservation
+user + HP = total holds for all 303 outcomes, both classes.
+Tail transactions are byte-identical to the floor/cap CETs; what
+differs is the outcome message, the adaptor point and the
+per-step nonce seed, so a step-0 reveal does not complete 301
+(proved in library tests and by consensus refusal on regtest).
+
+**Numbers after** (same example, % of face at that price, before
+fees): 2x -50.1% 22,222,222 sats to the user (99.80%, was
+49.90% by refund); -60% 80.00% (was 40.00%); +100.1% the cap
+split 5,555,556 / 16,666,666 (100.05%, was 200.10%); 1.5x -70%
+33,333,333 (90.00%, was 30.00%); 1.5x +100.1% 5,555,556 /
+27,777,777. Continuous at both boundaries, no cliff, and the
+refund is again what it was meant to be: the exit for oracle
+silence only.
+
+**Ledger consistency.** `cet_for_price` stays grid-only in
+Python (roll guards and the insurance gap path key on "no grid
+CET"); `outcome_for_price` never returns None. The engine gap
+settlement below the floor already paid the whole vault in the
+ledger and is now backed by tail 301 on L1; redeem above the cap
+settles tail 302 with the normal fee, journaled and replayable.
+A roll from a tail is refused by name everywhere (Rust builders,
+engine, lifecycle, auto-roll): the actual price is unknown, only
+the boundary, so no successor can be priced from it -- settle
+the tail and reopen on fresh terms. The keeper broadcasts tails
+as settlement-only. Old journals replay unchanged (the auto-roll
+blocked message accepts its exact legacy string on replay only).
+
+**Honest limits, not claims.** A tail is a capped split, not the
+peg: below the floor the vault is worth less than face (the
+insurance obligation is real and its L1 bearer is still the
+named post-v1.0 limit), above the cap the user gains past face
+(125% at +150%) and the HP's gain is capped -- an HP prices that
+in funding. **Cohort tails do not exist yet**: cohort buckets
+still end at the band and fall to refund outside it; that is a
+separate front with its own design (aggregated tail buckets in
+the event, or another form), and no per-vault number above
+applies to a cohort vault. WP5 driver completion is not wired to
+tails (it burns the oracle nonce before the Rust cross-check;
+wiring needs that order reversed), the router backstop still
+refuses out-of-band quotes (journal-pinned; admitting 302 needs
+a versioned quote decision), and lifecycle `settle()` records
+the redeem-fee line on 301 where the engine gap path charges
+none. Regtest evidence is the single-oracle 2x USD path
+(`prototype/regtest/rehearse_tail_cets.py`, both tails confirmed,
+wrong-outcome reveals refused by consensus); threshold-tier
+tails are library-tested, not yet rehearsed on chain. Early
+(unilateral, pre-maturity) settlement in the threshold path is
+unchanged by this section.

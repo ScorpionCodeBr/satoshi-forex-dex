@@ -49,11 +49,27 @@ price and fee rate and inversely with vault notional), fee rates
 a stated constant rate, swap volume a stated multiple of TVL with
 TVL = supply. No real funds, no network, fixed seeds.
 
-Honest limits, stated where the numbers are: a roll settling
-outside [0.5x, 2.0x] has NO CET on chain (``cet_for_price``
-refuses); this ABM clamps it to the boundary split plus a fund
-draw, counts such events, and that is an economic model of the
-intended outcome, not proof the chain can settle it. The
+Honest limits, stated where the numbers are: a settlement
+outside [0.5x, 2.0x] now HAS a presigned per-vault CET -- the
+enumerated tails 301 (strictly below the floor: the whole
+vault, HP 0) and 302 (strictly above the cap: exactly the cap
+split), ``lifecycle.outcome_for_price``; ``cet_for_price``
+stays grid-only. This ABM's clamp to the boundary reproduces
+that tail split (301 exactly the total; 302 ``round(side/2)``,
+within 1 sat of the CET's round-half-up cap claim, the same
+integer rounding the in-band rows carry), so the split is no
+longer an invented model and no number moved when the tails
+landed. What IS still a model is the continuation: a roll
+from a tail is refused on chain (a tail carries no real
+reopening price), so the real path is tail-settle plus a
+fresh vault (funding transaction, mint fee, fresh terms and
+an HP who agrees again), while this ABM reopens at the real
+price paying the roll shape and protocol roll fee, plus the
+fund draw below the floor. Such events are counted
+(``out_of_range_settlements``, name kept for the JSON); their
+frequency is the size of that continuation gap. The cohort
+design still has no tails -- this ABM is the bilateral
+per-vault vault, not a cohort. The
 representative vault's fund is its pro-rata share starting at the
 5% target with only vault-attributable income (no swap income), so
 its draws are conservative; the aggregate time-to-target module
@@ -190,9 +206,11 @@ def _split_fee(ledger, label, payer, fee_sats, price, shares):
 
 def grid_ratio(r):
     """Nearest CET grid step (301 steps, 0.5x..2.0x, 50 bp of P0),
-    clamped to the boundary. Returns (ratio, out_of_range): outside
-    the range no CET exists on chain and the clamp is a model, so
-    callers must count it."""
+    clamped to the boundary. Returns (ratio, out_of_range):
+    outside the grid the clamp is the presigned tail split
+    (301 below, 302 above; module docstring), not an invented
+    one -- callers must still count it, because the roll
+    continuation after a tail is modelled, not wired."""
     out = r < 0.5 or r > 2.0
     step = round((min(max(r, 0.5), 2.0) - 0.5) / 0.005)
     return 0.5 + 0.005 * step, out
@@ -609,7 +627,7 @@ def print_report(res):
                   f"med {hp['median']:7.2f} p5 {hp['p5']:7.2f} "
                   f"P(<0) {c['prob_hp_net_negative']:.1%} | miners "
                   f"{c['miners_pct_of_notional']['mean']:.3f}%N | rolls "
-                  f"{c['mean_rolls']:.1f} | P(out-of-range) "
+                  f"{c['mean_rolls']:.1f} | P(tail 301/302) "
                   f"{c['prob_any_out_of_range']:.2%} | haircut mean "
                   f"{c['haircut_pct_of_notional']['mean']:.3f}%N p95 "
                   f"{c['haircut_pct_of_notional']['p95']:.2f} | topups "
@@ -649,9 +667,11 @@ def print_report(res):
               f"{r['fund_frac_needed']:.1%}")
     print(f"  exhaustion gaps: "
           f"{ {k: (round(v, 4) if v else v) for k, v in res['fund_exhaustion_gap'].items()} }")
-    print("\nLimits: see module docstring. Out-of-range settlements are "
-          "clamped in the model and counted -- no CET exists there on "
-          "chain. Scenario price/fee rates/churn/volume are declared, "
+    print("\nLimits: see module docstring. Out-of-grid settlements take "
+          "the presigned tail split (301 whole vault / 302 cap split) "
+          "and are counted; the roll continuation after a tail is "
+          "modelled (on chain it is settle plus a fresh vault). "
+          "Scenario price/fee rates/churn/volume are declared, "
           "not measured; supply constant; funding constant per cell "
           "and paid after ruin (HP income upper bound); daily steps.")
 

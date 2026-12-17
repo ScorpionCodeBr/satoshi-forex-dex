@@ -60,6 +60,10 @@ def gap_row(cls, drop_bps):
                 "hp_cents": cents(cet["hp_sats"], p1),
                 "fund_sats": 0, "deductible_sats": 0,
                 "residual_sats": 0}
+    # Below the floor: tail CET 301 pays the whole vault on
+    # L1 (TOTAL below); the fund/deductible/haircut lines are
+    # the insurance obligation on top of it, not a substitute
+    # for a missing CET.
     owed, deductible, shortfall = insurance.gap_obligation_sats(
         MINT, p1, TOTAL[cls])
     fund_pays = min(shortfall, FUND_SATS)
@@ -151,7 +155,8 @@ def main():
         for cls in ("2x", "1.5x"):
             r = roll_row(cls, drop)
             if r is None:
-                print(f"-{drop/100:.0f}% {cls:4s} no CET: gap path")
+                print(f"-{drop/100:.0f}% {cls:4s} no grid CET: "
+                      f"roll refused, tail 301 / gap path")
                 continue
             spike = roll_row(cls, drop, fee_rate=100)
             print(f"-{drop/100:.0f}% {cls:4s} HP top-up "
@@ -169,7 +174,8 @@ def main():
     print("\n== grid deviation, worst holder error in band ==")
     for cls in ("2x", "1.5x"):
         print(f"{cls}: {grid_deviation(cls)} bp of notional "
-              f"(301 CETs both classes; 2x step 50 bp, "
+              f"(301 grid CETs + tails 301/302 = 303 outcomes "
+              f"both classes; 2x step 50 bp, "
               f"1.5x step 500/9 = 55.6 bp)")
     print("\n== HP capital efficiency, flat price ==")
     for funding_bps in (300, 1_200):

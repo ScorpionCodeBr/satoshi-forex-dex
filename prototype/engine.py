@@ -25,12 +25,22 @@
 # - redeem books purpose "settlement"; on booked, the payout is
 #   the nearest CET on the 301-step grid (lifecycle.cet_for_price,
 #   the split a DLC would enforce, not the exact-price split),
-#   the 0.10% redeem fee comes off the user's leg, the supply is
-#   burned, and user/HP are credited in sats.
+#   or -- strictly above the cap -- tail outcome 302, exactly
+#   the cap split (lifecycle tails: out of band used to mean no
+#   CET on L1 and a refund cliff; above the cap redeem was
+#   simply impossible here). The 0.10% redeem fee comes off the
+#   user's leg either way, the supply is burned, and user/HP
+#   are credited in sats. Below the floor redeem still refuses
+#   by name: gap_settle is that exit (whole vault, no redeem
+#   fee, the insurance obligation derived from it), now backed
+#   on L1 by tail 301 instead of ledger policy alone. A roll
+#   from either tail is refused: a tail carries no real price
+#   to reopen at, so the vault settles and a fresh one mints.
 # - gap_settle books purpose "settlement" when the attested
 #   price is strictly below the class CET floor (0.5x P0 at
 #   2x, the P0/3 step-0 price at 1.5x, so
-#   no CET on the grid can pay the peg): the vault closes,
+#   no grid CET can pay the peg; tail 301 enforces this
+#   split on L1): the vault closes,
 #   the whole collateral (both sides) is credited to the
 #   user side, the HP side gets 0, the supply is burned
 #   and no redeem fee is charged (DECISIONS.md section 19).
@@ -568,9 +578,23 @@ class Engine:
                                       state["total_sats"], p1,
                                       _class_of(state))
         if cet is None:
-            raise EngineError(
-                "settlement price outside the CET range; no CET "
-                "exists for this round")
+            # Above the cap: tail 302, exactly the cap split,
+            # journaled cet_step=302 so replay recomputes it
+            # through this same path. Below the floor (or a
+            # non-price): gap_settle is the exit, never a redeem
+            # that would charge the fee and skip the derived
+            # insurance obligation.
+            if not _is_positive_int(p1) or p1 <= \
+                    lifecycle.cet_cap_price_cents(
+                        state["p0_cents"], _class_of(state)):
+                raise EngineError(
+                    "settlement price below the CET floor; redeem "
+                    "refused -- gap_settle (tail outcome 301, "
+                    "whole vault, no redeem fee) is that exit")
+            cet = lifecycle.cet_payout(
+                state["p0_cents"], state["mint_cents"],
+                state["total_sats"],
+                lifecycle.TAIL_ABOVE_CAP_STEP, _class_of(state))
         fee = lifecycle.fee_sats(cet["user_sats"],
                                  lifecycle.REDEEM_FEE_BPS)
         entry = self._append({
@@ -600,6 +624,11 @@ class Engine:
                 f"the CET floor "
                 f"[{lifecycle.cet_floor_label(_class_of(state))}]; "
                 "no gap exists for this round")
+        # The ledger split below IS tail outcome 301's split
+        # (whole vault / 0): the journal shape stays the legacy
+        # gap record -- old journals replay unchanged and the
+        # insurance obligation keys on it -- but it is no longer
+        # ledger policy without an L1 transaction behind it.
         entry = self._append({
             "kind": "gap_settlement", "vault_id": vault_id,
             "booking_seq": booked.seq,
@@ -639,8 +668,10 @@ class Engine:
                                       _class_of(state))
         if cet is None:
             raise EngineError(
-                "settlement price outside the CET range; no CET "
-                "exists for this round")
+                "settlement price outside the CET grid; a roll "
+                "from a tail outcome is refused (the tail "
+                "carries no real reopening price) -- settle the "
+                "tail instead")
         new_coll = lifecycle.collateral_sats(p1, state["mint_cents"])
         new_hp = lifecycle.hp_collateral_sats(new_coll,
                                               _class_of(state))
@@ -715,23 +746,35 @@ class Engine:
     def _require_cet_in_range(self, state, rnd, purpose):
         # Pre-booking range check on the presented round's price
         # for this transition (BRL redeem: live; BRL roll:
-        # settlement): an out-of-range round must not burn its
-        # single booking on a settlement the engine cannot pay.
-        # A malformed USD/EUR round has no readable price; leave
-        # it to the booking judge, which records the refusal.
-        # A BRL leg-less/malformed round raises here.
+        # settlement): a round this transition cannot pay must
+        # not burn its single booking. Redeem CAN pay above the
+        # cap (tail 302), so only below-floor redeem refuses
+        # here (gap_settle is that exit); a roll refuses outside
+        # the grid on both sides -- a tail has no real reopening
+        # price. A malformed USD/EUR round has no readable price;
+        # leave it to the booking judge, which records the
+        # refusal. A BRL leg-less/malformed round raises here.
         price = _presented_price(state, rnd, purpose)
         if price is None:
             return
         if lifecycle.cet_for_price(state["p0_cents"],
                                    state["mint_cents"],
                                    state["total_sats"], price,
-                                   _class_of(state)) is None:
-            raise EngineError(
-                f"attested price {price} cents is outside the CET "
-                f"range {lifecycle.cet_range_label(_class_of(state))} "
-                f"of P0 {state['p0_cents']}; "
-                "refusing before booking so the round is not burned")
+                                   _class_of(state)) is not None:
+            return
+        if purpose == "redeem" and price > \
+                lifecycle.cet_cap_price_cents(state["p0_cents"],
+                                              _class_of(state)):
+            return  # tail 302 pays exactly the cap split
+        raise EngineError(
+            f"attested price {price} cents is outside the CET "
+            f"grid {lifecycle.cet_range_label(_class_of(state))} "
+            f"of P0 {state['p0_cents']}; "
+            + ("redeem below the floor is gap_settle's exit "
+               "(tail 301); " if purpose == "redeem" else
+               "a roll from a tail outcome is refused (no real "
+               "reopening price); settle the tail instead; ")
+            + "refusing before booking so the round is not burned")
 
     def _require_below_cet_floor(self, state, rnd):
         # Pre-booking mirror of _apply_gap_settlement: a

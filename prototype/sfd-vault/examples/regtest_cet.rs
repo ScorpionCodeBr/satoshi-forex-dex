@@ -15,6 +15,11 @@
 //! Usage:
 //!   regtest_cet address <usd|eur|brl>
 //!   regtest_cet cet <usd|eur|brl> <funding_txid> <vout> <step> <fee_sats> [bad-step]
+//!       (step 0..=300 grid, 301 below-floor tail, 302 above-cap
+//!       tail; the whole 303-CET set is pre-signed and the named
+//!       step completed from its own attestation secret, tails
+//!       included. Roll commands refuse 301/302 in the library:
+//!       a tail names a boundary, not a price to reopen at.)
 //!   regtest_cet refund <usd|eur|brl> <funding_txid> <vout> <locktime> <fee_each>
 //!   regtest_cet payout-address <user|hp>
 //!   regtest_cet roll <cet_txid> <cet_fee_sats> <topup_txid> <topup_vout> <topup_sats>
@@ -200,7 +205,7 @@ fn emit_roll(
     topup_outpoint: OutPoint,
     topup_sats: u64,
 ) {
-    let payout = cet_payout(t, step).expect("step in grid");
+    let payout = cet_payout(t, step).expect("step in 0..=302");
     let user_in = payout.user_sats;
     let hp_in = payout.hp_sats - cet_fee;
     let topup = FundingInput {
@@ -264,7 +269,7 @@ fn emit_roll_withdraw(
     cet_txid: Txid,
     cet_fee: u64,
 ) {
-    let payout = cet_payout(t, step).expect("step in grid");
+    let payout = cet_payout(t, step).expect("step in 0..=302");
     let user_in = payout.user_sats;
     let hp_in = payout.hp_sats - cet_fee;
     let reopened_created_at = t.created_at + 604_800;
@@ -513,7 +518,7 @@ fn main() {
             // the vault the announcements must pin and one grid row.
             let t = terms(&args[1]);
             let step: u32 = args[2].parse().expect("step");
-            let payout = cet_payout(&t, step).expect("step in grid");
+            let payout = cet_payout(&t, step).expect("step in 0..=302");
             println!("vault_id={}", to_hex(&t.vault_id));
             println!("created_at={}", t.created_at);
             println!("maturity={}", t.maturity);

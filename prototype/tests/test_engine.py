@@ -172,18 +172,41 @@ class EngineTest(unittest.TestCase):
                        breaker_active=False, now=NOW)
         self.assertEqual(len(eng.booking_ledger), before)
 
-    def test_out_of_range_redeem_raises_round_not_burned(self):
-        eng = minted()  # P0 = 90,000
-        # Calm selection attesting 200,000: above the 2.0x CET cap.
-        high = stress_twap.select_attested_price(
-            200_000 * USD, 201_000 * USD, 200_000 * USD, None,
-            200_000 * USD)
+    def test_above_cap_redeem_pays_tail_302_below_floor_refused(self):
+        eng = minted()
+        state = eng.vault("vault-1")
+        # Below the floor redeem still refuses before booking
+        # (gap_settle is that exit); the round is not burned.
+        low = stress_twap.select_attested_price(
+            30_000 * USD, 31_000 * USD, 30_000 * USD, None,
+            30_000 * USD)
         before = len(eng.booking_ledger)
-        with self.assertRaises(engine.EngineError):
-            eng.redeem("vault-1", signed(high), stress_fired=False,
+        with self.assertRaisesRegex(engine.EngineError, "gap_settle"):
+            eng.redeem("vault-1", signed(low), stress_fired=False,
                        breaker_active=False, now=NOW)
         self.assertEqual(len(eng.booking_ledger), before)
         self.assertEqual(eng.vault("vault-1")["status"], "open")
+        # Above the 2.0x cap redeem was impossible pre-tail; now
+        # it pays tail 302 -- exactly the cap split, fee as usual.
+        high = stress_twap.select_attested_price(
+            200_000 * USD, 201_000 * USD, 200_000 * USD, None,
+            200_000 * USD)
+        result = eng.redeem("vault-1", signed(high),
+                            stress_fired=False,
+                            breaker_active=False, now=NOW)
+        self.assertTrue(result.applied, result.failures)
+        cap = lifecycle.cet_payout(state["p0_cents"], MINT_CENTS,
+                                   state["total_sats"], 300)
+        entry = result.entry
+        self.assertEqual(entry["cet_step"], 302)
+        self.assertEqual(entry["cet_price_cents"], cap["price_cents"])
+        self.assertEqual((entry["user_sats"], entry["hp_sats"]),
+                         (cap["user_sats"], cap["hp_sats"]))
+        self.assertEqual(entry["redeem_fee_sats"],
+                         lifecycle.fee_sats(cap["user_sats"],
+                                            lifecycle.REDEEM_FEE_BPS))
+        self.assertEqual(eng.vault("vault-1")["status"], "settled")
+        self.assertEqual(eng.supply_cents("USD"), 0)
 
     def test_roll_check_records_due_and_moves_nothing(self):
         eng = minted()

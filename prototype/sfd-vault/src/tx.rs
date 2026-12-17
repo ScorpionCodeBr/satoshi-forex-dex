@@ -1131,7 +1131,9 @@ pub fn payout_script_pubkey(party_pubkey: &[u8; 33]) -> Result<ScriptBuf, TxErro
 /// instead of to either party (the user row stays exact when the
 /// share covers the fee), and when the share cannot cover the fee
 /// the user pays only the shortfall, at most the whole agreed fee
-/// at step 0. Every builder, signer and verifier derives the fee
+/// at step 0 and at the below-floor tail (step 301, HP 0 like the
+/// floor; step 302 is the cap row and pays the fee from the HP
+/// share like the cap). Every builder, signer and verifier derives the fee
 /// through this one function, so the recorded `PresignedCet::fee_sats`
 /// is always the fee the transaction carries.
 pub fn cet_effective_fee_sats(payout: &CetPayout, agreed_fee_sats: u64) -> u64 {
@@ -1419,7 +1421,8 @@ pub struct PresignedCet {
     pub fee_sats: u64,
 }
 
-/// Pre-sign the whole CET grid — all 301 steps — before funding.
+/// Pre-sign the whole CET set — all 303 steps, the 301-step grid
+/// plus both tails (`crate::cet`) — before funding.
 ///
 /// This is the setup step WP5 cannot skip: once the funding
 /// transaction is broadcast, a party that has not yet co-signed a
@@ -1590,7 +1593,8 @@ pub(crate) fn check_oracle_announcement_keys(
 /// broadcast: after funding, a missing or wrong CET cannot be
 /// fixed, and the only exit left for that outcome is the refund
 /// timelock. This re-derives everything from public inputs: the
-/// set must hold exactly the 301 grid steps in order, each payout
+/// set must hold exactly the 303 steps in order (a pre-tail
+/// 301-CET grid-only set is refused, not completed), each payout
 /// must equal the grid row, each fee must equal the effective fee for
 /// `fee_sats` under the dust/floor rule, each adaptor point must equal that step's
 /// oracle outcome point under the announced keys, each transaction
@@ -1720,7 +1724,8 @@ fn verify_presigned_cets_with_locktime(
 
 /// Pre-sign BOTH Phase 2 tier grids for one vault: the normal
 /// 5-of-7 grid and the stress 6-of-7 grid of a pinned
-/// [`crate::oracle_set::OracleSet`], 301 CETs each, over the same
+/// [`crate::oracle_set::OracleSet`], 303 CETs each (tails in both
+/// tiers), over the same
 /// funding output and payout rows, differing only in the adaptor
 /// point each CET is encrypted under.
 ///
@@ -2859,11 +2864,43 @@ pub fn verify_completed_refund_pair(
 /// (2x steps 40/160, 1.5x steps 66/174 -- 126/180 and 234/180 are
 /// exactly 0.7 and 1.3), so no rounded 1.5x label can move a step
 /// across the trigger.
+/// Refuse a roll from a tail outcome, by name. A tail attestation
+/// says only which side of the boundary the price fell on: the
+/// row's `price_cents` is the boundary and its `price_bps` a
+/// sentinel, so there is no attested price to price a successor
+/// at -- reopening at the boundary would mint a vault whose entry
+/// price the market already crossed, handing one side the whole
+/// overshoot. (The sentinel labels would also read as +-30%
+/// triggers, so this must run before any trigger check.) Called
+/// at the top of `reopened_terms`, where every roll path funnels,
+/// and again right after the row is derived in both builders, so
+/// step 301 is refused as a tail rather than masked by the
+/// single-output shape check that precedes `reopened_terms`.
+fn refuse_tail_roll(payout: &CetPayout) -> Result<(), TxError> {
+    if crate::cet::is_tail_step(payout.step) {
+        return Err(TxError::InvalidTransaction(format!(
+            "step {} is a tail outcome ({}); the actual price is unknown, \
+             only the boundary {} cents, so no successor can be priced \
+             from it -- settle the tail CET and reopen on fresh terms \
+             at a fresh price instead of rolling",
+            payout.step,
+            if payout.step == crate::cet::TAIL_BELOW_FLOOR_STEP {
+                "below the floor"
+            } else {
+                "above the cap"
+            },
+            payout.price_cents
+        )));
+    }
+    Ok(())
+}
+
 fn reopened_terms(
     terms: &VaultTerms,
     payout: &CetPayout,
     created_at: u64,
 ) -> Result<VaultTerms, TxError> {
+    refuse_tail_roll(payout)?;
     if created_at < terms.created_at {
         return Err(TxError::InvalidTransaction(format!(
             "reopened created_at {created_at} predates the settled \
@@ -2947,6 +2984,7 @@ pub fn roll_tx(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
+    refuse_tail_roll(&payout)?;
     if payout.hp_sats < cet_fee_sats.saturating_add(P2TR_DUST_SATS) {
         return Err(TxError::InvalidTransaction(format!(
             "HP share {} does not cover the agreed CET fee {cet_fee_sats} plus \
@@ -3164,6 +3202,7 @@ pub fn roll_withdraw_tx(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
+    refuse_tail_roll(&payout)?;
     if payout.hp_sats < cet_fee_sats.saturating_add(P2TR_DUST_SATS) {
         return Err(TxError::InvalidTransaction(format!(
             "HP share {} does not cover the agreed CET fee {cet_fee_sats} plus \
@@ -3838,7 +3877,7 @@ pub fn sign_roll_withdraw_as_party(
 }
 
 /// One party's public MuSig2 nonces for the whole vault setup: one
-/// per CET step (301, in grid order) plus one for the refund. This
+/// per CET step (303, in step order) plus one for the refund. This
 /// is the round-1 message each party sends the other; it carries no
 /// secret material. 66 bytes each (the two compressed nonce points).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3848,7 +3887,7 @@ pub struct VaultPubNonces {
 }
 
 /// One party's partial signatures for the whole vault setup: one
-/// adaptor partial per CET step (301, in grid order) plus one plain
+/// adaptor partial per CET step (303, in step order) plus one plain
 /// partial for the refund. The round-2 message; 32 bytes each.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VaultPartialSignatures {
@@ -3899,7 +3938,7 @@ fn cet_signing_inputs(
 }
 
 /// Parse and sanity-check a received set of public nonces: exactly
-/// the 301 CET steps, every nonce a valid pair of points, and no
+/// the 303 CET steps, every nonce a valid pair of points, and no
 /// nonce repeated inside the set (a repeated public nonce across
 /// two messages is the classic MuSig2 key-leak shape; refuse to
 /// sign or aggregate next to it rather than help complete it).
@@ -4120,7 +4159,7 @@ impl VaultSigningSession {
     /// secret nonces sign exactly once). Every sighash and oracle
     /// outcome point is re-derived from the terms the session was
     /// bound to at creation; the counterparty's nonces must be
-    /// the full 301-step set, valid, unrepeated, and not a copy
+    /// the full 303-step set, valid, unrepeated, and not a copy
     /// of this party's own. Each partial is verified before it is
     /// returned, so a bad partial fails here, named by step.
     pub fn sign(self, counterparty: &VaultPubNonces) -> Result<VaultPartialSignatures, TxError> {
@@ -4450,7 +4489,7 @@ fn aggregate_vault_signatures_with_locktime(
 /// party's role byte, a truncated or over-long buffer, an invalid
 /// or repeated public nonce, and an out-of-range partial scalar
 /// are all refused by name. Kind 3 stores only what cannot be
-/// re-derived — the 301 adaptor signatures (65 bytes each) and the
+/// re-derived — the 303 adaptor signatures (65 bytes each) and the
 /// refund signature (64 bytes) — plus the public parameters needed
 /// to rebuild (oracle announcement keys, funding outpoint, CET fee,
 /// refund locktime and fee shares); payouts, transactions, and
@@ -4888,7 +4927,7 @@ pub fn decode_presigned_setup(bytes: &[u8], terms: &VaultTerms) -> Result<Presig
 }
 
 /// One party's public MuSig2 nonces for the Phase 2 oracle-set
-/// setup: one per CET step in EACH tier grid (301 normal + 301
+/// setup: one per CET step in EACH tier grid (303 normal + 303
 /// stress, in grid order) plus one for the refund. The round-1
 /// message of the oracle-set exchange; no secret material.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -5693,7 +5732,7 @@ pub fn decode_oracle_set_presigned_setup(
     }
     // Header tier keys must be the pinned set's, tier by tier:
     // swapped normal/stress keys are refused by name here rather
-    // than surfacing as 602 signature failures below.
+    // than surfacing as 606 signature failures below.
     for (i, tier) in [
         crate::oracle_set::OracleTier::Normal,
         crate::oracle_set::OracleTier::Stress,
@@ -8214,7 +8253,7 @@ mod tests {
     #[test]
     fn presign_oracle_set_cets_signs_both_tier_grids() {
         // Phase 2: the pinned oracle set (vector keys are secrets
-        // 3/4 normal, 5/7 stress) pre-signs two disjoint 301-CET
+        // 3/4 normal, 5/7 stress) pre-signs two disjoint 303-CET
         // grids over the same funding output. Each tier's
         // attestation secret completes its own grid's CET and no
         // CET of the other tier, and the receiving gate refuses
@@ -8404,7 +8443,7 @@ mod tests {
     fn verify_presigned_cets_accepts_the_grid_with_no_secrets() {
         // The receiving party's gate: public inputs only (terms,
         // announced oracle keys, funding outpoint/output, agreed
-        // fee) re-derive and verify all 301 CETs, both vaults.
+        // fee) re-derive and verify all 303 CETs, both vaults.
         for terms in [satusd_prototype(), sateur_prototype()] {
             let (presigned, funding) = presigned_set(&terms);
             verify_presigned_cets(
@@ -8437,8 +8476,11 @@ mod tests {
         };
 
         // A missing CET is the refusal-after-funding hole: the set
-        // must be the whole grid, not 300 of 301.
+        // must be the whole 303 -- not 300, not the pre-tail
+        // 301-CET grid alone, and not 302 with one tail missing.
         assert!(verify(&presigned[..300], 200).is_err());
+        assert!(verify(&presigned[..301], 200).is_err());
+        assert!(verify(&presigned[..302], 200).is_err());
         // Reordered neighbours: position is the step.
         let mut swapped = presigned.clone();
         swapped.swap(119, 120);
@@ -9246,8 +9288,9 @@ mod tests {
         assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 200, created, 54_857).is_err());
         // CET fee above the HP share.
         assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 147_693, created, 200).is_err());
-        // Off-grid step.
-        assert!(roll_withdraw_tx(&terms, 301, cet_txid(), 200, created, 200).is_err());
+        // Step beyond the tails. (The tails themselves are refused
+        // by name in the tail test below.)
+        assert!(roll_withdraw_tx(&terms, 303, cet_txid(), 200, created, 200).is_err());
         // Foreign / swapped signer secrets.
         assert!(sign_roll_withdraw_tx(
             &secret(2),
@@ -10014,7 +10057,7 @@ mod tests {
     fn two_party_session_presigns_grid_and_refund_both_vaults() {
         for terms in [satusd_prototype(), sateur_prototype()] {
             let (presigned, refund, refund_sig, funding, ..) = two_party_setup(&terms);
-            assert_eq!(presigned.len(), 301);
+            assert_eq!(presigned.len(), 303);
             // The aggregated set is the one the secret-free gates
             // accept, and the attested +10% CET completes from it.
             verify_presigned_cets(
@@ -10122,7 +10165,7 @@ mod tests {
             [0xa2; 32],
         )
         .expect("HP session begins");
-        // Truncated set: 300 of 301 steps.
+        // Truncated set: 302 of 303 steps (one tail missing).
         let mut truncated = hp_nonces.clone();
         truncated.cet.pop();
         assert!(session.sign(&truncated).is_err());
@@ -10230,7 +10273,7 @@ mod tests {
             encode_vault_pubnonces(RollParty::User, &terms, &user_nonces).expect("encode nonces");
         let hp_nonce_bytes =
             encode_vault_pubnonces(RollParty::Hp, &terms, &hp_nonces).expect("encode nonces");
-        assert_eq!(user_nonce_bytes.len(), 38 + 302 * 66);
+        assert_eq!(user_nonce_bytes.len(), 38 + 304 * 66);
         let user_nonces_rx =
             decode_vault_pubnonces(&user_nonce_bytes, RollParty::User, &terms).expect("decode");
         let hp_nonces_rx =
@@ -10245,7 +10288,7 @@ mod tests {
                 .expect("encode partials");
         let hp_partial_bytes = encode_vault_partial_signatures(RollParty::Hp, &terms, &hp_partials)
             .expect("encode partials");
-        assert_eq!(user_partial_bytes.len(), 38 + 302 * 32);
+        assert_eq!(user_partial_bytes.len(), 38 + 304 * 32);
         let user_partials_rx =
             decode_vault_partial_signatures(&user_partial_bytes, RollParty::User, &terms)
                 .expect("decode partials");
@@ -10284,9 +10327,9 @@ mod tests {
             &refund_sig,
         )
         .expect("encode pre-signed setup");
-        assert_eq!(stored.len(), 167 + 301 * 65 + 64);
+        assert_eq!(stored.len(), 167 + 303 * 65 + 64);
         let loaded = decode_presigned_setup(&stored, &terms).expect("reload stored setup");
-        assert_eq!(loaded.presigned.len(), 301);
+        assert_eq!(loaded.presigned.len(), 303);
         assert_eq!(loaded.funding_outpoint, funding_outpoint());
         assert_eq!(loaded.fee_sats, 200);
         assert_eq!(loaded.refund_locktime, 1_700_691_200);
@@ -10643,7 +10686,7 @@ mod tests {
                 .expect("encode user nonces");
         let hp_nonce_bytes = encode_oracle_set_pubnonces(RollParty::Hp, &terms, &set, &hp_nonces)
             .expect("encode HP nonces");
-        assert_eq!(user_nonce_bytes.len(), 70 + 603 * 66);
+        assert_eq!(user_nonce_bytes.len(), 70 + 607 * 66);
         assert_eq!(&user_nonce_bytes[..4], b"SFD1");
         assert_eq!(user_nonce_bytes[4], 4);
         let user_nonces_rx =
@@ -10663,7 +10706,7 @@ mod tests {
         let hp_partial_bytes =
             encode_oracle_set_partial_signatures(RollParty::Hp, &terms, &set, &hp_partials)
                 .expect("encode HP partials");
-        assert_eq!(user_partial_bytes.len(), 70 + 603 * 32);
+        assert_eq!(user_partial_bytes.len(), 70 + 607 * 32);
         assert_eq!(user_partial_bytes[4], 5);
         let user_partials_rx = decode_oracle_set_partial_signatures(
             &user_partial_bytes,
@@ -10749,7 +10792,7 @@ mod tests {
             &refund_sig,
         )
         .expect("encode oracle-set pre-signed setup");
-        assert_eq!(stored.len(), 265 + 602 * 65 + 64);
+        assert_eq!(stored.len(), 265 + 606 * 65 + 64);
         assert_eq!(stored[4], 6);
         let loaded = decode_oracle_set_presigned_setup(&stored, &terms, &set)
             .expect("reload stored oracle-set setup");
@@ -12859,7 +12902,7 @@ mod tests {
             .iter()
             .flat_map(|set| set.cet.iter().copied().chain([set.refund]))
             .collect();
-        assert_eq!(prior.len(), 4 * 302);
+        assert_eq!(prior.len(), 4 * 304);
 
         // Reopened generation, one week later, fresh seeds.
         let reopened = |terms: &VaultTerms| {
@@ -13616,7 +13659,8 @@ mod tests {
 
     #[test]
     fn one_point_five_x_grid_presigns_stores_and_completes_on_the_single_oracle_path() {
-        // The 301 count is what carries the class through every shape
+        // The shared 303 count (301 grid + 2 tails) is what carries
+        // the class through every shape
         // and encoding: the whole 1.5x grid pre-signs under per-step
         // outcome points, passes the secret-free receiving gate,
         // round-trips the kind-3 setup encoding at the same byte
@@ -13638,7 +13682,7 @@ mod tests {
             [0xa2; 32],
         )
         .expect("whole 1.5x grid pre-signs");
-        assert_eq!(presigned.len(), 301);
+        assert_eq!(presigned.len(), 303);
         assert_eq!(presigned[120].tx.output[0].value.to_sat(), 111_111);
         assert_eq!(presigned[120].tx.output[1].value.to_sat(), 222_022);
         verify_presigned_cets(
@@ -13689,7 +13733,7 @@ mod tests {
         )
         .expect("1.5x setup encodes");
         let loaded = decode_presigned_setup(&bytes, &terms).expect("1.5x setup decodes");
-        assert_eq!(loaded.presigned.len(), 301);
+        assert_eq!(loaded.presigned.len(), 303);
         assert_eq!(loaded.refund.output[0].value.to_sat(), 111_111 - 154);
         assert_eq!(loaded.refund.output[1].value.to_sat(), 222_222 - 308);
         assert!(
@@ -13803,5 +13847,210 @@ mod tests {
             200,
         )
         .is_err());
+    }
+    #[test]
+    fn tail_cets_presign_complete_refuse_rolls_and_old_encodings() {
+        // The two enumerated tails (crate::cet) end to end on the
+        // USD prototype, agreed CET fee 200: pre-signed with the
+        // grid under their own outcome points, relayable under the
+        // existing C1/P0-1 fee rule, completed only by their own
+        // attestation secret, unrollable, and never readable out of
+        // a pre-tail encoding.
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0xc1; 32],
+            [0xc2; 32],
+        )
+        .expect("grid plus tails pre-sign and verify");
+        assert_eq!(presigned.len(), 303);
+        // Every outcome point distinct, tails against the whole
+        // grid included: no revealed secret completes two outcomes.
+        let mut points: Vec<[u8; 33]> = presigned.iter().map(|c| c.adaptor_point).collect();
+        points.sort();
+        points.dedup();
+        assert_eq!(points.len(), 303);
+
+        // Step 301 (below the floor, HP 0): the fee comes off the
+        // user side exactly as at step 0 -- one output of
+        // 222,222 - 200. Step 302: the cap split, fee off the HP
+        // share -- 55,556 and 166,666 - 200. The transactions are
+        // byte-identical to the floor/cap CETs by construction
+        // (same outputs); the outcome point and the per-step nonce
+        // seed are what differ, so the adaptor signatures differ
+        // too. Both relay: no dust output, outputs + fee = total.
+        let below = &presigned[301];
+        assert_eq!((below.payout.step, below.payout.price_bps), (301, 0));
+        assert_eq!(below.fee_sats, 200);
+        assert_eq!(below.tx.output.len(), 1);
+        assert_eq!(below.tx.output[0].value.to_sat(), 222_022);
+        assert_eq!(below.tx, presigned[0].tx);
+        assert_ne!(below.adaptor_point, presigned[0].adaptor_point);
+        assert_ne!(
+            below.adaptor_sig.to_bytes(),
+            presigned[0].adaptor_sig.to_bytes()
+        );
+        let above = &presigned[302];
+        assert_eq!((above.payout.step, above.payout.price_bps), (302, u32::MAX));
+        assert_eq!(above.fee_sats, 200);
+        assert_eq!(above.tx.output.len(), 2);
+        assert_eq!(above.tx.output[0].value.to_sat(), 55_556);
+        assert_eq!(above.tx.output[1].value.to_sat(), 166_466);
+        assert_eq!(above.tx, presigned[300].tx);
+        assert_ne!(above.adaptor_point, presigned[300].adaptor_point);
+        for tail in [below, above] {
+            let outputs: u64 = tail.tx.output.iter().map(|o| o.value.to_sat()).sum();
+            assert_eq!(outputs + tail.fee_sats, terms.total_sats());
+            assert!(tail
+                .tx
+                .output
+                .iter()
+                .all(|o| o.value.to_sat() >= P2TR_DUST_SATS));
+        }
+        // The secret-free receiving gate accepts the whole 303.
+        verify_presigned_cets(
+            &presigned,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .expect("303-CET set verifies with no secrets");
+
+        // The 301 reveal completes 301 and nothing else -- not step
+        // 0, whose transaction it shares (complete_cet gates on the
+        // outcome point, and economically there is nothing to gain:
+        // the outputs are the same), and not the other tail. The
+        // 302 reveal likewise, against step 300.
+        let complete = |cet: &PresignedCet, revealed: &[u8; 32]| {
+            complete_cet(
+                cet,
+                &terms,
+                &pubkey_of(&secret(3)),
+                &pubkey_of(&secret(4)),
+                funding_outpoint(),
+                &funding,
+                200,
+                revealed,
+            )
+        };
+        let revealed_301 = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &below.payout,
+        )
+        .expect("tail attestation secret exists");
+        // Secret/point match, stated directly.
+        assert_eq!(
+            pubkey_of(&SecretKey::from_byte_array(revealed_301).expect("valid secret")).serialize(),
+            below.adaptor_point
+        );
+        let completed = complete(below, &revealed_301).expect("below-floor tail completes");
+        assert_eq!(completed.output.len(), 1);
+        assert_eq!(completed.output[0].value.to_sat(), 222_022);
+        assert_eq!(completed.input[0].witness.len(), 1);
+        assert!(complete(&presigned[0], &revealed_301).is_err());
+        assert!(complete(above, &revealed_301).is_err());
+        let revealed_302 = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &above.payout,
+        )
+        .expect("tail attestation secret exists");
+        let completed = complete(above, &revealed_302).expect("above-cap tail completes");
+        assert_eq!(completed.output[0].value.to_sat(), 55_556);
+        assert_eq!(completed.output[1].value.to_sat(), 166_466);
+        assert!(complete(&presigned[300], &revealed_302).is_err());
+        assert!(complete(below, &revealed_302).is_err());
+
+        // 1.5x tail transactions under the same fee rule, built
+        // directly: 301 single output 333,333 - 200, 302 the cap
+        // split 55,556 / 277,777 - 200.
+        let terms_1_5x = satusd_1_5x_prototype();
+        let funding_1_5x = funding_for(&terms_1_5x);
+        for (step, expected) in [(301u32, vec![333_133u64]), (302, vec![55_556, 277_577])] {
+            let payout = cet_payout(&terms_1_5x, step).expect("tail row");
+            let tx = cet_tx(
+                funding_outpoint(),
+                &funding_1_5x,
+                &payout,
+                &terms_1_5x.user_pubkey,
+                &terms_1_5x.hp_pubkey,
+                200,
+            )
+            .expect("tail CET builds relayable");
+            let values: Vec<u64> = tx.output.iter().map(|o| o.value.to_sat()).collect();
+            assert_eq!(values, expected, "1.5x step {step}");
+        }
+
+        // A roll from a tail is refused BY NAME in both shapes (and
+        // so in every signer/gate that funnels through them): the
+        // actual price is unknown, only the boundary. Step 301 must
+        // not be masked by the single-output shape check.
+        let created = terms.created_at + 604_800;
+        for step in [301u32, 302] {
+            let err = roll_tx(
+                &terms,
+                step,
+                cet_txid(),
+                200,
+                &wp6_roll_topup(&terms, 1_000),
+                created,
+                200,
+            )
+            .expect_err("tail top-up roll refused");
+            assert!(
+                err.to_string().contains("tail outcome"),
+                "step {step}: {err}"
+            );
+            assert!(err.to_string().contains("actual price is unknown"), "{err}");
+            let err = roll_withdraw_tx(&terms, step, cet_txid(), 200, created, 200)
+                .expect_err("tail withdrawal roll refused");
+            assert!(
+                err.to_string().contains("tail outcome"),
+                "step {step}: {err}"
+            );
+            assert!(err.to_string().contains("settle the tail CET"), "{err}");
+        }
+        assert!(sign_roll_withdraw_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            302,
+            cet_txid(),
+            200,
+            created,
+            200,
+        )
+        .expect_err("tail roll signer refused")
+        .to_string()
+        .contains("tail outcome"));
+
+        // Pre-tail SFD1 encodings (301 records) fail closed by
+        // length -- setup, public nonces and partials alike --
+        // before any header byte is read, so an old grid-only setup
+        // can never be loaded as if it committed the tails.
+        let err = decode_presigned_setup(&vec![0u8; 167 + 301 * 65 + 64], &terms)
+            .expect_err("pre-tail setup refused");
+        assert!(err.to_string().contains("exact encoding"), "{err}");
+        let err = decode_vault_pubnonces(&vec![0u8; 38 + 302 * 66], RollParty::User, &terms)
+            .expect_err("pre-tail nonces refused");
+        assert!(err.to_string().contains("exact encoding"), "{err}");
+        let err =
+            decode_vault_partial_signatures(&vec![0u8; 38 + 302 * 32], RollParty::User, &terms)
+                .expect_err("pre-tail partials refused");
+        assert!(err.to_string().contains("exact encoding"), "{err}");
     }
 }

@@ -20,9 +20,12 @@ inversely with vault notional.
 Honest limits, where the numbers are: the roll trigger is checked
 daily in the ABM, which flatters every cycle length and the longer
 ones most (a real trigger needs a live keeper and a co-signing HP);
-out-of-range settlements are clamped to the boundary split plus a
-fund draw and counted, an economic model of the intended outcome,
-not settlement proof; 2x class only; constant funding; no demand
+out-of-grid settlements take the presigned per-vault tail split
+(301 whole vault / 302 cap split) plus a fund draw and are
+counted -- the split is wired, the roll continuation after a
+tail is still an economic model (on chain: settle plus a fresh
+vault), and none of it is settlement proof on a live chain;
+2x class only; constant funding; no demand
 elasticity, so "the holder pays X" never becomes "the holder will
 pay X". This prices mechanisms; it does not prove anyone shows up.
 """

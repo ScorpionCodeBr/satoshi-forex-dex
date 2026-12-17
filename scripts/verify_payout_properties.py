@@ -99,9 +99,15 @@ def p1_candidates(p0):
 
 
 def check_constants(r):
-    # Spec constants (whitepaper sections 3.2/4.1): 301 CETs of
-    # 0.5% from 0.5x reach exactly 2.0x; roll trigger +-30%.
+    # Spec constants (whitepaper sections 3.2/4.1): 301 grid
+    # CETs of 0.5% from 0.5x reach exactly 2.0x, plus the
+    # enumerated tails 301/302 (303 outcomes; their splits
+    # are verified in verify_lifecycle_properties.py); roll
+    # trigger +-30%.
     r.check("constants", lifecycle.CET_COUNT == 301)
+    r.check("constants", lifecycle.TAIL_BELOW_FLOOR_STEP == 301
+            and lifecycle.TAIL_ABOVE_CAP_STEP == 302
+            and lifecycle.OUTCOME_COUNT == 303)
     r.check("constants", lifecycle.RANGE_MIN_BPS == 5_000)
     r.check("constants", lifecycle.CET_STEP_BPS == 50)
     r.check("constants",
@@ -257,9 +263,10 @@ def check_cet_grid(r, p0, mint):
 
 
 def check_cet_selection(r, p0, mint):
-    """7b. cet_for_price: None outside [0.5x, 2.0x], nearest step
-    inside. Bound: half a step (25 bps) plus <1 bp of integer-bps
-    quantisation of the price ratio before step rounding."""
+    """7b. cet_for_price, GRID-only on purpose: None outside
+    [0.5x, 2.0x] (outcome_for_price maps those prices to tails
+    301/302), nearest step inside. Bound: half a step (25 bps)
+    plus <1 bp of integer-bps quantisation of the price ratio before step rounding."""
     coll = lifecycle.collateral_sats(p0, mint)
     if coll == 0:
         return
