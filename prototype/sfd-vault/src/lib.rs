@@ -28,12 +28,15 @@ pub use cet::{
     CET_STEP_BPS,
 };
 pub use keys::{aggregate_keys, KeyAggError};
-pub use oracle_set::{OracleSet, OracleTier, TierAnnouncement, ORACLE_PARTICIPANTS};
+pub use oracle_set::{
+    tier_cet_locktime, OracleSet, OracleTier, TierAnnouncement, NORMAL_CET_DELAY_SECONDS,
+    ORACLE_PARTICIPANTS,
+};
 pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 pub use tx::{
     aggregate_internal_key, aggregate_oracle_set_signatures, aggregate_vault_signatures,
     begin_oracle_set_signing, begin_vault_signing, cet_effective_fee_sats, cet_sighash, cet_tx,
-    cet_tx_with_locktime, complete_cet,
+    cet_tx_with_locktime, complete_cet, complete_oracle_set_cet,
     complete_signed_refund, decode_oracle_set_partial_signatures,
     decode_oracle_set_presigned_setup, decode_oracle_set_pubnonces, decode_presigned_setup,
     decode_vault_partial_signatures, decode_vault_pubnonces,
@@ -45,7 +48,7 @@ pub use tx::{
     sign_cet_tx_adaptor, sign_cet_tx_adaptor_point, sign_refund_tx, sign_roll_as_party,
     sign_roll_tx, sign_roll_withdraw_as_party, sign_roll_withdraw_tx, tap_tweak,
     taproot_output_key, taproot_output_key_manual, tweaked_aggregate_pubkey, verify_completed_cet,
-    verify_completed_cet_pair, verify_completed_cet_roll_pair, verify_completed_refund,
+    verify_completed_cet_pair, verify_completed_oracle_set_cet, verify_completed_cet_roll_pair, verify_completed_refund,
     verify_completed_refund_pair, verify_final_funding_setup_pair,
     verify_final_funding_setup_pair_fresh, verify_final_funding_tx, verify_final_funding_tx_pair,
     verify_funding_psbt, verify_funding_psbt_pair, verify_funding_psbt_setup_pair,

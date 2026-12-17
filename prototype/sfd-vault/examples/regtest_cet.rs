@@ -32,7 +32,8 @@ use secp256k1::{PublicKey, Secp256k1, SecretKey};
 use sfd_vault::{
     adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet,
     complete_signed_refund, funding_address, funding_txout, oracle_attestation_secret,
-    payout_script_pubkey, presign_all_cets, roll_top_up_sats, sign_refund_tx, sign_roll_tx,
+    complete_oracle_set_cet, payout_script_pubkey, presign_all_cets, presign_oracle_set_cets,
+    roll_top_up_sats, sign_refund_tx, sign_roll_tx, OracleSet, OracleTier, TierAnnouncement,
     sign_roll_withdraw_tx, verify_signed_roll_withdraw, Currency, FundingInput, VaultTerms,
 };
 use std::str::FromStr;
@@ -296,6 +297,55 @@ fn main() {
             println!("user_excess_sats={}", user_in - reopened.collateral_sats);
             println!("withdrawal_sats={withdrawal_sats}");
             println!("fee_sats={fee}");
+        }
+
+        "tier-cet" => {
+            // Audit C2/P0-3: one Phase 2 tier CET (normal 5-of-7 or
+            // stress 6-of-7) for the SATUSD prototype vault, with the
+            // tier's absolute locktime. Test tier secrets 3/4 and 5/7.
+            let t = terms("usd");
+            let tier = match args[1].as_str() {
+                "normal" => OracleTier::Normal,
+                "stress" => OracleTier::Stress,
+                other => panic!("unknown tier {other}"),
+            };
+            let outpoint = OutPoint {
+                txid: Txid::from_str(&args[2]).expect("txid"),
+                vout: args[3].parse().expect("vout"),
+            };
+            let step: u32 = args[4].parse().expect("step");
+            let fee: u64 = args[5].parse().expect("fee");
+            let ann = |tier, o: u8, n: u8| TierAnnouncement {
+                tier,
+                oracle_pubkey: pubkey(&even_y_secret(o)).serialize(),
+                nonce_pubkey: pubkey(&even_y_secret(n)).serialize(),
+            };
+            let set = OracleSet::new(
+                "sfd-regtest-tier".to_string(), t.vault_id, t.currency,
+                t.maturity, t.created_at,
+                ann(OracleTier::Normal, 3, 4), ann(OracleTier::Stress, 5, 7),
+            ).expect("oracle set valid");
+            let internal = aggregate_internal_key(&user_pk, &hp_pk).expect("aggregate");
+            let funding = funding_txout(&t, &internal).expect("funding txout");
+            let (normal, stress) = presign_oracle_set_cets(
+                &user_sk, &hp_sk, &set, &t, outpoint, &funding, fee,
+                [0x11; 32], [0x22; 32],
+            ).expect("presign tier grids");
+            let (grid, o, n) = match tier {
+                OracleTier::Normal => (&normal, 3u8, 4u8),
+                OracleTier::Stress => (&stress, 5u8, 7u8),
+            };
+            let target = &grid[step as usize];
+            let revealed = oracle_attestation_secret(
+                &even_y_secret(o), &even_y_secret(n), &t, &target.payout)
+                .expect("reveal");
+            let tx = complete_oracle_set_cet(
+                target, &set, tier, &t, outpoint, &funding, fee, &revealed)
+                .expect("complete tier CET");
+            println!("tx_hex={}", serialize_hex(&tx));
+            println!("locktime={}", tx.lock_time.to_consensus_u32());
+            println!("user_output_sats={}", tx.output[0].value.to_sat());
+            println!("outputs={}", tx.output.len());
         }
         other => panic!("unknown command {other}"),
     }

@@ -12,6 +12,12 @@ bitcoind in a temp datadir.
    Then the correctly attested CET settles: user 101,010 sats
    (the WHITEPAPER section 3.3 +10% row exactly), HP 121,212
    minus the 200-sat fee taken from the HP share.
+1b. Tier priority window (audit C2/P0-3): at maturity + 30 min
+   of chain time, the normal 5-of-7 CET is non-final (consensus
+   rejects it) while the stress 6-of-7 CET for the same funding
+   output is accepted and confirms. A relative CSV from funding
+   would have delayed nothing; this is the absolute-locktime
+   mechanism under real consensus rules.
 2. SATEUR vault funded with 240,000 sats (2 x 120,000), refund
    path: the co-signed timelocked refund is non-final before its
    locktime (rejected), and after the chain clock passes it returns
@@ -199,6 +205,32 @@ def main():
         check("CET confirmed with payouts 101,010 / 121,012",
               outs == [101_010, 121_012] and raw.get("confirmations", 0) >= 1,
               str(outs))
+
+        # --- Leg 1b: tier priority window (audit C2/P0-3) ---
+        txid, vout = fund("usd", 222_222)
+        maturity = 1_700_604_800
+        normal = cargo_example("tier-cet", "normal", txid, vout, 100, 200)
+        stress = cargo_example("tier-cet", "stress", txid, vout, 100, 200)
+        check("stress CET locktime is maturity, normal is maturity + 3600",
+              int(stress["locktime"]) == maturity
+              and int(normal["locktime"]) == maturity + 3_600,
+              f'stress={stress["locktime"]} normal={normal["locktime"]}')
+        # Chain time maturity + 30 min: inside the stress window.
+        node.cli("setmocktime", maturity + 1_800)
+        node.mine(11, miner_addr)
+        verdict = node.rpc("testmempoolaccept",
+                           json.dumps([normal["tx_hex"]]))[0]
+        check("normal 5-of-7 CET is non-final inside the stress window",
+              not verdict["allowed"], verdict.get("reject-reason", ""))
+        verdict = node.rpc("testmempoolaccept",
+                           json.dumps([stress["tx_hex"]]))[0]
+        check("stress 6-of-7 CET accepted inside its window",
+              verdict["allowed"], verdict.get("reject-reason", ""))
+        stress_txid = node.cli("sendrawtransaction", stress["tx_hex"])
+        node.mine(1, miner_addr)
+        raw = node.rpc("getrawtransaction", stress_txid, "true")
+        check("stress CET confirmed; the funding output is spent",
+              raw.get("confirmations", 0) >= 1, str(raw.get("confirmations")))
 
         # --- Leg 2: SATEUR refund after locktime, no attestation ---
         txid, vout = fund("eur", 240_000)
