@@ -58,25 +58,31 @@ guard figures come as a pair (both or neither) of strict
 ints >= 0 -- half a guard is a caller bug, not a policy.
 
 Honest limits. This is a pure policy judge, wired into
-bound_amm.py as an advisory judgement only:
-BoundAmm.recentre_due() (mirrored as
-ComposedKeeper.pool_recentre_due()) derives the centre,
-half-width, centre age and booked-during-breaker flag
-from the pool and asks this judge, so a keeper can ask
-the pool whether a re-centring is due. The wiring
-enforces nothing: recentre() does not consult the
-judge, because refusing an early re-centring was not
-decided, and judgements are not journaled, so no pool
-re-centres because of this module. The inputs the pool
-derives are its recorded facts, but the current oracle
-rate, now, the breaker flag and the fee/cost figures
-remain caller assertions, unauthenticated here, exactly
-as the keeper context is in bound_amm.py. Who pays the
-keeper remains open (DECISIONS.md section 11): the guard
-compares fees accrued against a caller-supplied cost
-estimate and invents no funding source, and the decided
-80/20/0 fee
-split is unchanged. The measurement behind the numbers
+bound_amm.py two ways. Advisory: BoundAmm.recentre_due()
+(mirrored as ComposedKeeper.pool_recentre_due())
+derives the centre, half-width, centre age and
+booked-during-breaker flag from the pool and asks this
+judge, so a keeper can ask the pool whether a
+re-centring is due; it journals nothing and gates
+nothing, because refusing an early re-centring was
+not decided. Binding for payout only: who pays the
+keeper is decided (DECISIONS.md section 14 -- the LP,
+through a pre-funded bucket carved from the LP slice
+of swap fees), and BoundAmm.recentre() judges due
+eligibility with this judge from journaled inputs
+(old centre, booked round rate, centre age, breaker
+context, half-width, fees since the centre booking
+valued at the new rate against the genesis bounty cap
+as keeper cost) to decide the bounty, journaling the
+keeper_id, reason and judging inputs for replay
+re-judging. The due gate never gates the re-centring
+itself: a non-due re-centring applies and pays 0. In
+the advisory path the current oracle rate, now, the
+breaker flag and the fee/cost figures remain caller
+assertions, unauthenticated here, exactly as the
+keeper context is in bound_amm.py; the decided 80/20/0
+fee split is unchanged, the carve living inside the
+LP slice. The measurement behind the numbers
 is a seeded GBM simulation (simulate.py) with no jumps,
 no weekend gaps and no booking latency; real FX gaps are
 exactly what the hard override and the breaker rule exist

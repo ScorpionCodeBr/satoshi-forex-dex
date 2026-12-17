@@ -129,9 +129,14 @@
 # The journal is self-contained evidence like engine.py's:
 # genesis and each recentre store the booking seq and round
 # hash they consumed plus every pool amount (genesis also
-# records the LP holder, null when locked, and the genesis
-# share count), swaps, LP deposit/withdraw and LP and
-# insurance fee claims store every amount, and from_dict
+# records the LP holder, null when locked, the genesis
+# share count and the keeper carve/cap terms -- a legacy
+# genesis records no carve terms; each recentre also
+# records the keeper_id, due reason, bounty, post bucket
+# and judging inputs -- a legacy recentre records none
+# of them and pays 0), swaps, LP deposit/withdraw and
+# the LP, insurance and keeper fee claims store every
+# amount, and from_dict
 # re-judges the booking ledger (its own loader re-runs
 # every booking evaluation), replays this journal
 # recomputing the rate from each consumed round and
@@ -175,7 +180,7 @@
 # trading resumes with the mint backstop. Deposit pauses
 # under the same gate (shares priced at a stale centre
 # are a synthetic swap at that price, diluting existing
-# LPs); withdraw and both fee claims never pause, as
+# LPs); withdraw and the fee claims never pause, as
 # they price nothing -- a proportional reserve slice and
 # fees already accrued -- and refusing them would trap
 # exit and earned fees behind the breaker. The context is
@@ -193,8 +198,25 @@
 # section 8), and live in amm.py; this layer
 # mirrors them and decides nothing itself. The recentre
 # fees-vs-cost guard is decided (section 11) and judged
-# by recentre_due() below; who pays the keeper is the
-# part that remains open. Fee balances are
+# by recentre_due() below; who pays the keeper is
+# decided too (section 14): the LP, through a
+# pre-funded bucket carved from the LP slice of swap
+# fees at accrual (genesis terms on open(), default 5%
+# of the LP slice with a 200 quote-cent bounty cap;
+# a legacy genesis without the terms carves 0
+# forever), paid only on a due re-centring to the
+# keeper recorded at that recentre -- eligibility
+# judged here from journaled inputs (old centre,
+# booked round rate, centre age from the two bookings,
+# breaker context, half-width, and the fees guard pair
+# derived from journaled swap fees since the centre
+# booking valued at the new rate against the cap as
+# keeper cost; no caller-supplied price is invented),
+# journaled with the keeper_id, due reason and judging
+# inputs, and re-judged on replay so a forged reason,
+# judging input or payout fails load even rechained.
+# The due gate is for payout only, never for the
+# re-centring itself. Fee balances are
 # allocated as claims across deposit/withdraw; the LP
 # slice is paid out on claim_lp_fees and the insurance
 # slice on claim_insurance_fees (in kind; composed.py
@@ -202,13 +224,19 @@
 # conversion into sats is not designed),
 # while the protocol slice is 0% decided and has no
 # claim mechanism. Who triggers the insurance claim in
-# production (keeper cadence and pay) is unspecified;
-# the recentre cadence is decided (section 11) but who
-# pays that keeper is likewise still open. The composed keeper
-# (composed.py) exposes LP transitions and both fee
+# production (keeper cadence and pay) is unspecified --
+# a separate open item; the recentre cadence (section
+# 11) and who pays that keeper (section 14) are both
+# decided, and claim_recentre_keeper_fees here pays the
+# named keeper's whole claimable bounty bucket in kind,
+# mirroring claim_lp_fees and never breaker-gated. The
+# composed keeper
+# (composed.py) exposes LP transitions and the fee
 # claims through deposit_pool/withdraw_pool/
-# claim_pool_lp_fees/claim_pool_insurance_fees (and
-# genesis_lp_holder on open_pool), journaling them by
+# claim_pool_lp_fees/claim_pool_insurance_fees/
+# claim_pool_recentre_keeper_fees (and
+# genesis_lp_holder plus the keeper terms on open_pool,
+# keeper_id on recentre_pool), journaling them by
 # slice like every other subsystem transition; a bound
 # deposit/withdraw/claim made by bypassing it still
 # surfaces in the next composed entry's bound slice and
@@ -235,14 +263,21 @@
 # a keeper can ask the pool whether a re-centring is due
 # without re-asserting facts the pool already records.
 # The wiring is advisory only: recentre_due() journals
-# nothing and recentre() does not consult it, because
+# nothing and recentre() does not gate on it, because
 # cadence enforcement -- refusing an early re-centring --
 # was not decided; between re-centrings swaps still trade
 # at the last booked centre however old it gets. The
 # current oracle rate, now, the breaker flag and the
-# optional fees/cost pair remain caller assertions, and
-# who pays the keeper remains unspecified; no funding
-# source is invented.
+# optional fees/cost pair in recentre_due() remain
+# caller assertions. Payout eligibility is the one
+# place the judge binds: recentre() itself judges due
+# from journaled inputs (above) to decide the section
+# 14 bounty, and only the bounty -- a non-due
+# re-centring still applies and pays 0. Keeper
+# identity is a caller assertion, not authenticated,
+# the same open item as the roll keeper; at launch or
+# near-zero fees the bucket is empty, a due re-centring
+# pays 0 and LP self-service is the fallback.
 # Signet/test design only: no mainnet, no
 # token, no real funds.
 
@@ -281,15 +316,45 @@ _GENESIS_FIELDS = {"seq", "prev_hash", "kind", "pool_id",
                    "cl_range_bps", "ss_base_cents",
                    "ss_quote_cents", "ss_amplification",
                    "genesis_lp_holder", "genesis_shares",
+                   "recentre_keeper_carve_percent",
+                   "recentre_keeper_bounty_cap_quote_cents",
                    "pool_journal_seq", "entry_hash"}
+# Pre-section-14 genesis entries carry no keeper carve
+# terms (amm.py legacy genesis, carve 0 forever); only
+# that exact legacy shape loads without them.
+_LEGACY_GENESIS_FIELDS = _GENESIS_FIELDS - {
+    "recentre_keeper_carve_percent",
+    "recentre_keeper_bounty_cap_quote_cents"}
 _RECENTRE_FIELDS = {"seq", "prev_hash", "kind", "booking_seq",
                     "round_hash", "old_rate_num", "old_rate_den",
                     "new_rate_num", "new_rate_den",
                     "old_cl_base_cents", "old_cl_quote_cents",
                     "new_cl_base_cents", "new_cl_quote_cents",
                     "dust_fee_quote_cents", "fee_base_cents",
-                    "fee_quote_cents", "pool_journal_seq",
+                    "fee_quote_cents", "keeper_id",
+                    "keeper_due_reason",
+                    "keeper_bounty_base_cents",
+                    "keeper_bounty_quote_cents",
+                    "keeper_bucket_base_cents",
+                    "keeper_bucket_quote_cents",
+                    "centre_age_seconds",
+                    "centre_booked_during_breaker",
+                    "breaker_active",
+                    "fees_accrued_quote_cents",
+                    "keeper_cost_quote_cents",
+                    "pool_journal_seq",
                     "entry_hash"}
+# Pre-section-14 recentre entries record no keeper, no
+# due judgement and pay no bounty; only that exact
+# legacy shape loads without those fields.
+_LEGACY_RECENTRE_FIELDS = {
+    "seq", "prev_hash", "kind", "booking_seq",
+    "round_hash", "old_rate_num", "old_rate_den",
+    "new_rate_num", "new_rate_den",
+    "old_cl_base_cents", "old_cl_quote_cents",
+    "new_cl_base_cents", "new_cl_quote_cents",
+    "dust_fee_quote_cents", "fee_base_cents",
+    "fee_quote_cents", "pool_journal_seq", "entry_hash"}
 _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "amount_in_cents", "min_amount_out_cents",
                 "breaker_active", "now",
@@ -335,12 +400,19 @@ _CLAIM_INSURANCE_FEES_FIELDS = {
     "quote_payout_cents", "base_insurance_allocation_cents",
     "quote_insurance_allocation_cents", "fee_base_cents",
     "fee_quote_cents", "pool_journal_seq", "entry_hash"}
+_CLAIM_RECENTRE_KEEPER_FEES_FIELDS = {
+    "seq", "prev_hash", "kind", "keeper_id",
+    "base_payout_cents", "quote_payout_cents",
+    "fee_base_cents", "fee_quote_cents", "pool_journal_seq",
+    "entry_hash"}
 # Pre-decision swap/deposit entries carry no breaker
 # context (DECISIONS.md section 10); only that exact legacy
 # shape loads without it.
 _BREAKER_CONTEXT_FIELDS = {"breaker_active", "now"}
-_FIELDS = {"genesis": (_GENESIS_FIELDS,),
-           "recentre": (_RECENTRE_FIELDS,),
+_FIELDS = {"genesis": (_GENESIS_FIELDS,
+                       _LEGACY_GENESIS_FIELDS),
+           "recentre": (_RECENTRE_FIELDS,
+                        _LEGACY_RECENTRE_FIELDS),
            "swap": (_SWAP_FIELDS,
                     _SWAP_FIELDS - _BREAKER_CONTEXT_FIELDS),
            "deposit": (_DEPOSIT_FIELDS,
@@ -348,7 +420,9 @@ _FIELDS = {"genesis": (_GENESIS_FIELDS,),
            "withdraw": (_WITHDRAW_FIELDS,),
            "claim_lp_fees": (_CLAIM_LP_FEES_FIELDS,),
            "claim_insurance_fees":
-               (_CLAIM_INSURANCE_FEES_FIELDS,)}
+               (_CLAIM_INSURANCE_FEES_FIELDS,),
+           "claim_recentre_keeper_fees":
+               (_CLAIM_RECENTRE_KEEPER_FEES_FIELDS,)}
 
 
 class BoundAmmError(Exception):
@@ -433,6 +507,20 @@ class ClaimInsuranceFeesResult:
     entry: dict
 
 
+@dataclass(frozen=True)
+class ClaimRecentreKeeperFeesResult:
+    """One applied re-centring keeper bounty claim: the
+    named keeper, the in-kind payout per currency and
+    this layer's journal entry. The caller receives
+    nothing beyond the named bucket."""
+
+    keeper_id: str
+    base_payout_cents: int
+    quote_payout_cents: int
+    journal_seq: int
+    entry: dict
+
+
 def _canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       allow_nan=False).encode()
@@ -495,6 +583,13 @@ class BoundAmm:
         # (breaker_active, booked_at) of the booking the
         # current centre consumed; None before genesis.
         self._centre_context = None
+        # Cumulative swap fees [base, quote] at the
+        # current centre booking, for the section 14
+        # fees guard: fees accrued since the booking are
+        # the pool's cumulative swap fees minus this
+        # snapshot, derived exactly from journaled swaps
+        # and recomputed on replay. None before genesis.
+        self._centre_swap_fees = None
         try:
             self._pin_seq = self._booking.pin_vault(
                 pool_id, _pair_label(base_currency, quote_currency),
@@ -534,6 +629,46 @@ class BoundAmm:
                 f"pool {self._pool_id!r} is not open; book a "
                 f"genesis amm_rate round before {action}")
         return self._pool
+
+    @staticmethod
+    def _check_keeper_id(keeper_id, required=False):
+        # insurance.py keeper_id precedent, as in amm.py:
+        # None is unattributed (no bounty), anything else
+        # a non-empty string; malformed refuses whole
+        # before booking, mutation or journaling, so a
+        # round is never burned by a bad keeper_id. A
+        # claim requires a named keeper.
+        if keeper_id is None and not required:
+            return
+        if not isinstance(keeper_id, str) \
+                or not keeper_id.strip():
+            raise BoundAmmError(
+                f"keeper_id {keeper_id!r} is not "
+                + ("a non-empty string"
+                   if required else
+                   "None (no bounty) or a non-empty "
+                   "string")
+                + "; refusing whole before booking or "
+                "journaling anything")
+
+    @staticmethod
+    def _check_keeper_terms(carve_percent, cap_quote_cents):
+        # Live genesis terms (section 14), validated
+        # before booking so a malformed term never burns
+        # the round; the legacy no-terms genesis is a
+        # replay shape only, never a live open.
+        if type(carve_percent) is not int \
+                or not 0 <= carve_percent <= 100:
+            raise BoundAmmError(
+                "recentre_keeper_carve_percent is not an "
+                "integer in [0, 100]; refusing before "
+                "booking or journaling anything")
+        if type(cap_quote_cents) is not int \
+                or cap_quote_cents < 0:
+            raise BoundAmmError(
+                "recentre_keeper_bounty_cap_quote_cents is "
+                "not a non-negative integer; refusing "
+                "before booking or journaling anything")
 
     def _require_centre_trusted(self, action, breaker_active,
                                 now):
@@ -604,8 +739,12 @@ class BoundAmm:
         age needs it), the breaker flag, and optionally
         the fees-accrued / keeper-cost pair for the
         guard, passed through as a pair or not at all.
-        Those are caller assertions, unauthenticated here,
-        and who pays the keeper remains open (header).
+        Those are caller assertions, unauthenticated here.
+        Who pays the keeper is decided (section 14, the
+        LP through the pre-funded bucket); recentre()
+        judges payout eligibility itself from journaled
+        inputs, deriving the fees guard pair rather than
+        taking it from the caller (header).
         Malformed caller input -- a non-positive or
         non-int oracle rate, a non-int now, now earlier
         than the centre booking (a negative age, refused
@@ -745,6 +884,68 @@ class BoundAmm:
         return self._require_pool(
             "reading insurance fee claims").insurance_claimable
 
+    @property
+    def recentre_keeper_carve_percent(self):
+        """Genesis keeper carve term (amm.py, section
+        14; 0 for a legacy genesis)."""
+        return self._require_pool(
+            "reading keeper terms"
+        ).recentre_keeper_carve_percent
+
+    @property
+    def recentre_keeper_bounty_cap_quote_cents(self):
+        """Genesis keeper bounty cap term, quote cents
+        (amm.py, section 14)."""
+        return self._require_pool(
+            "reading keeper terms"
+        ).recentre_keeper_bounty_cap_quote_cents
+
+    @property
+    def recentre_keeper_bucket(self):
+        """{currency: cents} pre-funded keeper bucket
+        not yet paid as a bounty (amm.py)."""
+        return self._require_pool(
+            "reading keeper bucket").recentre_keeper_bucket
+
+    @property
+    def recentre_keeper_allocation(self):
+        """{currency: cents} cumulative keeper carve
+        allocation (amm.py)."""
+        return self._require_pool(
+            "reading keeper bucket"
+        ).recentre_keeper_allocation
+
+    @property
+    def recentre_keeper_claimable_total(self):
+        """{currency: cents} bounty credited to keepers
+        and not yet claimed, summed over keepers."""
+        return self._require_pool(
+            "reading keeper claims"
+        ).recentre_keeper_claimable_total
+
+    @property
+    def recentre_keeper_paid(self):
+        """{currency: cents} cumulative bounty claimed
+        out by keepers."""
+        return self._require_pool(
+            "reading keeper claims").recentre_keeper_paid
+
+    @property
+    def recentre_keeper_ids(self):
+        """Sorted keeper ids with a claimable bucket."""
+        return self._require_pool(
+            "reading keeper claims").recentre_keeper_ids
+
+    def recentre_keeper_claimable(self, keeper_id):
+        """{currency: cents} the keeper could claim now
+        (amm.py). A malformed or unknown keeper raises
+        BoundAmmError, mutating nothing."""
+        pool = self._require_pool("reading keeper claims")
+        try:
+            return pool.recentre_keeper_claimable(keeper_id)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+
     # -- genesis / re-centring -----------------------------------------
 
     def open(self, rnd, *, stress_fired, breaker_active, now,
@@ -752,7 +953,11 @@ class BoundAmm:
              cl_range_bps=amm.GENESIS_CL_RANGE_BPS,
              ss_base_cents, ss_quote_cents,
              ss_amplification=amm.GENESIS_SS_AMPLIFICATION,
-             genesis_lp_holder=None):
+             genesis_lp_holder=None,
+             recentre_keeper_carve_percent=
+             amm.GENESIS_RECENTRE_KEEPER_CARVE_PERCENT,
+             recentre_keeper_bounty_cap_quote_cents=
+             amm.GENESIS_RECENTRE_KEEPER_BOUNTY_CAP_QUOTE_CENTS):
         """Book the genesis amm_rate round; create the pool at
         the round's rate iff it books. Reserves are required;
         A and the CL range default to the council-decided
@@ -760,19 +965,31 @@ class BoundAmm:
         stay overridable; the
         genesis LP holder is optional, and naming none leaves
         the genesis shares locked/unowned (amm.py semantics).
-        A rejected booking leaves the pool unopened and is
-        recorded."""
+        The keeper carve/cap genesis terms (section 14)
+        default to 5% of the LP slice and a 200 quote-cent
+        bounty cap and stay overridable per pool, journaled
+        like every genesis term; a legacy genesis without
+        them exists only as a replayed historical journal,
+        never as a live open. A rejected booking leaves the
+        pool unopened and is recorded."""
         if self._pool is not None:
             raise BoundAmmError(
                 f"pool {self._pool_id!r} is already open; refusing "
                 "before booking so the round is not burned")
+        self._check_keeper_terms(
+            recentre_keeper_carve_percent,
+            recentre_keeper_bounty_cap_quote_cents)
         terms = {"cl_base_cents": cl_base_cents,
                  "cl_quote_cents": cl_quote_cents,
                  "cl_range_bps": cl_range_bps,
                  "ss_base_cents": ss_base_cents,
                  "ss_quote_cents": ss_quote_cents,
                  "ss_amplification": ss_amplification,
-                 "genesis_lp_holder": genesis_lp_holder}
+                 "genesis_lp_holder": genesis_lp_holder,
+                 "recentre_keeper_carve_percent":
+                     recentre_keeper_carve_percent,
+                 "recentre_keeper_bounty_cap_quote_cents":
+                     recentre_keeper_bounty_cap_quote_cents}
         rate = _readable_rate(self._base_currency,
                               self._quote_currency, rnd)
         if rate is not None:
@@ -799,11 +1016,46 @@ class BoundAmm:
         return BoundAmmResult(True, (), result.seq, entry["seq"],
                               copy.deepcopy(entry))
 
-    def recentre(self, rnd, *, stress_fired, breaker_active, now):
+    def recentre(self, rnd, *, stress_fired, breaker_active, now,
+                 keeper_id=None):
         """Book an amm_rate round; re-centre the pool on the
         round's rate iff it books. A rejected booking leaves
-        the pool completely unchanged and is recorded."""
+        the pool completely unchanged and is recorded.
+
+        Keeper bounty (DECISIONS.md section 14):
+        keeper_id optionally names the keeper who
+        performed this re-centring (None: no bounty,
+        legacy behaviour). Eligibility is judged here,
+        at re-centring time, by recentre_policy.judge
+        from journaled inputs only -- the old centre,
+        the booked round's rate, the centre age (now
+        minus the centre booking's booked_at), the
+        breaker flag and whether the centre was booked
+        during a breaker, the CL half-width, and the
+        fees guard pair derived below -- and the
+        keeper_id, due reason and judging inputs are
+        journaled on the entry, so replay re-judges and
+        recomputes the payout: a forged reason, judging
+        input or payout fails load even rechained. The
+        due gate is for payout only, never for the
+        re-centring itself: a non-due re-centring still
+        applies, pays 0 and preserves the bucket. A
+        malformed keeper_id, or now earlier than the
+        centre booking (a negative centre age, refused
+        rather than clamped, as in recentre_due),
+        refuses whole before booking, so the round is
+        not burned. Identity is a caller assertion, not
+        authenticated (section 14 limits)."""
         pool = self._require_pool("re-centring it")
+        self._check_keeper_id(keeper_id)
+        if type(now) is int \
+                and now < self._centre_context[1]:
+            raise BoundAmmError(
+                f"now {now} is earlier than the centre "
+                f"booking at {self._centre_context[1]}: a "
+                "negative centre age is refused, not "
+                "clamped; refusing before booking so the "
+                "round is not burned")
         rate = _readable_rate(self._base_currency,
                               self._quote_currency, rnd)
         if rate is not None:
@@ -812,7 +1064,8 @@ class BoundAmm:
             # re-centre without rounding a side to zero) must not
             # burn the round.
             try:
-                amm.HybridAmm.from_dict(pool.to_dict()).recentre(*rate)
+                amm.HybridAmm.from_dict(pool.to_dict()).recentre(
+                    *rate, keeper_id=keeper_id)
             except amm.AmmError as exc:
                 raise BoundAmmError(
                     f"re-centring refused before booking: {exc}"
@@ -824,7 +1077,8 @@ class BoundAmm:
                                   result.seq, None, None)
         entry = self._apply_recentre(
             result.seq, result.round_hash, rnd,
-            self._booking_context(result.seq))
+            self._booking_context(result.seq),
+            keeper_id=keeper_id)
         return BoundAmmResult(True, (), result.seq, entry["seq"],
                               copy.deepcopy(entry))
 
@@ -992,6 +1246,37 @@ class BoundAmm:
             journal_seq=entry["seq"],
             entry=copy.deepcopy(entry))
 
+    def claim_recentre_keeper_fees(self, keeper_id):
+        """Pay the named keeper's whole claimable bounty
+        bucket in kind per currency (amm.py payout
+        rules, delegated unchanged; section 14): the fee
+        balances drop by exactly the payout and the
+        bucket zeroes. Returns a
+        ClaimRecentreKeeperFeesResult naming this
+        layer's journal entry. A malformed keeper_id, an
+        unknown keeper, or zero total claimable
+        (including a second claim after payout) raises
+        BoundAmmError and mutates and journals nothing
+        -- no round is presented, so nothing books. The
+        caller receives nothing beyond the named bucket;
+        identity is a caller assertion. Claims never
+        pause during a breaker: they price nothing
+        (header)."""
+        pool = self._require_pool(
+            "claiming re-centring keeper fees from it")
+        self._check_keeper_id(keeper_id, required=True)
+        try:
+            payout = pool.claim_recentre_keeper_fees(keeper_id)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        entry = self._append_mirrored(pool.journal[-1])
+        return ClaimRecentreKeeperFeesResult(
+            keeper_id=keeper_id,
+            base_payout_cents=payout[0],
+            quote_payout_cents=payout[1],
+            journal_seq=entry["seq"],
+            entry=copy.deepcopy(entry))
+
     # -- application (shared by live path and replay) -------------------
 
     def _booking_context(self, booking_seq):
@@ -1002,11 +1287,20 @@ class BoundAmm:
                        centre_context):
         rate = _rate_from_round(self._base_currency,
                                 self._quote_currency, rnd)
+        pool_terms = dict(terms)
+        if "recentre_keeper_carve_percent" not in pool_terms:
+            # Legacy genesis (section 14): no carve terms
+            # journaled here or in the pool, carve 0
+            # forever for that pool.
+            pool_terms["recentre_keeper_carve_percent"] = None
+            pool_terms[
+                "recentre_keeper_bounty_cap_quote_cents"] = None
         self._pool = amm.HybridAmm(
             self._base_currency, self._quote_currency,
             oracle_rate_num=rate[0], oracle_rate_den=rate[1],
-            **terms)
+            **pool_terms)
         self._centre_context = centre_context
+        self._centre_swap_fees = self._swap_fees_snapshot()
         pool_entry = self._pool.journal[-1]
         return self._append({
             "kind": "genesis", "pool_id": self._pool_id,
@@ -1018,16 +1312,104 @@ class BoundAmm:
             **terms, "genesis_shares": pool_entry["genesis_shares"],
             "pool_journal_seq": pool_entry["seq"]})
 
+    def _swap_fees_snapshot(self):
+        fees = self._pool.swap_fee_balances
+        return [fees[self._base_currency],
+                fees[self._quote_currency]]
+
+    def _judge_recentre(self, rate, centre_context):
+        """Section 11 due judgement for section 14
+        payout eligibility, from journaled inputs only.
+        Returns (reason, judging fields to journal).
+        Every judge input is derived here, none is a
+        caller-supplied price: the old centre and
+        half-width from the pool, the new rate from the
+        booked round, the centre age as the new
+        booking's booked_at minus the centre booking's,
+        the breaker flag and booked-during-breaker flag
+        from the two bookings' recorded context, and
+        the fees guard pair -- fees accrued since the
+        centre booking are the pool's cumulative swap
+        fees minus the snapshot taken at that booking
+        (journaled swaps only; recentre dust is not a
+        swap fee and never counts), valued in quote
+        cents at the newly booked rate with the base
+        leg floored, against the keeper cost taken as
+        the genesis bounty cap in quote cents (the most
+        this re-centring can pay; a soft trigger whose
+        fees since booking do not cover the cap is
+        deferred_fees and pays 0, while hard, max-age
+        and breaker reasons ignore the guard exactly as
+        the judge defines). What is not judged: cadence
+        enforcement -- the re-centring applies whatever
+        the reason -- and keeper identity, a caller
+        assertion."""
+        centre_booked_during_breaker, centre_booked_at = \
+            self._centre_context
+        breaker_active, booked_at = centre_context
+        centre_age_seconds = booked_at - centre_booked_at
+        if centre_age_seconds < 0:
+            raise BoundAmmError(
+                f"booking at {booked_at} is earlier than "
+                f"the centre booking at {centre_booked_at}: "
+                "a negative centre age is refused, not "
+                "clamped")
+        fees_now = self._swap_fees_snapshot()
+        fees_base = fees_now[0] - self._centre_swap_fees[0]
+        fees_quote = fees_now[1] - self._centre_swap_fees[1]
+        fees_accrued_quote_cents = fees_quote \
+            + fees_base * rate[0] // rate[1]
+        keeper_cost_quote_cents = \
+            self._pool.recentre_keeper_bounty_cap_quote_cents
+        centre_num, centre_den = self._pool.oracle_rate
+        try:
+            judgement = recentre_policy.judge(
+                centre_num, centre_den, rate[0], rate[1],
+                self._pool.cl_range_bps, centre_age_seconds,
+                breaker_active=breaker_active,
+                centre_booked_during_breaker=
+                    centre_booked_during_breaker,
+                fees_accrued_cents=fees_accrued_quote_cents,
+                keeper_cost_cents=keeper_cost_quote_cents)
+        except recentre_policy.RecentringPolicyError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        return judgement.reason, {
+            "centre_age_seconds": centre_age_seconds,
+            "centre_booked_during_breaker":
+                centre_booked_during_breaker,
+            "breaker_active": breaker_active,
+            "fees_accrued_quote_cents":
+                fees_accrued_quote_cents,
+            "keeper_cost_quote_cents":
+                keeper_cost_quote_cents}
+
     def _apply_recentre(self, booking_seq, round_hash, rnd,
-                        centre_context):
+                        centre_context, keeper_id=None,
+                        legacy=False):
         rate = _rate_from_round(self._base_currency,
                                 self._quote_currency, rnd)
-        pool_entry = self._pool.recentre(*rate)
+        if legacy:
+            # Pre-section-14 entry: no keeper, no due
+            # judgement, payout 0, bucket preserved. The
+            # pool's internal apply writes the legacy
+            # shape the stored journal carries.
+            pool_entry = self._pool._apply_recentre(
+                *rate, legacy=True)
+            judging = {}
+        else:
+            # Judged before the pool mutates, from the
+            # old centre and its booking snapshot.
+            reason, judging = self._judge_recentre(
+                rate, centre_context)
+            pool_entry = self._pool.recentre(
+                *rate, keeper_id=keeper_id,
+                keeper_due_reason=reason)
         self._centre_context = centre_context
+        self._centre_swap_fees = self._swap_fees_snapshot()
         body = {k: v for k, v in pool_entry.items()
                 if k not in ("seq", "prev_hash", "entry_hash")}
         return self._append({
-            **body, "booking_seq": booking_seq,
+            **body, **judging, "booking_seq": booking_seq,
             "round_hash": round_hash,
             "pool_journal_seq": pool_entry["seq"]})
 
@@ -1106,6 +1488,7 @@ class BoundAmm:
         bound._journal = []
         bound._pool = None
         bound._centre_context = None
+        bound._centre_swap_fees = None
         try:
             bound._booking = booking.BookingLedger.from_dict(
                 data["booking"])
@@ -1194,6 +1577,9 @@ class BoundAmm:
                 self._load_withdraw(entry)
             elif entry["kind"] == "claim_lp_fees":
                 self._load_claim_lp_fees(entry)
+            elif entry["kind"] == \
+                    "claim_recentre_keeper_fees":
+                self._load_claim_recentre_keeper_fees(entry)
             else:
                 self._load_claim_insurance_fees(entry)
         except (amm.AmmError, KeyError, TypeError) as exc:
@@ -1231,6 +1617,15 @@ class BoundAmm:
             "cl_base_cents", "cl_quote_cents", "cl_range_bps",
             "ss_base_cents", "ss_quote_cents", "ss_amplification",
             "genesis_lp_holder")}
+        if "recentre_keeper_carve_percent" in entry:
+            # Current genesis: carve terms replay as
+            # themselves. A legacy genesis omits them
+            # and carves 0 forever (section 14).
+            terms["recentre_keeper_carve_percent"] = \
+                entry["recentre_keeper_carve_percent"]
+            terms["recentre_keeper_bounty_cap_quote_cents"] = \
+                entry[
+                    "recentre_keeper_bounty_cap_quote_cents"]
         self._apply_genesis(
             entry["booking_seq"], entry["round_hash"],
             booking_entry["round"], terms,
@@ -1242,11 +1637,25 @@ class BoundAmm:
             raise BoundAmmError(
                 "stored recentre before any genesis")
         booking_entry = self._consume(entry, booked, consumed)
+        if "keeper_id" in entry:
+            # Replay re-judges eligibility from the
+            # journaled inputs and recomputes the bounty;
+            # a forged reason, judging input or payout
+            # fails the entry comparison even rechained.
+            self._check_keeper_id(entry["keeper_id"])
+            self._apply_recentre(
+                entry["booking_seq"], entry["round_hash"],
+                booking_entry["round"],
+                (booking_entry["breaker_active"],
+                 booking_entry["booked_at"]),
+                keeper_id=entry["keeper_id"])
+            return
+        # Legacy entry: keeper None, payout 0.
         self._apply_recentre(
             entry["booking_seq"], entry["round_hash"],
             booking_entry["round"],
             (booking_entry["breaker_active"],
-             booking_entry["booked_at"]))
+             booking_entry["booked_at"]), legacy=True)
 
     def _load_swap(self, entry):
         if self._pool is None:
@@ -1301,4 +1710,13 @@ class BoundAmm:
                 "stored claim_insurance_fees before any "
                 "genesis")
         self._pool.claim_insurance_fees()
+        self._append_mirrored(self._pool.journal[-1])
+
+    def _load_claim_recentre_keeper_fees(self, entry):
+        if self._pool is None:
+            raise BoundAmmError(
+                "stored claim_recentre_keeper_fees before "
+                "any genesis")
+        self._pool.claim_recentre_keeper_fees(
+            entry["keeper_id"])
         self._append_mirrored(self._pool.journal[-1])

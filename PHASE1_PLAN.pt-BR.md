@@ -2868,6 +2868,74 @@ escala (verificado no `simulate.py`); só os valores mudam.
   saída mantém 21, gênese travada stranded 23, bucket
   pré-pool 44) passam, a suíte completa do protótipo
   passa (626 testes) e o `simulate.py` sai com 0.
+- Pagamento do keeper de recentragem da Fase 2
+  decidido e implementado (2026-12-16): o conselho
+  decidiu (DECISIONS.md seção 14, unânime) que o LP
+  paga o keeper de recentragem, porque o LP é o
+  beneficiário (centro velho vaza LVR contra a margem
+  do LP; o seguro cobre o peg do detentor, não a perda
+  do LP; a fatia do protocolo continua 0 pelo gate da
+  seção 8), por um bucket pré-financiado recortado da
+  fatia do LP das fees de swap no accrual -- termos de
+  gênesis registrados na abertura da pool, padrão de
+  recorte de 5% da fatia do LP (= 4% das fees de swap)
+  e teto de bounty de 200 centavos da moeda de
+  cotação; gênesis legado significa recorte 0 para
+  sempre, entradas legadas de recentragem carregam com
+  keeper None, pagamento 0. Cenário base (TVL de
+  US$ 1M, fees de swap de US$ 35k/ano): bucket de
+  US$ 1.400/ano, cerca de US$ 1,48 por recentragem a
+  949/ano, APR do LP de 2,80% -> 2,66%, linha do tempo
+  do seguro inalterada em 2,17 anos; custo do keeper de
+  US$ 0,10/1 por recentragem é coberto, US$ 5
+  (US$ 4.745/ano, 13,6% das fees) não é e nenhuma
+  fatia o paga; a 15% de vol o bucket é de cerca de
+  US$ 0,46 por recentragem. O bounty é min(valor do
+  bucket na taxa do centro recém-registrado, teto),
+  pro-rata entre as moedas do bucket, centavos com
+  piso, o excesso ficando como reserva de breaker (as
+  fees de swap são zero durante um breaker, então
+  pagar com fees recentes falharia exatamente quando a
+  recentragem de estresse que reabre a pool precisa
+  ser paga); creditado ao bucket reivindicável do
+  keeper registrado, em espécie, e reivindicado por
+  inteiro via `claim_recentre_keeper_fees`, nunca
+  barrado pelo breaker, conservação exata por moeda.
+  Pagamento só numa recentragem devida julgada no
+  `bound_amm` a partir de entradas registradas (centro
+  antigo, taxa registrada, idade do centro, flags de
+  breaker, fees de swap desde o registro derivadas do
+  journal, guarda de fees contra o teto) sob a
+  semântica do juiz da seção 11; uma recentragem não
+  devida ainda se aplica, paga 0 e preserva o bucket
+  -- a imposição da cadência em si continua não
+  decidida. Exposto pelo bound e pelo composed por
+  espelho/fatia (bypass falha no replay composto,
+  motivo/entrada/pagamento forjado falha mesmo com
+  hashes recalculados); o roteador deliberadamente não
+  o expõe. Rejeitados: fatia do seguro (wrong-way,
+  14-68% dela), reabertura do protocolo (gate da seção
+  8 não atingido), serviço não pago/subsídio cruzado do
+  keeper de rolagem, bounty fixo com dívida pagável e
+  multiplicador de 3x, recorte escalado por vol
+  (adiado), piso de reserva de 10x o teto (candidato a
+  reabertura). Limites honestos: a identidade do keeper
+  é uma afirmação de quem chama esperando autenticação
+  no rollup, no lançamento/com fees perto de zero o
+  bucket está vazio, o pagamento é 0 e o auto-serviço
+  do LP é o fallback, quem dispara o claim do seguro
+  em produção continua em aberto, e a
+  autorização/cadência do claim do keeper não está
+  especificada. Restante: rolagens on-chain do WP6 no
+  vencimento de 2026-12-22, imposição da cadência,
+  gatilho do claim do seguro e autenticação de
+  identidade. 32 novos testes (recentre_keeper,
+  literais calculados à mão: recorte de 39/40
+  centavos, pro-rata com teto vinculante 25/24 e 16/16,
+  arredondamento cumulativo 0/0/1/1/1/2, todo motivo
+  devido pagando e todo motivo não devido pagando 0)
+  passam, a suíte completa do protótipo passa (658
+  testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

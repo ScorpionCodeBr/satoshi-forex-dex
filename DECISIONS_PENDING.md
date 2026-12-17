@@ -491,9 +491,18 @@ named later slices: a protocol payout
 only if a nonzero protocol budget is decided (the slice
 is 0% today, so no claim mechanism exists); and who
 triggers the insurance claim in production (keeper
-cadence and pay, unspecified; the recentre cadence
-is decided in DECISIONS.md section 11 but who pays
-that keeper is likewise still open);
+cadence and pay for that claim, unspecified; the
+recentre cadence is decided in DECISIONS.md section
+11 and who pays that keeper in section 14 -- the LP,
+through a pre-funded bucket carved from the LP slice
+of swap fees, bounty only on a due re-centring,
+capped per event, excess kept as breaker reserve);
+and authenticating the recentre-keeper identity now
+recorded per re-centring and authorizing that
+keeper's claim (the identity is a caller assertion,
+re-centrings recorded without one pay no bounty, and
+authorization and cadence for that claim are likewise
+unspecified);
 and authenticating the executing-keeper identity now
 recorded per roll and authorizing that keeper's claim
 (the identity is a caller assertion, rolls recorded
@@ -555,12 +564,23 @@ wired into the keeper path as an advisory judgement --
 centre, half-width, centre age and
 booked-during-breaker flag from the pool itself; it
 journals nothing and does not gate `recentre()`,
-because cadence enforcement was not decided). What
-remains of that item is who pays
-the keeper -- still unspecified, no funding source
-invented, the 80/20/0 fee split unchanged -- and since
-section 10 that payment also carries swap availability
-during breakers. The Phase 4 per-currency supply-cap
+because cadence enforcement was not decided). Who pays
+that keeper is now decided too (DECISIONS.md section
+14, internal council 2026-12-16, unanimous: the LP
+pays, through a pre-funded bucket carved at accrual
+from the LP slice of swap fees -- genesis terms,
+default 5% of the LP slice and a 200 quote-cent
+bounty cap -- paid only on a due re-centring judged in
+the bound layer from journaled inputs, the excess
+staying in the bucket as breaker reserve because swap
+fees are zero during a breaker; the 80/20/0 fee split
+is unchanged, the carve sits inside the LP slice, and
+the insurance timeline is untouched. Implemented in
+`amm.py`/`bound_amm.py`/`composed.py` with the
+measurement in `simulate.py`). What remains of that
+item is cadence enforcement itself, authenticating
+the keeper identity, and authorizing the keeper
+claim's cadence. The Phase 4 per-currency supply-cap
 ladder (ROADMAP.md Phases 3-4) is now likewise designed
 and implemented locally (`prototype/cap_ladder.py`) and
 wired opt-in into the composed mint path (2026-12-16:

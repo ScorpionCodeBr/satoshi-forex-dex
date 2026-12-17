@@ -2174,3 +2174,101 @@ if __name__ == "__main__":
           "accumulator in sats at the mint/redeem event; "
           "snapshot-at-claim and collective-until-rollup "
           "rejected.")
+
+    # ================================================================
+    # Re-centring keeper pay: LP-funded bucket
+    # (DECISIONS.md section 14)
+    # Council base scenario: pool TVL US$ 1,000,000,
+    # swap fees US$ 35,000/yr, so the 80/20 split gives
+    # LP US$ 28,000 (2.80% APR) and insurance US$ 7,000.
+    # The carve is 5% of the LP slice = 4% of total
+    # swap fees = US$ 1,400/yr into a pre-funded bucket;
+    # LP net US$ 26,600 = 2.66% APR, insurance slice and
+    # its 2.17-year target timeline (section 8)
+    # unchanged, protocol slice still 0. Re-centrings
+    # 949/yr at 8% vol (section 11 measurement:
+    # 2.6/day x 365), so the bucket accrues about
+    # US$ 1.48 per re-centring against a US$ 2.00 bounty
+    # cap, excess staying as breaker reserve. Keeper
+    # cost scenarios US$ 0.10/1/5 per re-centring cost
+    # US$ 94.90/949/4,745 a year: the first two are
+    # covered by the bucket, the third is 13.6% of all
+    # swap fees and no slice pays it (it would be
+    # 67.8% of the insurance slice; even the US$ 1
+    # scenario is 13.6% of that slice, wrong-way money
+    # delaying the fund target). At 15% vol the cadence
+    # simulation above re-centres 7.8/day against
+    # 2.4333/day at 8%, scaling 949 to 3,042/yr and the
+    # bucket to about US$ 0.46 per re-centring --
+    # frequency is vol-driven, not TVL-driven, so at
+    # US$ 10k TVL (fees scaling with TVL: US$ 350/yr,
+    # bucket US$ 14/yr) no fee formula pays and LP
+    # self-service is the fallback. All figures are
+    # exact dollars from those inputs; the asserts are
+    # hand-computed literals.
+    # ================================================================
+    print("\n== Re-centring keeper pay "
+          "(DECISIONS.md section 14) ==")
+    kp_tvl = 1_000_000
+    kp_fees = 35_000
+    kp_lp = kp_fees * 80 // 100
+    kp_insurance = kp_fees - kp_lp
+    kp_bucket = kp_lp * 5 // 100
+    kp_lp_net = kp_lp - kp_bucket
+    kp_recentres = 949
+    kp_per_recentre = kp_bucket / kp_recentres
+    print(f"  TVL ${kp_tvl:,}, swap fees ${kp_fees:,}/yr: "
+          f"LP slice ${kp_lp:,} ({kp_lp * 100 / kp_tvl:.2f}% APR), "
+          f"insurance ${kp_insurance:,}, protocol $0")
+    print(f"  carve 5% of LP slice = 4% of fees = "
+          f"bucket ${kp_bucket:,}/yr; LP net ${kp_lp_net:,} "
+          f"= {kp_lp_net * 100 / kp_tvl:.2f}% APR; "
+          f"insurance timeline unchanged 2.17y")
+    print(f"  recentres {kp_recentres}/yr at 8% vol: "
+          f"bucket ${kp_per_recentre:.2f}/recentre, "
+          f"bounty cap $2.00, excess stays as breaker "
+          f"reserve")
+    assert (kp_lp, kp_insurance, kp_bucket, kp_lp_net) == \
+        (28_000, 7_000, 1_400, 26_600)
+    assert round(kp_per_recentre, 2) == 1.48
+    assert kp_bucket * 100 // kp_fees == 4
+    kp_costs = {}
+    for cost in (0.10, 1.00, 5.00):
+        annual = cost * kp_recentres
+        kp_costs[cost] = annual
+        print(f"  keeper cost ${cost:.2f}/recentre = "
+              f"${annual:,.2f}/yr: "
+              f"{'covered' if annual <= kp_bucket else 'NOT covered'} "
+              f"by bucket ${kp_bucket:,}; "
+              f"{annual / kp_fees * 100:.1f}% of swap fees, "
+              f"{annual / kp_insurance * 100:.1f}% of the "
+              f"insurance slice")
+    assert kp_costs == {0.10: 94.90, 1.00: 949.0,
+                        5.00: 4_745.0}
+    assert round(kp_costs[5.00] / kp_fees * 100, 1) == 13.6
+    assert round(kp_costs[1.00] / kp_insurance * 100, 1) == 13.6
+    assert round(kp_costs[5.00] / kp_insurance * 100, 1) == 67.8
+    # 15% vol: scale the 949 by the cadence simulation's
+    # decided-policy frequencies (7.8 vs 2.4333/day).
+    kp_recentres_15 = round(
+        kp_recentres
+        * cadence[(0.15, "decided 25bp/24h")][0]
+        / cadence[(0.08, "decided 25bp/24h")][0])
+    kp_per_15 = kp_bucket / kp_recentres_15
+    print(f"  15% vol: {kp_recentres_15:,}/yr recentres, "
+          f"bucket ${kp_per_15:.2f}/recentre")
+    assert kp_recentres_15 == 3_042
+    assert round(kp_per_15, 2) == 0.46
+    # Launch scale: fees scale with TVL, frequency does
+    # not. US$ 10k TVL at the same fee rate is US$ 350
+    # fees and a US$ 14 bucket against 949 re-centrings.
+    kp_small_fees = kp_fees * 10_000 // kp_tvl
+    kp_small_bucket = kp_small_fees * 4 // 100
+    print(f"  US$ 10k TVL: fees ${kp_small_fees}/yr, "
+          f"bucket ${kp_small_bucket}/yr for "
+          f"{kp_recentres} recentres -- no fee formula "
+          f"pays; LP self-service fallback")
+    assert (kp_small_fees, kp_small_bucket) == (350, 14)
+    print("  Decided (section 14): LP pays via the "
+          "pre-funded bucket; insurance slice, protocol "
+          "reopen and unpaid cross-subsidy rejected.")

@@ -51,7 +51,21 @@
 #   no claim mechanism -- one would always refuse -- and
 #   stays an outstanding balance of zero until a nonzero
 #   protocol budget is decided, whose payout would then
-#   be a later slice (fee_claim_balances).
+#   be a later slice (fee_claim_balances). Inside the LP
+#   slice, the re-centring keeper is paid by the LP
+#   (DECISIONS.md section 14): a pre-funded bucket is
+#   carved from the LP slice at accrual time -- genesis
+#   terms, default 5% of the LP slice (= 4% of total
+#   swap fees) with a 200 quote-cent bounty cap per due
+#   re-centring -- because the LP is the beneficiary of
+#   a fresh centre, the insurance fund covers the
+#   holder's peg rather than LP loss, and the protocol
+#   slice stays 0 under the section 8 gate. The bucket
+#   is pre-funded, not pay-as-you-go from recent fees,
+#   because during a breaker swap fees are zero exactly
+#   when the stress re-centring that reopens the pool
+#   (section 10) most needs paying; excess above the
+#   cap stays in the bucket as that breaker reserve.
 #   All balances and amounts are integer cents; outputs
 #   floor in the pool's favour and never exceed
 #   reserves. A leg that would take input and pay zero cents
@@ -89,9 +103,16 @@
 #   10^18 scaled cents per share). The amount accrued per
 #   swap is the increment of the cumulative allocation --
 #   split_fee_amount(cumulative after)["lp"] minus
-#   split_fee_amount(cumulative before)["lp"] -- so the
-#   exact cumulative 80/20 allocation is preserved, never
-#   re-rounded per swap. The denominator is total_shares,
+#   split_fee_amount(cumulative before)["lp"] -- net of
+#   the keeper carve increment (the increment of
+#   floor(cumulative LP allocation * carve percent),
+#   credited to the keeper bucket in the fee currency),
+#   so the exact cumulative 80/20 allocation and the
+#   cumulative-floor carve are preserved, never
+#   re-rounded per swap, and nothing already accrued to
+#   LPs is touched retroactively. A legacy genesis
+#   journaled before section 14 carries no carve terms
+#   and carves 0 forever for that pool. The denominator is total_shares,
 #   locked genesis shares included: the locked portion
 #   accrues to nobody and stays in the fee balance,
 #   stranded exactly like the locked shares themselves
@@ -164,11 +185,15 @@
 #   is NOT designed -- the units differ and no price is
 #   invented here -- and remains a named later slice, as
 #   does who triggers the claim in production (keeper
-#   cadence and pay, unspecified, like the recentre
-#   keeper). Conservation, per currency at all times:
-#   fee balance = unallocated recentre dust + insurance
-#   allocation - insurance paid + protocol allocation
-#   + LP allocation - LP paid.
+#   cadence and pay unspecified -- a separate open item;
+#   the re-centring keeper's pay is decided, section
+#   14, below). Conservation, per currency at all
+#   times: fee balance = unallocated recentre dust +
+#   insurance allocation - insurance paid + protocol
+#   allocation + LP allocation - keeper carve
+#   allocation - LP paid + keeper bucket + keeper
+#   claimable total; and keeper carve allocation ==
+#   bucket + claimable total + keeper paid, exact.
 # - recentre(new rate) is the explicit re-centring action
 #   (bound_amm.py supplies the rate from a booked round): the
 #   CL range re-centres on the new oracle rate (the stableswap
@@ -180,6 +205,39 @@
 #   of moving (the Curve CryptoSwap precedent, section 4.5);
 #   this emulation rebalances ledger numbers, and the guard
 #   threshold is not decided, so none is invented here.
+#   Keeper bounty (section 14): recentre takes an
+#   optional keeper_id and keeper_due_reason; only a due
+#   reason (section 11 judge: breaker_stress,
+#   hard_deviation, trigger, max_age) with a named
+#   keeper pays, min(bucket value at the newly booked
+#   centre rate, the genesis cap) allocated pro-rata
+#   across bucket currencies by value share, floored
+#   per currency with the remainder staying in the
+#   bucket, credited to that keeper's claimable bucket
+#   in kind. The due gate is for payout only, never for
+#   the re-centring itself: a non-due reason, no reason
+#   or keeper_id=None still re-centres, pays 0 and
+#   preserves the bucket; a malformed keeper_id (the
+#   insurance.py precedent: non-string/empty/bool) or
+#   reason refuses whole before mutation/journaling.
+#   Eligibility is judged in bound_amm.py from journaled
+#   inputs and re-judged on its replay; at this unbound
+#   layer the reason, like the rate, is a caller
+#   assertion. claim_recentre_keeper_fees(keeper_id)
+#   mirrors claim_lp_fees: pays the named keeper's
+#   whole claimable bucket in kind, reducing the fee
+#   balances exactly, zero/unknown/malformed refusing
+#   whole, the caller receiving nothing beyond the
+#   named bucket, never breaker-gated (it prices
+#   nothing). bound_amm.py exposes both as
+#   recentre(..., keeper_id=...) /
+#   claim_recentre_keeper_fees and the composed keeper
+#   as recentre_pool(..., keeper_id=...) /
+#   claim_pool_recentre_keeper_fees, journaling by
+#   mirror/slice; the router deliberately does not
+#   expose them (no route to choose). Legacy recentre
+#   entries load with keeper None and payout 0, the
+#   bucket preserved.
 #
 # Genesis parameters, decided by the council on 2026-12-16
 # (DECISIONS.md section 7) and revised the same day after a
@@ -216,9 +274,14 @@
 #
 # The journal is self-contained evidence like engine.py's:
 # a genesis entry records every constructor term (the genesis
-# LP holder, null when locked, and the genesis share count),
+# LP holder, null when locked, the genesis share count and
+# the keeper carve/cap terms; a legacy genesis records no
+# carve terms and carves 0 forever),
 # each applied swap/recentre/deposit/withdraw/claim_lp_fees/
-# claim_insurance_fees is hash-chained with its inputs, every amount
+# claim_insurance_fees/claim_recentre_keeper_fees is
+# hash-chained with its inputs (a recentre records the
+# keeper_id, due reason, bounty and post bucket; a legacy
+# recentre records none of them and pays 0), every amount
 # and the post-state reserves and fee balances, and from_dict
 # replays the journal recomputing every amount from the
 # genesis terms -- a forged amount or fee fails to load even
@@ -244,6 +307,15 @@
 # slice), the insurance payout leaves in kind and is
 # credited to the insurance.py in-kind cents ledger by
 # composed.py (conversion into sats is not designed),
+# the keeper bucket is carved from the LP slice only
+# (section 14; at launch or near-zero fees it is empty,
+# a due re-centring pays 0 and the LP self-service
+# fallback is the honest answer -- re-centring
+# frequency is vol-driven, not TVL-driven, so at small
+# TVL no fee formula pays; keeper identity is a caller
+# assertion, not authenticated, the same open item as
+# the roll keeper, and claim authorization/cadence is
+# unspecified beyond the named-bucket whole claim),
 # the locked genesis portion of LP
 # fees accrues to nobody and stays stranded in the fee
 # balance, and withdraw does not pay fees; LP
@@ -267,6 +339,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_FLOOR, localcontext
+from fractions import Fraction
 
 AMM_VERSION = 1
 AMM_KIND = "sfd_amm"
@@ -295,6 +368,43 @@ GENESIS_CL_RESERVE_SHARE_PERCENT = 50
 FEE_SPLIT_LP_PERCENT = 80
 FEE_SPLIT_INSURANCE_PERCENT = 20
 FEE_SPLIT_PROTOCOL_PERCENT = 0
+
+# Re-centring keeper pay, decided by the internal council
+# on 2026-12-16 (DECISIONS.md section 14, closing the
+# keeper-pay item sections 8/10/11 left open): the LP
+# pays, because the LP is the beneficiary of a fresh
+# centre (a stale centre is LVR against LP margin; the
+# insurance fund covers the holder's peg, not LP loss;
+# the protocol slice stays 0 under the section 8 gate).
+# A pre-funded bucket is carved from the LP slice of
+# each swap fee at accrual time -- genesis terms, so a
+# pool's carve never changes mid-life: by default 5% of
+# the LP slice (= 4% of total swap fees) and a bounty
+# cap of 200 quote cents per due re-centring. The
+# bucket is pre-funded rather than pay-as-you-go from
+# recent fees because during a breaker swap fees are
+# zero, exactly when the stress re-centring that
+# reopens the pool (section 10) most needs paying;
+# excess above the cap stays in the bucket as that
+# breaker reserve. A legacy genesis journaled before
+# this decision carries no carve terms and carves 0
+# forever for that pool (module header).
+GENESIS_RECENTRE_KEEPER_CARVE_PERCENT = 5
+GENESIS_RECENTRE_KEEPER_BOUNTY_CAP_QUOTE_CENTS = 200
+
+# Due reasons recentre_policy.judge can return (section
+# 11 cadence). A bounty pays only on a due reason; the
+# due gate is for payout only, never for the
+# re-centring itself. The reason is judged in
+# bound_amm.py from journaled inputs and re-judged on
+# its replay; at this unbound layer the reason, like
+# the rate, is a caller assertion (module header).
+RECENTRE_KEEPER_DUE_REASONS = ("breaker_stress",
+                               "hard_deviation", "trigger",
+                               "max_age")
+RECENTRE_KEEPER_NOT_DUE_REASONS = ("breaker_hold",
+                                   "min_interval",
+                                   "deferred_fees", "not_due")
 
 # LP fee-per-share accumulator scale: the per-currency
 # index counts scaled cents per share (module header), so
@@ -417,7 +527,16 @@ _GENESIS_FIELDS = {"seq", "prev_hash", "kind", "base_currency",
                    "cl_quote_cents", "cl_range_bps",
                    "ss_base_cents", "ss_quote_cents",
                    "ss_amplification", "genesis_lp_holder",
-                   "genesis_shares", "entry_hash"}
+                   "genesis_shares",
+                   "recentre_keeper_carve_percent",
+                   "recentre_keeper_bounty_cap_quote_cents",
+                   "entry_hash"}
+# Pre-section-14 genesis entries carry no keeper carve
+# terms; only that exact legacy shape loads without
+# them, and such a pool carves 0 forever (header).
+_LEGACY_GENESIS_FIELDS = _GENESIS_FIELDS - {
+    "recentre_keeper_carve_percent",
+    "recentre_keeper_bounty_cap_quote_cents"}
 _SWAP_FIELDS = {"seq", "prev_hash", "kind", "direction",
                 "amount_in_cents", "min_amount_out_cents",
                 "cl_in_cents", "cl_out_cents", "ss_in_cents",
@@ -430,7 +549,20 @@ _RECENTRE_FIELDS = {"seq", "prev_hash", "kind", "old_rate_num",
                     "old_cl_base_cents", "old_cl_quote_cents",
                     "new_cl_base_cents", "new_cl_quote_cents",
                     "dust_fee_quote_cents", "fee_base_cents",
-                    "fee_quote_cents", "entry_hash"}
+                    "fee_quote_cents", "keeper_id",
+                    "keeper_due_reason",
+                    "keeper_bounty_base_cents",
+                    "keeper_bounty_quote_cents",
+                    "keeper_bucket_base_cents",
+                    "keeper_bucket_quote_cents", "entry_hash"}
+# Pre-section-14 recentre entries record no keeper and
+# pay no bounty; only that exact legacy shape loads
+# without the keeper fields (keeper None, payout 0,
+# bucket preserved).
+_LEGACY_RECENTRE_FIELDS = _RECENTRE_FIELDS - {
+    "keeper_id", "keeper_due_reason",
+    "keeper_bounty_base_cents", "keeper_bounty_quote_cents",
+    "keeper_bucket_base_cents", "keeper_bucket_quote_cents"}
 _DEPOSIT_FIELDS = {"seq", "prev_hash", "kind", "holder",
                    "base_cents", "quote_cents",
                    "cl_base_deposit_cents",
@@ -462,12 +594,21 @@ _CLAIM_INSURANCE_FEES_FIELDS = {
     "quote_payout_cents", "base_insurance_allocation_cents",
     "quote_insurance_allocation_cents", "fee_base_cents",
     "fee_quote_cents", "entry_hash"}
-_FIELDS = {"genesis": _GENESIS_FIELDS, "swap": _SWAP_FIELDS,
-           "recentre": _RECENTRE_FIELDS, "deposit": _DEPOSIT_FIELDS,
-           "withdraw": _WITHDRAW_FIELDS,
-           "claim_lp_fees": _CLAIM_LP_FEES_FIELDS,
+_CLAIM_RECENTRE_KEEPER_FEES_FIELDS = {
+    "seq", "prev_hash", "kind", "keeper_id",
+    "base_payout_cents", "quote_payout_cents",
+    "fee_base_cents", "fee_quote_cents", "entry_hash"}
+_FIELDS = {"genesis": (_GENESIS_FIELDS, _LEGACY_GENESIS_FIELDS),
+           "swap": (_SWAP_FIELDS,),
+           "recentre": (_RECENTRE_FIELDS,
+                        _LEGACY_RECENTRE_FIELDS),
+           "deposit": (_DEPOSIT_FIELDS,),
+           "withdraw": (_WITHDRAW_FIELDS,),
+           "claim_lp_fees": (_CLAIM_LP_FEES_FIELDS,),
            "claim_insurance_fees":
-               _CLAIM_INSURANCE_FEES_FIELDS}
+               (_CLAIM_INSURANCE_FEES_FIELDS,),
+           "claim_recentre_keeper_fees":
+               (_CLAIM_RECENTRE_KEEPER_FEES_FIELDS,)}
 
 
 class AmmError(Exception):
@@ -535,7 +676,49 @@ class HybridAmm:
                  cl_range_bps=GENESIS_CL_RANGE_BPS,
                  ss_base_cents, ss_quote_cents,
                  ss_amplification=GENESIS_SS_AMPLIFICATION,
-                 genesis_lp_holder=None):
+                 genesis_lp_holder=None,
+                 recentre_keeper_carve_percent=
+                 GENESIS_RECENTRE_KEEPER_CARVE_PERCENT,
+                 recentre_keeper_bounty_cap_quote_cents=
+                 GENESIS_RECENTRE_KEEPER_BOUNTY_CAP_QUOTE_CENTS):
+        # Keeper carve terms (DECISIONS.md section 14):
+        # both None is the legacy genesis -- no terms
+        # journaled, carve 0 forever for that pool, the
+        # shape pre-decision journals replay as. Exactly
+        # one None is a caller bug and refuses. Otherwise
+        # the carve is a percent of the LP slice in
+        # [0, 100] and the cap a non-negative quote-cent
+        # amount; a cap of 0 pays no bounty ever and the
+        # bucket accumulates as reserve with no release
+        # designed, an explicit genesis choice.
+        if (recentre_keeper_carve_percent is None) != (
+                recentre_keeper_bounty_cap_quote_cents
+                is None):
+            raise AmmError(
+                "recentre keeper carve percent and bounty "
+                "cap come as a pair (both None is the "
+                "legacy genesis) or not at all")
+        self._legacy_genesis = \
+            recentre_keeper_carve_percent is None
+        if self._legacy_genesis:
+            recentre_keeper_carve_percent = 0
+            recentre_keeper_bounty_cap_quote_cents = 0
+        if not _is_int(recentre_keeper_carve_percent) \
+                or not 0 <= recentre_keeper_carve_percent \
+                <= 100:
+            raise AmmError(
+                "recentre_keeper_carve_percent is not an "
+                "integer in [0, 100]")
+        if not _is_int(
+                recentre_keeper_bounty_cap_quote_cents) \
+                or recentre_keeper_bounty_cap_quote_cents < 0:
+            raise AmmError(
+                "recentre_keeper_bounty_cap_quote_cents is "
+                "not a non-negative integer")
+        self._keeper_carve_percent = \
+            recentre_keeper_carve_percent
+        self._keeper_bounty_cap_quote_cents = \
+            recentre_keeper_bounty_cap_quote_cents
         for name, currency in (("base_currency", base_currency),
                                ("quote_currency", quote_currency)):
             if not isinstance(currency, str) or not currency:
@@ -602,12 +785,24 @@ class HybridAmm:
         self._lp_fee_per_share = [0, 0]
         self._lp_fees_paid = [0, 0]
         self._insurance_fees_paid = [0, 0]
+        # Re-centring keeper bucket (section 14): cents
+        # carved from the LP slice and not yet paid as a
+        # bounty, per currency; per-keeper claimable
+        # bounty credited at a due re-centring, in kind;
+        # cumulative keeper payouts claimed out. The
+        # cumulative carve allocation is derived from
+        # the cumulative LP allocation (accessors), so
+        # allocation == bucket + claimable + paid holds
+        # per currency by construction.
+        self._keeper_bucket = [0, 0]
+        self._keeper_claimable = {}
+        self._keeper_fees_paid = [0, 0]
         self._lp_claimable_stored = {}
         self._lp_reward_debt = {}
         if genesis_lp_holder is not None:
             self._lp_claimable_stored[genesis_lp_holder] = [0, 0]
             self._lp_reward_debt[genesis_lp_holder] = [0, 0]
-        self._append({
+        genesis = {
             "kind": "genesis", "base_currency": base_currency,
             "quote_currency": quote_currency,
             "oracle_rate_num": oracle_rate_num,
@@ -619,7 +814,14 @@ class HybridAmm:
             "ss_quote_cents": ss_quote_cents,
             "ss_amplification": ss_amplification,
             "genesis_lp_holder": genesis_lp_holder,
-            "genesis_shares": genesis_shares})
+            "genesis_shares": genesis_shares}
+        if not self._legacy_genesis:
+            genesis.update({
+                "recentre_keeper_carve_percent":
+                    self._keeper_carve_percent,
+                "recentre_keeper_bounty_cap_quote_cents":
+                    self._keeper_bounty_cap_quote_cents})
+        self._append(genesis)
 
     # -- accessors ---------------------------------------------------
 
@@ -706,37 +908,141 @@ class HybridAmm:
             raise AmmError("holder is not a non-empty string")
         return self._lp_shares.get(holder, 0)
 
+    def _keeper_allocation(self, idx):
+        """Cumulative keeper carve for one currency: the
+        carve percent of the cumulative LP allocation,
+        floored -- the cumulative-floor discipline of
+        split_fee_amount, so per-swap increments are
+        exact and replay-recomputable and nothing
+        already accrued to LPs is touched
+        retroactively."""
+        lp = split_fee_amount(self._swap_fees[idx])["lp"]
+        return lp * self._keeper_carve_percent // 100
+
     @property
     def fee_claim_balances(self):
         """{currency: {lp_paid, lp_outstanding,
         insurance_paid, insurance_outstanding,
-        protocol_outstanding}}: the paid/outstanding view
-        of the fee split. lp_paid is what claim_lp_fees
-        has paid out in that currency; lp_outstanding is
-        the cumulative LP allocation minus lp_paid (it
-        includes every holder's unclaimed accrual, the
-        stranded locked-genesis portion and accumulator
-        rounding dust); insurance_paid is what
-        claim_insurance_fees has paid out and
+        protocol_outstanding, recentre_keeper_allocation,
+        recentre_keeper_bucket,
+        recentre_keeper_claimable,
+        recentre_keeper_paid}}: the paid/outstanding
+        view of the fee split. lp_paid is what
+        claim_lp_fees has paid out in that currency;
+        lp_outstanding is the cumulative LP allocation
+        net of the keeper carve (section 14) minus
+        lp_paid (it includes every holder's unclaimed
+        accrual, the stranded locked-genesis portion
+        and accumulator rounding dust); insurance_paid
+        is what claim_insurance_fees has paid out and
         insurance_outstanding the cumulative insurance
         allocation minus insurance_paid; the protocol
         outstanding balance is its cumulative allocation
         (0% decided, no claim mechanism -- module
-        header)."""
+        header). The keeper figures are the cumulative
+        carve allocation and its exact decomposition
+        bucket + claimable (total over keepers) + paid.
+        Conservation per currency: fee balance =
+        recentre dust + lp_outstanding +
+        insurance_outstanding + protocol_outstanding +
+        recentre_keeper_bucket +
+        recentre_keeper_claimable."""
         balances = {}
         for currency, split in self.fee_split_balances.items():
             idx = 0 if currency == self._base_currency else 1
+            keeper_allocation = self._keeper_allocation(idx)
             balances[currency] = {
                 "lp_paid": self._lp_fees_paid[idx],
                 "lp_outstanding":
-                    split["lp"] - self._lp_fees_paid[idx],
+                    split["lp"] - keeper_allocation
+                    - self._lp_fees_paid[idx],
                 "insurance_paid":
                     self._insurance_fees_paid[idx],
                 "insurance_outstanding":
                     split["insurance"]
                     - self._insurance_fees_paid[idx],
-                "protocol_outstanding": split["protocol"]}
+                "protocol_outstanding": split["protocol"],
+                "recentre_keeper_allocation":
+                    keeper_allocation,
+                "recentre_keeper_bucket":
+                    self._keeper_bucket[idx],
+                "recentre_keeper_claimable": sum(
+                    claimable[idx] for claimable
+                    in self._keeper_claimable.values()),
+                "recentre_keeper_paid":
+                    self._keeper_fees_paid[idx]}
         return balances
+
+    @property
+    def recentre_keeper_carve_percent(self):
+        """Genesis carve term: percent of the LP slice
+        of each swap fee carved into the keeper bucket
+        (0 for a legacy genesis; section 14)."""
+        return self._keeper_carve_percent
+
+    @property
+    def recentre_keeper_bounty_cap_quote_cents(self):
+        """Genesis bounty cap term, in quote cents per
+        due re-centring (0 for a legacy genesis)."""
+        return self._keeper_bounty_cap_quote_cents
+
+    @property
+    def recentre_keeper_bucket(self):
+        """{currency: cents} pre-funded keeper bucket
+        not yet paid as a bounty -- the breaker reserve
+        (section 14)."""
+        return {self._base_currency: self._keeper_bucket[0],
+                self._quote_currency: self._keeper_bucket[1]}
+
+    @property
+    def recentre_keeper_allocation(self):
+        """{currency: cents} cumulative carve allocation;
+        == bucket + claimable total + paid per
+        currency."""
+        return {currency: self._keeper_allocation(idx)
+                for idx, currency in enumerate(
+                    (self._base_currency,
+                     self._quote_currency))}
+
+    @property
+    def recentre_keeper_claimable_total(self):
+        """{currency: cents} bounty credited to keepers
+        and not yet claimed, summed over keepers."""
+        return {currency: claims[
+                    "recentre_keeper_claimable"]
+                for currency, claims
+                in self.fee_claim_balances.items()}
+
+    @property
+    def recentre_keeper_paid(self):
+        """{currency: cents} cumulative bounty claimed
+        out by keepers."""
+        return {self._base_currency:
+                    self._keeper_fees_paid[0],
+                self._quote_currency:
+                    self._keeper_fees_paid[1]}
+
+    @property
+    def recentre_keeper_ids(self):
+        """Sorted keeper ids with a claimable bucket
+        (credited a positive bounty; a keeper whose
+        bounties were all zero is not registered)."""
+        return tuple(sorted(self._keeper_claimable))
+
+    def recentre_keeper_claimable(self, keeper_id):
+        """{currency: cents} the keeper could claim now,
+        in kind. A malformed keeper_id, or a keeper
+        never credited a positive bounty, refuses --
+        an unknown keeper is not read as zero (the
+        lp_claimable rule)."""
+        self._check_keeper_id(keeper_id, required=True)
+        claimable = self._keeper_claimable.get(keeper_id)
+        if claimable is None:
+            raise AmmError(
+                f"unknown re-centring keeper {keeper_id!r}: "
+                "never credited a bounty in this pool")
+        return {self._base_currency: claimable[0],
+                self._quote_currency: claimable[1]}
 
     @property
     def insurance_claimable(self):
@@ -1026,14 +1332,25 @@ class HybridAmm:
         self._ss[out_idx] -= priced.ss_out_cents
         self._fees[out_idx] += priced.fee_cents
         # LP accrual (module header): the increment of the
-        # cumulative LP allocation, spread over total_shares
-        # (locked genesis shares included, their portion
-        # stranded) into the fee-per-share index.
+        # cumulative LP allocation, net of the keeper
+        # carve increment (section 14: the carve is taken
+        # from the LP slice at accrual time, cumulative-
+        # floored like the split, and credited to the
+        # pre-funded bucket in the fee currency), spread
+        # over total_shares (locked genesis shares
+        # included, their portion stranded) into the
+        # fee-per-share index.
         lp_before = split_fee_amount(
             self._swap_fees[out_idx])["lp"]
+        carve_before = lp_before \
+            * self._keeper_carve_percent // 100
         self._swap_fees[out_idx] += priced.fee_cents
-        lp_increment = split_fee_amount(
-            self._swap_fees[out_idx])["lp"] - lp_before
+        lp_after = split_fee_amount(
+            self._swap_fees[out_idx])["lp"]
+        carve_increment = lp_after \
+            * self._keeper_carve_percent // 100 - carve_before
+        self._keeper_bucket[out_idx] += carve_increment
+        lp_increment = lp_after - lp_before - carve_increment
         if lp_increment:
             self._lp_fee_per_share[out_idx] += \
                 lp_increment * LP_FEE_PER_SHARE_SCALE \
@@ -1062,6 +1379,27 @@ class HybridAmm:
     def _check_holder(holder):
         if not isinstance(holder, str) or not holder:
             raise AmmError("holder is not a non-empty string")
+
+    @staticmethod
+    def _check_keeper_id(keeper_id, required=False):
+        # insurance.py keeper_id precedent: None is
+        # unattributed (no bounty), anything else must
+        # be a non-empty string; bool/non-string/empty/
+        # whitespace-only refuses whole before any
+        # mutation or journaling. A claim requires a
+        # named keeper: no unattributed bucket exists.
+        if keeper_id is None and not required:
+            return
+        if not isinstance(keeper_id, str) \
+                or not keeper_id.strip():
+            raise AmmError(
+                f"keeper_id {keeper_id!r} is not "
+                + ("a non-empty string"
+                   if required else
+                   "None (no bounty) or a non-empty "
+                   "string")
+                + "; refusing whole before mutating or "
+                "journaling anything")
 
     def deposit(self, holder, base_cents, quote_cents):
         """Deposit base/quote cents; mint and return LP shares
@@ -1325,17 +1663,126 @@ class HybridAmm:
                 "oracle rate is not a positive rational "
                 "(numerator/denominator, quote cents per base cent)")
 
-    def recentre(self, new_rate_num, new_rate_den):
+    def recentre(self, new_rate_num, new_rate_den, *,
+                 keeper_id=None, keeper_due_reason=None):
         """Re-centre the CL range (and stableswap peg) on a new
         oracle rate, rebalancing CL reserves to the new centre
         at preserved value. Returns the journal entry. The
         fees-exceed-cost guard of the real withdraw/redeposit
-        is not decided and not invented here (module header)."""
-        self._check_rate(new_rate_num, new_rate_den)
-        return copy.deepcopy(
-            self._apply_recentre(new_rate_num, new_rate_den))
+        is not decided and not invented here (module header).
 
-    def _apply_recentre(self, new_rate_num, new_rate_den):
+        Keeper bounty (DECISIONS.md section 14): when
+        keeper_id names the keeper who performed this
+        re-centring and keeper_due_reason is a due reason
+        (recentre_policy.judge, judged in bound_amm.py
+        from journaled inputs -- at this unbound layer
+        the reason, like the rate, is a caller
+        assertion), a bounty of min(bucket value at the
+        newly booked centre rate, the genesis cap) is
+        allocated pro-rata across the bucket currencies,
+        floored per currency with the remainder staying
+        in the bucket, and credited to that keeper's
+        claimable bucket in kind. The due gate is for
+        payout only, never for the re-centring itself:
+        a non-due reason, no reason, or keeper_id=None
+        still re-centres, pays 0 and preserves the
+        bucket (excess above the cap likewise stays, as
+        the breaker reserve). A malformed keeper_id or
+        reason refuses whole before anything mutates or
+        journals."""
+        self._check_rate(new_rate_num, new_rate_den)
+        self._check_keeper_id(keeper_id)
+        self._check_keeper_due_reason(keeper_due_reason)
+        return copy.deepcopy(
+            self._apply_recentre(new_rate_num, new_rate_den,
+                                 keeper_id=keeper_id,
+                                 keeper_due_reason=
+                                 keeper_due_reason))
+
+    @staticmethod
+    def _check_keeper_due_reason(reason):
+        if reason is not None and reason not in (
+                RECENTRE_KEEPER_DUE_REASONS
+                + RECENTRE_KEEPER_NOT_DUE_REASONS):
+            raise AmmError(
+                f"keeper_due_reason {reason!r} is not None "
+                "or a recentre_policy.judge reason; "
+                "refusing whole before mutating or "
+                "journaling anything")
+
+    def _keeper_bounty(self, new_rate_num, new_rate_den):
+        """[base, quote] bounty cents for a due
+        re-centring at the new centre rate (section
+        14): min(bucket value at the new rate, cap) in
+        quote cents, allocated pro-rata across bucket
+        currencies by value share and floored per
+        currency, so the flooring remainder and any
+        excess above the cap stay in the bucket. Exact
+        rational arithmetic: with bucket (b, q) and rate
+        r = num/den quote per base, total value is
+        q + b*r; the base payout is
+        floor(bounty * b / total_value) base cents (the
+        rate cancels) and the quote payout
+        floor(bounty * q / total_value). A bucket worth
+        at most the cap pays out whole, exactly."""
+        bucket = self._keeper_bucket
+        if bucket == [0, 0] \
+                or self._keeper_bounty_cap_quote_cents == 0:
+            return [0, 0]
+        rate = Fraction(new_rate_num, new_rate_den)
+        total_value = bucket[1] + bucket[0] * rate
+        bounty_value = min(
+            total_value,
+            Fraction(self._keeper_bounty_cap_quote_cents))
+        return [int(bounty_value * bucket[0] / total_value),
+                int(bounty_value * bucket[1] / total_value)]
+
+    def claim_recentre_keeper_fees(self, keeper_id):
+        """Pay the keeper's whole claimable bounty bucket
+        in kind per currency; return (base_cents,
+        quote_cents). Mirrors claim_lp_fees: the fee
+        balances drop by exactly the payout -- the LP
+        net, insurance and protocol slices, the keeper
+        bucket reserve and recentre dust are untouched
+        -- and the bucket zeroes. A malformed keeper_id,
+        an unknown keeper, or a known keeper whose
+        total claimable is zero (including a second
+        claim after payout) refuses whole and mutates
+        and journals nothing. The caller receives
+        nothing beyond the named bucket: identity is a
+        caller assertion, unauthenticated here, exactly
+        as the roll keeper's is (section 14 limits).
+        Never breaker-gated: it prices nothing."""
+        self._check_keeper_id(keeper_id, required=True)
+        claimable = self._keeper_claimable.get(keeper_id)
+        if claimable is None:
+            raise AmmError(
+                f"unknown re-centring keeper {keeper_id!r}: "
+                "never credited a bounty in this pool; "
+                "refusing the claim whole")
+        payout = list(claimable)
+        if payout == [0, 0]:
+            raise AmmError(
+                f"keeper {keeper_id!r} has no re-centring "
+                "bounty claimable; refusing the zero claim "
+                "whole")
+        for idx in (0, 1):
+            self._keeper_claimable[keeper_id][idx] = 0
+            self._fees[idx] -= payout[idx]
+            self._keeper_fees_paid[idx] += payout[idx]
+        self._append({
+            "kind": "claim_recentre_keeper_fees",
+            "keeper_id": keeper_id,
+            "base_payout_cents": payout[0],
+            "quote_payout_cents": payout[1],
+            "fee_base_cents": self._fees[0],
+            "fee_quote_cents": self._fees[1]})
+        return payout[0], payout[1]
+
+    def _apply_recentre(self, new_rate_num, new_rate_den, *,
+                        keeper_id=None,
+                        keeper_due_reason=None,
+                        legacy=False):
         old = (self._rate_num, self._rate_den, self._cl[0],
                self._cl[1])
         with localcontext() as ctx:
@@ -1356,10 +1803,31 @@ class HybridAmm:
         # The rebalanced position must sit inside its new range;
         # checked before anything mutates.
         self._cl_liquidity([new_base, new_quote], rate)
+        # Keeper bounty (section 14), computed before
+        # anything mutates: due reason plus a named
+        # keeper pays from the bucket; anything else
+        # pays 0 and preserves it. A legacy entry pays 0
+        # by shape. Crediting claimable does not move
+        # the fee balances -- the cents stay in the pool
+        # until claim_recentre_keeper_fees pays them
+        # out -- so conservation is bucket -> claimable
+        # here, claimable -> paid at claim.
+        bounty = [0, 0]
+        if not legacy and keeper_id is not None \
+                and keeper_due_reason in \
+                RECENTRE_KEEPER_DUE_REASONS:
+            bounty = self._keeper_bounty(new_rate_num,
+                                         new_rate_den)
         self._cl = [new_base, new_quote]
         self._fees[1] += dust
         self._rate_num, self._rate_den = new_rate_num, new_rate_den
-        return self._append({
+        if bounty != [0, 0]:
+            claimable = self._keeper_claimable.setdefault(
+                keeper_id, [0, 0])
+            for idx in (0, 1):
+                self._keeper_bucket[idx] -= bounty[idx]
+                claimable[idx] += bounty[idx]
+        entry = {
             "kind": "recentre", "old_rate_num": old[0],
             "old_rate_den": old[1], "new_rate_num": new_rate_num,
             "new_rate_den": new_rate_den,
@@ -1369,7 +1837,18 @@ class HybridAmm:
             "new_cl_quote_cents": new_quote,
             "dust_fee_quote_cents": dust,
             "fee_base_cents": self._fees[0],
-            "fee_quote_cents": self._fees[1]})
+            "fee_quote_cents": self._fees[1]}
+        if not legacy:
+            entry.update({
+                "keeper_id": keeper_id,
+                "keeper_due_reason": keeper_due_reason,
+                "keeper_bounty_base_cents": bounty[0],
+                "keeper_bounty_quote_cents": bounty[1],
+                "keeper_bucket_base_cents":
+                    self._keeper_bucket[0],
+                "keeper_bucket_quote_cents":
+                    self._keeper_bucket[1]})
+        return self._append(entry)
 
     def _append(self, body):
         entry = {"seq": len(self._journal),
@@ -1418,7 +1897,14 @@ class HybridAmm:
                 ss_base_cents=genesis["ss_base_cents"],
                 ss_quote_cents=genesis["ss_quote_cents"],
                 ss_amplification=genesis["ss_amplification"],
-                genesis_lp_holder=genesis["genesis_lp_holder"])
+                genesis_lp_holder=genesis["genesis_lp_holder"],
+                # Legacy genesis: no carve terms, carve 0
+                # forever (section 14).
+                recentre_keeper_carve_percent=genesis.get(
+                    "recentre_keeper_carve_percent"),
+                recentre_keeper_bounty_cap_quote_cents=
+                genesis.get(
+                    "recentre_keeper_bounty_cap_quote_cents"))
         except AmmError as exc:
             raise AmmError(f"stored genesis does not load: {exc}") \
                 from exc
@@ -1433,7 +1919,7 @@ class HybridAmm:
         if not isinstance(raw, dict):
             raise AmmError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind"))
-        if fields is None or set(raw) != fields:
+        if fields is None or set(raw) not in fields:
             raise AmmError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -1468,11 +1954,36 @@ class HybridAmm:
                 self.claim_lp_fees(entry["holder"])
             elif entry["kind"] == "claim_insurance_fees":
                 self.claim_insurance_fees()
+            elif entry["kind"] == \
+                    "claim_recentre_keeper_fees":
+                self.claim_recentre_keeper_fees(
+                    entry["keeper_id"])
             else:
                 self._check_rate(entry["new_rate_num"],
                                  entry["new_rate_den"])
-                self._apply_recentre(entry["new_rate_num"],
-                                     entry["new_rate_den"])
+                if "keeper_id" in entry:
+                    # Replay recomputes the bounty from
+                    # the recorded keeper/reason and the
+                    # bucket state; a forged bounty or
+                    # bucket fails the entry comparison
+                    # below even rechained. (The reason
+                    # itself is re-judged in bound_amm.py,
+                    # where its inputs are journaled.)
+                    self._check_keeper_id(entry["keeper_id"])
+                    self._check_keeper_due_reason(
+                        entry["keeper_due_reason"])
+                    self._apply_recentre(
+                        entry["new_rate_num"],
+                        entry["new_rate_den"],
+                        keeper_id=entry["keeper_id"],
+                        keeper_due_reason=
+                        entry["keeper_due_reason"])
+                else:
+                    # Legacy entry: keeper None, payout 0,
+                    # bucket preserved (section 14).
+                    self._apply_recentre(
+                        entry["new_rate_num"],
+                        entry["new_rate_den"], legacy=True)
         except AmmError as exc:
             raise AmmError(
                 f"stored {entry['kind']} does not replay: {exc}") \

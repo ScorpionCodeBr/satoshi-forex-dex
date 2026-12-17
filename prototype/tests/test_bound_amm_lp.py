@@ -54,9 +54,16 @@ USD = 100
 BASE = 90_000 * USD
 EUR_CENTS = 46_296_296   # 500,000 / 1.08 EUR, floored (test_amm.py)
 USD_CENTS = 50_000_000   # 500,000 USD
+# Keeper carve pinned to 0 in this suite: its subject
+# is LP/insurance claim mechanics with hand-computed
+# literals from before DECISIONS.md section 14; the
+# decided default carve (5% of the LP slice) and the
+# keeper bucket/bounty/claim are covered with defaults
+# in test_recentre_keeper.py.
 TERMS = dict(cl_base_cents=EUR_CENTS, cl_quote_cents=USD_CENTS,
              cl_range_bps=10, ss_base_cents=EUR_CENTS,
-             ss_quote_cents=USD_CENTS, ss_amplification=100)
+             ss_quote_cents=USD_CENTS, ss_amplification=100,
+             recentre_keeper_carve_percent=0)
 DEPOSIT = (1_000_000, 1_080_100)   # 10,000 EUR + ~equal USD value
 
 
@@ -640,11 +647,19 @@ class BoundAmmClaimsTest(unittest.TestCase):
             "EUR": {"lp_paid": 4, "lp_outstanding": 403,
                     "insurance_paid": 0,
                     "insurance_outstanding": 102,
-                    "protocol_outstanding": 0},
+                    "protocol_outstanding": 0,
+                    "recentre_keeper_allocation": 0,
+                    "recentre_keeper_bucket": 0,
+                    "recentre_keeper_claimable": 0,
+                    "recentre_keeper_paid": 0},
             "USD": {"lp_paid": 4, "lp_outstanding": 428,
                     "insurance_paid": 0,
                     "insurance_outstanding": 108,
-                    "protocol_outstanding": 0}})
+                    "protocol_outstanding": 0,
+                    "recentre_keeper_allocation": 0,
+                    "recentre_keeper_bucket": 0,
+                    "recentre_keeper_claimable": 0,
+                    "recentre_keeper_paid": 0}})
         self.assertEqual(pool.lp_claimable("bob"),
                          {"EUR": 0, "USD": 0})
         self.assertEqual(pool.lp_claimable("alice"),

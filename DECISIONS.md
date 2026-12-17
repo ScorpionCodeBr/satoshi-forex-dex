@@ -1351,3 +1351,199 @@ increment 21/21 with 2 sats of dust; late depositor
 23; pre-pool bucket 44 swept collectively while the
 holder's 44 and 1 dust sat stay). Emulation only: no
 token, no deployment, no real funds.
+
+## 14. Who pays the re-centring keeper: the LP,
+through a pre-funded bucket carved from the LP slice
+
+Decided 2026-12-16 by the internal council (risk, LP
+economics, implementation/adversarial seats,
+unanimous). This closes the open item named in
+sections 8, 10 and 11 and in DECISIONS_PENDING.md
+("who pays that keeper is likewise still open"). It
+does not decide who triggers the insurance claim in
+production, cadence enforcement, or identity
+authentication; those remain open below. Reversible
+by a later council with measurement; genesis terms
+make the parameters per-pool.
+
+**Decision.** The LP pays, because the LP is the
+beneficiary: a stale centre leaks loss-versus-
+rebalancing against the LP margin (section 11), the
+insurance slice covers the holder peg, not LP loss,
+and the protocol slice stays 0 under the section 8
+gate. The mechanism is a pre-funded recentre-keeper
+bucket carved from the LP slice of swap fees at
+accrual time. A bounty is paid only on a due
+re-centring, to the keeper recorded at that
+re-centring, capped per event; the excess stays in
+the bucket as breaker reserve. Pre-funding is the
+point: during a breaker swap fees are zero, so
+pay-as-you-go from recent fees would fail exactly
+when liveness matters most -- the stress-tier
+re-centring that reopens the pool (section 10).
+Nothing already accrued to LPs is touched
+retroactively; the carve applies at accrual, before
+the LP fee-per-share accumulator, so LP claimable is
+net of the carve from the first swap.
+
+**Terms and mechanism.** Two genesis terms are
+journaled at pool open: the keeper carve percent of
+the LP slice (default 5) and the bounty cap in quote
+cents (default 200). A legacy genesis without these
+terms means carve 0 forever for that pool, and legacy
+re-centring entries load with keeper None and payout
+0; only the exact legacy shapes load without the new
+fields. The carve uses cumulative-floor discipline
+like `split_fee_amount`: each swap credits the bucket
+the increment of floor(cumulative LP allocation x
+carve percent / 100) in the fee currency, so rounding
+is exact and replay-recomputable and the carve can
+never exceed the LP slice that funded it. The bounty
+is min(bucket value at the newly booked centre rate,
+cap), allocated pro-rata across the bucket currencies
+with floor cents, the remainder staying in the
+bucket; a bucket worth at most the cap pays whole,
+exactly. The bounty is credited to that keeper_id's
+claimable bucket, per currency, in kind.
+`claim_recentre_keeper_fees(keeper_id)` mirrors
+`claim_lp_fees`: it pays the named bucket in kind,
+reduces fee balances exactly, refuses whole on a
+zero, unknown or malformed keeper, the caller
+receives nothing beyond the named bucket, and it is
+never breaker-gated. Conservation is exact per
+currency: keeper allocation == bucket + claimable +
+paid, and the overall fee-balance identity holds
+including dust, insurance, protocol and LP net.
+
+**Due gate.** Eligibility gates the payout only,
+never the re-centring itself: a non-due re-centring
+still applies, pays 0 and preserves the bucket.
+Eligibility is judged in `bound_amm` at re-centring
+time from journaled inputs -- the old centre, the
+booked round rate, centre age from the booking
+ledger's `booked_at`, the breaker flags of the centre
+booking and of this booking, and the swap fees
+accrued since the centre was booked, derived exactly
+from the journaled swaps (re-centring dust is not a
+swap fee and is excluded), valued in quote cents at
+the newly booked rate -- using `recentre_policy.judge`
+semantics: soft trigger, hard override, maximum age
+and breaker stress-tier re-centrings are due;
+minimum interval, fees-guard deferral, breaker hold
+and not-due pay 0. The keeper_id, due reason and
+judging inputs are journaled; replay re-judges and
+recomputes the payout, so a forged reason, judging
+input or payout fails load even if rechained, and a
+keeper identity forged in only one journal fails the
+composed mirror/slice check. The fees-guard keeper
+cost is the genesis bounty cap -- the most the
+re-centring can pay, a journaled term, never an
+invented caller-supplied price. `keeper_id` is
+optional (None pays no bounty, the legacy behaviour);
+a malformed value refuses whole before any mutation
+or journaling at the amm, bound and composed layers.
+Exposed through `bound_amm.recentre(...,
+keeper_id=None)` and `composed.recentre_pool(...,
+keeper_id=None)`, with the claim through bound and
+composed following the `claim_pool_lp_fees` pattern,
+journaled by mirror/slice so a bypass fails composed
+replay. The router deliberately does not expose it.
+
+**Measurement** (reproduced in `simulate.py` with
+literal asserts; council base scenario: TVL
+US$ 1,000,000, swap fees US$ 35,000/yr):
+
+| Figure | Value |
+|---|---|
+| LP slice (80%) | US$ 28,000/yr = 2.80% APR |
+| Insurance slice (20%) | US$ 7,000/yr, timeline unchanged 2.17y |
+| Carve 5% of LP slice = 4% of fees | bucket US$ 1,400/yr |
+| LP net | US$ 26,600/yr = 2.66% APR |
+| Re-centrings at 8% vol | 949/yr (section 11: 2.6/day) |
+| Bucket per re-centring | about US$ 1.48, cap US$ 2.00 |
+| Keeper cost US$ 0.10 / US$ 1 / US$ 5 | US$ 94.90 / 949 / 4,745 a yr: covered, covered, NOT covered |
+| US$ 5 scenario | 13.6% of all swap fees; no slice pays it |
+| 15% vol (7.8/day cadence) | 3,042/yr, bucket about US$ 0.46/re-centring |
+| US$ 10k TVL, same fee rate | fees US$ 350/yr, bucket US$ 14/yr |
+
+**Dissents and rejected alternatives.** Paying from
+the insurance slice was rejected as wrong-way money:
+the US$ 1-5 cost scenarios are 13.6-67.8% of that
+slice and would delay the fund target to subsidize
+LP margin. Reopening the protocol slice was rejected:
+the section 8 gate (a named budget of roughly
+US$ 50k/yr) is not met, and a nonzero protocol
+percent would also alter the unallocated mint/redeem
+split that shares `split_fee_amount`. Unpaid service
+or a roll-keeper cross-subsidy was rejected: there is
+no transfer mechanism between sats and cents
+(section 12), and breaker availability cannot depend
+on goodwill. The LP seat's fixed bounty with a
+payable debt, and a 3x hard/breaker multiplier, were
+rejected: an unbounded-ish LP liability where the
+bucket already bounds the total. The implementation
+seat's volatility-scaled carve was deferred to review;
+the genesis term already allows per-pool variation.
+The risk seat's soft-trigger reserve floor of 10x the
+cap was not adopted; the cap-retained excess is the
+reserve instead, with the floor noted as a reopening
+candidate if breaker bounties starve.
+
+**Reopening gates.** Measured re-centring cost above
+the cap, or the bucket empty in more than 10% of
+hard/breaker events at US$ 250k TVL over a six-month
+review: raise the carve or cap, or reopen the
+protocol slice with a named budget -- never raid the
+insurance slice. Measured cost at or below US$ 0.10
+with the bucket accumulating more than a year of caps:
+cut the carve. When the fund reaches the 5% target
+and the split reopens toward 100/0/0, the carve
+survives inside the LP slice; confirm that explicitly
+then. Keeper concentration above 80% with delay
+evidence: redesign.
+
+**Honest limits.** Keeper identity is a caller
+assertion, not authenticated; authentication awaits
+the rollup, the same open item as the roll keeper, so
+a keeper identity forged consistently in every journal
+cannot be distinguished from a real one. At launch or
+near-zero fees the bucket is empty, the payout is 0
+and LP self-service is the fallback: re-centring
+frequency is vol-driven, not TVL-driven, and at
+US$ 10k TVL no fee formula pays. Who triggers the
+insurance claim in production remains open, a separate
+item. Claim authorization and cadence for the keeper
+claim are unspecified beyond the named-bucket whole
+claim. Cadence enforcement remains undecided: the due
+judgement binds only the payout, and a non-due
+re-centring still applies. The fees guard is judged
+against the cap, not a measured keeper cost, because
+no measured cost exists yet; the reopening gates above
+are where a measured cost enters.
+
+**Implemented with the decision.** `amm.py` (genesis
+terms, cumulative carve at accrual, bucket/claimable/
+paid accounting, bounty at re-centring, whole-bucket
+claim, legacy genesis and re-centring shapes, replay
+recompute), `bound_amm.py` (due judging from journaled
+inputs, judging-input journaling, re-judging replay,
+claim mirror), `composed.py` (keeper on
+`pool_recentre`, terms on `pool_open`,
+`pool_claim_recentre_keeper_fees` by slice, bypass
+fails replay; router not exposed),
+`recentre_policy.py` (header: the payout gate is the
+judge's one binding use), the measurement in
+`simulate.py` with literal asserts, and hand-computed
+tests in `prototype/tests/test_recentre_keeper.py`
+(carve 39/40 cents on the two 2,000,000-cent swaps,
+cap-binding pro-rata 25/24 of a 79-cent bucket at
+rate 1 and 16/16 at rate 2, cumulative rounding
+0/0/1/1/1/2, every due reason paying and every
+not-due reason paying 0 while applying, forged
+reason/input/payout/keeper failing rechained replay,
+legacy journals loading unchanged, composed bypass
+failing load). Existing claim suites pin the carve to
+0 in their fixtures so their hand-computed claim
+literals keep testing claim mechanics; the default
+carve is covered by the new suite. Emulation only: no
+token, no deployment, no real funds.

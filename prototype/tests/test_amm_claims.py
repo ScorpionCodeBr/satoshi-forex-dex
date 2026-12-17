@@ -30,12 +30,19 @@ import amm  # noqa: E402
 
 
 def pool(holder="alice"):
+    # Keeper carve pinned to 0 in this suite: its
+    # subject is LP/insurance claim mechanics with
+    # hand-computed literals from before DECISIONS.md
+    # section 14; the decided default carve (5% of the
+    # LP slice) and the keeper bucket/bounty/claim are
+    # covered with defaults in test_recentre_keeper.py.
     return amm.HybridAmm(
         "EUR", "USD", oracle_rate_num=1, oracle_rate_den=1,
         cl_base_cents=10_000_000, cl_quote_cents=10_000_000,
         cl_range_bps=100, ss_base_cents=10_000_000,
         ss_quote_cents=10_000_000, ss_amplification=100,
-        genesis_lp_holder=holder)
+        genesis_lp_holder=holder,
+        recentre_keeper_carve_percent=0)
 
 
 def two_holder_pool():
@@ -502,11 +509,19 @@ class AmmInsuranceClaimsTest(unittest.TestCase):
             "EUR": {"lp_paid": 0, "lp_outstanding": 800,
                     "insurance_paid": 200,
                     "insurance_outstanding": 0,
-                    "protocol_outstanding": 0},
+                    "protocol_outstanding": 0,
+                    "recentre_keeper_allocation": 0,
+                    "recentre_keeper_bucket": 0,
+                    "recentre_keeper_claimable": 0,
+                    "recentre_keeper_paid": 0},
             "USD": {"lp_paid": 0, "lp_outstanding": 799,
                     "insurance_paid": 200,
                     "insurance_outstanding": 0,
-                    "protocol_outstanding": 0}})
+                    "protocol_outstanding": 0,
+                    "recentre_keeper_allocation": 0,
+                    "recentre_keeper_bucket": 0,
+                    "recentre_keeper_claimable": 0,
+                    "recentre_keeper_paid": 0}})
         entry = state.journal[-1]
         self.assertEqual(entry["kind"],
                          "claim_insurance_fees")

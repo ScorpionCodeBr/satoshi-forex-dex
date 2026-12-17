@@ -2576,6 +2576,66 @@ sats). The payout math is scale-invariant (verified in
   genesis strands 23, pre-pool bucket 44) pass, the
   full prototype suite passes (626 tests), and
   `simulate.py` exits 0.
+- Phase 2 re-centring keeper pay decided and
+  implemented (2026-12-16): the council decided
+  (DECISIONS.md section 14, unanimous) that the LP
+  pays the re-centring keeper, because the LP is the
+  beneficiary (stale centre leaks LVR against LP
+  margin; insurance covers the holder peg, not LP
+  loss; protocol slice stays 0 under the section 8
+  gate), through a pre-funded bucket carved from the
+  LP slice of swap fees at accrual -- genesis terms
+  journaled at pool open, default carve 5% of the LP
+  slice (= 4% of swap fees) and bounty cap 200 quote
+  cents; legacy genesis means carve 0 forever, legacy
+  re-centring entries load with keeper None, payout 0.
+  Base scenario (US$ 1M TVL, US$ 35k swap fees/yr):
+  bucket US$ 1,400/yr, about US$ 1.48 per re-centring
+  at 949/yr, LP APR 2.80% -> 2.66%, insurance
+  timeline unchanged at 2.17y; keeper cost
+  US$ 0.10/1 per re-centring is covered, US$ 5
+  (US$ 4,745/yr, 13.6% of fees) is not and no slice
+  pays it; at 15% vol the bucket is about US$ 0.46
+  per re-centring. The bounty is min(bucket value at
+  the newly booked centre rate, cap), pro-rata across
+  bucket currencies, floor cents, excess staying as
+  breaker reserve (swap fees are zero during a
+  breaker, so pay-as-you-go would fail exactly when
+  the stress re-centring that reopens the pool needs
+  paying); credited to the recorded keeper's claimable
+  bucket in kind and claimed whole via
+  `claim_recentre_keeper_fees`, never breaker-gated,
+  conservation exact per currency. Payout only on a
+  due re-centring judged in `bound_amm` from journaled
+  inputs (old centre, booked rate, centre age, breaker
+  flags, swap fees since booking derived from the
+  journal, fees guard against the cap) under section
+  11 judge semantics; a non-due re-centring still
+  applies, pays 0 and preserves the bucket -- cadence
+  enforcement itself remains undecided. Exposed
+  through bound and composed by mirror/slice (bypass
+  fails composed replay, forged reason/input/payout
+  fails rechained); the router deliberately does not
+  expose it. Rejected: insurance slice (wrong-way,
+  14-68% of it), protocol reopen (section 8 gate not
+  met), unpaid/roll-keeper cross-subsidy, fixed bounty
+  with payable debt and 3x multiplier, vol-scaled
+  carve (deferred), 10x-cap reserve floor (reopening
+  candidate). Honest limits: keeper identity is a
+  caller assertion awaiting rollup authentication,
+  launch/near-zero-fee bucket is empty so payout is 0
+  and LP self-service is the fallback, who triggers
+  the insurance claim in production remains open, and
+  keeper-claim authorization/cadence is unspecified.
+  Remaining: WP6 on-chain rolls at the 2026-12-22
+  maturity, cadence enforcement, insurance-claim
+  trigger and identity authentication. 32 new tests
+  (recentre_keeper, hand-computed literals: carve
+  39/40 cents, cap-binding pro-rata 25/24 and 16/16,
+  cumulative rounding 0/0/1/1/1/2, every due reason
+  paying and every not-due reason paying 0) pass, the
+  full prototype suite passes (658 tests), and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

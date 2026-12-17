@@ -525,10 +525,19 @@ um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
 0% hoje, então não existe mecanismo de claim); e quem
 dispara o claim do seguro em produção (cadência e
-pagamento do keeper, não especificados; a cadência
-de recentragem está decidida na seção 11 do
-DECISIONS.md, mas quem paga aquele keeper segue
-igualmente em aberto); e autenticar a identidade do keeper que executou agora
+pagamento do keeper desse claim, não especificados; a
+cadência de recentragem está decidida na seção 11 do
+DECISIONS.md e quem paga aquele keeper na seção 14 --
+o LP, por um bucket pré-financiado recortado da fatia
+do LP das fees de swap, bounty só numa recentragem
+devida, com teto por evento, o excesso guardado como
+reserva de breaker); e autenticar a identidade do
+keeper de recentragem agora registrada por
+recentragem e autorizar o claim desse keeper (a
+identidade é uma afirmação de quem chama,
+recentragens registradas sem uma não pagam bounty, e
+a autorização e a cadência desse claim também não
+estão especificadas); e autenticar a identidade do keeper que executou agora
 registrada por rolagem e autorizar o claim desse keeper
 (a identidade é uma afirmação de quem chama, rolagens
 registradas sem uma continuam não atribuídas e
@@ -595,11 +604,23 @@ a meia-largura, a idade do centro e o flag de booking
 durante breaker da própria pool; não registra nada em
 livro-razão e não barra o `recentre()`, porque a
 imposição da cadência não foi decidida).
-O que resta desse item é quem paga o keeper — ainda não
-especificado, nenhuma fonte de financiamento inventada,
-a divisão de fees 80/20/0 inalterada — e desde a seção
-10 esse pagamento também carrega a disponibilidade dos
-swaps durante breakers. A escada
+Quem paga aquele keeper agora também está decidido
+(DECISIONS.md seção 14, conselho interno 2026-12-16,
+unânime: o LP paga, por um bucket pré-financiado
+recortado no accrual da fatia do LP das fees de swap
+-- termos de gênesis, padrão 5% da fatia do LP e teto
+de bounty de 200 centavos da moeda de cotação -- pago
+só numa recentragem devida julgada na camada bound a
+partir de entradas registradas, o excesso ficando no
+bucket como reserva de breaker porque as fees de swap
+são zero durante um breaker; a divisão de fees 80/20/0
+está inalterada, o recorte fica dentro da fatia do LP
+e a linha do tempo do seguro não é tocada.
+Implementado em `amm.py`/`bound_amm.py`/`composed.py`
+com a medição em `simulate.py`). O que resta desse
+item é a própria imposição da cadência, autenticar a
+identidade do keeper e autorizar a cadência do claim
+do keeper. A escada
 de teto de oferta por moeda da Fase 4 (ROADMAP.md Fases
 3-4) agora também está desenhada e implementada
 localmente (`prototype/cap_ladder.py`) e ligada de
