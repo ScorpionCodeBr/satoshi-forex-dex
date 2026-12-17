@@ -56,25 +56,27 @@ class BucketGridTest(unittest.TestCase):
 
 class VaultPlanTest(unittest.TestCase):
     def test_plan_range_conservation_and_count(self):
+        # The whole pinned table since the cohort-tail council
+        # (docs/cohort-tail-council.md): one count for every
+        # entry, the band at its representatives, tails clamped.
         for p0 in (9_000_000, 50_000_000, 12_345_678, 7_777_777):
             plan = cohort.vault_cet_plan(p0, 10_000, 222_222)
-            self.assertTrue(270 <= len(plan) <= 285, len(plan))
-            self.assertLess(len(plan), 301)
-            buckets = [row["bucket"] for row in plan]
-            self.assertEqual(buckets, list(range(buckets[0],
-                                                 buckets[-1] + 1)))
+            self.assertEqual(len(plan), cohort.MAX_BUCKET + 1)
+            self.assertEqual([row["bucket"] for row in plan],
+                             list(range(cohort.MAX_BUCKET + 1)))
             for row in plan:
-                self.assertGreaterEqual(2 * row["price_cents"], p0)
-                self.assertLessEqual(row["price_cents"], 2 * p0)
                 self.assertEqual(row["user_sats"] + row["hp_sats"],
                                  222_222)
 
-    def test_no_cet_outside_the_range_as_today(self):
+    def test_tails_settle_at_the_clamp_not_the_refund(self):
         plan = cohort.vault_cet_plan(9_000_000, 10_000, 222_222)
-        buckets = {row["bucket"] for row in plan}
-        self.assertNotIn(cohort.bucket_for_price(4_000_000), buckets)
-        self.assertNotIn(cohort.bucket_for_price(19_000_000), buckets)
-
+        rows = {row["bucket"]: row for row in plan}
+        self.assertEqual(
+            rows[cohort.bucket_for_price(4_000_000)]["user_sats"],
+            222_222)
+        self.assertEqual(
+            rows[cohort.bucket_for_price(19_000_000)]["user_sats"],
+            55_556)
 
 class AnnouncementTest(unittest.TestCase):
     def test_valid_and_carries_no_vault(self):

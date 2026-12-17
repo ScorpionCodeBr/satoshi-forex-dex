@@ -60,8 +60,13 @@ def main():
     plans = {}
     for label, p0 in (("USD", 9_000_000), ("BRL", 50_000_000),
                       ("unaligned", 12_345_678)):
-        plans[label] = cohort.vault_cet_plan(p0, 10_000, 222_222)
-        print(f"  enumerated 50 bp buckets ({label:<9}) "
+        # Band rows only: this script is the A15 measurement, and
+        # the cohort-tail council later signed the whole table
+        # (scripts/cohort_tail_options.py recounts with tails).
+        plans[label] = [r for r in
+                        cohort.vault_cet_plan(p0, 10_000, 222_222)
+                        if cohort.in_band(r["price_cents"], p0)]
+        print(f"  enumerated 50 bp band ({label:<9}) "
               f"{len(plans[label])}  (buckets "
               f"{plans[label][0]['bucket']}.."
               f"{plans[label][-1]['bucket']})")

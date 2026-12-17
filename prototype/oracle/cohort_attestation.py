@@ -41,15 +41,29 @@
 # of its entry price -- [0.5x, 2.0x] at 2x, about 278 CETs per
 # tier against 301, and [P0/3, 2.0x] at 1.5x (slices B10/A15:
 # HP 2C, total 3C, about 359-360 CETs, measured in the tests) --
-# and a price outside that band completes no CET, exactly the
-# current no-CET-outside-the-range semantics and refund
-# fallback. No tail CETs are invented here; changing that would
-# change settlement economics and needs its own decision. The
-# band test is on the REPRESENTATIVE, as it always was: a true
-# price a hair inside the floor can fall in a bucket whose
-# representative is a hair outside it, and that bucket completes
-# no CET -- the same edge the 2x band has always had, stated
-# rather than papered over with a clamped tail row.
+# and -- since the cohort-tail council of 2026-12-17
+# (docs/cohort-tail-council.md) -- every other bucket of the
+# pinned table too, at the clamped split: below the floor the
+# whole total to the user, above the cap the cap split. The
+# band-only plan this replaces left an attested bucket outside
+# the band completing nothing, so the refund returned each side
+# its own collateral: half the 2x vault (two thirds at 1.5x)
+# riding on one bucket edge, a bribe worth the whole
+# counterparty share, in exactly the crash the vault exists
+# for. The council counted window-plus-aggregated-tails, a
+# coarse second event, digit decomposition and an extended
+# band against full enumeration with measured MuSig2 costs and
+# chose enumeration for v1.0: no new nonce, no reference price
+# a cohort can refuse in a volatile week, no second event to
+# reconcile, at 5,501 CETs a tier and about 19 CPU-seconds a
+# party a roll on the reference machine, with the coarse event
+# pre-designed as the successor if device or provider cost is
+# ever measured biting. The attested bucket is clamped to the
+# table (0..5500, one cent to 821,152,920,986 cents), so no
+# price can name a bucket no vault signed. The band test is
+# still on the REPRESENTATIVE: a bucket a hair outside the
+# floor now settles at the clamp, one grid step from its
+# neighbour, instead of falling off the refund cliff.
 #
 # Honest limits, stated not hidden:
 # - Cohorts standardize maturity: a vault must mature at an
@@ -74,6 +88,7 @@
 # Signet/test only. No mainnet keys, no real funds.
 
 import fcntl
+import functools
 import hashlib
 import json
 import math
@@ -108,6 +123,11 @@ LEVERAGE_CLASSES = ("2x", "1.5x")
 HP_LOCK_MULTIPLE = {"2x": 1, "1.5x": 2}
 FLOOR_DIVISOR = {"2x": 2, "1.5x": 3}
 CAP_MULTIPLE = 2
+# The pinned table of cohort.rs, buckets 0..=5500: every cohort
+# vault signs all of it, and the attested bucket is clamped to
+# it, so the table edge aggregates only prices past one cent /
+# 821,152,920,986 cents, at the clamped split.
+MAX_BUCKET = 5500
 
 ANNOUNCEMENT_FIELDS = {
     "version", "kind", "event_id", "currency", "maturity",
@@ -153,6 +173,15 @@ def bucket_for_price(price_cents):
     return k
 
 
+def attested_bucket_for_price(price_cents):
+    """The bucket an oracle attests for a price: the grid bucket
+    clamped to the pinned table. A price past the table top
+    attests MAX_BUCKET -- the aggregated upper tail of the
+    event -- never a bucket no vault could have signed."""
+    return min(MAX_BUCKET, bucket_for_price(price_cents))
+
+
+@functools.lru_cache(maxsize=None)
 def bucket_representative_cents(bucket):
     """Midpoint price a bucket settles at, round-half-up cents."""
     exact = bucket_boundary(bucket) * BUCKET_MIDPOINT
@@ -170,6 +199,11 @@ def bucket_message(event_id, currency, maturity, bucket):
         raise CohortError(f"unknown currency {currency!r}")
     _require_int("maturity", maturity, 1)
     _require_int("bucket", bucket, 0)
+    if bucket > MAX_BUCKET:
+        raise CohortError(
+            f"bucket {bucket} is past the pinned table "
+            f"(0..{MAX_BUCKET}); the attested bucket is clamped "
+            "to the table, so no message names it")
     hasher = hashlib.sha256()
     hasher.update(MESSAGE_DOMAIN)
     hasher.update(event_id.encode())
@@ -233,42 +267,52 @@ def in_band(representative_cents, p0_cents, leverage_class="2x"):
             and representative_cents <= CAP_MULTIPLE * p0_cents)
 
 
+def clamped_settle_sats(total_sats, mint_cents, representative_cents,
+                        p0_cents):
+    """The split one cohort CET pays: settle_sats at the
+    representative, which already clamps below the floor to the
+    whole total, and the cap split above 2*P0 -- the same clamp
+    the per-vault tail outcomes pay, so the two paths never
+    settle one crash two ways. Continuous at both edges to
+    within one grid step; the refund is no longer a settlement
+    outcome, only the silent-oracle exit."""
+    if representative_cents > CAP_MULTIPLE * p0_cents:
+        return settle_sats(total_sats, mint_cents, CAP_MULTIPLE * p0_cents)
+    return settle_sats(total_sats, mint_cents, representative_cents)
+
+
 def vault_cet_plan(p0_cents, mint_cents, total_sats,
                    leverage_class="2x"):
     """Every CET a vault pre-signs against a cohort event.
 
-    Buckets whose representative lies in the class band of the
-    entry price ([0.5x, 2.0x] at 2x, [P0/3, 2.0x] at 1.5x);
-    outside that band no CET exists, as today, and no tail row
-    is invented at either edge. The plan is a pure function of
-    the vault's own terms -- the oracle never sees it, which is
-    the point. `total_sats` stays a parameter because the
-    original 2x callers pass it; cohort_plan_for_terms is the
-    path that derives it from the class, and
-    verify_vault_cet_plan refuses a plan whose total is not the
-    class total."""
+    All MAX_BUCKET+1 buckets of the pinned table, in order: the
+    class band at its representatives exactly as before, the
+    tails at the clamped split (docs/cohort-tail-council.md).
+    The count no longer moves with entry price or class; the
+    splits do. The plan is a pure function of the vault's own
+    terms -- the oracle never sees it, which is the point. A
+    vault whose cap reaches past the table refuses, as cohort.rs
+    does, rather than signing a cap the grid cannot name.
+    `total_sats` stays a parameter because the original 2x
+    callers pass it; cohort_plan_for_terms is the path that
+    derives it from the class, and verify_vault_cet_plan refuses
+    a plan whose total is not the class total."""
     _require_int("p0_cents", p0_cents, 1)
     _require_int("mint_cents", mint_cents, 1)
     _require_int("total_sats", total_sats, 0)
     require_leverage_class(leverage_class)
-    divisor = FLOOR_DIVISOR[leverage_class]
+    if bucket_representative_cents(MAX_BUCKET) <= CAP_MULTIPLE * p0_cents:
+        raise CohortError(
+            "vault cap reaches past the pinned cohort table; "
+            "refusing rather than signing a cap the grid cannot name")
     plan = []
-    # Seed two buckets below the floor bucket: the representative
-    # is a rounded midpoint, so completeness must not depend on
-    # the seed bucket being the first in-band one by luck.
-    k = max(0, bucket_for_price(max(1, p0_cents // divisor)) - 2)
-    while True:
+    for k in range(MAX_BUCKET + 1):
         rep = bucket_representative_cents(k)
-        if rep > CAP_MULTIPLE * p0_cents and plan:
-            break
-        if in_band(rep, p0_cents, leverage_class):
-            user, hp = settle_sats(total_sats, mint_cents, rep)
-            assert user + hp == total_sats
-            plan.append({"bucket": k, "price_cents": rep,
-                         "user_sats": user, "hp_sats": hp})
-        k += 1
-        if rep > CAP_MULTIPLE * p0_cents and not plan:
-            break  # degenerate entry: no representative in band
+        user, hp = clamped_settle_sats(total_sats, mint_cents, rep,
+                                       p0_cents)
+        assert user + hp == total_sats
+        plan.append({"bucket": k, "price_cents": rep,
+                     "user_sats": user, "hp_sats": hp})
     return plan
 
 
@@ -290,13 +334,12 @@ def verify_vault_cet_plan(plan, p0_cents, mint_cents,
     """Failure strings; empty = the exact class plan.
 
     Independent of the producer's scan: it re-derives the class
-    total, judges every row's shape, representative, band and
-    split from first principles, and proves completeness from
-    the edges -- buckets are consecutive, and the neighbour on
-    each side is out of band, so no in-band bucket is missing
-    and no tail row rode in. A 1.5x plan built on the 2x band
-    (the cushion silently uncovered) fails the lower edge; one
-    built on a 2C total fails conservation against 3C."""
+    total, judges every row's shape, representative and clamped
+    split from first principles, and proves completeness against
+    the table itself -- the buckets are exactly 0..MAX_BUCKET,
+    so a band-only plan (the refund cliff), a missing tail, or a
+    tail row paying anything but the clamp all refuse. A 1.5x
+    plan built on a 2C total fails conservation against 3C."""
     failures = []
     try:
         terms = class_terms(p0_cents, mint_cents, leverage_class)
@@ -316,39 +359,25 @@ def verify_vault_cet_plan(plan, p0_cents, mint_cents,
             continue
         k = row["bucket"]
         buckets.append(k)
-        if k < 0 or row["price_cents"] \
-                != bucket_representative_cents(max(0, k)):
+        if k < 0 or k > MAX_BUCKET or row["price_cents"] \
+                != bucket_representative_cents(max(0, min(k, MAX_BUCKET))):
             failures.append(f"bucket {k}: price is not its "
-                            "representative")
+                            "representative in the pinned table")
             continue
-        if not in_band(row["price_cents"], p0_cents, leverage_class):
-            failures.append(f"bucket {k}: representative "
-                            f"{row['price_cents']} is outside the "
-                            f"{leverage_class} band; no tail CETs")
         if row["user_sats"] + row["hp_sats"] != total:
             failures.append(f"bucket {k}: shares do not conserve "
                             f"the {leverage_class} total {total}")
-        if (row["user_sats"], row["hp_sats"]) != settle_sats(
-                total, mint_cents, row["price_cents"]):
-            failures.append(f"bucket {k}: split is not the "
+        if (row["user_sats"], row["hp_sats"]) != clamped_settle_sats(
+                total, mint_cents, row["price_cents"], p0_cents):
+            failures.append(f"bucket {k}: split is not the clamped "
                             "settlement split at its representative")
         if row["user_sats"] < 0 or row["hp_sats"] < 0:
             failures.append(f"bucket {k}: negative share")
-    if not buckets or buckets != list(
-            range(min(buckets), max(buckets) + 1)):
-        failures.append("buckets are not consecutive and ascending")
-    if buckets and not failures:
-        low, high = buckets[0], buckets[-1]
-        if low > 0 and in_band(bucket_representative_cents(low - 1),
-                               p0_cents, leverage_class):
-            failures.append(
-                f"bucket {low - 1} is in the {leverage_class} band "
-                "and missing; the plan leaves part of its floor "
-                "uncovered")
-        if in_band(bucket_representative_cents(high + 1), p0_cents,
-                   leverage_class):
-            failures.append(f"bucket {high + 1} is in band and "
-                            "missing at the cap")
+    if buckets != list(range(MAX_BUCKET + 1)):
+        failures.append(
+            f"buckets are not the whole pinned table 0..{MAX_BUCKET}; "
+            "a missing bucket is a price that completes nothing "
+            "and falls to the refund")
     return failures
 
 
@@ -532,7 +561,7 @@ def attest(ann, oracle_secret, nonce_secret, *, price_cents,
     failures = verify_announcement(ann)
     if failures:
         raise CohortError(f"unusable announcement: {failures}")
-    bucket = bucket_for_price(price_cents)
+    bucket = attested_bucket_for_price(price_cents)
     x, oracle_pk = dlc._even_secret(oracle_secret)
     k, nonce_pk = dlc._even_secret(nonce_secret)
     if oracle_pk.hex() != ann["oracle_pubkey"]:

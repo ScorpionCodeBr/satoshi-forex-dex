@@ -5,9 +5,11 @@
 //! What was missing: `crate::tx` pre-signs the fixed 301-step
 //! per-vault grid, and every shape, encoding and verifier there
 //! assumes 301. A cohort plan is not 301 of anything -- measured
-//! on the pinned table it is 277-278 CETs per tier at 2x and
-//! 359-360 at 1.5x on the prototype vaults, moving with entry
-//! price and class -- so this module is the cohort twin of the
+//! on the pinned table it was 277-278 CETs per tier at 2x and
+//! 359-360 at 1.5x, moving with entry price and class, and since
+//! the cohort-tail council (`docs/cohort-tail-council.md`) it is
+//! the whole table, 5,501 CETs a tier with both tails clamped --
+//! so this module is the cohort twin of the
 //! oracle-set flow, variable-length throughout:
 //!
 //! * [`CohortSet`]: the two pinned threshold-tier announcements
@@ -42,7 +44,7 @@
 //!   [`verify_completed_cohort_cet`]) that re-derive the plan,
 //!   points, transactions and fees from the terms and the pinned
 //!   cohort set and trust nothing in the received set: truncated
-//!   or extended sets, out-of-band, duplicated or mis-ordered
+//!   or extended sets, off-table, duplicated or mis-ordered
 //!   buckets, tampered payouts, a point from another event,
 //!   currency, maturity or tier, and invalid signatures are all
 //!   refused by name.
@@ -52,7 +54,7 @@
 //!   CET count is carried explicitly and must equal the
 //!   re-derived plan length, the buffer must be the exact length
 //!   that plan implies, and each pre-signed record names its
-//!   bucket so a stored out-of-band, duplicated or re-ordered
+//!   bucket so a stored off-table, duplicated or re-ordered
 //!   record refuses at load. Payouts, points and transactions are
 //!   not stored at all -- they are rebuilt, so a tampered payout
 //!   is unrepresentable in the blob (the in-memory gate refuses
@@ -375,7 +377,7 @@ impl CohortPresignedSetup {
     }
 
     /// The pre-signed CET for an attested bucket, `None` when the
-    /// bucket is outside this vault's band (no CET exists there,
+    /// bucket is outside the pinned table (no CET exists there,
     /// by design -- the refund timelock is the exit).
     pub fn cet(&self, tier: OracleTier, bucket: u32) -> Option<&PresignedCohortCet> {
         self.tier(tier).iter().find(|c| c.cet.bucket == bucket)
@@ -1075,7 +1077,7 @@ pub fn presign_cohort_setup(
 /// at all. The plan, points, transactions and fees are re-derived
 /// from the terms and the pinned set; the received grids must
 /// hold exactly that plan in each tier, in order, no bucket
-/// outside the band, duplicated or missing, each payout, fee,
+/// off the table, duplicated or missing, each payout, fee,
 /// point and transaction equal to the re-derivation, and every
 /// adaptor signature valid under the tweaked aggregate key. A
 /// normal grid presented as stress (or a grid signed against
@@ -1088,6 +1090,55 @@ pub fn verify_presigned_cohort_cets(
     terms: &VaultTerms,
     parameters: &CohortSetupParameters,
 ) -> Result<(), TxError> {
+    // Fail fast on shape before rebuilding 11,002 adaptor points,
+    // transactions and sighashes: a truncated, off-table,
+    // duplicated, re-ordered or mis-paid grid refuses on the plan
+    // alone, with the same names the full gate below uses. The
+    // honest path still re-derives and verifies everything.
+    let rows = plan(terms)?;
+    for (tier, grid) in [("normal", normal), ("stress", stress)] {
+        if grid.len() != rows.len() {
+            return Err(TxError::InvalidTransaction(format!(
+                "{tier} cohort grid holds {} CETs, this vault's plan needs {} \
+                 (truncated and extended sets are both refused)",
+                grid.len(),
+                rows.len()
+            )));
+        }
+        let table: HashSet<u32> = rows.iter().map(|r| r.bucket).collect();
+        let mut seen = HashSet::new();
+        for (i, (cet, row)) in grid.iter().zip(rows.iter()).enumerate() {
+            if !table.contains(&cet.cet.bucket) {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{tier} cohort grid carries bucket {}, outside this \
+                     vault's whole-table plan; no CET exists there",
+                    cet.cet.bucket
+                )));
+            }
+            if !seen.insert(cet.cet.bucket) {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{tier} cohort grid carries bucket {} twice",
+                    cet.cet.bucket
+                )));
+            }
+            if cet.cet.bucket != row.bucket {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{tier} cohort grid position {i} carries bucket {}, the \
+                     plan order needs bucket {}",
+                    cet.cet.bucket, row.bucket
+                )));
+            }
+            if cet.cet != *row {
+                return Err(TxError::InvalidTransaction(format!(
+                    "{tier} cohort CET at bucket {} carries payout {} / {} sats \
+                     at {} cents, the plan row is {} / {} sats at {} cents",
+                    cet.cet.bucket, cet.cet.user_sats, cet.cet.hp_sats,
+                    cet.cet.price_cents, row.user_sats, row.hp_sats,
+                    row.price_cents
+                )));
+            }
+        }
+    }
     let (funding_txout, normal_inputs, stress_inputs) = setup_inputs(set, terms, parameters)?;
     check_funding_txout_is_vaults(terms, &funding_txout)?;
     let (user_pk, hp_pk) = terms_party_keys(terms)?;
@@ -1111,7 +1162,7 @@ pub fn verify_presigned_cohort_cets(
             if !band.contains(&cet.cet.bucket) {
                 return Err(TxError::InvalidTransaction(format!(
                     "{tier} cohort grid carries bucket {}, outside this \
-                     vault's class band; no CET exists there",
+                     vault's whole-table plan; no CET exists there",
                     cet.cet.bucket
                 )));
             }
@@ -1461,7 +1512,7 @@ pub fn encode_cohort_presigned_setup(
 
 /// Decode a stored cohort setup for this vault and pinned set.
 /// Everything re-derivable is rebuilt; each stored record must
-/// name the bucket the plan order needs (an out-of-band,
+/// name the bucket the plan order needs (an off-table,
 /// duplicated or re-ordered record refuses by bucket, before any
 /// signature is looked at), and the result is returned only after
 /// the secret-free gates accept both grids and the refund.
@@ -1502,6 +1553,39 @@ pub fn decode_cohort_presigned_setup(
             bytes[at + 56..at + 64].try_into().expect("fee share slice"),
         ),
     };
+    // The stored bucket names refuse on the plan alone, before
+    // the whole-table rebuild below (same names, fail fast).
+    {
+        let rows = plan(terms)?;
+        let table: HashSet<u32> = rows.iter().map(|r| r.bucket).collect();
+        for (t, tier) in ["normal", "stress"].into_iter().enumerate() {
+            let mut seen = HashSet::new();
+            for (i, row) in rows.iter().enumerate() {
+                let start = SETUP_HEADER_LEN + (t * plan_len + i) * (4 + 65);
+                let bucket = u32::from_be_bytes(
+                    bytes[start..start + 4].try_into().expect("bucket slice"),
+                );
+                if !table.contains(&bucket) {
+                    return Err(TxError::InvalidTransaction(format!(
+                        "stored {tier} cohort record {i} names bucket {bucket}, \
+                         outside this vault's whole-table plan"
+                    )));
+                }
+                if !seen.insert(bucket) {
+                    return Err(TxError::InvalidTransaction(format!(
+                        "stored {tier} cohort records name bucket {bucket} twice"
+                    )));
+                }
+                if bucket != row.bucket {
+                    return Err(TxError::InvalidTransaction(format!(
+                        "stored {tier} cohort record {i} names bucket {bucket}, \
+                         the plan order needs bucket {}",
+                        row.bucket
+                    )));
+                }
+            }
+        }
+    }
     let (funding_txout, normal_inputs, stress_inputs) = setup_inputs(set, terms, &parameters)?;
     let mut grids = Vec::new();
     for (t, (tier, inputs)) in [("normal", normal_inputs), ("stress", stress_inputs)]
@@ -1518,7 +1602,7 @@ pub fn decode_cohort_presigned_setup(
             if !band.contains(&bucket) {
                 return Err(TxError::InvalidTransaction(format!(
                     "stored {tier} cohort record {i} names bucket {bucket}, \
-                     outside this vault's class band"
+                     outside this vault's whole-table plan"
                 )));
             }
             if !seen.insert(bucket) {
@@ -1600,7 +1684,7 @@ pub fn complete_cohort_cet(
         .find(|i| i.cet.bucket == presigned.cet.bucket)
         .ok_or_else(|| {
             TxError::InvalidTransaction(format!(
-                "bucket {} is outside this vault's class band; no cohort \
+                "bucket {} is outside this vault's whole-table plan; no cohort \
                  CET exists there and the refund timelock is the exit",
                 presigned.cet.bucket
             ))
@@ -1697,7 +1781,7 @@ pub fn verify_completed_cohort_cet(
         .find(|i| i.cet.bucket == bucket)
         .ok_or_else(|| {
             TxError::InvalidTransaction(format!(
-                "bucket {bucket} is outside this vault's class band; no cohort CET exists there"
+                "bucket {bucket} is outside this vault's whole-table plan; no cohort CET exists there"
             ))
         })?;
     if input.fee_sats == 0 {
@@ -1949,8 +2033,8 @@ mod tests {
         let (hp_session, hp_nonces) =
             begin_cohort_signing(RollParty::Hp, &secret(2), &set, &terms, &params, [22u8; 32])
                 .unwrap();
-        assert_eq!(user_nonces.normal.len(), 278);
-        assert_eq!(user_nonces.stress.len(), 278);
+        assert_eq!(user_nonces.normal.len(), 5_501);
+        assert_eq!(user_nonces.stress.len(), 5_501);
 
         // Round 1 and 2 cross as bytes, bound to vault/set/role.
         let user_nonces = decode_cohort_pubnonces(
@@ -1961,7 +2045,7 @@ mod tests {
         )
         .unwrap();
         let hp_bytes = encode_cohort_pubnonces(RollParty::Hp, &terms, &set, &hp_nonces).unwrap();
-        assert_eq!(hp_bytes.len(), 74 + 1 + (2 * 278 + 1) * 66);
+        assert_eq!(hp_bytes.len(), 74 + 1 + (2 * 5_501 + 1) * 66);
         assert!(decode_cohort_pubnonces(&hp_bytes, RollParty::User, &terms, &set).is_err());
         let hp_nonces = decode_cohort_pubnonces(&hp_bytes, RollParty::Hp, &terms, &set).unwrap();
 
@@ -2009,7 +2093,7 @@ mod tests {
             setup.normal[0].adaptor_sig.to_bytes(),
             setup_2x().normal[0].adaptor_sig.to_bytes()
         );
-        assert_eq!((setup.normal.len(), setup.stress.len()), (278, 278));
+        assert_eq!((setup.normal.len(), setup.stress.len()), (5_501, 5_501));
         // Tier locktimes: stress at maturity, normal an hour later.
         assert_eq!(
             setup.stress[0].tx.lock_time.to_consensus_u32(),
@@ -2024,13 +2108,17 @@ mod tests {
             assert_eq!(outputs + cet.fee_sats, terms.total_sats());
             assert_eq!(cet.cet.user_sats + cet.cet.hp_sats, 222_222);
         }
-        // Floor bucket: HP row 1,028 covers fee+dust, two outputs.
-        assert_eq!(setup.normal[0].cet.bucket, 3072);
-        assert_eq!(setup.normal[0].tx.output.len(), 2);
+        // Band floor bucket: HP row 1,028 covers fee+dust, two
+        // outputs. The tail below it is single-output: the whole
+        // total to the user minus the agreed fee.
+        assert_eq!(setup.normal[3072].cet.bucket, 3072);
+        assert_eq!(setup.normal[3072].tx.output.len(), 2);
+        assert_eq!(setup.normal[3026].tx.output.len(), 1);
+        assert_eq!(setup.normal[3026].tx.output[0].value.to_sat(), 222_222 - 200);
 
         // Storage roundtrip, exact length, signatures intact.
         let blob = encode_cohort_presigned_setup(&setup, &terms, &set).unwrap();
-        assert_eq!(blob.len(), 138 + 2 * 278 * 69 + 64);
+        assert_eq!(blob.len(), 138 + 2 * 5_501 * 69 + 64);
         let loaded = decode_cohort_presigned_setup(&blob, &terms, &set).unwrap();
         assert_eq!(loaded.stress[100].cet, setup.stress[100].cet);
         assert_eq!(
@@ -2088,12 +2176,12 @@ mod tests {
         };
         let mut truncated = good.normal.clone();
         truncated.pop();
-        assert!(check(&truncated, &good.stress).contains("277 CETs"));
+        assert!(check(&truncated, &good.stress).contains("5500 CETs"));
         let mut extended = good.normal.clone();
         extended.push(good.normal.last().unwrap().clone());
-        assert!(check(&extended, &good.stress).contains("279 CETs"));
+        assert!(check(&extended, &good.stress).contains("5502 CETs"));
         let mut outside = good.normal.clone();
-        outside[0].cet.bucket = 3071; // one below the band
+        outside[0].cet.bucket = 5501; // one past the pinned table
         assert!(check(&outside, &good.stress).contains("outside"));
         let mut duplicated = good.normal.clone();
         duplicated[1] = duplicated[0].clone();
@@ -2170,15 +2258,15 @@ mod tests {
         let mut version = blob.clone();
         version[4] = 2;
         assert!(err(&version).contains("version"));
-        // Records: out of band, duplicated, re-ordered.
+        // Records: off the table, duplicated, re-ordered.
         let mut outside = blob.clone();
-        outside[138..142].copy_from_slice(&3071u32.to_be_bytes());
+        outside[138..142].copy_from_slice(&5501u32.to_be_bytes());
         assert!(err(&outside).contains("outside"));
         let mut duplicated = blob.clone();
-        duplicated[138 + 69..138 + 69 + 4].copy_from_slice(&3072u32.to_be_bytes());
+        duplicated[138 + 69..138 + 69 + 4].copy_from_slice(&0u32.to_be_bytes());
         assert!(err(&duplicated).contains("twice"));
         let mut reordered = blob.clone();
-        reordered[138..142].copy_from_slice(&3073u32.to_be_bytes());
+        reordered[138..142].copy_from_slice(&1u32.to_be_bytes());
         assert!(err(&reordered).contains("plan order"));
         // A flipped signature byte and a tampered header fee.
         let mut sig = blob.clone();
@@ -2227,7 +2315,7 @@ mod tests {
         assert!(encode_cohort_pubnonces(RollParty::Hp, &terms, &set, &short)
             .unwrap_err()
             .to_string()
-            .contains("277"));
+            .contains("5500"));
         // Copied own nonce: the session itself refuses.
         let mut copied = hp_nonces;
         copied.refund = own.refund;
@@ -2271,13 +2359,13 @@ mod tests {
             [66u8; 32],
         )
         .unwrap();
-        assert_eq!((setup.normal.len(), setup.stress.len()), (360, 360));
+        assert_eq!((setup.normal.len(), setup.stress.len()), (5_501, 5_501));
         assert_eq!(terms.total_sats(), 333_333);
         // Floor bucket 2990: HP row 374 sats does not cover the
         // 200 fee plus dust, so the CET is single-output and the
         // effective fee is the 374 itself -- the user row stays
         // exact, outputs plus fee conserve 3C.
-        let floor = &setup.stress[0];
+        let floor = &setup.stress[2990];
         assert_eq!(floor.cet.bucket, 2990);
         assert_eq!(floor.tx.output.len(), 1);
         assert_eq!(floor.fee_sats, 374);
@@ -2291,7 +2379,7 @@ mod tests {
         assert_eq!(setup.refund.output[1].value.to_sat(), 222_222 - 100);
 
         let blob = encode_cohort_presigned_setup(&setup, &terms, &set).unwrap();
-        assert_eq!(blob.len(), 138 + 2 * 360 * 69 + 64);
+        assert_eq!(blob.len(), 138 + 2 * 5_501 * 69 + 64);
         let loaded = decode_cohort_presigned_setup(&blob, &terms, &set).unwrap();
 
         // Settle inside the cushion the 2x band never signed:
@@ -2326,4 +2414,41 @@ mod tests {
             done.lock_time.to_consensus_u32() + 3_600
         );
     }
+    #[test]
+    fn tail_buckets_complete_at_the_clamp() {
+        // The cohort-tail council regression at the transaction
+        // layer, on the shared setup: -60% (bucket 3026) and a
+        // cap-tail bucket complete from the reveal alone, where
+        // the band-only plan had no CET and the refund paid each
+        // side its own collateral.
+        let (set, terms, params) = (cohort_set(), vault_terms(LeverageClass::TwoX), parameters());
+        let setup = setup_2x();
+        let crash = setup.cet(OracleTier::Stress, 3026).expect("floor tail CET");
+        let done = complete_cohort_cet(
+            crash, &set, OracleTier::Stress, &terms, &params,
+            &attestation(OracleTier::Stress, 3026),
+        )
+        .unwrap();
+        verify_completed_cohort_cet(&done, &set, OracleTier::Stress, &terms, &params, 3026)
+            .unwrap();
+        assert_eq!(done.output.len(), 1);
+        assert_eq!(done.output[0].value.to_sat(), 222_222 - 200);
+        let moon = setup.cet(OracleTier::Normal, 3400).expect("cap tail CET");
+        let done = complete_cohort_cet(
+            moon, &set, OracleTier::Normal, &terms, &params,
+            &attestation(OracleTier::Normal, 3400),
+        )
+        .unwrap();
+        verify_completed_cohort_cet(&done, &set, OracleTier::Normal, &terms, &params, 3400)
+            .unwrap();
+        assert_eq!(done.output[0].value.to_sat(), 55_556);
+        assert_eq!(done.output[1].value.to_sat(), 166_666 - 200);
+        // One reveal still opens one bucket, tails included.
+        assert!(complete_cohort_cet(
+            crash, &set, OracleTier::Stress, &terms, &params,
+            &attestation(OracleTier::Stress, 3027),
+        )
+        .is_err());
+    }
+
 }

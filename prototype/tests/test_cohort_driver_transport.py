@@ -218,8 +218,12 @@ class DriverChoiceTest(unittest.TestCase):
             f["pin"], f["reveal_outside"],
             tier_pubkeys=f["tier_pubkeys"], p0_cents=9_000_000,
             mint_cents=10_000)
-        self.assertFalse(outside["settled"])
-        self.assertIn("refund fallback", outside["reason"])
+        # Outside the band settles at the clamp since the
+        # cohort-tail council: the whole total to the user,
+        # never the refund fallback this reveal used to prove.
+        self.assertTrue(outside["settled"])
+        self.assertEqual(outside["user_sats"], 222_222)
+        self.assertEqual(outside["hp_sats"], 0)
         # A real secret, for the second signed pair: not this pin.
         with self.assertRaises(cd.CohortDriverError) as ctx:
             cd.accept_reveal(f["pin"], f["reveal_second_set"],

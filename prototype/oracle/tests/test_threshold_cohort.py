@@ -120,10 +120,13 @@ class ThresholdCohortTest(unittest.TestCase):
                              total)
             self.assertEqual(row[0]["price_cents"],
                              cohort.bucket_representative_cents(BUCKET))
-        # A vault whose band excludes the bucket has no CET for
-        # it: refund fallback, exactly the per-vault semantics.
+        # A vault whose band excludes the bucket settles it at
+        # the clamp since the cohort-tail council, never the
+        # refund: this entry is far below, so the cap split.
         far = cohort.vault_cet_plan(2_000_000, 10_000, 1_000_000)
-        self.assertNotIn(BUCKET, [r["bucket"] for r in far])
+        self.assertEqual(
+            (far[BUCKET]["user_sats"], far[BUCKET]["hp_sats"]),
+            cohort.settle_sats(1_000_000, 10_000, 4_000_000))
 
     def test_04_bad_share_identifiable_abort(self):
         # Fresh normal event would cost two DKGs; reuse shape:

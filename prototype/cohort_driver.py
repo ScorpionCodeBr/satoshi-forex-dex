@@ -54,7 +54,7 @@
 #   judged by threshold_cohort.verify_cohort_reveal (adaptor
 #   point and BIP340 signature under the pinned announcement),
 #   and the driver reports which bucket row of the vault's own
-#   class plan it settles -- or that the bucket is outside the
+#   whole-table plan it settles -- or that the bucket is off the
 #   band and no CET exists, the refund fallback, never a
 #   clamped invention.
 #
@@ -324,8 +324,10 @@ def accept_reveal(pin, reveal, *, tier_pubkeys, p0_cents,
     """Judge a reveal against the pin and the vault's own plan.
 
     Returns the settled row (bucket, representative, shares,
-    tier) or, when the attested bucket is outside the class
-    band, a no-CET verdict naming the refund fallback. A reveal
+    tier): every bucket of the pinned table settles since the
+    cohort-tail council, tails at the clamp, so the no-CET
+    verdict below is defence against an off-table bucket, not a
+    settlement outcome. A reveal
     for another set, event or bucket secret raises: a vault
     accepts the reveal of the cohort_set_id it pinned, or none."""
     failures = verify_pin(pin, tier_pubkeys)
@@ -346,10 +348,8 @@ def accept_reveal(pin, reveal, *, tier_pubkeys, p0_cents,
                     cohort.bucket_representative_cents(bucket),
                 "cohort_set_id": pin["cohort_set_id"],
                 "reason": "attested bucket is outside the "
-                          f"{pin['leverage_class']} band; no CET "
-                          "exists for it and the refund fallback "
-                          "is the exit, exactly the per-vault "
-                          "semantics"}
+                          "pinned table the vault signed whole; "
+                          "no CET exists for it"}
     row = rows[bucket]
     assert row["user_sats"] + row["hp_sats"] == terms["total_sats"]
     return {"settled": True, "tier": reveal["tier"],

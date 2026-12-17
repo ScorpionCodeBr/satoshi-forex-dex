@@ -205,23 +205,26 @@ def independent_plan(currency, leverage_class):
     exact integers throughout, importing no plan code: bucket k
     covers [(201/200)^k, (201/200)^(k+1)) cents and settles at
     its midpoint representative (401/400 of the lower boundary,
-    round-half-up); a bucket is pre-signed when its representative
-    lies in [P0/divisor, 2*P0]; the user share is round-half-up
-    notional/price clamped to the class total (C = floor(M*1e8/P0),
-    HP the class multiple of C) and the HP keeps the rest."""
+    round-half-up); every bucket of the pinned table 0..5500 is
+    pre-signed since the cohort-tail council, the band
+    [P0/divisor, 2*P0] at its representatives and the tails
+    clamped (whole total below, cap split above 2*P0); the user
+    share is round-half-up notional/price clamped to the class
+    total (C = floor(M*1e8/P0), HP the class multiple of C) and
+    the HP keeps the rest."""
     p0, mint = PROTOTYPE_TERMS[currency]
     hp_multiple, divisor = CLASSES[leverage_class]
     collateral = mint * 100_000_000 // p0
     total = collateral * (1 + hp_multiple)
     rows = {}
     num = den = 1                     # (201/200)^k, unreduced
-    for bucket in range(4_001):
+    for bucket in range(5_501):
         # round-half-up(num/den * 401/400)
         rep = max(1, (2 * num * 401 + den * 400) // (2 * den * 400))
-        if divisor * rep >= p0 and rep <= 2 * p0:
-            notional = mint * 100_000_000
-            user = min((2 * notional + rep) // (2 * rep), total)
-            rows[bucket] = (rep, user, total - user)
+        notional = mint * 100_000_000
+        price = min(rep, 2 * p0)   # cap clamp; floor clamps by total
+        user = min((2 * notional + price) // (2 * price), total)
+        rows[bucket] = (rep, user, total - user)
         num *= 201
         den *= 200
     return collateral, total, rows
@@ -293,21 +296,21 @@ def main():
         cushion, common = 3_000, 3_150
         u_price, u_user, u_hp = usd_plan[cushion]
         e_price, e_user, e_hp = eur_plan[common]
-        check("independent USD 1.5x plan: 360 CETs, buckets "
-              "2990-3349, total 333,333 sats; bucket 3000 is a "
-              "cushion row no 2x plan carries",
-              len(usd_plan) == 360 and min(usd_plan) == 2_990
-              and max(usd_plan) == 3_349 and usd_total == 333_333
-              and usd_c == 111_111 and cushion not in usd_2x
+        check("independent USD 1.5x plan: 5,501 CETs, the whole "
+              "table, total 333,333 sats; bucket 3000 is a cushion "
+              "row the 2x plan only clamps",
+              len(usd_plan) == 5_501 and min(usd_plan) == 0
+              and max(usd_plan) == 5_500 and usd_total == 333_333
+              and usd_c == 111_111 and usd_2x[cushion][1] == 222_222
               and 2 * u_price < 9_000_000 <= 3 * u_price
               and (u_price, u_user, u_hp)
               == (3_156_964, 316_760, 16_573),
               f"price={u_price} user={u_user} hp={u_hp} "
               f"2x={len(usd_2x)} CETs {min(usd_2x)}-{max(usd_2x)}")
-        check("independent EUR 2x plan: 278 CETs, buckets "
-              "3056-3333, total 240,000 sats, bucket 3150 common",
-              len(eur_plan) == 278 and min(eur_plan) == 3_056
-              and max(eur_plan) == 3_333 and eur_total == 240_000
+        check("independent EUR 2x plan: 5,501 CETs, the whole "
+              "table, total 240,000 sats, bucket 3150 common",
+              len(eur_plan) == 5_501 and min(eur_plan) == 0
+              and max(eur_plan) == 5_500 and eur_total == 240_000
               and eur_c == 120_000
               and (e_price, e_user, e_hp)
               == (6_670_815, 149_907, 90_093),
@@ -325,17 +328,17 @@ def main():
                             common)
         check("Rust cohort-info equals the independent plans and "
               "terms (created one week before maturity)",
-              int(usd["plan_cets"]) == 360
-              and int(usd["first_bucket"]) == 2_990
-              and int(usd["last_bucket"]) == 3_349
+              int(usd["plan_cets"]) == 5_501
+              and int(usd["first_bucket"]) == 0
+              and int(usd["last_bucket"]) == 5_500
               and int(usd["total_sats"]) == usd_total
               and int(usd["collateral_sats"]) == usd_c
               and int(usd["p0_cents"]) == 9_000_000
               and (int(usd["price_cents"]), int(usd["user_sats"]),
                    int(usd["hp_sats"])) == (u_price, u_user, u_hp)
-              and int(eur["plan_cets"]) == 278
-              and int(eur["first_bucket"]) == 3_056
-              and int(eur["last_bucket"]) == 3_333
+              and int(eur["plan_cets"]) == 5_501
+              and int(eur["first_bucket"]) == 0
+              and int(eur["last_bucket"]) == 5_500
               and int(eur["total_sats"]) == eur_total
               and int(eur["p0_cents"]) == 8_333_333
               and (int(eur["price_cents"]), int(eur["user_sats"]),
@@ -509,8 +512,8 @@ def main():
               and int(u_stress["refund_locktime"]) == MATURITY + DAY)
         check("emitted rows are the independent rows, fee from the "
               "HP share only",
-              int(u_stress["plan_cets"]) == 360
-              and int(e_normal["plan_cets"]) == 278
+              int(u_stress["plan_cets"]) == 5_501
+              and int(e_normal["plan_cets"]) == 5_501
               and (int(u_stress["user_output_sats"]),
                    int(u_stress["hp_output_sats"]),
                    int(u_stress["fee_sats"]))
