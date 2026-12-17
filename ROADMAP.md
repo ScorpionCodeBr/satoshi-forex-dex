@@ -633,8 +633,9 @@
   and its own oracle diversity review.
 - SATJPY design complete December 2026 (WHITEPAPER.md §3.6, verified
   in `simulate.py`): WMR 4pm London fix settlement, vault math at
-  BTC/JPY 14,458,500, cost proof at USD/JPY 160.65 (bank ¥ 1,595,000
-  vs AMM ¥ 1,605,696.75 — the smallest saving in the paper at the time, kept
+  BTC/JPY 14,458,500, cost proof at USD/JPY 160.65 (bank ¥ 1,592,500
+  = US$ 10,000 × TTB 159.40 − ¥ 1,500 fee, recalculated 2026-12-17 on
+  the quoted board, vs AMM ¥ 1,605,696.75 — saving +¥ 13,196.75, kept
   visible on purpose). Prototype and oracle diversity review still
   pending.
 - SATGBP design complete December 2026 (WHITEPAPER.md §3.7, verified

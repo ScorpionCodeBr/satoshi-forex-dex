@@ -164,10 +164,29 @@ CHF, CNY, AUD, CAD, MXN, ZAR, KRW, INR, …):
 - The HP payoff is a **2x long BTC position in currency X**:
   `HP return = 2 * (P1 / P0 - 1)`.
 - Range `[0.5x, 2.0x] P0`, roll every 7 days, early roll at ±30%,
-  1-hour TWAP, 5-of-7 FROST oracle — identical to SATD (§4–§6 of the
-  Satoshi Dollar whitepaper, which this paper incorporates by reference).
+  1-hour TWAP (15-minute TWAP in a stress hour, DECISIONS.md §3), and a
+  threshold oracle with **two distinct FROST group keys** — normal
+  5-of-7 and stress 6-of-7, each with its own CET grid — plus a fresh
+  per-vault-event nonce DKG per tier, because a FROST aggregate under
+  one key proves nothing about signer count and cannot complete a
+  pre-signed CET (PHASE1_PLAN.md WP7). The vault math is identical to
+  SATD (§4–§6 of the Satoshi Dollar whitepaper, incorporated by
+  reference); the two-key oracle construction is this paper's Phase 2
+  correction to the older one-key wording.
 - **SATUSD is SATD renamed.** No design change; the dollar vault is the
   first SATX vault.
+
+**Price regimes used below (dated, illustrative — read before comparing
+sections).** The currency sections were designed on different days and
+do **not** share one BTC price: §§3.3–3.6 use the design base
+BTC/USD US$ 90,000; §§3.7–3.13 use the then-live level US$ 47,500;
+§3.14 uses the 9 December 2026 close, US$ 49,342.13. EUR crosses use
+the illustrative EUR/USD 1.08 throughout, while the official tables
+quoted in the same sections imply about 1.0846–1.0863, a systematic
+0.39%–0.81% difference. Historical numbers are kept as designed and
+labelled by regime here rather than silently rewritten; where a
+number is recalculated, the arithmetic is shown in place. Current
+protocol parameters live in `spec/params.json` (DECISIONS.md §§1–20).
 
 ### 3.3 Worked example — SATEUR, verified by simulation
 
@@ -336,15 +355,20 @@ not a central-bank rate, and the paper says so plainly.
 
 **Cost proof, at the December 2026 rate.** US$ 10,000 → JPY at
 USD/JPY 160.65: the bank route converts at the megabank TTB — ¥ 1.00
-below mid, about 0.62% one-way (MUFG/SMBC board, 8 December 2026:
+below mid, about 0.62% one-way (megabank board, 8 December 2026:
 TTB ¥ 159.40/159.55 against mid ¥ 160.40/160.55) — and pays the
-¥ 1,500 receiving fee on a foreign-currency wire converted to yen,
-netting **¥ 1,595,000**; the SFD AMM route nets **¥ 1,605,696.75**;
-the mint/redeem route nets **¥ 1,603,288.61**. The saving is
-**+¥ 10,696.75**, about **US$ 66.58**. This was the smallest saving in
+¥ 1,500 receiving fee on a foreign-currency wire converted to yen.
+Recalculated on the quoted board (correction, 2026-12-17: an earlier
+draft applied the ¥ 1.00 spread to the section rate 160.65 and used
+TTB 159.65, which understated the saving by ¥ 2,500):
+US$ 10,000 × ¥ 159.40 = ¥ 1,594,000, minus the ¥ 1,500 fee, nets
+**¥ 1,592,500**; the SFD AMM route nets **¥ 1,605,696.75**
+(US$ 10,000 × 160.65 × (1 − 0.0005)); the mint/redeem route nets
+**¥ 1,603,288.61**. The saving is ¥ 1,605,696.75 − ¥ 1,592,500 =
+**+¥ 13,196.75**, about **US$ 82.14** (13,196.75 / 160.65). This was the smallest saving in
 the paper at the time — Japan has no IOF, and USD/JPY had the tightest megabank
 spread of any SATX pair at the time — and the paper keeps it visible rather than
-hiding it: even the best fintech route for this pair (Wise, about
+hiding it: even the best fintech route for this pair (about
 0.4–0.7% all-in) costs roughly ten times the SFD AMM fee, and still
 runs on banking rails with a 2–5 day SWIFT wait behind it. For JPY,
 SFD wins least on price and most on 24/7 access.
@@ -796,7 +820,7 @@ and on access at once: RBC is near the expensive end of the five
 banks compared that day — National Bank was best at 2.28% below
 market, Scotiabank worst at 3.17%, the average 2.77% — and the saving
 lands near the top of the paper's range, the third-largest in dollars
-after the real and the loonie, because even the cheapest Big Five rate still sits
+after the real and the Mexican peso, because even the cheapest Big Five rate still sits
 more than 2% off the market.
 
 **Volatility check — the calmest month in the paper.** The 30-day
@@ -1480,11 +1504,17 @@ feature that turns SFD from a swap venue into a treasury tool.
 
 ### 4.5 AMM design shoot-out (simulation, December 2026)
 
-Section 4.2 proposes oracle-re-centred concentrated liquidity; §12.5
-keeps the choice open against a Curve-style stableswap. The shoot-out
-below simulates both, on the same pool, so the decision can be made on
-numbers instead of taste. It does not make the decision — that stays
-open for the project lead.
+Section 4.2 proposes oracle-re-centred concentrated liquidity against
+a stableswap invariant. The shoot-out below simulates both, on the
+same pool, so the decision could be made on numbers instead of taste.
+It is kept as the dated evidence record: the hybrid was adopted
+(2026-12-07, §12 item 5) and its genesis parameters were later decided
+in DECISIONS.md §§8–11 — stableswap A = 25, CL range 50 bps half-width
+scaled by pair volatility, fee split 80/20/0 (LP/insurance/protocol),
+genesis reserves 50% CL / 50% stableswap, swaps pausing during a
+circuit breaker until a stress-tier re-centring (DECISIONS.md §10).
+The shoot-out's own A = 100/1000 and ±0.1% range are simulation inputs,
+not the adopted genesis terms.
 
 Setup: SATEUR/SATUSD pool, US$ 1,000,000 TVL, balanced (US$ 500,000
 each side), oracle rate 1.08 USD/EUR. Four designs: StableSwap with
@@ -1549,7 +1579,7 @@ concentrates liquidity around a moving price, using an internal EMA
 oracle, and rebalances only when accumulated fees exceed the cost of
 moving — so re-centring does not bleed LPs on every tick. SFD's
 oracle-re-centred design would use the same guard, with the external
-5-of-7 oracle instead of an internal EMA.
+threshold oracle (two FROST group keys, §5) instead of an internal EMA.
 
 Decision (the project lead, 7 December 2026): the hybrid is adopted — CL as
 the primary execution path (cheapest for normal flow, hard stop
@@ -1569,7 +1599,8 @@ it in two:
    BTC/X spot from the same exchange set as SATD (Binance, Coinbase,
    Kraken, Bitstamp, plus a local exchange where the pair is liquid,
    e.g. a Brazilian exchange for BTC/BRL). Median, 1-hour TWAP,
-   1% outlier rejection, 5-of-7 FROST.
+   1% outlier rejection, threshold signing under two FROST group keys
+   (normal 5-of-7, stress 6-of-7; see below).
 2. **BTC/X for thin pairs, via cross:** `BTC/X = BTC/USD × USD/X`,
    where USD/X comes from the central-bank reference rate (ECB euro
    reference, Fed H.10, Banco Central do Brasil PTAX, and equivalents)
@@ -1579,13 +1610,32 @@ it in two:
    PTAX as the settlement fix, live spot between fixings — is worked
    out in full in §3.5.
 
-Settlement and roll prices use the 1-hour TWAP; the AMM re-centring
-uses a 5-minute TWAP, so a pool cannot be dragged by a single print.
-Circuit breaker (same as SATD): a >20% BTC move in 1 hour pauses
-minting for 1 hour and requires 6-of-7 signatures for settlement.
+Settlement and roll prices use the 1-hour TWAP — shortened to the
+last 15 minutes of the hour when the 1-hour move exceeds 20%
+(strictly greater; DECISIONS.md §3, Phase 2) — and the AMM
+re-centring uses a 5-minute TWAP, so a pool cannot be dragged by a
+single print. Circuit breaker: a >20% BTC move in 1 hour
+(hour-over-hour TWAP against the previous hour's TWAP) pauses minting
+for 1 hour and requires the stress tier for settlement.
+
+**Two group keys, not one (correction).** "5-of-7, 6-of-7 in stress"
+cannot be one FROST key: an aggregate under a single group key proves
+nothing about how many operators signed, and a FROST aggregate cannot
+complete a pre-signed CET, because its binding factors make the
+aggregate nonce depend on the message and signer subset. Each tier
+therefore has its **own FROST group key** (normal 5-of-7, stress
+6-of-7, pinned in the vault terms), its own disjoint 301-point CET
+grid, and a **fresh per-vault-event nonce DKG per tier** — both the
+tier key and the event nonce are threshold-shared, so nobody holds
+either (PHASE1_PLAN.md WP7). The tier is proven by which pinned key
+verifies. Honest limit: the stress tier is still a booking rule, not
+an L1 lock — the normal grid remains spendable by five colluding
+operators; enforcing the stress tier in L1 is open work, not a
+property this design already has.
 
 Residual risk, stated plainly: the oracle set is the trust point for
-every currency at once. A 5-of-7 collusion on BTC/USD corrupts every
+every currency at once. A 5-of-7 collusion on BTC/USD (the normal
+tier) corrupts every
 SATX vault; a collusion on one FX cross corrupts only that currency's
 vaults. Diversifying oracle operators, jurisdictions, and data sources
 per currency is therefore not polish — it is the security model.
@@ -1699,8 +1749,10 @@ advance, never socialized across currencies.
 | DLC range | [0.5x, 2.0x] P0 |
 | Roll cycle | 7 days |
 | Early-roll trigger | ±30% from P0 |
-| Oracle threshold | 5-of-7 FROST, 6-of-7 in stress |
-| Oracle TWAP | 1 hour (settlement/roll); 5 minutes (AMM re-centring) |
+| Oracle threshold | Two FROST group keys: normal 5-of-7, stress 6-of-7, each with its own CET grid + per-event nonce DKG (§5) |
+| Oracle TWAP | 1 hour (settlement/roll), 15 minutes in a stress hour (DECISIONS.md §3); 5 minutes (AMM re-centring) |
+| Circuit breaker | >20% in 1 hour: minting pauses 1 hour, settlement at stress tier, AMM swaps/deposits pause until a stress-tier re-centring (DECISIONS.md §10) |
+| AMM genesis (major pair) | Hybrid CL + stableswap; A = 25, CL range 50 bps half-width vol-scaled, reserves 50/50, fee split 80/20/0 LP/insurance/protocol (DECISIONS.md §§8–9) |
 | Mint / redeem fee | 0.10% each |
 | AMM swap fee | 0.05% |
 | Stability fee | 1–8% APY, default 3% |
@@ -1734,10 +1786,11 @@ Full risk register: [RISKS.md](RISKS.md).
 - **Phase 1 — DLC prototype on Signet:** SATUSD + SATEUR vaults,
   single-oracle DLC, manual roll, 1 vault per currency, no real value.
   Prove the payout math and the cross-rate arithmetic on Bitcoin testnet.
-- **Phase 2 — Threshold oracle + rollup testnet:** 5-of-7 FROST oracle
-  with BTC/USD and EUR/USD crosses, auto-roll, mint/redeem on a ZK
-  rollup testnet, first AMM pool (SATEUR/SATUSD). Public testnet, bug
-  bounty. Add SATBRL next — the currency where the bank cost is
+- **Phase 2 — Threshold oracle + rollup testnet:** two-tier FROST
+  oracle (normal 5-of-7 / stress 6-of-7 group keys, §5) with BTC/USD
+  and EUR/USD crosses, auto-roll, mint/redeem on the decided rollup
+  target's testnet (Citrea, DECISIONS.md §1), first AMM pool
+  (SATEUR/SATUSD). Public testnet, bug bounty. Add SATBRL next — the currency where the bank cost is
   highest and the advantage is easiest to measure.
 - **Phase 3 — Audit + guarded mainnet:** 2 independent audits + formal
   verification of the payout and cross-rate formulas. Supply cap
@@ -1841,16 +1894,23 @@ Full risk register: [RISKS.md](RISKS.md).
 | Governance / admin | None, immutable | Company | DAO token | DAO / company |
 | Live in production? | No — design only | Yes — Arc mainnet 22 Sep 2026, approved institutions only | Yes | Yes |
 
-## 12. Open decisions
+## 12. Decisions — decided and still open
 
 1. **Name / tickers:** confirmed by the project lead 2026-12-07 — Satoshi Forex DEX (SFD); tokens SATX. SATUSD replaces SATD.
-2. **Rollup choice:** Alpen Strata vs Citrea vs a custom BitVM2 rollup
-   (decides the bridge proof, not the DLC or cross math). Inherited
-   from SATD, still open.
-3. **BULL2:** tradable token or internal accounting only? Tradable
-   brings more HP liquidity per currency, but a second token to
-   maintain per currency — or one BULL2 across currencies, with the
-   currency risk pooled? Undecided; needs modelling.
+2. **Rollup choice: decided — Citrea** (DECISIONS.md §1, 2026-12-15),
+   over the fallback candidate and over a custom BitVM2 rollup. The
+   rollup-agnostic interface is kept; re-evaluation gates (bridge
+   incident, forced exit not demonstrable on testnet, and others) are
+   recorded in DECISIONS.md §1. This decides the bridge proof and
+   deployment target, not the DLC or cross math.
+3. **BULL2: decided — tradable, one token per currency**
+   (DECISIONS.md §2, 2026-12-15), issued 1:1 against funded vaults
+   only, from Phase 2. Transferring the token does not transfer the
+   DLC counterparty keys — the HP of record keeps the top-up and roll
+   obligations. That decoupling is a recorded moral-hazard limit; any
+   redesign (dynamic funding, omnibus pool, tranches) is a council
+   decision with simulation evidence, not adopted here (see the
+   proposal note in §9).
 4. **Launch order of currencies:** SATUSD + SATEUR first is proposed,
    SATBRL second for the cost-advantage proof. SATBRL design is
    complete (December 2026, §3.5); its Signet prototype and oracle
@@ -1888,7 +1948,14 @@ Full risk register: [RISKS.md](RISKS.md).
    CET, published by the Riksbank at 16:15), the thirteenth
    most-traded currency and the only top-20 currency whose turnover
    fell in the BIS survey, and the widest 30-day range in the
-   paper at the time. SATMXN design is also complete (December 2026,
+   paper at the time. SATNOK design is also complete
+   (December 2026, §3.13) as the eighth Phase 5 currency — the first
+   settled on a daily middle rate (Norges Bank, market rates around
+   14:15 CET, published ~16:00 CET, the USD figure derived from the
+   ECB concertation EUR/NOK / EUR/USD), the sixteenth most-traded
+   currency, the smallest saving in the paper (about US$ 22.58), and
+   the last of the G10 set designed. SATMXN design is also complete
+   (December 2026,
    §3.14) as the ninth Phase 5 currency — the first settled on the
    Banxico FIX (average of wholesale quotes for settlement in 48
    hours; the FIX determined 9 December 2026 is 19.7590 but settles
@@ -1897,19 +1964,25 @@ Full risk register: [RISKS.md](RISKS.md).
    currency, and the first section priced at the day's close rather
    than a round live level, with the widest 30-day range in the
    paper, −6.78% to +0.47%.
-5. **AMM design:** concentrated liquidity re-centred on the oracle
-   (proposed) vs a Curve-style stableswap invariant with an oracle
-   peg. Simulation shoot-out complete (December 2026, §4.5,
-   `simulate.py`): no design dominates — CL is cheapest inside its
-   range but hard-caps at ~€ 463,000 of one-sided flow on a US$ 1M
-   pool, while high-A stableswap keeps quoting near the peg while
-   being drained. Leading candidate is a hybrid (CL primary +
-   stableswap fallback + mint/redeem backstop). Decided by the project lead
-   2026-12-07: hybrid adopted, on the §4.5 shoot-out evidence.
+5. **AMM design: decided — hybrid adopted** by the project lead
+   2026-12-07 on the §4.5 shoot-out evidence (CL primary + stableswap
+   fallback + mint/redeem backstop; no design dominated — CL cheapest
+   in range but hard-capping at ~€ 463,000 of one-sided flow on a
+   US$ 1M pool, high-A stableswap quoting near the peg while drained).
+   Genesis parameters decided later in DECISIONS.md §§8–11: A = 25,
+   CL range 50 bps vol-scaled, fee split 80/20/0, reserves 50/50,
+   breaker swap pause until a stress-tier re-centring, re-centring
+   cadence 25 bp trigger / 24 h maximum centre age. Oracle lag
+   (15-minute stress TWAP), the 1 bp protocol roll fee, insurance
+   claim/draw rules and the PTAX midpoint are likewise decided in
+   DECISIONS.md §§3, 5, 12–20; `spec/params.json` is the parameter
+   index.
 6. **Build or publish as a proposal first?** The SATD / BTCDOWN pattern
    was: whitepaper + simulation in public, invite contributors. The
    same pattern fits here, with phased caps and audits before any real
-   BTC.
+   BTC. Still open in the sense that no deployment, audit, or launch
+   decision has been taken; nothing in this paper authorizes mainnet
+   or real funds.
 
 ---
 
@@ -2082,10 +2155,6 @@ direction, and every other derived figure, for all nine sections.
   comparison: at US$ 100,000 Curve ~0.01% vs Uniswap v3 0.03–0.05%;
   at US$ 1,000,000 Curve 0.01–0.02% vs v3 0.05–0.10%.
   https://www.spark.money/tools/stablecoin-automated-market-maker-comparison
-- Brazil, Decree 6,306/2007, art. 15-B, as amended by Decree
-  12,499/2025 — IOF 3.5% on foreign-exchange operations for individuals
-  (card purchases abroad, cash FX, prepaid travel cards, remittances).
-
 ## Disclaimer
 
 This is a design document, not an investment offer and not financial,

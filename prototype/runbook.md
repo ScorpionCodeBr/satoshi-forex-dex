@@ -393,13 +393,24 @@ python3 -m unittest discover -s tests                 # WP4 + preflight
 python3 -m unittest discover -s oracle/tests          # WP3 oracle
 ```
 
-## 7. Phase 2 notes (notes, not decisions)
+## 7. Phase 2 notes (decisions recorded in DECISIONS.md)
 
-- FROST 5-of-7 oracle must preserve: attestation format, 1-hour
-  TWAP windows, 0.5% outlier/discard rule, halt-on-divergence.
+- Threshold oracle must preserve: attestation format, 1-hour TWAP
+  windows (15-minute TWAP in a stress hour, DECISIONS.md §3), 0.5%
+  outlier/discard rule, halt-on-divergence — under **two distinct
+  FROST group keys** (normal 5-of-7, stress 6-of-7), each tier with
+  its own CET grid and a fresh per-vault-event nonce DKG
+  (PHASE1_PLAN.md WP7). The stress tier is a booking rule, not yet an
+  L1 lock.
 - AMM first pool SATEUR/SATUSD, hybrid design (owner decision
-  2026-12-07). SATBRL is the next currency (width frozen until the
-  Signet prototype runs).
-- Open owner gates, untouched here: rollup choice, BULL2 tradable
-  vs internal accounting, launch order of currencies, fee recipient
-  and roll-fee policy.
+  2026-12-07; genesis A = 25, CL range 50 bps vol-scaled, fee split
+  80/20/0, reserves 50/50 — DECISIONS.md §§8–9). SATBRL is the next
+  currency (width frozen until the Signet prototype runs).
+- Decided since this runbook was drafted (DECISIONS.md §§1–20;
+  `spec/params.json`): rollup target Citrea (§1), BULL2 tradable per
+  currency (§2), oracle lag (§3), protocol roll fee 1 bp with
+  50% insurance / 50% keeper split (§5), breaker swap pause (§10),
+  re-centring cadence/keeper pay (§§11, 14–15), insurance
+  claim/draw rules (§§12–13, 16–19), PTAX midpoint (§20). Still open:
+  launch order of currencies, deployment/audit, L1 enforcement of
+  the stress tier, and any HP-economics redesign.
