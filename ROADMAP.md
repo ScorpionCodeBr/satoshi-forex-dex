@@ -78,6 +78,36 @@
   Honest limit: property verification over a grid is not a formal
   proof and not an independent audit; both audits and any mainnet
   step remain future and owner-gated.
+- Local preparation ahead of this phase, second part (2026-12-16,
+  `scripts/verify_amm_properties.py`): exhaustive property
+  verification of the hybrid AMM swap math (`prototype/amm.py`,
+  CL + stableswap legs, 5 bp fee) as spec-level invariants from
+  whitepaper sections 4.2/4.5 and DECISIONS.md sections 8-10, in
+  exact rational arithmetic, with no AMM formula reimplemented as
+  its own oracle -- 202,619 checks, 0 failures, over 20 pool
+  configurations (balanced genesis-like at rate 1.08, imbalanced
+  and one-sided reserves, tiny to large pools, rates 0.85-160.00,
+  A 5-1000, CL range 10-200 bps) and amounts from 1 cent to 4x
+  reserves, both directions; refusals counted separately.
+  Measured worst cases: from a balanced pool gross output value
+  at the oracle rate never exceeds input value (worst measured
+  gain -0.04 cents), round trips from balanced and reachable
+  post-whale/post-re-centring states never profit (best measured
+  outcome -1 cent), splitting a swap gains at most 2 cents of
+  flooring (bound attained), and pool oracle value never falls
+  below genesis along swap sequences. Findings measured, not
+  asserted away: an artificially imbalanced genesis pool (centred
+  CL leg beside a heavily imbalanced stableswap leg, a state swaps
+  alone cannot reach from balanced genesis) quotes the
+  rebalancing direction up to 66.88 bps better than the oracle
+  rate and a round trip there profits 262,344 cents -- cross-leg
+  arbitrage, the known centre-lag/LVR exposure; and average price
+  can improve with size by up to 4.59 bps when a growing trade
+  exhausts the CL leg at its edge and routes to a stableswap leg
+  still quoting near the peg. Honest limit: grid property
+  verification is not a formal proof and not an independent
+  audit; both audits and any mainnet step remain future and
+  owner-gated.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 

@@ -3344,6 +3344,74 @@ escala (verificado no `simulate.py`); só os valores mudam.
   e da granularidade de exibição de 100 sats do paper)
   passam, a suíte completa do protótipo passa (722
   testes) e o `simulate.py` sai com 0.
+- Verificação por propriedades do AMM da Fase 3 preparada
+  localmente (2026-12-16, segunda parte, enquanto as
+  rolagens on-chain do WP6 esperam o vencimento de
+  2026-12-22): o novo `scripts/verify_amm_properties.py`
+  confere a matemática de swap do AMM híbrido em
+  `prototype/amm.py` (pernas CL + stableswap, taxa de 5 bps)
+  como invariantes no nível da especificação das seções
+  4.2/4.5 do whitepaper e das seções 8-10 do DECISIONS.md,
+  em aritmética racional exata -- nenhuma fórmula de CL ou
+  de stableswap é reimplementada como oráculo de si mesma.
+  Propriedades: conservação de entrada/bruto/líquido-taxa,
+  taxa = floor(5 bps do bruto), regra dust por perna, saída
+  dentro das reservas, hard stop do CL antes de a perna
+  stableswap ser usada, preço da perna CL dentro do seu
+  range, nenhum dinheiro grátis à taxa do oráculo a partir
+  de um pool balanceado, pureza do quote e quote == swap,
+  contabilidade exata de reservas/taxas (as reservas de
+  saída caem pelo bruto, a taxa é creditada no saldo de
+  taxas na moeda de saída e não fica nas reservas),
+  atomicidade de recusa e de `min_amount_out`,
+  monotonicidade, limites de ida-e-volta e de divisão,
+  conservação do split 80/20/0 e dos claims de taxa após
+  cada swap, e valor do pool ao oráculo ao longo de
+  sequências determinísticas de swaps. Grade: 20
+  configurações de pool (balanceado tipo gênesis à taxa
+  1,08 com os padrões decididos A = 25 / 50 bps, reservas
+  desbalanceadas e de um lado só, pools minúsculos a
+  grandes, taxas 0,85-160,00, A 5-1000, range CL 10-200
+  bps), valores de 1 centavo a 4x as reservas, nas duas
+  direções; recusas contadas à parte, nunca como passes de
+  propriedade. Medido: 202.619 verificações, 0 falhas; ganho
+  bruto balanceado à taxa do oráculo de no máximo -0,04
+  centavos (nunca positivo); idas-e-voltas a partir de pools
+  balanceados e de estados alcançáveis pós-baleia e
+  pós-recentragem nunca lucram (melhor resultado medido -1
+  centavo); dividir ganha no máximo 2 centavos de
+  arredondamento, e o limite é atingido (A = 50, range 100
+  bps, valor além das reservas); o valor do pool ao oráculo
+  nunca cai abaixo do gênesis ao longo das sequências (pior
+  delta medido +0,08 centavos). Achados medidos, não
+  afirmados para longe: um pool de gênesis artificialmente
+  desbalanceado (perna CL centrada ao lado de uma perna
+  stableswap fortemente desbalanceada -- um estado que swaps
+  sozinhos não alcançam a partir do gênesis balanceado,
+  porque o CL roteia primeiro) cota a direção que
+  rebalanceia até 66,88 bps melhor que a taxa do oráculo e
+  uma ida-e-volta ali lucra 262.344 centavos sobre
+  38.500.000 de entrada (arbitragem entre pernas, a
+  exposição conhecida a atraso de centro/LVR das seções
+  8/10 do DECISIONS.md, não um erro de matemática); o preço
+  médio pode melhorar com o tamanho em até 4,59 bps quando
+  um trade crescente esgota a perna CL na sua borda e roteia
+  para uma perna stableswap ainda cotando perto do peg,
+  então preço-médio-piora só é afirmado dentro do limite
+  largura-do-range-mais-arredondamento. Limites honestos:
+  verificação por propriedades sobre uma grade não é prova
+  formal nem auditoria independente -- as auditorias da
+  Fase 3, a verificação formal propriamente dita e qualquer
+  passo em mainnet continuam futuros e dependentes de
+  decisão do dono; a pausa de breaker da seção 10 do
+  DECISIONS.md vive no `bound_amm.py`, não nesta camada sem
+  vínculo, e não é conferida aqui. Restante: rolagens
+  on-chain do WP6 no vencimento de 2026-12-22. 13 novos
+  testes (`test_amm_properties.py`: grade reduzida, vetores
+  calculados à mão da tabela de taxas da seção 4.2 e das
+  seções 8-9, e os dois contraexemplos medidos fixados como
+  evidência de regressão) passam, a suíte completa do
+  protótipo passa (735 testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -3003,6 +3003,65 @@ sats). The payout math is scale-invariant (verified in
   1 sat of the exact spec claim and within the paper's
   100-sat display granularity) pass, the full prototype
   suite passes (722 tests), and `simulate.py` exits 0.
+- Phase 3 AMM property verification prepared locally
+  (2026-12-16, second part, while WP6 on-chain rolls wait
+  for the 2026-12-22 maturity): new
+  `scripts/verify_amm_properties.py` checks the hybrid AMM
+  swap math in `prototype/amm.py` (CL + stableswap legs,
+  5 bp fee) as spec-level invariants from whitepaper
+  sections 4.2/4.5 and DECISIONS.md sections 8-10, in exact
+  rational arithmetic -- no CL or stableswap formula is
+  reimplemented as its own oracle. Properties: input/gross/
+  net-fee conservation, fee = floor(5 bps of gross), dust-leg
+  rule, output within reserves, CL hard stop before the
+  stableswap leg is used, CL leg price inside its range, no
+  free money at the oracle rate from a balanced pool, quote
+  purity and quote == swap, exact reserve/fee accounting
+  (output reserves fall by gross, the fee is credited to the
+  fee balance in the output currency and does not stay in
+  reserves), refusal and `min_amount_out` atomicity,
+  monotonicity, round-trip and splitting bounds, 80/20/0
+  fee-split and fee-claim conservation after every swap, and
+  pool oracle value along deterministic swap sequences.
+  Grid: 20 pool configurations (balanced genesis-like at
+  rate 1.08 with the decided A = 25 / 50 bp defaults,
+  imbalanced and one-sided reserves, tiny to large pools,
+  rates 0.85-160.00, A 5-1000, CL range 10-200 bps), amounts
+  1 cent to 4x reserves, both directions; refusals counted
+  separately, never as property passes. Measured: 202,619
+  checks, 0 failures; balanced gross gain at the oracle rate
+  at most -0.04 cents (never positive); round trips from
+  balanced pools and from reachable post-whale and
+  post-re-centring states never profit (best measured
+  outcome -1 cent); splitting gains at most 2 cents of
+  flooring, and the bound is attained (A = 50, range 100 bps,
+  amount beyond reserves); pool oracle value never falls
+  below genesis along sequences (worst measured delta
+  +0.08 cents). Findings measured, not asserted away: an
+  artificially imbalanced genesis pool (centred CL leg beside
+  a heavily imbalanced stableswap leg -- a state swaps alone
+  cannot reach from balanced genesis, because CL routes
+  first) quotes the rebalancing direction up to 66.88 bps
+  better than the oracle rate and a round trip there profits
+  262,344 cents on 38,500,000 in (cross-leg arbitrage, the
+  known centre-lag/LVR exposure of DECISIONS.md sections
+  8/10, not a math error); average price can improve with
+  size by up to 4.59 bps when a growing trade exhausts the
+  CL leg at its edge and routes to a stableswap leg still
+  quoting near the peg, so average-price-worsens is asserted
+  only within the range-width-plus-flooring bound. Honest
+  limits: property verification over a grid is not a formal
+  proof and not an independent audit -- the Phase 3 audits,
+  formal verification proper and any mainnet step remain
+  future and owner-gated; the breaker pause of DECISIONS.md
+  section 10 lives in `bound_amm.py`, not this unbound layer,
+  and is not checked here. Remaining: WP6 on-chain rolls at
+  the 2026-12-22 maturity. 13 new tests
+  (`test_amm_properties.py`: reduced grid, hand-computed
+  vectors from the section 4.2 fee table and sections 8-9,
+  and the two measured counterexamples pinned as regression
+  evidence) pass, the full prototype suite passes (735
+  tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
