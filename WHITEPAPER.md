@@ -3,7 +3,7 @@
 **Protocol:** Satoshi Forex DEX
 **Tokens:** SATX — 1 SATX = 1 unit of fiat currency X. SATUSD = US$ 1, SATEUR = € 1, SATBRL = R$ 1, SATJPY = ¥ 1, SATGBP = £ 1, and so on.
 **Hedge-provider position:** BULL2 — a 2x long BTC position, per vault.
-**Status:** Design v0.2.0 (2026-12-17, `CHANGELOG.md`) — design, motor and simulations on the closed ruler in `V1_RULER.md`, NOT a product: adoption zero, no live liquidity, real stability/peg unproven, not deployed, not audited, no token exists, no real funds. Mainnet only on the owner's new express decision.
+**Status:** Design v0.3.0 (2026-12-17, `CHANGELOG.md`) — design, motor and simulations on the closed ruler in `V1_RULER.md`, NOT a product: adoption zero, no live liquidity, real stability/peg unproven, not deployed, not audited, no token exists, no real funds. Mainnet only on the owner's new express decision.
 **Language:** American English. Portuguese version: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md).
 **Predecessor:** Satoshi Dollar (SATD) — this paper generalizes SATD from one currency (USD) to every fiat currency, and adds the Forex DEX. SATD becomes SATUSD, one member of the SATX family.
 
@@ -1816,7 +1816,7 @@ funds at once, and a −60% gap creates a shortfall several times the
 pro-rata by holders of that currency only, at redemption —
 transparent, stated in advance, never socialized across currencies.
 
-## 8. Parameters (v0.2.0 — same for every SATX)
+## 8. Parameters (v0.3.0 — same for every SATX)
 
 | Parameter | Value |
 |---|---|

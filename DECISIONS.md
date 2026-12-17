@@ -3116,7 +3116,7 @@ surcharge, and 51,444c (1.286%) if the CL band is also widened
 50 -> 200 bps for the weekend: temporal widening (M3 as written) cuts
 the tail leak by only about an eighth, changes live LP terms mid-life,
 and still quotes a price nobody knows. It is rejected. A surcharge
-alone deters moves under ~0.5% and nothing above. Stableswap-only A10
+alone deters moves under ~0.5% and nothing above. Stableswap-only A=10
 (SOL-04 as written) leaks least of the open shapes (18,505c, 0.463%)
 but charges an honest 100,000c trade ~49 bps of slippage against
 9.9 bps for the wide hybrid; with the weekend paused and no real
@@ -3159,3 +3159,86 @@ scenario-chosen, not calibrated on real fixing gaps. Vault
 mint/redeem and DLC settlement are untouched by this pause. "24/7 with
 the same rate at 3 a.m. on Sunday" remains false for class B and must
 never be claimed for it.
+
+## 28. SOL-03 global R factor rejected for Tier 1; candidate stays disabled
+
+Decided 2026-12-17 (hard mode, slice B12) by internal council,
+numbers from `scripts/council_r_factor.py` through the real
+lifecycle CET, `insurance.gap_obligation_sats` and the disabled
+candidate `cap_ladder.corrected_redemption_factor`, conservation
+asserted, emulation labelled; evidence pinned in
+`prototype/tests/test_r_factor_decision.py`. Declared scenario:
+100 vaults x US$ 1,000 (the tier-0 cap), 2x, fund 5% of supply in
+BTC at US$ 100,000, so the fund falls with BTC.
+
+**The corrected algebra is right; its carrier does not exist in
+Tier 1.** SOL-03's anti-bank-run proof rests on one atomic O(1)
+update of a global redemption scale over fungible supply.
+Section 23 settled v1.0 as bilateral and non-fungible: no
+transaction spans independent 2-of-2 CETs, a gap settlement
+burns that vault and pays its holder all collateral plus what
+the fund covers (sections 18-19), and the uncovered residual is
+a realised loss, not a remaining protocol liability. Three
+measured consequences:
+
+1. **Correlated gap: R has no base.** All vaults at the same P0,
+   r = 0.40: collateral US$ 80,000, deductible 500, fund pays
+   2,000, uncovered 17,500 -- and remaining supply is 0, which
+   the candidate refuses. Applied pre-burn it re-cuts a liability
+   the burn already extinguished (double count). At r = 0.485 the
+   5% fund is already just over US$ 75 short, reproducing the
+   ruler's "about -51.5%"; at r = 0.25 uncovered is 48,250.
+2. **Mixed cohorts: R taxes the safe, pays the wrong person, and
+   manufactures the run.** 25 vaults gap (P0 100k, P1 40k), 75 are
+   safe (P0 70k, 0.571x, CET user leg US$ 1,002.51 at peg).
+   Who pays today: gap hedge providers lose their side inside the
+   US$ 20,000 collateral, gap holders pay the 125 deductible and
+   the 2,875 uncovered, the fund pays 2,000 out of past fees,
+   safe holders pay nothing. R = 0.961667 would cut US$ 38.33
+   (3.833% of face) from each safe vault -- but a CET total is
+   fixed, so cutting the user leg pays that vault's hedge
+   provider, not the gap holder; paying the gap holder needs a
+   third output no pre-signed CET has, and keeper-side collection
+   is bypassed by broadcasting the CET on L1. The incentive is
+   not marginal: US$ 38.33 against a ~US$ 1.00 redeem fee, so
+   leaving pays until the network fee alone reaches 93,327 sats
+   per vault. The agent cascade (declared exit costs up to
+   US$ 6.00, 25 holders able to act per round, no atomic carrier)
+   re-spreads the same bill 38.33 -> 57.50 -> 115.00 per holder
+   and empties the base: the loss concentrates on whoever is
+   slowest, exactly what section 18 rejected for snapshots.
+   Incentive arithmetic, not a behavioural prediction.
+3. **Permanence breaks par.** R never restores, so a new
+   US$ 1,000 vault after the event carries a US$ 961.67 claim at
+   par cost -- nobody mints -- or new vaults are exempt and R is
+   not global, with two classes of the same currency.
+
+**Modified forms considered, with numbers.** Ex-ante
+mutualisation is the honest version of the same bill and it is
+already the insurance fund: paying the mixed-cohort shortfall up
+front needs a 12.19% fund pre-crash against the 5% target (1.86/yr
+income in the section 22 scenario), and the homogeneous r = 0.40
+bill needs 48.75% -- a fund-size and disclosure question for B8's
+quantified-haircut item, not a reason to change safe vaults'
+terms after the fact. R as a reporting-only index adds nothing
+to section 18's exact per-holder allocation. An opt-in
+mutualised class is a Tier-2 pool shape, gated by section 23.
+
+**Decision.** The global R factor is **rejected for v1.0 Tier 1**;
+the corrected candidate stays built, tested and disabled (a test
+pins that no live module calls it), because its algebra is the
+right starting point if a fungible ledger ever exists. The
+uncovered residual stays where sections 18-19 put it -- the gap
+holder, after collateral and fund, allocated reporting-only,
+never socialised ex post onto vaults that kept their terms.
+Adversary point recorded: this leaves a P0-timing lottery (the
+old cohort loses 11.5% of face uncovered in the mixed case, the
+new cohort nothing); the council's answer is that each vault's
+floor and fund coverage are disclosed terms chosen at open/roll,
+and the fix for the lottery is fund size and disclosure (B8), not
+retroactive terms. **Reopening gate:** the section 23 Tier-2
+gates -- a mature verifiable bridge or demonstrated fungibility
+demand, a single ledger where the update is genuinely atomic
+with settlement, a recipient for the cut inside the settlement
+transaction, and a par-mint rule after R < 1 -- all four, with
+numbers, before any wiring.

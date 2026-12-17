@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.2.0 (2026-12-17).**
+**Versão atual do desenho: 0.3.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,35 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.3.0 — 2026-12-17
+
+Bump minor pela regra acima: duas fatias fechadas e duas mudanças
+de desenho decididas. Estado nesta versão: 23/37 fatias da v1.0
+fechadas (62%) ao lado de 40,8% da visão completa das Fases 0-5
+(`V1_RULER.pt-BR.md`) — nenhuma das fatias moveu a régua do
+roadmap: a B11 é emulação não vinculada dentro da entrega já
+parcial de pool/AMM da Fase 2, a B12 é decisão rejeitando um
+mecanismo.
+
+- **B11 / DECISIONS 27 (SOL-04, C4/G4/M3).** Pools classe-B (só
+  fixing diário) nascem largos ou são recusados (CL >= 200 bps,
+  A <= 10), pausam swaps e depósitos fail-closed na janela de fim
+  de semana e sempre que o fixing do centro passa de 30 h, cobram
+  taxa de obsolescência por raiz da idade em dias úteis e nunca
+  pausam saques ou claims (8/8 testes). Alargamento temporal de
+  CL rejeitado com números. Limite nomeado: emulação não vinculada
+  — não existe pool classe-B vinculado, rodada classe-B assinada
+  nem feed de fixing, então relógio e hora do fixing são afirmados
+  por quem chama até a ligação ao oráculo.
+- **B12 / DECISIONS 28 (SOL-03).** O fator R global corrigido é
+  rejeitado para o Tier-1 bilateral com números do conselho (sem
+  portador atômico sobre CETs independentes, o corte pagaria o
+  hedge provider do cofre seguro, a corrida é manufaturada, o par
+  quebra); o candidato corrigido fica construído, testado e fixado
+  desativado (5/5 testes), com portão de reabertura em quatro
+  partes.
+- A aceitação do zero (C6) segue pendente; nada aqui a alega.
 
 ## 0.2.0 — 2026-12-17
 

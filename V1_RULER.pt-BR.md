@@ -10,7 +10,7 @@ engine/economia, docs/portões.
 
 ## Duas réguas, sempre lado a lado
 
-- **v1.0 (este arquivo): 21/37 fatias fechadas = 57% (56,8%).** Escopo: o desenho
+- **v1.0 (este arquivo): 23/37 fatias fechadas = 62% (62,2%).** Escopo: o desenho
   Tier-1 bilateral, não fungível, decidido na DECISIONS 23, para USD/EUR/BRL —
   desenho, motor e simulações alcançáveis só com nós e código: offline,
   regtest, Signet e emulação rotulada. Emulação conta, e diz que é emulação.
@@ -24,7 +24,10 @@ engine/economia, docs/portões.
   transporte), o teto segue código, não imutável, o roteamento fracionário
   de backstop é emulação dentro da entrega já parcial de pool/AMM da
   Fase 2, e vitrine, lista de pendências e versionamento não são entregas
-  do roadmap. Redefinir
+  do roadmap; nem B11/B12 moveram: a pausa classe-B é emulação não
+  vinculada dentro dessa mesma entrega já parcial de pool/AMM da Fase 2
+  (nenhum pool classe-B vinculado pode abrir), e a B12 é decisão do
+  conselho rejeitando um mecanismo, não uma entrega. Redefinir
   a v1.0 nunca pode parecer um salto de progresso: os dois números são
   reportados juntos, toda vez.
 
@@ -55,7 +58,7 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | A14 | Vivacidade do oráculo sob falha | parcial | segurança/fail-closed provados; falta harness de partição/perda provando o limite de vivacidade declarado ou o fail-closed, decisão de transporte registrada |
 | A15 | Decomposição em dígitos (vazamento do vault-id, C6/M4) | aberta | alcançável com nós e código; construir ou mover para os limites por decisão datada do conselho — nunca em silêncio |
 
-## B — Engine / AMM / economia (8/13)
+## B — Engine / AMM / economia (10/13)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -69,15 +72,15 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | B8 | ABM de estresse com ledger completo de quem-paga | parcial | faltam taxas de mineração L1 dos rolls, spread/slippage da jornada inteira; definição de churn a corrigir; asserts de conservação, pagador por linha |
 | B9 | Validação independente de `simulate.py` (P7, prova não circular) | parcial | fatias 2–3 feitas; ~30 seções inline ainda autorreferentes |
 | B10 | Ligar a economia já decidida (DECISIONS 21–22) | parcial | encolhimento do supply decidido com números (DECISIONS 25), padrão do funding é a curva com teto decidida; faltam, dentro desta fatia: registro de capacidade HP bonded, campo assinado de spot na rodada v2, classe 1.5x entre frentes, depois ligação + regressões |
-| B11 | Pausa classe-B da SOL-04 + alargamento de CL (C4/G4/M3) | aberta | só existe a sobretaxa de fim de semana opt-in |
-| B12 | Fator R corrigido da SOL-03 | parcial | candidato desativado testado, déficit exposto; falta decisão do conselho com números e, se adotado, ligação/anti-corrida-bancária |
+| B11 | Pausa classe-B da SOL-04 + alargamento de CL (C4/G4/M3) | fechada (emulação) | pausa fail-closed de swaps+depósitos no fim de semana e com fixing de mais de 30 h, gênese larga (CL >= 200 bps, A <= 10), taxa de obsolescência por raiz da idade, saques/claims nunca pausam, 8/8; alargamento temporal de CL rejeitado com números (DECISIONS 27). Limites: emulação não vinculada — não existe pool classe-B vinculado, rodada classe-B assinada nem feed de fixing, então relógio e hora do fixing são afirmados por quem chama até a ligação ao oráculo derivá-los da rodada assinada; constantes escolhidas por cenário, não calibradas em gaps reais de fixing |
+| B12 | Fator R corrigido da SOL-03 | fechada (decisão) | R global rejeitado para o Tier-1 bilateral com números do conselho (sem portador atômico, o corte paga o HP do cofre seguro, corrida manufaturada, par quebrado), candidato fixado desativado por teste, 5/5 (DECISIONS 28); portão de reabertura = portões Tier-2 da DECISIONS 23 mais ledger atômico, recebedor dentro da transação e regra de mint ao par, tudo com números |
 | B13 | Roteamento fracionário (M11) | fechada (emulação) | escada de denominações + roteador de subconjunto exato de vários cofres, 13/13, ledger de quem-paga, sem pool de buffer (DECISIONS 26, conforme a 23); limites: exato só na unidade da escada, re-escadamento no roll não ligado, sem teste fracionário dedicado com hooks do composed, cofres de saída pré-abertos com HP casado |
 
 Já decidido, não se reabre sem fato novo: funding dinâmico adotado em forma
 modificada (teto rígido de 12%), classe 1.5x, tranche subordinada em BTC
 rejeitada com números, taxa de divergência worst-of, Tier-1 bilateral /
 BULL2 condicionado ao pool (DECISIONS 21–23). Ainda precisam de decisões
-internas do conselho com números: fator R (B12), desenho da SOL-04 (B11),
+internas do conselho com números:
 churn e tempo-até-o-fundo-alvo (B8),
 haircut quantificado além do fundo (um fundo de 5% cobre um gap de 2x só até
 cerca de −51.5%).
@@ -91,10 +94,10 @@ cerca de −51.5%).
 | C3 | README de vitrine | fechada | vitrine EN/PT-BR, diagrama provado/emulação/limite, pesos reproduzíveis das Fases 0–5 = 40,8%, exageros removidos, docs-sync 91/91 |
 | C4 | Manual/runbook como produto | parcial | runbook forte, só em inglês, nunca executado do zero seguindo só o manual |
 | C5 | `DECISIONS_PENDING` como lista curta aberta com gatilhos | fechada | lista curta aberta com gatilhos EN/PT-BR, narrativa longa arquivada com data, docs-sync 91/91 |
-| C6 | Aceitação do zero (clone limpo, só o manual) | aberta | suítes de integração existem; sem execução em clone limpo só com o manual |
+| C6 | Aceitação do zero (clone limpo, só o manual) | aberta | aceitação ainda pendente: suítes de integração existem; ainda sem execução em clone limpo só com o manual |
 | C7 | Clientes ocultos rigorosos (só o manual, técnico rigoroso, usuário apressado) com notas | aberta | sem evidência na árvore |
 | C8 | Passada adversarial final + conselhão de fechamento sobre esta régua | aberta | auditorias/conselhos anteriores existem; falta a passada pós-correções |
-| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, changelog EN/PT-BR com regra de versionamento e rótulo honesto; a 0.2.0 cobre esta mesma integração, sem churn no mesmo dia |
+| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0 e depois 0.3.0 (B11/B12), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
 
 ## Limites honestos pós-v1.0 (nunca travas, nunca "esperando")
 
@@ -119,9 +122,10 @@ A velocidade vem só do paralelismo em frentes disjuntas com um integrador
 sequencial; testes, aceitação, adversarial e clientes ocultos nunca são
 cortados. Verificação exaustiva só quando ela bloqueia uma fatia, é uma falha
 crítica ou é exposta pela fatia — fim das "partes" em série como rodada
-inteira. Gargalos atuais: A10 (sessão de assinatura da rodada v2 sobre transporte), B10
-(economia decidida ainda desativada atrás de pré-requisitos nomeados), B9
-(prova não circular).
+inteira. Gargalos atuais: A10 (sessão de assinatura da rodada v2 sobre transporte),
+B8/B10 (ledger de quem-paga sob estresse; economia decidida ainda desativada
+atrás de pré-requisitos nomeados), B9 (prova não circular), C6 (aceitação do
+zero pendente).
 
 Rótulo obrigatório ao fechar: **100% do desenho/motor/simulações nesta régua
 fechada, NÃO um produto — adoção zero, sem liquidez viva, estabilidade/peg

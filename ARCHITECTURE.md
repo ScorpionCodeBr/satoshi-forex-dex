@@ -1,4 +1,4 @@
-# Satoshi Forex DEX — Architecture (v0.2.0)
+# Satoshi Forex DEX — Architecture (v0.3.0)
 
 Design only. No code is deployed, no mainnet, no audit yet.
 

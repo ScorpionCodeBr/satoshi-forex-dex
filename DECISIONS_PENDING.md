@@ -29,14 +29,12 @@ when made — never adopted or rejected in silence.
 
 | # | Decision | Trigger / evidence required | Slice |
 |---|---|---|---|
-| 1 | SOL-03 corrected R factor: adopt, adapt or reject. The disabled candidate is built and its shortfall exposed; the economic decision is not made | Council on the candidate's numbers; if adopted, wiring plus anti-bank-run in the same slice | B12 |
-| 2 | SOL-04 class-B pause + concentrated-liquidity widening (C4/G4/M3): design and parameters. Today only an opt-in weekend surcharge exists | Council with stress-simulation numbers (who pays, per line) before any wiring | B11 |
-| 3 | Churn definition and time-to-target-fund, so the stress ABM's fund timeline means one stated thing | Council fixing the definitions inside the B8 ledger work | B8 |
-| 4 | Quantified haircut beyond the fund: a 5% fund covers a 2x gap only to about -51.5% (`V1_RULER.md`); allocation and draw rules are already decided (sections 18-19), the quantified parameter/disclosure is not | Council with the B8 who-pays ledger; the number published must come from running code | B8 |
-| 5 | Digit decomposition (vault-id leak, C6/M4): build it, or move it to the honest limits | Dated council decision either way — never silently dropped | A15 |
-| 6 | Keeper/operator bond: no bond parameter exists (`spec/params.json` records it undecided, not invented) | Council before the bonded hedge-provider capacity registry design closes; no bond number may be invented in code first | B10 |
-| 7 | Oracle transport choice for liveness under fault, recorded as a decision (safety/fail-closed is already proven) | Council on the partition/drop harness results: stated liveness bound met, or fail-closed | A14 |
-| 8 | Fee-market survival: who pays for CPFP bumps and congestion, per line | Council with congestion-rehearsal numbers; a bump builder without a payer does not close the slice | A12 |
+| 1 | Churn definition and time-to-target-fund, so the stress ABM's fund timeline means one stated thing | Council fixing the definitions inside the B8 ledger work | B8 |
+| 2 | Quantified haircut beyond the fund: a 5% fund covers a 2x gap only to about -51.5% (`V1_RULER.md`); allocation and draw rules are already decided (sections 18-19), the quantified parameter/disclosure is not | Council with the B8 who-pays ledger; the number published must come from running code | B8 |
+| 3 | Digit decomposition (vault-id leak, C6/M4): build it, or move it to the honest limits | Dated council decision either way — never silently dropped | A15 |
+| 4 | Keeper/operator bond: no bond parameter exists (`spec/params.json` records it undecided, not invented) | Council before the bonded hedge-provider capacity registry design closes; no bond number may be invented in code first | B10 |
+| 5 | Oracle transport choice for liveness under fault, recorded as a decision (safety/fail-closed is already proven) | Council on the partition/drop harness results: stated liveness bound met, or fail-closed | A14 |
+| 6 | Fee-market survival: who pays for CPFP bumps and congestion, per line | Council with congestion-rehearsal numbers; a bump builder without a payer does not close the slice | A12 |
 
 ## Conditional reopenings — decided, with a stated trigger
 
@@ -55,6 +53,14 @@ their trigger fires, and then by council with measured numbers:
   year, clean clock restarting at the post-mortem, one tier per
   promotion, no demotion) are reopenable implementation choices
   recorded in `prototype/cap_ladder.py`, awaiting no one.
+- **Global R factor** (rejected for Tier 1, DECISIONS.md section 28)
+  reopens only at its four-part gate: the section 23 Tier-2 gates,
+  a single ledger where the update is atomic with settlement, a
+  recipient for the cut inside the settlement transaction, and a
+  par-mint rule after R < 1 — all four, with numbers.
+- **Class-B pool shape** (pause + wide hybrid, section 27): the
+  stableswap-only alternative reopens on measured class-B volume
+  versus gap frequency; neither exists today.
 - **WP6 Signet roll, 2026-12-22:** a dated observation, not a
   decision. If it fails, slice A8 reopens (`V1_RULER.md`).
 

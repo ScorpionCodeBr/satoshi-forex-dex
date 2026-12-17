@@ -29,14 +29,12 @@ tomada — nunca adotada nem rejeitada em silêncio.
 
 | # | Decisão | Gatilho / evidência exigida | Fatia |
 |---|---|---|---|
-| 1 | Fator R corrigido da SOL-03: adotar, adaptar ou rejeitar. O candidato desativado está construído e o shortfall exposto; a decisão econômica não foi tomada | Conselho sobre os números do candidato; se adotado, ligação e anti-corrida-bancária na mesma fatia | B12 |
-| 2 | Pausa classe-B da SOL-04 + alargamento da liquidez concentrada (C4/G4/M3): desenho e parâmetros. Hoje só existe uma sobretaxa de fim de semana opt-in | Conselho com números de simulação de estresse (quem paga, por linha) antes de qualquer ligação | B11 |
-| 3 | Definição de churn e tempo-até-o-fundo-alvo, para a linha do tempo do fundo no ABM de estresse significar uma coisa declarada | Conselho fixando as definições dentro do trabalho de ledger da B8 | B8 |
-| 4 | Haircut quantificado além do fundo: um fundo de 5% cobre um gap de 2x só até cerca de -51,5% (`V1_RULER.pt-BR.md`); alocação e regras de saque já estão decididas (seções 18-19), o parâmetro/divulgação quantificado não | Conselho com o ledger quem-paga da B8; o número publicado tem de vir de código rodando | B8 |
-| 5 | Decomposição em dígitos (vazamento do id do cofre, C6/M4): construir, ou mover para os limites honestos | Decisão datada de conselho num sentido ou no outro — nunca descartada em silêncio | A15 |
-| 6 | Bond de keeper/operador: nenhum parâmetro de bond existe (`spec/params.json` o registra indecidido, não inventado) | Conselho antes de fechar o desenho do registro de capacidade com bond do hedge provider; nenhum número de bond pode ser inventado primeiro no código | B10 |
-| 7 | Escolha de transporte do oráculo para vivacidade sob falha, registrada como decisão (segurança/fail-closed já está provada) | Conselho sobre os resultados do harness de partição/perda: limite de vivacidade declarado cumprido, ou fail-closed | A14 |
-| 8 | Sobrevivência ao mercado de taxas: quem paga bumps CPFP e congestionamento, por linha | Conselho com números do ensaio de congestionamento; construtor de bump sem pagador não fecha a fatia | A12 |
+| 1 | Definição de churn e tempo-até-o-fundo-alvo, para a linha do tempo do fundo no ABM de estresse significar uma coisa declarada | Conselho fixando as definições dentro do trabalho de ledger da B8 | B8 |
+| 2 | Haircut quantificado além do fundo: um fundo de 5% cobre um gap de 2x só até cerca de -51,5% (`V1_RULER.pt-BR.md`); alocação e regras de saque já estão decididas (seções 18-19), o parâmetro/divulgação quantificado não | Conselho com o ledger quem-paga da B8; o número publicado tem de vir de código rodando | B8 |
+| 3 | Decomposição em dígitos (vazamento do id do cofre, C6/M4): construir, ou mover para os limites honestos | Decisão datada de conselho num sentido ou no outro — nunca descartada em silêncio | A15 |
+| 4 | Bond de keeper/operador: nenhum parâmetro de bond existe (`spec/params.json` o registra indecidido, não inventado) | Conselho antes de fechar o desenho do registro de capacidade com bond do hedge provider; nenhum número de bond pode ser inventado primeiro no código | B10 |
+| 5 | Escolha de transporte do oráculo para vivacidade sob falha, registrada como decisão (segurança/fail-closed já está provada) | Conselho sobre os resultados do harness de partição/perda: limite de vivacidade declarado cumprido, ou fail-closed | A14 |
+| 6 | Sobrevivência ao mercado de taxas: quem paga bumps CPFP e congestionamento, por linha | Conselho com números do ensaio de congestionamento; construtor de bump sem pagador não fecha a fatia | A12 |
 
 ## Reaberturas condicionais — decididas, com gatilho declarado
 
@@ -58,6 +56,15 @@ gatilho dispara, e então por conselho com números medidos:
   pós-mortem, um tier por promoção, sem rebaixamento) são escolhas
   de implementação reabertas registradas em
   `prototype/cap_ladder.py`, sem esperar ninguém.
+- **O fator R global** (rejeitado para o Tier 1, seção 28 de
+  `DECISIONS.md`) só reabre no seu portão de quatro partes: os
+  portões Tier-2 da seção 23, um ledger único onde a atualização é
+  atômica com a liquidação, um recebedor do corte dentro da
+  transação de liquidação e uma regra de mint ao par depois de
+  R < 1 — os quatro, com números.
+- **O formato da pool classe-B** (pausa + híbrido largo, seção 27):
+  a alternativa só-stableswap reabre com volume classe-B medido
+  contra frequência de gap; nenhum dos dois existe hoje.
 - **Roll WP6 na Signet, 2026-12-22:** observação datada, não
   decisão. Se falhar, a fatia A8 reabre (`V1_RULER.pt-BR.md`).
 

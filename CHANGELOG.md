@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.2.0 (2026-12-17).**
+**Current design version: 0.3.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,33 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.3.0 — 2026-12-17
+
+Minor bump per the rule above: two closed slices and two decided
+design changes. State at this version: 23/37 v1.0 slices closed
+(62%) beside 40.8% of the full Phases 0-5 vision (`V1_RULER.md`) —
+neither slice moved the roadmap ruler: B11 is unbound emulation
+inside the already-partial Phase-2 pool/AMM deliverable, B12 a
+decision rejecting a mechanism.
+
+- **B11 / DECISIONS 27 (SOL-04, C4/G4/M3).** Class-B (daily-fixing
+  only) pools are born wide or refused (CL >= 200 bps, A <= 10),
+  pause swaps and deposits fail-closed in the weekend window and
+  whenever the centre fixing is over 30 h old, charge a
+  sqrt-age staleness fee on weekdays, and never pause withdrawals
+  or claims (8/8 tests). Temporal CL widening rejected with
+  numbers. Limit named: unbound emulation — no bound class-B
+  pool, signed class-B round or fixing feed exists, so clock and
+  fixing time are caller-asserted until oracle wiring.
+- **B12 / DECISIONS 28 (SOL-03).** The global corrected R factor
+  is rejected for Tier-1 bilateral with council numbers (no
+  atomic carrier over independent CETs, the cut would pay the
+  safe vault's hedge provider, the run is manufactured, par
+  breaks); the corrected candidate stays built, tested and
+  pinned disabled (5/5 tests), with a four-part reopening gate.
+- From-zero acceptance (C6) is still pending; nothing here claims
+  it.
 
 ## 0.2.0 — 2026-12-17
 

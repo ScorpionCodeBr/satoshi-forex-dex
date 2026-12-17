@@ -180,11 +180,14 @@ def corrected_redemption_factor(r_old, uncovered_sats,
     """SOL-03 global redemption factor R_X, corrected form.
 
     DISABLED CANDIDATE: nothing calls this. It is not wired
-    into check_mint, any settlement, or any live path; adopting
-    a global haircut factor at all is an economic decision for
-    the internal council, with numbers, recorded in
-    DECISIONS.md before any wiring. This function only builds
-    and measures the corrected algebra.
+    into check_mint, any settlement, or any live path. The
+    internal council decided with numbers on 2026-12-17
+    (DECISIONS.md section 28): the global factor is
+    rejected for v1.0 Tier 1 -- no atomic carrier across
+    bilateral CETs, no base in a correlated gap, and the cut
+    would pay the safe vault's hedge provider -- and this
+    candidate stays as the corrected algebra for a possible
+    fungible Tier 2 behind that section's reopening gates.
 
     Source semantics (formal-solutions audit, SOL-03): R_X is a
     per-currency redemption scale, initialised at 1 and stated

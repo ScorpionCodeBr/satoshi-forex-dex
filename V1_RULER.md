@@ -9,7 +9,7 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
 
 ## Two rulers, always side by side
 
-- **v1.0 (this file): 21/37 slices closed = 57% (56.8%).** Scope: the Tier-1 bilateral,
+- **v1.0 (this file): 23/37 slices closed = 62% (62.2%).** Scope: the Tier-1 bilateral,
   non-fungible design decided in DECISIONS 23, for USD/EUR/BRL — design, motor
   and simulations reachable with only us and code: offline, regtest, Signet and
   labelled emulation. Emulation counts, and says it is emulation.
@@ -22,7 +22,11 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
   operators, no transport signing session), the cap stays code, not
   immutable, fractional backstop routing is emulation inside the
   already-partial Phase-2 pool/AMM deliverable, and showcase, pending
-  list and versioning are not roadmap deliverables. Redefining v1.0
+  list and versioning are not roadmap deliverables; nor did B11/B12:
+  the class-B pause is unbound emulation inside that same already-partial
+  Phase-2 pool/AMM deliverable (no bound class-B pool can open), and B12
+  is a council decision rejecting a mechanism, not a deliverable.
+  Redefining v1.0
   must never look like a jump in progress: both numbers are reported
   together, every time.
 
@@ -53,7 +57,7 @@ pre-registered reopening trigger if it fails.
 | A14 | Oracle liveness under fault | partial | safety/fail-closed proven; missing partition/drop harness proving the stated liveness bound or fail-closed, transport decision recorded |
 | A15 | Digit decomposition (vault-id leak, C6/M4) | open | reachable with us and code; build it or move it to limits by dated council decision — never silently |
 
-## B — Engine / AMM / economics (8/13)
+## B — Engine / AMM / economics (10/13)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -67,15 +71,15 @@ pre-registered reopening trigger if it fails.
 | B8 | Stress ABM with complete who-pays ledger | partial | missing L1 mining fees of rolls, whole-journey spread/slippage; churn definition to fix; conservation asserts, payer per line |
 | B9 | Independent validation of `simulate.py` (P7, non-circular proof) | partial | slices 2–3 done; ~30 inline sections still self-referential |
 | B10 | Wire the already-decided economics (DECISIONS 21–22) | partial | supply-shrink decided with numbers (DECISIONS 25), funding default is the decided capped curve; missing, inside this slice: bonded HP capacity registry, signed spot field in the v2 round, 1.5x class across fronts, then wiring + regressions |
-| B11 | SOL-04 class-B pause + CL widening (C4/G4/M3) | open | only opt-in weekend surcharge exists |
-| B12 | SOL-03 corrected R factor | partial | disabled candidate tested, shortfall exposed; missing council decision with numbers and, if adopted, wiring/anti-bank-run |
+| B11 | SOL-04 class-B pause + CL widening (C4/G4/M3) | closed (emulation) | fail-closed weekend/30 h-staleness pause of swaps+deposits, wide genesis (CL >= 200 bps, A <= 10), sqrt-age staleness fee, withdrawals/claims never pause, 8/8; temporal CL widening rejected with numbers (DECISIONS 27). Limits: unbound emulation — no bound class-B pool, signed class-B round or fixing feed exists, so clock and fixing time are caller-asserted until oracle wiring derives them from the signed round; constants scenario-chosen, not calibrated on real fixing gaps |
+| B12 | SOL-03 corrected R factor | closed (decision) | global R rejected for Tier-1 bilateral with council numbers (no atomic carrier, cut pays the safe vault's HP, run manufactured, par broken), candidate pinned disabled by test, 5/5 (DECISIONS 28); reopening gate = DECISIONS 23 Tier-2 gates plus atomic ledger, in-transaction recipient and par-mint rule, all with numbers |
 | B13 | Fractional routing (M11) | closed (emulation) | denomination ladder + exact multi-vault subset router, 13/13, who-pays ledger, no buffer pool (DECISIONS 26, per 23); limits: exact only at the ladder unit, re-laddering at roll not wired, no dedicated fractional composed-hook test, pre-opened output vaults with matched HP |
 
 Already decided, not reopened without new facts: dynamic funding adopted in
 modified form (12% hard cap), 1.5x class, BTC subordinated tranche rejected
 with numbers, worst-of divergence fee, Tier-1 bilateral / BULL2 gated on the
 pool (DECISIONS 21–23). Still needing internal council decisions with numbers:
-R factor (B12), SOL-04 design (B11), churn and
+churn and
 time-to-target-fund (B8), quantified haircut beyond the fund (a 5% fund covers
 a 2x gap only to about −51.5%).
 
@@ -88,10 +92,10 @@ a 2x gap only to about −51.5%).
 | C3 | Showcase README | closed | EN/PT-BR showcase, proven/emulation/limit flow diagram, reproducible Phase 0–5 weights = 40.8%, overclaims removed, docs-sync 91/91 |
 | C4 | Manual/runbook as product | partial | strong runbook, English only, never executed from zero following only the manual |
 | C5 | `DECISIONS_PENDING` as a short open list with triggers | closed | short open list with triggers EN/PT-BR, long narrative archived dated, docs-sync 91/91 |
-| C6 | From-zero acceptance (clean clone, manual only) | open | integration suites exist; no clean-clone manual-only run |
+| C6 | From-zero acceptance (clean clone, manual only) | open | acceptance still pending: integration suites exist; no clean-clone manual-only run yet |
 | C7 | Hidden rigorous clients (manual-only, rigorous technician, hurried user) with grades | open | no evidence in tree |
 | C8 | Final adversarial pass + closing council on this ruler | open | earlier audits/councils exist; post-fix pass missing |
-| C9 | Versioning + honest label | closed | design 0.2.0, changelog EN/PT-BR with versioning rule and honest label; 0.2.0 covers this same integration, no same-day churn |
+| C9 | Versioning + honest label | closed | design 0.2.0 then 0.3.0 (B11/B12), changelog EN/PT-BR with versioning rule and honest label |
 
 ## Honest post-v1.0 limits (never gates, never "waiting")
 
@@ -116,8 +120,9 @@ Speed comes only from parallelism on disjoint fronts with one sequential
 integrator; tests, acceptance, adversarial and hidden clients are never cut.
 Exhaustive verification only when it blocks a slice, is a critical failure, or
 is exposed by the slice — no more serial "parts" as a whole round. Current
-bottlenecks: A10 (v2-round signing session over transport), B10 (decided economics
-still disabled behind named prerequisites), B9 (non-circular proof).
+bottlenecks: A10 (v2-round signing session over transport), B8/B10 (stress
+who-pays ledger; decided economics still disabled behind named
+prerequisites), B9 (non-circular proof), C6 (from-zero acceptance pending).
 
 Mandatory label at closing: **100% of the design/motor/simulations on this
 closed ruler, NOT a product — adoption zero, no live liquidity, real
