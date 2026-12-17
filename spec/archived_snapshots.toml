@@ -1,0 +1,11 @@
+# SOL-15 ARCHIVED_SNAPSHOT registry. A listed document is a dated
+# historical snapshot: its numbers/statuses are NOT current and the
+# docs-consistency checker must skip it (or check only that it is
+# listed here). Registry instead of editing history in place, so the
+# snapshot bytes stay the snapshot. New historical docs get both a
+# date in the filename and an entry here.
+
+[[snapshot]]
+path = "ADVERSARIAL_REVIEW_2026-12-09.md"
+dated = "2026-12-09"
+reason = "review of design v0.1; several findings since fixed or superseded"
