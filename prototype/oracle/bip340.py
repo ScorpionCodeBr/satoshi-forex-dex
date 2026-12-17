@@ -125,7 +125,7 @@ def _point_mul(k: int, point=_G):
 
 def _lift_x(x: int):
     """Return the point with the given x-coordinate and even y, or None."""
-    if x >= _P:
+    if not 0 <= x < _P:
         return None
     y_sq = (pow(x, 3, _P) + 7) % _P
     y = pow(y_sq, (_P + 1) // 4, _P)
@@ -152,15 +152,27 @@ def _xonly_bytes(point) -> bytes:
     return _bytes_from_int(point[0])
 
 
-def pubkey_from_secret(secret: bytes) -> bytes:
-    """32-byte x-only public key for a 32-byte secret key."""
-    if len(secret) != 32:
-        raise ValueError("secret key must be 32 bytes")
-    d = _int_from_bytes(secret)
+def _checked_bytes(value, length: int, name: str) -> bytes:
+    # bytes/bytearray only, exact length. A str, list of ints, None
+    # or number is a caller bug and must surface as the domain
+    # ValueError, not a leaked TypeError or silent acceptance
+    # (found by scripts/verify_bip340_properties.py, 2026-12-17).
+    if not isinstance(value, (bytes, bytearray)) \
+            or len(value) != length:
+        raise ValueError(f"{name} must be {length} bytes")
+    return bytes(value)
+
+
+def _secret_scalar(secret: bytes) -> int:
+    d = _int_from_bytes(_checked_bytes(secret, 32, "secret key"))
     if not 1 <= d <= _N - 1:
         raise ValueError("secret key out of range")
-    point = _point_mul(d)
-    return _xonly_bytes(point)
+    return d
+
+
+def pubkey_from_secret(secret: bytes) -> bytes:
+    """32-byte x-only public key for a 32-byte secret key."""
+    return _xonly_bytes(_point_mul(_secret_scalar(secret)))
 
 
 def schnorr_sign(secret: bytes, msg: bytes, aux_rand: bytes | None = None) -> bytes:
@@ -169,17 +181,11 @@ def schnorr_sign(secret: bytes, msg: bytes, aux_rand: bytes | None = None) -> by
     `aux_rand` defaults to fresh randomness; pass b"\\x00" * 32 for
     deterministic test vectors.
     """
-    if len(secret) != 32:
-        raise ValueError("secret key must be 32 bytes")
-    if len(msg) != 32:
-        raise ValueError("message must be 32 bytes")
+    d = _secret_scalar(secret)
+    msg = _checked_bytes(msg, 32, "message")
     if aux_rand is None:
         aux_rand = os.urandom(32)
-    if len(aux_rand) != 32:
-        raise ValueError("aux_rand must be 32 bytes")
-    d = _int_from_bytes(secret)
-    if not 1 <= d <= _N - 1:
-        raise ValueError("secret key out of range")
+    aux_rand = _checked_bytes(aux_rand, 32, "aux_rand")
     point = _point_mul(d)
     pub = _xonly_bytes(point)
     if not _has_even_y(point):
@@ -200,7 +206,11 @@ def schnorr_sign(secret: bytes, msg: bytes, aux_rand: bytes | None = None) -> by
 
 def schnorr_verify(pubkey: bytes, msg: bytes, sig: bytes) -> bool:
     """BIP340 verification. Returns False instead of raising on bad input."""
-    if len(pubkey) != 32 or len(msg) != 32 or len(sig) != 64:
+    try:
+        pubkey = _checked_bytes(pubkey, 32, "public key")
+        msg = _checked_bytes(msg, 32, "message")
+        sig = _checked_bytes(sig, 64, "signature")
+    except ValueError:
         return False
     point = _lift_x(_int_from_bytes(pubkey))
     if point is None:
@@ -220,7 +230,6 @@ def schnorr_verify(pubkey: bytes, msg: bytes, sig: bytes) -> bool:
 
 def compressed_pubkey(secret: bytes) -> bytes:
     """33-byte compressed public key for a 32-byte secret (test fixtures)."""
-    d = _int_from_bytes(secret)
-    point = _point_mul(d)
+    point = _point_mul(_secret_scalar(secret))
     prefix = b"\x02" if point[1] % 2 == 0 else b"\x03"
     return prefix + _bytes_from_int(point[0])
