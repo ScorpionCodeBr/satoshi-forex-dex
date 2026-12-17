@@ -38,6 +38,35 @@
 //!   wp5_setup complete <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
 //!       <setup-file> <step>   (attestation secret hex on stdin)
+//!   wp5_setup cohort-setup <usd|eur|brl> <p0_cents> <mint_cents>
+//!       <created_at> <user-secret-file> <hp-secret-file>
+//!       <cohort-maturity>
+//!       <normal-oracle-pubkey33-hex> <normal-nonce-pubkey33-hex>
+//!       <normal-announced-at>
+//!       <stress-oracle-pubkey33-hex> <stress-nonce-pubkey33-hex>
+//!       <stress-announced-at> <expected-cohort-set-id-hex|->
+//!       <cet-fee-sats> <refund-locktime> <refund-fee-each-sats>
+//!       <funding-fee-each-sats>
+//!       <user-utxo txid:vout:value_sats:script_hex>
+//!       <hp-utxo txid:vout:value_sats:script_hex>
+//!       <user-change-script-hex> <hp-change-script-hex>
+//!       <setup-out-file>
+//!       (A15 cohort vault: the pinned two-tier cohort set, no
+//!       vault id in any oracle material, variable-length SFDC
+//!       setup; created_at must be the cohort maturity minus one
+//!       week, the terms rule, and a supplied expected set id
+//!       that disagrees refuses before anything is signed)
+//!   wp5_setup verify-cohort-setup <usd|eur|brl> <p0_cents>
+//!       <mint_cents> <created_at> <user-pubkey33-hex>
+//!       <hp-pubkey33-hex> <cohort-maturity>
+//!       <normal-oracle-pubkey33-hex> <normal-nonce-pubkey33-hex>
+//!       <normal-announced-at>
+//!       <stress-oracle-pubkey33-hex> <stress-nonce-pubkey33-hex>
+//!       <stress-announced-at> <expected-cohort-set-id-hex|->
+//!       <setup-file>
+//!       (secret-free reopening gate: decode the SFDC blob, which
+//!       re-derives the plan and verifies both tier grids and the
+//!       refund, and print the parameters it was bound to)
 //!   wp5_setup roll-setup <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-secret-file> <hp-secret-file>
 //!       <oracle-pubkey33-hex> <oracle-nonce-pubkey33-hex>
@@ -74,10 +103,12 @@ use std::io::Read;
 use std::str::FromStr;
 
 use sfd_vault::{
-    aggregate_internal_key, complete_cet, complete_signed_refund, decode_presigned_setup,
-    encode_presigned_setup, funding_address, funding_psbt, funding_txout, payout_script_pubkey,
-    presign_all_cets, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, verify_final_funding_tx,
-    verify_signed_roll, verify_signed_roll_withdraw, Currency, FundingInput, VaultTerms,
+    aggregate_internal_key, complete_cet, complete_signed_refund, decode_cohort_presigned_setup,
+    decode_presigned_setup, encode_cohort_presigned_setup, encode_presigned_setup, funding_address,
+    funding_psbt, funding_txout, payout_script_pubkey, presign_all_cets, presign_cohort_setup,
+    sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, verify_final_funding_tx,
+    verify_signed_roll, verify_signed_roll_withdraw, CohortSet, CohortSetupParameters,
+    CohortTierAnnouncement, Currency, FundingInput, OracleTier, VaultTerms,
 };
 
 fn fail(msg: &str) -> ! {
@@ -217,10 +248,89 @@ fn nonce_seed(sk: &SecretKey, purpose: &str) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// Fresh secret randomness for one cohort signing session.
+///
+/// Deliberately NOT `nonce_seed`: the per-vault seed is
+/// deterministic in the party secret and the library binds it to
+/// the vault id, which was unique to the second a vault was
+/// created. A cohort vault's terms are standardized -- created
+/// exactly one week before a 00:00 UTC maturity -- so the same
+/// parties rebuilding the same currency, entry and mint in one
+/// cohort (a discarded setup retried against different funding
+/// UTXOs, say) reproduce the same vault id under a different
+/// funding outpoint. A deterministic master seed would then
+/// reuse every MuSig2 secret nonce across different sighashes,
+/// the key-leak shape `begin_cohort_signing` warns about ("the
+/// master seed must still be fresh secret randomness per
+/// vault/session"). One OS draw per party per invocation is
+/// that contract, kept here rather than assumed of the caller.
+fn fresh_session_seed() -> [u8; 32] {
+    loop {
+        let mut buf = [0u8; 32];
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut buf))
+            .unwrap_or_else(|e| fail(&format!("cannot read /dev/urandom: {e}")));
+        if buf != [0u8; 32] {
+            return buf;
+        }
+    }
+}
+
+/// One announced tier point: exactly the 33 compressed bytes the
+/// pin carries. An uncompressed or padded spelling of the same
+/// point is refused rather than normalized, because
+/// `cohort_set_id` hashes the compressed hex the operators
+/// signed -- normalizing here could make two different pins name
+/// one set.
+fn parse_point33(s: &str, what: &str) -> [u8; 33] {
+    let raw = hex_bytes(s, what);
+    let arr: [u8; 33] = raw
+        .try_into()
+        .unwrap_or_else(|_| fail(&format!("{what} must be exactly 33 bytes hex")));
+    if PublicKey::from_slice(&arr).is_err() {
+        fail(&format!("{what} is not a pubkey point"));
+    }
+    arr
+}
+
+/// The pinned cohort set from the seven cohort arguments
+/// (maturity, then oracle key / nonce point / announced-at per
+/// tier) plus the expected-set-id argument that follows them.
+/// The set validates its own schedule and points; a supplied
+/// expected id (anything but `-`) must be the id these points
+/// actually hash to, so a driver that pinned one cohort can
+/// never be handed a setup for another by a crossed argument.
+fn parse_cohort_set(args: &[String], at: usize, cur: Currency) -> CohortSet {
+    let maturity = parse_u64(&args[at], "cohort maturity");
+    let tier = |tier: OracleTier, base: usize, name: &str| CohortTierAnnouncement {
+        tier,
+        oracle_pubkey: parse_point33(&args[base], &format!("{name} oracle pubkey")),
+        nonce_pubkey: parse_point33(&args[base + 1], &format!("{name} nonce pubkey")),
+        announced_at: parse_u64(&args[base + 2], &format!("{name} announced_at")),
+    };
+    let set = CohortSet::new(
+        cur,
+        maturity,
+        tier(OracleTier::Normal, at + 1, "normal"),
+        tier(OracleTier::Stress, at + 4, "stress"),
+    )
+    .unwrap_or_else(|e| fail(&format!("cohort set refused: {e}")));
+    let expected = &args[at + 7];
+    if expected != "-" && expected.to_ascii_lowercase() != set.cohort_set_id_hex() {
+        fail(&format!(
+            "cohort points hash to cohort_set_id {}, not the expected \
+             {expected}; refusing to build or verify a setup for a \
+             cohort nobody pinned",
+            set.cohort_set_id_hex()
+        ));
+    }
+    set
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|roll-setup|roll-withdraw-setup ...");
+        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|cohort-setup|verify-cohort-setup|roll-setup|roll-withdraw-setup ...");
     }
     match args[0].as_str() {
         "keygen" => {
@@ -505,6 +615,263 @@ fn main() {
             println!("fee_sats={}", target.fee_sats);
         }
 
+        "cohort-setup" => {
+            if args.len() != 24 {
+                fail(
+                    "usage: wp5_setup cohort-setup <usd|eur|brl> <p0> <mint> \
+                      <created_at> <user-secret> <hp-secret> <cohort-maturity> \
+                      <normal-pk> <normal-nonce-pk> <normal-announced-at> \
+                      <stress-pk> <stress-nonce-pk> <stress-announced-at> \
+                      <expected-cohort-set-id|-> <cet-fee> <refund-locktime> \
+                      <refund-fee-each> <funding-fee-each> <user-utxo> \
+                      <hp-utxo> <user-change-script> <hp-change-script> \
+                      <setup-out>",
+                );
+            }
+            let cur = currency(&args[1]);
+            let user_sk = load_secret(&args[5]);
+            let hp_sk = load_secret(&args[6]);
+            let user_pk = pubkey(&user_sk);
+            let hp_pk = pubkey(&hp_sk);
+            // 2x only, as every mode here: VaultTerms::new is the
+            // 2x default and no argument names a class, so a 1.5x
+            // cohort vault cannot be built from these arguments
+            // by accident (the driver refuses a 1.5x pin by name
+            // before it ever calls this).
+            let terms = VaultTerms::new(
+                user_pk.serialize(),
+                hp_pk.serialize(),
+                cur,
+                parse_u64(&args[2], "p0_cents"),
+                parse_u64(&args[3], "mint_cents"),
+                parse_u64(&args[4], "created_at"),
+            )
+            .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
+            let set = parse_cohort_set(&args, 7, cur);
+            // The set must be this vault's cohort before any PSBT
+            // exists: same currency, and the vault's maturity the
+            // cohort's 00:00 UTC (terms created exactly one week
+            // before it), never a silently re-timed vault.
+            set.validate_for_terms(&terms)
+                .unwrap_or_else(|e| fail(&format!("cohort set is not this vault's: {e}")));
+            let cet_fee = parse_u64(&args[15], "cet fee");
+            let refund_locktime: u32 = args[16]
+                .parse()
+                .unwrap_or_else(|_| fail("refund locktime is not a u32"));
+            let refund_fee_each = parse_u64(&args[17], "refund fee each");
+            let funding_fee_each = parse_u64(&args[18], "funding fee each");
+            let user_input = parse_utxo(&args[19], "user utxo");
+            let hp_input = parse_utxo(&args[20], "hp utxo");
+            let user_change = ScriptBuf::from_bytes(hex_bytes(&args[21], "user change script"));
+            let hp_change = ScriptBuf::from_bytes(hex_bytes(&args[22], "hp change script"));
+
+            let internal = aggregate_internal_key(&user_pk, &hp_pk)
+                .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
+            let psbt = funding_psbt(
+                &terms,
+                &internal,
+                std::slice::from_ref(&user_input),
+                std::slice::from_ref(&hp_input),
+                &user_change,
+                &hp_change,
+                funding_fee_each,
+                funding_fee_each,
+            )
+            .unwrap_or_else(|e| fail(&format!("funding PSBT refused: {e}")));
+            let funding_txid = psbt.unsigned_tx.compute_txid();
+            let funding_outpoint = OutPoint {
+                txid: funding_txid,
+                vout: 0,
+            };
+            let funding = funding_txout(&terms, &internal)
+                .unwrap_or_else(|e| fail(&format!("funding txout failed: {e}")));
+            let parameters = CohortSetupParameters {
+                funding_outpoint,
+                cet_fee_sats: cet_fee,
+                refund_locktime,
+                refund_user_fee_sats: refund_fee_each,
+                refund_hp_fee_sats: refund_fee_each,
+            };
+            let user_seed = fresh_session_seed();
+            let mut hp_seed = fresh_session_seed();
+            while hp_seed == user_seed {
+                hp_seed = fresh_session_seed();
+            }
+            // Both secrets in one process, exactly the prototype
+            // shape the per-vault setup already has; the library
+            // runs the two real MuSig2 sessions and the
+            // secret-free aggregation gate inside, so the
+            // shortcut cannot drift from the exchange. A real
+            // two-party setup exchanges pubnonces/partials
+            // instead -- not this driver's claim.
+            let presigned = presign_cohort_setup(
+                &user_sk,
+                &hp_sk,
+                &set,
+                &terms,
+                &parameters,
+                user_seed,
+                hp_seed,
+            )
+            .unwrap_or_else(|e| fail(&format!("cohort pre-signing refused: {e}")));
+            let setup = encode_cohort_presigned_setup(&presigned, &terms, &set)
+                .unwrap_or_else(|e| fail(&format!("cohort setup encoding refused: {e}")));
+            // Secret-free receiving gate over the exact bytes
+            // about to be written, before they are written: the
+            // decoder re-derives the plan, points, transactions
+            // and fees from the terms and the pinned set and
+            // verifies both grids and the refund, so what lands
+            // on disk is what a reopening party with no secrets
+            // would accept -- and the parameters it reports must
+            // be the ones just signed, not merely some valid set.
+            let reopened = decode_cohort_presigned_setup(&setup, &terms, &set)
+                .unwrap_or_else(|e| fail(&format!("cohort setup refused by reopening gate: {e}")));
+            if reopened.parameters != parameters
+                || reopened.cohort_set_id != set.cohort_set_id()
+                || reopened.normal.len() != presigned.normal.len()
+                || reopened.stress.len() != presigned.stress.len()
+            {
+                fail("reopening gate disagrees with the signed cohort setup");
+            }
+            let refund_done = complete_signed_refund(
+                &reopened.refund,
+                &reopened.refund_sig,
+                &terms,
+                funding_outpoint,
+                &funding,
+                refund_locktime,
+                refund_fee_each,
+                refund_fee_each,
+            )
+            .unwrap_or_else(|e| fail(&format!("refund completion refused: {e}")));
+            write_exclusive_0600(&args[23], &setup, "cohort setup file");
+
+            let vault_address = funding_address(&internal, Network::Signet)
+                .unwrap_or_else(|e| fail(&format!("funding address failed: {e}")));
+            let user_payout = payout_script_pubkey(&user_pk.serialize())
+                .unwrap_or_else(|e| fail(&format!("user payout script failed: {e}")));
+            let hp_payout = payout_script_pubkey(&hp_pk.serialize())
+                .unwrap_or_else(|e| fail(&format!("hp payout script failed: {e}")));
+            println!("vault_id={}", hex_string(&terms.vault_id));
+            println!("collateral_sats={}", terms.collateral_sats);
+            println!("total_sats={}", terms.total_sats());
+            println!("created_at={}", terms.created_at);
+            println!("maturity={}", terms.maturity);
+            println!("cohort_set_id={}", set.cohort_set_id_hex());
+            println!("cohort_event_id={}", set.event_id());
+            println!("user_pubkey={}", hex_string(&user_pk.serialize()));
+            println!("hp_pubkey={}", hex_string(&hp_pk.serialize()));
+            println!("vault_address={vault_address}");
+            println!(
+                "vault_script_hex={}",
+                hex_string(funding.script_pubkey.as_bytes())
+            );
+            println!(
+                "user_payout_script_hex={}",
+                hex_string(user_payout.as_bytes())
+            );
+            println!("hp_payout_script_hex={}", hex_string(hp_payout.as_bytes()));
+            println!("funding_txid={funding_txid}");
+            println!("funding_psbt={}", base64_encode(&psbt.serialize()));
+            println!("refund_txid={}", refund_done.compute_txid());
+            println!("refund_tx_hex={}", serialize_hex(&refund_done));
+            println!("refund_locktime={refund_locktime}");
+            println!("cet_count_per_tier={}", reopened.normal.len());
+            println!("normal_cet_count={}", reopened.normal.len());
+            println!("stress_cet_count={}", reopened.stress.len());
+            println!(
+                "cet_count={}",
+                reopened.normal.len() + reopened.stress.len()
+            );
+            println!(
+                "bucket_min={}",
+                reopened.normal.first().map_or(0, |c| c.cet.bucket)
+            );
+            println!(
+                "bucket_max={}",
+                reopened.normal.last().map_or(0, |c| c.cet.bucket)
+            );
+            println!("setup_bytes={}", setup.len());
+        }
+        "verify-cohort-setup" => {
+            if args.len() != 16 {
+                fail(
+                    "usage: wp5_setup verify-cohort-setup <usd|eur|brl> <p0> \
+                      <mint> <created_at> <user-pk> <hp-pk> <cohort-maturity> \
+                      <normal-pk> <normal-nonce-pk> <normal-announced-at> \
+                      <stress-pk> <stress-nonce-pk> <stress-announced-at> \
+                      <expected-cohort-set-id|-> <setup-file>",
+                );
+            }
+            let cur = currency(&args[1]);
+            let user_pk = parse_pubkey33(&args[5], "user pubkey");
+            let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
+            let terms = VaultTerms::new(
+                user_pk.serialize(),
+                hp_pk.serialize(),
+                cur,
+                parse_u64(&args[2], "p0_cents"),
+                parse_u64(&args[3], "mint_cents"),
+                parse_u64(&args[4], "created_at"),
+            )
+            .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
+            let set = parse_cohort_set(&args, 7, cur);
+            let setup_bytes = std::fs::read(&args[15])
+                .unwrap_or_else(|e| fail(&format!("cannot read cohort setup file: {e}")));
+            // The decoder is the gate: exact SFDC length for the
+            // re-derived plan, vault and set ids in the header,
+            // every bucket in band and in plan order, both grids
+            // and the refund verified with no secrets. A tampered
+            // signature, a swapped cohort and per-vault SFD1
+            // bytes all refuse here by name.
+            let setup = decode_cohort_presigned_setup(&setup_bytes, &terms, &set)
+                .unwrap_or_else(|e| fail(&format!("cohort setup refused: {e}")));
+            let p = setup.parameters;
+            let internal = aggregate_internal_key(&user_pk, &hp_pk)
+                .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
+            let funding = funding_txout(&terms, &internal)
+                .unwrap_or_else(|e| fail(&format!("funding txout failed: {e}")));
+            let refund_done = complete_signed_refund(
+                &setup.refund,
+                &setup.refund_sig,
+                &terms,
+                p.funding_outpoint,
+                &funding,
+                p.refund_locktime,
+                p.refund_user_fee_sats,
+                p.refund_hp_fee_sats,
+            )
+            .unwrap_or_else(|e| fail(&format!("refund completion refused: {e}")));
+            println!("verified=true");
+            println!("vault_id={}", hex_string(&terms.vault_id));
+            println!("cohort_set_id={}", set.cohort_set_id_hex());
+            println!("cohort_event_id={}", set.event_id());
+            println!("created_at={}", terms.created_at);
+            println!("maturity={}", terms.maturity);
+            println!("collateral_sats={}", terms.collateral_sats);
+            println!("total_sats={}", terms.total_sats());
+            println!("funding_txid={}", p.funding_outpoint.txid);
+            println!("funding_vout={}", p.funding_outpoint.vout);
+            println!("cet_fee_sats={}", p.cet_fee_sats);
+            println!("refund_locktime={}", p.refund_locktime);
+            println!("refund_user_fee_sats={}", p.refund_user_fee_sats);
+            println!("refund_hp_fee_sats={}", p.refund_hp_fee_sats);
+            println!("refund_txid={}", refund_done.compute_txid());
+            println!("refund_tx_hex={}", serialize_hex(&refund_done));
+            println!("cet_count_per_tier={}", setup.normal.len());
+            println!("normal_cet_count={}", setup.normal.len());
+            println!("stress_cet_count={}", setup.stress.len());
+            println!("cet_count={}", setup.normal.len() + setup.stress.len());
+            println!(
+                "bucket_min={}",
+                setup.normal.first().map_or(0, |c| c.cet.bucket)
+            );
+            println!(
+                "bucket_max={}",
+                setup.normal.last().map_or(0, |c| c.cet.bucket)
+            );
+            println!("setup_bytes={}", setup_bytes.len());
+        }
         "roll-setup" | "roll-withdraw-setup" => {
             let withdrawal = args[0] == "roll-withdraw-setup";
             if args.len() != if withdrawal { 17 } else { 18 } {

@@ -122,3 +122,20 @@ Gatilho de reabertura da decomposição em dígitos: um oráculo que
 precise servir curvas de pagamento além da grade fixa do SFD, ou
 uma mudança decidida para liquidação de cauda travada, onde a
 compressão de intervalos compensa.
+
+## Adendo 2026-12-17 (mais tarde no mesmo dia): a fiação nomeada foi construída
+
+A seção acima fica como escrita; a lista de restante exato dela não
+vale mais. A DECISIONS 36 registra o fechamento em emulação:
+pré-assinatura de coorte de comprimento variável em Rust
+(`cohort_tx.rs`, `SFDC` v1), gastos em regtest de CETs de coorte a
+partir de shares de limiar reais incluindo um balde da almofada
+1.5x (26/26 verificações), escolha de coorte pelo driver fixando
+`cohort_set_id` com o setup do WP5 consumindo o pin, transporte por
+operador incluindo DKG Joint-Feldman sem dealer e shares de
+atestação, e a banda de coorte 1.5x [P0/3, 2.0x] com vetores
+idênticos Rust/Python. Os limites restantes estão nomeados na
+DECISIONS 36: emulação, operador de coorte em memória,
+complete/roll de coorte no WP5 recusando pelo nome, driver só 2x,
+vault-id padronizado não único. A privacidade não muda: o oráculo
+não pode isolar um cofre, não anonimato.

@@ -114,3 +114,18 @@ change settlement economics and needs its own decision.
 Reopening trigger for digit decomposition: an oracle that must
 serve payout curves other than SFD's fixed grid, or a decided move
 to clamped tail settlement where interval compression pays.
+
+## Addendum 2026-12-17 (later the same day): the named wiring is built
+
+The section above is kept as written; its exact-remaining list no
+longer holds. DECISIONS 36 records the closure in emulation:
+variable-length Rust cohort pre-signing (`cohort_tx.rs`, `SFDC` v1),
+regtest cohort CET spends from real threshold shares including a
+1.5x cushion bucket (26/26 checks), driver cohort choice pinning
+`cohort_set_id` with WP5 setup consuming the pin, per-operator
+transport including dealerless Joint-Feldman DKG and attestation
+shares, and the 1.5x cohort band [P0/3, 2.0x] with identical
+Rust/Python vectors. Remaining limits are named in DECISIONS 36:
+emulation, in-memory cohort operator, WP5 cohort complete/roll
+refusing by name, driver 2x only, non-unique standardized vault id.
+Privacy is unchanged: non-singling-out by the oracle, not anonymity.

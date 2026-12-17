@@ -37,12 +37,19 @@
 # boundary, so the attested price is within about 0.25% of the
 # true price everywhere (the per-vault arithmetic grid is within
 # 0.5% at its floor and 0.125% at its cap). A vault pre-signs
-# only the buckets whose representative lies in [0.5x, 2.0x] of
-# its entry price -- about 278 CETs per tier against 301 -- and
-# a price outside that band completes no CET, exactly the
+# only the buckets whose representative lies in its class band
+# of its entry price -- [0.5x, 2.0x] at 2x, about 278 CETs per
+# tier against 301, and [P0/3, 2.0x] at 1.5x (slices B10/A15:
+# HP 2C, total 3C, about 359-360 CETs, measured in the tests) --
+# and a price outside that band completes no CET, exactly the
 # current no-CET-outside-the-range semantics and refund
 # fallback. No tail CETs are invented here; changing that would
-# change settlement economics and needs its own decision.
+# change settlement economics and needs its own decision. The
+# band test is on the REPRESENTATIVE, as it always was: a true
+# price a hair inside the floor can fall in a bucket whose
+# representative is a hair outside it, and that bucket completes
+# no CET -- the same edge the 2x band has always had, stated
+# rather than papered over with a clamped tail row.
 #
 # Honest limits, stated not hidden:
 # - Cohorts standardize maturity: a vault must mature at an
@@ -52,10 +59,11 @@
 #   section 33: daily, 00:00 UTC, 8-day lead, 14-day agenda).
 # - This is the single-oracle core plus the 32-byte outcome
 #   message. The threshold tiers and schedule are wired in
-#   threshold_cohort.py and the Rust grid in cohort.rs; still
-#   missing, exactly: variable-length cohort pre-signing in the
-#   Rust transaction layer (301-step shapes), a regtest cohort
-#   spend, driver cohort choice, per-operator transport.
+#   threshold_cohort.py, the Rust grid in cohort.rs, driver
+#   cohort choice pinning cohort_set_id (cohort_driver.py) and
+#   per-operator transport (cohort_transport.py); the Rust
+#   transaction layer and a regtest cohort spend are their own
+#   A15 sub-items, judged where they live.
 # - On-chain funding transactions stay visible and timing
 #   correlation stays possible. What dies is the oracle's
 #   knowledge of, and selective power over, individual vaults.
@@ -90,6 +98,16 @@ BUCKET_BPS = 50
 SATS_PER_BTC = 100_000_000
 CURRENCIES = ("USD", "EUR", "BRL")
 MESSAGE_DOMAIN = b"sfd-cohort-bucket-v1\x00"
+# DECISIONS.md sections 21/33 classes, the same table lifecycle.py
+# and terms.rs pin: user side C = floor(M * 1e8 / P0) in both;
+# 2x locks HP C (total 2C, floor P0/2), 1.5x locks HP 2C (total
+# 3C, floor P0/3). The cap is 2.0x in both. A floor is kept as
+# its exact divisor, never a rounded bps label: 3 * rep >= P0 is
+# the 1.5x test, so no cent of rounding moves the band.
+LEVERAGE_CLASSES = ("2x", "1.5x")
+HP_LOCK_MULTIPLE = {"2x": 1, "1.5x": 2}
+FLOOR_DIVISOR = {"2x": 2, "1.5x": 3}
+CAP_MULTIPLE = 2
 
 ANNOUNCEMENT_FIELDS = {
     "version", "kind", "event_id", "currency", "maturity",
@@ -176,28 +194,162 @@ def settle_sats(total_sats, mint_cents, price_cents):
     return user, total_sats - user
 
 
-def vault_cet_plan(p0_cents, mint_cents, total_sats):
+def require_leverage_class(leverage_class):
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise CohortError(
+            f"unknown leverage class {leverage_class!r}; the "
+            f"decided classes are {LEVERAGE_CLASSES}")
+    return leverage_class
+
+
+def class_terms(p0_cents, mint_cents, leverage_class="2x"):
+    """The class economics a cohort plan must be built on.
+
+    C = floor(M * 1e8 / P0) (terms.rs / lifecycle.py), HP the
+    class multiple of C, total their sum. Derived, never caller
+    asserted: a 1.5x band over a 2C total would pre-sign the
+    cushion rows with money that was never locked."""
+    _require_int("p0_cents", p0_cents, 1)
+    _require_int("mint_cents", mint_cents, 1)
+    require_leverage_class(leverage_class)
+    user = mint_cents * SATS_PER_BTC // p0_cents
+    if user == 0:
+        raise CohortError("collateral rounds to 0 sats; mint too "
+                          "small for a cohort vault")
+    hp = HP_LOCK_MULTIPLE[leverage_class] * user
+    return {"leverage_class": leverage_class,
+            "user_collateral_sats": user,
+            "hp_collateral_sats": hp,
+            "total_sats": user + hp,
+            "floor_divisor": FLOOR_DIVISOR[leverage_class],
+            "cap_multiple": CAP_MULTIPLE}
+
+
+def in_band(representative_cents, p0_cents, leverage_class="2x"):
+    """Exact-integer band test: P0/divisor <= rep <= 2*P0."""
+    require_leverage_class(leverage_class)
+    return (FLOOR_DIVISOR[leverage_class] * representative_cents
+            >= p0_cents
+            and representative_cents <= CAP_MULTIPLE * p0_cents)
+
+
+def vault_cet_plan(p0_cents, mint_cents, total_sats,
+                   leverage_class="2x"):
     """Every CET a vault pre-signs against a cohort event.
 
-    Buckets whose representative lies in [0.5x, 2.0x] of the
-    entry price; outside that band no CET exists, as today.
-    The plan is a pure function of the vault's own terms -- the
-    oracle never sees it, which is the point."""
+    Buckets whose representative lies in the class band of the
+    entry price ([0.5x, 2.0x] at 2x, [P0/3, 2.0x] at 1.5x);
+    outside that band no CET exists, as today, and no tail row
+    is invented at either edge. The plan is a pure function of
+    the vault's own terms -- the oracle never sees it, which is
+    the point. `total_sats` stays a parameter because the
+    original 2x callers pass it; cohort_plan_for_terms is the
+    path that derives it from the class, and
+    verify_vault_cet_plan refuses a plan whose total is not the
+    class total."""
     _require_int("p0_cents", p0_cents, 1)
     _require_int("mint_cents", mint_cents, 1)
     _require_int("total_sats", total_sats, 0)
+    require_leverage_class(leverage_class)
+    divisor = FLOOR_DIVISOR[leverage_class]
     plan = []
-    k = bucket_for_price(max(1, p0_cents // 2))
+    # Seed two buckets below the floor bucket: the representative
+    # is a rounded midpoint, so completeness must not depend on
+    # the seed bucket being the first in-band one by luck.
+    k = max(0, bucket_for_price(max(1, p0_cents // divisor)) - 2)
     while True:
         rep = bucket_representative_cents(k)
-        if rep > 2 * p0_cents:
+        if rep > CAP_MULTIPLE * p0_cents and plan:
             break
-        if 2 * rep >= p0_cents:
+        if in_band(rep, p0_cents, leverage_class):
             user, hp = settle_sats(total_sats, mint_cents, rep)
+            assert user + hp == total_sats
             plan.append({"bucket": k, "price_cents": rep,
                          "user_sats": user, "hp_sats": hp})
         k += 1
+        if rep > CAP_MULTIPLE * p0_cents and not plan:
+            break  # degenerate entry: no representative in band
     return plan
+
+
+def cohort_plan_for_terms(p0_cents, mint_cents,
+                          leverage_class="2x"):
+    """(class terms, plan) with the total derived, not asserted."""
+    terms = class_terms(p0_cents, mint_cents, leverage_class)
+    plan = vault_cet_plan(p0_cents, mint_cents, terms["total_sats"],
+                          leverage_class)
+    failures = verify_vault_cet_plan(plan, p0_cents, mint_cents,
+                                     leverage_class)
+    if failures:
+        raise CohortError(f"cohort plan does not verify: {failures}")
+    return terms, plan
+
+
+def verify_vault_cet_plan(plan, p0_cents, mint_cents,
+                          leverage_class="2x"):
+    """Failure strings; empty = the exact class plan.
+
+    Independent of the producer's scan: it re-derives the class
+    total, judges every row's shape, representative, band and
+    split from first principles, and proves completeness from
+    the edges -- buckets are consecutive, and the neighbour on
+    each side is out of band, so no in-band bucket is missing
+    and no tail row rode in. A 1.5x plan built on the 2x band
+    (the cushion silently uncovered) fails the lower edge; one
+    built on a 2C total fails conservation against 3C."""
+    failures = []
+    try:
+        terms = class_terms(p0_cents, mint_cents, leverage_class)
+    except CohortError as exc:
+        return [str(exc)]
+    if not isinstance(plan, list) or not plan:
+        return ["plan is not a non-empty list of CET rows"]
+    total = terms["total_sats"]
+    buckets = []
+    for row in plan:
+        if not isinstance(row, dict) or set(row) != {
+                "bucket", "price_cents", "user_sats", "hp_sats"} \
+                or not all(isinstance(row[f], int)
+                           and not isinstance(row[f], bool)
+                           for f in row):
+            failures.append(f"row {row!r} is not the writer's shape")
+            continue
+        k = row["bucket"]
+        buckets.append(k)
+        if k < 0 or row["price_cents"] \
+                != bucket_representative_cents(max(0, k)):
+            failures.append(f"bucket {k}: price is not its "
+                            "representative")
+            continue
+        if not in_band(row["price_cents"], p0_cents, leverage_class):
+            failures.append(f"bucket {k}: representative "
+                            f"{row['price_cents']} is outside the "
+                            f"{leverage_class} band; no tail CETs")
+        if row["user_sats"] + row["hp_sats"] != total:
+            failures.append(f"bucket {k}: shares do not conserve "
+                            f"the {leverage_class} total {total}")
+        if (row["user_sats"], row["hp_sats"]) != settle_sats(
+                total, mint_cents, row["price_cents"]):
+            failures.append(f"bucket {k}: split is not the "
+                            "settlement split at its representative")
+        if row["user_sats"] < 0 or row["hp_sats"] < 0:
+            failures.append(f"bucket {k}: negative share")
+    if not buckets or buckets != list(
+            range(min(buckets), max(buckets) + 1)):
+        failures.append("buckets are not consecutive and ascending")
+    if buckets and not failures:
+        low, high = buckets[0], buckets[-1]
+        if low > 0 and in_band(bucket_representative_cents(low - 1),
+                               p0_cents, leverage_class):
+            failures.append(
+                f"bucket {low - 1} is in the {leverage_class} band "
+                "and missing; the plan leaves part of its floor "
+                "uncovered")
+        if in_band(bucket_representative_cents(high + 1), p0_cents,
+                   leverage_class):
+            failures.append(f"bucket {high + 1} is in band and "
+                            "missing at the cap")
+    return failures
 
 
 # --- Announcement: one per cohort, no vault anywhere -------------

@@ -4,10 +4,13 @@
 //! validates them under real consensus rules on a throwaway
 //! regtest node. Test keys only (secrets 1/2 parties, 3/4 oracle
 //! and nonce, parity-normalized to even-y). Never mainnet.
-//! 2x only (slice B10): the fixed prototype terms go through
-//! `VaultTerms::new`, so `each_sats` and the step-40/160 triggers
-//! below keep their 2x meaning; no 1.5x regtest rehearsal is wired
-//! here yet, and none is faked by relabelling these vaults.
+//! The per-vault commands stay 2x only (slice B10): the fixed
+//! prototype terms go through `VaultTerms::new`, so `each_sats` and
+//! the step-40/160 triggers keep their 2x meaning. The cohort
+//! commands (slice A15) name their class explicitly, 1.5x included;
+//! `prototype/regtest/rehearse_cohort_cet.py` spends them on regtest
+//! from real threshold shares (26/26 checks, 2026-12-17), including
+//! a 1.5x cushion bucket outside the 2x band.
 //!
 //! Usage:
 //!   regtest_cet address <usd|eur|brl>
@@ -24,6 +27,26 @@
 //!       <vout> <step> <fee_sats> <event_id> <announced_at>
 //!       <normal_oracle_hex> <normal_nonce_hex> <stress_oracle_hex>
 //!       <stress_nonce_hex> [raw-adapt]   (attestation secret hex on stdin)
+//!   regtest_cet cohort-info <usd|eur|brl> <2x|1.5x> <maturity> <bucket>
+//!   regtest_cet cohort-cet-external <usd|eur|brl> <2x|1.5x>
+//!       <normal|stress> <maturity> <funding_txid> <vout> <bucket>
+//!       <fee_sats> <normal_announced_at> <stress_announced_at>
+//!       <normal_oracle_hex> <normal_nonce_hex> <stress_oracle_hex>
+//!       <stress_nonce_hex> [raw-adapt]   (attestation secret hex on stdin)
+//!
+//! The cohort commands (slice A15) are the vault-id-free twin of
+//! `tier-cet-external`: terms are created exactly one week before
+//! the cohort's 00:00 UTC maturity (the prototype price/mint of
+//! the currency, either leverage class), the four points come from
+//! the threshold cohort DKGs (`prototype/oracle/threshold_cohort.py`;
+//! no tier secret on this side), both variable-length tier grids
+//! plus the refund are pre-signed through the real two-party
+//! sessions and the secret-free gates, and the stdin reveal
+//! aggregated from threshold shares completes one bucket's CET.
+//! Rehearsal refund parameters are fixed and printed: locktime
+//! maturity + 1 day, 100 sats per side. `raw-adapt` is the same
+//! negative-control bypass as above. Party test keys only; the
+//! both-secrets `presign_cohort_setup` shortcut is rehearsal-only.
 //!
 //! `tier-cet-external` is the v1.0 slice A9 bridge: the four pinned
 //! points come from the real threshold DKGs in
@@ -62,14 +85,16 @@ use bitcoin::consensus::encode::serialize_hex;
 use bitcoin::{Address, Amount, Network, OutPoint, TxOut, Txid};
 use secp256k1::{PublicKey, Secp256k1, SecretKey};
 
+use sfd_vault::cohort::vault_cet_plan;
 use sfd_vault::{
     adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet,
-    complete_oracle_set_cet, complete_signed_refund, funding_address, funding_txout,
-    oracle_attestation_secret, payout_script_pubkey, presign_all_cets, presign_oracle_set_cets,
-    roll_top_up_sats, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx,
+    complete_cohort_cet, complete_oracle_set_cet, complete_signed_refund, funding_address,
+    funding_txout, oracle_attestation_secret, payout_script_pubkey, presign_all_cets,
+    presign_cohort_setup, presign_oracle_set_cets, roll_top_up_sats, sign_refund_tx, sign_roll_tx,
+    sign_roll_withdraw_tx, verify_cohort_presigned_setup, verify_completed_cohort_cet,
     verify_completed_oracle_set_cet, verify_presigned_oracle_set_cets, verify_signed_roll,
-    verify_signed_roll_withdraw, Currency, FundingInput, OracleSet, OracleTier, TierAnnouncement,
-    VaultTerms,
+    verify_signed_roll_withdraw, CohortSet, CohortSetupParameters, CohortTierAnnouncement,
+    Currency, FundingInput, LeverageClass, OracleSet, OracleTier, TierAnnouncement, VaultTerms,
 };
 use std::str::FromStr;
 
@@ -123,6 +148,27 @@ fn terms(currency: &str) -> VaultTerms {
         1_700_000_000,
     )
     .expect("prototype terms valid")
+}
+
+/// Prototype price/mint in a named class, created exactly one week
+/// before a cohort maturity (slice A15: standardized maturity).
+fn cohort_terms(currency: &str, class: &str, maturity: u64) -> VaultTerms {
+    let base = terms(currency);
+    let class = match class {
+        "2x" => LeverageClass::TwoX,
+        "1.5x" => LeverageClass::OnePointFiveX,
+        other => panic!("unknown leverage class {other}"),
+    };
+    VaultTerms::new_with_leverage_class(
+        base.user_pubkey,
+        base.hp_pubkey,
+        base.currency,
+        base.p0_cents,
+        base.mint_cents,
+        maturity - 604_800,
+        class,
+    )
+    .expect("cohort terms valid")
 }
 
 fn hex_bytes<const N: usize>(text: &str, what: &str) -> [u8; N] {
@@ -570,6 +616,125 @@ fn main() {
             );
             println!("outputs={}", tx.output.len());
             println!("fee_sats={}", target.fee_sats);
+        }
+        "cohort-info" => {
+            let maturity: u64 = args[3].parse().expect("maturity");
+            let t = cohort_terms(&args[1], &args[2], maturity);
+            let bucket: u32 = args[4].parse().expect("bucket");
+            let plan = vault_cet_plan(&t).expect("cohort plan");
+            let row = plan
+                .iter()
+                .find(|c| c.bucket == bucket)
+                .expect("bucket in band");
+            let internal = aggregate_internal_key(&user_pk, &hp_pk).expect("aggregate");
+            println!(
+                "address={}",
+                funding_address(&internal, Network::Regtest).expect("address")
+            );
+            println!("vault_id={}", to_hex(&t.vault_id));
+            println!("created_at={}", t.created_at);
+            println!("maturity={}", t.maturity);
+            println!("collateral_sats={}", t.collateral_sats);
+            println!("total_sats={}", t.total_sats());
+            println!("p0_cents={}", t.p0_cents);
+            println!("mint_cents={}", t.mint_cents);
+            println!("plan_cets={}", plan.len());
+            println!("first_bucket={}", plan[0].bucket);
+            println!("last_bucket={}", plan.last().unwrap().bucket);
+            println!("bucket={}", row.bucket);
+            println!("price_cents={}", row.price_cents);
+            println!("user_sats={}", row.user_sats);
+            println!("hp_sats={}", row.hp_sats);
+        }
+        "cohort-cet-external" => {
+            let maturity: u64 = args[4].parse().expect("maturity");
+            let t = cohort_terms(&args[1], &args[2], maturity);
+            let tier = match args[3].as_str() {
+                "normal" => OracleTier::Normal,
+                "stress" => OracleTier::Stress,
+                other => panic!("unknown tier {other}"),
+            };
+            let bucket: u32 = args[7].parse().expect("bucket");
+            let raw_adapt = match args.get(15).map(|a| a.as_str()) {
+                None => false,
+                Some("raw-adapt") => true,
+                Some(other) => panic!("unknown mode {other}"),
+            };
+            let set = CohortSet::new(
+                t.currency,
+                maturity,
+                CohortTierAnnouncement {
+                    tier: OracleTier::Normal,
+                    oracle_pubkey: hex_bytes(&args[11], "normal oracle key"),
+                    nonce_pubkey: hex_bytes(&args[12], "normal nonce key"),
+                    announced_at: args[9].parse().expect("normal announced_at"),
+                },
+                CohortTierAnnouncement {
+                    tier: OracleTier::Stress,
+                    oracle_pubkey: hex_bytes(&args[13], "stress oracle key"),
+                    nonce_pubkey: hex_bytes(&args[14], "stress nonce key"),
+                    announced_at: args[10].parse().expect("stress announced_at"),
+                },
+            )
+            .expect("external cohort set valid");
+            let params = CohortSetupParameters {
+                funding_outpoint: OutPoint {
+                    txid: Txid::from_str(&args[5]).expect("txid"),
+                    vout: args[6].parse().expect("vout"),
+                },
+                cet_fee_sats: args[8].parse().expect("fee"),
+                refund_locktime: (maturity + 86_400) as u32,
+                refund_user_fee_sats: 100,
+                refund_hp_fee_sats: 100,
+            };
+            let mut secret_line = String::new();
+            std::io::stdin()
+                .read_line(&mut secret_line)
+                .expect("attestation secret on stdin");
+            let revealed: [u8; 32] = hex_bytes(&secret_line, "attestation secret");
+            let setup =
+                presign_cohort_setup(&user_sk, &hp_sk, &set, &t, &params, [0x11; 32], [0x22; 32])
+                    .expect("presign cohort grids under external points");
+            verify_cohort_presigned_setup(&setup, &set, &t)
+                .expect("secret-free cohort setup verification");
+            let target = setup
+                .cet(tier, bucket)
+                .expect("bucket in this vault's band");
+            let tx = if raw_adapt {
+                let adapted = adapt_cet_signature_bytes(&target.adaptor_sig, &revealed)
+                    .expect("raw adapt (negative control only)");
+                let mut tx = target.tx.clone();
+                tx.input[0].witness =
+                    bitcoin::Witness::from_slice(&[secp256k1::schnorr::Signature::from(
+                        adapted.compact(),
+                    )
+                    .to_byte_array()]);
+                tx
+            } else {
+                let tx = complete_cohort_cet(target, &set, tier, &t, &params, &revealed)
+                    .expect("complete cohort CET from threshold attestation");
+                verify_completed_cohort_cet(&tx, &set, tier, &t, &params, bucket)
+                    .expect("secret-free completed cohort CET verification");
+                tx
+            };
+            println!("tx_hex={}", serialize_hex(&tx));
+            println!("cohort_set_id={}", set.cohort_set_id_hex());
+            println!("event_id={}", set.event_id());
+            println!("plan_cets={}", setup.normal.len());
+            println!("adaptor_point={}", to_hex(&target.adaptor_point));
+            println!("locktime={}", tx.lock_time.to_consensus_u32());
+            println!("bucket={}", target.cet.bucket);
+            println!("price_cents={}", target.cet.price_cents);
+            println!("user_sats={}", target.cet.user_sats);
+            println!("hp_sats={}", target.cet.hp_sats);
+            println!("user_output_sats={}", tx.output[0].value.to_sat());
+            println!(
+                "hp_output_sats={}",
+                tx.output.get(1).map(|o| o.value.to_sat()).unwrap_or(0)
+            );
+            println!("outputs={}", tx.output.len());
+            println!("fee_sats={}", target.fee_sats);
+            println!("refund_locktime={}", params.refund_locktime);
         }
         other => panic!("unknown command {other}"),
     }

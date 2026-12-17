@@ -423,6 +423,339 @@ def _verify_utxo_on_chain(spec, what, tx_status_fn):
             "the value/script against the chain view, not by hand")
 
 
+def _cohort_journal(state, tier_pubkeys=None):
+    """The replayed cohort pin journal in state, or None.
+
+    Tier keys supplied by the caller win and must match the
+    stored ones; with none supplied the stored keys are used,
+    which detects a tampered record but not a wholesale rewrite
+    of state plus keys -- the stated journal bound in
+    cohort_driver.py, not a stronger claim."""
+    import cohort_driver
+    stored = state.get("cohort_pin_journal")
+    if stored is None:
+        return None
+    keys = state.get("cohort_tier_pubkeys")
+    if tier_pubkeys is not None:
+        if keys is not None and keys != tier_pubkeys:
+            raise Wp5Error("supplied tier pubkeys are not the ones "
+                           "this run pinned its cohorts under")
+        keys = tier_pubkeys
+    try:
+        return cohort_driver.CohortPinJournal.from_dict(stored, keys)
+    except cohort_driver.CohortDriverError as exc:
+        raise Wp5Error(f"cohort pin journal does not replay: {exc}; "
+                       "refusing to act on this run") from exc
+
+
+def pin_cohort(run_dir, *, currency, candidates, tier_pubkeys,
+               now=None, leverage_class="2x"):
+    """Choose and pin the cohort a mint funds against (A15).
+
+    The choice itself is cohort_driver.choose_cohort: maturity
+    derived from the mint time (first 00:00 UTC at least 7 days
+    out), both tiers FROST-signed under the pinned tier keys, no
+    vault id, equivocation refused. The pin lands in the
+    hash-chained journal inside state.json before any vault
+    exists, and `setup` for that currency then consumes the
+    pin through the Rust `cohort-setup` mode -- the pinned
+    two-tier set, a variable-length SFDC grid, no per-vault
+    announcement and no oracle nonce file -- never the
+    per-vault 301-step path, which would leak exactly the
+    vault id the pin protects. What the pin does not buy yet
+    is named where it bites: `complete` and the roll are
+    still the single-oracle/per-vault-grid steps and refuse a
+    cohort record by name. WP5 stays 2x only (slice B10): the
+    1.5x cohort band exists in the oracle code, but this
+    driver's collateral caps and setup do not carry the class,
+    so a 1.5x pin refuses by name instead of recording a vault
+    this driver cannot build."""
+    import cohort_driver
+    _check_currency(currency)
+    if leverage_class != "2x":
+        raise Wp5Error(
+            f"the WP5 driver is 2x only (slice B10); a "
+            f"{leverage_class!r} cohort pin would record a vault "
+            "its setup cannot build, refusing by name")
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    state_path = run_dir / "state.json"
+    state = _load_state(state_path) if state_path.exists() \
+        else {"vaults": {}}
+    if currency in state["vaults"]:
+        raise Wp5Error(f"{currency} vault already set up; a cohort "
+                       "is pinned at mint, before the vault exists")
+    journal = _cohort_journal(state, tier_pubkeys) \
+        or cohort_driver.CohortPinJournal()
+    now = int(time.time()) if now is None else now
+    try:
+        pin = cohort_driver.choose_cohort(
+            candidates, vault_key=currency, currency=currency,
+            now=now, tier_pubkeys=tier_pubkeys)
+        journal.record(pin, tier_pubkeys)
+    except cohort_driver.CohortDriverError as exc:
+        raise Wp5Error(str(exc)) from exc
+    state["cohort_pin_journal"] = journal.to_dict()
+    state["cohort_tier_pubkeys"] = dict(tier_pubkeys)
+    _save_state(state_path, state)
+    return {k: pin[k] for k in ("vault_key", "currency", "maturity",
+                                "minted_at", "leverage_class",
+                                "cohort_set_id")}
+
+
+def load_cohort_pin(run_dir, *, currency, tier_pubkeys=None):
+    """The pinned cohort for a currency, replayed and re-verified,
+    or None. A tampered journal raises instead of returning a
+    pin nobody should fund against."""
+    _check_currency(currency)
+    state_path = Path(run_dir) / "state.json"
+    if not state_path.exists():
+        return None
+    journal = _cohort_journal(_load_state(state_path), tier_pubkeys)
+    return journal.pin(currency) if journal is not None else None
+
+
+def _cohort_rust_args(pin):
+    """The pinned set as Rust cohort arguments, in protocol order.
+
+    Only what the operators announced publicly -- maturity, both
+    tiers' oracle/nonce points and announcement times -- plus
+    the pinned cohort_set_id as the expected id, so the Rust
+    side refuses if the points it was handed hash to any other
+    cohort. No vault id, entry, notional or party rides in the
+    oracle material; the terms travel as their own arguments,
+    to the parties' own binary, never to a tier."""
+    anns = {tier: pin["signed_announcements"][tier]["announcement"]
+            for tier in ("normal", "stress")}
+    args = [str(pin["maturity"])]
+    for tier in ("normal", "stress"):
+        args += [anns[tier]["oracle_pubkey"],
+                 anns[tier]["nonce_pubkey"],
+                 str(anns[tier]["announced_at"])]
+    return args + [pin["cohort_set_id"]]
+
+
+def _cohort_plan(p0_cents, mint_cents):
+    """The Python cohort plan for these 2x terms, verified.
+
+    The independent count/bucket expectation the Rust setup is
+    judged against: cohort_attestation re-derives the band and
+    proves completeness from the edges, so agreeing with it is
+    a cross-language check, not the Rust binary grading its own
+    homework. Conservation is asserted row by row here too."""
+    import cohort_driver
+    terms, plan = cohort_driver.cohort.cohort_plan_for_terms(
+        p0_cents, mint_cents, "2x")
+    for row in plan:
+        assert row["user_sats"] + row["hp_sats"] == \
+            terms["total_sats"], row
+    return terms, plan
+
+
+def _rust_int(out, name, what):
+    try:
+        return int(out[name])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Wp5Error(f"{what} reported no integer {name} "
+                       f"({out.get(name)!r})") from exc
+
+
+def _check_cohort_rust_out(out, *, what, pin, vault_id, created_at,
+                           collateral, plan, funding_txid=None,
+                           refund_txid=None):
+    """Every figure a cohort Rust mode reports, against the pin,
+    the terms and the independent Python plan. A mode that
+    built a different cohort, band, total or timing than the
+    one pinned refuses here even if its own gates passed."""
+    expected = {
+        "vault_id": vault_id,
+        "cohort_set_id": pin["cohort_set_id"],
+        "created_at": str(created_at),
+        "maturity": str(pin["maturity"]),
+        "collateral_sats": str(collateral),
+        "total_sats": str(2 * collateral),
+        "cet_count_per_tier": str(len(plan)),
+        "normal_cet_count": str(len(plan)),
+        "stress_cet_count": str(len(plan)),
+        "cet_count": str(2 * len(plan)),
+        "bucket_min": str(plan[0]["bucket"]),
+        "bucket_max": str(plan[-1]["bucket"]),
+        "refund_locktime":
+            str(pin["maturity"] + REFUND_GRACE_SECONDS),
+    }
+    if funding_txid is not None:
+        expected["funding_txid"] = funding_txid
+    if refund_txid is not None:
+        expected["refund_txid"] = refund_txid
+    for name, value in expected.items():
+        if out.get(name) != value:
+            raise Wp5Error(
+                f"{what} reported {name}={out.get(name)!r}, not "
+                f"the {value!r} the pin, terms and independent "
+                "Python cohort plan derive; refusing the setup")
+    return out
+
+
+def _refuse_cohort_record(record, what):
+    """Named refusal for the steps a cohort vault has no driver
+    for yet. Setup, funding and the refund are real; settlement
+    completion in this driver is still the single-oracle
+    attestation over the 301-step grid, and a roll spends that
+    grid's payout -- running either against an SFDC record
+    would crash on the missing announcement at best and invent
+    a per-vault outcome at worst, so both refuse by name until
+    their cohort steps are wired (cohort_driver.accept_reveal
+    and the Rust complete_cohort_cet exist; the WP5 recording,
+    broadcast/confirm binding and roll-from-cohort-CET do not)."""
+    if record.get("oracle_mode") == "cohort" \
+            or record.get("cohort_set_id"):
+        raise Wp5Error(
+            f"{what} is not wired for a cohort vault (cohort "
+            f"{record.get('cohort_set_id')}); this driver's "
+            "complete/roll are the single-oracle 301-step steps, "
+            "and a cohort CET settles from the pinned tiers' "
+            "reveal, not a per-vault attestation -- refusing by "
+            "name rather than inventing one (the signed refund "
+            "at its locktime remains the recorded exit)")
+
+
+def verify_cohort_setup(run_dir, *, currency, tier_pubkeys=None):
+    """Reopen a cohort vault and re-verify pin, record and blob.
+
+    Nothing recorded is trusted: the journal replays and the
+    pin re-verifies against the tier keys (the caller's when
+    supplied, else the stored ones, the stated journal bound);
+    the record must name that pin, the standardized terms
+    (created exactly one week before the cohort maturity), the
+    scaled mint inside this driver's cap and the vault id those
+    terms hash to, and carry no per-vault announcement; the
+    SFDC blob must be the recorded bytes by hash and length;
+    and the Rust secret-free decoder re-derives the plan,
+    points, transactions and fees and verifies both tier grids
+    and the refund, its figures then judged against the
+    independent Python plan and the recording. Tampering with
+    the pin, the record or one signature byte refuses."""
+    _check_currency(currency)
+    run_dir = Path(run_dir)
+    state_path = run_dir / "state.json"
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
+    journal = _cohort_journal(state, tier_pubkeys)
+    pin = journal.pin(currency) if journal is not None else None
+    if pin is None:
+        raise Wp5Error(f"no cohort pin for {currency}; this is "
+                       "not a cohort vault to reopen")
+    if record.get("oracle_mode") != "cohort" \
+            or record.get("cohort_set_id") != pin["cohort_set_id"] \
+            or record.get("leverage_class") != "2x" \
+            or pin["leverage_class"] != "2x":
+        raise Wp5Error(
+            "vault record is not the 2x cohort vault of the "
+            f"pinned cohort {pin['cohort_set_id']} (mode "
+            f"{record.get('oracle_mode')!r}, set "
+            f"{record.get('cohort_set_id')!r}, class "
+            f"{record.get('leverage_class')!r}); refusing")
+    if "announcement_file" in record:
+        raise Wp5Error("cohort record carries a per-vault "
+                       "announcement file; a cohort vault has "
+                       "none, refusing the corrupted recording")
+    p0 = _require_int("recorded P0", _field(record, "p0_cents"), 1)
+    mint, collateral = scaled_mint(p0, currency)
+    created_at = pin["maturity"] - lifecycle.MATURITY_SECONDS
+    for name, value in (
+            ("mint_cents", mint),
+            ("collateral_sats_per_side", collateral),
+            ("total_sats", 2 * collateral),
+            ("created_at", created_at),
+            ("maturity", pin["maturity"]),
+            ("minted_at", pin["minted_at"]),
+            ("cet_fee_sats", CET_FEE_SATS),
+            ("refund_fee_each_sats", REFUND_FEE_EACH_SATS)):
+        if not _is_int(record.get(name)) or record[name] != value:
+            raise Wp5Error(
+                f"recorded {name} is {record.get(name)!r}, not "
+                f"the {value} the pin and this driver's caps "
+                "derive; refusing a corrupted recording")
+    try:
+        vault_id = lifecycle.vault_id_hex(
+            bytes.fromhex(record["user_pubkey"]),
+            bytes.fromhex(record["hp_pubkey"]), currency, p0,
+            mint, created_at)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise Wp5Error(f"recorded party keys do not name a "
+                       f"vault: {exc}") from exc
+    if record.get("vault_id") != vault_id:
+        raise Wp5Error("recorded vault id does not recompute "
+                       "from the recorded terms; refusing")
+    _terms, plan = _cohort_plan(p0, mint)
+    if record.get("cet_count_per_tier") != len(plan) \
+            or record.get("bucket_min") != plan[0]["bucket"] \
+            or record.get("bucket_max") != plan[-1]["bucket"]:
+        raise Wp5Error("recorded CET count/buckets are not the "
+                       "independent Python cohort plan's; "
+                       "refusing")
+    setup_path = Path(_field(record, "setup_file"))
+    try:
+        blob = setup_path.read_bytes()
+    except OSError as exc:
+        raise Wp5Error(f"cohort setup blob unreadable: {exc}") \
+            from exc
+    # SFDC v1 layout (cohort_tx.rs): 74-byte header + 64 of
+    # outpoint/fees/locktime + one 69-byte record per CET per
+    # tier + the 64-byte refund signature. The exact length for
+    # this plan, checked before the decoder sees it.
+    expected_bytes = 74 + 64 + 2 * len(plan) * 69 + 64
+    digest = hashlib.sha256(blob).hexdigest()
+    if not blob.startswith(b"SFDC") \
+            or len(blob) != expected_bytes \
+            or record.get("setup_bytes") != len(blob) \
+            or record.get("setup_sha256") != digest:
+        raise Wp5Error(
+            "cohort setup blob is not the recorded SFDC setup "
+            f"({len(blob)} bytes, plan implies {expected_bytes}, "
+            f"hash {'matches' if record.get('setup_sha256') == digest else 'differs'}"
+            "); refusing a swapped or tampered blob")
+    out = _run_rust([
+        "verify-cohort-setup", currency.lower(), str(p0),
+        str(mint), str(created_at), record["user_pubkey"],
+        record["hp_pubkey"], *_cohort_rust_args(pin),
+        str(setup_path)])
+    if out.get("verified") != "true":
+        raise Wp5Error("Rust cohort gate did not verify the blob")
+    _check_cohort_rust_out(
+        out, what="verify-cohort-setup", pin=pin,
+        vault_id=vault_id, created_at=created_at,
+        collateral=collateral, plan=plan,
+        funding_txid=record.get("funding_txid"),
+        refund_txid=record.get("refund_txid"))
+    for name, value in (("funding_vout", 0),
+                        ("cet_fee_sats", CET_FEE_SATS),
+                        ("refund_user_fee_sats",
+                         REFUND_FEE_EACH_SATS),
+                        ("refund_hp_fee_sats",
+                         REFUND_FEE_EACH_SATS),
+                        ("setup_bytes", len(blob))):
+        if _rust_int(out, name, "verify-cohort-setup") != value:
+            raise Wp5Error(
+                f"SFDC blob carries {name}={out.get(name)!r}, "
+                f"not the recorded/agreed {value}; refusing")
+    return {"currency": currency, "verified": True,
+            "cohort_set_id": pin["cohort_set_id"],
+            "vault_id": vault_id, "maturity": pin["maturity"],
+            "created_at": created_at,
+            "minted_at": pin["minted_at"],
+            "cet_count_per_tier": len(plan),
+            "cet_count": 2 * len(plan),
+            "bucket_min": plan[0]["bucket"],
+            "bucket_max": plan[-1]["bucket"],
+            "total_sats": 2 * collateral,
+            "funding_txid": record["funding_txid"],
+            "refund_txid": record["refund_txid"],
+            "setup_bytes": len(blob),
+            "setup_sha256": record["setup_sha256"],
+            "status": record.get("status")}
+
+
 def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 user_change_script, hp_change_script,
                 created_at=None, oracle_secret=None,
@@ -444,6 +777,49 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
     if currency in state["vaults"]:
         raise Wp5Error(f"{currency} vault already set up in "
                        f"{state_path}; refusing to replace it")
+    journal = _cohort_journal(state)
+    pin = journal.pin(currency) if journal is not None else None
+    if pin is not None:
+        # A15: the pin is consumed by the cohort path below,
+        # never by the per-vault announcement further down --
+        # that fallback would be the leak returning silently.
+        # The cases the cohort path does not cover still refuse
+        # by name, before any chain read or file: a 1.5x pin
+        # (pin-cohort refuses one, but a journal written by
+        # another tool could carry it; this driver's caps and
+        # Rust modes are 2x), a single-oracle secret offered for
+        # a threshold cohort, and a creation time that is not
+        # the standardized terms time. That last one is the
+        # price of the cohort, stated plainly: terms mature
+        # exactly one week after creation (terms.rs), so a
+        # cohort vault's created_at is its maturity minus a
+        # week, at 00:00 UTC -- up to a day after the real mint
+        # second the pin recorded as minted_at, never that
+        # second itself. Both times are recorded; neither is
+        # dressed as the other.
+        if pin["leverage_class"] != "2x":
+            raise Wp5Error(
+                f"the WP5 driver is 2x only (slice B10); the "
+                f"{currency} pin is {pin['leverage_class']!r} "
+                "and its setup cannot be built here, refusing "
+                "by name rather than building a 2x vault under "
+                "a 1.5x pin")
+        if oracle_secret is not None:
+            raise Wp5Error(
+                f"{currency} is pinned to threshold cohort "
+                f"{pin['cohort_set_id']}; a single-oracle secret "
+                "has no part in its setup, refusing rather than "
+                "announcing a per-vault event beside the cohort")
+        standardized = (pin["maturity"]
+                        - lifecycle.MATURITY_SECONDS)
+        if created_at is not None and created_at != standardized:
+            raise Wp5Error(
+                f"cohort terms are created exactly one week "
+                f"before the cohort maturity ({standardized}, "
+                f"00:00 UTC), not at {created_at}; the real "
+                f"mint second is the pin's minted_at "
+                f"({pin['minted_at']}), and a vault re-timed to "
+                "it would have no cohort, refusing")
     nonce_path = run_dir / f"oracle-nonce-{currency.lower()}.key"
     ann_path = run_dir / f"announcement-{currency.lower()}.json"
     setup_path = run_dir / f"setup-{currency.lower()}.bin"
@@ -461,6 +837,107 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             "remove them manually before retrying setup")
     _verify_utxo_on_chain(user_utxo, "user", tx_status_fn)
     _verify_utxo_on_chain(hp_utxo, "hp", tx_status_fn)
+    if pin is not None:
+        # The cohort setup. No oracle nonce is generated, no
+        # announcement is made or written, and nothing with the
+        # vault id in it is oracle material: the tiers announced
+        # this cohort before the vault existed and learn no
+        # vault id, entry, notional or party from it (funding
+        # amounts and timing stay public on chain --
+        # non-singling-out by the oracle, not anonymity). The
+        # Rust mode pre-signs both variable-length tier grids
+        # and the one refund under the pinned points, passes its
+        # secret-free reopening gate over the exact SFDC bytes
+        # before writing them, and draws fresh MuSig2 session
+        # seeds, because standardized terms can reproduce a
+        # vault id a deterministic seed would reuse nonces
+        # under. Caps and fees are this driver's, unchanged.
+        created_at = pin["maturity"] - lifecycle.MATURITY_SECONDS
+        maturity = pin["maturity"]
+        mint, collateral = scaled_mint(p0_cents, currency)
+        _terms, plan = _cohort_plan(p0_cents, mint)
+        keys = _ensure_party_keys(run_dir)
+        vault_id = lifecycle.vault_id_hex(
+            bytes.fromhex(keys["user"]["pubkey"]),
+            bytes.fromhex(keys["hp"]["pubkey"]), currency,
+            p0_cents, mint, created_at)
+        try:
+            out = _run_rust([
+                "cohort-setup", currency.lower(), str(p0_cents),
+                str(mint), str(created_at),
+                keys["user"]["secret_file"],
+                keys["hp"]["secret_file"], *_cohort_rust_args(pin),
+                str(CET_FEE_SATS),
+                str(maturity + REFUND_GRACE_SECONDS),
+                str(REFUND_FEE_EACH_SATS),
+                str(FUNDING_FEE_EACH_SATS),
+                user_utxo, hp_utxo, user_change_script,
+                hp_change_script, str(setup_path)])
+            _check_cohort_rust_out(
+                out, what="cohort-setup", pin=pin,
+                vault_id=vault_id, created_at=created_at,
+                collateral=collateral, plan=plan)
+            blob = setup_path.read_bytes()
+            expected_bytes = 74 + 64 + 2 * len(plan) * 69 + 64
+            if not blob.startswith(b"SFDC") \
+                    or len(blob) != expected_bytes \
+                    or _rust_int(out, "setup_bytes",
+                                 "cohort-setup") != len(blob):
+                raise Wp5Error(
+                    "cohort setup file is not the SFDC blob this "
+                    f"plan implies ({len(blob)} bytes, expected "
+                    f"{expected_bytes}); refusing")
+            record = {
+                "currency": currency, "oracle_mode": "cohort",
+                "leverage_class": "2x",
+                "cohort_set_id": pin["cohort_set_id"],
+                "p0_cents": p0_cents, "mint_cents": mint,
+                "created_at": created_at,
+                "minted_at": pin["minted_at"],
+                "maturity": maturity, "vault_id": vault_id,
+                "collateral_sats_per_side": collateral,
+                "total_sats": 2 * collateral,
+                "cet_count_per_tier": len(plan),
+                "cet_count": 2 * len(plan),
+                "bucket_min": plan[0]["bucket"],
+                "bucket_max": plan[-1]["bucket"],
+                "user_pubkey": keys["user"]["pubkey"],
+                "hp_pubkey": keys["hp"]["pubkey"],
+                "setup_file": str(setup_path),
+                "setup_bytes": len(blob),
+                "setup_sha256": hashlib.sha256(blob).hexdigest(),
+                "funding_txid": out["funding_txid"],
+                "funding_psbt": out["funding_psbt"],
+                "vault_address": out["vault_address"],
+                "vault_script_hex": out["vault_script_hex"],
+                "user_payout_script_hex":
+                    out["user_payout_script_hex"],
+                "hp_payout_script_hex":
+                    out["hp_payout_script_hex"],
+                "refund_txid": out["refund_txid"],
+                "refund_tx_hex": out["refund_tx_hex"],
+                "cet_fee_sats": CET_FEE_SATS,
+                "refund_fee_each_sats": REFUND_FEE_EACH_SATS,
+                "funding_fee_each_sats": FUNDING_FEE_EACH_SATS,
+                "user_utxo": user_utxo, "hp_utxo": hp_utxo,
+                "user_change_script_hex": user_change_script,
+                "hp_change_script_hex": hp_change_script,
+                "status": "setup-built-not-broadcast",
+            }
+            if currency == "BRL":
+                record["p0_price_source"] = \
+                    "live-btc-brl-spot-median (operator-supplied)"
+                record["settlement_price_source"] = \
+                    "ptax-derived-fix (operator-supplied at complete)"
+            state["vaults"][currency] = record
+            _save_state(state_path, state)
+        except BaseException:
+            # As the per-vault path: a failed build strands no
+            # blob the exclusive write would then defend forever.
+            # There is no nonce or announcement to remove.
+            setup_path.unlink(missing_ok=True)
+            raise
+        return record
     created_at = int(time.time()) if created_at is None else created_at
     mint, collateral = scaled_mint(p0_cents, currency)
     keys = _ensure_party_keys(run_dir)
@@ -805,6 +1282,7 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     state_path = run_dir / "state.json"
     state = _load_state(state_path)
     record = _vault_record(state, currency, state_path)
+    _refuse_cohort_record(record, "complete")
     if record.get("status") in ("cet-completed-awaiting-broadcast",
                                 "cet-confirmed"):
         if record.get("settlement_p1_cents") != p1_cents:
@@ -1078,6 +1556,7 @@ def _roll_plan_record(record, roll_fee_sats):
     is the withdrawal shape, named here so the operator funds the
     right UTXO (or none) instead of discovering it at signing."""
     _require_int("roll fee", roll_fee_sats, 1, MAX_SATS)
+    _refuse_cohort_record(record, "a roll from a cohort CET")
     payout = _validated_payout(record)
     cet_fee = _require_int("recorded CET fee",
                            record.get("cet_fee_sats", CET_FEE_SATS),
@@ -2084,6 +2563,9 @@ _STATUS_FIELDS = (
     "refund_broadcast_already_known", "refund_confirmed_at",
     "refund_confirmations", "refund_block_height",
     "refund_block_hash",
+    "oracle_mode", "leverage_class", "cohort_set_id",
+    "minted_at", "total_sats", "cet_count_per_tier", "cet_count",
+    "bucket_min", "bucket_max", "setup_bytes", "setup_sha256",
 )
 
 
@@ -2105,6 +2587,12 @@ def _next_step(record):
                     f"confirmation, then confirm-refund "
                     f"--currency {currency} (do not complete a CET "
                     "against the conflicting spend)")
+        if record.get("oracle_mode") == "cohort":
+            return ("cohort vault live; WP5 complete/roll are not "
+                    "wired for the pinned tiers' reveal yet -- "
+                    f"verify-cohort-setup --currency {currency} "
+                    "re-checks the SFDC setup, and the signed "
+                    "refund broadcasts at/after its locktime")
         return (f"complete --currency {currency} at the settlement "
                 "price, or broadcast --what refund at/after the "
                 "refund locktime if the oracle never attests")
@@ -2356,6 +2844,27 @@ def main(argv=None):
              "(reopened vault live)")
     cr.add_argument("--currency", choices=["USD", "EUR", "BRL"],
                     required=True)
+    pc = sub.add_parser(
+        "pin-cohort",
+        help="choose + pin the vault-agnostic cohort a mint funds "
+             "against (A15; setup then builds the cohort SFDC "
+             "vault for that currency, never the per-vault path)")
+    pc.add_argument("--currency", choices=["USD", "EUR", "BRL"],
+                    required=True)
+    pc.add_argument("--candidates-file", required=True,
+                    help="JSON list of {tier: signed announcement} "
+                         "pairs, however they arrived")
+    pc.add_argument("--normal-tier-pubkey", required=True,
+                    help="pinned compressed normal tier key, hex")
+    pc.add_argument("--stress-tier-pubkey", required=True,
+                    help="pinned compressed stress tier key, hex")
+    vc = sub.add_parser(
+        "verify-cohort-setup",
+        help="reopen a cohort vault: replay the pin, re-derive "
+             "the terms/plan, and run the Rust secret-free SFDC "
+             "gate over both tier grids and the refund")
+    vc.add_argument("--currency", choices=["USD", "EUR", "BRL"],
+                    required=True)
     t = sub.add_parser(
         "status",
         help="read-only vault summary + next operator step "
@@ -2417,6 +2926,16 @@ def main(argv=None):
         elif args.cmd == "confirm-roll":
             result = confirm_roll(args.run_dir,
                                   currency=args.currency)
+        elif args.cmd == "pin-cohort":
+            result = pin_cohort(
+                args.run_dir, currency=args.currency,
+                candidates=json.loads(
+                    Path(args.candidates_file).read_text()),
+                tier_pubkeys={"normal": args.normal_tier_pubkey,
+                              "stress": args.stress_tier_pubkey})
+        elif args.cmd == "verify-cohort-setup":
+            result = verify_cohort_setup(args.run_dir,
+                                         currency=args.currency)
         elif args.cmd == "status":
             result = status_summary(args.run_dir,
                                     currency=args.currency)
