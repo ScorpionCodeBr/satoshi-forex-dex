@@ -186,7 +186,12 @@ not tax advice.
 ```bash
 python3 simulate.py                 # whitepaper arithmetic, offline
 python3 scripts/check_docs_sync.py  # docs/params parity checks
+python3 -m unittest discover -s tests  # independent math checks
 ```
+
+The full suite (Rust, prototype, oracle, and the WP5 binary gate
+that must not skip silently) is `prototype/runbook.md` section 6,
+in that order.
 
 `simulate.py` verifies stated arithmetic on illustrative rates. It makes no
 network calls, touches no funds, and proves no peg, liquidity or solvency.
@@ -199,7 +204,7 @@ network calls, touches no funds, and proves no peg, liquidity or solvency.
 | [WHITEPAPER.md](WHITEPAPER.md) / [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) | Full design, including later-currency sections |
 | [MANIFESTO.md](MANIFESTO.md) / [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) | Why this exists, plain language |
 | [ROADMAP.md](ROADMAP.md) | Phases 0–5 and hard gates |
-| [DECISIONS.md](DECISIONS.md) | Decision record, sections 1–23 |
+| [DECISIONS.md](DECISIONS.md) | Decision record (numbered sections; count grows, so none is pinned here) |
 | [ADVERSARIAL_AUDIT_2026-12-17.md](ADVERSARIAL_AUDIT_2026-12-17.md) | Public error catalogue from the external adversarial audit |
 | [ARCHITECTURE.md](ARCHITECTURE.md) · [RISKS.md](RISKS.md) · [SECURITY.md](SECURITY.md) | Architecture, risks, reporting |
 | [PHASE1_PLAN.md](PHASE1_PLAN.md) / [PHASE1_PLAN.pt-BR.md](PHASE1_PLAN.pt-BR.md) | Signet prototype record |

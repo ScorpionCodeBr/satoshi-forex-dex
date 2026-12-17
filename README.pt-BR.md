@@ -194,7 +194,12 @@ reporte onde você mora; isto não é consultoria tributária.
 ```bash
 python3 simulate.py                 # aritmética do paper, offline
 python3 scripts/check_docs_sync.py  # checagens de paridade docs/parâmetros
+python3 -m unittest discover -s tests  # checagens matemáticas independentes
 ```
+
+A suíte completa (Rust, protótipo, oráculo e o portão do binário
+WP5, que não pode pular em silêncio) está na seção 6 de
+`prototype/runbook.md`, naquela ordem.
 
 O `simulate.py` verifica a aritmética declarada a taxas ilustrativas. Não
 faz chamadas de rede, não toca fundos e não prova peg, liquidez nem
@@ -208,7 +213,7 @@ solvência.
 | [WHITEPAPER.md](WHITEPAPER.md) / [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) | Desenho completo, incluindo as seções das moedas posteriores |
 | [MANIFESTO.md](MANIFESTO.md) / [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) | Por que isto existe, linguagem simples |
 | [ROADMAP.md](ROADMAP.md) | Fases 0–5 e travas rígidas |
-| [DECISIONS.md](DECISIONS.md) | Registro de decisões, seções 1–23 |
+| [DECISIONS.md](DECISIONS.md) | Registro de decisões (seções numeradas; a contagem cresce, por isso nenhuma é fixada aqui) |
 | [ADVERSARIAL_AUDIT_2026-12-17.md](ADVERSARIAL_AUDIT_2026-12-17.md) | Catálogo público de erros da auditoria adversarial externa |
 | [ARCHITECTURE.md](ARCHITECTURE.md) · [RISKS.md](RISKS.md) · [SECURITY.md](SECURITY.md) | Arquitetura, riscos, reporte |
 | [PHASE1_PLAN.md](PHASE1_PLAN.md) / [PHASE1_PLAN.pt-BR.md](PHASE1_PLAN.pt-BR.md) | Registro do protótipo na Signet |

@@ -126,8 +126,50 @@ class ScaledMintTests(unittest.TestCase):
                 wp5.scaled_mint(p0, currency)
 
 
-@unittest.skipUnless(wp5.RUST_BIN.exists(),
-                     "wp5_setup binary not built")
+def _wp5_bin_state():
+    """(fresh, reason) for the Rust wp5_setup binary.
+
+    Existence alone is not evidence: a binary built before the
+    current Rust sources would let these 24 round-trip tests pass
+    (or fail) against code that is no longer in the tree, silently.
+    Fresh means present and no older than every Rust source and
+    Cargo manifest under prototype/. In a clean clone the sources
+    carry checkout time and any later build is fresh; touching a
+    source after building makes the binary stale until rebuilt.
+    """
+    binary = wp5.RUST_BIN
+    if not binary.exists():
+        return False, ("wp5_setup binary not built; build it with "
+                       "(cd prototype && cargo build --offline) "
+                       "or these round-trip tests do not run")
+    proto = Path(__file__).resolve().parent.parent
+    sources = [s for s in proto.rglob("*.rs")
+               if "target" not in s.parts]
+    sources += [s for s in proto.rglob("Cargo.toml")
+                if "target" not in s.parts]
+    newest = max((s.stat().st_mtime for s in sources), default=0)
+    if binary.stat().st_mtime < newest:
+        return False, ("wp5_setup binary is STALE (older than the "
+                       "current Rust sources); rebuild with "
+                       "(cd prototype && cargo build --offline) -- "
+                       "refusing to test old code as if it were "
+                       "the tree")
+    return True, ""
+
+
+_WP5_FRESH, _WP5_REASON = _wp5_bin_state()
+
+
+class Wp5BinaryGateTests(unittest.TestCase):
+    def test_required_binary_is_fresh(self):
+        # Acceptance runs set SFD_REQUIRE_WP5_BIN=1 so a missing or
+        # stale binary is a loud failure, never 24 quiet skips.
+        if os.environ.get("SFD_REQUIRE_WP5_BIN") != "1":
+            self.skipTest("SFD_REQUIRE_WP5_BIN not set")
+        self.assertTrue(_WP5_FRESH, _WP5_REASON)
+
+
+@unittest.skipUnless(_WP5_FRESH, _WP5_REASON)
 class SetupCompleteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
