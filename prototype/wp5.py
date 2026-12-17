@@ -90,17 +90,192 @@ class Wp5Error(RuntimeError):
     pass
 
 
+MAX_SATS = 21_000_000 * SATS_PER_BTC
+
+
+def _is_int(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _require_int(name, value, minimum=None, maximum=None):
+    """Strict integer gate for caller and stored money/time fields.
+
+    An equal-valued float or bool is not the integer the writer
+    recorded: accepting 200.0 as a fee lets floats into sat
+    arithmetic, and True as a fee or step is a corrupted record,
+    not 1. Both refuse by name instead of leaking a TypeError
+    or quietly computing with them (property verification,
+    2026-12-17)."""
+    if not _is_int(value) \
+            or (minimum is not None and value < minimum) \
+            or (maximum is not None and value > maximum):
+        raise Wp5Error(
+            f"{name} must be an integer"
+            + (f" >= {minimum}" if minimum is not None else "")
+            + (f" <= {maximum}" if maximum is not None else "")
+            + f", got {value!r}")
+    return value
+
+
+def _check_currency(currency):
+    if not isinstance(currency, str) \
+            or currency not in COLLATERAL_CAP_SATS:
+        raise Wp5Error(f"unknown currency {currency!r}")
+    return currency
+
+
+def _load_state(state_path):
+    """Load state.json fail-closed.
+
+    The state file is operator-handled JSON: a missing file,
+    broken JSON, a list where the object belongs, or a string
+    where a vault record belongs used to leak FileNotFoundError /
+    JSONDecodeError / KeyError / TypeError / AttributeError out
+    of every command (and a non-dict vaults mapping read as an
+    empty run in `status`). All of those are one refusal here:
+    the state is not understood, do not act on it."""
+    try:
+        text = state_path.read_text()
+    except OSError as exc:
+        raise Wp5Error(
+            f"no readable state at {state_path} ({exc}); run "
+            "setup first (runbook section 5)") from exc
+    try:
+        state = json.loads(text)
+    except ValueError as exc:
+        raise Wp5Error(
+            f"state at {state_path} is not valid JSON ({exc}); "
+            "do not act on this run until it is understood") \
+            from exc
+    if not isinstance(state, dict) \
+            or not isinstance(state.get("vaults"), dict) \
+            or not all(isinstance(name, str)
+                       and isinstance(record, dict)
+                       for name, record in state["vaults"].items()):
+        raise Wp5Error(
+            f"state at {state_path} is not an object of vault "
+            "records; do not act on this run until it is "
+            "understood")
+    return state
+
+
+def _vault_record(state, currency, state_path):
+    _check_currency(currency)
+    record = state["vaults"].get(currency)
+    if record is None:
+        raise Wp5Error(f"no {currency} vault in {state_path}")
+    return record
+
+
+def _field(record, name, what="vault record"):
+    if name not in record:
+        raise Wp5Error(
+            f"{what} lacks {name!r}; refusing to act against a "
+            "partial recording")
+    return record[name]
+
+
+def _nested(record, name, what="vault record"):
+    value = record.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise Wp5Error(
+            f"{what} field {name!r} is not an object; refusing "
+            "to act against a corrupted recording")
+    return value
+
+
+def _check_chain_view(view, what, require_confirmation=False):
+    """Shape gate for a bound chain read before it is believed.
+
+    chainview is the normal source, but a view that is not an
+    object, whose ready flag is not a bool, whose status is not
+    an object, or that claims ready without the confirmation
+    fields the caller is about to record used to leak
+    AttributeError/KeyError -- or worse, a truthy non-bool
+    ready could settle a vault. Ready means exactly True, and
+    a ready confirmation carries strict-integer confirmations
+    and block height, a 64-hex block hash, and per-source
+    integer figures."""
+    if not isinstance(view, dict) \
+            or not isinstance(view.get("ready"), bool) \
+            or not isinstance(view.get("status") or {}, dict):
+        raise Wp5Error(
+            f"{what} chain view is malformed; state unchanged, "
+            "refusing to act on it")
+    if view["ready"] and require_confirmation:
+        status = view.get("status") or {}
+        sources = view.get("sources")
+        block_hash = status.get("block_hash")
+        if not _is_int(view.get("confirmations")) \
+                or view["confirmations"] < 1 \
+                or not _is_int(status.get("block_height")) \
+                or status["block_height"] < 0 \
+                or not isinstance(block_hash, str) \
+                or len(block_hash) != 64 \
+                or any(c not in "0123456789abcdef"
+                       for c in block_hash.lower()) \
+                or not isinstance(sources, dict) or not sources \
+                or not all(isinstance(k, str) and _is_int(v)
+                           and v >= 0 for k, v in sources.items()):
+            raise Wp5Error(
+                f"{what} chain view claims ready without sound "
+                "confirmation fields; state unchanged, refusing "
+                "to record it")
+    return view
+
+
+def _validated_payout(record):
+    """The recorded CET payout, re-derived from the vault terms.
+
+    The payout in state decides real amounts later (the exact
+    top-up a PSBT funds, the outputs confirm-cet binds), so it
+    is never trusted as stored: step, prices and both shares
+    must be strict integers and exactly the CET grid payout of
+    the recorded P0/mint/collateral at that step. A corrupted
+    or edited payout (negative share, wild basis points, bool
+    step, float sats) refuses here instead of sizing a top-up
+    or confirming against invented expectations."""
+    payout = _nested(record, "payout")
+    if not payout:
+        raise Wp5Error(
+            "vault has no recorded CET payout; settle and "
+            "confirm-cet before planning a roll")
+    p0 = _require_int("recorded P0", _field(record, "p0_cents"), 1)
+    mint = _require_int("recorded mint",
+                        _field(record, "mint_cents"), 1)
+    collateral = _require_int(
+        "recorded collateral",
+        _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
+    step = _require_int("recorded CET step", payout.get("step"))
+    try:
+        expected = lifecycle.cet_payout(p0, mint, 2 * collateral,
+                                        step)
+    except ValueError as exc:
+        raise Wp5Error(
+            f"recorded CET payout does not re-derive: {exc}") \
+            from exc
+    for name, value in expected.items():
+        if not _is_int(payout.get(name)) or payout[name] != value:
+            raise Wp5Error(
+                f"recorded CET payout {name} is "
+                f"{payout.get(name)!r}, not the {value} the vault "
+                "terms derive at that step; refusing to act "
+                "against a corrupted recording")
+    return expected
+
+
 def scaled_mint(p0_cents, currency):
     """Largest mint (cents) whose collateral fits the cap at P0.
 
     collateral = floor(mint * 1e8 / p0) <= cap, so the largest
     mint is floor(((cap + 1) * p0 - 1) / 1e8). Returns
     (mint_cents, collateral_sats)."""
-    if currency not in COLLATERAL_CAP_SATS:
-        raise Wp5Error(f"unknown currency {currency!r}")
-    if not isinstance(p0_cents, int) or isinstance(p0_cents, bool) \
-            or p0_cents <= 0:
-        raise Wp5Error("p0_cents must be a positive integer")
+    _check_currency(currency)
+    # Bounded like the vault-id layout (u64 cents): a larger P0
+    # could never name a vault, so it never sizes a mint either.
+    _require_int("p0_cents", p0_cents, 1, 2 ** 64 - 1)
     cap = COLLATERAL_CAP_SATS[currency]
     mint = ((cap + 1) * p0_cents - 1) // SATS_PER_BTC
     if mint <= 0:
@@ -235,12 +410,13 @@ def _verify_utxo_on_chain(spec, what, tx_status_fn):
         raise Wp5Error(
             f"{what} UTXO {spec!r} does not verify on chain: "
             f"{exc}") from exc
+    _check_chain_view(view, f"{what} UTXO")
     if not view.get("ready"):
         raise Wp5Error(
             f"{what} UTXO {spec!r} is not a confirmed, unspent "
             "output paying the asserted script and value on the "
             "corroborated view (confirmed="
-            f"{view.get('status', {}).get('confirmed')}, "
+            f"{(view.get('status') or {}).get('confirmed')}, "
             f"corroborated={view.get('corroborated')}, "
             f"errors={view.get('endpoint_errors')}); refusing to "
             "build a setup against an unverified UTXO -- check "
@@ -256,12 +432,15 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
     Both funding UTXO specs are verified on chain first
     (`_verify_utxo_on_chain`); a spec the chain does not confirm
     exactly refuses before any nonce/announcement file exists."""
+    _check_currency(currency)
+    if created_at is not None:
+        _require_int("created_at", created_at, 0, 2 ** 64 - 1)
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     state_path = run_dir / "state.json"
     state = {"vaults": {}}
     if state_path.exists():
-        state = json.loads(state_path.read_text())
+        state = _load_state(state_path)
     if currency in state["vaults"]:
         raise Wp5Error(f"{currency} vault already set up in "
                        f"{state_path}; refusing to replace it")
@@ -394,10 +573,8 @@ def discard_vault(run_dir, *, currency):
     attested under); party keys stay, they are reused."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("funding_broadcast_at") or record.get(
             "status") not in ("setup-built-not-broadcast",
                               "funding-verified-awaiting-broadcast"):
@@ -436,14 +613,14 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
     recording; the txid must be the setup's."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record["status"] != "setup-built-not-broadcast":
         raise Wp5Error(
             f"{currency} funding already recorded "
             f"(status {record['status']}); refusing to replace it")
+    if not isinstance(tx_hex, str) or not tx_hex.strip():
+        raise Wp5Error("funding tx hex must be a non-empty string")
     user_utxo = user_utxo or record.get("user_utxo")
     hp_utxo = hp_utxo or record.get("hp_utxo")
     user_change_script = (user_change_script
@@ -480,11 +657,36 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
 
 
 def _parse_utxo_spec(spec, what):
-    parts = str(spec).split(":")
-    if len(parts) != 4 or len(parts[0]) != 64 \
-            or not parts[1].isdigit() or not parts[2].isdigit():
+    """Strict txid:vout:value:script gate for operator specs.
+
+    Length-and-isdigit was not enough: a 64-character non-hex
+    txid, an empty or non-hex script, a zero or over-21M-BTC
+    value and a vout past u32 all parsed, and a Unicode digit
+    leaked a raw ValueError from int(). The chain read would
+    refuse most of these later, but the top-up builder turns a
+    spec into transaction bytes (a non-hex txid or oversize
+    vout crashed it with ValueError/OverflowError), and a spec
+    this driver cannot even state must refuse by name here.
+    Txid and script return canonical lowercase."""
+    parts = spec.split(":") if isinstance(spec, str) else []
+    if len(parts) != 4:
         raise Wp5Error(f"{what} UTXO spec is malformed: {spec!r}")
-    return parts[0], int(parts[1]), int(parts[2]), parts[3]
+    txid, vout, value, script = parts
+    def _hex(text):
+        return bool(text) and len(text) % 2 == 0 and all(
+            c in "0123456789abcdefABCDEF" for c in text)
+    def _ascii_int(text):
+        return bool(text) and all(c in "0123456789" for c in text)
+    if len(txid) != 64 or not _hex(txid) \
+            or not _ascii_int(vout) or not _ascii_int(value) \
+            or not _hex(script) or len(script) > 20_000:
+        raise Wp5Error(f"{what} UTXO spec is malformed: {spec!r}")
+    vout, value = int(vout), int(value)
+    if vout > 0xFFFFFFFE or not 1 <= value <= MAX_SATS:
+        raise Wp5Error(
+            f"{what} UTXO spec is out of range (vout {vout}, "
+            f"value {value} sats): {spec!r}")
+    return txid.lower(), vout, value, script.lower()
 
 
 def confirm_funding(run_dir, *, currency, tx_status_fn=None):
@@ -506,10 +708,8 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
     the recording."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("status") in ("funding-confirmed",
                                 "cet-completed-awaiting-broadcast",
                                 "cet-confirmed", "refund-confirmed"):
@@ -519,11 +719,15 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
             f"{currency} funding is not verified (status "
             f"{record.get('status')}); run record-funding before "
             "confirm-funding")
-    collateral = record["collateral_sats_per_side"]
-    fee_each = record.get("funding_fee_each_sats",
-                          FUNDING_FEE_EACH_SATS)
+    collateral = _require_int(
+        "recorded collateral",
+        _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
+    fee_each = _require_int(
+        "recorded funding fee share",
+        record.get("funding_fee_each_sats", FUNDING_FEE_EACH_SATS),
+        0, MAX_SATS)
     expected_inputs = []
-    expected_outputs = [(0, record["vault_script_hex"],
+    expected_outputs = [(0, _field(record, "vault_script_hex"),
                          2 * collateral)]
     for vin, side in enumerate(("user", "hp")):
         prev_txid, prev_vout, value, script = _parse_utxo_spec(
@@ -538,11 +742,12 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
         if change > 0:
             expected_outputs.append(
                 (len(expected_outputs),
-                 record[f"{side}_change_script_hex"], change))
+                 _field(record, f"{side}_change_script_hex"),
+                 change))
     read = tx_status_fn or chainview.tx_status
     try:
         view = read(
-            record["funding_txid"], require_unspent_vout=0,
+            _field(record, "funding_txid"), require_unspent_vout=0,
             expected_outputs=expected_outputs,
             expected_inputs=expected_inputs, expected_version=2,
             expected_locktime=0,
@@ -550,11 +755,12 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
     except chainview.ChainViewError as exc:
         raise Wp5Error(
             f"funding tx is not confirmed on chain: {exc}") from exc
+    _check_chain_view(view, "funding", require_confirmation=True)
     if not view.get("ready"):
         raise Wp5Error(
             "funding tx is not confirmed on the corroborated "
             "view (confirmed="
-            f"{view.get('status', {}).get('confirmed')}, "
+            f"{(view.get('status') or {}).get('confirmed')}, "
             f"corroborated={view.get('corroborated')}, "
             f"errors={view.get('endpoint_errors')}); state "
             "unchanged, broadcast/wait and retry")
@@ -592,12 +798,13 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     --with-brl` is where it is derived and halted on), so it
     records the claimed source on the vault instead of letting
     a spot price pass unlabelled as a settlement."""
+    # Strict before the repeat check too: an equal-valued float
+    # settlement price is not the recorded integer outcome.
+    _require_int("p1_cents", p1_cents, 1, 2 ** 64 - 1)
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {run_dir}/state.json")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("status") in ("cet-completed-awaiting-broadcast",
                                 "cet-confirmed"):
         if record.get("settlement_p1_cents") != p1_cents:
@@ -622,7 +829,9 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
             "CET now would burn the oracle nonce for a settlement "
             "that conflicts with the refund spend -- run "
             "confirm-refund instead")
-    total = 2 * record["collateral_sats_per_side"]
+    total = 2 * _require_int(
+        "recorded collateral",
+        _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
     payout = lifecycle.cet_for_price(record["p0_cents"],
                                      record["mint_cents"], total,
                                      p1_cents)
@@ -691,10 +900,8 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
     repeating after confirmation returns the recording."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("status") == "cet-confirmed":
         return record
     if record.get("status") == "refund-confirmed":
@@ -706,9 +913,14 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
             f"{currency} CET is not completed (status "
             f"{record.get('status')}); run complete before "
             "confirm-cet")
-    collateral = record["collateral_sats_per_side"]
-    payout = record["payout"]
-    fee = record.get("cet_fee_sats", CET_FEE_SATS)
+    collateral = _require_int(
+        "recorded collateral",
+        _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
+    payout = _validated_payout(record)
+    fee = _require_int("recorded CET fee",
+                       record.get("cet_fee_sats", CET_FEE_SATS),
+                       0, MAX_SATS)
+    cet = _nested(record, "cet") or {}
     if payout["user_sats"] + payout["hp_sats"] != 2 * collateral \
             or payout["hp_sats"] <= fee:
         raise Wp5Error(
@@ -718,25 +930,27 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
     read = tx_status_fn or chainview.tx_status
     try:
         view = read(
-            record["cet"]["cet_txid"],
+            _field(cet, "cet_txid", "CET recording"),
             expected_outputs=[
-                (0, record["user_payout_script_hex"],
+                (0, _field(record, "user_payout_script_hex"),
                  payout["user_sats"]),
-                (1, record["hp_payout_script_hex"],
+                (1, _field(record, "hp_payout_script_hex"),
                  payout["hp_sats"] - fee)],
             expected_inputs=[
-                (0, record["funding_txid"], 0,
-                 record["vault_script_hex"], 2 * collateral)],
+                (0, _field(record, "funding_txid"), 0,
+                 _field(record, "vault_script_hex"),
+                 2 * collateral)],
             expected_version=2, expected_locktime=0,
             expected_sequences=[0xFFFFFFFF])
     except chainview.ChainViewError as exc:
         raise Wp5Error(
             f"CET is not confirmed on chain: {exc}") from exc
+    _check_chain_view(view, "CET", require_confirmation=True)
     if not view.get("ready"):
         raise Wp5Error(
             "CET is not confirmed on the corroborated view "
             "(confirmed="
-            f"{view.get('status', {}).get('confirmed')}, "
+            f"{(view.get('status') or {}).get('confirmed')}, "
             f"corroborated={view.get('corroborated')}, "
             f"errors={view.get('endpoint_errors')}); state "
             "unchanged, broadcast/wait and retry")
@@ -778,10 +992,8 @@ def confirm_refund(run_dir, *, currency, tx_status_fn=None):
     recording."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("status") == "refund-confirmed":
         return record
     if record.get("status") == "cet-confirmed":
@@ -795,9 +1007,15 @@ def confirm_refund(run_dir, *, currency, tx_status_fn=None):
             f"{currency} refund needs a confirmed funding "
             f"(status {record.get('status')}); run "
             "confirm-funding before confirm-refund")
-    collateral = record["collateral_sats_per_side"]
-    fee_each = record.get("refund_fee_each_sats",
-                          REFUND_FEE_EACH_SATS)
+    collateral = _require_int(
+        "recorded collateral",
+        _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
+    fee_each = _require_int(
+        "recorded refund fee share",
+        record.get("refund_fee_each_sats", REFUND_FEE_EACH_SATS),
+        0, MAX_SATS)
+    maturity = _require_int("recorded maturity",
+                            _field(record, "maturity"), 0)
     if fee_each <= 0 or fee_each >= collateral:
         raise Wp5Error(
             "recorded refund fee share does not leave a positive "
@@ -805,27 +1023,29 @@ def confirm_refund(run_dir, *, currency, tx_status_fn=None):
     read = tx_status_fn or chainview.tx_status
     try:
         view = read(
-            record["refund_txid"],
+            _field(record, "refund_txid"),
             expected_outputs=[
-                (0, record["user_payout_script_hex"],
+                (0, _field(record, "user_payout_script_hex"),
                  collateral - fee_each),
-                (1, record["hp_payout_script_hex"],
+                (1, _field(record, "hp_payout_script_hex"),
                  collateral - fee_each)],
             expected_inputs=[
-                (0, record["funding_txid"], 0,
-                 record["vault_script_hex"], 2 * collateral)],
+                (0, _field(record, "funding_txid"), 0,
+                 _field(record, "vault_script_hex"),
+                 2 * collateral)],
             expected_version=2,
-            expected_locktime=record["maturity"]
+            expected_locktime=maturity
             + REFUND_GRACE_SECONDS,
             expected_sequences=[0xFFFFFFFE])
     except chainview.ChainViewError as exc:
         raise Wp5Error(
             f"refund is not confirmed on chain: {exc}") from exc
+    _check_chain_view(view, "refund", require_confirmation=True)
     if not view.get("ready"):
         raise Wp5Error(
             "refund is not confirmed on the corroborated view "
             "(confirmed="
-            f"{view.get('status', {}).get('confirmed')}, "
+            f"{(view.get('status') or {}).get('confirmed')}, "
             f"corroborated={view.get('corroborated')}, "
             f"errors={view.get('endpoint_errors')}); state "
             "unchanged, broadcast/wait and retry")
@@ -857,17 +1077,13 @@ def _roll_plan_record(record, roll_fee_sats):
     remainder is the top-up shape (`roll_tx`), a non-positive one
     is the withdrawal shape, named here so the operator funds the
     right UTXO (or none) instead of discovering it at signing."""
-    if not isinstance(roll_fee_sats, int) \
-            or isinstance(roll_fee_sats, bool) or roll_fee_sats <= 0:
-        raise Wp5Error("roll fee must be a positive integer of sats")
-    payout = record.get("payout") or {}
-    for field in ("step", "price_bps", "price_cents", "user_sats",
-                  "hp_sats"):
-        if not isinstance(payout.get(field), int):
-            raise Wp5Error(
-                "vault has no recorded CET payout; settle and "
-                "confirm-cet before planning a roll")
-    cet_fee = record.get("cet_fee_sats", CET_FEE_SATS)
+    _require_int("roll fee", roll_fee_sats, 1, MAX_SATS)
+    payout = _validated_payout(record)
+    cet_fee = _require_int("recorded CET fee",
+                           record.get("cet_fee_sats", CET_FEE_SATS),
+                           0, MAX_SATS)
+    maturity = _require_int("recorded maturity",
+                            _field(record, "maturity"), 0)
     if payout["hp_sats"] <= cet_fee:
         raise Wp5Error(
             "HP payout does not cover the CET fee; nothing to roll")
@@ -899,8 +1115,8 @@ def _roll_plan_record(record, roll_fee_sats):
         "hp_top_up_sats": required if required > 0 else 0,
         "hp_excess_sats": -required if required < 0 else 0,
         "trigger": trigger,
-        "maturity": record.get("maturity"),
-        "due_at": None if trigger else record.get("maturity"),
+        "maturity": maturity,
+        "due_at": None if trigger else maturity,
         "hp_payout_script_hex": record.get("hp_payout_script_hex"),
     }
 
@@ -920,20 +1136,19 @@ def roll_plan(run_dir, *, currency, roll_fee_sats=ROLL_FEE_SATS,
     so their rolls are due only at maturity). Writes nothing."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("status") != "cet-confirmed":
         raise Wp5Error(
             f"{currency} vault is not settled on chain (status "
             f"{record.get('status')}); confirm-cet before planning "
             "the roll -- the roll spends the CET payout outputs")
     plan = _roll_plan_record(record, roll_fee_sats)
-    now = int(time.time()) if now is None else now
+    now = int(time.time()) if now is None else _require_int(
+        "now", now, 0)
     plan["due"] = plan["trigger"] or now >= plan["maturity"]
     plan["now"] = now
-    if record.get("roll"):
+    if _nested(record, "roll"):
         plan["roll_status"] = record["roll"].get("status")
         plan["roll_txid"] = record["roll"].get("roll_txid")
     return plan
@@ -972,10 +1187,8 @@ def roll_setup(run_dir, *, currency, topup_utxo=None,
     like setup; a second roll refuses."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("roll"):
         raise Wp5Error(
             f"{currency} roll already built "
@@ -995,7 +1208,7 @@ def roll_setup(run_dir, *, currency, topup_utxo=None,
             "sats after the roll fee); there is no top-up input "
             "to pass -- run roll-setup without --topup-utxo")
     if plan["shape"] == "top-up" and topup_utxo is None:
-        topup = record.get("topup") or {}
+        topup = _nested(record, "topup") or {}
         if topup.get("status") != "confirmed" \
                 or not topup.get("utxo_spec"):
             raise Wp5Error(
@@ -1007,13 +1220,15 @@ def roll_setup(run_dir, *, currency, topup_utxo=None,
         topup_utxo = topup["utxo_spec"]
     reopened_created_at = (int(time.time())
                            if reopened_created_at is None
-                           else reopened_created_at)
+                           else _require_int(
+                               "reopened_created_at",
+                               reopened_created_at, 0, 2 ** 64 - 1))
     if not plan["trigger"] \
-            and reopened_created_at < record["maturity"]:
+            and reopened_created_at < plan["maturity"]:
         raise Wp5Error(
             f"{currency} roll at step {plan['step']} "
             f"({plan['price_bps']} bps of P0) is not due before "
-            f"maturity {record['maturity']} (reopened_created_at "
+            f"maturity {plan['maturity']} (reopened_created_at "
             f"{reopened_created_at}); inside the +-30% band the "
             "vault rolls only at maturity -- run roll-plan for "
             "the exact shape to prepare meanwhile")
@@ -1215,7 +1430,14 @@ def _tx_txid(tx_hex):
     from a different one), so this walks the input/output counts
     to strip marker/flag/witness and double-SHA256 the rest.
     Full validation stays with parse_raw_tx."""
-    raw = bytes.fromhex(tx_hex)
+    try:
+        raw = bytes.fromhex(tx_hex) if isinstance(tx_hex, str) \
+            else b""
+    except ValueError:
+        raw = b""
+    if len(raw) < 10:
+        raise Wp5Error(
+            "top-up tx hex is not a parseable transaction")
     pos = 4
     segwit = raw[4:6] == b"\x00\x01"
     if segwit:
@@ -1228,8 +1450,15 @@ def _tx_txid(tx_hex):
         if first < 0xFD:
             return first
         size = {0xFD: 2, 0xFE: 4, 0xFF: 8}[first]
+        if pos + size > len(raw):
+            raise IndexError
         value = int.from_bytes(raw[pos:pos + size], "little")
         pos += size
+        # Canonical varints only: a long-form count is a
+        # different serialization of no real transaction, and
+        # deriving a txid for it would name a tx no node accepts.
+        if value < {2: 0xFD, 4: 0x10000, 8: 0x100000000}[size]:
+            raise IndexError
         return value
 
     def skip(count):
@@ -1240,20 +1469,21 @@ def _tx_txid(tx_hex):
 
     try:
         vin_start = pos
-        for _ in range(varint()):
+        input_count = varint()
+        if input_count < 1:
+            raise IndexError
+        for _ in range(input_count):
             skip(36)
             skip(varint())
             skip(4)
-        for _ in range(varint()):
+        output_count = varint()
+        if output_count < 1:
+            raise IndexError
+        for _ in range(output_count):
             skip(8)
             skip(varint())
         vin_vout_end = pos
         if segwit:
-            # Re-walk the input count for the witness stacks.
-            saved = pos
-            pos = vin_start
-            input_count = varint()
-            pos = saved
             for _ in range(input_count):
                 for _ in range(varint()):
                     skip(varint())
@@ -1296,10 +1526,8 @@ def topup_setup(run_dir, *, currency, change_utxo,
     operator signs it in the HP wallet (runbook section 5)."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     if record.get("status") != "cet-confirmed":
         raise Wp5Error(
             f"{currency} vault is not settled on chain (status "
@@ -1375,11 +1603,9 @@ def record_topup(run_dir, *, currency, tx_hex):
     recording; a different tx after recording refuses."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
-    topup = record.get("topup")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
+    topup = _nested(record, "topup")
     if not topup:
         raise Wp5Error(
             f"no {currency} top-up recorded; run topup-setup "
@@ -1482,11 +1708,9 @@ def confirm_topup(run_dir, *, currency, tx_status_fn=None):
     confirmation returns the recording."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
-    topup = record.get("topup")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
+    topup = _nested(record, "topup")
     if not topup:
         raise Wp5Error(
             f"no {currency} top-up recorded; run topup-setup "
@@ -1500,7 +1724,18 @@ def confirm_topup(run_dir, *, currency, tx_status_fn=None):
             "record-topup, then broadcast --what topup, before "
             "confirm-topup")
     change_txid, change_vout, change_value, change_script_hex = \
-        _parse_utxo_spec(topup["change_utxo"], "top-up change")
+        _parse_utxo_spec(_field(topup, "change_utxo",
+                                "top-up recording"),
+                         "top-up change")
+    for name in ("amount_sats", "change_sats", "fee_sats"):
+        _require_int(f"recorded top-up {name}",
+                     _field(topup, name, "top-up recording"),
+                     1, MAX_SATS)
+    if topup["amount_sats"] + topup["change_sats"] \
+            + topup["fee_sats"] != change_value:
+        raise Wp5Error(
+            "top-up recording does not conserve its change "
+            "UTXO; refusing to confirm against it")
     read = tx_status_fn or chainview.tx_status
     try:
         view = read(
@@ -1517,11 +1752,12 @@ def confirm_topup(run_dir, *, currency, tx_status_fn=None):
     except chainview.ChainViewError as exc:
         raise Wp5Error(
             f"top-up tx is not confirmed on chain: {exc}") from exc
+    _check_chain_view(view, "top-up", require_confirmation=True)
     if not view.get("ready"):
         raise Wp5Error(
             "top-up tx is not confirmed on the corroborated "
             "view (confirmed="
-            f"{view.get('status', {}).get('confirmed')}, "
+            f"{(view.get('status') or {}).get('confirmed')}, "
             f"corroborated={view.get('corroborated')}, "
             f"errors={view.get('endpoint_errors')}); state "
             "unchanged, broadcast/wait and retry")
@@ -1558,11 +1794,9 @@ def confirm_roll(run_dir, *, currency, tx_status_fn=None):
     returns the recording."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
-    roll = record.get("roll")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
+    roll = _nested(record, "roll")
     if not roll:
         raise Wp5Error(
             f"no {currency} roll recorded; run roll-setup "
@@ -1577,45 +1811,72 @@ def confirm_roll(run_dir, *, currency, tx_status_fn=None):
             "broadcast --what roll, before confirm-roll")
     shape = roll.get("shape") or (
         "top-up" if roll.get("hp_top_up_sats") else "withdrawal")
-    payout = record.get("payout") or {}
+    if shape not in ("top-up", "withdrawal"):
+        # An unknown shape used to fall through both branches
+        # and confirm against two inputs and one output, the
+        # top-up or withdrawal leg simply dropped.
+        raise Wp5Error(
+            f"roll recording shape {shape!r} is not top-up or "
+            "withdrawal; refusing to confirm against guessed "
+            "expectations")
+    payout = _nested(record, "payout") or {}
     user_in = roll.get("user_payout_sats", payout.get("user_sats"))
     hp_in = roll.get("hp_payout_net_sats")
-    if hp_in is None and isinstance(payout.get("hp_sats"), int):
-        hp_in = payout["hp_sats"] - record.get(
-            "cet_fee_sats", CET_FEE_SATS)
-    if not isinstance(user_in, int) or not isinstance(hp_in, int):
-        raise Wp5Error(
-            "roll recording lacks the CET payout amounts; "
-            "refusing to confirm against guessed expectations")
+    if hp_in is None and _is_int(payout.get("hp_sats")):
+        hp_in = payout["hp_sats"] - _require_int(
+            "recorded CET fee",
+            record.get("cet_fee_sats", CET_FEE_SATS), 0, MAX_SATS)
+    _require_int("recorded user CET payout", user_in, 1, MAX_SATS)
+    _require_int("recorded HP CET payout", hp_in, 1, MAX_SATS)
+    reopened = _require_int(
+        "recorded reopened collateral",
+        _field(roll, "reopened_collateral_sats_per_side",
+               "roll recording"), 1, MAX_SATS)
+    roll_fee = _require_int(
+        "recorded roll fee",
+        _field(roll, "roll_fee_sats", "roll recording"),
+        1, MAX_SATS)
     inputs = [
-        (0, roll["cet_txid"], 0,
-         record["user_payout_script_hex"], user_in),
+        (0, _field(roll, "cet_txid", "roll recording"), 0,
+         _field(record, "user_payout_script_hex"), user_in),
         (1, roll["cet_txid"], 1,
-         record["hp_payout_script_hex"], hp_in)]
+         _field(record, "hp_payout_script_hex"), hp_in)]
     if shape == "top-up":
         t_txid, t_vout, t_value, t_script = _parse_utxo_spec(
-            roll["topup_utxo"], "top-up")
+            _field(roll, "topup_utxo", "roll recording"), "top-up")
         inputs.append((2, t_txid, t_vout, t_script, t_value))
-    outputs = [(0, roll["vault_script_hex"],
-                2 * roll["reopened_collateral_sats_per_side"])]
+    outputs = [(0, _field(roll, "vault_script_hex",
+                          "roll recording"), 2 * reopened)]
     if shape == "withdrawal":
         outputs.append((1, record["hp_payout_script_hex"],
-                        roll["hp_excess_sats"]))
+                        _require_int(
+                            "recorded HP excess",
+                            _field(roll, "hp_excess_sats",
+                                   "roll recording"),
+                            0, MAX_SATS)))
+    if sum(i[4] for i in inputs) - sum(o[2] for o in outputs) \
+            != roll_fee:
+        raise Wp5Error(
+            "roll recording does not conserve its inputs minus "
+            "the recorded roll fee; refusing to confirm against "
+            "a corrupted recording")
     read = tx_status_fn or chainview.tx_status
     try:
         view = read(
-            roll["roll_txid"], require_unspent_vout=0,
+            _field(roll, "roll_txid", "roll recording"),
+            require_unspent_vout=0,
             expected_outputs=outputs, expected_inputs=inputs,
             expected_version=2, expected_locktime=0,
             expected_sequences=[0xFFFFFFFF] * len(inputs))
     except chainview.ChainViewError as exc:
         raise Wp5Error(
             f"roll tx is not confirmed on chain: {exc}") from exc
+    _check_chain_view(view, "roll", require_confirmation=True)
     if not view.get("ready"):
         raise Wp5Error(
             "roll tx is not confirmed on the corroborated "
             "view (confirmed="
-            f"{view.get('status', {}).get('confirmed')}, "
+            f"{(view.get('status') or {}).get('confirmed')}, "
             f"corroborated={view.get('corroborated')}, "
             f"errors={view.get('endpoint_errors')}); state "
             "unchanged, broadcast/wait and retry")
@@ -1687,10 +1948,8 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
     without posting."""
     run_dir = Path(run_dir)
     state_path = run_dir / "state.json"
-    state = json.loads(state_path.read_text())
-    record = state["vaults"].get(currency)
-    if record is None:
-        raise Wp5Error(f"no {currency} vault in {state_path}")
+    state = _load_state(state_path)
+    record = _vault_record(state, currency, state_path)
     status = record.get("status")
     if what == "funding":
         if status in ("funding-confirmed",
@@ -1721,8 +1980,11 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
             raise Wp5Error(
                 f"{currency} refund needs a confirmed, unsettled "
                 f"vault (status {status}); refusing")
-        locktime = record["maturity"] + REFUND_GRACE_SECONDS
-        now = int(time.time()) if now is None else now
+        locktime = _require_int("recorded maturity",
+                                _field(record, "maturity"), 0) \
+            + REFUND_GRACE_SECONDS
+        now = int(time.time()) if now is None else _require_int(
+            "now", now, 0)
         if now < locktime:
             raise Wp5Error(
                 f"{currency} refund is timelocked until "
@@ -1730,7 +1992,7 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
                 "as non-final, refusing to post early")
         txid, tx_hex = record["refund_txid"], record["refund_tx_hex"]
     elif what == "topup":
-        topup = record.get("topup") or {}
+        topup = _nested(record, "topup") or {}
         if topup.get("status") == "confirmed":
             return dict(topup)
         if topup.get("status") != "recorded-awaiting-broadcast" \
@@ -1741,7 +2003,7 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
                 "sign/finalize, and record-topup before broadcast")
         txid, tx_hex = topup["txid"], topup["tx_hex"]
     elif what == "roll":
-        roll = record.get("roll") or {}
+        roll = _nested(record, "roll") or {}
         if roll.get("status") == "roll-confirmed":
             return dict(roll)
         if roll.get("status") != "roll-setup-built-not-broadcast" \
@@ -1761,6 +2023,11 @@ def broadcast(run_dir, *, currency, what, post_fn=None, now=None):
         except OSError as exc:
             failures.append(f"{name}: {exc}")
             continue
+        if not _is_int(code) or not isinstance(body, str):
+            raise Wp5Error(
+                f"{name} answered the {what} broadcast with a "
+                "malformed response; outcome unknown, nothing "
+                "recorded -- check the chain before retrying")
         already_known = code == 400 and any(
             marker in body.lower()
             for marker in ALREADY_KNOWN_MARKERS)
@@ -1856,7 +2123,7 @@ def _next_step(record):
                     f"--currency {currency}")
         return f"broadcast --currency {currency} --what cet"
     if status == "cet-confirmed":
-        roll = record.get("roll") or {}
+        roll = _nested(record, "roll") or {}
         if roll.get("status") == "roll-confirmed":
             return (f"roll confirmed ({roll.get('shape')} shape); "
                     "reopened vault live, WP6 roll complete")
@@ -1866,7 +2133,7 @@ def _next_step(record):
                         "confirmation, then confirm-roll "
                         f"--currency {currency}")
             return f"broadcast --currency {currency} --what roll"
-        topup = record.get("topup") or {}
+        topup = _nested(record, "topup") or {}
         topup_status = topup.get("status")
         if topup_status == "psbt-built":
             return ("sign the top-up PSBT in the HP wallet "
@@ -1932,7 +2199,7 @@ def status_summary(run_dir, *, currency=None):
     if not state_path.exists():
         return {"vaults": {}, "next_step":
                 "no vault set up yet; run setup (runbook section 5)"}
-    state = json.loads(state_path.read_text())
+    state = _load_state(state_path)
     vaults = state.get("vaults") or {}
     if currency is not None and currency not in vaults:
         raise Wp5Error(f"no {currency} vault in {state_path}")
@@ -1943,24 +2210,24 @@ def status_summary(run_dir, *, currency=None):
         record = vaults[name]
         entry = {field: record[field] for field in _STATUS_FIELDS
                  if field in record}
-        if isinstance(record.get("maturity"), int):
+        if _is_int(record.get("maturity")):
             entry["refund_locktime"] = (record["maturity"]
                                          + REFUND_GRACE_SECONDS)
-        cet = record.get("cet") or {}
+        cet = _nested(record, "cet") or {}
         if cet.get("cet_txid"):
             entry["cet_txid"] = cet["cet_txid"]
-        payout = record.get("payout") or {}
+        payout = _nested(record, "payout") or {}
         for field in ("step", "user_sats", "hp_sats"):
             if field in payout:
                 entry[f"payout_{field}"] = payout[field]
-        topup = record.get("topup") or {}
+        topup = _nested(record, "topup") or {}
         for field in ("status", "txid", "amount_sats", "fee_sats",
                       "broadcast_at", "broadcast_via",
                       "broadcast_already_known", "confirmations",
                       "block_height", "block_hash"):
             if field in topup:
                 entry[f"topup_{field}"] = topup[field]
-        roll = record.get("roll") or {}
+        roll = _nested(record, "roll") or {}
         for field in ("status", "shape", "roll_txid",
                       "hp_top_up_sats", "hp_excess_sats",
                       "roll_fee_sats", "reopened_vault_id",

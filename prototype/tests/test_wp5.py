@@ -1390,5 +1390,109 @@ class SetupCompleteTests(unittest.TestCase):
         self.assertIn("roll confirmed", entry["next_step"])
 
 
+class PropertyVerificationRegressionTests(unittest.TestCase):
+    """Defects found by scripts/verify_wp5_properties.py
+    (2026-12-17): each refused only after the fix."""
+
+    def _run_dir(self, record=None, raw=None):
+        import json
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name)
+        (path / "state.json").write_text(
+            raw if raw is not None
+            else json.dumps({"vaults": {"USD": record}}))
+        return path
+
+    def _record(self, **over):
+        record = {
+            "currency": "USD", "status": "cet-confirmed",
+            "p0_cents": 9_000_000, "mint_cents": 10_000,
+            "collateral_sats_per_side": 111_111,
+            "maturity": 1_800_604_800, "cet_fee_sats": 200,
+            "hp_payout_script_hex": HP_SCRIPT,
+            "user_payout_script_hex": USER_SCRIPT,
+            "payout": lifecycle.cet_payout(9_000_000, 10_000,
+                                           222_222, 100)}
+        record.update(over)
+        return record
+
+    def test_utxo_spec_strict(self):
+        for spec in ("zz" * 32 + f":0:1000:{USER_SCRIPT}",
+                     f"{'aa' * 32}:0:1000:",
+                     f"{'aa' * 32}:0:0:{USER_SCRIPT}",
+                     f"{'aa' * 32}:9999999999:1000:{USER_SCRIPT}",
+                     f"{'aa' * 32}:²:1000:{USER_SCRIPT}",
+                     f"{'aa' * 32}:0:9999999999999999:{USER_SCRIPT}"):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5._parse_utxo_spec(spec, "x")
+
+    def test_malformed_state_is_one_refusal(self):
+        for raw in ("{}", "[]", "{", '{"vaults": {"USD": "x"}}'):
+            path = self._run_dir(raw=raw)
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.status_summary(path)
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.discard_vault(path, currency="USD")
+
+    def test_corrupted_payout_never_sizes_a_roll(self):
+        for mutate in (
+                lambda m: m["payout"].update(user_sats=-1),
+                lambda m: m["payout"].update(step=True),
+                lambda m: m["payout"].update(price_bps=999_999),
+                lambda m: m.update(cet_fee_sats=200.0),
+                lambda m: m.update(payout="x")):
+            record = self._record()
+            mutate(record)
+            with self.assertRaises(wp5.Wp5Error):
+                wp5._roll_plan_record(record, 300)
+
+    def test_malformed_chain_view_never_settles(self):
+        record = self._record(
+            status="cet-completed-awaiting-broadcast",
+            funding_txid="bb" * 32,
+            vault_script_hex="5120" + "33" * 32,
+            cet={"cet_txid": "ee" * 32})
+        for view in ([], {"ready": 1}, {"ready": True},
+                     {"ready": False, "status": None}):
+            path = self._run_dir(record)
+            before = (path / "state.json").read_bytes()
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.confirm_cet(path, currency="USD",
+                                tx_status_fn=lambda *a, **k: view)
+            self.assertEqual((path / "state.json").read_bytes(),
+                             before)
+
+    def test_unknown_roll_shape_and_nonconservation_refuse(self):
+        roll = {"status": "roll-setup-built-not-broadcast",
+                "roll_tx_hex": "00", "shape": "evil",
+                "cet_txid": "ee" * 32, "roll_txid": "ff" * 32,
+                "user_payout_sats": 100_000,
+                "hp_payout_net_sats": 90_000,
+                "vault_script_hex": "5120" + "33" * 32,
+                "reopened_collateral_sats_per_side": 50_000,
+                "hp_excess_sats": 0, "roll_fee_sats": 300}
+        for shape in ("evil", "withdrawal"):
+            record = self._record(roll=dict(roll, shape=shape))
+            with self.assertRaises(wp5.Wp5Error):
+                wp5.confirm_roll(
+                    self._run_dir(record), currency="USD",
+                    tx_status_fn=lambda *a, **k: {"ready": True})
+
+    def test_txid_and_caller_types(self):
+        for tx in ("zz", "", (2).to_bytes(4, "little").hex()
+                   + "0000" + "00000000"):
+            with self.assertRaises(wp5.Wp5Error):
+                wp5._tx_txid(tx)
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.scaled_mint(9_000_000, ["USD"])
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.scaled_mint(2 ** 64, "USD")
+        path = self._run_dir(self._record(status="cet-confirmed",
+                                          settlement_p1_cents=1))
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(path, currency="USD", p1_cents=1.0)
+
+
 if __name__ == "__main__":
     unittest.main()
