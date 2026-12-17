@@ -97,10 +97,23 @@
   USD/EUR price; the WP6 cross-check stays USD/EUR-only
   explicitly and the WP5 pair gate refuses a BRL leg by name
   (10 new Python tests, `prototype/tests/test_lifecycle_brl.py`,
-  plus Rust terms/oracle-set/pair tests). Still pending,
-  honestly: a live PTAX/spot feed (inputs are
-  caller-supplied) and the Signet SATBRL vault; the
-  lifecycle ledger remains dry-run only. PTAX side decided
+  plus Rust terms/oracle-set/pair tests). PTAX feed adapter
+  done 2026-12-17 (`prototype/oracle/ptax_feed.py`, 20
+  offline tests): parses the BCB Olinda OData
+  `CotacaoDolarDia` response with Decimal (no float ever
+  decides), converts both sides to exact micro-units
+  (sub-micro precision refuses by name, never rounds),
+  counts only the "Fechamento" (closing) bulletin when
+  `tipoBoletim` tags are present, refuses disagreeing
+  duplicate fixes and empty weekend/holiday payloads as a
+  named no-fix, and returns exactly the
+  `ptax_buy_usd_brl_micro` / `ptax_sell_usd_brl_micro` /
+  `ptax_date` inputs `build_brl_leg`/`build_round` take;
+  fetch is injectable-opener and untested against the
+  network. Still pending, honestly: wiring the adapter
+  into the attest CLI, a live BTC/BRL spot feed, and the
+  Signet SATBRL vault; the lifecycle ledger remains
+  dry-run only. PTAX side decided
   2026-12-17 (DECISIONS.md §20, internal council): the leg
   binds to the exact midpoint of the PTAX buy and sell
   sides -- both required and named separately, a missing

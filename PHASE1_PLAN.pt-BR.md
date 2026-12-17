@@ -3720,6 +3720,38 @@ escala (verificado no `simulate.py`); só os valores mudam.
   protótipo passa (766 testes) e o `simulate.py` sai com 0
   com a medição da seção 20 afirmada.
 
+- Fase 2 adaptador de feed da PTAX (2026-12-17,
+  `prototype/oracle/ptax_feed.py`): as entradas de PTAX da
+  perna SATBRL agora têm um adaptador de fonte para o
+  serviço OData Olinda do BCB (sem chave;
+  `CotacaoDolarDia` para uma data, `MM-DD-YYYY`, `$select`
+  fixando `cotacaoCompra`, `cotacaoVenda`,
+  `dataHoraCotacao`). O parser é puro e testado offline:
+  parsing em Decimal para nenhum float decidir, os dois
+  lados convertidos para micro-unidades exatas
+  (5,679660/5,680340 -> 5.679.660/5.680.340; precisão
+  abaixo do micro recusa pelo nome, nunca arredonda uma
+  fixação de liquidação), só o boletim "Fechamento" conta
+  quando há tags `tipoBoletim`, duplicatas idênticas
+  colapsam enquanto fixações divergentes recusam, um
+  payload vazio de fim de semana/feriado é uma recusa
+  nomeada de sem-fixação (nunca um preço carregado do dia
+  anterior) e uma divergência da data esperada recusa uma
+  fixação do dia errado. A saída é exatamente a tripla
+  `ptax_buy_usd_brl_micro` / `ptax_sell_usd_brl_micro` /
+  `ptax_date` que `build_brl_leg`/`build_round` consomem
+  (teste de integração: o par de desenho liquida em
+  51.120.000 centavos); `fetch_ptax` recebe um opener
+  injetável e nunca é exercitado contra a rede nos
+  testes. Limites honestos: o adaptador ainda não está
+  ligado ao CLI de atestação, o feed ao vivo de spot
+  BTC/BRL e o cofre SATBRL na Signet seguem pendentes, e
+  nenhuma resposta ao vivo do Olinda foi buscada pela
+  suíte de testes -- o formato do payload é o contrato
+  pesquisado em 2026-12-17, testado por fixtures. 20
+  novos testes offline passam (`test_ptax_feed.py`,
+  literais calculados à mão).
+
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
 transação pela API pública.
