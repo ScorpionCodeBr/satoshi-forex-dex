@@ -422,4 +422,6 @@ root; the Rust count is `#[test]` functions in source (a
   re-centring cadence/keeper pay (§§11, 14–15), insurance
   claim/draw rules (§§12–13, 16–19), PTAX midpoint (§20), audit economics (§§21-22, Phase 2,
   disabled candidates). Still open: launch order, deployment/audit,
-  absolute L1 enforcement of the stress tier, omnibus/Tier-2 build.
+  absolute L1 enforcement of the stress tier, omnibus/Tier-2 build
+  (SOL-09 decided §23: Tier 1 bilateral for now; build is a
+  post-v1.0 limit, not a pending decision).

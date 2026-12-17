@@ -1,6 +1,8 @@
 # SOL-09 — Two tiers, and why the omnibus tier is not buildable today
 
-Status: design specification + accounting emulation
+Status: decided (DECISIONS.md section 23, option C: Tier 1
+bilateral for now, fungible Tier 2 a post-v1.0 limit); design
+specification + accounting emulation
 (`prototype/omnibus_exit.py`). No BitVM2 code, no ZK circuit, no
 bridge, no mainnet. This document deliberately does not claim them.
 
@@ -79,7 +81,11 @@ independent review); (c) bonded brokers with plain, disclosed
 counterparty risk (not "trustless"). Shape (a) is the only one whose
 components exist in production today, and it changes the whitepaper's
 "rollup holds no vault BTC" claim — an owner-level design decision,
-recorded here as open, not taken by this document.
+recorded here as open at writing; since decided by delegation in
+DECISIONS.md section 23 (2026-12-17): option C, Tier 1 bilateral
+non-fungible for now -- not shape (a), not shape (b), and not
+shape (c) bonded brokers either. Fungible Tier 2 is a post-v1.0
+limit with the reopening gates below, not a pending decision.
 
 Gates before any Tier 2 with value: demonstrated forced exit on a
 testnet of the actual target (already a DECISIONS.md §1 gate),

@@ -1983,7 +1983,8 @@ da Fase 2, com código candidato desligado por padrão; tranche
 subordinada em BTC, funding sem teto de 30-50%, termo de taxa por
 volatilidade e precificação pelo pior entre spot e TWAP foram
 rejeitados com números; rolagens em lote/delegadas e SATX fungível de
-Nível 2 continuam não construídos (decisão do dono pendente), e a
+Nível 2 continuam não construídos por decisão (DECISIONS.md seção 23:
+Nível 1 bilateral, não fungível por ora), e a
 sobretaxa de fim de semana existe só como opt-in na emulação. Nada aqui
 está vivo, prova solvência ou autoriza mainnet; os limites honestos
 das seções 4.4, 5, 6 e 7 valem até as construções existirem e serem

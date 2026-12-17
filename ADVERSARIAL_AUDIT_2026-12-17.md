@@ -595,7 +595,7 @@ is unchanged: nothing here authorises mainnet.
 | D8 — duplicated reference, JPY inconsistency | fixed | `21d2054` text; integration synced code: TTB 159.40, bank net ¥1,592,500, saving +¥13,196.75 (~US$82.14) in `simulate.py` and `audit_currency_math.py` (167/167) |
 | C1 — floor CET deadlock (−50%) | fixed | `24fe91b` dust HP output omitted, user 2C minus fee shortfall, regression failed before; `97337d3` regtest step-0 confirmed (single output, 222,022 sats) |
 | C2 — 6-of-7 not enforced on L1 | priority window built; absolute enforcement open post-v1.0 | `b0e1d29`: stress final at maturity, normal at maturity+3,600 s, CSV rejected with proof, regtest 49/49. Script cannot see breaker state; after the window 5-of-7 is valid again if no stress CET confirmed |
-| C3 — weekly roll vs passive self-custody | honest limit | `54984e9` weekly co-sign and L1 cost stated; omnibus/batching (M2, SOL-09 Tier 2) unbuilt, owner decision pending |
+| C3 — weekly roll vs passive self-custody | honest limit | `54984e9` weekly co-sign and L1 cost stated; omnibus/batching (M2, SOL-09 Tier 2) unbuilt by decision (DECISIONS section 23, option C: Tier 1 bilateral for now) |
 | C4 — daily fixing vs 5-minute TWAP | limit stated; partial mitigation | `54984e9`; `bd31352` opt-in weekend surcharge 25-50 bp, off by default, no CL widening |
 | C5 — Joint-Feldman bias, no BFT board | honest limit / scheduled | `a49a3d0` deterministic pre-FROST QC consensus emulation (vote-once, HALT evidence) is not BFT transport or a DKG fix; Noise_XX is a spec only (`docs/sol10-noise-xx.md`) |
 | C6 — `vault_id` privacy and censorship | honest limit / scheduled | M4 digit decomposition not implemented |
@@ -620,7 +620,7 @@ is unchanged: nothing here authorises mainnet.
 | G5 — L1 bypass by 5 oracles | window only | with C2 (`b0e1d29`); absolute 6-of-7 enforcement post-v1.0 |
 | G6 — CL vs StableSwap cross-arbitrage | fixed for creatable shapes | `bd31352` SS genesis >100 bp from oracle refused; measured +262,344c shape uncreatable, grid <=0; AMM verifier 190,102/0 |
 | M1 — dynamic funding rate | adopted modified, disabled | DECISIONS 21: 3% to 12% hard cap, not 50% |
-| M2 — omnibus DLC vaults + batching | honest limit / scheduled | SOL-09 Tier 2 owner decision pending |
+| M2 — omnibus DLC vaults + batching | honest limit, decided | SOL-09 decided 2026-12-17 by delegation, option C: Tier 1 bilateral for now, fungible Tier 2 a post-v1.0 limit (DECISIONS section 23) |
 | M3 — weekend surcharge & widening | surcharge opt-in; widening open | `bd31352` |
 | M4 — digit decomposition | honest limit / scheduled | — |
 | M5 — BFT bulletin board | honest limit / scheduled | QC emulation only (`a49a3d0`) |
@@ -644,7 +644,7 @@ is unchanged: nothing here authorises mainnet.
 | SOL-06 Mmin / 52 window / TCO | formula exact, stale-price headline rejected, inception-only minimum; 52 semi-open window exact |
 | SOL-07 TRUC v3 + Pay-to-Anchor | measured on regtest (`97337d3`): package works, no hybrid self-relaying anchor; **option, not default** — fee-shortfall CET is default |
 | SOL-08 asymmetric timelocks | adapted: absolute maturity / maturity+3,600 s (`b0e1d29`); CSV and commit variants disproved as written; absolute enforcement post-v1.0 |
-| SOL-09 two-tier omnibus | Tier 1 is the prototype; **Tier 2 fungible SATX unbuilt, owner decision pending** (rollup-held collateral vs custom bridge vs bonded brokers; `docs/sol09-two-tier-omnibus.md`, exit accounting emulation) |
+| SOL-09 two-tier omnibus | Tier 1 is the prototype; **Tier 2 fungible SATX unbuilt by decision** (DECISIONS section 23, option C delegated by the owner 2026-12-17: not rollup-held collateral, not a custom bridge, not bonded brokers; `docs/sol09-two-tier-omnibus.md`, exit accounting emulation) |
 | SOL-10 QC consensus / Noise_XX | deterministic pre-FROST QC emulation built; **Noise_XX specification only**, no vetted library, transport not confidential/forward-secret today |
 | SOL-11 TCB / ABI | specification (`docs/sol11-tcb-abi.md`) + emulation derivation (TASK-07/08); no contract deployed, Schnorr-precompile gate open |
 | SOL-12 thresholds / budgets / ids | depeg budget and `validate_id` built; threshold table verified w20-200 but not adopted (TASK-06 floor covers 1-9999); RAY dominated by exact rational |
@@ -667,8 +667,8 @@ with stronger assertions, then the full suite passed.
 ### Still open, plainly
 
 KKT/class-B pause (SOL-04); a corrected R factor (SOL-03); complete
-independent validation of `simulate.py` (P7); SOL-09 Tier 2 owner
-decision and any omnibus/batching build; Noise_XX implementation;
+independent validation of `simulate.py` (P7); any omnibus/batching build (SOL-09 itself decided,
+DECISIONS section 23: Tier 1 bilateral for now); Noise_XX implementation;
 C5 BFT/DKG and C6 digit decomposition; absolute 6-of-7 L1 enforcement
 beyond the implemented 3,600 s priority window (post-v1.0); fractional
 routing; CL widening; and every real-market question — whether HP/LP

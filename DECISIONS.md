@@ -2879,3 +2879,54 @@ frequency (delta parameters); measured roll transaction composite and
 fee percentiles (Mmin); per-pair FX tails (collar delta); churn, supply
 and operator costs against the oracle slice; any hysteresis crossing in
 production.
+
+## 23. SOL-09 Tier 2: Tier 1 bilateral, non-fungible for now; fungible SATX is a post-v1.0 limit
+
+Decided 2026-12-17 by delegation: presented with the three shapes
+and the recommendation, the project owner answered "choose the
+technically correct one". The technically correct choice on the
+evidence already recorded in `docs/sol09-two-tier-omnibus.md` is
+option C of that choice -- Tier 1 bilateral, non-fungible for now,
+fungible Tier-2 SATX registered as an honest post-v1.0 limit. Note
+the lettering: this is not shape (c) of the SOL-09 document (bonded
+brokers); bonded brokers are not adopted either. This item is no
+longer waiting on the owner anywhere. Nothing here authorises
+mainnet, real funds, or a Tier-2 build.
+
+**Decision.** v1.0 is Tier 1 plus accounting emulation: direct DLC
+vaults, self-custody, no transferable SATX issued against them.
+Fungible SATX must not be described as sovereign-exit backed, and
+BULL2 tradability stays gated on an omnibus pool that does not
+exist (section 21), so no tradability is claimed today.
+
+**Why, on the existing record (no new numbers).** A DLC vault is
+2-of-2 between the original user key and the hedge provider; a
+secondary SATX holder does not hold that key and cannot co-sign
+weekly rolls or an L1 exit, so fungible SATX cannot be a direct
+claim on bilateral vaults. Option A, collateral held on the rollup
+itself, is the only shape whose components exist in production
+today, but the DLC is then gone, bridge risk replaces it, and the
+whitepaper's "rollup holds no vault BTC" claim dies -- a different
+protocol wearing this one's name. The production bridge checked
+2026-12-17 is not a generic omnibus vault: fixed 10 BTC
+denominations, pre-approved exit paths, 1-of-N honesty as a safety
+assumption rather than liveness or a guaranteed exit, operator
+collateral well below the lot, and no application-level ZK burn
+proof for SATX. Option B, a custom BitVM2 omnibus program, reopens
+exactly the custom bridge section 1 rejected, making this project
+author and auditor of its own bridge, and would need independent
+review before any value. Bonded brokers are disclosed counterparty
+risk with broker-held roll-signing power -- a trust and regulatory
+surface, not its removal. Tier 1 is the tier that is buildable and
+built as the prototype: holder and key are the same person, so
+rolls and exits work.
+
+**Post-v1.0 limit and reopening gates.** Fungible Tier-2 SATX,
+omnibus/batched rolls and broker shapes stay unbuilt limits, not
+pending decisions. Reopen only on evidence: a mature, verifiable
+bridge or demonstrated real demand for fungibility, plus the gates
+already recorded -- demonstrated forced exit on a testnet of the
+actual target (a section 1 gate), partial-exit liquidity under
+stress, bond sizing against lot size, broker key-compromise and
+roll-signing limits, and independent review. Until a gate is met
+and recorded, no round re-presents this as an owner decision.

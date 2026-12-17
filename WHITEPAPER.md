@@ -1862,7 +1862,8 @@ were adopted as Phase 2 parameters with candidate code disabled by
 default; a BTC-denominated subordinated tranche, uncapped 30-50%
 funding, a volatility fee term and worst-of-spot-and-TWAP pricing were
 rejected with numbers; batched/delegated rolls and fungible Tier-2
-SATX remain unbuilt (owner decision pending), and the weekend
+SATX remain unbuilt by decision (DECISIONS.md section 23: Tier 1
+bilateral, non-fungible for now), and the weekend
 surcharge exists only opt-in in emulation. Nothing here is live,
 proves solvency, or authorises mainnet; the honest limits in
 sections 4.4, 5, 6 and 7 stand until the builds exist and are
