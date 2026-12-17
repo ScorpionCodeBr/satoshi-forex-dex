@@ -950,6 +950,157 @@ class OraclePinningTest(unittest.TestCase):
                              attestation=signed_round(99_000.0),
                              oracle_pubkey=PUBKEY, now=NOW)
 
+    def test_equal_valued_type_flips_flagged(self):
+        # Phase 3 preparation, eleventh part
+        # (scripts/verify_lifecycle_properties.py): a rechained
+        # record whose integer fields were flipped to
+        # equal-valued floats (111111.0 for 111111) replayed
+        # with no flag, because re-derivation compared with
+        # ==; a seq of 1.0/true passed the chain check; and an
+        # uppercase party-key hex replayed clean although no
+        # writer emits it. Stored types are part of the shape.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                         attestation=signed_round(99_000.0),
+                         oracle_pubkey=PUBKEY, now=NOW)
+        honest = self.path.read_text()
+        flips = [
+            lambda e: e[1].update(
+                collateral_sats_per_side=float(
+                    e[1]["collateral_sats_per_side"])),
+            lambda e: e[1].update(
+                total_sats=float(e[1]["total_sats"])),
+            lambda e: e[1].update(mint_fee_bps=10.0),
+            lambda e: e[1].update(
+                user_pubkey=e[1]["user_pubkey"].upper()),
+            lambda e: e[2]["settlement"].update(
+                user_sats=float(e[2]["settlement"]["user_sats"])),
+            lambda e: e[2]["settlement"].update(
+                cet_step=float(e[2]["settlement"]["cet_step"])),
+            lambda e: e[2]["settlement"].update(
+                grid_deviation_sats=False),
+        ]
+        for flip in flips:
+            ledger = self.rewrite_ledger(flip)
+            status = ledger.status()
+            self.assertTrue(
+                status["mint_record_mismatch_vaults"]
+                or status["close_record_mismatch_vaults"],
+                "type flip replayed clean")
+            self.path.write_text(honest)
+        for bad_seq in (1.0, True, "1"):
+            with self.assertRaises(lifecycle.LifecycleError):
+                self.rewrite_ledger(
+                    lambda e, s=bad_seq: e[1].update(seq=s))
+            self.path.write_text(honest)
+
+    def test_malformed_calls_refuse_atomically(self):
+        # Same round: the direct API accepted float/bool/string
+        # terms -- mint(p0_cents=9000000.0) journaled a record
+        # its own replay then flagged, a caller-asserted
+        # p0_source/rolled_from did the same -- and other
+        # malformed inputs leaked TypeError/AttributeError/
+        # OverflowError instead of LifecycleError. Every
+        # malformed call now refuses before journaling.
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        before = self.path.read_bytes()
+        calls = [
+            lambda: lifecycle.mint(
+                self.ledger, currency="USD", p0_cents=9_000_000.0,
+                mint_cents=10_000, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=NOW),
+            lambda: lifecycle.mint(
+                self.ledger, currency="USD", p0_cents=9_000_000,
+                mint_cents=10_000, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=float(NOW)),
+            lambda: lifecycle.mint(
+                self.ledger, currency=["USD"], p0_cents=9_000_000,
+                mint_cents=10_000, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=NOW),
+            lambda: lifecycle.mint(
+                self.ledger, currency="USD", p0_cents=9_000_000,
+                mint_cents=9_999, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=NOW,
+                p0_source="oracle-attestation"),
+            lambda: lifecycle.mint(
+                self.ledger, currency="USD", p0_cents=9_000_000,
+                mint_cents=9_999, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=NOW,
+                rolled_from=vault["vault_id"]),
+            lambda: lifecycle.settle(
+                self.ledger, vault_id=["x"],
+                attestation=signed_round(99_000.0),
+                oracle_pubkey=PUBKEY, now=NOW),
+            lambda: lifecycle.settle(
+                self.ledger, vault_id=vault["vault_id"],
+                attestation=signed_round(99_000.0),
+                oracle_pubkey="x" * 32, now=NOW),
+            lambda: lifecycle.settle(
+                self.ledger, vault_id=vault["vault_id"],
+                attestation=signed_round(99_000.0),
+                oracle_pubkey=PUBKEY, now="now"),
+            lambda: lifecycle.collateral_sats("9000000", 10_000),
+            lambda: lifecycle.cet_payout(9_000_000, 10_000,
+                                         222_222, 160.0),
+            lambda: lifecycle.fee_sats(1_000.5, 10),
+            lambda: lifecycle.vault_id_hex(
+                USER_PK, HP_PK, "USD", 2 ** 64, 10_000, NOW),
+            lambda: self.ledger.append([1, 2]),
+            lambda: self.ledger.append({1: "x"}),
+            lambda: self.ledger.pin_oracle(None),
+        ]
+        for call in calls:
+            with self.assertRaises(lifecycle.LifecycleError):
+                call()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(
+            self.ledger.status()["mint_record_mismatch_vaults"],
+            [])
+        self.assertFalse(lifecycle.valid_compressed_pubkey(None))
+        self.assertFalse(lifecycle.valid_xonly_pubkey("x" * 32))
+        # Mutating a returned entry corrupts neither the
+        # in-memory ledger nor the file.
+        entry = lifecycle.settle(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(99_000.0),
+            oracle_pubkey=PUBKEY, now=NOW)
+        entry["settlement"]["user_sats"] = 1
+        self.assertEqual(
+            self.ledger.vaults()[vault["vault_id"]]["settlement"]
+            ["user_sats"], 101_010)
+        self.assertEqual(
+            self.ledger.status()["close_record_mismatch_vaults"],
+            [])
+
+    def test_unhashable_record_shapes_flag_not_crash(self):
+        # Unhashable kind/vault_id shapes crashed status()
+        # with TypeError instead of flagging (same round).
+        self.ledger.pin_oracle(PUBKEY)
+        vault = self.mint_usd()
+        lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
+                         attestation=signed_round(99_000.0),
+                         oracle_pubkey=PUBKEY, now=NOW)
+        honest = self.path.read_text()
+        shapes = [
+            lambda e: e[1].update(kind=["mint"]),
+            lambda e: e[2].update(vault_id=["x"]),
+            lambda e: e[2].update(settlement="paid"),
+            lambda e: e[1].update(p0_source=["x"]),
+        ]
+        for shape in shapes:
+            ledger = self.rewrite_ledger(shape)
+            status = ledger.status()  # must not crash
+            self.assertTrue(
+                any(status[key] for key in (
+                    "mint_record_mismatch_vaults",
+                    "close_record_mismatch_vaults",
+                    "unknown_record_entries",
+                    "unaudited_field_entries")),
+                "malformed shape replayed clean")
+            self.path.write_text(honest)
+
 
 class LedgerAppendGateTest(unittest.TestCase):
     """Append must not fork the chain, follow a symlink, or claim

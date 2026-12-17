@@ -115,6 +115,28 @@
 # Settle stays anytime: it is the redeem exit, always available
 # (section 4.1), and charges the recorded redeem fee.
 #
+# Stored types are part of the record shape, and caller types
+# are part of every transition's premise (Phase 3 preparation,
+# eleventh part, scripts/verify_lifecycle_properties.py): a
+# rechained mint/close whose collateral, payout, fee or step
+# field was flipped to an equal-valued float (111111.0 for
+# 111111) or bool replayed with no flag, because re-derivation
+# compared with ==; a seq of 1.0 or true passed the chain
+# check the same way; an uppercase party-key hex replayed
+# clean although no writer emits it; and the direct API
+# accepted float/bool/string terms -- mint(p0_cents=9000000.0)
+# journaled a record its own replay then flagged, a caller-
+# asserted p0_source or rolled_from did the same -- while
+# other malformed inputs leaked TypeError/AttributeError/
+# OverflowError instead of LifecycleError, and status()
+# crashed on unhashable kind/vault_id shapes instead of
+# flagging them. Every integer field now re-derives
+# type-strictly, party-key hex must be the writer's canonical
+# lowercase, seq must be a plain int, and every public entry
+# point validates its caller's types before journaling
+# anything: the writer never emits a record its own replay
+# flags, and a malformed call refuses atomically.
+#
 # SATBRL (Phase 2, WHITEPAPER.md section 3.5): CURRENCIES carries
 # BRL (tag 0x42, terms.rs Currency::Brl), and a BRL transition
 # prices off the verified round's brl_leg through
@@ -143,6 +165,7 @@
 #
 # Signet only. No mainnet, no token, no real funds.
 
+import copy
 import errno
 import fcntl
 import hashlib
@@ -203,6 +226,35 @@ class LifecycleError(ValueError):
     """A lifecycle transition the ledger must refuse."""
 
 
+def _is_int(value):
+    """Plain int only: bool is not an amount, and 1.0 is not
+    the writer's shape for 1 (see header)."""
+    return type(value) is int
+
+
+def _require_int(name, value, minimum=None, maximum=None):
+    if not _is_int(value) \
+            or (minimum is not None and value < minimum) \
+            or (maximum is not None and value > maximum):
+        raise LifecycleError(
+            f"{name} must be an integer"
+            + (f" >= {minimum}" if minimum is not None else "")
+            + (f" <= {maximum}" if maximum is not None else "")
+            + f", got {value!r}")
+    return value
+
+
+def _is_bytes(value):
+    return isinstance(value, (bytes, bytearray))
+
+
+def _strict_int_eq(value, expected):
+    """Type-strict equality for stored integer fields: an
+    equal-valued float or bool is a forgery, not the
+    writer's shape."""
+    return _is_int(value) and value == expected
+
+
 def strict_json_loads(text, what="JSON"):
     """Parse JSON the way an audit trail needs it parsed.
 
@@ -244,15 +296,16 @@ def strict_json_loads(text, what="JSON"):
 # --- Integer vault math (mirror of sfd-vault terms.rs / cet.rs) -----
 
 def collateral_sats(p0_cents, mint_cents):
-    if p0_cents <= 0 or mint_cents <= 0:
-        raise LifecycleError("entry price and mint must be positive")
+    _require_int("entry price", p0_cents, 1)
+    _require_int("mint", mint_cents, 1)
     return mint_cents * SATS_PER_BTC // p0_cents
 
 
 def settle_sats(total_sats, mint_cents, p1_cents):
     """Exact-price split: round-half-up user share, clamped."""
-    if p1_cents <= 0:
-        raise LifecycleError("settlement price must be positive")
+    _require_int("vault total", total_sats, 0)
+    _require_int("mint", mint_cents, 1)
+    _require_int("settlement price", p1_cents, 1)
     num = mint_cents * SATS_PER_BTC
     user = (2 * num + p1_cents) // (2 * p1_cents)
     user = min(user, total_sats)
@@ -260,6 +313,10 @@ def settle_sats(total_sats, mint_cents, p1_cents):
 
 
 def cet_payout(p0_cents, mint_cents, total_sats, step):
+    _require_int("entry price", p0_cents, 1)
+    _require_int("mint", mint_cents, 1)
+    _require_int("vault total", total_sats, 0)
+    _require_int("CET step", step)
     if not 0 <= step < CET_COUNT:
         raise LifecycleError(f"CET step {step} outside 0..{CET_COUNT - 1}")
     price_bps = RANGE_MIN_BPS + step * CET_STEP_BPS
@@ -271,6 +328,10 @@ def cet_payout(p0_cents, mint_cents, total_sats, step):
 
 def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents):
     """Nearest CET, or None outside [0.5x, 2.0x] of P0 (cet.rs)."""
+    _require_int("entry price", p0_cents, 1)
+    _require_int("mint", mint_cents, 1)
+    _require_int("vault total", total_sats, 0)
+    _require_int("settlement price", p1_cents)
     floor = (p0_cents * RANGE_MIN_BPS + 5_000) // 10_000
     cap_bps = RANGE_MIN_BPS + (CET_COUNT - 1) * CET_STEP_BPS
     cap = (p0_cents * cap_bps + 5_000) // 10_000
@@ -288,6 +349,10 @@ def roll_due(p0_cents, p1_cents, signed_at, maturity):
     p1 <= 0.70 * p0, or the attestation is signed at/after the
     vault's 7-day maturity (whitepaper sections 3.2/9).
     """
+    _require_int("entry price", p0_cents, 1)
+    _require_int("settlement price", p1_cents)
+    _require_int("oracle signed_at", signed_at)
+    _require_int("maturity", maturity)
     return (p1_cents * 10_000 >= p0_cents * (10_000 + ROLL_TRIGGER_BPS)
             or p1_cents * 10_000 <= p0_cents * (10_000 - ROLL_TRIGGER_BPS)
             or signed_at >= maturity)
@@ -296,8 +361,8 @@ def roll_due(p0_cents, p1_cents, signed_at, maturity):
 def fee_sats(amount_sats, fee_bps):
     """Floor fee in satoshis; the sub-satoshi remainder stays with
     the user, never rounded up against them."""
-    if amount_sats < 0 or fee_bps < 0:
-        raise LifecycleError("fee amount and rate must be non-negative")
+    _require_int("fee amount", amount_sats, 0)
+    _require_int("fee rate", fee_bps, 0)
     return amount_sats * fee_bps // 10_000
 
 
@@ -311,25 +376,25 @@ def _x_is_curve_point(x):
 
 def valid_compressed_pubkey(pk):
     """True iff pk is a compressed secp256k1 point (not just 33 bytes)."""
-    return len(pk) == 33 and pk[0] in (0x02, 0x03) and \
+    return _is_bytes(pk) and len(pk) == 33 and pk[0] in (0x02, 0x03) and \
         _x_is_curve_point(int.from_bytes(pk[1:], "big"))
 
 
 def valid_xonly_pubkey(pk):
     """True iff pk is a 32-byte x-only secp256k1 point (BIP 340)."""
-    return len(pk) == 32 and \
+    return _is_bytes(pk) and len(pk) == 32 and \
         _x_is_curve_point(int.from_bytes(pk, "big"))
 
 
 def _check_party_keys(user_pubkey, hp_pubkey):
     for name, pk in (("user", user_pubkey), ("hp", hp_pubkey)):
-        if len(pk) != 33:
+        if not _is_bytes(pk) or len(pk) != 33:
             raise LifecycleError(f"{name} pubkey must be 33-byte compressed")
         if not valid_compressed_pubkey(pk):
             raise LifecycleError(
                 f"{name} pubkey is not a compressed secp256k1 point; "
                 "no MuSig2 aggregate can be built for it")
-    if user_pubkey == hp_pubkey:
+    if bytes(user_pubkey) == bytes(hp_pubkey):
         raise LifecycleError(
             "user and HP pubkeys are identical; the 2-of-2 would "
             "collapse to one party holding both shares")
@@ -338,16 +403,20 @@ def _check_party_keys(user_pubkey, hp_pubkey):
 def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
                  created_at):
     """sha256(user || hp || tag || P0 || mint || created_at), terms.rs."""
-    if currency not in CURRENCIES:
+    if not isinstance(currency, str) \
+            or currency not in CURRENCIES:
         raise LifecycleError(
             f"unknown currency {currency!r} (USD, EUR or BRL)")
+    _require_int("entry price", p0_cents, 1, 2 ** 64 - 1)
+    _require_int("mint", mint_cents, 1, 2 ** 64 - 1)
+    _require_int("created_at", created_at, 0, 2 ** 64 - 1)
     _check_party_keys(user_pubkey, hp_pubkey)
     h = hashlib.sha256()
-    h.update(user_pubkey)
-    h.update(hp_pubkey)
+    h.update(bytes(user_pubkey))
+    h.update(bytes(hp_pubkey))
     h.update(bytes([CURRENCIES[currency]]))
     for value in (p0_cents, mint_cents, created_at):
-        h.update(int(value).to_bytes(8, "big"))
+        h.update(value.to_bytes(8, "big"))
     return h.hexdigest()
 
 
@@ -359,7 +428,7 @@ def _canonical(entry):
     try:
         return json.dumps(entry, sort_keys=True, separators=(",", ":"),
                           allow_nan=False).encode()
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise LifecycleError(
             f"ledger entry is not strict JSON: {exc}") from exc
 
@@ -367,10 +436,13 @@ def _canonical(entry):
 def _check_no_secrets(obj):
     if isinstance(obj, dict):
         for key, value in obj.items():
+            if not isinstance(key, str):
+                raise LifecycleError(
+                    "ledger entry keys must be strings")
             if key.lower() in _FORBIDDEN_KEYS:
                 raise LifecycleError(f"ledger must never hold {key!r}")
             _check_no_secrets(value)
-    elif isinstance(obj, list):
+    elif isinstance(obj, (list, tuple)):
         for value in obj:
             _check_no_secrets(value)
 
@@ -389,13 +461,15 @@ def _provenance_ok(entry, pin, rolls):
                 <= entry.get("created_at", -1)
                 and entry.get("rolled_from") is None)
     if source == "oracle-attestation (roll)":
-        roll = rolls.get(entry.get("vault_id"))
+        roll = rolls.get(entry.get("vault_id")) \
+            if isinstance(entry.get("vault_id"), str) else None
         return (pin is not None
                 and entry.get("oracle_pubkey") == pin
                 and entry.get("oracle_signed_at") is None
                 and roll is not None
                 and entry.get("rolled_from") == roll.get("vault_id")
-                and entry.get("p0_cents") == roll.get("new_p0_cents"))
+                and _strict_int_eq(entry.get("p0_cents"),
+                                   roll.get("new_p0_cents")))
     return False
 
 
@@ -403,6 +477,9 @@ class Ledger:
     """Append-only JSONL ledger with a SHA-256 hash chain."""
 
     def __init__(self, path):
+        if not isinstance(path, (str, os.PathLike)):
+            raise LifecycleError(
+                f"ledger path must be a path, got {path!r}")
         self.path = Path(path)
         self.entries = self._read_entries(self.path)
         self._verify_chain(self.entries)
@@ -421,9 +498,16 @@ class Ledger:
                 raise LifecycleError(
                     f"ledger path {path} is a symlink; refusing to "
                     "load through it") from exc
-            raise
-        with os.fdopen(fd, encoding="utf-8") as fh:
-            text = fh.read()
+            raise LifecycleError(
+                f"ledger path {path} cannot be opened: {exc}"
+            ) from exc
+        try:
+            with os.fdopen(fd, encoding="utf-8") as fh:
+                text = fh.read()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise LifecycleError(
+                f"ledger path {path} cannot be read as UTF-8 "
+                f"JSONL: {exc}") from exc
         entries = []
         for lineno, line in enumerate(text.splitlines(), start=1):
             if line.strip():
@@ -437,7 +521,7 @@ class Ledger:
         for i, entry in enumerate(entries):
             if not isinstance(entry, dict):
                 raise LifecycleError(f"ledger entry {i} is not an object")
-            if entry.get("seq") != i:
+            if not _strict_int_eq(entry.get("seq"), i):
                 raise LifecycleError(f"ledger seq gap at entry {i}")
             if entry.get("prev_hash") != prev:
                 raise LifecycleError(f"ledger hash chain broken at entry {i}")
@@ -472,8 +556,11 @@ class Ledger:
         whole ledger rather than replaying a partial history --
         fail closed, operator repairs.
         """
+        if not isinstance(event, dict):
+            raise LifecycleError(
+                f"ledger event must be an object, got {event!r}")
         _check_no_secrets(event)
-        entry = dict(event)
+        entry = copy.deepcopy(event)
         entry["seq"] = len(self.entries)
         entry["prev_hash"] = self.entries[-1]["entry_hash"] \
             if self.entries else None
@@ -514,7 +601,7 @@ class Ledger:
         finally:
             os.close(dir_fd)
         self.entries.append(entry)
-        return entry
+        return copy.deepcopy(entry)
 
     def pinned_oracle_pubkey(self):
         """The pinned oracle x-only pubkey (hex), or None.
@@ -565,7 +652,8 @@ class Ledger:
         invisibly next to the audited ones.
         """
         return [entry.get("seq") for entry in self.entries
-                if entry.get("kind") not in KNOWN_KINDS]
+                if not isinstance(entry.get("kind"), str)
+                or entry.get("kind") not in KNOWN_KINDS]
 
     def unaudited_field_entries(self):
         """Seqs of known-kind records with unaudited fields.
@@ -581,7 +669,8 @@ class Ledger:
         """
         bad = []
         for entry in self.entries:
-            shape = _RECORD_FIELDS.get(entry.get("kind"))
+            shape = _RECORD_FIELDS.get(entry.get("kind")) \
+                if isinstance(entry.get("kind"), str) else None
             if shape is None:
                 continue  # unknown kind: flagged separately
             required, optional = shape
@@ -631,14 +720,15 @@ class Ledger:
         self._require_sound_pin()
         pin = self.pinned_oracle_pubkey()
         if pin is not None:
-            if pin == oracle_pubkey.hex():
+            if pin == bytes(oracle_pubkey).hex():
                 return {"kind": "pin-oracle", "oracle_pubkey": pin,
                         "already_pinned": True}
             raise LifecycleError(
                 "oracle already pinned to a different key; rotation "
                 "means a new ledger (Phase 2: the FROST set)")
         return self.append({"kind": "pin-oracle", "mode": "dry-run",
-                            "oracle_pubkey": oracle_pubkey.hex()})
+                            "oracle_pubkey":
+                                bytes(oracle_pubkey).hex()})
 
     def mint_record_mismatches(self):
         """Vault ids whose mint record does not re-derive.
@@ -701,14 +791,22 @@ class Ledger:
                     and entry.get("currency") in CURRENCIES
                     and vid == vault_id_hex(user, hp, entry["currency"],
                                             p0, mint_cents, created)
-                    and entry.get("collateral_sats_per_side") == coll
-                    and entry.get("total_sats") == 2 * coll
-                    and entry.get("maturity") == created + MATURITY_SECONDS
-                    and entry.get("mint_fee_bps", MINT_FEE_BPS)
-                    == MINT_FEE_BPS
-                    and entry.get("mint_fee_sats",
-                                  fee_sats(coll, MINT_FEE_BPS))
-                    == fee_sats(coll, MINT_FEE_BPS)
+                    and entry.get("user_pubkey") == user.hex()
+                    and entry.get("hp_pubkey") == hp.hex()
+                    and _strict_int_eq(
+                        entry.get("collateral_sats_per_side"), coll)
+                    and _strict_int_eq(entry.get("total_sats"),
+                                       2 * coll)
+                    and _strict_int_eq(
+                        entry.get("maturity"),
+                        created + MATURITY_SECONDS)
+                    and _strict_int_eq(
+                        entry.get("mint_fee_bps", MINT_FEE_BPS),
+                        MINT_FEE_BPS)
+                    and _strict_int_eq(
+                        entry.get("mint_fee_sats",
+                                  fee_sats(coll, MINT_FEE_BPS)),
+                        fee_sats(coll, MINT_FEE_BPS))
                     and vid not in seen
                     and entry.get("rolled_from") in (None, *seen)
                     and entry.get("mode") == "dry-run"
@@ -808,19 +906,30 @@ class Ledger:
                     and 0 <= s["cross_divergence_bps"]
                     <= CROSS_TOLERANCE_BPS
                     and cet is not None
-                    and s.get("cet_step") == cet["step"]
-                    and s.get("cet_price_cents") == cet["price_cents"]
-                    and s.get("user_sats") == cet["user_sats"]
-                    and s.get("hp_sats") == cet["hp_sats"]
-                    and s.get("exact_user_sats") == exact_user
-                    and s.get("exact_hp_sats") == exact_hp
-                    and s.get("grid_deviation_sats")
-                    == cet["user_sats"] - exact_user
-                    and s.get("redeem_fee_bps", REDEEM_FEE_BPS)
-                    == REDEEM_FEE_BPS
-                    and s.get("redeem_fee_sats", fee) == fee
-                    and s.get("user_net_sats", cet["user_sats"] - fee)
-                    == cet["user_sats"] - fee
+                    and _strict_int_eq(s.get("cet_step"),
+                                       cet["step"])
+                    and _strict_int_eq(s.get("cet_price_cents"),
+                                       cet["price_cents"])
+                    and _strict_int_eq(s.get("user_sats"),
+                                       cet["user_sats"])
+                    and _strict_int_eq(s.get("hp_sats"),
+                                       cet["hp_sats"])
+                    and _strict_int_eq(s.get("exact_user_sats"),
+                                       exact_user)
+                    and _strict_int_eq(s.get("exact_hp_sats"),
+                                       exact_hp)
+                    and _strict_int_eq(
+                        s.get("grid_deviation_sats"),
+                        cet["user_sats"] - exact_user)
+                    and _strict_int_eq(
+                        s.get("redeem_fee_bps", REDEEM_FEE_BPS),
+                        REDEEM_FEE_BPS)
+                    and _strict_int_eq(
+                        s.get("redeem_fee_sats", fee), fee)
+                    and _strict_int_eq(
+                        s.get("user_net_sats",
+                              cet["user_sats"] - fee),
+                        cet["user_sats"] - fee)
                     and s.get("settlement_txid") is None)
                 if ok and kind == "roll":
                     new_coll = collateral_sats(p1, mint["mint_cents"])
@@ -832,31 +941,41 @@ class Ledger:
                         and roll_due(mint["p0_cents"], p1, signed_at,
                                      mint["maturity"])
                         and entry.get("new_vault_id") != vid
-                        and entry.get("new_p0_cents") == p1
-                        and entry.get("new_collateral_sats_per_side")
-                        == new_coll
-                        and entry.get("hp_top_up_sats")
-                        == max(0, new_coll - cet["hp_sats"])
-                        and entry.get("hp_excess_sats")
-                        == max(0, cet["hp_sats"] - new_coll)
-                        and entry.get("user_top_up_sats")
-                        == max(0, new_coll - cet["user_sats"])
-                        and entry.get("user_excess_sats")
-                        == max(0, cet["user_sats"] - new_coll)
+                        and _strict_int_eq(
+                            entry.get("new_p0_cents"), p1)
+                        and _strict_int_eq(
+                            entry.get("new_collateral_sats_per_side"),
+                            new_coll)
+                        and _strict_int_eq(
+                            entry.get("hp_top_up_sats"),
+                            max(0, new_coll - cet["hp_sats"]))
+                        and _strict_int_eq(
+                            entry.get("hp_excess_sats"),
+                            max(0, cet["hp_sats"] - new_coll))
+                        and _strict_int_eq(
+                            entry.get("user_top_up_sats"),
+                            max(0, new_coll - cet["user_sats"]))
+                        and _strict_int_eq(
+                            entry.get("user_excess_sats"),
+                            max(0, cet["user_sats"] - new_coll))
                         and successor is not None
                         and mint_index[entry["new_vault_id"]] > i
                         and successor.get("rolled_from") == vid
                         and successor.get("currency")
                         == mint.get("currency")
-                        and successor.get("p0_cents") == p1
-                        and successor.get("mint_cents")
-                        == mint.get("mint_cents")
+                        and _strict_int_eq(
+                            successor.get("p0_cents"), p1)
+                        and _strict_int_eq(
+                            successor.get("mint_cents"),
+                            mint.get("mint_cents"))
                         and successor.get("user_pubkey")
                         == mint.get("user_pubkey")
                         and successor.get("hp_pubkey")
                         == mint.get("hp_pubkey")
-                        and successor.get("collateral_sats_per_side")
-                        == new_coll
+                        and _strict_int_eq(
+                            successor.get(
+                                "collateral_sats_per_side"),
+                            new_coll)
                         and type(successor.get("created_at")) is int
                         and successor["created_at"] >= signed_at)
             except (KeyError, TypeError, ValueError):
@@ -955,17 +1074,33 @@ class Ledger:
                     "settlement": None,
                 }
             elif kind in ("settle", "roll"):
-                vault = vaults.get(entry.get("vault_id"))
+                vault = vaults.get(entry.get("vault_id")) \
+                    if isinstance(entry.get("vault_id"), str) \
+                    else None
                 if vault is None:
                     continue
                 vault["status"] = "settled" if kind == "settle" else "rolled"
-                vault["settlement"] = entry.get("settlement")
+                vault["settlement"] = copy.deepcopy(
+                    entry.get("settlement"))
                 if kind == "roll":
                     vault["rolled_into"] = entry.get("new_vault_id")
         return vaults
 
 
 # --- Lifecycle transitions (dry-run; no transaction is built) ------
+
+def _require_ledger(ledger):
+    if not isinstance(ledger, Ledger):
+        raise LifecycleError(
+            f"ledger must be a Ledger, got {ledger!r}")
+    return ledger
+
+
+def _require_now(now):
+    if now is not None:
+        _require_int("now", now, 0)
+    return now
+
 
 def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
          created_at, rolled_from=None, attestation=None,
@@ -979,6 +1114,27 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     labelled so; `p0_source` is only for the roll path, whose P0
     was already verified inside _settlement.
     """
+    _require_ledger(ledger)
+    _require_now(now)
+    _require_int("entry price", p0_cents, 1, 2 ** 64 - 1)
+    _require_int("mint", mint_cents, 1, 2 ** 64 - 1)
+    _require_int("created_at", created_at, 0, 2 ** 64 - 1)
+    if attestation is not None:
+        if p0_source is not None or rolled_from is not None:
+            raise LifecycleError(
+                "an attested mint carries no caller-asserted "
+                "p0_source or rolled_from")
+    elif p0_source is None:
+        if rolled_from is not None:
+            raise LifecycleError(
+                "rolled_from without a roll would journal a "
+                "record replay flags; refusing")
+    elif p0_source != "oracle-attestation (roll)" \
+            or not isinstance(rolled_from, str):
+        raise LifecycleError(
+            "p0_source is not caller-assertable; only the roll "
+            "path may open a successor, against the roll entry "
+            "that names it")
     ledger._require_sound_pin()
     if (attestation is None) != (oracle_pubkey is None):
         raise LifecycleError(
@@ -997,7 +1153,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
                 f"P0 {p0_cents} cents does not equal the attested "
                 f"BTC/{currency} price {attested} cents; refusing "
                 "to mint at an unattested entry price")
-        if int(created_at) < attestation["signed_at"]:
+        if created_at < attestation["signed_at"]:
             raise LifecycleError(
                 "created_at predates the attestation; a vault "
                 "cannot be created at a price attested later")
@@ -1007,6 +1163,24 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
         p0_source = "operator-asserted-fixture"
     vid = vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents,
                        mint_cents, created_at)
+    if p0_source == "oracle-attestation (roll)":
+        # The successor shape only re-derives against an
+        # earlier roll entry naming this vault at this P0,
+        # under the pinned oracle; anything else would journal
+        # a record replay flags.
+        pin = ledger.pinned_oracle_pubkey()
+        named = any(
+            entry.get("kind") == "roll"
+            and entry.get("new_vault_id") == vid
+            and entry.get("vault_id") == rolled_from
+            and _strict_int_eq(entry.get("new_p0_cents"),
+                               p0_cents)
+            for entry in ledger.entries)
+        if pin is None or not named:
+            raise LifecycleError(
+                "roll successor does not match an earlier roll "
+                "entry naming it under the pinned oracle; "
+                "refusing to journal a self-flagged record")
     if vid in ledger.vaults():
         raise LifecycleError(f"vault {vid} already exists in the ledger")
     coll = collateral_sats(p0_cents, mint_cents)
@@ -1016,7 +1190,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
         "kind": "mint", "mode": "dry-run", "vault_id": vid,
         "currency": currency, "p0_cents": p0_cents,
         "p0_source": p0_source, "oracle_signed_at": oracle_signed_at,
-        "oracle_pubkey": (oracle_pubkey.hex()
+        "oracle_pubkey": (bytes(oracle_pubkey).hex()
                           if attestation is not None else
                           ledger.pinned_oracle_pubkey()
                           if str(p0_source).startswith(
@@ -1027,21 +1201,24 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
         # user collateral); recorded, not deducted from collateral.
         "mint_fee_bps": MINT_FEE_BPS,
         "mint_fee_sats": fee_sats(coll, MINT_FEE_BPS),
-        "user_pubkey": user_pubkey.hex(),
-        "hp_pubkey": hp_pubkey.hex(), "created_at": int(created_at),
-        "maturity": int(created_at) + MATURITY_SECONDS,
+        "user_pubkey": bytes(user_pubkey).hex(),
+        "hp_pubkey": bytes(hp_pubkey).hex(),
+        "created_at": created_at,
+        "maturity": created_at + MATURITY_SECONDS,
         "rolled_from": rolled_from, "funding_txid": None,
     })
 
 
 def _require_pinned_oracle(ledger, oracle_pubkey):
+    _require_ledger(ledger)
     ledger._require_sound_pin()
     pin = ledger.pinned_oracle_pubkey()
     if pin is None:
         raise LifecycleError(
             "no oracle key pinned in the ledger; pin it first "
             "(cli.py pin-oracle) -- a per-call key pins itself")
-    if len(oracle_pubkey) != 32 or oracle_pubkey.hex() != pin:
+    if not _is_bytes(oracle_pubkey) or len(oracle_pubkey) != 32 \
+            or bytes(oracle_pubkey).hex() != pin:
         raise LifecycleError(
             "oracle key does not match the pinned oracle key; "
             "refusing a round from an unpinned signer")
@@ -1071,8 +1248,10 @@ def _attested_price_cents(currency, rnd, purpose):
             f"BRL {purpose} round carries no usable brl_leg "
             f"({exc}); refusing before journaling -- a BRL vault "
             "never prices off the USD/EUR leg") from exc
-    if not _is_positive_int(price) or not _is_positive_int(
-            leg.get("settlement_btc_brl_cents")) \
+    if not isinstance(leg, dict) \
+            or not _is_positive_int(price) \
+            or not _is_positive_int(
+                leg.get("settlement_btc_brl_cents")) \
             or not _is_positive_int(
                 leg.get("mint_redeem_btc_brl_cents")):
         raise LifecycleError(
@@ -1104,7 +1283,7 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
     return {
         "attested_price_cents": p1,
         "oracle_signed_at": rnd["signed_at"],
-        "oracle_pubkey": oracle_pubkey.hex(),
+        "oracle_pubkey": bytes(oracle_pubkey).hex(),
         "eur_usd_micro": rnd["eur_usd_micro"],
         "cross_divergence_bps": rnd["cross_divergence_bps"],
         "cet_step": cet["step"], "cet_price_cents": cet["price_cents"],
@@ -1124,6 +1303,10 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
 
 
 def _open_vault(ledger, vault_id):
+    _require_ledger(ledger)
+    if not isinstance(vault_id, str):
+        raise LifecycleError(
+            f"vault_id must be a string, got {vault_id!r}")
     if vault_id in ledger.mint_record_mismatches():
         raise LifecycleError(
             f"vault {vault_id} mint record does not re-derive from "
@@ -1147,6 +1330,7 @@ def _open_vault(ledger, vault_id):
 
 
 def settle(ledger, *, vault_id, attestation, oracle_pubkey, now=None):
+    _require_now(now)
     vault = _open_vault(ledger, vault_id)
     settlement = _settlement(ledger, vault, attestation, oracle_pubkey, now)
     return ledger.append({
@@ -1168,6 +1352,7 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
     silently. On the prototype SATEUR vault at -30% this gives the
     PHASE1_PLAN.md WP6 top-up of 102,857 sats (0.00102857 BTC).
     """
+    _require_now(now)
     vault = _open_vault(ledger, vault_id)
     settlement = _settlement(ledger, vault, attestation, oracle_pubkey,
                              now, purpose="roll")
@@ -1235,6 +1420,7 @@ def cross_check(ledger):
     closes in the same ledger are ignored here, never counted as
     a leg and never a reason to refuse the USD/EUR comparison.
     """
+    _require_ledger(ledger)
     ledger._require_sound_pin()
     closed = {}
     for entry in ledger.entries:
@@ -1255,6 +1441,16 @@ def cross_check(ledger):
             "close records that do not re-derive; refusing the "
             "comparison")
     usd, eur = closed["USD"]["settlement"], closed["EUR"]["settlement"]
+    if not isinstance(usd, dict) or not isinstance(eur, dict) \
+            or not all(_is_int(s.get(field)) for s in (usd, eur)
+                       for field in ("oracle_signed_at",
+                                     "eur_usd_micro",
+                                     "attested_price_cents")) \
+            or usd["eur_usd_micro"] <= 0 \
+            or eur["attested_price_cents"] <= 0:
+        raise LifecycleError(
+            "cross-check settlement records are malformed; "
+            "refusing the comparison")
     if usd["oracle_signed_at"] != eur["oracle_signed_at"]:
         raise LifecycleError(
             "vaults closed on different oracle rounds "
