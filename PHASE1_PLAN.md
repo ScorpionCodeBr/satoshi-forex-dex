@@ -3614,6 +3614,77 @@ sats). The payout math is scale-invariant (verified in
   unknown-currency refusal on both sides) plus 1 new
   Rust bin test (`cargo test` 111 tests) pass, and
   `simulate.py` exits 0.
+- Phase 3 engine property verification prepared locally
+  (2026-12-17, eighth part, while WP6 on-chain rolls wait
+  for the 2026-12-22 maturity): new
+  `scripts/verify_engine_properties.py` checks the
+  booking-wired mint/redeem engine in `prototype/engine.py`
+  (open/mint/redeem/gap_settle/roll_check/roll, whitepaper
+  sections 3.2/4, DECISIONS.md sections 5/10/19) as
+  spec-level relations -- accounting identities, exact
+  rational floor bounds on collateral and the 0.10% fees,
+  CET grid relations, monotonicity, exact one-cent flips
+  at the CET floor/cap (odd P0 included), the +-30% roll
+  triggers, maturity and the zero-collateral boundary,
+  refusal atomicity (pre-check refusals book and journal
+  nothing and burn no round; booking refusals are recorded
+  and move no balance), breaker/replay/single-use gates,
+  BRL live-vs-settlement price selection, and journal
+  replay with rechained single-field forgeries -- with no
+  engine formula reimplemented as its own oracle; refusals
+  counted separately, never as property passes. Coverage:
+  mint price x size x currency grids, a redeem sweep
+  across [0.5x, 2.0x] of P0, gap/roll/roll-check grids,
+  the full action x vault-status matrix, malformed-round
+  and BRL-leg matrices, dense pre-check price grids, and
+  62 rechained journal forgeries. Measured: 49,562
+  checks, 0 failures, 47,080 refusals; CET peg error
+  within 0.5 sat when unclamped (worst 0.499996 sat),
+  nearest-CET distance within half a grid step (bound
+  attained), every floor remainder under 1 sat. Findings
+  measured, not asserted away: gap recovery is always
+  strictly below the peg face at the attested price
+  (99.9999% of face one cent below the floor, 2% of face
+  at 1% of P0); the roll's would-be redeem+mint fees are
+  about 10x the 1 bp protocol roll fee and the largest
+  roll top-up is half the new total (at the CET floor,
+  HP share 0); roll-due is judged on the round's
+  signed_at, not presentation time; pre-checks trust the
+  presented price only to refuse early, never to apply,
+  and a negative/zero price refuses pre-booking on
+  redeem/roll but is a recorded booking refusal on
+  mint/gap/roll-check; rechained derived-field forgeries
+  all fail replay, but substituting another valid party
+  key in the open entry (2 cases) loads as an alternative
+  history (the booking pin anchors the oracle set, not
+  the party keys) and a consistently truncated
+  journal+booking prefix loads as the earlier state. One
+  real defect found and fixed with regression tests: mint
+  had no state guard, so a roll successor (open by
+  continuation, its own mint single-use unconsumed) could
+  mint a second time, doubling supply and producing a
+  journal `from_dict` itself refused to reload; minting a
+  non-unminted vault now refuses before booking. Two
+  smaller defects fixed with it: the idempotent re-open
+  path leaked `booking.BookingError` instead of
+  `EngineError` (a non-bytes party key leaked
+  `TypeError`), and `from_dict` accepted `version=1.0`.
+  Honest limits: property verification over grids is not
+  a formal proof and not an independent audit -- the
+  Phase 3 audits and any mainnet step remain future and
+  owner-gated; balances are ledger numbers in one
+  process, with no CET completed, no transaction built,
+  no rollup, token or real funds; the booking rule is
+  policy for honest keepers, not an L1 lock; fees accrue
+  with no recipient split and top-ups are ledger numbers
+  nobody is proven to have paid. Remaining: WP6 on-chain
+  rolls at the 2026-12-22 maturity. 11 new tests
+  (`test_engine_properties.py`: reduced grid,
+  hand-computed vectors, measured findings pinned as
+  regression evidence) plus 3 regression tests in
+  `test_engine.py` pass (41 tests with
+  `test_engine_brl.py`) and `simulate.py` exits 0; the
+  full prototype suite was not run this round.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

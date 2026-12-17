@@ -67,7 +67,11 @@
 # roll-checking or rolling a vault that is not minted-and-open
 # raises EngineError and books nothing (booking alone would
 # happily book a settlement for an unminted vault -- single-use
-# is not state), a settlement price outside the CET range
+# is not state), minting a vault that is not unminted likewise
+# raises and books nothing (a roll successor is minted-and-open
+# by continuation, but its own mint single-use is unconsumed, so
+# booking alone would happily issue its supply a second time),
+# a settlement price outside the CET range
 # [0.5x, 2.0x] of P0 raises and books nothing on redeem/roll
 # (gap_settle is the below-floor path; at or above the floor
 # it likewise raises and books nothing, leaving redeem/roll
@@ -324,7 +328,7 @@ class Engine:
             raise EngineError("mint_cents is not a positive integer")
         try:
             lifecycle._check_party_keys(user_pubkey, hp_pubkey)
-        except lifecycle.LifecycleError as exc:
+        except (lifecycle.LifecycleError, TypeError) as exc:
             raise EngineError(str(exc)) from exc
         terms = {"currency": currency, "mint_cents": mint_cents,
                  "user_pubkey": user_pubkey.hex(),
@@ -334,9 +338,12 @@ class Engine:
             if all(existing[k] == v for k, v in terms.items()):
                 # Booking pin re-check: identical oracle terms are
                 # idempotent there too, different ones refuse.
-                self._booking.pin_vault(
-                    vault_id, f"SAT{currency}", oracle_set_id,
-                    tier_pubkeys)
+                try:
+                    self._booking.pin_vault(
+                        vault_id, f"SAT{currency}", oracle_set_id,
+                        tier_pubkeys)
+                except booking.BookingError as exc:
+                    raise EngineError(str(exc)) from exc
                 return copy.deepcopy(existing["open_entry"])
             raise EngineError(
                 f"vault {vault_id!r} is already open with different "
@@ -362,6 +369,14 @@ class Engine:
              now):
         """Book a mint round; issue supply iff it books."""
         state = self._require_vault(vault_id)
+        if state["status"] != "unminted":
+            # Header: a roll successor's mint single-use is
+            # unconsumed, so state, not booking, must refuse a
+            # second issuance -- before booking, round unburned.
+            raise EngineError(
+                f"vault {vault_id!r} is {state['status']}, not "
+                "unminted; refusing to mint and booking nothing "
+                "(the round is not burned)")
         # Same pre-booking discipline as the CET range check: a
         # mint whose collateral rounds to 0 sats must not burn
         # its single booking on an issuance the engine refuses.
@@ -768,6 +783,7 @@ class Engine:
                 "version", "kind", "booking", "journal"}:
             raise EngineError("engine state is not the exact writer shape")
         if data["version"] != ENGINE_VERSION \
+                or not isinstance(data["version"], int) \
                 or isinstance(data["version"], bool) \
                 or data["kind"] != ENGINE_KIND:
             raise EngineError("engine version/kind mismatch")

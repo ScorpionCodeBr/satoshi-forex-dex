@@ -391,6 +391,74 @@ class EngineTest(unittest.TestCase):
         with self.assertRaises(engine.EngineError):
             engine.Engine.from_dict(data)
 
+    def test_mint_non_unminted_raises_and_books_nothing(self):
+        # Regression (Phase 3 eighth part): mint had no state
+        # guard, so a roll successor -- open by continuation,
+        # its own mint single-use unconsumed -- could mint
+        # again, doubling supply and producing a journal that
+        # from_dict itself refused to reload.
+        eng = minted()
+        later = NOW + lifecycle.MATURITY_SECONDS
+        eng.roll("vault-1", "vault-2",
+                 signed(twap_end=later, now=later,
+                        ecb_date="2026-12-17"),
+                 stress_fired=False, breaker_active=False,
+                 now=later)
+        for vault_id in ("vault-1", "vault-2"):
+            before = len(eng.booking_ledger)
+            journal_before = len(eng.journal)
+            with self.assertRaises(engine.EngineError):
+                eng.mint(vault_id,
+                         signed(twap_end=later - 60, now=later,
+                                ecb_date="2026-12-17"),
+                         stress_fired=False, breaker_active=False,
+                         now=later)
+            self.assertEqual(len(eng.booking_ledger), before)
+            self.assertEqual(len(eng.journal), journal_before)
+        self.assertEqual(eng.supply_cents("USD"), MINT_CENTS)
+        loaded = engine.Engine.from_dict(copy.deepcopy(eng.to_dict()))
+        self.assertEqual(loaded.supply_cents("USD"), MINT_CENTS)
+        # Settled vaults refuse the same way, before booking.
+        eng2 = minted()
+        eng2.redeem("vault-1", signed(twap_end=NOW - 60),
+                    stress_fired=False, breaker_active=False,
+                    now=NOW)
+        before = len(eng2.booking_ledger)
+        with self.assertRaises(engine.EngineError):
+            eng2.mint("vault-1", signed(twap_end=NOW - 120),
+                      stress_fired=False, breaker_active=False,
+                      now=NOW)
+        self.assertEqual(len(eng2.booking_ledger), before)
+        self.assertEqual(eng2.supply_cents("USD"), 0)
+
+    def test_reopen_different_oracle_set_raises_engine_error(self):
+        # Regression: the idempotent re-open path leaked the
+        # booking ledger's BookingError instead of EngineError.
+        eng = opened()
+        with self.assertRaises(engine.EngineError):
+            eng.open_vault("vault-1", currency="USD",
+                           mint_cents=MINT_CENTS,
+                           user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+                           oracle_set_id="cd" * 32,
+                           tier_pubkeys=TIER_PUBKEYS)
+        # A non-bytes party key is EngineError too, not a
+        # leaked TypeError from the key length check.
+        with self.assertRaises(engine.EngineError):
+            eng.open_vault("vault-2", currency="USD",
+                           mint_cents=MINT_CENTS,
+                           user_pubkey=None, hp_pubkey=HP_KEY,
+                           oracle_set_id=ORACLE_SET_ID,
+                           tier_pubkeys=TIER_PUBKEYS)
+
+    def test_from_dict_version_must_be_true_int(self):
+        # Regression: version=1.0 loaded (Python equality)
+        # against the exact writer shape.
+        eng = minted()
+        data = copy.deepcopy(eng.to_dict())
+        data["version"] = 1.0
+        with self.assertRaises(engine.EngineError):
+            engine.Engine.from_dict(data)
+
     def test_unconsumed_booked_entry_refuses_load(self):
         eng = minted()
         data = copy.deepcopy(eng.to_dict())

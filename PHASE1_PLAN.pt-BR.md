@@ -4030,6 +4030,91 @@ escala (verificado no `simulate.py`); só os valores mudam.
   lados) mais 1 novo teste Rust do binário
   (`cargo test` 111 testes) passam, e o `simulate.py`
   sai 0.
+- Verificação por propriedades do motor da Fase 3
+  preparada localmente (2026-12-17, oitava parte,
+  enquanto as rolagens on-chain do WP6 aguardam a
+  maturidade de 2026-12-22): o novo
+  `scripts/verify_engine_properties.py` confere o motor
+  de mint/redeem ligado ao booking em
+  `prototype/engine.py` (open/mint/redeem/gap_settle/
+  roll_check/roll, seções 3.2/4 do whitepaper, seções
+  5/10/19 do DECISIONS.md) como relações em nível de
+  especificação -- identidades contábeis, limites de
+  piso racionais exatos no colateral e nas taxas de
+  0,10%, relações da grade de CETs, monotonicidade,
+  viradas exatas de um centavo no piso/teto de CET (P0
+  ímpar incluído), nos gatilhos de rolagem de +-30%, na
+  maturidade e na fronteira de colateral zero,
+  atomicidade das recusas (recusas de pré-checagem não
+  registram booking nem journal e não queimam a rodada;
+  recusas de booking são registradas e não movem saldo),
+  portões de breaker/replay/uso único, seleção de preço
+  BRL ao vivo vs. liquidação e replay do journal com
+  forjas de campo único com a cadeia recalculada -- sem
+  reimplementar nenhuma fórmula do motor como seu
+  próprio oráculo; recusas contadas à parte, nunca como
+  aprovações de propriedade. Cobertura: grades de
+  preço x tamanho x moeda de mint, varredura de redeem
+  em [0,5x, 2,0x] de P0, grades de gap/roll/roll-check,
+  a matriz completa ação x estado do cofre, matrizes de
+  rodada malformada e de perna BRL, grades densas de
+  preço de pré-checagem e 62 forjas de journal com
+  cadeia recalculada. Medido: 49.562 checagens, 0
+  falhas, 47.080 recusas; erro de peg do CET dentro de
+  0,5 sat sem clamp (pior 0,499996 sat), distância ao
+  CET mais próximo dentro de meio passo da grade
+  (limite atingido), todo resto de piso abaixo de
+  1 sat. Achados medidos, não afirmados para longe: a
+  recuperação do gap é sempre estritamente abaixo do
+  valor de face do peg ao preço atestado (99,9999% do
+  face um centavo abaixo do piso, 2% do face a 1% de
+  P0); as taxas hipotéticas redeem+mint da rolagem são
+  cerca de 10x a taxa de protocolo de rolagem de 1 bp
+  e o maior top-up de rolagem é metade do novo total
+  (no piso de CET, fatia do HP 0); o vencimento da
+  rolagem é julgado pelo signed_at da rodada, não pelo
+  momento da apresentação; pré-checagens confiam no
+  preço apresentado só para recusar cedo, nunca para
+  aplicar, e preço negativo/zero recusa antes do
+  booking em redeem/roll mas é recusa registrada de
+  booking em mint/gap/roll-check; forjas de campos
+  derivados com cadeia recalculada falham todas no
+  replay, mas substituir outra chave de parte válida
+  na entrada de abertura (2 casos) carrega como
+  histórico alternativo (o pin do booking ancora o
+  conjunto de oráculos, não as chaves das partes) e um
+  prefixo journal+booking truncado de forma consistente
+  carrega como o estado anterior. Um defeito real
+  encontrado e corrigido com testes de regressão: o
+  mint não tinha guarda de estado, então um sucessor de
+  rolagem (aberto por continuação, com o próprio uso
+  único de mint não consumido) podia mintar uma segunda
+  vez, dobrando o supply e produzindo um journal que o
+  próprio `from_dict` recusava recarregar; mintar um
+  cofre não-unminted agora recusa antes do booking.
+  Dois defeitos menores corrigidos junto: o caminho de
+  reabertura idempotente vazava `booking.BookingError`
+  em vez de `EngineError` (chave de parte não-bytes
+  vazava `TypeError`) e o `from_dict` aceitava
+  `version=1.0`. Limites honestos: verificação por
+  propriedades sobre grades não é prova formal nem
+  auditoria independente -- as auditorias da Fase 3 e
+  qualquer passo em mainnet seguem futuros e dependem
+  do dono; saldos são números de livro-razão num
+  processo, sem CET concluído, sem transação construída,
+  sem rollup, token ou fundos reais; a regra de booking
+  é política para keepers honestos, não trava em L1;
+  taxas acumulam sem divisão de destinatário e top-ups
+  são números de livro-razão que ninguém provou ter
+  pago. Restante: rolagens on-chain do WP6 na
+  maturidade de 2026-12-22. 11 novos testes
+  (`test_engine_properties.py`: grade reduzida, vetores
+  calculados à mão, achados medidos pinados como
+  evidência de regressão) mais 3 testes de regressão em
+  `test_engine.py` passam (41 testes com
+  `test_engine_brl.py`) e o `simulate.py` sai 0; a
+  suíte completa do protótipo não foi rodada nesta
+  rodada.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

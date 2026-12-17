@@ -440,6 +440,69 @@
   the router's specification states about their outputs;
   balances are ledger numbers in one process, with no rollup,
   token, real funds or user wallet balances.
+- Local preparation ahead of this phase, eighth part (2026-12-17,
+  `scripts/verify_engine_properties.py`): exhaustive property
+  verification of the mint/redeem engine (`prototype/engine.py`,
+  the booking-wired open/mint/redeem/gap_settle/roll_check/roll
+  layer of whitepaper sections 3.2/4 and DECISIONS.md sections
+  5/10/19) as spec-level relations -- accounting identities
+  (CET user + HP = vault total, gap whole collateral to the
+  user with HP 0 and no fee, roll old total + top-ups = new
+  total + excesses with supply unchanged and would-be fees
+  recorded not charged, supply = sum of open vaults' mint
+  sizes), exact rational floor bounds on collateral and the
+  0.10% fees, CET grid relations (step 0..300, peg error
+  within half a satoshi unless clamped, nearest CET within
+  half a grid step), monotonicity in price and mint size,
+  exact one-cent flips at the CET floor and cap (odd P0
+  included: gap and redeem partition the prices), the +-30%
+  roll triggers, maturity and the zero-collateral mint
+  boundary, refusal atomicity (pre-check refusals book and
+  journal nothing and burn no round; booking refusals are
+  recorded and move no balance), the breaker/replay/
+  single-use booking gates, BRL live-vs-settlement price
+  selection, and journal replay with rechained single-field
+  forgeries -- with no engine formula reimplemented as its
+  own oracle: 49,562 checks, 0 failures, over mint
+  price x size x currency grids, a redeem price sweep across
+  [0.5x, 2.0x] of P0, gap/roll/roll-check grids, the full
+  action x vault-status matrix, malformed-round and BRL-leg
+  matrices, dense pre-check price grids, and 62 rechained
+  journal forgeries; 47,080 refusals counted separately.
+  Findings measured, not asserted away: gap recovery is
+  always strictly below the peg face at the attested price
+  (99.9999% of face one cent below the floor, 2% of face at
+  1% of P0); the roll's would-be redeem+mint fees are about
+  10x the 1 bp protocol roll fee, and the largest roll
+  top-up is half the new total (at the CET floor, where the
+  HP share is 0); roll-due is judged on the round's
+  signed_at, not presentation time; pre-checks trust the
+  presented price only to refuse early, never to apply, and
+  a negative/zero price refuses pre-booking on redeem/roll
+  but is a recorded booking refusal on mint/gap/roll-check;
+  rechained derived-field journal forgeries all fail replay,
+  but substituting another valid party key in the open entry
+  (2 cases) loads as an alternative history -- the booking
+  pin anchors the oracle set, not the party keys -- and a
+  consistently truncated journal+booking prefix loads as
+  the earlier state. One real defect found and fixed with
+  regression tests: mint had no state guard, so a roll
+  successor (open by continuation, its own mint single-use
+  unconsumed) could mint a second time, doubling supply and
+  producing a journal `from_dict` itself refused to reload;
+  minting a non-unminted vault now refuses before booking.
+  Two smaller defects fixed with it: the idempotent re-open
+  path leaked `booking.BookingError` instead of
+  `EngineError` (and a non-bytes party key leaked
+  `TypeError`), and `from_dict` accepted `version=1.0`.
+  Honest limits: grid property verification is not a formal
+  proof and not an independent audit; both audits and any
+  mainnet step remain future and owner-gated; balances are
+  ledger numbers in one process, with no CET completed, no
+  transaction built, no rollup, token or real funds; the
+  booking rule is policy for honest keepers, not an L1 lock;
+  fees accrue with no recipient split and top-ups are
+  ledger numbers nobody is proven to have paid.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 
