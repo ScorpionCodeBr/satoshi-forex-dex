@@ -33,9 +33,11 @@ Por que um bump minor, sem rodeio: o desenho mudou muito sob
 "v0.1" e ninguém subiu a versão. Esta entrada não inventa versões
 retroativas para os dias no meio; registra, do `git log`, o que de
 fato mudou, e começa a disciplina acima. Estado nesta versão:
-18/37 fatias da v1.0 fechadas (49%) ao lado de 40,8% da visão
-completa das Fases 0-5 (`V1_RULER.pt-BR.md`, `eb9f9a0`) — bump de
-versão é escrituração, não progresso.
+21/37 fatias da v1.0 fechadas (57%) ao lado de 40,8% da visão
+completa das Fases 0-5 (`V1_RULER.pt-BR.md`) — bump de versão é
+escrituração, não progresso. A 0.2.0 foi fixada nesta mesma
+integração, então ela cobre as fatias abaixo em vez de gerar um
+segundo minor no mesmo dia.
 
 - **2026-12-17 — régua fechada, remediação da auditoria, decisão
   Tier 1.** Auditoria adversarial publicada na íntegra, 34 achados
@@ -52,6 +54,13 @@ versão é escrituração, não progresso.
   e 6-de-7 completaram as CETs dos dois tiers em regtest
   (`6d72560`); rodada de preço v2 assinada por shares de limiar
   reais, lado do produtor (`ec791b0`); integração `eb9f9a0`.
+- **2026-12-17, mesma integração — consumidor da A10, B13, C5, C9.**
+  O engine emite/resgata/confere roll com rodadas v2 assinadas por
+  FROST, fail-closed (`5135f01`; sessão de assinatura sobre transporte
+  ainda falta, A10 parcial); roteamento fracionário por escada de
+  denominações + subconjunto exato, sem pool de buffer (`e0d6916`,
+  DECISIONS 26, emulação, limites na régua); lista curta de pendências
+  e este versionamento (`e940f74`).
 - **2026-12-16 — economia da pool e dos claims decidida e
   implementada em emulação.** Parâmetros da pool revistos (A = 25,
   50 bps escalados por volatilidade, 80/20/0; `715a83d`), reservas

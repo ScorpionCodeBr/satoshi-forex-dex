@@ -9,7 +9,7 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
 
 ## Two rulers, always side by side
 
-- **v1.0 (this file): 18/37 slices closed = 49%.** Scope: the Tier-1 bilateral,
+- **v1.0 (this file): 21/37 slices closed = 57% (56.8%).** Scope: the Tier-1 bilateral,
   non-fungible design decided in DECISIONS 23, for USD/EUR/BRL — design, motor
   and simulations reachable with only us and code: offline, regtest, Signet and
   labelled emulation. Emulation counts, and says it is emulation.
@@ -17,9 +17,12 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
   published reproducible phase weights and arithmetic in `README.md`
   (2026-12-17), replacing the inherited, non-auditable ~39%; the ~1.8-point
   difference is bookkeeping (half-credit for partial roadmap deliverables),
-  not new work. Closing A9/B5/C3 did not move it: the threshold deliverable
-  stays partial (no independent operators), the cap stays code, not
-  immutable, and the showcase is not a roadmap deliverable. Redefining v1.0
+  not new work. Closing A9/B5/C3 and then B13/C5/C9 (with A10's consumer half) did
+  not move it: the threshold deliverable stays partial (no independent
+  operators, no transport signing session), the cap stays code, not
+  immutable, fractional backstop routing is emulation inside the
+  already-partial Phase-2 pool/AMM deliverable, and showcase, pending
+  list and versioning are not roadmap deliverables. Redefining v1.0
   must never look like a jump in progress: both numbers are reported
   together, every time.
 
@@ -43,14 +46,14 @@ pre-registered reopening trigger if it fails.
 | A7 | Threshold crypto per operator (DKG, FROST, transport, bulletin board, QC safety) | closed (loopback/emulation) | frost/threshold/transport/consensus modules + tests |
 | A8 | WP6 roll end-to-end driven by the driver itself | partial | shapes proven via Rust example; missing driver-level regtest roll (top-up + withdrawal). Signet roll 2026-12-22 = dated observation |
 | A9 | Threshold shares complete a real CET | closed (regtest) | actual DKG 5-of-7/6-of-7 shares completed both tier CETs, 21/21, consensus rejected the cross-tier secret; one process held the operators, independence not proved |
-| A10 | Signed v2 price round | partial | producer closed: v2 round signed by actual FROST tier shares (7/7 + 13/13); missing engine consuming `produce_signed_round_v2` and signing over transport |
+| A10 | Signed v2 price round | partial | producer and consumer closed: v2 round signed by actual FROST tier shares (7/7 + 13/13), and the engine mints/redeems/roll-checks those rounds fail-closed with no state change on refusal (4/4 + 7/7); missing only a v2-round signing session in `tier_operator` over transport (one process still holds the operators) |
 | A11 | SATBRL vault settled | partial | leg/feeds/offline path ready, never funded; missing regtest settle + roll |
 | A12 | Fee-market survival | partial | no CPFP bump builder, no congestion rehearsal; who-pays per line required |
 | A13 | Auto-roll keeper on-chain | partial | keeper closed over emulated engine only; missing keeper → regtest roll, co-sign refusal/timeout → refund |
 | A14 | Oracle liveness under fault | partial | safety/fail-closed proven; missing partition/drop harness proving the stated liveness bound or fail-closed, transport decision recorded |
 | A15 | Digit decomposition (vault-id leak, C6/M4) | open | reachable with us and code; build it or move it to limits by dated council decision — never silently |
 
-## B — Engine / AMM / economics (7/13)
+## B — Engine / AMM / economics (8/13)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -66,7 +69,7 @@ pre-registered reopening trigger if it fails.
 | B10 | Wire the already-decided economics (DECISIONS 21–22) | partial | supply-shrink decided with numbers (DECISIONS 25), funding default is the decided capped curve; missing, inside this slice: bonded HP capacity registry, signed spot field in the v2 round, 1.5x class across fronts, then wiring + regressions |
 | B11 | SOL-04 class-B pause + CL widening (C4/G4/M3) | open | only opt-in weekend surcharge exists |
 | B12 | SOL-03 corrected R factor | partial | disabled candidate tested, shortfall exposed; missing council decision with numbers and, if adopted, wiring/anti-bank-run |
-| B13 | Fractional routing (M11) | open | router settles whole vaults only |
+| B13 | Fractional routing (M11) | closed (emulation) | denomination ladder + exact multi-vault subset router, 13/13, who-pays ledger, no buffer pool (DECISIONS 26, per 23); limits: exact only at the ladder unit, re-laddering at roll not wired, no dedicated fractional composed-hook test, pre-opened output vaults with matched HP |
 
 Already decided, not reopened without new facts: dynamic funding adopted in
 modified form (12% hard cap), 1.5x class, BTC subordinated tranche rejected
@@ -76,7 +79,7 @@ R factor (B12), SOL-04 design (B11), churn and
 time-to-target-fund (B8), quantified haircut beyond the fund (a 5% fund covers
 a 2x gap only to about −51.5%).
 
-## C — Docs / acceptance / gates (3/9)
+## C — Docs / acceptance / gates (5/9)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -84,11 +87,11 @@ a 2x gap only to about −51.5%).
 | C2 | Whitepaper EN/PT-BR parity and audit doc fixes | closed | D1–D6, D8 fixed; D7 labelled |
 | C3 | Showcase README | closed | EN/PT-BR showcase, proven/emulation/limit flow diagram, reproducible Phase 0–5 weights = 40.8%, overclaims removed, docs-sync 91/91 |
 | C4 | Manual/runbook as product | partial | strong runbook, English only, never executed from zero following only the manual |
-| C5 | `DECISIONS_PENDING` as a short open list with triggers | partial | long implementation narrative today |
+| C5 | `DECISIONS_PENDING` as a short open list with triggers | closed | short open list with triggers EN/PT-BR, long narrative archived dated, docs-sync 91/91 |
 | C6 | From-zero acceptance (clean clone, manual only) | open | integration suites exist; no clean-clone manual-only run |
 | C7 | Hidden rigorous clients (manual-only, rigorous technician, hurried user) with grades | open | no evidence in tree |
 | C8 | Final adversarial pass + closing council on this ruler | open | earlier audits/councils exist; post-fix pass missing |
-| C9 | Versioning + honest label | open | design changed greatly under "v0.1"; missing successive version bump, changelog, label below |
+| C9 | Versioning + honest label | closed | design 0.2.0, changelog EN/PT-BR with versioning rule and honest label; 0.2.0 covers this same integration, no same-day churn |
 
 ## Honest post-v1.0 limits (never gates, never "waiting")
 
@@ -113,7 +116,7 @@ Speed comes only from parallelism on disjoint fronts with one sequential
 integrator; tests, acceptance, adversarial and hidden clients are never cut.
 Exhaustive verification only when it blocks a slice, is a critical failure, or
 is exposed by the slice — no more serial "parts" as a whole round. Current
-bottlenecks: A10 (signed round → engine/transport), B10 (decided economics
+bottlenecks: A10 (v2-round signing session over transport), B10 (decided economics
 still disabled behind named prerequisites), B9 (non-circular proof).
 
 Mandatory label at closing: **100% of the design/motor/simulations on this

@@ -26,7 +26,7 @@ a coincidence of two different denominators.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **18/37 slices closed = 49%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **21/37 slices closed = 57%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:

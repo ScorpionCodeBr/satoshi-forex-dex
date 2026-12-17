@@ -3039,3 +3039,60 @@ CET grid, the engine journal and the L1 vault terms (HP lock 200%
 of notional, floor -66.7%); it is a cross-front slice, not an
 economics flag. B10 therefore stays partial, with the shrink rule
 decided and these three prerequisites as its named missing bits.
+
+## 26. Fractional routing (M11): denomination ladder, no buffer pool
+
+Decided 2026-12-17 (hard mode, slice B13), implemented in
+`prototype/fractional_router.py` (13/13 tests), emulation labelled.
+The audit's suggested shape -- a partial-redemption buffer pool --
+is rejected for v1.0: section 23 settled Tier 1 as bilateral and
+non-fungible, and a pool that can redeem part of someone's vault
+needs exactly the custody / fungible claim section 23 rejected.
+A "break one vault, re-mint change" split is also not the v1.0
+mechanism: it redeems the whole vault (10 bp on the whole face),
+needs the hedge provider to co-open two new 2-of-2 vaults, charges
+two mint fees, and cannot fund the same total face from proceeds
+alone; resizing belongs at the weekly roll.
+
+**Mechanism.** (1) A holding opens as a binary denomination ladder
+(unit, 2u, 4u, ..., remainder), so any multiple of the unit up to
+the holding is an exact subset of whole vaults, with
+log2(total/unit) vaults. The unit is an economic choice: finer
+fractions cost more DLC setups, rolls and network fees, priced,
+never hidden. (2) The router quotes every candidate through the
+existing Router (amounts read from the engine vault, never
+caller-asserted), selects the subset filling the most of the order
+without ever overfilling -- then value after network fees, fewer
+slices, lexicographic ids, so plans are deterministic -- and
+executes each slice as an ordinary Router.swap, inheriting
+signed-round pricing, booking validation, trial-clone atomicity
+and the journal per slice. Duplicates or a round presented twice
+refuse the whole plan. Remainders are first-class: a partial plan
+executes only on explicit allow_partial, and cross-slice atomicity
+is not claimed (independent 2-of-2 vaults have no such primitive);
+a refused slice stops execution and the result names applied,
+unexecuted and true remainder.
+
+**Who pays.** The user: 10 bp redeem fee from the CET user leg,
+the stability payable when hooks price one (plain-router plans
+record None, not a fake zero), 10 bp mint fee and user-side
+collateral from proceeds, and network fees on top -- a required
+explicit emulation estimate per operation, no invented default.
+The hedge provider receives the old CET HP leg and must post the
+matching side of each new vault; HP consent per pre-opened output
+vault is a precondition. No spread; CET grid quantisation stays
+visible. Conservation is checked in code: CET user + HP == vault
+total; user leg == fees + stability + collateral + leftover;
+filled + remainder == order.
+
+**Limits, named at closing.** Fractions are exact at the ladder
+unit, not arbitrary; partial redemption of one bilateral vault
+remains impossible in Tier 1, and a holding opened as one large
+vault gains nothing until re-laddered at a roll -- re-laddering
+inside the roll driver is not wired yet. Output vaults must be
+pre-opened with a matched hedge provider; this layer finds no
+counterparties. Composed insurance hooks are inherited per slice
+when the router has them, but no dedicated fractional composed
+test exists yet. Network fees are a caller estimate in emulation,
+charged in the ledger, not deducted from collateral. Reopening
+gate for a buffer pool: the Tier-2 gates of section 23.

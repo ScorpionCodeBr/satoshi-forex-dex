@@ -10,7 +10,7 @@ engine/economia, docs/portões.
 
 ## Duas réguas, sempre lado a lado
 
-- **v1.0 (este arquivo): 18/37 fatias fechadas = 49%.** Escopo: o desenho
+- **v1.0 (este arquivo): 21/37 fatias fechadas = 57% (56,8%).** Escopo: o desenho
   Tier-1 bilateral, não fungível, decidido na DECISIONS 23, para USD/EUR/BRL —
   desenho, motor e simulações alcançáveis só com nós e código: offline,
   regtest, Signet e emulação rotulada. Emulação conta, e diz que é emulação.
@@ -18,9 +18,13 @@ engine/economia, docs/portões.
   publicou pesos por fase e a conta reproduzíveis no `README.pt-BR.md`
   (2026-12-17), substituindo os ~39% herdados e não auditáveis; a diferença
   de ~1,8 ponto é contabilidade (meio crédito para entregas parciais do
-  roadmap), não trabalho novo. Fechar A9/B5/C3 não moveu esse número: a
-  entrega de limiar segue parcial (sem operadores independentes), o teto
-  segue código, não imutável, e a vitrine não é entrega do roadmap. Redefinir
+  roadmap), não trabalho novo. Fechar A9/B5/C3 e depois B13/C5/C9 (com a metade
+  consumidora da A10) não moveu esse número: a entrega de limiar segue
+  parcial (sem operadores independentes, sem sessão de assinatura sobre
+  transporte), o teto segue código, não imutável, o roteamento fracionário
+  de backstop é emulação dentro da entrega já parcial de pool/AMM da
+  Fase 2, e vitrine, lista de pendências e versionamento não são entregas
+  do roadmap. Redefinir
   a v1.0 nunca pode parecer um salto de progresso: os dois números são
   reportados juntos, toda vez.
 
@@ -44,14 +48,14 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | A7 | Criptografia de limiar por operador (DKG, FROST, transporte, bulletin board, segurança de QC) | fechada (loopback/emulação) | módulos frost/threshold/transport/consensus + testes |
 | A8 | Roll do WP6 de ponta a ponta conduzido pelo próprio driver | parcial | formatos provados via exemplo Rust; falta roll em regtest no nível do driver (top-up + saque). Roll em Signet em 2026-12-22 = observação datada |
 | A9 | Shares de limiar completam uma CET real | fechada (regtest) | shares reais de DKG 5-of-7/6-of-7 completaram os dois CETs de tier, 21/21, o consenso rejeitou o segredo cross-tier; um processo segurava os operadores, independência não provada |
-| A10 | Rodada de preço v2 assinada | parcial | metade produtora fechada: rodada v2 assinada por shares FROST reais dos tiers (7/7 + 13/13); faltam o engine consumir `produce_signed_round_v2` e a assinatura sobre transporte |
+| A10 | Rodada de preço v2 assinada | parcial | produtor e consumidor fechados: rodada v2 assinada por shares FROST reais dos tiers (7/7 + 13/13), e o engine emite/resgata/confere roll com essas rodadas, fail-closed e sem mudar estado na recusa (4/4 + 7/7); falta só a sessão de assinatura da rodada v2 no `tier_operator` sobre transporte (um processo ainda segura os operadores) |
 | A11 | Cofre SATBRL liquidado | parcial | perna/feeds/caminho offline prontos, nunca financiado; falta liquidação + roll em regtest |
 | A12 | Sobrevivência no mercado de taxas | parcial | sem construtor de bump CPFP, sem ensaio de congestionamento; quem-paga por linha exigido |
 | A13 | Keeper de auto-roll on-chain | parcial | keeper fechado só sobre engine emulado; falta keeper → roll em regtest, recusa/timeout de coassinatura → refund |
 | A14 | Vivacidade do oráculo sob falha | parcial | segurança/fail-closed provados; falta harness de partição/perda provando o limite de vivacidade declarado ou o fail-closed, decisão de transporte registrada |
 | A15 | Decomposição em dígitos (vazamento do vault-id, C6/M4) | aberta | alcançável com nós e código; construir ou mover para os limites por decisão datada do conselho — nunca em silêncio |
 
-## B — Engine / AMM / economia (7/13)
+## B — Engine / AMM / economia (8/13)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -67,7 +71,7 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | B10 | Ligar a economia já decidida (DECISIONS 21–22) | parcial | encolhimento do supply decidido com números (DECISIONS 25), padrão do funding é a curva com teto decidida; faltam, dentro desta fatia: registro de capacidade HP bonded, campo assinado de spot na rodada v2, classe 1.5x entre frentes, depois ligação + regressões |
 | B11 | Pausa classe-B da SOL-04 + alargamento de CL (C4/G4/M3) | aberta | só existe a sobretaxa de fim de semana opt-in |
 | B12 | Fator R corrigido da SOL-03 | parcial | candidato desativado testado, déficit exposto; falta decisão do conselho com números e, se adotado, ligação/anti-corrida-bancária |
-| B13 | Roteamento fracionário (M11) | aberta | o roteador liquida só cofres inteiros |
+| B13 | Roteamento fracionário (M11) | fechada (emulação) | escada de denominações + roteador de subconjunto exato de vários cofres, 13/13, ledger de quem-paga, sem pool de buffer (DECISIONS 26, conforme a 23); limites: exato só na unidade da escada, re-escadamento no roll não ligado, sem teste fracionário dedicado com hooks do composed, cofres de saída pré-abertos com HP casado |
 
 Já decidido, não se reabre sem fato novo: funding dinâmico adotado em forma
 modificada (teto rígido de 12%), classe 1.5x, tranche subordinada em BTC
@@ -78,7 +82,7 @@ churn e tempo-até-o-fundo-alvo (B8),
 haircut quantificado além do fundo (um fundo de 5% cobre um gap de 2x só até
 cerca de −51.5%).
 
-## C — Docs / aceitação / portões (3/9)
+## C — Docs / aceitação / portões (5/9)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -86,11 +90,11 @@ cerca de −51.5%).
 | C2 | Paridade EN/PT-BR do whitepaper e correções de docs da auditoria | fechada | D1–D6, D8 corrigidos; D7 rotulado |
 | C3 | README de vitrine | fechada | vitrine EN/PT-BR, diagrama provado/emulação/limite, pesos reproduzíveis das Fases 0–5 = 40,8%, exageros removidos, docs-sync 91/91 |
 | C4 | Manual/runbook como produto | parcial | runbook forte, só em inglês, nunca executado do zero seguindo só o manual |
-| C5 | `DECISIONS_PENDING` como lista curta aberta com gatilhos | parcial | hoje, longa narrativa de implementação |
+| C5 | `DECISIONS_PENDING` como lista curta aberta com gatilhos | fechada | lista curta aberta com gatilhos EN/PT-BR, narrativa longa arquivada com data, docs-sync 91/91 |
 | C6 | Aceitação do zero (clone limpo, só o manual) | aberta | suítes de integração existem; sem execução em clone limpo só com o manual |
 | C7 | Clientes ocultos rigorosos (só o manual, técnico rigoroso, usuário apressado) com notas | aberta | sem evidência na árvore |
 | C8 | Passada adversarial final + conselhão de fechamento sobre esta régua | aberta | auditorias/conselhos anteriores existem; falta a passada pós-correções |
-| C9 | Versionamento + rótulo honesto | aberta | o desenho mudou muito sob "v0.1"; faltam bump sucessivo de versão, changelog, rótulo abaixo |
+| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, changelog EN/PT-BR com regra de versionamento e rótulo honesto; a 0.2.0 cobre esta mesma integração, sem churn no mesmo dia |
 
 ## Limites honestos pós-v1.0 (nunca travas, nunca "esperando")
 
@@ -115,7 +119,7 @@ A velocidade vem só do paralelismo em frentes disjuntas com um integrador
 sequencial; testes, aceitação, adversarial e clientes ocultos nunca são
 cortados. Verificação exaustiva só quando ela bloqueia uma fatia, é uma falha
 crítica ou é exposta pela fatia — fim das "partes" em série como rodada
-inteira. Gargalos atuais: A10 (rodada assinada → engine/transporte), B10
+inteira. Gargalos atuais: A10 (sessão de assinatura da rodada v2 sobre transporte), B10
 (economia decidida ainda desativada atrás de pré-requisitos nomeados), B9
 (prova não circular).
 

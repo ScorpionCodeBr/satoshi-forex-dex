@@ -156,7 +156,7 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def _http_get(url, timeout=15):
-    req = urllib.request.Request(url, headers={"User-Agent": "sfd-oracle/0.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "sfd-oracle/0.2"})
     deadline = time.monotonic() + timeout
     with _OPENER.open(req, timeout=timeout) as resp:
         if resp.geturl() != url:

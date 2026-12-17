@@ -32,9 +32,10 @@ Why a minor bump, plainly: the design changed greatly under "v0.1"
 and nobody bumped it. This entry does not invent backdated versions
 for the days in between; it records, from `git log`, what actually
 changed, and starts the discipline above. State at this version:
-18/37 v1.0 slices closed (49%) beside 40.8% of the full Phases 0-5
-vision (`V1_RULER.md`, `eb9f9a0`) — a version bump is bookkeeping,
-not progress.
+21/37 v1.0 slices closed (57%) beside 40.8% of the full Phases 0-5
+vision (`V1_RULER.md`) — a version bump is bookkeeping, not progress.
+0.2.0 was set in this same integration, so it covers the slices below
+rather than churning to a second minor on the same day.
 
 - **2026-12-17 — closed ruler, audit remediation, Tier-1 decision.**
   Adversarial audit published in full, 34 findings (`d657a92`), and
@@ -50,6 +51,12 @@ not progress.
   5-of-7/6-of-7 shares completed both tier CETs on regtest
   (`6d72560`); v2 price round signed by actual threshold shares,
   producer side (`ec791b0`); integration `eb9f9a0`.
+- **2026-12-17, same integration — A10 consumer, B13, C5, C9.** The
+  engine mints/redeems/roll-checks FROST-signed v2 rounds fail-closed
+  (`5135f01`; transport signing session still missing, A10 partial);
+  fractional routing by denomination ladder + exact subset selection,
+  no buffer pool (`e0d6916`, DECISIONS 26, emulation, limits in the
+  ruler); short pending list and this versioning (`e940f74`).
 - **2026-12-16 — pool and claims economics decided and implemented
   in emulation.** Pool parameters revised (A = 25, 50 bps
   vol-scaled, 80/20/0; `715a83d`), genesis reserves 50/50

@@ -337,7 +337,7 @@ def _default_opener(url, timeout):
     boundary: no redirects, final URL must be the URL
     asked, body capped. Returns response bytes."""
     req = urllib.request.Request(
-        url, headers={"User-Agent": "sfd-oracle/0.1"})
+        url, headers={"User-Agent": "sfd-oracle/0.2"})
     opener = urllib.request.build_opener(_NoRedirect)
     with opener.open(req, timeout=timeout) as resp:
         if resp.geturl() != url:

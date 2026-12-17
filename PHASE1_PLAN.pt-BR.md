@@ -7377,7 +7377,7 @@ segundo operador. Contagens atuais, medidas em 2026-12-17 nesta
 dia, não totais atuais): `scripts/audit_currency_math.py` 167
 checagens, 0 falhas (executado, saída 0); `simulate.py` saída 0
 (executado); a descoberta de testes Python a partir da raiz do
-repositório conta 954 testes em `prototype/tests` e 445 testes em
+repositório conta 971 testes em `prototype/tests` e 445 testes em
 `prototype/oracle/tests` (`prototype/tests` executado por inteiro em
 2026-12-17 na integração do modo hard: 954 OK com 24 pulados; a
 contagem do oráculo é de descoberta, com as suítes de limiar tocadas
