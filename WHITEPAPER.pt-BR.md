@@ -1778,11 +1778,16 @@ As taxas são idênticas para todo SATX (iguais às do SATD):
 | Resgate | 0,10% |
 | Troca AMM | 0,05% |
 | Taxa de estabilidade ao HP | 1–8% ao ano, padrão 3%, algorítmica conforme a liquidez de HP |
+| Taxa de rolagem do protocolo | 0,01% (1 pb) do colateral sucessor por rolagem, paga pelo lado do usuário, no máximo uma vez a cada 7 dias por linhagem de cofre; piso de 50% para o fundo de seguro daquela moeda, o restante para o keeper que executou a rolagem (DECISIONS.md §5) |
 | Prêmio de contrato a termo | Definido pela concorrência entre HPs por vencimento (contratos a termo lançados na Fase 4) |
 
 Para € 10.000 SATEUR em 30 dias: cunhagem € 10,00 + estabilidade
 € 24,66 + resgate € 10,00 = **€ 44,66** — a mesma aritmética do SATD,
-em euros.
+em euros. Manter a posição através das rolagens adiciona a taxa de
+rolagem do protocolo: 1 pb por rolagem, no máximo uma vez a cada
+7 dias, ou seja, no máximo € 1,00 por semana sobre € 10.000 (teto de
+0,52%/ano) — não as pernas de cunhagem/resgate de 0,10%, que uma
+rolagem não cobra de novo.
 
 O seguro é **por moeda**, não compartilhado entre moedas: cada SATX tem
 seu próprio fundo com meta de 5% da oferta daquela moeda, mantido em BTC
@@ -1806,6 +1811,7 @@ transparente, declarado antecipadamente, nunca socializado entre moedas.
 | Taxa de cunhagem / resgate | 0,10% cada |
 | Taxa de troca AMM | 0,05% |
 | Taxa de estabilidade | 1–8% ao ano, padrão 3% |
+| Taxa de rolagem do protocolo | 1 pb do colateral sucessor, o lado do usuário paga, ≤1 cobrança / 7 dias / linhagem, 50% fundo de seguro / 50% keeper executor |
 | Meta do seguro | 5% da oferta daquela moeda |
 | Janela de saída forçada | 7 dias |
 | Tetos de oferta (por fase, por moeda) | US$ 100 mil equiv. → US$ 1 mi → US$ 10 mi (veja §10) |
