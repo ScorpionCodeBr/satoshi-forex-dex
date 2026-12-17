@@ -121,7 +121,7 @@ BROADCAST_KINDS = frozenset(
 # Kinds that may go to one coordinator/operator or to all.
 DIRECT_KINDS = frozenset(
     {"sign_commitment", "sign_share", "attest_share",
-     "announcement_share"})
+     "announcement_share", "round_commitment", "round_share"})
 ALL_KINDS = CONFIDENTIAL_KINDS | BROADCAST_KINDS | DIRECT_KINDS
 
 _FIELDS = frozenset({

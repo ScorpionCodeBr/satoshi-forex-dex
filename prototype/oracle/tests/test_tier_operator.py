@@ -31,7 +31,7 @@ def deterministic_coeffs(threshold, participants, salt):
 class Harness:
     """Seven tier operators plus a relay that delivers as told."""
 
-    def __init__(self, tier="normal"):
+    def __init__(self, tier="normal", key_salt=10_000):
         self.tier = tier
         self.threshold = td.TIER_THRESHOLDS[tier]
         self.secrets = {
@@ -40,8 +40,12 @@ class Harness:
         self.roster = transport.Roster(
             {i: pubkey_from_secret(s)
              for i, s in self.secrets.items()})
+        # key_salt must differ per tier in a two-tier test: the
+        # deterministic coefficients' constant terms do not
+        # depend on the threshold, so one salt would give both
+        # tiers the same group key.
         key_coeffs = deterministic_coeffs(
-            self.threshold, td.PARTICIPANTS, 10_000)
+            self.threshold, td.PARTICIPANTS, key_salt)
         self.ops = {
             i: tier_operator.TierOperator(
                 self.roster, i, self.secrets[i], tier,

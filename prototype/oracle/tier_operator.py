@@ -86,6 +86,47 @@
 #    cross-reject each other's envelopes, a liveness failure,
 #    never a split view that signs.
 #
+# 7. v2 price-round signing (attestation_v2.py rounds, the
+#    A10 transport session): FROST over the same envelopes as
+#    announcement signing, with the tier key share only --
+#    fresh signing nonces, the event nonce never touched.
+#    The caller supplies the unsigned round and the pinned
+#    oracle_set_id explicitly (one tier operator cannot
+#    derive it, as in resharing); before any session opens
+#    the operator refuses a pre-signed round, another tier's
+#    or set's round, any field set but the v2 writer's
+#    (with or without the BRL leg), non-canonical JSON, and
+#    the cross-protocol shapes threshold_dlc.sign_tier_message
+#    refuses. The round is copied at open, so caller mutation
+#    after open changes neither the signed bytes nor the
+#    session, which binds tier, key/sharing epoch, tier
+#    pubkey, oracle_set_id, the unsigned round's hash, signer
+#    set and attempt -- operators handed different rounds,
+#    sets or sharings land in different sessions and
+#    cross-reject, never co-sign one round by accident. One
+#    round session at a time; its session id is durable
+#    before any envelope leaves, so an abort or restart
+#    consumes that attempt exactly as announcement attempts
+#    are consumed (signing nonces are never persisted; retry
+#    is a new attempt). Aggregation is per-share verified
+#    (identifiable abort), the aggregate must verify under
+#    the tier key, and its R must differ from the tier key
+#    and from the event nonce active at open -- which is why
+#    a round refuses while an event is unfinalized and an
+#    event refuses to begin while a round is open. Resharing
+#    and identity rotation likewise refuse while a round is
+#    open, and a round refuses while a resharing is open.
+#    What this does NOT prove: the operator does not fetch
+#    feeds or re-derive the price -- the unsigned round is
+#    caller-supplied, so independent price verification by
+#    each operator, round cadence and who coordinates a
+#    round stay outside this module; policy (purpose,
+#    stress/breaker readings, freshness) is judged by
+#    attestation_v2.validate_round_v2 at the consumer, as
+#    before. A past event's nonce is not retained, so the
+#    R check covers the tier key and the nonce active at
+#    open, not every nonce ever announced.
+#
 # Bulletin board (bulletin_board.py): the optional
 # `board_factory` wires the board into every live
 # ceremony/session this operator runs -- the key DKG in
@@ -269,6 +310,13 @@
 import copy
 import hashlib
 import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import attestation_v2  # noqa: E402
+import oracle as oracle_mod  # noqa: E402
 
 from . import (bulletin_board, dkg_transport, frost,
                operator_state, reshare_transport,
@@ -278,6 +326,8 @@ from .bip340 import _N, _lift_x, pubkey_from_secret
 PHASE_SIGN_COMMITMENT = 1
 PHASE_ANNOUNCEMENT_SHARE = 2
 PHASE_ATTEST_SHARE = 1
+PHASE_ROUND_COMMITMENT = 1
+PHASE_ROUND_SHARE = 2
 
 
 class TierOperatorError(Exception):
@@ -386,6 +436,21 @@ def attest_share_slot(signer):
     exactly one standing reveal per event outcome.
     """
     return f"attest_share:{_slot_id(signer)}"
+
+
+def round_commitment_slot(signer):
+    """Write-once bulletin-board slot for one signer's v2
+    round-signing nonce commitment (board context is the
+    round session, binding round hash, signer set and
+    attempt)."""
+    return f"round_commitment:{_slot_id(signer)}"
+
+
+def round_share_slot(signer):
+    """Write-once bulletin-board slot for one signer's v2
+    round signature share (same board context as
+    `round_commitment_slot`)."""
+    return f"round_share:{_slot_id(signer)}"
 
 
 def _parse_payload(payload, fields):
@@ -594,6 +659,8 @@ class TierOperator:
         self._used_reshare_epochs = set()
         self._event = None
         self._used_event_ids = set()
+        self._round_signing = None
+        self._used_round_sessions = set()
         self.equivocations = []
         self._closed = False
         self._generation = 0
@@ -738,6 +805,8 @@ class TierOperator:
                 "transcript": _transcript_snapshot(
                     self._key_transcript)}),
             "used_event_ids": sorted(self._used_event_ids),
+            "used_round_sessions": sorted(
+                self._used_round_sessions),
             "sharing_epoch": self._sharing_epoch,
             "used_reshare_epochs": sorted(
                 self._used_reshare_epochs),
@@ -759,8 +828,11 @@ class TierOperator:
         resharing = {"sharing_epoch", "used_reshare_epochs"}
         rotation = {"genesis_roster", "roster_epoch",
                     "roster_chain"}
-        shapes = (base, base | resharing, base | rotation,
-                  base | resharing | rotation)
+        rounds = {"used_round_sessions"}
+        shapes = tuple(shape | extra for shape in (
+            base, base | resharing, base | rotation,
+            base | resharing | rotation)
+            for extra in (set(), rounds))
         if not isinstance(snap, dict) \
                 or set(snap) not in shapes or snap["v"] != 1:
             raise TierOperatorError("state snapshot shape invalid")
@@ -816,6 +888,17 @@ class TierOperator:
                 or len(set(used)) != len(used):
             raise TierOperatorError("used event ids invalid")
         self._used_event_ids = set(used)
+        # Snapshots written before round signing carry no used
+        # round sessions; they restore with none consumed.
+        used_rounds = snap.get("used_round_sessions", [])
+        if not isinstance(used_rounds, list) or any(
+                not isinstance(x, str) or len(x) != 64 or any(
+                    c not in "0123456789abcdef" for c in x)
+                for x in used_rounds) \
+                or used_rounds != sorted(set(used_rounds)):
+            raise TierOperatorError(
+                "saved used round sessions invalid")
+        self._used_round_sessions = set(used_rounds)
         sharing_epoch = 0 if legacy else snap["sharing_epoch"]
         used_epochs = [] if legacy else snap["used_reshare_epochs"]
         if not isinstance(sharing_epoch, int) \
@@ -1165,6 +1248,11 @@ class TierOperator:
             raise TierOperatorError(
                 "a resharing is already open; finalize or abort "
                 "it before beginning another")
+        if self._round_signing is not None:
+            raise TierOperatorError(
+                "a v2 round-signing session is open; aggregate "
+                "or abort it before resharing, so it is not "
+                "stranded in a mixed sharing")
         if self._event is not None:
             raise TierOperatorError(
                 "an event is active; resharing between events "
@@ -1358,6 +1446,12 @@ class TierOperator:
                 "events only, so no live session is stranded "
                 "under a roster it did not begin with -- close "
                 "the event first")
+        if self._round_signing is not None:
+            raise TierOperatorError(
+                "a v2 round-signing session is open; aggregate "
+                "or abort it before rotating identity keys, so "
+                "it is not stranded under a roster it did not "
+                "begin with")
         if self._reshare is not None:
             raise TierOperatorError(
                 "a resharing is open; finalize or abort it "
@@ -1469,6 +1563,12 @@ class TierOperator:
         if self._event is not None:
             raise TierOperatorError(
                 "an event is already active; close it first")
+        if self._round_signing is not None:
+            raise TierOperatorError(
+                "a v2 round-signing session is open; aggregate "
+                "or abort it before beginning an event, so the "
+                "round's R check cannot miss a nonce announced "
+                "mid-session")
         if self._reshare is not None:
             raise TierOperatorError(
                 "a resharing is open; finalize or abort it "
@@ -1698,6 +1798,8 @@ class TierOperator:
         "sign_commitment": "sign commitment",
         "announcement_share": "announcement share",
         "attest_share": "attestation share",
+        "round_commitment": "round commitment",
+        "round_share": "round share",
     }
 
     def _post_to_board(self, board, kind, slot, payload, poisoned):
@@ -2018,6 +2120,269 @@ class TierOperator:
         event["signing"] = None
         return copy.deepcopy(signed)
 
+    # -- v2 price-round signing over transport -----------------------
+
+    def _unsigned_round_bytes(self, unsigned_round, oracle_set_id):
+        """Validate one caller-supplied unsigned v2 round before
+        any session opens; returns (copied round, canonical
+        bytes). Shape only: price truth and policy context are
+        not this operator's to judge (module header, item 7)."""
+        if not isinstance(oracle_set_id, str) \
+                or len(oracle_set_id) != 64 or any(
+                    c not in "0123456789abcdef"
+                    for c in oracle_set_id):
+            raise TierOperatorError(
+                "oracle_set_id must be canonical lowercase 64-hex")
+        if not isinstance(unsigned_round, dict):
+            raise TierOperatorError("round is not an object")
+        if "signature" in unsigned_round:
+            raise TierOperatorError(
+                "round already carries a signature; refusing "
+                "to re-sign")
+        fields = (attestation_v2.ROUND_V2_FIELDS - {"signature"},
+                  attestation_v2.ROUND_V2_FIELDS_BRL
+                  - {"signature"})
+        if set(unsigned_round) not in fields:
+            raise TierOperatorError(
+                "round fields are not the v2 writer's (or that "
+                "set plus 'brl_leg'), unsigned")
+        if unsigned_round.get("version") != \
+                attestation_v2.ATTESTATION_VERSION_V2 \
+                or isinstance(unsigned_round.get("version"), bool) \
+                or unsigned_round.get("kind") != "sfd_oracle_round":
+            raise TierOperatorError("round is not a v2 oracle round")
+        if unsigned_round.get("threshold_tier") != self.tier:
+            raise TierOperatorError(
+                f"round claims tier "
+                f"{unsigned_round.get('threshold_tier')!r}, not "
+                f"this operator's {self.tier!r}")
+        if unsigned_round.get("oracle_set_id") != oracle_set_id:
+            raise TierOperatorError(
+                "round pins a different oracle_set_id than the "
+                "one supplied for this session")
+        rnd = copy.deepcopy(unsigned_round)
+        try:
+            message = oracle_mod.canonical_message(rnd)
+        except (TypeError, ValueError) as exc:
+            raise TierOperatorError(
+                f"round does not canonicalize as strict JSON: {exc}"
+            ) from None
+        # The cross-protocol doors threshold_dlc.sign_tier_message
+        # shuts, shut here too even though canonical v2 JSON is
+        # neither shape: this session must never become a
+        # signing oracle for another protocol's bytes.
+        if message.startswith(td.ANNOUNCEMENT_SIGNING_DOMAIN) \
+                or len(message) == 32:
+            raise TierOperatorError(
+                "round bytes are another protocol's shape; "
+                "refusing to sign")
+        return rnd, message
+
+    def open_round_signing(self, unsigned_round, signer_ids, *,
+                           oracle_set_id, attempt=1):
+        """Open one v2 round-signing attempt. Returns this
+        operator's broadcast nonce-commitment envelope if it is
+        a signer, else None (observer/aggregator).
+
+        `oracle_set_id` is the explicit pinned set this round
+        must name. Every operator must be handed the identical
+        unsigned round, set, signer set and attempt or their
+        sessions diverge and cross-reject. The session id is
+        durable before any envelope is posted or returned, so
+        this attempt can never be re-run after an abort or
+        restart; a board-factory refusal precedes that record
+        and consumes nothing. With a board, a signer's
+        commitment is posted before its envelope is returned;
+        a conflicting pre-post aborts that broadcast with the
+        attempt consumed and the session poisoned."""
+        self._require_open()
+        if self._key_share is None:
+            raise TierOperatorError(
+                "finalize the tier key before signing a round")
+        if self._reshare is not None:
+            raise TierOperatorError(
+                "a resharing is open; finalize or abort it "
+                "before signing a round, so the session does "
+                "not capture a sharing about to swap")
+        if self._round_signing is not None:
+            raise TierOperatorError(
+                "a v2 round-signing session is already open; "
+                "aggregate or abort it first")
+        if self._event is not None \
+                and self._event["announcement"] is None:
+            raise TierOperatorError(
+                "an event is active but unfinalized; its nonce "
+                "is not pinned yet, so a round's R check could "
+                "miss it -- finalize or close the event first")
+        if not isinstance(attempt, int) or isinstance(attempt, bool) \
+                or attempt < 1:
+            raise TierOperatorError("attempt must be a positive int")
+        rnd, message = self._unsigned_round_bytes(
+            unsigned_round, oracle_set_id)
+        signer_ids = self._validate_signer_ids(signer_ids)
+        round_hash = hashlib.sha256(message).hexdigest()
+        channel = _Channel(self, "round-signing", _canonical({
+            "tier": self.tier, "key_epoch": self.key_epoch,
+            "sharing_epoch": self._sharing_epoch,
+            "oracle_pubkey": self.tier_pubkey,
+            "oracle_set_id": oracle_set_id,
+            "unsigned_round_hash": round_hash,
+            "signer_ids": signer_ids, "attempt": attempt}))
+        if channel.session in self._used_round_sessions:
+            raise TierOperatorError(
+                "this round/signer-set/attempt session was "
+                "already opened here; retry under a new attempt "
+                "number so dead shares replay into nothing")
+        board = _board_from_factory(self._board_factory,
+                                    self.roster, channel.session)
+        pinned_x = {self._key_share.group_pubkey}
+        if self._event is not None:
+            pinned_x.add(bytes.fromhex(
+                self._event["announcement"]["nonce_pubkey"])[1:])
+        signing = {
+            "channel": channel, "signer_ids": signer_ids,
+            "attempt": attempt, "round": rnd, "message": message,
+            "unsigned_round_hash": round_hash,
+            "pinned_x": pinned_x, "commitments": {}, "shares": {},
+            "poisoned": {}, "session": None, "share_sent": False,
+            "board": board,
+        }
+        self._used_round_sessions.add(channel.session)
+        self._round_signing = signing
+        payload = None
+        if self.operator_id in signer_ids:
+            session = frost.SigningSession(self._key_share)
+            signing["session"] = session
+            signing["commitments"][self.operator_id] = \
+                session.commitment
+            payload = _canonical({
+                "v": 1, "unsigned_round_hash": round_hash,
+                "signer": self.operator_id,
+                "hiding": dkg_transport._encode_point(
+                    session.commitment[0]),
+                "binding": dkg_transport._encode_point(
+                    session.commitment[1])})
+        try:
+            self._save()
+        except BaseException:
+            self._round_signing = None
+            self._used_round_sessions.discard(channel.session)
+            raise
+        if payload is None:
+            return None
+        if board is not None:
+            error = self._post_to_board(
+                board, "round_commitment",
+                round_commitment_slot(self.operator_id), payload,
+                signing["poisoned"])
+            if error is not None:
+                raise TierOperatorError(error)
+        return channel.sender.send(
+            "round_commitment", transport.BROADCAST, payload,
+            phase=PHASE_ROUND_COMMITMENT)
+
+    def round_share_envelope(self, *, share_override=None):
+        """Broadcast this signer's v2 round signature share.
+        Requires every signer's commitment first, exactly as
+        announcement signing. `share_override` is a
+        dishonest-signer test hook."""
+        self._require_open()
+        signing = self._round_signing
+        if signing is None or signing["session"] is None:
+            raise TierOperatorError(
+                "no open v2 round-signing session as signer")
+        if signing["share_sent"]:
+            raise TierOperatorError(
+                "round share already sent for this attempt")
+        missing = [i for i in signing["signer_ids"]
+                   if i not in signing["commitments"]]
+        if missing:
+            raise TierOperatorError(
+                f"commitments still missing from signers {missing}")
+        signing["share_sent"] = True
+        z = signing["session"].sign_share(
+            signing["message"], signing["commitments"])
+        if share_override is not None:
+            z = share_override
+        signing["shares"][self.operator_id] = z
+        payload = _canonical({
+            "v": 1,
+            "unsigned_round_hash": signing["unsigned_round_hash"],
+            "signer": self.operator_id,
+            "z": dkg_transport._encode_scalar(z)})
+        if signing["board"] is not None:
+            error = self._post_to_board(
+                signing["board"], "round_share",
+                round_share_slot(self.operator_id), payload,
+                signing["poisoned"])
+            if error is not None:
+                raise TierOperatorError(error)
+        return signing["channel"].sender.send(
+            "round_share", transport.BROADCAST, payload,
+            phase=PHASE_ROUND_SHARE)
+
+    def abort_round_signing(self):
+        """Drop the open round session. Its attempt stays
+        consumed, durably; retry is a new attempt."""
+        self._require_open()
+        if self._round_signing is None:
+            raise TierOperatorError(
+                "no v2 round-signing session open")
+        self._round_signing = None
+
+    def aggregate_round(self):
+        """Aggregate the signed v2 round from received shares.
+
+        Per-share verification first (identifiable abort), the
+        FROST aggregate must verify under the tier key
+        (frost.aggregate checks it), and R must differ from
+        the pinned points captured at open. A refusal leaves
+        the session open for an explicit abort and releases
+        no round; success closes the session and returns the
+        signed round dict the booking ledger / engine consume.
+        Policy for a purpose is the consumer's verdict, not
+        claimed here."""
+        self._require_open()
+        signing = self._round_signing
+        if signing is None:
+            raise TierOperatorError(
+                "no v2 round-signing session open")
+        if signing["poisoned"]:
+            raise TierOperatorError(
+                "round signing poisoned by conflicting "
+                f"payloads from {sorted(signing['poisoned'])}; "
+                "abort and retry under a new attempt")
+        for label, recorded in (
+                ("commitments", signing["commitments"]),
+                ("shares", signing["shares"])):
+            missing = [i for i in signing["signer_ids"]
+                       if i not in recorded]
+            if missing:
+                raise TierOperatorError(
+                    f"round {label} still missing from {missing}")
+        message = signing["message"]
+        for i in signing["signer_ids"]:
+            if not frost.verify_signature_share(
+                    i, signing["shares"][i], message,
+                    signing["commitments"], self._key_verification[i],
+                    self._key_share.group_pubkey):
+                raise TierOperatorError(
+                    f"round signature share from signer {i} does "
+                    "not verify; identifiable abort, nothing "
+                    "aggregated")
+        signature = frost.aggregate(
+            message, signing["commitments"], signing["shares"],
+            self._key_share.group_pubkey)
+        if signature[:32] in signing["pinned_x"]:
+            raise TierOperatorError(
+                "round signature R collides with a pinned "
+                "point; refusing to release it, abort and retry "
+                "under a new attempt")
+        signed = {**copy.deepcopy(signing["round"]),
+                  "signature": signature.hex()}
+        self._round_signing = None
+        return signed
+
     # -- attestation over transport ------------------------------------
 
     def open_attestation(self, *, step, user_sats, hp_sats,
@@ -2231,6 +2596,9 @@ class TierOperator:
         if self._reshare is not None and session == \
                 self._reshare["operator"].session:
             return self._reshare["operator"].receive(env)
+        if self._round_signing is not None and session == \
+                self._round_signing["channel"].session:
+            return self._receive_round(env)
         event = self._event
         if event is not None:
             if session == event["nonce_dkg"].session \
@@ -2421,4 +2789,97 @@ class TierOperator:
                         "sender": sender}
         return {"status": self._record_attestation_share(
                     sender, got["payload"]),
+                "kind": kind, "sender": sender}
+
+    def _record_round_commitment(self, sender, payload):
+        signing = self._round_signing
+        obj = _parse_payload(
+            payload,
+            {"v", "unsigned_round_hash", "signer", "hiding",
+             "binding"})
+        commitment = None
+        if obj is not None and obj["signer"] == sender and \
+                obj["unsigned_round_hash"] == \
+                signing["unsigned_round_hash"]:
+            try:
+                hiding = dkg_transport._decode_point(obj["hiding"])
+                binding = dkg_transport._decode_point(obj["binding"])
+            except ValueError:
+                hiding = binding = None
+            if hiding is not None and binding is not None:
+                commitment = (hiding, binding)
+        if commitment is None:
+            signing["poisoned"][sender] = \
+                "malformed round commitment"
+            return "conflict"
+        prior = signing["commitments"].get(sender)
+        if prior is not None:
+            if prior != commitment:
+                signing["poisoned"][sender] = \
+                    "conflicting round commitments"
+                return "conflict"
+            return "duplicate"
+        signing["commitments"][sender] = commitment
+        return "accepted"
+
+    def _record_round_share(self, sender, payload):
+        signing = self._round_signing
+        obj = _parse_payload(
+            payload,
+            {"v", "unsigned_round_hash", "signer", "z"})
+        z = None
+        if obj is not None and obj["signer"] == sender and \
+                obj["unsigned_round_hash"] == \
+                signing["unsigned_round_hash"]:
+            try:
+                z = dkg_transport._decode_scalar(obj["z"])
+            except ValueError:
+                z = None
+            if z is not None and not 1 <= z < _N:
+                z = None
+        if z is None:
+            signing["poisoned"][sender] = "malformed round share"
+            return "conflict"
+        prior = signing["shares"].get(sender)
+        if prior is not None:
+            if prior != z:
+                signing["poisoned"][sender] = \
+                    "conflicting round shares"
+                return "conflict"
+            return "duplicate"
+        signing["shares"][sender] = z
+        return "accepted"
+
+    def _receive_round(self, env):
+        signing = self._round_signing
+        got = self._channel_receive(
+            signing["channel"], env, signing["poisoned"])
+        if got["status"] in ("duplicate", "equivocation"):
+            return {"status": got["status"], "kind": got["kind"],
+                    "sender": got["sender"]}
+        kind, sender = got["kind"], got["sender"]
+        expected = {"round_commitment": PHASE_ROUND_COMMITMENT,
+                    "round_share": PHASE_ROUND_SHARE}
+        if kind not in expected or got["phase"] != expected[kind]:
+            return {"status": "ignored", "kind": kind, "sender": sender}
+        if sender not in signing["signer_ids"]:
+            return {"status": "ignored", "kind": kind, "sender": sender}
+        if kind == "round_commitment":
+            slot = round_commitment_slot(sender)
+            recorded = signing["commitments"]
+            record = self._record_round_commitment
+        else:
+            slot = round_share_slot(sender)
+            recorded = signing["shares"]
+            record = self._record_round_share
+        if signing["board"] is not None:
+            gated = self._check_board(
+                signing["board"], kind, sender, slot,
+                got["payload"], transport.envelope_hash(env),
+                signing["poisoned"], sender in recorded,
+                lambda payload: record(sender, payload))
+            if gated is not None:
+                return {"status": gated, "kind": kind,
+                        "sender": sender}
+        return {"status": record(sender, got["payload"]),
                 "kind": kind, "sender": sender}
