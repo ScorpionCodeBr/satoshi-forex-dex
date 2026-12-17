@@ -17,7 +17,6 @@
 import copy
 import datetime
 import sys
-from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -65,7 +64,14 @@ def signed(btc_cents=P0_CENTS, eur_usd=1.08, tier="normal",
     selection = stress_twap.select_attested_price(
         btc_cents, btc_cents, btc_cents, None, btc_cents)
     if amm:  # amm_rate: 5-minute TWAP (whitepaper s.5)
-        selection = replace(selection, window_seconds=300)
+        # Real 300s selector over a flat per-minute grid window
+        # at the hourly attested price; selections are
+        # spec-shaped and refuse a forged window (see
+        # oracle/tests/test_attestation_v2.py amm_selection).
+        price = selection.attested_price_cents
+        end = twap_end - (twap_end % 60)
+        selection = stress_twap.select_amm_rate(
+            [(end - 300 + 60 * i, price) for i in range(6)])
     btc_eur = (btc_cents / 100) / eur_usd
     ecb_date = (datetime.datetime.fromtimestamp(
         now, datetime.timezone.utc).date()

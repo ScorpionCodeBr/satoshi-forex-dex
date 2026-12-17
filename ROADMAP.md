@@ -49,8 +49,10 @@
   cross leg is done (0.66 bps divergence) and the WP6 rolls wait for
   maturity on 2026-12-22 (DECISIONS.md §4). Current counts measured
   2026-12-17: audit_currency_math 167 checks / 0 failures (run);
-  Python discovery 902 tests (`prototype/tests`) + 410
-  (`prototype/oracle/tests`), counted; Rust 113 `#[test]` functions,
+  Python discovery 935 tests (`prototype/tests`) + 431
+  (`prototype/oracle/tests`), both run in full 2026-12-17 after the
+  loop-branch integration (935 OK, 24 skipped; 431 OK); Rust 113
+  `#[test]` functions,
   counted in source. Dated counts elsewhere in this file are records
   of their day.
 

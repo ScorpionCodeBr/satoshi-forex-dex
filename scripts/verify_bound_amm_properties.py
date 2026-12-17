@@ -84,7 +84,6 @@ import copy
 import hashlib
 import json
 import sys
-from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -208,8 +207,15 @@ def hourly_selection(stress=False, breaker=False):
 
 
 def selection(stress=False, breaker=False):
-    return replace(hourly_selection(stress, breaker),
-                   window_seconds=300)
+    # Same attested price, produced by the real 300s
+    # selector over a flat per-minute grid window;
+    # selections are spec-shaped and refuse a forged
+    # window. Stress/breaker stay the keeper's hourly
+    # readings, passed explicitly by callers at booking.
+    price = hourly_selection(stress, breaker).attested_price_cents
+    end = NOW - (NOW % 60)
+    return stress_twap.select_amm_rate(
+        [(end - 300 + 60 * i, price) for i in range(6)])
 
 
 def signed(sel=None, tier="normal", **overrides):

@@ -31,7 +31,6 @@ import copy
 import datetime
 import sys
 import unittest
-from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -78,7 +77,14 @@ def signed(price_cents=BASE, tier="normal", twap_end=NOW, now=NOW,
     selection = stress_twap.select_attested_price(
         price_cents, price_cents, price_cents, None, price_cents)
     if amm_rate:  # amm_rate: 5-minute TWAP (whitepaper s.5)
-        selection = replace(selection, window_seconds=300)
+        # Real 300s selector over a flat per-minute grid window
+        # at the hourly attested price; selections are
+        # spec-shaped and refuse a forged window (see
+        # oracle/tests/test_attestation_v2.py amm_selection).
+        price = selection.attested_price_cents
+        end = twap_end - (twap_end % 60)
+        selection = stress_twap.select_amm_rate(
+            [(end - 300 + 60 * i, price) for i in range(6)])
     rnd, halts = attestation_v2.build_round_v2(
         selection=selection, twap_end=twap_end,
         btc_usd_spot_prices={"coinbase": 90_010.0,

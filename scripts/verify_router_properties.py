@@ -65,7 +65,6 @@ otherwise. Standard library only, deterministic.
 
 import copy
 import sys
-from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 
@@ -202,7 +201,15 @@ def signed(sel=None, tier="normal", **overrides):
 
 
 def amm_selection(stress=False, breaker=False):
-    return replace(selection(stress, breaker), window_seconds=300)
+    # Same attested price, produced by the real 300s
+    # selector over a flat per-minute grid window;
+    # selections are spec-shaped and refuse a forged
+    # window. Stress/breaker stay the keeper's hourly
+    # readings, passed explicitly by callers at booking.
+    price = selection(stress, breaker).attested_price_cents
+    end = NOW - (NOW % 60)
+    return stress_twap.select_amm_rate(
+        [(end - 300 + 60 * i, price) for i in range(6)])
 
 
 def make_router(terms=TERMS, out_mint=OUT_MINT, open_pool=True,

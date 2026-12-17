@@ -1,7 +1,15 @@
 import random
+import sys
 import unittest
+from pathlib import Path
 
-from prototype.omnibus_exit import LOT_SATS, OmnibusError, OmnibusLedger
+# Sibling import style (see test_pool_params.py): works from the
+# repo root (the documented invocation, runbook section 6) and
+# from prototype/ alike; "from prototype.omnibus_exit import"
+# only worked from the root.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from omnibus_exit import LOT_SATS, OmnibusError, OmnibusLedger  # noqa: E402
 
 PRICE = 9_000_000  # cents per BTC, fixture only
 

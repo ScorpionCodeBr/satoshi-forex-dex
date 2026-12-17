@@ -11,7 +11,6 @@
 # bypasses attestation_v2 validation.
 
 import copy
-from dataclasses import replace
 import sys
 import unittest
 from pathlib import Path
@@ -59,8 +58,15 @@ def selection(stress=False, breaker=False):
     # amm_rate rounds attest the 5-minute TWAP (whitepaper
     # section 5): same attested price, 300s window. Engine
     # mint/redeem rounds use hourly_selection() unchanged.
-    return replace(hourly_selection(stress, breaker),
-                   window_seconds=300)
+    # Same attested price, produced by the real 300s
+    # selector over a flat per-minute grid window;
+    # selections are spec-shaped and refuse a forged
+    # window. Stress/breaker stay the keeper's hourly
+    # readings, passed explicitly by callers at booking.
+    price = hourly_selection(stress, breaker).attested_price_cents
+    end = NOW - (NOW % 60)
+    return stress_twap.select_amm_rate(
+        [(end - 300 + 60 * i, price) for i in range(6)])
 
 
 def signed(sel=None, tier="normal", **overrides):
