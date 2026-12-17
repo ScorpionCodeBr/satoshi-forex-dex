@@ -2138,11 +2138,11 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
 ```
 
 **Verificação — checagem cruzada independente (dezembro de 2026).**
-O `simulate.py` verifica cada número derivado nas §§3.5–3.13. Uma
+O `simulate.py` verifica cada número derivado nas §§3.5–3.14. Uma
 segunda checagem independente, `scripts/audit_currency_math.py`,
 recomputa os mesmos números a partir das taxas pesquisadas, com
 aritmética Decimal e sem nenhum código compartilhado com o
-`simulate.py`: 144 verificações nas nove seções projetadas (taxas de
+`simulate.py`: 167 verificações nas dez seções projetadas (§§3.5–§3.14; executado em 2026-12-17, saída 0) (taxas de
 cofre, valores travados, tabelas de liquidação, provas de custo,
 economias em moeda local e em dólares, cruzes em EUR, valores líquidos
 AMM de EUR → X, faixas de 30 dias, posições de 52 semanas), 0 falhas.
@@ -2150,7 +2150,7 @@ A auditoria existe porque a taxa de cofre do SATSEK foi publicada
 errada — BTC/SEK 4.586,98, dividindo por USD/SEK em vez de
 multiplicar — e foi corrigida para 491.881,50 após o upload; a auditoria
 confere a direção da divisão/multiplicação, e todos os demais valores
-derivados, nas nove seções.
+derivados, nas dez seções.
 
 ## Apêndice B — referências
 

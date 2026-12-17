@@ -2011,17 +2011,17 @@ Slippage (bp) = (oracle_rate - execution_price) / oracle_rate * 10,000
 ```
 
 **Verification — independent cross-check (December 2026).**
-`simulate.py` asserts every derived number in §§3.5–3.13. A second,
+`simulate.py` asserts every derived number in §§3.5–3.14. A second,
 independent check, `scripts/audit_currency_math.py`, recomputes the
 same numbers from the researched input rates with Decimal arithmetic
-and no shared code with `simulate.py`: 144 checks across the nine
-designed sections (vault rates, lock amounts, settlement tables, cost
+and no shared code with `simulate.py`: 167 checks across the ten
+designed sections (§§3.5–3.14; run 2026-12-17, exit 0) (vault rates, lock amounts, settlement tables, cost
 proofs, savings in local currency and in dollars, EUR crosses, EUR →
 X AMM nets, 30-day ranges, 52-week positions), 0 failures. The audit
 exists because the SATSEK vault rate shipped wrong — BTC/SEK 4,586.98,
 dividing by USD/SEK instead of multiplying — and was corrected to
 491,881.50 after upload; the audit checks the divide/multiply
-direction, and every other derived figure, for all nine sections.
+direction, and every other derived figure, for all ten sections.
 
 ## Appendix B — references
 

@@ -7,8 +7,9 @@ manual roll (PHASE1_PLAN.md). Steps that cannot run yet are marked
 **PENDING** with the exact blocker — nothing here upgrades a target
 to a result. WP7 acceptance ("a reader who did not build the
 prototype can fund, settle, and roll a vault by following this
-runbook alone") is **not** claimed until WP5/WP6 have run on chain
-and a second operator has repeated them.
+runbook alone") is **not** claimed until the WP6 rolls have run on
+chain (due 2026-12-22; WP5 funding/settlement ran 2026-12-15, block
+335268) and a second operator has repeated them.
 
 ## 0. Preflight — can WP5 start?
 
@@ -152,7 +153,7 @@ sats on the prototype SATEUR vault at −30%). This layer builds no
 transaction, signs nothing, broadcasts nothing; `--broadcast` is
 refused explicitly.
 
-## 5. On-chain acceptance (WP5/WP6, **PENDING**)
+## 5. On-chain acceptance (WP5 done 2026-12-15; WP6 rolls due 2026-12-22)
 
 Coins landed (§2) and the corroborated chain view is green
 (preflight exit 0, 2026-12-15 -- see §0). Acceptance started
@@ -388,10 +389,17 @@ file.
 
 ```bash
 python3 simulate.py                                   # exit 0
-cd prototype && cargo test --offline                  # 45 Rust tests
-python3 -m unittest discover -s tests                 # WP4 + preflight
-python3 -m unittest discover -s oracle/tests          # WP3 oracle
+python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
+cd prototype && cargo test --offline                  # 111 Rust #[test] fns counted in source (2026-12-17)
+python3 -m unittest discover -s tests                 # 848 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s oracle/tests          # 402 tests counted from repo root (2026-12-17)
 ```
+
+Counts above were measured 2026-12-17: audit and simulate were run
+(exit 0); Python counts are unittest discovery counts from the repo
+root; the Rust count is `#[test]` functions in source (a
+`cargo test --offline -- --list` run did not finish compiling within
+180 s in the counting environment, so no cargo pass is claimed).
 
 ## 7. Phase 2 notes (decisions recorded in DECISIONS.md)
 

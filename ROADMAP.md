@@ -6,8 +6,8 @@
 - `simulate.py`: multi-currency DLC vault + cross swaps + cost
   comparison. No funds, no testnet.
 - `scripts/audit_currency_math.py`: independent Decimal cross-check of
-  every derived number in WHITEPAPER.md §§3.5–3.13 (144 checks, 0
-  failures, December 2026) — closes the divide/multiply error class
+  every derived number in WHITEPAPER.md §§3.5–3.14 (167 checks, 0
+  failures, run 2026-12-17) — closes the divide/multiply error class
   that forced the SATSEK rate correction (BTC/SEK 4,586.98 → 491,881.50).
 
 ## Phase 1 — DLC prototype on Signet
@@ -41,7 +41,18 @@
   derived with a 0.5% cross-divergence halt; first live round signed
   and verified (divergence 0.11 bps). WP4 lifecycle driver first slice done 2026-12-11 (`prototype/cli.py` + `lifecycle.py`, 10 tests): mint/status/settle/roll over a hash-chained append-only ledger, dry-run only — no transaction built or broadcast; WP5 funding/settlement still gated on faucet coins. Prototype scale US$ 100 /
   €100, funding need 0.00241111 BTC per wallet, all verified in
-  `simulate.py` (149 asserts, exit 0). No vault has run on Signet yet.
+  `simulate.py` (149 asserts, exit 0). [Historical status at that
+  date; superseded below.] Status update 2026-12-17: both wallets
+  were funded (241,111 confirmed sats each, block 335210) and WP5
+  closed on Signet 2026-12-15 — SATUSD and SATEUR funded, settled on
+  one oracle round, both CETs confirmed in block 335268; the WP6
+  cross leg is done (0.66 bps divergence) and the WP6 rolls wait for
+  maturity on 2026-12-22 (DECISIONS.md §4). Current counts measured
+  2026-12-17: audit_currency_math 167 checks / 0 failures (run);
+  Python discovery 848 tests (`prototype/tests`) + 402
+  (`prototype/oracle/tests`), counted; Rust 111 `#[test]` functions,
+  counted in source. Dated counts elsewhere in this file are records
+  of their day.
 
 ## Phase 2 — Threshold oracle + rollup testnet
 
