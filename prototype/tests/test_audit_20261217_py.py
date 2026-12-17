@@ -262,7 +262,7 @@ class TestTask08CapLadder(unittest.TestCase):
         lad.record_draw("USD", p + 1)
         self.assertFalse(lad.check_mint("USD", 0, 1))
         lad.record_post_mortem("USD", p + 2)
-        self.assertTrue(lad.check_mint("USD", 0, 1))
+        self.assertTrue(lad.check_mint("USD", 0, 1, fund_usd_cents=250))  # DECISIONS 24: fund required above tier 0
         self.assertEqual(lad.dynamic_cap_usd_cents("USD", 1000),
                          40000)
 
