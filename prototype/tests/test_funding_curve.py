@@ -1,0 +1,93 @@
+# Offline tests for prototype/funding_curve.py: the candidate kinked
+# HP funding curve (audit 2026-12-17 P0-2/M1) and divergence fee
+# (G1/M8). Proposal code only: disabled by default, live economics in
+# insurance.py/engine.py untouched.
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import funding_curve as fc  # noqa: E402
+
+
+class TestKinkedFundingRate(unittest.TestCase):
+    def test_disabled_by_default(self):
+        self.assertFalse(fc.ENABLED_BY_DEFAULT)
+
+    def test_audit_m1_knots_exact(self):
+        self.assertEqual(fc.kinked_funding_rate_bps(0), 300)
+        self.assertEqual(fc.kinked_funding_rate_bps(8_000), 300)
+        self.assertEqual(fc.kinked_funding_rate_bps(9_500), 3_000)
+        self.assertEqual(fc.kinked_funding_rate_bps(10_000), 5_000)
+
+    def test_audit_m1_interpolation(self):
+        # Halfway 80% -> 95%: 300 + (3000-300)/2 = 1650.
+        self.assertEqual(fc.kinked_funding_rate_bps(8_750), 1_650)
+        # Halfway 95% -> 100%: 3000 + (5000-3000)/2 = 4000.
+        self.assertEqual(fc.kinked_funding_rate_bps(9_750), 4_000)
+
+    def test_above_full_utilisation_caps_not_unbounded(self):
+        self.assertEqual(fc.kinked_funding_rate_bps(12_000), 5_000)
+        self.assertEqual(fc.kinked_funding_rate_bps(-500), 300)
+
+    def test_monotone_non_decreasing(self):
+        rates = [fc.kinked_funding_rate_bps(u)
+                 for u in range(0, 10_001, 250)]
+        self.assertEqual(rates, sorted(rates))
+
+    def test_council_capped_knots(self):
+        k = fc.COUNCIL_CAPPED_KNOTS
+        self.assertEqual(fc.kinked_funding_rate_bps(8_000, k), 300)
+        self.assertEqual(fc.kinked_funding_rate_bps(9_000, k), 750)
+        self.assertEqual(fc.kinked_funding_rate_bps(10_000, k), 1_200)
+        self.assertEqual(fc.kinked_funding_rate_bps(15_000, k), 1_200)
+
+    def test_invalid_knots_rejected(self):
+        with self.assertRaises(ValueError):
+            fc.kinked_funding_rate_bps(5_000, ((100, 300), (10_000, 500)))
+        with self.assertRaises(ValueError):
+            fc.kinked_funding_rate_bps(5_000, ((0, 500), (10_000, 300)))
+        with self.assertRaises(ValueError):
+            fc.kinked_funding_rate_bps(5_000, ())
+        with self.assertRaises(ValueError):
+            fc.kinked_funding_rate_bps(50.0)
+
+
+class TestFundingSplit(unittest.TestCase):
+    def test_decided_split_and_conservation(self):
+        hp, fund = fc.funding_split_bps(300)
+        self.assertEqual((hp, fund), (240, 60))
+        for rate in (0, 1, 101, 800, 1_200, 5_000):
+            hp, fund = fc.funding_split_bps(rate)
+            self.assertEqual(hp + fund, rate)
+            self.assertEqual(fund, rate * 20 // 100)
+
+
+class TestDynamicDivergenceFee(unittest.TestCase):
+    def test_inside_threshold_band_is_free(self):
+        self.assertEqual(fc.dynamic_divergence_fee_bps(0), 0)
+        self.assertEqual(fc.dynamic_divergence_fee_bps(100), 0)
+        self.assertEqual(fc.dynamic_divergence_fee_bps(-99), 0)
+
+    def test_claws_back_excess_divergence(self):
+        # -30% crash hour, 1h TWAP: divergence 1765 bps (DECISIONS
+        # section 3); fee = 1765 - 100 = 1665 bps.
+        self.assertEqual(fc.dynamic_divergence_fee_bps(1_765), 1_665)
+        self.assertEqual(fc.dynamic_divergence_fee_bps(-1_765), 1_665)
+
+    def test_cap_and_slope(self):
+        self.assertEqual(fc.dynamic_divergence_fee_bps(9_000), 2_000)
+        self.assertEqual(
+            fc.dynamic_divergence_fee_bps(1_100, slope_percent=50), 500)
+
+    def test_invalid_inputs_rejected(self):
+        with self.assertRaises(ValueError):
+            fc.dynamic_divergence_fee_bps(100.0)
+        with self.assertRaises(ValueError):
+            fc.dynamic_divergence_fee_bps(100, threshold_bps=-1)
+
+
+if __name__ == "__main__":
+    unittest.main()
