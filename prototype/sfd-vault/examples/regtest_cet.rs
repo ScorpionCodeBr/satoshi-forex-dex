@@ -6,13 +6,16 @@
 //! and nonce, parity-normalized to even-y). Never mainnet.
 //!
 //! Usage:
-//!   regtest_cet address <usd|eur>
-//!   regtest_cet cet <usd|eur> <funding_txid> <vout> <step> <fee_sats> [bad-step]
-//!   regtest_cet refund <usd|eur> <funding_txid> <vout> <locktime> <fee_each>
+//!   regtest_cet address <usd|eur|brl>
+//!   regtest_cet cet <usd|eur|brl> <funding_txid> <vout> <step> <fee_sats> [bad-step]
+//!   regtest_cet refund <usd|eur|brl> <funding_txid> <vout> <locktime> <fee_each>
 //!   regtest_cet payout-address <user|hp>
 //!   regtest_cet roll <cet_txid> <cet_fee_sats> <topup_txid> <topup_vout> <topup_sats>
 //!   regtest_cet roll-withdraw <cet_txid> <cet_fee_sats>
-//!   regtest_cet terms-info <usd|eur> <step>
+//!   regtest_cet roll-at <usd|eur|brl> <step> <cet_txid> <cet_fee_sats>
+//!       <topup_txid> <topup_vout> <topup_sats>
+//!   regtest_cet roll-withdraw-at <usd|eur|brl> <step> <cet_txid> <cet_fee_sats>
+//!   regtest_cet terms-info <usd|eur|brl> <step>
 //!   regtest_cet tier-cet-external <usd|eur> <normal|stress> <funding_txid>
 //!       <vout> <step> <fee_sats> <event_id> <announced_at>
 //!       <normal_oracle_hex> <normal_nonce_hex> <stress_oracle_hex>
@@ -43,7 +46,13 @@
 //! vault, and the HP excess leaves as a withdrawal output. The
 //! signed roll passes the secret-free `verify_signed_roll_withdraw`
 //! gate before its hex is emitted, as a receiving party would run
-//! it before broadcast.
+//! it before broadcast. `roll-at` / `roll-withdraw-at` are the same
+//! two shapes for a named currency and grid step (v1.0 slice A11:
+//! the SATBRL vault in `prototype/regtest/rehearse_satbrl.py`); the
+//! un-suffixed commands keep their SATEUR step-40/160 meaning for
+//! `rehearse_wp5.py`. Both shapes now pass their secret-free
+//! receiving gate (`verify_signed_roll` /
+//! `verify_signed_roll_withdraw`) before any hex is emitted.
 
 use bitcoin::consensus::encode::serialize_hex;
 use bitcoin::{Address, Amount, Network, OutPoint, TxOut, Txid};
@@ -54,8 +63,9 @@ use sfd_vault::{
     complete_oracle_set_cet, complete_signed_refund, funding_address, funding_txout,
     oracle_attestation_secret, payout_script_pubkey, presign_all_cets, presign_oracle_set_cets,
     roll_top_up_sats, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx,
-    verify_completed_oracle_set_cet, verify_presigned_oracle_set_cets, verify_signed_roll_withdraw,
-    Currency, FundingInput, OracleSet, OracleTier, TierAnnouncement, VaultTerms,
+    verify_completed_oracle_set_cet, verify_presigned_oracle_set_cets, verify_signed_roll,
+    verify_signed_roll_withdraw, Currency, FundingInput, OracleSet, OracleTier, TierAnnouncement,
+    VaultTerms,
 };
 use std::str::FromStr;
 
@@ -87,9 +97,17 @@ fn payout_address(pk: &PublicKey) -> Address {
 }
 
 fn terms(currency: &str) -> VaultTerms {
-    let (cur, p0) = match currency {
-        "usd" => (Currency::Usd, 9_000_000),
-        "eur" => (Currency::Eur, 8_333_333),
+    // BRL is the pinned prototype SATBRL vault (terms.rs
+    // `satbrl_prototype`, WHITEPAPER.md section 3.5): a R$ 10,000
+    // mint (1,000,000 centavos) at the live spot median
+    // R$ 513,000.00 (51,300,000 centavos) a mint binds to -- not
+    // the PTAX fix, which binds settlement/roll (brl_leg.py).
+    // 1,949,317 sats per side. USD/EUR keep the $100 / EUR 100
+    // prototype scale.
+    let (cur, p0, mint) = match currency {
+        "usd" => (Currency::Usd, 9_000_000, 10_000),
+        "eur" => (Currency::Eur, 8_333_333, 10_000),
+        "brl" => (Currency::Brl, 51_300_000, 1_000_000),
         other => panic!("unknown currency {other}"),
     };
     VaultTerms::new(
@@ -97,7 +115,7 @@ fn terms(currency: &str) -> VaultTerms {
         pubkey(&secret(2)).serialize(),
         cur,
         p0,
-        10_000,
+        mint,
         1_700_000_000,
     )
     .expect("prototype terms valid")
@@ -116,6 +134,116 @@ fn hex_bytes<const N: usize>(text: &str, what: &str) -> [u8; N] {
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Top-up-shape roll of `t` settled at `step`: spends both CET
+/// payouts plus the HP top-up UTXO into the reopened vault, runs
+/// the secret-free receiving gate, and prints the hex and the
+/// exact who-pays ledger (integer satoshis throughout).
+fn emit_roll(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    t: &VaultTerms,
+    step: u32,
+    cet_txid: Txid,
+    cet_fee: u64,
+    topup_outpoint: OutPoint,
+    topup_sats: u64,
+) {
+    let payout = cet_payout(t, step).expect("step in grid");
+    let user_in = payout.user_sats;
+    let hp_in = payout.hp_sats - cet_fee;
+    let topup = FundingInput {
+        outpoint: topup_outpoint,
+        txout: TxOut {
+            value: Amount::from_sat(topup_sats),
+            script_pubkey: payout_script_pubkey(&pubkey(hp_sk).serialize())
+                .expect("hp payout script"),
+        },
+    };
+    let reopened_created_at = t.created_at + 604_800;
+    let (tx, reopened) = sign_roll_tx(
+        user_sk,
+        hp_sk,
+        t,
+        step,
+        cet_txid,
+        cet_fee,
+        &topup,
+        reopened_created_at,
+        200,
+    )
+    .expect("library roll builder/sign");
+    // Receiving-party gate, no secrets, before any hex leaves.
+    let verified = verify_signed_roll(
+        &tx,
+        t,
+        step,
+        cet_txid,
+        cet_fee,
+        &topup,
+        reopened_created_at,
+        200,
+    )
+    .expect("secret-free roll verification");
+    assert_eq!(verified, reopened);
+    let new_total = reopened.total_sats();
+    let fee = user_in + hp_in + topup_sats - new_total;
+    println!("tx_hex={}", serialize_hex(&tx));
+    println!("price_cents={}", payout.price_cents);
+    println!("user_in_sats={user_in}");
+    println!("hp_in_sats={hp_in}");
+    println!(
+        "gross_top_up_sats={}",
+        roll_top_up_sats(t, payout.price_cents)
+    );
+    println!("new_collateral_sats={}", reopened.collateral_sats);
+    println!("new_total_sats={new_total}");
+    println!("user_excess_sats={}", user_in - reopened.collateral_sats);
+    println!("fee_sats={fee}");
+}
+
+/// Withdrawal-shape mirror: the two CET payouts alone fund the
+/// reopened vault and the HP excess leaves as a withdrawal
+/// output, behind the same secret-free receiving gate.
+fn emit_roll_withdraw(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    t: &VaultTerms,
+    step: u32,
+    cet_txid: Txid,
+    cet_fee: u64,
+) {
+    let payout = cet_payout(t, step).expect("step in grid");
+    let user_in = payout.user_sats;
+    let hp_in = payout.hp_sats - cet_fee;
+    let reopened_created_at = t.created_at + 604_800;
+    let (tx, reopened) = sign_roll_withdraw_tx(
+        user_sk,
+        hp_sk,
+        t,
+        step,
+        cet_txid,
+        cet_fee,
+        reopened_created_at,
+        200,
+    )
+    .expect("library withdrawal-roll builder/sign");
+    let verified =
+        verify_signed_roll_withdraw(&tx, t, step, cet_txid, cet_fee, reopened_created_at, 200)
+            .expect("secret-free withdrawal-roll verification");
+    assert_eq!(verified, reopened);
+    let withdrawal_sats = tx.output[1].value.to_sat();
+    let fee = user_in + hp_in - reopened.total_sats() - withdrawal_sats;
+    println!("tx_hex={}", serialize_hex(&tx));
+    println!("price_cents={}", payout.price_cents);
+    println!("user_in_sats={user_in}");
+    println!("hp_in_sats={hp_in}");
+    println!("new_collateral_sats={}", reopened.collateral_sats);
+    println!("new_total_sats={}", reopened.total_sats());
+    println!("user_excess_sats={}", user_in - reopened.collateral_sats);
+    println!("withdrawal_sats={withdrawal_sats}");
+    println!("fee_sats={fee}");
 }
 
 fn main() {
@@ -238,109 +366,42 @@ fn main() {
             };
             println!("address={}", payout_address(&pk));
         }
-        "roll" => {
-            // WP6: SATEUR settled at step 40 (-30%, P1 = 5,833,333
-            // cents); reopen at P1. Inputs: user CET output (vout 0),
-            // HP CET output (vout 1, net of the CET fee), and the HP
-            // top-up UTXO. Output: the new vault's funding output.
-            let t = terms("eur");
-            let cet_txid = Txid::from_str(&args[1]).expect("cet txid");
-            let cet_fee: u64 = args[2].parse().expect("cet fee");
-            let topup_outpoint = OutPoint {
-                txid: Txid::from_str(&args[3]).expect("topup txid"),
-                vout: args[4].parse().expect("topup vout"),
+        "roll" | "roll-at" => {
+            // `roll`: WP6 SATEUR at step 40 (-30%). `roll-at`: the
+            // same top-up shape for a named currency/step (A11).
+            let (t, step, a) = if args[0] == "roll" {
+                (terms("eur"), 40, 1)
+            } else {
+                (terms(&args[1]), args[2].parse().expect("step"), 3)
             };
-            let topup_sats: u64 = args[5].parse().expect("topup sats");
-            let payout = cet_payout(&t, 40).expect("step 40 payout");
-            let user_in = payout.user_sats;
-            let hp_in = payout.hp_sats - cet_fee;
-            // The library builder derives the reopened terms, checks
-            // the top-up UTXO carries exactly the required satoshis
-            // (roll fee 200), and signs each payout input; this
-            // example no longer hand-builds or hand-signs the roll.
-            let topup = FundingInput {
-                outpoint: topup_outpoint,
-                txout: TxOut {
-                    value: Amount::from_sat(topup_sats),
-                    script_pubkey: payout_script_pubkey(&hp_pk.serialize())
-                        .expect("hp payout script"),
+            emit_roll(
+                &user_sk,
+                &hp_sk,
+                &t,
+                step,
+                Txid::from_str(&args[a]).expect("cet txid"),
+                args[a + 1].parse().expect("cet fee"),
+                OutPoint {
+                    txid: Txid::from_str(&args[a + 2]).expect("topup txid"),
+                    vout: args[a + 3].parse().expect("topup vout"),
                 },
-            };
-            let (tx, reopened) = sign_roll_tx(
-                &user_sk,
-                &hp_sk,
-                &t,
-                40,
-                cet_txid,
-                cet_fee,
-                &topup,
-                t.created_at + 604_800,
-                200,
-            )
-            .expect("library roll builder/sign");
-            let new_total = reopened.total_sats();
-            let fee = user_in + hp_in + topup_sats - new_total;
-            println!("tx_hex={}", serialize_hex(&tx));
-            println!("price_cents={}", payout.price_cents);
-            println!("user_in_sats={user_in}");
-            println!("hp_in_sats={hp_in}");
-            println!(
-                "gross_top_up_sats={}",
-                roll_top_up_sats(&t, payout.price_cents)
+                args[a + 4].parse().expect("topup sats"),
             );
-            println!("new_collateral_sats={}", reopened.collateral_sats);
-            println!("new_total_sats={new_total}");
-            println!("user_excess_sats={}", user_in - reopened.collateral_sats);
-            println!("fee_sats={fee}");
         }
-        "roll-withdraw" => {
-            // WP6 mirror shape: SATEUR settled at step 160 (+30%,
-            // P1 = 10,833,333 cents); reopen at P1. Inputs: the two
-            // CET payout outputs only. Outputs: the reopened
-            // vault's funding output, then the exact HP withdrawal.
-            let t = terms("eur");
-            let cet_txid = Txid::from_str(&args[1]).expect("cet txid");
-            let cet_fee: u64 = args[2].parse().expect("cet fee");
-            let payout = cet_payout(&t, 160).expect("step 160 payout");
-            let user_in = payout.user_sats;
-            let hp_in = payout.hp_sats - cet_fee;
-            let reopened_created_at = t.created_at + 604_800;
-            let (tx, reopened) = sign_roll_withdraw_tx(
+        "roll-withdraw" | "roll-withdraw-at" => {
+            let (t, step, a) = if args[0] == "roll-withdraw" {
+                (terms("eur"), 160, 1)
+            } else {
+                (terms(&args[1]), args[2].parse().expect("step"), 3)
+            };
+            emit_roll_withdraw(
                 &user_sk,
                 &hp_sk,
                 &t,
-                160,
-                cet_txid,
-                cet_fee,
-                reopened_created_at,
-                200,
-            )
-            .expect("library withdrawal-roll builder/sign");
-            // Receiving-party gate, no secrets: re-derive the
-            // agreed shape and verify every witness before the
-            // driver broadcasts anything.
-            let verified = verify_signed_roll_withdraw(
-                &tx,
-                &t,
-                160,
-                cet_txid,
-                cet_fee,
-                reopened_created_at,
-                200,
-            )
-            .expect("secret-free withdrawal-roll verification");
-            assert_eq!(verified, reopened);
-            let withdrawal_sats = tx.output[1].value.to_sat();
-            let fee = user_in + hp_in - reopened.total_sats() - withdrawal_sats;
-            println!("tx_hex={}", serialize_hex(&tx));
-            println!("price_cents={}", payout.price_cents);
-            println!("user_in_sats={user_in}");
-            println!("hp_in_sats={hp_in}");
-            println!("new_collateral_sats={}", reopened.collateral_sats);
-            println!("new_total_sats={}", reopened.total_sats());
-            println!("user_excess_sats={}", user_in - reopened.collateral_sats);
-            println!("withdrawal_sats={withdrawal_sats}");
-            println!("fee_sats={fee}");
+                step,
+                Txid::from_str(&args[a]).expect("cet txid"),
+                args[a + 1].parse().expect("cet fee"),
+            );
         }
 
         "tier-cet" => {
