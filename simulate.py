@@ -80,6 +80,117 @@ def _independent_checks():
     assert abs(g-10800) < 1e-9 and abs(n-float(F(53973,5))) < 1e-9
 
 
+# ----------------------------------------------------------------
+# AMM primitives (WHITEPAPER.md section 4.5) and the composed
+# hybrid pool (DECISIONS.md section 8), lifted to module level
+# 2026-12-17 (audit P7) so tests/test_simulate_independent.py can
+# check them against hand-derived values. Previously these were
+# nested inside __main__, importable by nothing and validated
+# only by the script's own assertions. Bodies unchanged; the
+# script's printed output is byte-identical before and after.
+# ORACLE is the shoot-out's illustrative EUR/USD centre, the same
+# 1.08 the __main__ sections re-state before use.
+ORACLE = 1.08
+
+
+def ss_get_d(xp, A):
+    n = len(xp)
+    Ann = A * n ** n
+    S = sum(xp)
+    D = S
+    for _ in range(255):
+        D_P = D
+        for v in xp:
+            D_P = D_P * D / (v * n)
+        D_prev = D
+        D = (Ann * S + D_P * n) * D / ((Ann - 1) * D + (n + 1) * D_P)
+        if abs(D - D_prev) <= 1e-9:
+            return D
+    raise RuntimeError("ss_get_d did not converge")
+
+
+def ss_get_y(xp, D, A, i, j):
+    n = len(xp)
+    Ann = A * n ** n
+    c = D
+    S_ = 0.0
+    for k in range(n):
+        if k == j:
+            continue
+        S_ += xp[k]
+        c = c * D / (xp[k] * n)
+    c = c * D / (n * Ann)
+    b = S_ + D / Ann
+    y = D
+    for _ in range(255):
+        y_prev = y
+        y = (y * y + c) / (2 * y + b - D)
+        if abs(y - y_prev) <= 1e-9:
+            return y
+    raise RuntimeError("ss_get_y did not converge")
+
+
+def ss_swap(x, y, dx, A):
+    # Sell dx EUR for USD. Returns (dy_usd, x2, y2).
+    xp = [x * ORACLE, y]
+    D = ss_get_d(xp, A)
+    xp2 = [(x + dx) * ORACLE, y]
+    y2 = ss_get_y(xp2, D, A, 0, 1)
+    return y - y2, x + dx, y2
+
+
+def cl_liquidity(x, p, pa, pb):
+    import math
+    return x / (1 / math.sqrt(p) - 1 / math.sqrt(pb))
+
+
+def cl_swap(x, y, dx, L, pa, pb):
+    # Sell dx EUR for USD. Returns (dy, x2, y2) or None if the
+    # range is exhausted (no USD left in range).
+    import math
+    x_max = L * (1 / math.sqrt(pa) - 1 / math.sqrt(pb))
+    if x + dx > x_max:
+        return None
+    sqrt_p2 = 1 / ((x + dx) / L + 1 / math.sqrt(pb))
+    y2 = L * (sqrt_p2 - math.sqrt(pa))
+    return y - y2, x + dx, y2
+
+
+def cl_max_fill(x, L, pa, pb):
+    import math
+    return L * (1 / math.sqrt(pa) - 1 / math.sqrt(pb)) - x
+
+
+def cpmm_swap(x, y, dx):
+    k = x * y
+    y2 = k / (x + dx)
+    return y - y2, x + dx, y2
+
+
+def slip(dy, dx):
+    return (ORACLE - dy / dx) / ORACLE * 10_000  # basis points
+
+
+def hybrid_net(dx, A, range_bps, tvl=1_000_000.0, cl_share=0.5):
+    # Net USD out for selling dx EUR, composed pool, centre
+    # at ORACLE. Each sub-pool balanced at the centre.
+    x_cl = tvl * cl_share / 2 / ORACLE
+    y_cl = tvl * cl_share / 2
+    x_ss = tvl * (1 - cl_share) / 2 / ORACLE
+    y_ss = tvl * (1 - cl_share) / 2
+    r = range_bps / 10_000
+    pa, pb = ORACLE / (1 + r), ORACLE * (1 + r)
+    L = cl_liquidity(x_cl, ORACLE, pa, pb)
+    capacity = max(cl_max_fill(x_cl, L, pa, pb), 0.0)
+    fill = min(dx, capacity)
+    gross = 0.0
+    if fill > 0:
+        gross += cl_swap(x_cl, y_cl, fill, L, pa, pb)[0]
+    if dx > fill:
+        gross += ss_swap(x_ss, y_ss, dx - fill, A)[0]
+    return gross * (1 - AMM_FEE)
+
+
 if __name__ == "__main__":
     _independent_checks()
     print("== SFD rates (illustrative, not live quotes) ==")
@@ -161,75 +272,6 @@ if __name__ == "__main__":
     # ================================================================
     print("\n== AMM shoot-out: SATEUR/SATUSD, $1M pool, oracle 1.08 ==")
 
-    def ss_get_d(xp, A):
-        n = len(xp)
-        Ann = A * n ** n
-        S = sum(xp)
-        D = S
-        for _ in range(255):
-            D_P = D
-            for v in xp:
-                D_P = D_P * D / (v * n)
-            D_prev = D
-            D = (Ann * S + D_P * n) * D / ((Ann - 1) * D + (n + 1) * D_P)
-            if abs(D - D_prev) <= 1e-9:
-                return D
-        raise RuntimeError("ss_get_d did not converge")
-
-    def ss_get_y(xp, D, A, i, j):
-        n = len(xp)
-        Ann = A * n ** n
-        c = D
-        S_ = 0.0
-        for k in range(n):
-            if k == j:
-                continue
-            S_ += xp[k]
-            c = c * D / (xp[k] * n)
-        c = c * D / (n * Ann)
-        b = S_ + D / Ann
-        y = D
-        for _ in range(255):
-            y_prev = y
-            y = (y * y + c) / (2 * y + b - D)
-            if abs(y - y_prev) <= 1e-9:
-                return y
-        raise RuntimeError("ss_get_y did not converge")
-
-    def ss_swap(x, y, dx, A):
-        # Sell dx EUR for USD. Returns (dy_usd, x2, y2).
-        xp = [x * ORACLE, y]
-        D = ss_get_d(xp, A)
-        xp2 = [(x + dx) * ORACLE, y]
-        y2 = ss_get_y(xp2, D, A, 0, 1)
-        return y - y2, x + dx, y2
-
-    def cl_liquidity(x, p, pa, pb):
-        import math
-        return x / (1 / math.sqrt(p) - 1 / math.sqrt(pb))
-
-    def cl_swap(x, y, dx, L, pa, pb):
-        # Sell dx EUR for USD. Returns (dy, x2, y2) or None if the
-        # range is exhausted (no USD left in range).
-        import math
-        x_max = L * (1 / math.sqrt(pa) - 1 / math.sqrt(pb))
-        if x + dx > x_max:
-            return None
-        sqrt_p2 = 1 / ((x + dx) / L + 1 / math.sqrt(pb))
-        y2 = L * (sqrt_p2 - math.sqrt(pa))
-        return y - y2, x + dx, y2
-
-    def cl_max_fill(x, L, pa, pb):
-        import math
-        return L * (1 / math.sqrt(pa) - 1 / math.sqrt(pb)) - x
-
-    def cpmm_swap(x, y, dx):
-        k = x * y
-        y2 = k / (x + dx)
-        return y - y2, x + dx, y2
-
-    def slip(dy, dx):
-        return (ORACLE - dy / dx) / ORACLE * 10_000  # basis points
 
     import math
     ORACLE = 1.08
@@ -505,24 +547,6 @@ if __name__ == "__main__":
     print("EUR at a centre above the true rate, size chosen to")
     print("maximise profit. Annualised LVR is an upper bound.")
 
-    def hybrid_net(dx, A, range_bps, tvl=1_000_000.0, cl_share=0.5):
-        # Net USD out for selling dx EUR, composed pool, centre
-        # at ORACLE. Each sub-pool balanced at the centre.
-        x_cl = tvl * cl_share / 2 / ORACLE
-        y_cl = tvl * cl_share / 2
-        x_ss = tvl * (1 - cl_share) / 2 / ORACLE
-        y_ss = tvl * (1 - cl_share) / 2
-        r = range_bps / 10_000
-        pa, pb = ORACLE / (1 + r), ORACLE * (1 + r)
-        L = cl_liquidity(x_cl, ORACLE, pa, pb)
-        capacity = max(cl_max_fill(x_cl, L, pa, pb), 0.0)
-        fill = min(dx, capacity)
-        gross = 0.0
-        if fill > 0:
-            gross += cl_swap(x_cl, y_cl, fill, L, pa, pb)[0]
-        if dx > fill:
-            gross += ss_swap(x_ss, y_ss, dx - fill, A)[0]
-        return gross * (1 - AMM_FEE)
 
     designs = [("A50/r25", 50, 25), ("A100/r25", 100, 25),
                ("A25/r25", 25, 25), ("A50/r50", 50, 50),
