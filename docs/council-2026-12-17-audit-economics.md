@@ -67,7 +67,11 @@ falls with the gap; 50 bp holder deductible):
 Fund dynamics: decided income at declared churn/volume (10x
 mint+redeem churn, 50x swap volume) is 1.86/yr per 100 supply
 (0.60 stability share + 0.50 mint/redeem share + 0.50 swap share +
-0.26 roll-fee share). From empty it reaches the 5% target within one
+0.26 roll-fee share).
+[Integrator correction 2026-12-17: this 1.86 omits the decided 20%
+of the unallocated mint/redeem half; decided income is 1.96/yr per
+100. The ABM runs below stay at the conservative 1.86. See
+DECISIONS.md sections 21-22.] From empty it reaches the 5% target within one
 year in only 0.8% of base paths (median coverage after 1y: 1.71);
 at a flat BTC price the target takes ~2.7 years. (DECISIONS.md §8's
 2.17-year figure implies a churn definition roughly twice ours;

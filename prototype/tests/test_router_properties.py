@@ -12,8 +12,9 @@
 # this wraps the same properties at a reduced grid plus
 # hand-computed fixed vectors. Property verification over a
 # grid is not a formal proof and not an independent audit;
-# quoting judges no signature, tier or freshness (booking
-# does, outside the router).
+# public quoting validates signature, tier and
+# freshness (audit P6); the price grids use the unvalidated
+# math surface and say so.
 
 import importlib.util
 import sys
@@ -66,7 +67,10 @@ class TestRouterPropertiesReducedGrid(unittest.TestCase):
             "quote_choice_candidate_set",
             "quote_choice_net_is_chosen_route",
             "quote_choice_net_is_best_candidate",
-            "quote_choice_tie_to_amm",
+            # No exact effective-value tie occurs in the
+            # leftover-aware quote grid; the tie rule is judged
+            # exhaustively at _choose (choose_choice_tie_to_amm)
+            # and at the quote level by quote_tie_takes_amm.
             "backstop_net_is_fixed_mint_size",
             "backstop_redeem_accounting",
             "backstop_fee_is_spec_floor",
@@ -197,10 +201,11 @@ class TestHandComputedVectors(unittest.TestCase):
         quoted = rt.quote(
             amm.BASE_TO_QUOTE, verify.AMOUNT,
             input_vault_id="in-vault", output_vault_id="out-vault",
-            redeem_round=verify.priced_round(
-                verify.REDEEM_ROUND, "EUR", 8_425_146),
-            mint_round=verify.priced_round(
-                verify.MINT_ROUND, "USD", 9_100_000))
+            redeem_round=verify.REDEEM_ROUND,
+            mint_round=verify.MINT_ROUND, now=verify.NOW)
+        # The signed base rounds carry exactly the hand prices
+        # above; a public quote now validates signature, tier
+        # and freshness (audit P6) before pricing them.
         backstop = quoted.backstop
         self.assertEqual(backstop.redeem_user_sats, 11_869_231)
         self.assertEqual(backstop.redeem_fee_sats, 11_869)
@@ -212,6 +217,10 @@ class TestHandComputedVectors(unittest.TestCase):
         self.assertEqual(backstop.net_out_cents, 1_070_000)
         self.assertEqual(quoted.amm.net_out_cents, 1_079_548)
         self.assertEqual(quoted.chosen_route, router.ROUTE_AMM)
+        # Leftover counted (audit P6): floor(87,363 * 9,100,000
+        # / 1e8) = 7,950 cents, effective 1,077,950 < AMM net.
+        self.assertEqual(backstop.leftover_value_cents, 7_950)
+        self.assertEqual(backstop.effective_value_cents, 1_077_950)
 
 
 class TestMeasuredFindings(unittest.TestCase):
@@ -221,24 +230,32 @@ class TestMeasuredFindings(unittest.TestCase):
     oracles: if they change, the finding must be re-examined,
     not silently updated."""
 
-    def test_quote_judges_no_signature_or_freshness(self):
-        # A garbage signature and a zero signed_at price the
-        # identical backstop amounts: quoting reads the leg
-        # prices only, and the booking judge at execution is
-        # what refuses such a round.
+    def test_quote_refuses_forged_or_stale_round(self):
+        # Audit P6, inverted finding: a garbage signature and a
+        # zero signed_at no longer price a backstop. The public
+        # quote previews booking and refuses the leg by name,
+        # booking and burning nothing.
         rt = verify.make_router()
-        forged = verify.priced_round(verify.REDEEM_ROUND, "EUR",
-                                    8_425_146)
+        forged = dict(verify.REDEEM_ROUND)
         forged["signature"] = "00" * 64
         forged["signed_at"] = 0
+        before = rt.to_dict()
         quoted = rt.quote(
             amm.BASE_TO_QUOTE, verify.AMOUNT,
             input_vault_id="in-vault", output_vault_id="out-vault",
-            redeem_round=forged,
-            mint_round=verify.priced_round(
-                verify.MINT_ROUND, "USD", 9_100_000))
-        self.assertEqual(quoted.backstop.leftover_sats, 87_363)
-        self.assertEqual(quoted.backstop.net_out_cents, 1_070_000)
+            redeem_round=forged, mint_round=verify.MINT_ROUND,
+            now=verify.NOW)
+        self.assertIsNone(quoted.backstop)
+        self.assertIn("would not book", quoted.backstop_refusal)
+        self.assertEqual(rt.to_dict(), before)
+        # Without now, freshness cannot be judged: also refused.
+        quoted = rt.quote(
+            amm.BASE_TO_QUOTE, verify.AMOUNT,
+            input_vault_id="in-vault", output_vault_id="out-vault",
+            redeem_round=verify.REDEEM_ROUND,
+            mint_round=verify.MINT_ROUND)
+        self.assertIsNone(quoted.backstop)
+        self.assertIn("requires now", quoted.backstop_refusal)
 
     def test_minimum_cannot_promote_worse_route(self):
         # At the base cross the AMM nets 1,079,548 and the
@@ -260,15 +277,14 @@ class TestMeasuredFindings(unittest.TestCase):
             self.assertEqual(quoted.chosen_route, want,
                              f"min={minimum}")
 
-    def test_unknown_currency_reads_eur_price_field(self):
-        # _price_cents treats every non-USD currency as EUR.
-        # Only EUR/USD reach it through the pool, so this is
-        # unreachable in routing, recorded as measured.
-        self.assertEqual(
+    def test_unknown_currency_has_no_eur_fallback(self):
+        # Audit SOL-12.4, inverted finding: the price map is
+        # explicit; a currency with no named field in the round
+        # reads nothing, never the EUR field.
+        self.assertIsNone(
             router._price_cents(
                 "BRL", {"btc_eur_derived_cents": 123,
-                        "btc_usd_twap_cents": 456}),
-            123)
+                        "btc_usd_twap_cents": 456}))
 
 
 if __name__ == "__main__":

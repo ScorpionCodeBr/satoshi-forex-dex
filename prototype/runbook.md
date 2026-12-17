@@ -390,9 +390,9 @@ file.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
-cd prototype && cargo test --offline                  # 111 Rust #[test] fns counted in source (2026-12-17)
-python3 -m unittest discover -s tests                 # 848 tests counted from repo root (2026-12-17)
-python3 -m unittest discover -s oracle/tests          # 402 tests counted from repo root (2026-12-17)
+cd prototype && cargo test --offline                  # 113 Rust #[test] fns counted in source (2026-12-17)
+python3 -m unittest discover -s tests                 # 902 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s oracle/tests          # 410 tests counted from repo root (2026-12-17)
 ```
 
 Counts above were measured 2026-12-17: audit and simulate were run
@@ -408,17 +408,18 @@ root; the Rust count is `#[test]` functions in source (a
   outlier/discard rule, halt-on-divergence — under **two distinct
   FROST group keys** (normal 5-of-7, stress 6-of-7), each tier with
   its own CET grid and a fresh per-vault-event nonce DKG
-  (PHASE1_PLAN.md WP7). The stress tier is a booking rule, not yet an
-  L1 lock.
+  (PHASE1_PLAN.md WP7). Stress CETs are final at maturity,
+  normal at maturity+3,600 s (one-hour L1 priority window, not
+  absolute 6-of-7 enforcement).
 - AMM first pool SATEUR/SATUSD, hybrid design (owner decision
   2026-12-07; genesis A = 25, CL range 50 bps vol-scaled, fee split
   80/20/0, reserves 50/50 — DECISIONS.md §§8–9). SATBRL is the next
   currency (width frozen until the Signet prototype runs).
 - Decided since this runbook was drafted (DECISIONS.md §§1–20;
-  `spec/params.json`): rollup target Citrea (§1), BULL2 tradable per
-  currency (§2), oracle lag (§3), protocol roll fee 1 bp with
+  `spec/params.json`): rollup target Citrea (§1), BULL2 per currency and class,
+  tradability gated on the omnibus pool (§2 as amended by §21), oracle lag (§3), protocol roll fee 1 bp with
   50% insurance / 50% keeper split (§5), breaker swap pause (§10),
   re-centring cadence/keeper pay (§§11, 14–15), insurance
-  claim/draw rules (§§12–13, 16–19), PTAX midpoint (§20). Still open:
-  launch order of currencies, deployment/audit, L1 enforcement of
-  the stress tier, and any HP-economics redesign.
+  claim/draw rules (§§12–13, 16–19), PTAX midpoint (§20), audit economics (§§21-22, Phase 2,
+  disabled candidates). Still open: launch order, deployment/audit,
+  absolute L1 enforcement of the stress tier, omnibus/Tier-2 build.

@@ -24,8 +24,7 @@ stated as 1-of-N honesty (one honest signer and one honest
 watchtower prevent an *incorrect* peg-out); deposits need 6+
 confirmations and have a 200-block refund path; reported volume was
 150 BTC in the first six months. Sources:
-https://bitcoinrollups.io/news/citrea-reports-150-btc-in-clementine-bridge-volume-after-six-months.html ·
-https://github.com/chainwayxyz/clementine-cli
+https://bitcoinrollups.io/news/citrea-reports-150-btc-in-clementine-bridge-volume-after-six-months.html
 
 Speculation in the audit text, NOT fact:
 

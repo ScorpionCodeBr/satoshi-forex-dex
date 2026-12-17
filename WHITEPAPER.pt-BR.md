@@ -1755,11 +1755,21 @@ termos do cofre), sua própria grade disjunta de 301 pontos de CET e um
 **DKG de nonce novo por evento de cofre em cada nível** — tanto a
 chave do nível quanto o nonce do evento são compartilhados por limiar,
 ninguém detém nenhum dos dois (PHASE1_PLAN.md WP7). O nível é provado
-por qual chave fixada verifica. Limite honesto: o nível de estresse
-ainda é uma regra de registro, não uma trava em L1 — a grade normal
-continua gastável por cinco operadores em conluio; impor o nível de
-estresse em L1 é trabalho em aberto, não uma propriedade que este
-projeto já tenha.
+por qual chave fixada verifica. Locktimes assimétricos (auditoria de 2026-12-17):
+as CETs de estresse são finais no vencimento, as normais só no
+vencimento+3.600 s (vencimento+1 h, comprometido no sighash), de modo
+que o nível 6-de-7 tem uma janela de prioridade de uma hora em L1 e
+nenhum nível liquida antes do vencimento. O CSV relativo foi rejeitado
+com prova (não atrasa nada num cofre de ~1.008 blocos). Limite honesto:
+janela de prioridade, não imposição absoluta do 6-de-7 — o script não
+vê o estado do disjuntor, então depois da janela uma CET 5-de-7 volta
+a ser válida se nenhuma CET de estresse confirmou; a imposição absoluta
+é trabalho pós-v1.0. CET de piso: quando a parte do HP não cobre a taxa
+acordada mais 330 sats de dust, a saída do HP é omitida e o usuário
+recebe 2C menos o déficit da taxa (no passo 0, 2C menos no máximo a
+taxa acordada inteira), de modo que a CET de -50% é retransmissível;
+confirmado em regtest. Uma variante TRUC/Pay-to-Anchor paga pelo keeper
+foi medida e é opção, não o padrão.
 
 **Fixings diários vs o TWAP de 5 minutos (limite, declarado
 abertamente).** Para pares cuja perna de câmbio é um fixing diário de
@@ -1773,10 +1783,10 @@ centro do AMM pode estar defasado contra a taxa de câmbio verdadeira
 exatamente quando os mercados reabrem ou uma notícia quebra num fim de
 semana. "24/7" na §6 significa, portanto, que o local nunca fecha,
 **não** que todo par cote uma taxa de câmbio fresca às 3h de um
-domingo. A mitigação é uma proposta de projeto sob avaliação do
-conselho, não adotada: sobretaxa de fim de semana e faixa CL mais
-larga para pares de fixing diário da noite de sexta à noite de domingo
-UTC (veja §9, propostas). Até ser adotada e medida, o fluxo de fim de
+domingo. A mitigação existe só como sobretaxa de fim de semana opt-in na
+emulação (25-50 bp, sexta 21:30 a domingo 22:30 UTC, desligada por
+padrão; sem alargamento de faixa CL construído). Até ser adotada ao
+vivo e medida, o fluxo de fim de
 semana nesses pares é adversamente selecionado contra os LPs por
 construção.
 
@@ -1963,20 +1973,21 @@ declarado antecipadamente, nunca socializado entre moedas.
 
 Registro completo de riscos: [RISKS.md](RISKS.md).
 
-**Propostas sob avaliação do conselho — não adotadas.** As seguintes
-são registradas para que os limites acima não sejam lidos como
-resolvidos; nenhuma faz parte do projeto atual, e cada uma precisa de
-decisão do conselho com evidência de simulação/baseada em agentes
-antes da adoção: (i) funding dinâmico (com kink) do HP substituindo a
-banda fixa de estabilidade de 1–8%, liquidado a cada rolagem semanal;
-(ii) um pool omnibus de HP emitindo BULL2 contra cofres agrupados, de
-modo que o pool — não um vendedor de token desacoplado — financie os
-aportes; (iii) uma tranche subordinada de seguro absorvendo gaps além
-de −50%; (iv) rolagens L1 em lote/delegadas para detentores passivos
-não precisarem co-assinar semanalmente; (v) sobretaxa de fim de semana
-e faixa CL mais larga para pares de fixing diário. Até um registro de
-decisão adotar uma delas, os limites honestos das §§4.4, 5, 6 e 7
-valem como escritos.
+**Resultado do conselho (2026-12-17, DECISIONS.md seções 21-22).** As
+propostas antes listadas aqui foram julgadas com evidência baseada em
+agentes e aritmética racional exata: funding do HP com kink e teto
+(3% até teto duro de 12%, a cunhagem pausa além dele), uma classe de
+cofre 1,5x, uma taxa de divergência anti-TWAP e a negociabilidade do
+BULL2 condicionada ao pool omnibus de HP foram adotados como parâmetros
+da Fase 2, com código candidato desligado por padrão; tranche
+subordinada em BTC, funding sem teto de 30-50%, termo de taxa por
+volatilidade e precificação pelo pior entre spot e TWAP foram
+rejeitados com números; rolagens em lote/delegadas e SATX fungível de
+Nível 2 continuam não construídos (decisão do dono pendente), e a
+sobretaxa de fim de semana existe só como opt-in na emulação. Nada aqui
+está vivo, prova solvência ou autoriza mainnet; os limites honestos
+das seções 4.4, 5, 6 e 7 valem até as construções existirem e serem
+medidas.
 
 ## 10. Roteiro (proposto)
 

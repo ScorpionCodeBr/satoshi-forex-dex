@@ -1647,10 +1647,20 @@ therefore has its **own FROST group key** (normal 5-of-7, stress
 grid, and a **fresh per-vault-event nonce DKG per tier** — both the
 tier key and the event nonce are threshold-shared, so nobody holds
 either (PHASE1_PLAN.md WP7). The tier is proven by which pinned key
-verifies. Honest limit: the stress tier is still a booking rule, not
-an L1 lock — the normal grid remains spendable by five colluding
-operators; enforcing the stress tier in L1 is open work, not a
-property this design already has.
+verifies. Asymmetric locktimes (2026-12-17 audit): stress CETs are
+final at maturity, normal CETs only at maturity+3,600 s (maturity+1 h,
+sighash-committed), so the 6-of-7 tier has a one-hour priority window
+on L1 and neither tier settles before maturity. Relative CSV was
+rejected with proof (it delays nothing on a ~1,008-block vault).
+Honest limit: a priority window, not absolute 6-of-7 enforcement —
+script cannot see breaker state, so after the window a 5-of-7 CET is
+valid again if no stress CET confirmed; absolute enforcement is
+post-v1.0 work. Floor CET: when the HP share cannot cover the agreed
+fee plus 330-sat dust, the HP output is omitted and the user receives
+2C minus the fee shortfall (at step 0, 2C minus at most the whole
+agreed fee), so the -50% CET is relayable; regtest-confirmed. A
+TRUC/Pay-to-Anchor keeper-paid variant was measured and is an option,
+not the default.
 
 **Daily fixings vs the 5-minute TWAP (limit, stated plainly).** For
 pairs whose FX leg is a daily central-bank fixing (GBP, CHF, AUD,
@@ -1662,10 +1672,9 @@ weekend. The BTC leg still moves, so the cross moves — but the FX leg
 does not, and the AMM centre can be stale against the true FX rate
 exactly when markets reopen or news breaks on a weekend. "24/7" in
 §6 therefore means the venue never closes, **not** that every pair
-quotes a fresh FX rate at 3 a.m. on a Sunday. Mitigation is a design
-proposal under council evaluation, not adopted: a weekend surcharge
-and wider CL range for daily-fixing pairs from Friday evening to
-Sunday evening UTC (see §9, proposals). Until adopted and measured,
+quotes a fresh FX rate at 3 a.m. on a Sunday. Mitigation exists only as an opt-in weekend surcharge in emulation
+(25-50 bp, Friday 21:30 to Sunday 22:30 UTC, off by default; no CL
+widening built). Until adopted live and measured,
 weekend flow on those pairs is adversely selected against LPs by
 construction.
 
@@ -1844,18 +1853,20 @@ transparent, stated in advance, never socialized across currencies.
 
 Full risk register: [RISKS.md](RISKS.md).
 
-**Proposals under council evaluation — not adopted.** The following
-are recorded so the limits above are not read as solved; none is part
-of the current design, and each needs a council decision with
-simulation/agent-based evidence before adoption: (i) dynamic
-(kinked) HP funding replacing the fixed 1–8% stability band, settled
-at each weekly roll; (ii) an omnibus HP pool issuing BULL2 against
-pooled vaults, so the pool — not a decoupled token seller — funds
-top-ups; (iii) a subordinated insurance tranche absorbing gaps beyond
-−50%; (iv) batched/delegated L1 rolls so passive holders need not
-co-sign weekly; (v) a weekend surcharge and wider CL range for
-daily-fixing pairs. Until a decision record adopts one, the honest
-limits in §§4.4, 5, 6 and 7 stand as written.
+**Council outcome (2026-12-17, DECISIONS.md sections 21-22).** The
+proposals formerly listed here were judged on agent-based and
+exact-rational evidence: capped kinked HP funding (3% to a 12% hard
+cap, mint pauses beyond it), a 1.5x vault class, an anti-TWAP
+divergence fee, and BULL2 tradability gated on the omnibus HP pool
+were adopted as Phase 2 parameters with candidate code disabled by
+default; a BTC-denominated subordinated tranche, uncapped 30-50%
+funding, a volatility fee term and worst-of-spot-and-TWAP pricing were
+rejected with numbers; batched/delegated rolls and fungible Tier-2
+SATX remain unbuilt (owner decision pending), and the weekend
+surcharge exists only opt-in in emulation. Nothing here is live,
+proves solvency, or authorises mainnet; the honest limits in
+sections 4.4, 5, 6 and 7 stand until the builds exist and are
+measured.
 
 ## 10. Roadmap (proposed)
 

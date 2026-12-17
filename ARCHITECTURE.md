@@ -21,7 +21,7 @@ DLC Vaults — Bitcoin L1, one vault family per currency X
 ZK Rollup (EVM-equivalent; decided Phase 2 target: Citrea,
   DECISIONS.md §1 — rollup-agnostic interface kept)
   - SATX mint / redeem / rollover engine (immutable, per currency)
-  - BULL2 tradable token, one per currency (DECISIONS.md §2; Phase 2)
+  - BULL2 one per currency and class, tradability gated on the omnibus HP pool (DECISIONS.md §2 as amended by §21; Phase 2)
   - Per-currency insurance fund accounting
   - Forex DEX: AMM pools (SATX/SATY) + mint/redeem router
    |
@@ -52,9 +52,13 @@ Identical to the SATD vault, parameterized by currency X:
   keys**: normal 5-of-7 and stress 6-of-7 (BTC moves >20% in 1 hour),
   each tier with its own disjoint CET grid and a fresh per-vault-event
   nonce DKG — one key cannot prove signer count, and a FROST aggregate
-  cannot complete a pre-signed CET (PHASE1_PLAN.md WP7). The stress
-  tier is a booking rule, not yet an L1 lock: the normal grid remains
-  spendable by five colluding operators (honest limit).
+  cannot complete a pre-signed CET (PHASE1_PLAN.md WP7). Asymmetric
+  absolute locktimes (2026-12-17): stress CETs final at maturity,
+  normal CETs at maturity+3,600 s — a one-hour L1 priority window for
+  6-of-7, not absolute enforcement (after the window 5-of-7 is valid
+  again if no stress CET confirmed; absolute enforcement post-v1.0).
+  Floor CET: dust HP output omitted, user gets 2C minus the fee
+  shortfall, relayable and regtest-confirmed.
 - **BTC/USD:** median of Binance, Coinbase, Kraken, Bitstamp spot.
 - **BTC/X (liquid X):** direct BTC/X spot from the same set plus a
   local exchange where the pair is liquid.

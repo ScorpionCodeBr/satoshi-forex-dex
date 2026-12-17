@@ -122,8 +122,8 @@ def main():
         ("forwards band", "[0.5x, 2.0x]", "[0,5x, 2,0x]"),
         ("weekly co-sign", "co-signature every 7 days",
          "co-assinatura do lado do usuário a cada 7 dias"),
-        ("proposals not adopted", "Proposals under council evaluation — not adopted",
-         "Propostas sob avaliação do conselho — não adotadas"),
+        ("council outcome 21-22", "Council outcome (2026-12-17, DECISIONS.md sections 21-22)",
+         "Resultado do conselho (2026-12-17, DECISIONS.md seções 21-22)"),
     ]
     for label, en_needle, pt_needle in pairs:
         check(f"params value in WHITEPAPER.md: {label}", en_needle in wp,

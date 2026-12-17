@@ -92,6 +92,17 @@ verify against a single vault grid.
   with the vault lifecycle on the rollup; no BULL2 exists without
   a corresponding funded hedge leg.
 
+**Amendment (2026-12-17, section 21; original text above kept).**
+BULL2 tradability is gated on the omnibus HP pool: the token is a
+pool NAV share, the pool holds the DLC keys and pays top-ups, and
+redemption is queued at least one roll cycle at post-roll NAV. Until
+that pool exists, BULL2 is non-tradable accounting, or transfers only
+by novation at a roll boundary with the buyer posting the lock. The
+original constraint above -- token transfer while the HP of record
+keeps the top-up obligation -- must not ship: it pays the seller
+exactly the top-up due (60 per 100 at the -30% trigger) to default.
+Per-currency issuance is further split per leverage class (section 21).
+
 ## 3. Oracle lag: 15-minute TWAP in stress hours
 
 **Decision.** For Phase 2, the attested price uses the 1-hour TWAP
@@ -2725,3 +2736,146 @@ https://www.normasbrasil.com.br/norma/resolucao-45-2020_404869.html
 (consulted 2026-12-17). Section 3.5's July 2026 average
 buy/sell gap (0.012%) is the whitepaper's researched
 figure, reused here, not re-measured.
+
+## 21. Audit economics council: capped kinked funding, 1.5x class, no BTC tranche, divergence fee, BULL2 gated on omnibus pool
+
+Decided 2026-12-17 by the adversarial economics council
+(proponent / adversary / market / holder seats) on the evidence of
+`scripts/abm_stress_sim.py` (TASK-16; Merton jump-diffusion, seeds
+20261217/20261218, 2,000 paths/scenario; record:
+`docs/council-2026-12-17-audit-economics.md`). Phase 2 parameters;
+nothing here authorises mainnet or changes live Phase-1 economics.
+Candidate code is disabled by default in
+`prototype/funding_curve.py`.
+
+**Decision.** (1) The stability fee becomes a kinked funding curve
+on HP-liquidity utilisation, charged on notional, split floor-20%
+insurance fund / remainder HP, settled weekly at each roll: 3% APY
+up to 80% utilisation, linear to a hard cap of 12% at 100%; excess
+demand pauses minting instead of raising the fee. The audit's
+30–50% segment is rejected: at 30% funding the holder pays
+30.5%/yr and the bear-scenario HP still loses 58 per 100 notional
+in mean (breakeven funding 102.8%); no holder-tolerable fee makes
+a 2x long whole in a bear year, so quantity adjusts, not price
+without bound. Utilisation is authenticated, bonded HP capacity
+per currency and leverage class, never caller-asserted.
+(2) A 1.5x vault class (HP lock 200% of notional, floor −66.7%)
+is added, default for new/thin currencies and whenever fund
+coverage is below 2.5% of supply; 2x remains for mature currencies
+with fund at target. In simulation the 1.5x class takes bear ruin
+0.85% → 0.00%, bear fund draws 0.80% → 0.00%, and gap residual to
+zero through −65% (2x: 27.8 per 100 supply), at the cost of double
+HP lock and halved funding yield on lock. BULL2 is per currency
+and class. (3) No BTC-denominated subordinated insurance tranche:
+covering a −60% gap residual requires pre-funding 43.8% of supply
+in the asset that gaps, paid 1.14% at 10x churn from the
+unallocated mint/redeem half — insurance nobody will sell at that
+price. Tail cover is the 1.5x class, the 5% fund (which covers a
+2x gap only to ≈−51.5%), and the stated pro-rata haircut beyond.
+Per-currency funds do not isolate BTC-gap risk and the docs must
+stop implying they do. (4) A divergence fee on mint/redeem claws
+back oracle-vs-spot divergence beyond 100 bp (slope 100%, cap
+2,000 bp, proceeds to the insurance fund, symmetric), with mint
+paused while divergence exceeds 10%: arbitrageur net in a −30%
+crash hour falls 17.55 → 0.90 per 100 minted, expected honest-user
+cost 0.001% at 60% BTC vol. The divergence input is authenticated
+oracle data. (5) BULL2 tradability is gated on the omnibus HP pool
+(token = pool NAV share, pool holds DLC keys and pays top-ups,
+redemption queued ≥1 roll cycle at post-roll NAV); until the pool
+exists BULL2 is non-tradable accounting or transfers only by
+novation at a roll boundary with the buyer posting the lock. A
+tradable claim whose top-up obligation stays with the seller pays
+the seller exactly the top-up due (60 per 100 at the −30% trigger)
+to default, and must not ship.
+
+**Limits of this evidence.** Daily steps; HP re-enters after ruin
+and funding is paid on constant notional (funding income in ruin
+paths is an upper bound); utilisation elasticity, churn, volume
+and jump parameters are declared scenarios, not measurements; LVR
+is the §8 upper-bound anchor scaled, not a simulated pool; no
+demand elasticity, FX-leg, oracle-failure, L1-fee or tax modelling.
+The simulator prices mechanisms under stated assumptions; it does
+not prove solvency, demand, or that HP/LP capital shows up.
+
+**Reopening gates.** Measured utilisation, churn and centre lag
+from genesis; HP capacity response at the 12% cap; fund coverage
+trajectory vs the 2.5% class-switch threshold; any gap event or
+divergence-fee activation in production. The tranche question
+reopens only with a non-BTC collateral design answering custody.
+
+**Integrator correction (2026-12-17).** The ABM record's fund income
+of 1.86/yr per 100 supply omits the decided 20% of the unallocated
+mint/redeem half (0.10/yr at 10x churn). Decided income is **1.96/yr**
+per 100 (0.60 stability + 0.60 mint/redeem + 0.50 swap + 0.26 roll).
+The ABM runs at 1.86 were therefore conservative and are not rerun
+or relabelled; see section 22, where the modified split's 1.86/yr is
+a different, honestly derived figure.
+
+## 22. SOL economics council: cap stands, no volatility fee, M8 over worst-of, capped SATX forwards, oracle slice from genesis
+
+Decided 2026-12-17 by the adversarial economics council (proponent /
+adversary / market / holder seats) verifying SOL-01/02/05/06/13 of the
+formal-solutions audit in exact rational arithmetic
+(`prototype/sol_economics.py`, `prototype/forwards_satx.py`, 21 tests,
+both disabled by default; record:
+`docs/council-2026-12-17-sol-economics.md`). Phase 2 parameters;
+nothing here authorises mainnet or changes live economics.
+
+**Decision.** (1) The 12% funding cap stands and SOL-01's
+`rmax >= 35%` and kappa1 sigma^2 fee term are rejected. The audit's
+kappa1 under-compensates volatility drag by a factor k on the decided
+notional base; corrected, the volatility term alone is 45% (k=1) /
+33.75% (k=2) at 60% BTC volatility and busts the cap in every class
+even at 40%. Full drag compensation only closes at prices no holder
+pays, realised-volatility indexing is lagged and procyclical, and the
+utilisation kink already prices stress. The docs must state the HP is
+not compensated for volatility drag. The k return identity
+`(1+1/k)(P1/P0-1)` is exact only above the floor `P0/(1+k)`; below it
+the holder takes the shortfall. An issuance discount delta (issuer
+(1+delta)C, HP (k-delta)C, collateral unchanged) is a Phase-2
+candidate only while mint is paused at the cap, by competitive bids,
+hard-capped and time-boxed. (2) Worst-of-spot-and-TWAP is rejected as
+the default price: its arbitrage proof is exact, but it charges every
+honest operation the full divergence (~14.8 bp expected at 60% vol,
+against the decided M8 threshold fee's 0.001%) to buy the last 0.90
+per 100 in the tail. M8 stands. Commit-and-settle is adopted modified
+(irrevocable burn at commit, authenticated future TWAP, bias
+disclosed): the audit's zero-expected-value claim is false, with an
+exact martingale counterexample at 14/15 of face. The real peg band
+(fees + divergence + fixed costs/size + capital x time) replaces the
+theoretical 0.20% in the docs, as a cost identity, not a guarantee.
+(3) SATX collar forwards are adopted modified as a disabled new module,
+the live BTC forward untouched: |payoff| <= delta*N*K exactly, no
+margin calls, no re-strike — and a hard cap beyond +-delta, 60% of
+notional locked in total at delta=30%, collateral in the protocol's
+own BTC-backed token (wrong-way risk, stability bleed), explicit
+premium, CIP on effective SATX rates rather than fiat rates. A capped
+forward, never the section 4.4 guarantee; delta per pair. (4) A minimum
+L1 vault size binds at inception only, with grandfathering, from
+declared fee/price percentiles and measured transaction sizes: the
+audit's US$ 104,000 reproduces only at its own criticised stale BTC
+price (US$ 196,714 at US$ 90,000, 20 sat/vB, 524 vB, 0.25%/yr), and no
+single dollar figure may be printed without price, fee rate and date.
+The roll-fee sliding window is adopted with its exact statement: at
+most 52 charges in any semi-open 365-day window (53 in a closed
+interval), 1 bp of then-current collateral each, fee block never a
+roll block. (5) Stratified immutability is adopted (immutable core and
+fee routing, no admin keys, PoolV2 migration; oracle recipient registry
+mutable by quorum, core bugs fixable only by migration — stated, not
+hidden). Mint/redeem fees route 50% fund / 25% LP / 25% oracles from
+genesis, not SOL-13's 50/30/20: as written SOL-13 zeroes the LP's
+0.40/yr per 100 supply and funds an undefined HP reserve, halving LP
+margin; the modified split costs the fund the same ~1.6 months to
+target (1.96 -> 1.86/yr per 100 at ABM volumes; the ABM's 1.86 omitted
+a decided 0.10) and gives oracles 0.25% of supply at 10x churn — routing
+bought cheaply now, not a claim operators are paid at launch scale.
+Swap fees: 80/20 LP/fund, hysteresis to 90/5/5 LP/oracles/fund at
+>= 500 bp sats coverage, back below 400 bp; hysteresis reduces chatter,
+it does not eliminate oscillation, and the BTC-held fund keeps
+maintenance income.
+
+**Reopening gates.** Measured HP capacity at the 12% cap and mint-pause
+frequency (delta parameters); measured roll transaction composite and
+fee percentiles (Mmin); per-pair FX tails (collar delta); churn, supply
+and operator costs against the oracle slice; any hysteresis crossing in
+production.

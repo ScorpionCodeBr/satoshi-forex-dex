@@ -873,18 +873,19 @@ if __name__ == "__main__":
         assert abs(r["hp_return"] - hp_ret) < 0.001, r
 
     print("\n-- Cost comparison at the December 2026 rate (USD/JPY 160.65) --")
-    bank_net_jpy = 10_000 * (USD_JPY_DEC2026 - 1.00) - 1_500
+    # Quoted board TTB 159.40 (2026-12-17 audit D6), not design mid 160.65 - 1.00
+    bank_net_jpy = 10_000 * 159.40 - 1_500
     amm_net_jpy = amm_swap(10_000, USD_JPY_DEC2026)[1]
     vault_net_jpy = vault_swap(10_000, USD_JPY_DEC2026)[1]
-    print(f"  Bank (TTB 159.65 + JPY 1,500 receiving fee): net {bank_net_jpy:,.2f} JPY")
+    print(f"  Bank (TTB 159.40 + JPY 1,500 receiving fee): net {bank_net_jpy:,.2f} JPY")
     print(f"  SFD AMM (0.05%):            net {amm_net_jpy:,.2f} JPY")
     print(f"  SFD vault (0.20%):          net {vault_net_jpy:,.2f} JPY")
     print(f"  Saving, AMM vs bank: +{amm_net_jpy-bank_net_jpy:,.2f} JPY "
           f"(about US$ {(amm_net_jpy-bank_net_jpy)/USD_JPY_DEC2026:,.2f})")
-    assert abs(bank_net_jpy - 1_595_000.00) < 0.01
+    assert abs(bank_net_jpy - 1_592_500.00) < 0.01
     assert abs(amm_net_jpy - 1_605_696.75) < 0.01
     assert abs(vault_net_jpy - 1_603_288.61) < 0.01
-    assert abs(amm_net_jpy - bank_net_jpy - 10_696.75) < 0.01
+    assert abs(amm_net_jpy - bank_net_jpy - 13_196.75) < 0.01
 
     print("\n-- EUR/JPY cross at December 2026 rates --")
     gross, net = amm_swap(10_000, EUR_JPY_DEC2026)
