@@ -12,6 +12,26 @@
 //!   regtest_cet payout-address <user|hp>
 //!   regtest_cet roll <cet_txid> <cet_fee_sats> <topup_txid> <topup_vout> <topup_sats>
 //!   regtest_cet roll-withdraw <cet_txid> <cet_fee_sats>
+//!   regtest_cet terms-info <usd|eur> <step>
+//!   regtest_cet tier-cet-external <usd|eur> <normal|stress> <funding_txid>
+//!       <vout> <step> <fee_sats> <event_id> <announced_at>
+//!       <normal_oracle_hex> <normal_nonce_hex> <stress_oracle_hex>
+//!       <stress_nonce_hex> [raw-adapt]   (attestation secret hex on stdin)
+//!
+//! `tier-cet-external` is the v1.0 slice A9 bridge: the four pinned
+//! points come from the real threshold DKGs in
+//! `prototype/oracle/threshold_dlc.py` (no test tier secret exists on
+//! this side, and none is needed -- pre-signing needs only public
+//! points) and the stdin line is the attestation secret aggregated
+//! from actual 5-of-7 / 6-of-7 shares. That secret is public by
+//! design once revealed; it still travels on stdin, never argv, so
+//! the rehearsal does not normalise secrets in process lists. Both
+//! tier grids are pre-signed and run through the secret-free
+//! receiving gate before the CET is completed, and the completed CET
+//! through `verify_completed_oracle_set_cet`. `raw-adapt` exists
+//! only for the negative control: it adapts directly, bypassing
+//! `complete_oracle_set_cet`'s guard, so consensus itself -- not our
+//! code -- must reject e.g. a cross-tier secret.
 //!
 //! `roll` is the WP6 manual roll of the SATEUR vault at the -30%
 //! early-roll trigger (grid step 40): it spends both CET payout
@@ -34,8 +54,8 @@ use sfd_vault::{
     complete_oracle_set_cet, complete_signed_refund, funding_address, funding_txout,
     oracle_attestation_secret, payout_script_pubkey, presign_all_cets, presign_oracle_set_cets,
     roll_top_up_sats, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx,
-    verify_signed_roll_withdraw, Currency, FundingInput, OracleSet, OracleTier, TierAnnouncement,
-    VaultTerms,
+    verify_completed_oracle_set_cet, verify_presigned_oracle_set_cets, verify_signed_roll_withdraw,
+    Currency, FundingInput, OracleSet, OracleTier, TierAnnouncement, VaultTerms,
 };
 use std::str::FromStr;
 
@@ -81,6 +101,21 @@ fn terms(currency: &str) -> VaultTerms {
         1_700_000_000,
     )
     .expect("prototype terms valid")
+}
+
+fn hex_bytes<const N: usize>(text: &str, what: &str) -> [u8; N] {
+    let text = text.trim();
+    assert_eq!(text.len(), 2 * N, "{what} must be {N} bytes hex");
+    let mut out = [0u8; N];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16)
+            .unwrap_or_else(|_| panic!("{what} is not hex"));
+    }
+    out
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn main() {
@@ -360,6 +395,116 @@ fn main() {
             println!("locktime={}", tx.lock_time.to_consensus_u32());
             println!("user_output_sats={}", tx.output[0].value.to_sat());
             println!("outputs={}", tx.output.len());
+        }
+
+        "terms-info" => {
+            // Public terms a threshold driver needs before its DKGs:
+            // the vault the announcements must pin and one grid row.
+            let t = terms(&args[1]);
+            let step: u32 = args[2].parse().expect("step");
+            let payout = cet_payout(&t, step).expect("step in grid");
+            println!("vault_id={}", to_hex(&t.vault_id));
+            println!("created_at={}", t.created_at);
+            println!("maturity={}", t.maturity);
+            println!("collateral_sats={}", t.collateral_sats);
+            println!("total_sats={}", t.total_sats());
+            println!("p0_cents={}", t.p0_cents);
+            println!("mint_cents={}", t.mint_cents);
+            println!("step={}", payout.step);
+            println!("price_bps={}", payout.price_bps);
+            println!("price_cents={}", payout.price_cents);
+            println!("user_sats={}", payout.user_sats);
+            println!("hp_sats={}", payout.hp_sats);
+        }
+        "tier-cet-external" => {
+            let t = terms(&args[1]);
+            let tier = match args[2].as_str() {
+                "normal" => OracleTier::Normal,
+                "stress" => OracleTier::Stress,
+                other => panic!("unknown tier {other}"),
+            };
+            let outpoint = OutPoint {
+                txid: Txid::from_str(&args[3]).expect("txid"),
+                vout: args[4].parse().expect("vout"),
+            };
+            let step: u32 = args[5].parse().expect("step");
+            let fee: u64 = args[6].parse().expect("fee");
+            let announced_at: u64 = args[8].parse().expect("announced_at");
+            let raw_adapt = match args.get(13).map(|a| a.as_str()) {
+                None => false,
+                Some("raw-adapt") => true,
+                Some(other) => panic!("unknown mode {other}"),
+            };
+            let set = OracleSet::new(
+                args[7].clone(),
+                t.vault_id,
+                t.currency,
+                t.maturity,
+                announced_at,
+                TierAnnouncement {
+                    tier: OracleTier::Normal,
+                    oracle_pubkey: hex_bytes(&args[9], "normal oracle key"),
+                    nonce_pubkey: hex_bytes(&args[10], "normal nonce key"),
+                },
+                TierAnnouncement {
+                    tier: OracleTier::Stress,
+                    oracle_pubkey: hex_bytes(&args[11], "stress oracle key"),
+                    nonce_pubkey: hex_bytes(&args[12], "stress nonce key"),
+                },
+            )
+            .expect("external oracle set valid");
+            let mut secret_line = String::new();
+            std::io::stdin()
+                .read_line(&mut secret_line)
+                .expect("attestation secret on stdin");
+            let revealed: [u8; 32] = hex_bytes(&secret_line, "attestation secret");
+            let internal = aggregate_internal_key(&user_pk, &hp_pk).expect("aggregate");
+            let funding = funding_txout(&t, &internal).expect("funding txout");
+            let (normal, stress) = presign_oracle_set_cets(
+                &user_sk, &hp_sk, &set, &t, outpoint, &funding, fee, [0x11; 32], [0x22; 32],
+            )
+            .expect("presign tier grids under external points");
+            // Receiving gate, no secrets: both grids disjoint, each
+            // CET encrypted under its own tier's announced point.
+            verify_presigned_oracle_set_cets(&normal, &stress, &set, &t, outpoint, &funding, fee)
+                .expect("secret-free presigned-grid verification");
+            let grid = match tier {
+                OracleTier::Normal => &normal,
+                OracleTier::Stress => &stress,
+            };
+            let target = &grid[step as usize];
+            let tx = if raw_adapt {
+                let adapted = adapt_cet_signature_bytes(&target.adaptor_sig, &revealed)
+                    .expect("raw adapt (negative control only)");
+                let mut tx = target.tx.clone();
+                tx.input[0].witness =
+                    bitcoin::Witness::from_slice(&[secp256k1::schnorr::Signature::from(
+                        adapted.compact(),
+                    )
+                    .to_byte_array()]);
+                tx
+            } else {
+                let tx = complete_oracle_set_cet(
+                    target, &set, tier, &t, outpoint, &funding, fee, &revealed,
+                )
+                .expect("complete tier CET from threshold attestation");
+                verify_completed_oracle_set_cet(&tx, &set, tier, &t, step, outpoint, &funding, fee)
+                    .expect("secret-free completed-CET verification");
+                tx
+            };
+            println!("tx_hex={}", serialize_hex(&tx));
+            println!("oracle_set_id={}", set.oracle_set_id_hex());
+            println!("adaptor_point={}", to_hex(&target.adaptor_point));
+            println!("locktime={}", tx.lock_time.to_consensus_u32());
+            println!("user_sats={}", target.payout.user_sats);
+            println!("hp_sats={}", target.payout.hp_sats);
+            println!("user_output_sats={}", tx.output[0].value.to_sat());
+            println!(
+                "hp_output_sats={}",
+                tx.output.get(1).map(|o| o.value.to_sat()).unwrap_or(0)
+            );
+            println!("outputs={}", tx.output.len());
+            println!("fee_sats={}", target.fee_sats);
         }
         other => panic!("unknown command {other}"),
     }
