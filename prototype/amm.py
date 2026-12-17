@@ -357,6 +357,14 @@ GENESIS_PREV_HASH = "0" * 64
 _ENTRY_DOMAIN = b"sfd-amm-v1\n"
 
 SWAP_FEE_BPS = 5  # 0.05%, whitepaper section 4.2
+SS_GENESIS_MAX_IMBALANCE_BPS = 100  # G6 cross-leg guard
+
+def weekend_window(now):
+    """[Fri 21:30, Sun 22:30) UTC (TASK-10/M3)."""
+    day, secs = divmod(now, 86400)
+    weekday = (day + 3) % 7  # Mon=0; 1970-01-01 Thu
+    return (weekday == 4 and secs >= 21*3600+1800) or weekday == 5 \
+        or (weekday == 6 and secs < 22*3600+1800)
 
 # Genesis defaults and fee split, decided by the council on
 # 2026-12-16 and revised the same day (DECISIONS.md
@@ -608,8 +616,10 @@ _CLAIM_RECENTRE_KEEPER_FEES_FIELDS = {
     "seq", "prev_hash", "kind", "keeper_id",
     "base_payout_cents", "quote_payout_cents",
     "fee_base_cents", "fee_quote_cents", "entry_hash"}
-_FIELDS = {"genesis": (_GENESIS_FIELDS, _LEGACY_GENESIS_FIELDS),
-           "swap": (_SWAP_FIELDS,),
+_FIELDS = {"genesis": (_GENESIS_FIELDS, _LEGACY_GENESIS_FIELDS,
+                       _GENESIS_FIELDS | {"daily_fixing_pair",
+                                          "weekend_surcharge_bps"}),
+           "swap": (_SWAP_FIELDS, _SWAP_FIELDS | {"now", "fee_bps"}),
            "recentre": (_RECENTRE_FIELDS,
                         _LEGACY_RECENTRE_FIELDS),
            "deposit": (_DEPOSIT_FIELDS,),
@@ -653,6 +663,8 @@ class SwapQuote:
     net_out_cents: int
     journal_seq: int | None = None
     entry: dict | None = None
+    now: int | None = None
+    fee_bps: int = SWAP_FEE_BPS
 
 
 def _canonical(obj):
@@ -697,7 +709,9 @@ class HybridAmm:
                  recentre_keeper_carve_percent=
                  GENESIS_RECENTRE_KEEPER_CARVE_PERCENT,
                  recentre_keeper_bounty_cap_quote_cents=
-                 GENESIS_RECENTRE_KEEPER_BOUNTY_CAP_QUOTE_CENTS):
+                 GENESIS_RECENTRE_KEEPER_BOUNTY_CAP_QUOTE_CENTS,
+                 daily_fixing_pair=False,
+                 weekend_surcharge_bps=0):
         # Keeper carve terms (DECISIONS.md section 14):
         # both None is the legacy genesis -- no terms
         # journaled, carve 0 forever for that pool, the
@@ -765,6 +779,22 @@ class HybridAmm:
                 or genesis_lp_holder != genesis_lp_holder.strip()):
             raise AmmError(
                 "genesis_lp_holder is not None or a non-empty string")
+        if not isinstance(daily_fixing_pair, bool) \
+                or not _is_int(weekend_surcharge_bps) \
+                or weekend_surcharge_bps not in (0,) + tuple(range(25, 51)) \
+                or (weekend_surcharge_bps and not daily_fixing_pair):
+            raise AmmError("weekend_surcharge_bps must be 0 or 25-50 "
+                           "on a daily-fixing pair")
+        # G6: SS genesis near oracle balance; the measured
+        # 262,344-cent cross-leg round trip needed 40M/10M SS.
+        bv = ss_base_cents * oracle_rate_num
+        qv = ss_quote_cents * oracle_rate_den
+        if abs(bv - qv) * 10_000 > SS_GENESIS_MAX_IMBALANCE_BPS * max(bv, qv):
+            raise AmmError("stableswap genesis reserves are over "
+                           "100 bps from oracle balance; cross-leg "
+                           "arbitrage genesis refused (G6)")
+        self._daily_fixing_pair = daily_fixing_pair
+        self._weekend_surcharge_bps = weekend_surcharge_bps
         self._base_currency = base_currency
         self._quote_currency = quote_currency
         self._rate_num = oracle_rate_num
@@ -839,6 +869,9 @@ class HybridAmm:
                     self._keeper_carve_percent,
                 "recentre_keeper_bounty_cap_quote_cents":
                     self._keeper_bounty_cap_quote_cents})
+        if daily_fixing_pair or weekend_surcharge_bps:
+            genesis.update(daily_fixing_pair=daily_fixing_pair,
+                           weekend_surcharge_bps=weekend_surcharge_bps)
         self._append(genesis)
 
     # -- accessors ---------------------------------------------------
@@ -1127,13 +1160,14 @@ class HybridAmm:
     # -- quoting -------------------------------------------------------
 
     def quote(self, direction, amount_in_cents, *,
-              min_amount_out_cents=0):
+              min_amount_out_cents=0, now=None):
         """Price a swap in full, mutating nothing. Raises
         AmmError exactly where swap() would refuse."""
         return self._quote(direction, amount_in_cents,
-                           min_amount_out_cents)
+                           min_amount_out_cents, now=now)
 
-    def _quote(self, direction, amount_in_cents, min_amount_out_cents):
+    def _quote(self, direction, amount_in_cents, min_amount_out_cents,
+               now=None):
         if direction not in _DIRECTIONS:
             raise AmmError(
                 f"direction {direction!r} is not one of {_DIRECTIONS}")
@@ -1153,7 +1187,13 @@ class HybridAmm:
                     f"{leg} leg would take {leg_in} cents and pay "
                     "zero; refusing the dust swap whole")
         gross = cl_out + ss_out
-        fee = gross * SWAP_FEE_BPS // 10_000
+        fee_bps = SWAP_FEE_BPS
+        if self._weekend_surcharge_bps:
+            if not _is_int(now) or now < 0:
+                raise AmmError("weekend-surcharge pool requires now")
+            if weekend_window(now):
+                fee_bps += self._weekend_surcharge_bps
+        fee = gross * fee_bps // 10_000
         net = gross - fee
         if net < min_amount_out_cents:
             raise AmmError(
@@ -1168,7 +1208,7 @@ class HybridAmm:
             amount_in_cents=amount_in_cents, cl_in_cents=cl_in,
             cl_out_cents=cl_out, ss_in_cents=ss_in,
             ss_out_cents=ss_out, gross_out_cents=gross,
-            fee_cents=fee, net_out_cents=net)
+            fee_cents=fee, net_out_cents=net, now=now, fee_bps=fee_bps)
 
     def _value_scaled(self, base_cents, quote_cents):
         """Exact value in quote cents times rate_den:
@@ -1331,11 +1371,11 @@ class HybridAmm:
     # -- transitions ---------------------------------------------------
 
     def swap(self, direction, amount_in_cents, *,
-             min_amount_out_cents=0):
+             min_amount_out_cents=0, now=None):
         """Apply a swap atomically or refuse it whole. Returns
         the SwapQuote with its journal seq and entry."""
         priced = self._quote(direction, amount_in_cents,
-                             min_amount_out_cents)
+                             min_amount_out_cents, now=now)
         entry = self._apply_swap(priced, min_amount_out_cents)
         return SwapQuote(
             **{**priced.__dict__, "journal_seq": entry["seq"],
@@ -1373,7 +1413,7 @@ class HybridAmm:
             self._lp_fee_per_share[out_idx] += \
                 lp_increment * LP_FEE_PER_SHARE_SCALE \
                 // self._total_shares
-        return self._append({
+        body = {
             "kind": "swap", "direction": priced.direction,
             "amount_in_cents": priced.amount_in_cents,
             "min_amount_out_cents": min_amount_out_cents,
@@ -1389,7 +1429,10 @@ class HybridAmm:
             "ss_base_cents": self._ss[0],
             "ss_quote_cents": self._ss[1],
             "fee_base_cents": self._fees[0],
-            "fee_quote_cents": self._fees[1]})
+            "fee_quote_cents": self._fees[1]}
+        if self._weekend_surcharge_bps:
+            body.update(now=priced.now, fee_bps=priced.fee_bps)
+        return self._append(body)
 
     # -- LP shares -----------------------------------------------------
 
@@ -1926,7 +1969,10 @@ class HybridAmm:
                     "recentre_keeper_carve_percent"),
                 recentre_keeper_bounty_cap_quote_cents=
                 genesis.get(
-                    "recentre_keeper_bounty_cap_quote_cents"))
+                    "recentre_keeper_bounty_cap_quote_cents"),
+                daily_fixing_pair=genesis.get("daily_fixing_pair", False),
+                weekend_surcharge_bps=genesis.get(
+                    "weekend_surcharge_bps", 0))
         except AmmError as exc:
             raise AmmError(f"stored genesis does not load: {exc}") \
                 from exc
@@ -1965,7 +2011,8 @@ class HybridAmm:
             if entry["kind"] == "swap":
                 priced = self._quote(entry["direction"],
                                      entry["amount_in_cents"],
-                                     entry["min_amount_out_cents"])
+                                     entry["min_amount_out_cents"],
+                                     now=entry.get("now"))
                 self._apply_swap(priced, entry["min_amount_out_cents"])
             elif entry["kind"] == "deposit":
                 self.deposit(entry["holder"], entry["base_cents"],

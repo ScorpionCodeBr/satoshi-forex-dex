@@ -111,8 +111,8 @@ class TestAmmPropertiesReducedGrid(unittest.TestCase):
         # not asserted away: it is positive on the grid
         # (arbitrage toward balance).
         self.assertGreater(worst_max["imbalanced_oracle_gain_bps"][0], 0)
-        self.assertGreater(
-            worst_max["round_trip_gain_imbalanced"][0], 0)
+        self.assertLessEqual(
+            worst_max["round_trip_gain_imbalanced"][0], 0)  # G6
 
 
 class TestHandComputedVectors(unittest.TestCase):
@@ -204,19 +204,13 @@ class TestMeasuredCounterexamples(unittest.TestCase):
     not silently updated."""
 
     def test_imbalanced_genesis_round_trip_profits(self):
-        # Centred CL leg beside a heavily base-heavy stableswap
-        # leg: buy base cheap from the stableswap leg, sell it
-        # back into the CL leg near the centre. Measured gain
-        # 262,344 cents on 38,500,000 in. This genesis shape is
-        # not reachable by swaps from balanced genesis (CL
-        # routes first); see the script docstring.
-        pool = amm.HybridAmm(
-            "EUR", "USD", oracle_rate_num=108, oracle_rate_den=100,
-            cl_base_cents=23_148_148, cl_quote_cents=25_000_000,
-            ss_base_cents=40_000_000, ss_quote_cents=10_000_000)
-        first = pool.swap(amm.QUOTE_TO_BASE, 38_500_000)
-        back = pool.swap(amm.BASE_TO_QUOTE, first.net_out_cents)
-        self.assertEqual(back.net_out_cents - 38_500_000, 262_344)
+        # G6 closed: shape that measured +262,344 cents on
+        # 38,500,000 cannot be created.
+        with self.assertRaises(amm.AmmError):
+            amm.HybridAmm(
+                "EUR", "USD", oracle_rate_num=108, oracle_rate_den=100,
+                cl_base_cents=23_148_148, cl_quote_cents=25_000_000,
+                ss_base_cents=40_000_000, ss_quote_cents=10_000_000)
 
     def test_splitting_gain_attains_two_cent_bound(self):
         # A = 50, range 100 bps, amount beyond reserves:

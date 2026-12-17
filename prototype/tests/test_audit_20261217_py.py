@@ -288,3 +288,50 @@ class TestTask09RouterHolder(unittest.TestCase):
                           cl_quote_cents=1000000, ss_base_cents=925926,
                           ss_quote_cents=1000000,
                           genesis_lp_holder=" ")
+
+
+class TestTask10WeekendG6(unittest.TestCase):
+    def test_weekend_boundaries(self):
+        import amm, datetime
+        def ts(s):
+            return int(datetime.datetime.fromisoformat(s).replace(
+                tzinfo=datetime.timezone.utc).timestamp())
+        # 2026-12-18 is a Friday
+        self.assertFalse(amm.weekend_window(ts("2026-12-18T21:29:59")))
+        self.assertTrue(amm.weekend_window(ts("2026-12-18T21:30:00")))
+        self.assertTrue(amm.weekend_window(ts("2026-12-19T12:00:00")))
+        self.assertTrue(amm.weekend_window(ts("2026-12-20T22:29:59")))
+        self.assertFalse(amm.weekend_window(ts("2026-12-20T22:30:00")))
+        pool = amm.HybridAmm("EUR", "USD", oracle_rate_num=108,
+            oracle_rate_den=100, cl_base_cents=925926,
+            cl_quote_cents=1000000, ss_base_cents=925926,
+            ss_quote_cents=1000000, daily_fixing_pair=True,
+            weekend_surcharge_bps=25)
+        q1 = pool.quote(amm.BASE_TO_QUOTE, 100000,
+                        now=ts("2026-12-18T21:29:59"))
+        q2 = pool.quote(amm.BASE_TO_QUOTE, 100000,
+                        now=ts("2026-12-18T21:30:00"))
+        self.assertEqual((q1.fee_bps, q2.fee_bps), (5, 30))
+        self.assertLess(q2.net_out_cents, q1.net_out_cents)
+        pool.swap(amm.BASE_TO_QUOTE, 100000,
+                  now=ts("2026-12-18T21:30:00"))
+        self.assertEqual(amm.HybridAmm.from_dict(
+            pool.to_dict()).to_dict(), pool.to_dict())
+        with self.assertRaises(amm.AmmError):
+            pool.quote(amm.BASE_TO_QUOTE, 1000)
+
+
+class TestM12AntiGriefing(unittest.TestCase):
+    def test_not_due_does_not_reset_max_age(self):
+        from test_recentre_keeper import bound_with_bucket, round_at, NOW as KNOW, DAY as KDAY
+        pool = bound_with_bucket()
+        r1 = pool.recentre(round_at(KNOW + 1860), stress_fired=False,
+                           breaker_active=False, now=KNOW + 1860)
+        self.assertTrue(r1.applied, r1.failures)
+        self.assertEqual(r1.entry["keeper_due_reason"], "not_due")
+        r2 = pool.recentre(round_at(KNOW + KDAY), stress_fired=False,
+                           breaker_active=False, now=KNOW + KDAY,
+                           keeper_id="keeper-1")
+        self.assertTrue(r2.applied, r2.failures)
+        self.assertEqual(r2.entry["keeper_due_reason"], "max_age")
+        self.assertGreater(r2.entry["keeper_bounty_quote_cents"], 0)

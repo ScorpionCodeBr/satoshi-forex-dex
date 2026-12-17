@@ -1397,12 +1397,8 @@ def check_lp_and_claims(r):
     # identity (holder validation is non-empty string; the
     # keeper_id validation is stricter and strips). Recorded
     # as observed behaviour, not asserted as ideal.
-    spaced = pool.deposit("  ", 1_000, 1_080)
-    r.check("holder_spaces_only_valid",
-            spaced.shares_minted > 0
-            and pool.lp_shares("  ") == spaced.shares_minted,
-            "spaces-only holder behaviour changed")
-    r.refuse("holder_spaces_only_applied")
+    expect_raise(r, "holder_spaces_only_refused",
+                 lambda: pool.deposit("  ", 1_000, 1_080), pool)
 
 
 def check_claim_cadence_wiring(r):
