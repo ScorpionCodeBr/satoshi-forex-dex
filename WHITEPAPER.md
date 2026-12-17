@@ -1466,11 +1466,15 @@ fee. The AMM path beats the mint/redeem path by US$ 16.19 on the
 pools exist — but the mint/redeem path is the backstop that bounds how
 far a pool can deviate.
 
-Liquidity providers earn the 0.05% fee plus a share of mint/redeem fees
-when their pool is the cheapest route. Pool ranges are narrow by design
-(a stablecoin pair moves slowly), so capital efficiency is high; a
-liquidity provider is not taking directional FX risk beyond the peg
-risk of the two tokens, which is the same risk as holding either token.
+Liquidity providers earn the 0.05% fee (80% LP share of the fee split,
+DECISIONS.md §8) plus an attributed share of mint/redeem fees.
+Pool ranges are narrow by design (a stablecoin pair moves slowly), so
+capital efficiency is high — and the LP risk is **not** the same as
+holding either token: in a one-sided exit the pool ends holding
+~100% of the token being sold (§4.5 stress test), so the LP is short
+the depeg/toxic-flow option and pays loss-versus-rebalancing against
+a stale centre. The insurance fund covers the holder's peg, not LP
+losses.
 
 ### 4.3 Atomic settlement
 
@@ -1494,10 +1498,25 @@ settlement date:
   receives R$ 583,200 instead of R$ 540,000 — the hedge paid.
 - The forward is a DLC between the hedger and an HP, with the same
   2-of-2 lock and oracle settlement, plus a premium paid to the HP for
-  the 90-day commitment. No margin calls: both sides are fully
-  collateralized at inception, so a move against the HP cannot produce
-  a default — it produces a smaller payout, bounded by the DLC range,
-  with rolls if the move exceeds ±30% before maturity.
+  the 90-day commitment. No margin calls — but read the collateral
+  price of that sentence: to bound the worst case inside the DLC
+  range, **the hedger locks 2x the locked amount in BTC at inception
+  and the HP locks 1x** (the [0.5x, 2.0x] asymmetry: the hedger is
+  short the currency, so it doubling hurts twice what halving gains;
+  `prototype/forwards.py`). For the € 100,000 example that is roughly
+  € 200,000 of BTC locked by the exporter to hedge € 100,000 — the
+  capital cost is the product's main limit, not a footnote.
+- **The guaranteed rate holds only inside [0.5x, 2.0x]** of the strike
+  (and of the inception BTC price for the conversion leg). Outside
+  that band the payout is capped at the boundary amount: the guarantee
+  breaks asymmetrically in extreme moves, delivering the boundary
+  payout rather than the locked amount. Rolls at ±30% re-anchor the
+  range before maturity, and a roll can require **top-ups** from
+  either side when the successor's re-derived collateral exceeds that
+  side's payout from the old contract (combined FX + BTC moves make
+  the top-up larger than either leg alone). "No margin calls" means
+  no *intraday* calls inside the band; it does not mean no further
+  capital at a roll.
 
 Forwards launch after spot is proven (see roadmap §10). They are the
 feature that turns SFD from a swap venue into a treasury tool.
@@ -1633,6 +1652,23 @@ an L1 lock — the normal grid remains spendable by five colluding
 operators; enforcing the stress tier in L1 is open work, not a
 property this design already has.
 
+**Daily fixings vs the 5-minute TWAP (limit, stated plainly).** For
+pairs whose FX leg is a daily central-bank fixing (GBP, CHF, AUD,
+CAD, NZD, SEK, NOK, MXN among the designed sections — one fixing per
+business day, and in the Mexican case a legally binding fix determined
+two banking days before it settles obligations), a 5-minute TWAP of
+that leg is constant for ~24 hours, and for 48–60 hours over a
+weekend. The BTC leg still moves, so the cross moves — but the FX leg
+does not, and the AMM centre can be stale against the true FX rate
+exactly when markets reopen or news breaks on a weekend. "24/7" in
+§6 therefore means the venue never closes, **not** that every pair
+quotes a fresh FX rate at 3 a.m. on a Sunday. Mitigation is a design
+proposal under council evaluation, not adopted: a weekend surcharge
+and wider CL range for daily-fixing pairs from Friday evening to
+Sunday evening UTC (see §9, proposals). Until adopted and measured,
+weekend flow on those pairs is adversely selected against LPs by
+construction.
+
 Residual risk, stated plainly: the oracle set is the trust point for
 every currency at once. A 5-of-7 collusion on BTC/USD (the normal
 tier) corrupts every
@@ -1642,9 +1678,12 @@ per currency is therefore not polish — it is the security model.
 
 ## 6. Advantages — investigated, with numbers
 
-1. **24/7/365.** The market never closes. Weekend gaps, Friday-evening
-   shutdowns, and holiday closures disappear. A holder can exit or
-   hedge at 3 a.m. on a Sunday at the same fee as on a Tuesday.
+1. **24/7/365 venue, with a fixing caveat.** The market never closes:
+   a holder can exit or hedge at 3 a.m. on a Sunday at the same
+   protocol fee as on a Tuesday. What does not disappear is the FX
+   fixing calendar: for daily-fixing pairs the FX leg is the last
+   business day's fix all weekend (§5), so the Sunday price can be
+   stale in the FX leg even though the BTC leg is live.
 2. **Atomic settlement, no Herstatt risk.** T+2 and correspondent
    banking become one transaction. Counterparty failure during the
    settlement window is impossible by construction.
@@ -1669,9 +1708,13 @@ per currency is therefore not polish — it is the security model.
    No account to freeze, no broker to halt trading, no state to
    de-bank you at the protocol level. Redemption is in BTC, not in a
    bank promise.
-8. **Micro-FX is viable.** A US$ 50 remittance pays 0.05% (US$ 0.03
-   on the AMM path), not a US$ 25–50 wire fee. Remittances, freelance
-   payments, and small hedges become economical.
+8. **Micro-FX protocol fee is tiny; all-in cost decides.** A US$ 50
+   remittance pays 0.05% protocol fee (US$ 0.03, rounded) on the AMM
+   path, not a US$ 25–50 wire fee — **if** both sides already hold
+   rollup balances. Opening/rolling a vault on L1 (~370 vB, about
+   7,400 sats at 20 sats/vB ≈ US$ 3.52 at BTC US$ 47,500) or paying
+   fiat on/off-ramp spreads per remittance would dominate a US$ 50
+   ticket; see the two-column cost table below.
 9. **Programmable money.** Payroll in the worker's currency, automatic
    DCA between currencies, treasury rules in code ("if EUR/BRL crosses
    6.00, hedge 50%"), forwards that settle themselves. FX becomes a
@@ -1689,28 +1732,38 @@ per currency is therefore not polish — it is the security model.
     collateral, streamed, or split, on the same rollup, without leaving
     the system. A dollar, a euro, and a real become Lego pieces in the
     same wallet.
-13. **No weekend spread widening.** Spreads do not widen on Friday
-    evening because there is no Friday evening. The fee is a parameter,
-    not a function of a dealer's fear.
+13. **No dealer weekend spread — but see the fixing caveat.** The
+   protocol fee does not widen on Friday evening; it is a parameter,
+   not a function of a dealer's fear. The centre price on
+   daily-fixing pairs can still be stale over the weekend (§5), which
+   is a price-accuracy limit, not a fee — and a weekend surcharge for
+   those pairs is a proposal under evaluation (§9), not adopted.
 14. **One audit, every currency.** The vault math is currency-agnostic
     (§3.1). Auditing the vault once audits the mechanism for all
     SATX. New currencies are a price feed and a parameter set, not a
     new trusted system.
 
-### Cost comparison — US$ 10,000, USD → BRL (illustrative)
+### Cost comparison — US$ 10,000, USD → BRL (illustrative, two columns)
 
-| Route | Cost | Net received |
-|---|---|---|
-| Bank: 2% spread + 3.5% IOF (Brazil, card/cash FX) | US$ 550.00 (5.50%) | R$ 51,030.00 at 5.40* |
-| SFD AMM: 0.05% swap fee | US$ 5.00 (0.05%) | R$ 53,973.00 |
-| SFD mint/redeem: 0.20% | US$ 20.00 (0.20%) | R$ 53,892.00 |
-| **Saving, AMM vs bank** | **US$ 545.00** | **+R$ 2,943.00** |
+Protocol cost is what SFD charges. All-in fiat-to-fiat cost is what a
+person starting and ending in bank money actually pays; the two must
+never be quoted as one number.
 
-\* Bank leg shown gross of any wire fee; wire fees make the bank route
-worse. Rates illustrative (USD/BRL 5.40); bank spreads vary by bank,
-amount, and channel. The point is the order of magnitude: a 0.05%
-protocol fee against a 5.5% intermediated cost is a 100x difference,
-and it is the same percentage for US$ 50 as for US$ 5 million.
+| Route | Protocol cost | All-in fiat-to-fiat cost (absolute) | Net received |
+|---|---|---|---|
+| Bank: 2% spread + 3.5% IOF (Brazil, card/cash FX) | — | US$ 550.00 (5.50%), gross of any wire fee | R$ 51,030.00 at 5.40* |
+| SFD AMM, both sides already on the rollup | US$ 5.00 (0.05%) | US$ 5.00 + rollup gas (variable, not yet measurable) + any on/off-ramp spread actually paid | R$ 53,973.00 before gas/ramps |
+| SFD mint/redeem (vault path) | US$ 20.00 (0.20%) | US$ 20.00 + L1 opening/roll miner fees (~370 vB per roll; 7,400 sats at 20 sats/vB ≈ US$ 3.52 at BTC US$ 47,500, ≈ US$ 6.66 at US$ 90,000) + rollup gas + ramps | R$ 53,892.00 before L1/gas/ramps |
+| Either SFD route, if the fiat exit is taxed as bank FX | as above | add the applicable tax on the bank leg — e.g. 3.5% IOF on US$ 10,000 would be US$ 350.00, erasing most of the saving | depends on jurisdiction/channel |
+
+\* Rates illustrative (USD/BRL 5.40); bank spreads vary by bank,
+amount, and channel. Read in absolute money: the protocol saving
+against the bank route is US$ 545.00 on US$ 10,000 before gas, L1
+fees, ramp spreads and any bank-leg tax; each of those is a real,
+variable deduction, and at small tickets the fixed L1 cost dominates
+(US$ 50 ticket: US$ 0.03 protocol fee vs ≈US$ 3.52 for one L1 roll at
+the stated assumptions). This paper does not claim an all-in saving
+until gas, ramp and tax are measured for a concrete route.
 
 ## 7. Fees and insurance, per currency
 
@@ -1723,6 +1776,7 @@ Fees are identical for every SATX (same as SATD):
 | AMM swap | 0.05% |
 | Stability fee to HP | 1–8% APY, default 3%, algorithmic by HP liquidity |
 | Protocol roll fee | 0.01% (1 bp) of successor collateral per roll, paid by the user side, at most once per 7 days per vault lineage; floor-50% to that currency's insurance fund, remainder to the executing keeper (DECISIONS.md §5) |
+| L1 miner fees (not protocol revenue) | Funding, settlement and every weekly roll are Bitcoin L1 transactions (~370 vB for a roll; 7,400 sats at 20 sats/vB). Paid to miners, variable with the fee market, and larger than the 1 bp protocol roll fee at high fee rates |
 | Forward premium | Set by HP competition per maturity (forwards launch in Phase 4) |
 
 For € 10,000 SATEUR over 30 days: mint € 10.00 + stability
@@ -1732,14 +1786,26 @@ fee: 1 bp per roll, at most once per 7 days, i.e. at most
 € 1.00 per week on € 10,000 (0.52%/yr ceiling) — not the
 0.10% mint/redeem legs, which a roll does not re-charge.
 
+**Weekly rolls need the user (or a delegate) online.** A roll closes
+and reopens a 2-of-2 DLC on L1, so it needs the user side's
+co-signature every 7 days (or at the ±30% trigger). Passive cold
+storage cannot roll by itself: a user offline past maturity falls
+back to the timelocked refund path, not to a rolled vault. Delegated/
+batched rolling is a design proposal under evaluation (§9), not a
+property of the current design; thousands of vaults also mean
+thousands of weekly L1 transactions competing for block space.
+
 Insurance is **per currency**, not pooled across currencies: each SATX
 has its own fund targeting 5% of that currency's supply, held in BTC
 in a separate DLC vault with the same oracle set, funded by 50% of
-that currency's mint/redeem fees + 20% of its stability fee. A gap
-crash in BTC/BRL does not drain the euro fund, and vice versa. If a
-currency's fund is exhausted, the shortfall is shared pro-rata by
-holders of that currency only, at redemption — transparent, stated in
-advance, never socialized across currencies.
+that currency's mint/redeem fees + 20% of its stability fee. Per-currency
+funds isolate an FX-leg failure of one currency; they do **not**
+isolate the dominant shared risk — every currency shares BTC
+collateral and the BTC/USD oracle leg, so a BTC gap crash hits all
+funds at once, and a −60% gap creates a shortfall several times the
+5% target. If a currency's fund is exhausted, the shortfall is shared
+pro-rata by holders of that currency only, at redemption —
+transparent, stated in advance, never socialized across currencies.
 
 ## 8. Parameters (v0.1 — same for every SATX)
 
@@ -1777,6 +1843,19 @@ advance, never socialized across currencies.
 | A currency's government restricts its FX market | Medium for some currencies | Protocol cannot be switched off per currency by a government, but local off-ramps can be. Users in that jurisdiction face local law; the protocol does not promise access to fiat in that jurisdiction. |
 
 Full risk register: [RISKS.md](RISKS.md).
+
+**Proposals under council evaluation — not adopted.** The following
+are recorded so the limits above are not read as solved; none is part
+of the current design, and each needs a council decision with
+simulation/agent-based evidence before adoption: (i) dynamic
+(kinked) HP funding replacing the fixed 1–8% stability band, settled
+at each weekly roll; (ii) an omnibus HP pool issuing BULL2 against
+pooled vaults, so the pool — not a decoupled token seller — funds
+top-ups; (iii) a subordinated insurance tranche absorbing gaps beyond
+−50%; (iv) batched/delegated L1 rolls so passive holders need not
+co-sign weekly; (v) a weekend surcharge and wider CL range for
+daily-fixing pairs. Until a decision record adopts one, the honest
+limits in §§4.4, 5, 6 and 7 stand as written.
 
 ## 10. Roadmap (proposed)
 
