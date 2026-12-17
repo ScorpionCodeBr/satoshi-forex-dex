@@ -1820,9 +1820,7 @@ pub fn verify_presigned_oracle_set_cets(
                 .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )
         .map_err(|e| match e {
-            TxError::InvalidKeys(m) => {
-                TxError::InvalidKeys(format!("{} grid: {m}", tier.name()))
-            }
+            TxError::InvalidKeys(m) => TxError::InvalidKeys(format!("{} grid: {m}", tier.name())),
             TxError::InvalidTransaction(m) => {
                 TxError::InvalidTransaction(format!("{} grid: {m}", tier.name()))
             }
@@ -1840,11 +1838,9 @@ pub fn verify_presigned_oracle_set_cets(
 /// funding output to itself. The refund must sit strictly after the
 /// normal CETs' locktime.
 fn check_tier_refund_window(terms: &VaultTerms, refund_locktime: u32) -> Result<(), TxError> {
-    let normal = crate::oracle_set::tier_cet_locktime(
-        crate::oracle_set::OracleTier::Normal,
-        terms.maturity,
-    )
-    .map_err(|e| TxError::InvalidTransaction(e.to_string()))?;
+    let normal =
+        crate::oracle_set::tier_cet_locktime(crate::oracle_set::OracleTier::Normal, terms.maturity)
+            .map_err(|e| TxError::InvalidTransaction(e.to_string()))?;
     if refund_locktime <= normal {
         return Err(TxError::InvalidTransaction(format!(
             "refund locktime {refund_locktime} is not after the normal CET \
@@ -2033,15 +2029,19 @@ fn complete_cet_with_locktime(
         &terms.user_pubkey,
         &terms.hp_pubkey,
         expected_fee,
-            cet_locktime,
-        )?;
+        cet_locktime,
+    )?;
     if presigned.tx != expected_tx {
         return Err(TxError::InvalidTransaction(format!(
             "CET transaction at step {step} differs from the rebuilt CET"
         )));
     }
     let tx = &presigned.tx;
-    if tx.input.len() != 1 || tx.output.is_empty() || tx.output.len() > 2 || !tx.input[0].witness.is_empty() {
+    if tx.input.len() != 1
+        || tx.output.is_empty()
+        || tx.output.len() > 2
+        || !tx.input[0].witness.is_empty()
+    {
         return Err(TxError::InvalidTransaction(
             "CET must be unsigned with one input and one or two outputs".to_string(),
         ));
@@ -2185,8 +2185,8 @@ fn verify_completed_cet_with_locktime(
         &terms.user_pubkey,
         &terms.hp_pubkey,
         expected_fee,
-            cet_locktime,
-        )?;
+        cet_locktime,
+    )?;
     let mut stripped = tx.clone();
     for input in &mut stripped.input {
         input.witness = Default::default();
@@ -4881,10 +4881,7 @@ pub struct OracleSetPartialSignatures {
 /// the same MuSig2 key-leak shape as a repeat inside one grid,
 /// because the two grids share vault, steps and CET transactions
 /// and differ only in the adaptor point.
-fn parse_oracle_set_pubnonces(
-    nonces: &OracleSetPubNonces,
-    whose: &str,
-) -> Result<(), TxError> {
+fn parse_oracle_set_pubnonces(nonces: &OracleSetPubNonces, whose: &str) -> Result<(), TxError> {
     let mut seen = std::collections::HashSet::new();
     for (tier, grid) in [("normal", &nonces.normal), ("stress", &nonces.stress)] {
         if grid.len() != crate::cet::CET_COUNT {
@@ -5166,7 +5163,15 @@ pub fn aggregate_oracle_set_signatures(
     hp_pubnonces: &OracleSetPubNonces,
     user_partials: &OracleSetPartialSignatures,
     hp_partials: &OracleSetPartialSignatures,
-) -> Result<(Vec<PresignedCet>, Vec<PresignedCet>, Transaction, LiftedSignature), TxError> {
+) -> Result<
+    (
+        Vec<PresignedCet>,
+        Vec<PresignedCet>,
+        Transaction,
+        LiftedSignature,
+    ),
+    TxError,
+> {
     set.validate_for_terms(terms)
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
     set.verify_grids_disjoint(terms)
@@ -5250,12 +5255,10 @@ pub fn aggregate_oracle_set_signatures(
                 refund: hp_partials.refund,
             },
             crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
-                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )
         .map_err(|e| match e {
-            TxError::InvalidKeys(m) => {
-                TxError::InvalidKeys(format!("{} grid: {m}", tier.name()))
-            }
+            TxError::InvalidKeys(m) => TxError::InvalidKeys(format!("{} grid: {m}", tier.name())),
             TxError::InvalidTransaction(m) => {
                 TxError::InvalidTransaction(format!("{} grid: {m}", tier.name()))
             }
@@ -5633,8 +5636,7 @@ pub fn decode_oracle_set_presigned_setup(
     }
     if &bytes[..4] != SETUP_MAGIC {
         return Err(TxError::InvalidTransaction(
-            "oracle-set pre-signed setup does not start with the SFD1 magic"
-                .to_string(),
+            "oracle-set pre-signed setup does not start with the SFD1 magic".to_string(),
         ));
     }
     if bytes[4] != SETUP_KIND_ORACLE_SET_PRESIGNED {
@@ -5646,14 +5648,12 @@ pub fn decode_oracle_set_presigned_setup(
     }
     if bytes[5..37] != terms.vault_id {
         return Err(TxError::InvalidTransaction(
-            "oracle-set pre-signed setup is bound to a different vault id"
-                .to_string(),
+            "oracle-set pre-signed setup is bound to a different vault id".to_string(),
         ));
     }
     if bytes[37..69] != set.oracle_set_id() {
         return Err(TxError::InvalidTransaction(
-            "oracle-set pre-signed setup is bound to a different oracle set id"
-                .to_string(),
+            "oracle-set pre-signed setup is bound to a different oracle set id".to_string(),
         ));
     }
     // Header tier keys must be the pinned set's, tier by tier:
@@ -5711,7 +5711,8 @@ pub fn decode_oracle_set_presigned_setup(
             funding_outpoint,
             &funding_txout,
             fee_sats,
-            crate::oracle_set::tier_cet_locktime(tier, terms.maturity).map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
+            crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )?;
         let mut grid = Vec::with_capacity(inputs.len());
         for (i, (payout, tx, _sighash, adaptor_point, fee)) in inputs.into_iter().enumerate() {
@@ -6675,7 +6676,10 @@ mod tests {
         )
         .expect("fee above the HP share builds single-output");
         assert_eq!(single.output.len(), 1);
-        assert_eq!(single.output[0].value.to_sat(), terms.total_sats() - 121_213);
+        assert_eq!(
+            single.output[0].value.to_sat(),
+            terms.total_sats() - 121_213
+        );
         assert!(cet_tx(
             funding_outpoint(),
             &funding,
@@ -8158,7 +8162,10 @@ mod tests {
             assert_eq!(presigned[0].payout.hp_sats, 0);
             assert_eq!(presigned[0].fee_sats, 1_000);
             assert_eq!(presigned[0].tx.output.len(), 1);
-            assert_eq!(presigned[0].tx.output[0].value.to_sat(), terms.total_sats() - 1_000);
+            assert_eq!(
+                presigned[0].tx.output[0].value.to_sat(),
+                terms.total_sats() - 1_000
+            );
             assert_eq!(presigned[120].fee_sats, 1_000);
             assert_eq!(
                 presigned[120].tx.output[1].value.to_sat(),
@@ -8236,23 +8243,17 @@ mod tests {
         // secrets are the vector's, which is exactly the point:
         // the completed CET cannot tell the difference.
         let payout = cet_payout(&terms, 100).expect("step 100 exists");
-        let normal_secret = crate::adaptor::oracle_attestation_secret(
-            &secret(3),
-            &secret(4),
-            &terms,
-            &payout,
-        )
-        .expect("normal attestation secret");
-        let stress_secret = crate::adaptor::oracle_attestation_secret(
-            &secret(5),
-            &secret(7),
-            &terms,
-            &payout,
-        )
-        .expect("stress attestation secret");
+        let normal_secret =
+            crate::adaptor::oracle_attestation_secret(&secret(3), &secret(4), &terms, &payout)
+                .expect("normal attestation secret");
+        let stress_secret =
+            crate::adaptor::oracle_attestation_secret(&secret(5), &secret(7), &terms, &payout)
+                .expect("stress attestation secret");
         complete_oracle_set_cet(
             &normal[100],
-            &set, crate::oracle_set::OracleTier::Normal, &terms,
+            &set,
+            crate::oracle_set::OracleTier::Normal,
+            &terms,
             funding_outpoint(),
             &funding,
             1_000,
@@ -8261,7 +8262,9 @@ mod tests {
         .expect("normal reveal completes the normal CET");
         complete_oracle_set_cet(
             &stress[100],
-            &set, crate::oracle_set::OracleTier::Stress, &terms,
+            &set,
+            crate::oracle_set::OracleTier::Stress,
+            &terms,
             funding_outpoint(),
             &funding,
             1_000,
@@ -8271,7 +8274,9 @@ mod tests {
         assert!(
             complete_oracle_set_cet(
                 &stress[100],
-                &set, crate::oracle_set::OracleTier::Stress, &terms,
+                &set,
+                crate::oracle_set::OracleTier::Stress,
+                &terms,
                 funding_outpoint(),
                 &funding,
                 1_000,
@@ -8660,8 +8665,14 @@ mod tests {
         assert_eq!(completed.output[0].value.to_sat(), terms.total_sats() - 200);
         // A zero agreed fee still refuses: no fee, no relay.
         assert!(complete_cet(
-            &presigned[0], &terms, &pubkey_of(&secret(3)), &pubkey_of(&secret(4)),
-            funding_outpoint(), &funding, 0, &floor_secret,
+            &presigned[0],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            0,
+            &floor_secret,
         )
         .is_err());
         // A hand-edited fee record cannot smuggle a different fee
@@ -10609,13 +10620,9 @@ mod tests {
 
         let user_partials = user_session.sign(&hp_nonces_rx).expect("user partials");
         let hp_partials = hp_session.sign(&user_nonces_rx).expect("HP partials");
-        let user_partial_bytes = encode_oracle_set_partial_signatures(
-            RollParty::User,
-            &terms,
-            &set,
-            &user_partials,
-        )
-        .expect("encode user partials");
+        let user_partial_bytes =
+            encode_oracle_set_partial_signatures(RollParty::User, &terms, &set, &user_partials)
+                .expect("encode user partials");
         let hp_partial_bytes =
             encode_oracle_set_partial_signatures(RollParty::Hp, &terms, &set, &hp_partials)
                 .expect("encode HP partials");
@@ -10737,7 +10744,9 @@ mod tests {
                 .expect("stress attestation secret");
         complete_oracle_set_cet(
             &loaded.normal[100],
-            &set, crate::oracle_set::OracleTier::Normal, &terms,
+            &set,
+            crate::oracle_set::OracleTier::Normal,
+            &terms,
             funding_outpoint(),
             &funding,
             1_000,
@@ -10746,7 +10755,9 @@ mod tests {
         .expect("normal reveal completes the normal CET");
         complete_oracle_set_cet(
             &loaded.stress[100],
-            &set, crate::oracle_set::OracleTier::Stress, &terms,
+            &set,
+            crate::oracle_set::OracleTier::Stress,
+            &terms,
             funding_outpoint(),
             &funding,
             1_000,
@@ -10756,7 +10767,9 @@ mod tests {
         assert!(
             complete_oracle_set_cet(
                 &loaded.stress[100],
-                &set, crate::oracle_set::OracleTier::Stress, &terms,
+                &set,
+                crate::oracle_set::OracleTier::Stress,
+                &terms,
                 funding_outpoint(),
                 &funding,
                 1_000,
@@ -10768,7 +10781,9 @@ mod tests {
         assert!(
             complete_oracle_set_cet(
                 &loaded.normal[100],
-                &set, crate::oracle_set::OracleTier::Normal, &terms,
+                &set,
+                crate::oracle_set::OracleTier::Normal,
+                &terms,
                 funding_outpoint(),
                 &funding,
                 1_000,
@@ -10925,16 +10940,11 @@ mod tests {
         let set = crate::oracle_set::tests::vector_set();
         let (normal, stress, _refund, refund_sig, _f, user_nonces, _hn, user_partials, _hp) =
             oracle_set_two_party(&terms, &set);
-        let nonce_bytes =
-            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &user_nonces)
-                .expect("encode nonces");
-        let partial_bytes = encode_oracle_set_partial_signatures(
-            RollParty::User,
-            &terms,
-            &set,
-            &user_partials,
-        )
-        .expect("encode partials");
+        let nonce_bytes = encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &user_nonces)
+            .expect("encode nonces");
+        let partial_bytes =
+            encode_oracle_set_partial_signatures(RollParty::User, &terms, &set, &user_partials)
+                .expect("encode partials");
         let stored = encode_oracle_set_presigned_setup(
             &terms,
             &set,
@@ -10949,10 +10959,13 @@ mod tests {
         )
         .expect("encode pre-signed setup");
         assert!(decode_oracle_set_pubnonces(&nonce_bytes, RollParty::User, &terms, &set).is_ok());
-        assert!(
-            decode_oracle_set_partial_signatures(&partial_bytes, RollParty::User, &terms, &set)
-                .is_ok()
-        );
+        assert!(decode_oracle_set_partial_signatures(
+            &partial_bytes,
+            RollParty::User,
+            &terms,
+            &set
+        )
+        .is_ok());
         assert!(decode_oracle_set_presigned_setup(&stored, &terms, &set).is_ok());
 
         // Wrong role.
@@ -11024,13 +11037,10 @@ mod tests {
         let mut bad_scalar = partial_bytes.clone();
         let stress_partial0 = 70 + crate::cet::CET_COUNT * 32;
         bad_scalar[stress_partial0..stress_partial0 + 32].copy_from_slice(&[0xff; 32]);
-        assert!(decode_oracle_set_partial_signatures(
-            &bad_scalar,
-            RollParty::User,
-            &terms,
-            &set
-        )
-        .is_err());
+        assert!(
+            decode_oracle_set_partial_signatures(&bad_scalar, RollParty::User, &terms, &set)
+                .is_err()
+        );
         // Swapped grids in storage, swapped tier keys in the
         // header, one corrupted adaptor-signature byte, and a
         // tampered CET fee in the header.
@@ -11059,9 +11069,7 @@ mod tests {
         // Encoding refuses what decoding would.
         let mut truncated = user_nonces.clone();
         truncated.stress.pop();
-        assert!(
-            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &truncated).is_err()
-        );
+        assert!(encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &truncated).is_err());
         let mut repeat_encode = user_nonces.clone();
         repeat_encode.stress[0] = repeat_encode.normal[0];
         assert!(
@@ -11091,13 +11099,10 @@ mod tests {
             &phase1_refund_sig,
         )
         .expect("encode Phase 1 setup");
-        assert!(decode_oracle_set_pubnonces(
-            &phase1_nonce_bytes,
-            RollParty::User,
-            &terms,
-            &set
-        )
-        .is_err());
+        assert!(
+            decode_oracle_set_pubnonces(&phase1_nonce_bytes, RollParty::User, &terms, &set)
+                .is_err()
+        );
         assert!(decode_oracle_set_partial_signatures(
             &phase1_partial_bytes,
             RollParty::User,
@@ -11107,9 +11112,7 @@ mod tests {
         .is_err());
         assert!(decode_oracle_set_presigned_setup(&phase1_stored, &terms, &set).is_err());
         assert!(decode_vault_pubnonces(&nonce_bytes, RollParty::User, &terms).is_err());
-        assert!(
-            decode_vault_partial_signatures(&partial_bytes, RollParty::User, &terms).is_err()
-        );
+        assert!(decode_vault_partial_signatures(&partial_bytes, RollParty::User, &terms).is_err());
         assert!(decode_presigned_setup(&stored, &terms).is_err());
     }
 
@@ -13116,31 +13119,70 @@ mod tests {
         let terms = satusd_prototype();
         let funding = funding_for(&terms);
         let presigned = presign_all_cets(
-            &secret(1), &secret(2), &pubkey_of(&secret(3)), &pubkey_of(&secret(4)),
-            &terms, funding_outpoint(), &funding, 200, [0x91; 32], [0x92; 32],
-        ).expect("whole grid pre-signs");
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x91; 32],
+            [0x92; 32],
+        )
+        .expect("whole grid pre-signs");
         for cet in &presigned {
             assert!(cet.fee_sats > 0, "step {} fee", cet.payout.step);
-            assert!(cet.tx.output.iter().all(|o| o.value.to_sat() >= P2TR_DUST_SATS),
-                "step {} has a dust output", cet.payout.step);
-            assert_eq!(cet.tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>() + cet.fee_sats,
-                terms.total_sats(), "step {} conservation", cet.payout.step);
+            assert!(
+                cet.tx
+                    .output
+                    .iter()
+                    .all(|o| o.value.to_sat() >= P2TR_DUST_SATS),
+                "step {} has a dust output",
+                cet.payout.step
+            );
+            assert_eq!(
+                cet.tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>() + cet.fee_sats,
+                terms.total_sats(),
+                "step {} conservation",
+                cet.payout.step
+            );
         }
         assert_eq!(presigned[0].payout.hp_sats, 0);
         assert_eq!(presigned[0].fee_sats, 200);
         assert_eq!(presigned[0].tx.output.len(), 1);
-        assert_eq!(presigned[0].tx.output[0].value.to_sat(), terms.total_sats() - 200);
-        assert_eq!(presigned[0].tx.output[0].script_pubkey,
-            payout_script_pubkey(&terms.user_pubkey).expect("user script"));
+        assert_eq!(
+            presigned[0].tx.output[0].value.to_sat(),
+            terms.total_sats() - 200
+        );
+        assert_eq!(
+            presigned[0].tx.output[0].script_pubkey,
+            payout_script_pubkey(&terms.user_pubkey).expect("user script")
+        );
         // Steps whose HP share covers fee + dust still pay the user
         // the exact grid row (the peg is untouched there).
-        assert_eq!(presigned[120].tx.output[0].value.to_sat(), presigned[120].payout.user_sats);
+        assert_eq!(
+            presigned[120].tx.output[0].value.to_sat(),
+            presigned[120].payout.user_sats
+        );
         let revealed = crate::adaptor::oracle_attestation_secret(
-            &secret(3), &secret(4), &terms, &presigned[0].payout)
-            .expect("floor attestation exists");
-        let completed = complete_cet(&presigned[0], &terms, &pubkey_of(&secret(3)),
-            &pubkey_of(&secret(4)), funding_outpoint(), &funding, 200, &revealed)
-            .expect("floor CET completes");
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[0].payout,
+        )
+        .expect("floor attestation exists");
+        let completed = complete_cet(
+            &presigned[0],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .expect("floor CET completes");
         assert_eq!(completed.output.len(), 1);
         assert_eq!(completed.input[0].witness[0].len(), 64);
         verify_completed_cet(&completed, &terms, 0, funding_outpoint(), &funding, 200)
@@ -13151,18 +13193,44 @@ mod tests {
         // (user exact); HP 100 cannot cover the fee, so the user
         // pays only the 100-sat shortfall; HP 530 leaves exactly
         // the 330-sat dust threshold and keeps two outputs.
-        let row = |hp: u64| CetPayout { step: 0, price_bps: 5_000, price_cents: 1,
-            user_sats: terms.total_sats() - hp, hp_sats: hp };
-        let tx = cet_tx(funding_outpoint(), &funding, &row(400),
-            &terms.user_pubkey, &terms.hp_pubkey, 200).expect("hp 400 builds");
+        let row = |hp: u64| CetPayout {
+            step: 0,
+            price_bps: 5_000,
+            price_cents: 1,
+            user_sats: terms.total_sats() - hp,
+            hp_sats: hp,
+        };
+        let tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &row(400),
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("hp 400 builds");
         assert_eq!(tx.output.len(), 1);
         assert_eq!(tx.output[0].value.to_sat(), terms.total_sats() - 400);
-        let tx = cet_tx(funding_outpoint(), &funding, &row(100),
-            &terms.user_pubkey, &terms.hp_pubkey, 200).expect("hp 100 builds");
+        let tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &row(100),
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("hp 100 builds");
         assert_eq!(tx.output.len(), 1);
         assert_eq!(tx.output[0].value.to_sat(), terms.total_sats() - 200);
-        let tx = cet_tx(funding_outpoint(), &funding, &row(530),
-            &terms.user_pubkey, &terms.hp_pubkey, 200).expect("hp 530 builds");
+        let tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &row(530),
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("hp 530 builds");
         assert_eq!(tx.output.len(), 2);
         assert_eq!(tx.output[1].value.to_sat(), 330);
     }
@@ -13182,16 +13250,26 @@ mod tests {
         let set = crate::oracle_set::tests::vector_set();
         let funding = funding_for(&terms);
         let (normal, stress) = presign_oracle_set_cets(
-            &secret(1), &secret(2), &set, &terms, funding_outpoint(), &funding,
-            200, [0x71; 32], [0x72; 32],
-        ).expect("tier grids pre-sign");
+            &secret(1),
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x71; 32],
+            [0x72; 32],
+        )
+        .expect("tier grids pre-sign");
         for cet in &stress {
             assert_eq!(cet.tx.lock_time.to_consensus_u32(), terms.maturity as u32);
             assert_eq!(cet.tx.input[0].sequence, Sequence(0xFFFF_FFFE));
         }
         for cet in &normal {
-            assert_eq!(cet.tx.lock_time.to_consensus_u32(),
-                (terms.maturity + crate::oracle_set::NORMAL_CET_DELAY_SECONDS) as u32);
+            assert_eq!(
+                cet.tx.lock_time.to_consensus_u32(),
+                (terms.maturity + crate::oracle_set::NORMAL_CET_DELAY_SECONDS) as u32
+            );
             assert_eq!(cet.tx.input[0].sequence, Sequence(0xFFFF_FFFE));
         }
         // The floor is relayable in both tiers too.
@@ -13201,19 +13279,53 @@ mod tests {
         // normal CET presented as stress is refused by the rebuilt
         // transaction, even with a valid reveal for its own tier.
         let payout = cet_payout(&terms, 100).expect("step 100");
-        let revealed = crate::adaptor::oracle_attestation_secret(
-            &secret(3), &secret(4), &terms, &payout).expect("normal reveal");
-        assert!(complete_cet(&normal[100], &terms, &pubkey_of(&secret(3)),
-            &pubkey_of(&secret(4)), funding_outpoint(), &funding, 200, &revealed).is_err());
-        assert!(complete_oracle_set_cet(&normal[100], &set,
-            crate::oracle_set::OracleTier::Stress, &terms, funding_outpoint(),
-            &funding, 200, &revealed).is_err());
-        let done = complete_oracle_set_cet(&normal[100], &set,
-            crate::oracle_set::OracleTier::Normal, &terms, funding_outpoint(),
-            &funding, 200, &revealed).expect("normal CET completes in its tier");
-        verify_completed_oracle_set_cet(&done, &set,
-            crate::oracle_set::OracleTier::Normal, &terms, 100,
-            funding_outpoint(), &funding, 200).expect("received tier CET verifies");
+        let revealed =
+            crate::adaptor::oracle_attestation_secret(&secret(3), &secret(4), &terms, &payout)
+                .expect("normal reveal");
+        assert!(complete_cet(
+            &normal[100],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed
+        )
+        .is_err());
+        assert!(complete_oracle_set_cet(
+            &normal[100],
+            &set,
+            crate::oracle_set::OracleTier::Stress,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed
+        )
+        .is_err());
+        let done = complete_oracle_set_cet(
+            &normal[100],
+            &set,
+            crate::oracle_set::OracleTier::Normal,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .expect("normal CET completes in its tier");
+        verify_completed_oracle_set_cet(
+            &done,
+            &set,
+            crate::oracle_set::OracleTier::Normal,
+            &terms,
+            100,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .expect("received tier CET verifies");
         // A refund inside the stress window is refused at setup.
         assert!(check_tier_refund_window(&terms, (terms.maturity + 60) as u32).is_err());
         assert!(check_tier_refund_window(&terms, (terms.maturity + 86_400) as u32).is_ok());

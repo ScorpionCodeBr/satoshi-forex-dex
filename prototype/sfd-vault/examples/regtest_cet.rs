@@ -31,10 +31,11 @@ use secp256k1::{PublicKey, Secp256k1, SecretKey};
 
 use sfd_vault::{
     adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_cet,
-    complete_signed_refund, funding_address, funding_txout, oracle_attestation_secret,
-    complete_oracle_set_cet, payout_script_pubkey, presign_all_cets, presign_oracle_set_cets,
-    roll_top_up_sats, sign_refund_tx, sign_roll_tx, OracleSet, OracleTier, TierAnnouncement,
-    sign_roll_withdraw_tx, verify_signed_roll_withdraw, Currency, FundingInput, VaultTerms,
+    complete_oracle_set_cet, complete_signed_refund, funding_address, funding_txout,
+    oracle_attestation_secret, payout_script_pubkey, presign_all_cets, presign_oracle_set_cets,
+    roll_top_up_sats, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx,
+    verify_signed_roll_withdraw, Currency, FundingInput, OracleSet, OracleTier, TierAnnouncement,
+    VaultTerms,
 };
 use std::str::FromStr;
 
@@ -156,7 +157,15 @@ fn main() {
             };
             println!("tx_hex={}", serialize_hex(&tx));
             println!("user_sats={}", target.payout.user_sats);
-            println!("hp_sats={}", target.tx.output.get(1).map(|o| o.value.to_sat()).unwrap_or(0));
+            println!(
+                "hp_sats={}",
+                target
+                    .tx
+                    .output
+                    .get(1)
+                    .map(|o| o.value.to_sat())
+                    .unwrap_or(0)
+            );
             println!("outputs={}", target.tx.output.len());
             println!("user_output_sats={}", target.tx.output[0].value.to_sat());
             println!("fee_sats={}", target.fee_sats);
@@ -321,27 +330,32 @@ fn main() {
                 nonce_pubkey: pubkey(&even_y_secret(n)).serialize(),
             };
             let set = OracleSet::new(
-                "sfd-regtest-tier".to_string(), t.vault_id, t.currency,
-                t.maturity, t.created_at,
-                ann(OracleTier::Normal, 3, 4), ann(OracleTier::Stress, 5, 7),
-            ).expect("oracle set valid");
+                "sfd-regtest-tier".to_string(),
+                t.vault_id,
+                t.currency,
+                t.maturity,
+                t.created_at,
+                ann(OracleTier::Normal, 3, 4),
+                ann(OracleTier::Stress, 5, 7),
+            )
+            .expect("oracle set valid");
             let internal = aggregate_internal_key(&user_pk, &hp_pk).expect("aggregate");
             let funding = funding_txout(&t, &internal).expect("funding txout");
             let (normal, stress) = presign_oracle_set_cets(
-                &user_sk, &hp_sk, &set, &t, outpoint, &funding, fee,
-                [0x11; 32], [0x22; 32],
-            ).expect("presign tier grids");
+                &user_sk, &hp_sk, &set, &t, outpoint, &funding, fee, [0x11; 32], [0x22; 32],
+            )
+            .expect("presign tier grids");
             let (grid, o, n) = match tier {
                 OracleTier::Normal => (&normal, 3u8, 4u8),
                 OracleTier::Stress => (&stress, 5u8, 7u8),
             };
             let target = &grid[step as usize];
-            let revealed = oracle_attestation_secret(
-                &even_y_secret(o), &even_y_secret(n), &t, &target.payout)
-                .expect("reveal");
-            let tx = complete_oracle_set_cet(
-                target, &set, tier, &t, outpoint, &funding, fee, &revealed)
-                .expect("complete tier CET");
+            let revealed =
+                oracle_attestation_secret(&even_y_secret(o), &even_y_secret(n), &t, &target.payout)
+                    .expect("reveal");
+            let tx =
+                complete_oracle_set_cet(target, &set, tier, &t, outpoint, &funding, fee, &revealed)
+                    .expect("complete tier CET");
             println!("tx_hex={}", serialize_hex(&tx));
             println!("locktime={}", tx.lock_time.to_consensus_u32());
             println!("user_output_sats={}", tx.output[0].value.to_sat());
