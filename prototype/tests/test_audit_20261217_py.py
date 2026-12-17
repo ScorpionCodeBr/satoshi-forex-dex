@@ -220,3 +220,48 @@ class TestTask07DerivedBreaker(unittest.TestCase):
                                breaker_active=None, now=_BNOW)
         self.assertFalse(result.applied)
         self.assertFalse(pool.derived_breaker_active(_BNOW + 60))
+
+
+class TestTask08CapLadder(unittest.TestCase):
+    def test_near_miss_and_budget_reset(self):
+        import cap_ladder
+        lad = cap_ladder.CapLadder(0)
+        # 182 daily 100bps/24h depegs: first already resets
+        e = lad.record_depeg("USD", 100, 86400, 86400)
+        self.assertTrue(e["clock_reset"])
+        self.assertEqual(lad.clean_since("USD"), 86400)
+        # >50bps accumulating >4h/30d
+        lad2 = cap_ladder.CapLadder(0)
+        lad2.record_depeg("EUR", 51, 7200, 1000)
+        e = lad2.record_depeg("EUR", 51, 7201, 2000)
+        self.assertTrue(e["clock_reset"])
+        # SOL-12 budget alone: 40bps long (below near-miss)
+        lad3 = cap_ladder.CapLadder(0)
+        e = lad3.record_depeg("BRL", 40, 40000, 50000)
+        self.assertGreater(e["depeg_budget_bps_seconds_30d"],
+                           3600 * 150)
+        self.assertTrue(e["clock_reset"])
+        # old events leave 30d window
+        lad4 = cap_ladder.CapLadder(0)
+        lad4.record_depeg("USD", 51, 7200, 1000)
+        e = lad4.record_depeg("USD", 51, 7200, 1000 + 30*86400 + 1)
+        self.assertFalse(e["clock_reset"])
+        self.assertEqual(cap_ladder.CapLadder.from_dict(
+            lad2.to_dict()).to_dict(), lad2.to_dict())
+
+    def test_fund_gate_and_draw_mint_pause(self):
+        import cap_ladder
+        lad = cap_ladder.CapLadder(0)
+        p = cap_ladder.CLEAN_PERIOD_SECONDS
+        with self.assertRaises(cap_ladder.CapLadderError):
+            lad.advance("USD", p, fund_usd_cents=249,
+                        supply_usd_cents=10000)
+        lad.advance("USD", p, fund_usd_cents=250,
+                    supply_usd_cents=10000)
+        self.assertEqual(lad.tier("USD"), 1)
+        lad.record_draw("USD", p + 1)
+        self.assertFalse(lad.check_mint("USD", 0, 1))
+        lad.record_post_mortem("USD", p + 2)
+        self.assertTrue(lad.check_mint("USD", 0, 1))
+        self.assertEqual(lad.dynamic_cap_usd_cents("USD", 1000),
+                         40000)

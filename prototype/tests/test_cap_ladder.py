@@ -78,7 +78,7 @@ class CapLadderTest(unittest.TestCase):
                 self.ladder.next_advance_at(currency),
                 GENESIS + PERIOD)          # 16,768,000
         # Advancing USD leaves EUR untouched.
-        self.ladder.advance("USD", GENESIS + PERIOD)
+        self.ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(self.ladder.tier("USD"), 1)
         self.assertEqual(self.ladder.tier("EUR"), 0)
         self.assertEqual(self.ladder.cap_usd_cents("EUR"), CAP0)
@@ -106,7 +106,7 @@ class CapLadderTest(unittest.TestCase):
     def test_advance_too_early_then_exactly_at_period(self):
         self.assert_refuses(self.ladder.advance, "USD",
                             GENESIS + PERIOD - 1)
-        entry = self.ladder.advance("USD", GENESIS + PERIOD)
+        entry = self.ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(entry["tier_before"], 0)
         self.assertEqual(entry["tier_after"], 1)
         self.assertEqual(entry["cap_usd_cents_after"], CAP1)
@@ -117,21 +117,21 @@ class CapLadderTest(unittest.TestCase):
                          GENESIS + 2 * PERIOD)
 
     def test_one_tier_per_advance_even_after_two_periods(self):
-        self.ladder.advance("EUR", GENESIS + 2 * PERIOD)
+        self.ladder.advance("EUR", GENESIS + 2 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(self.ladder.tier("EUR"), 1)
         self.assertEqual(self.ladder.cap_usd_cents("EUR"), CAP1)
         # Clock restarted at promotion: immediate re-advance
         # refuses, a full further period promotes to top.
         self.assert_refuses(self.ladder.advance, "EUR",
                             GENESIS + 2 * PERIOD)
-        self.ladder.advance("EUR", GENESIS + 3 * PERIOD)
+        self.ladder.advance("EUR", GENESIS + 3 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(self.ladder.tier("EUR"), 2)
         self.assertEqual(self.ladder.cap_usd_cents("EUR"), CAP2)
         self.assertIsNone(self.ladder.next_advance_at("EUR"))
 
     def test_top_tier_advance_refuses(self):
-        self.ladder.advance("USD", GENESIS + PERIOD)
-        self.ladder.advance("USD", GENESIS + 2 * PERIOD)
+        self.ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
+        self.ladder.advance("USD", GENESIS + 2 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assert_refuses(self.ladder.advance, "USD",
                             GENESIS + 3 * PERIOD)
         self.assertEqual(self.ladder.tier("USD"), 2)
@@ -155,7 +155,7 @@ class CapLadderTest(unittest.TestCase):
                          post_at + PERIOD)
         self.assert_refuses(self.ladder.advance, "USD",
                             post_at + PERIOD - 1)
-        self.ladder.advance("USD", post_at + PERIOD)
+        self.ladder.advance("USD", post_at + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(self.ladder.tier("USD"), 1)
         # EUR never paused by USD's draw.
         self.assertFalse(self.ladder.scaling_paused("EUR"))
@@ -165,7 +165,7 @@ class CapLadderTest(unittest.TestCase):
                             "EUR", GENESIS + 1)
 
     def test_draw_does_not_demote(self):
-        self.ladder.advance("USD", GENESIS + PERIOD)
+        self.ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.ladder.record_draw("USD", GENESIS + PERIOD + 1)
         self.assertEqual(self.ladder.tier("USD"), 1)
         self.assertEqual(self.ladder.cap_usd_cents("USD"), CAP1)
@@ -182,7 +182,9 @@ class CapLadderTest(unittest.TestCase):
         # 101 bps for exactly 1 hour: clean.
         entry = self.ladder.record_depeg("USD", 101, 3_600, t + 1)
         self.assertFalse(entry["disqualifying"])
-        self.assertEqual(self.ladder.clean_since("USD"), GENESIS)
+        # Cumulative budget (SOL-12) resets though neither
+        # depeg alone disqualifies.
+        self.assertEqual(self.ladder.clean_since("USD"), t + 1)
         # 101 bps for 3601 s: disqualifying, clock resets.
         entry = self.ladder.record_depeg("USD", 101, 3_601, t + 2)
         self.assertTrue(entry["disqualifying"])
@@ -211,7 +213,7 @@ class CapLadderTest(unittest.TestCase):
         self.ladder.check_mint("USD", 0, 1)
         self.assertEqual(len(self.ladder.journal), before)
         # After promotion the larger mint fits.
-        self.ladder.advance("USD", GENESIS + PERIOD)
+        self.ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertTrue(self.ladder.check_mint("USD", CAP0, CAP0))
         self.assertTrue(self.ladder.check_mint("USD", 0, CAP1))
         self.assertFalse(
@@ -247,7 +249,7 @@ class CapLadderTest(unittest.TestCase):
         ladder = CapLadder(GENESIS)
         ladder.record_depeg("USD", 100, 7_200, GENESIS + 10)
         ladder.record_depeg("EUR", 250, 7_200, GENESIS + 20)
-        ladder.advance("USD", GENESIS + PERIOD)
+        ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         ladder.record_draw("USD", GENESIS + PERIOD + 5)
         ladder.record_post_mortem("USD", GENESIS + PERIOD + 50)
         return ladder

@@ -1402,8 +1402,25 @@ class ComposedKeeper:
         except cap_ladder_module.CapLadderError as exc:
             raise ComposedError(str(exc)) from exc
 
+    def _usd_cents(self, currency, cents, rnd, purpose="mint"):
+        """Ceil USD-equivalent of currency cents at the
+        attested round (audit P0-4): BTC/USD TWAP over the
+        currency's attested BTC price. None if unreadable."""
+        if not isinstance(rnd, dict):
+            return None
+        usd = rnd.get("btc_usd_twap_cents")
+        try:
+            price = engine._price_cents(currency, rnd, purpose)
+        except Exception:
+            return None
+        if not _is_int(usd) or usd <= 0 or not _is_int(price) \
+                or price <= 0:
+            return None
+        return -(-cents * usd // price)
+
     def _cap_check(self, currency, current_supply_usd_cents,
-                   mint_usd_cents, action):
+                   mint_usd_cents, action, rnd=None,
+                   mint_cents=None):
         """The supply-cap gate (header). Returns the cap
         facts to journal, or None without a composed
         ladder. Caller errors -- figures supplied with no
@@ -1423,16 +1440,29 @@ class ComposedKeeper:
                     "than silently ignoring a cap figure -- "
                     "nothing accrued, booked or journaled")
             return None
-        if current_supply_usd_cents is None \
-                or mint_usd_cents is None:
+        derived_supply = self._usd_cents(
+            currency, self.engine.supply_cents(currency), rnd)
+        derived_mint = self._usd_cents(currency, mint_cents, rnd) \
+            if _is_int(mint_cents) else None
+        if derived_supply is None or derived_mint is None:
             raise ComposedError(
                 f"a cap ladder is composed, so {action} "
-                "requires caller-supplied "
-                "current_supply_usd_cents and "
-                "mint_usd_cents (USD-equivalent cents; no "
-                "conversion is invented here); refusing "
-                "before accruing, booking or journaling "
-                "anything")
+                "requires an attested round pricing "
+                f"{currency} to derive supply/mint; refusing "
+                "before accruing, booking or journaling")
+        for name, manual, derived in (
+                ("current_supply_usd_cents",
+                 current_supply_usd_cents, derived_supply),
+                ("mint_usd_cents", mint_usd_cents, derived_mint)):
+            if manual is not None and manual != derived:
+                raise ComposedError(
+                    f"{name}={manual!r} contradicts the value "
+                    f"derived from engine supply and the "
+                    f"attested round ({derived}); the cap "
+                    "figures are derived, not asserted "
+                    "(audit P0-4); refusing whole")
+        current_supply_usd_cents = derived_supply
+        mint_usd_cents = derived_mint
         try:
             fits = self._cap_ladder.check_mint(
                 currency, current_supply_usd_cents,
@@ -2310,7 +2340,8 @@ class ComposedKeeper:
                     "booking or journaling anything")
             cap_facts = self._cap_check(
                 state["currency"], current_supply_usd_cents,
-                mint_usd_cents, "minting")
+                mint_usd_cents, "minting", rnd=rnd,
+                mint_cents=state["mint_cents"])
         else:
             self._cap_check(None, current_supply_usd_cents,
                             mint_usd_cents, "minting")
@@ -2386,16 +2417,43 @@ class ComposedKeeper:
             cap_ladder_module.CapLadder.record_post_mortem,
             currency, now)
 
-    def advance_cap_tier(self, currency, now):
+    def advance_cap_tier(self, currency, now, rnd=None):
         """Promote a currency one supply-cap tier on the
         composed cap ladder iff its clean period elapsed
         (cap_ladder.py). Journaled here by slice; an
         unmet advance refuses whole, journaling nothing
         anywhere."""
-        return self._cap_evidence(
-            "cap_advance",
-            cap_ladder_module.CapLadder.advance,
-            currency, now)
+        supply = self.engine.supply_cents(currency) \
+            if isinstance(currency, str) else 0
+        if supply == 0:
+            fund_usd = supply_usd = 0
+        else:
+            supply_usd = self._usd_cents(currency, supply, rnd)
+            usd = rnd.get("btc_usd_twap_cents") \
+                if isinstance(rnd, dict) else None
+            if supply_usd is None or not _is_int(usd):
+                raise ComposedError(
+                    "advancing a cap with outstanding supply "
+                    "requires an attested round to value fund "
+                    "and supply (SOL-03 gate)")
+            fund_usd = self._insurance.fund_sats(currency) \
+                * usd // 100_000_000
+        ladder = self._require_cap_ladder("recording cap_advance evidence")
+        before = self._lens()
+        try:
+            entry = ladder.advance(currency, now,
+                                   fund_usd_cents=fund_usd,
+                                   supply_usd_cents=supply_usd)
+        except cap_ladder_module.CapLadderError as exc:
+            raise ComposedError(str(exc)) from exc
+        body = {"kind": "cap_advance",
+                "cap_ladder_journal_seq": entry["seq"]}
+        for field in _BASE_FIELDS["cap_advance"]:
+            if field in entry and field not in (
+                    "seq", "prev_hash", "kind", "entry_hash"):
+                body[field] = entry[field]
+        self._append(before, body)
+        return entry
 
     def watch(self, vault_id):
         """Watch a vault minted through here for auto-roll.
@@ -3346,7 +3404,8 @@ class ComposedKeeper:
                        mint_round, now, rate_bps,
                        direction=None,
                        current_supply_usd_cents=None,
-                       mint_usd_cents=None):
+                       mint_usd_cents=None,
+                       output_vault_id=None):
         """Caller errors raise before quoting, booking,
         accruing or journaling anything (header): composed
         pool present, rate in band, now valid and not before
@@ -3358,10 +3417,13 @@ class ComposedKeeper:
         without a ladder)."""
         self._require_router("swapping")
         if self._cap_ladder is not None:
+            out = self.engine.vault(output_vault_id) \
+                if isinstance(output_vault_id, str) else None
             cap_facts = self._cap_check(
                 self._swap_output_currency(direction),
                 current_supply_usd_cents, mint_usd_cents,
-                "swapping")
+                "swapping", rnd=mint_round,
+                mint_cents=out["mint_cents"] if out else None)
         else:
             cap_facts = self._cap_check(
                 None, current_supply_usd_cents,
@@ -3410,7 +3472,8 @@ class ComposedKeeper:
             input_vault_id, redeem_round, mint_round, now,
             rate_bps, direction=direction,
             current_supply_usd_cents=current_supply_usd_cents,
-            mint_usd_cents=mint_usd_cents)
+            mint_usd_cents=mint_usd_cents,
+            output_vault_id=output_vault_id)
         try:
             return self._router.quote(
                 direction, amount_in_cents,
@@ -3460,7 +3523,8 @@ class ComposedKeeper:
             input_vault_id, redeem_round, mint_round, now,
             rate_bps, direction=direction,
             current_supply_usd_cents=current_supply_usd_cents,
-            mint_usd_cents=mint_usd_cents)
+            mint_usd_cents=mint_usd_cents,
+            output_vault_id=output_vault_id)
         if not isinstance(stress_fired, bool) \
                 or not isinstance(breaker_active, bool):
             raise ComposedError(
