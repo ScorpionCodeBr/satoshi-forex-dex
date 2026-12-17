@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.4.0 (2026-12-17).**
+**Current design version: 0.5.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,44 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.5.0 — 2026-12-17
+
+Minor bump per the rule above: two closed slices, one decided
+transport design, and a validation that deliberately did not close
+its slice. State at this version: 28/37 v1.0 slices closed (76%)
+beside 40.8% of the full Phases 0-5 vision (`V1_RULER.md`) — the
+threshold roadmap deliverable stays partial (one process, loopback
+and emulated carriers, no independent operators or real network),
+and independent validation is evidence inside the already-closed
+Phase-0 simulation deliverable.
+
+- **A10 (emulation).** Per-operator FROST signing session for the v2
+  price round in `tier_operator` over transport (5/5 new tests):
+  session binds tier, epoch, pubkey, pinned set, round hash, signer
+  set and attempt; attempt durable before any envelope leaves;
+  identifiable abort and fail-closed refusals; a loopback round is
+  consumed by the real engine and the stress tier redeems. Limits:
+  one test process holds the operators, the unsigned round is
+  caller-supplied, signing-session liveness under fault unproven.
+- **A14 / DECISIONS 31 (emulation).** Leaderless signed-evidence
+  flood (6+6 phases, no leader, no board in the critical path) with
+  a partition/drop/delay/crash harness (11/11): exhaustive crash
+  boundaries and all 63 bipartitions, equivocation excluded, forged
+  ballot rejected, fail-closed outside the stated bound, never two
+  prices. Limits: virtual clock, caller-chosen faults, not full
+  Byzantine liveness (a late adaptive injection can cost a round,
+  measured fail-closed).
+- **B9, still partial on purpose.** All 30 inline `simulate.py`
+  sections independently validated (subprocess output re-derived
+  from published literals; root suite 93 tests OK), isolating 14
+  real defects as named expected-failure regressions. The slice
+  closes only when those defects and the document numbers they move
+  are fixed by council decision.
+- **WP5 binary gate.** `SFD_REQUIRE_WP5_BIN=1` turns a missing or
+  stale `wp5_setup` binary into a loud failure instead of 24 quiet
+  skips or old Rust tested as the tree; root independent tests added
+  to the documented suite; DECISIONS count unpinned in the README.
 
 ## 0.4.0 — 2026-12-17
 

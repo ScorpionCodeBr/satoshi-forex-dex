@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.4.0 (2026-12-17).**
+**Versão atual do desenho: 0.5.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,47 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.5.0 — 2026-12-17
+
+Bump minor pela regra acima: duas fatias fechadas, um desenho de
+transporte decidido e uma validação que deliberadamente não fechou
+a própria fatia. Estado nesta versão: 28/37 fatias da v1.0 fechadas
+(76%) ao lado de 40,8% da visão completa das Fases 0-5
+(`V1_RULER.pt-BR.md`) — a entrega de limiar do roadmap segue parcial
+(um processo, loopback e portadores emulados, sem operadores
+independentes ou rede real), e a validação independente é evidência
+dentro da entrega já fechada de simulação da Fase 0.
+
+- **A10 (emulação).** Sessão de assinatura FROST por operador para a
+  rodada de preço v2 no `tier_operator` sobre transporte (5/5 testes
+  novos): a sessão vincula tier, época, pubkey, conjunto fixado,
+  hash da rodada, assinantes e tentativa; tentativa durável antes de
+  qualquer envelope sair; aborto identificável e recusas
+  fail-closed; uma rodada em loopback é consumida pelo engine real e
+  o tier de estresse resgata. Limites: um processo de teste segura os
+  operadores, a rodada não assinada é fornecida pelo chamador,
+  vivacidade da sessão de assinatura sob falha não provada.
+- **A14 / DECISIONS 31 (emulação).** Flood sem líder de evidência
+  assinada (6+6 fases, sem líder, sem quadro no caminho crítico) com
+  harness de partição/perda/atraso/crash (11/11): fronteiras de
+  crash exaustivas e todas as 63 bipartições, equivocação excluída,
+  voto forjado rejeitado, fail-closed fora do limite declarado,
+  nunca dois preços. Limites: relógio virtual, falhas escolhidas
+  pelo chamador, não é vivacidade bizantina completa (uma injeção
+  adaptativa tardia pode custar uma rodada, medido fail-closed).
+- **B9, ainda parcial de propósito.** Todas as 30 seções inline de
+  `simulate.py` validadas independentemente (saída em subprocesso
+  rederivada de literais publicados; suíte da raiz 93 testes OK),
+  isolando 14 defeitos reais como regressões nomeadas de falha
+  esperada. A fatia só fecha quando esses defeitos e os números dos
+  documentos que eles movem forem corrigidos por decisão do
+  conselho.
+- **Portão do binário WP5.** `SFD_REQUIRE_WP5_BIN=1` transforma um
+  binário `wp5_setup` ausente ou defasado em falha alta, em vez de
+  24 pulos silenciosos ou Rust velho testado como se fosse a árvore;
+  testes independentes da raiz na suíte documentada; contagem da
+  DECISIONS desfixada no README.
 
 ## 0.4.0 — 2026-12-17
 

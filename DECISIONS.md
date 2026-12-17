@@ -3364,3 +3364,47 @@ fund draw and counted -- an economic model of the intended
 outcome, not settlement proof, since no CET exists there on
 chain. Nothing here proves demand, liquidity, or that an HP shows
 up at these terms.
+
+## 31. Oracle transport: leaderless signed-evidence flood, no leader, no board in the critical path (A14)
+
+Recorded 2026-12-17 at hard-mode integration 6, from the measured
+harness (`prototype/oracle/liveness.py`,
+`scripts/oracle_liveness_harness.py`, 11 tests), because slice A14's
+criterion required the transport decision recorded, not only coded.
+
+**Decision.** Price-round dissemination is a fixed schedule of
+synchronous flood phases (6 report phases, one local vote, 6 vote
+phases) over the carrier: every live operator broadcasts every valid
+signed report it knows, then every ballot it knows. No leader
+election, no view change, no bulletin board in the critical path, and
+the carrier still never retries silently -- relaying is an explicit
+signed-evidence phase, and per-phase silence/drop/late reports are
+preserved, so absence stays evidence. Six and six because any
+reachable pair of seven operators has a simple path of at most six
+links. Equivocation is excluded with the signed pair as evidence,
+never obeyed; a forged ballot is rejected on arrival; recovery is
+the next sequence, never a retry of a stuck one (vote-once makes a
+split sequence permanently unfinalizable, measured).
+
+**Stated bound, measured (emulation).** A normal 5-of-7 round
+finalizes whenever at least five honest live relaying operators are
+mutually reachable through live honest operators over non-dropped
+links whose delay fits the phase window, reports present at
+dissemination start (six for stress): crash boundaries exhaustive
+(normal 21/21 with two dead, 0/35 with three; stress 7/7 with one,
+0/21 with two), all 63 normal bipartitions (majority finalizes iff
+it holds the threshold, 4/3 finalizes nothing, wrong side never),
+drop/delay/partition cases fail-closed outside the bound, never two
+prices.
+
+**Limits, not hidden.** Crash/partition/drop/delay liveness plus
+start-of-round equivocation, NOT full Byzantine liveness: an
+adaptive operator injecting a conflicting signed report to a subset
+late can cost that round (measured fail-closed, never a wrong
+price); signed-chain broadcast or view change would be the reopening
+trigger if that cost is ever judged unacceptable. One process, one
+virtual clock, caller-chosen fault parameters: clock skew, real
+sockets, bandwidth, peer discovery, spam/DoS limits and a
+confidential channel stay deployment limits. Threshold signing after
+agreement is the separate A10 session; its liveness under the same
+faults is not proven by this harness and is not claimed here.
