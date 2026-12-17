@@ -2882,15 +2882,22 @@ escala (verificado no `simulate.py`); só os valores mudam.
   e teto de bounty de 200 centavos da moeda de
   cotação; gênesis legado significa recorte 0 para
   sempre, entradas legadas de recentragem carregam com
-  keeper None, pagamento 0. Cenário base (TVL de
-  US$ 1M, fees de swap de US$ 35k/ano): bucket de
-  US$ 1.400/ano, cerca de US$ 1,48 por recentragem a
-  949/ano, APR do LP de 2,80% -> 2,66%, linha do tempo
-  do seguro inalterada em 2,17 anos; custo do keeper de
-  US$ 0,10/1 por recentragem é coberto, US$ 5
-  (US$ 4.745/ano, 13,6% das fees) não é e nenhuma
-  fatia o paga; a 15% de vol o bucket é de cerca de
-  US$ 0,46 por recentragem. O bounty é min(valor do
+  keeper None, pagamento 0. Cenário base, corrigido em
+  17/12/2026 (validação B9; emenda à seção 14 do
+  DECISIONS.md -- os antigos US$ 35k eram as duas
+  pilhas de fees e 949/ano misturava duas rodadas de
+  cadência): TVL de US$ 1M, fees de swap brutas de
+  US$ 25k/ano, bucket de US$ 1.000/ano, cerca de
+  US$ 1,13 por recentragem a 888/ano, APR do LP de swap
+  de 2,00% -> 1,90% (2,80% -> 2,70% com a fatia sem
+  destinação), linha do tempo do seguro inalterada em
+  2,17 anos; custo do keeper de US$ 0,10/1 por
+  recentragem é coberto (US$ 1 por US$ 112), US$ 5
+  (US$ 4.440/ano, 17,8% das fees de swap) não é e
+  nenhuma fatia o paga; a 15% de vol (2.847/ano, fees
+  fixas) o bucket é de cerca de US$ 0,35 por
+  recentragem. O recorte de 5% foi mantido, não elevado
+  para restaurar o valor em dólar equivocado. O bounty é min(valor do
   bucket na taxa do centro recém-registrado, teto),
   pro-rata entre as moedas do bucket, centavos com
   piso, o excesso ficando como reserva de breaker (as
@@ -2914,7 +2921,7 @@ escala (verificado no `simulate.py`); só os valores mudam.
   motivo/entrada/pagamento forjado falha mesmo com
   hashes recalculados); o roteador deliberadamente não
   o expõe. Rejeitados: fatia do seguro (wrong-way,
-  14-68% dela), reabertura do protocolo (gate da seção
+  18-89% dela), reabertura do protocolo (gate da seção
   8 não atingido), serviço não pago/subsídio cruzado do
   keeper de rolagem, bounty fixo com dívida pagável e
   multiplicador de 3x, recorte escalado por vol
@@ -3031,15 +3038,16 @@ escala (verificado no `simulate.py`); só os valores mudam.
   reivindicável à taxa do centro registrada ou a um
   acúmulo não reivindicado de 30 dias, o que vier
   primeiro. Cenário base (TVL de US$ 1M, fees de swap
-  de US$ 35k/ano): a fatia do seguro é US$ 7.000/ano,
-  cerca de US$ 19,18/dia, então o limiar liga a cada
-  5,2 dias para cerca de 70 claims/ano custando
-  US$ 7-70/ano a US$ 0,10-1,00 por claim (0,10-1,00%
-  da fatia, 0,50-5,00% do bucket do keeper da seção
-  14); com TVL de US$ 250k o limiar liga a cada 20,9
-  dias, com US$ 10k a fatia é cerca de US$ 70/ano e a
-  varredura por idade de 30 dias liga movendo cerca de
-  US$ 5,75 por mês. O atraso não custa cobertura -- em
+  de US$ 25k/ano, como corrigido): a fatia do seguro é
+  US$ 5.000/ano, cerca de US$ 13,70/dia, então o limiar
+  liga a cada 7,3 dias para cerca de 50 claims/ano
+  custando US$ 5-50/ano a US$ 0,10-1,00 por claim
+  (0,10-1,00% da fatia, 0,50-5,00% do bucket do keeper
+  da seção 14); com TVL de US$ 250k o limiar liga a
+  cada 29,2 dias, pouco antes da regra de idade, com
+  US$ 10k a fatia é cerca de US$ 50/ano e a varredura
+  por idade de 30 dias liga movendo cerca de US$ 4,11
+  por mês. O atraso não custa cobertura -- em
   espécie conta zero e nunca é convertido (seção 12),
   o montante outstanding é divulgado pelo
   `insurance_claimable`, e quem executa um
@@ -3067,7 +3075,7 @@ escala (verificado no `simulate.py`); só os valores mudam.
   centavo depois do primeiro precisa de cerca de 5
   centavos de fees de swap (cerca de US$ 100 de
   nocional a 5 bp), e a cadência honesta registra no
-  máximo 350 entradas/ano no cenário base. Limites
+  máximo 250 entradas/ano no cenário base. Limites
   honestos: o dever sem pagamento é política de
   produção, não garantia de código -- se nenhum
   keeper rodar, a fatia espera, divulgada e
@@ -3139,14 +3147,15 @@ escala (verificado no `simulate.py`); só os valores mudam.
   2.600/ano (0,5 bp x 52 rolagens semanais, US$ 50 em
   7,02 dias), hedge provider US$ 24.000/ano no total,
   irregular no redeem (fatia de 10% US$ 2.400, 7,60
-  dias), bucket de recentragem US$ 1.400/ano (13,04
-  dias, US$ 116,67/mês), LP sem destinação US$ 8.000/ano
+  dias), bucket de recentragem US$ 1.000/ano (18,25
+  dias, US$ 83,33/mês), LP sem destinação US$ 8.000/ano
   no total (detentor de 10% US$ 800, 22,81 dias; 1%
   US$ 80, 228,13 dias), seguro sem destinação US$
   2.000/ano (US$ 50 em 9,13 dias, 40 claims/ano, acúmulo
   de 30 dias US$ 164,38, carona US$ 4-40/ano); valores
   mensais dos profissionais US$ 216,67 / US$ 200 / US$
-  116,67, um claim de US$ 1 a 0,46/0,50/0,86%.
+  83,33, um claim mensal de US$ 1 a 0,46/0,50/1,20%
+  daqueles anos.
   Rejeitados: claim assinado só pelo próprio (chave
   quente, aprisionamento por liveness/perda de chave,
   superfície de replay/phishing, autentica quem vinculou

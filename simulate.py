@@ -1029,10 +1029,15 @@ if __name__ == "__main__":
     print(f"Each side locks {MINT_GBP/BTC_GBP:.6f} BTC, "
           f"total {2*MINT_GBP/BTC_GBP:.6f} BTC (20,000 GBP)\n")
     print("-- SATGBP vault settlement (WHITEPAPER.md section 3.7) --")
-    for p1 in [32_884.62, 40_192.31, 18_269.23, 73_076.92]:
-        show("settle", MINT_GBP, BTC_GBP, p1, ccy="GBP")
-    for p1, hp_ret in [(32_884.62, -0.20), (40_192.31, 0.20),
-                       (18_269.23, -1.00), (73_076.92, 2.00)]:
+    # Exact scenario prices, never cent-rounded prices fed
+    # back in: rounding first made the -50% hedge balance a
+    # negative dust amount printed as -0.000000 BTC (B9).
+    for move in (0.9, 1.1, 0.5, 2.0):
+        show("settle", MINT_GBP, BTC_GBP, BTC_GBP * move,
+             ccy="GBP")
+    for move, hp_ret in [(0.9, -0.20), (1.1, 0.20),
+                         (0.5, -1.00), (2.0, 2.00)]:
+        p1 = BTC_GBP * move
         r = settle(MINT_GBP, BTC_GBP, p1)
         assert abs(r["user_ccy"] - MINT_GBP) < 0.01, r
         assert abs(r["hp_return"] - hp_ret) < 0.001, r
@@ -1223,10 +1228,15 @@ if __name__ == "__main__":
     print(f"Each side locks {MINT_AUD/BTC_AUD:.6f} BTC, "
           f"total {2*MINT_AUD/BTC_AUD:.6f} BTC (20,000 AUD)\n")
     print("-- SATAUD vault settlement (WHITEPAPER.md section 3.9) --")
-    for p1 in [65_009.12, 79_455.60, 36_116.18, 144_464.72]:
-        show("settle", MINT_AUD, BTC_AUD, p1, ccy="AUD")
-    for p1, hp_ret in [(65_009.12, -0.20), (79_455.60, 0.20),
-                       (36_116.18, -1.00), (144_464.72, 2.00)]:
+    # Exact scenario prices, never cent-rounded prices fed
+    # back in: rounding first made the -50% hedge balance a
+    # negative dust amount printed as -0.000000 BTC (B9).
+    for move in (0.9, 1.1, 0.5, 2.0):
+        show("settle", MINT_AUD, BTC_AUD, BTC_AUD * move,
+             ccy="AUD")
+    for move, hp_ret in [(0.9, -0.20), (1.1, 0.20),
+                         (0.5, -1.00), (2.0, 2.00)]:
+        p1 = BTC_AUD * move
         r = settle(MINT_AUD, BTC_AUD, p1)
         assert abs(r["user_ccy"] - MINT_AUD) < 0.01, r
         assert abs(r["hp_return"] - hp_ret) < 0.001, r
@@ -1314,8 +1324,9 @@ if __name__ == "__main__":
     # nets C$ 14,218.66 (0.29% all-in on the day's quote).
     # 30-day USD/CAD range: 1.41054-1.43848 (Finnhub OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -1.06% to +0.90% around 1.4256
-    # — the tightest 30-day range of the eight currencies designed
-    # so far. 52-week range 1.34818 (29 Jan 2026) to 1.43848
+    # — 1.96% of the design rate wide, the second-tightest
+    # 30-day range width so far (the yen's 1.66% is tighter;
+    # a range's width is not its largest one-sided distance). 52-week range 1.34818 (29 Jan 2026) to 1.43848
     # (22 Nov 2026): the design rate sits 0.90% below the year's
     # high — the loonie near its weakest in a year.
     # Oil note: crude is Canada's largest export; WTI closed near
@@ -1371,9 +1382,10 @@ if __name__ == "__main__":
     print(f"  30-day USD/CAD range 1.41054-1.43848 = "
           f"{(1.41054/USD_CAD_DEC2026-1)*100:+.2f}% to "
           f"{(1.43848/USD_CAD_DEC2026-1)*100:+.2f}% around 1.4256")
-    print("  The tightest 30-day range of the eight currencies")
-    print("  designed so far — a month of loonie moves fits inside")
-    print("  +-1.1%, far inside the +-30% roll trigger. The roll is")
+    print("  The second-tightest 30-day range width so far (1.96%")
+    print("  of the design rate, behind only the yen at 1.66%) — a")
+    print("  month of loonie moves fits inside +-1.1%, far inside")
+    print("  the +-30% roll trigger. The roll is")
     print("  driven by BTC, not by the loonie. But the rate sits")
     print("  0.90% below the 52-week high: the loonie is near its")
     print("  weakest in a year while its central bank is hiking.")
@@ -1488,8 +1500,9 @@ if __name__ == "__main__":
           f"{(0.53611/NZD_USD_DEC2026-1)*100:+.2f}% to "
           f"{(0.56496/NZD_USD_DEC2026-1)*100:+.2f}% around 0.5401")
     print("  The kiwi fell 3.16% in a month and sits 0.74% above its")
-    print("  52-week low — the weakest design rate in the paper")
-    print("  relative to its own year. Still single digits and far")
+    print("  52-week low — near the weak end of its own year, though")
+    print("  the franc and the Aussie sit nearer theirs. Still")
+    print("  single digits and far")
     print("  inside the +-30% roll trigger. The roll is driven by")
     print("  BTC, not by the kiwi. But the kiwi carries its own")
     print("  honest note: it is the classic dairy currency — dairy")
@@ -1564,9 +1577,11 @@ if __name__ == "__main__":
     # and US$ 28.54; rate at mid-market, 0.00% margin).
     # 30-day USD/SEK range: 9.76198-10.43792 (Finnhub OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -5.73% to +0.80% around
-    # 10.3554 — the widest 30-day range in the paper at the time (CHF held
-    # the record at -5.05%/+0.02%). 1-month return +4.73%
-    # (USD/SEK up = krona down); YTD +12.25%, 1-year +11.59%.
+    # 10.3554 — 6.53% of the design rate wide, the second-widest
+    # 30-day range width in the paper at the time (the real's
+    # 7.71% is wider). 1-month return +4.73% for the pair
+    # (USD/SEK up 4.73% = the krona itself down 4.52%, since a
+    # currency is worth 1/(1+x) after its pair rises x); YTD +12.25%, 1-year +11.59%.
     # 52-week range 8.7385 (26 Jan 2026) to 10.43792 (3 Dec 2026):
     # the design rate sits 0.79% below the year's high — the
     # krona at its weakest in a year, +18.50% above its low.
@@ -1626,9 +1641,12 @@ if __name__ == "__main__":
     print(f"  30-day USD/SEK range 9.76198-10.43792 = "
           f"{(9.76198/USD_SEK_DEC2026-1)*100:+.2f}% to "
           f"{(10.43792/USD_SEK_DEC2026-1)*100:+.2f}% around 10.3554")
-    print("  The krona fell 4.73% in a month and sits 0.79% below its")
-    print("  52-week high — near its weakest level of the year, and the widest 30-day range")
-    print("  in the paper at the time. Still single digits and far inside the")
+    print("  The krona fell 4.52% in a month (USD/SEK up 4.73%) and")
+    print("  sits 0.79% below its 52-week high — near its weakest")
+    print("  level of the year, and the second-widest 30-day range")
+    print("  width in the paper at the time (6.53% of the design")
+    print("  rate, behind only the real at 7.71%). Still single")
+    print("  digits and far inside the")
     print("  +-30% roll trigger. The roll is driven by BTC, not by")
     print("  the krona. But the krona carries its own honest note:")
     print("  it is the classic industrial-export currency — and it")
@@ -1772,7 +1790,8 @@ if __name__ == "__main__":
     print(f"  30-day USD/NOK range 9.38746-9.95737 = "
           f"{(9.38746/USD_NOK_DEC2026-1)*100:+.2f}% to "
           f"{(9.95737/USD_NOK_DEC2026-1)*100:+.2f}% around 9.8612")
-    print("  The krone fell 3.61% in a month and sits mid-range in")
+    print("  The krone fell 3.48% in a month (USD/NOK up 3.61%) and")
+    print("  sits mid-range in")
     print("  its own year — 7.81% above the 52-week low, 3.73% below")
     print("  the high — neither at a low like the kiwi nor at a high")
     print("  like the krona. Still single digits and far inside the")
@@ -1856,13 +1875,14 @@ if __name__ == "__main__":
     # and SFD beats both.
     # 30-day USD/MXN range: daily closes 18.4197-19.8515 (Finnhub
     # OANDA daily candles, 9 Nov-9 Dec 2026) = -6.78% to +0.47%
-    # around 19.7590 — the widest 30-day range in the paper (SEK's
-    # -5.73% to +0.80% was widest). 1-month return +6.4% (USD/MXN
-    # up = peso down); 6 months +13.71%, 1 year +9.07%, YTD +10.02%
+    # around 19.7590 — 7.25% of the design rate wide, the
+    # second-widest 30-day range width in the paper (the real's
+    # 7.71% is wider). 1-month return +6.4% for the pair
+    # (USD/MXN up 6.4% = the peso itself down 6.0%); 6 months +13.71%, 1 year +9.07%, YTD +10.02%
     # (Finnhub). 52-week range 16.85701 (3 Sep 2026) to 19.9656
     # (7 Dec 2026): the design rate sits 17.22% above the year's
-    # low and 1.03% below its high — priced at the top of its own
-    # year, the weakest peso in a year.
+    # low and 1.03% below its high — priced near the top of its
+    # own year, near but not at the weakest peso print of the year.
     # ================================================================
     print("\n== SATMXN design: mint 10,000 MXN at BTC/MXN 974,951.15 (Dec 2026) ==")
     BTC_USD_DEC09_2026 = 49_342.13
@@ -1876,14 +1896,16 @@ if __name__ == "__main__":
     print(f"Each side locks {MINT_MXN/BTC_MXN:.6f} BTC, "
           f"total {2*MINT_MXN/BTC_MXN:.6f} BTC (20,000 MXN)\n")
     print("-- SATMXN vault settlement (WHITEPAPER.md section 3.14) --")
-    # Note: the -50% P1 is 487,475.58, not 487,475.57: the exact half
-    # of BTC/MXN is 487,475.573335, and rounding it down to .57 leaves
-    # the HP a -1.4e-10 BTC dust balance; rounding up to .58 leaves the
-    # HP exactly zero, as in every other section's -50% row.
-    for p1 in [877_456.03, 1_072_446.26, 487_475.58, 1_949_902.29]:
-        show("settle", MINT_MXN, BTC_MXN, p1, ccy="MXN")
-    for p1, hp_ret in [(877_456.03, -0.20), (1_072_446.26, 0.20),
-                       (487_475.58, -1.00), (1_949_902.29, 2.00)]:
+    # Exact scenario prices, never cent-rounded prices fed
+    # back in (B9): the exact half of BTC/MXN is 487,475.573335,
+    # which prints 487,475.57 and leaves the hedge provider
+    # exactly zero; the old 487,475.58 was the half of the
+    # already-rounded price and left a positive dust balance.
+    for move in (0.9, 1.1, 0.5, 2.0):
+        show("settle", MINT_MXN, BTC_MXN, BTC_MXN * move, ccy="MXN")
+    for move, hp_ret in [(0.9, -0.20), (1.1, 0.20),
+                         (0.5, -1.00), (2.0, 2.00)]:
+        p1 = BTC_MXN * move
         r = settle(MINT_MXN, BTC_MXN, p1)
         assert abs(r["user_ccy"] - MINT_MXN) < 0.01, r
         assert abs(r["hp_return"] - hp_ret) < 0.001, r
@@ -1916,10 +1938,14 @@ if __name__ == "__main__":
     print(f"  30-day USD/MXN range 18.4197-19.8515 = "
           f"{(18.4197/USD_MXN_DEC2026-1)*100:+.2f}% to "
           f"{(19.8515/USD_MXN_DEC2026-1)*100:+.2f}% around 19.7590")
-    print("  The peso fell 6.4% in a month and sits at the top of")
-    print("  its own year — 17.22% above the 52-week low, 1.03% below")
-    print("  the high — the weakest peso in a year, and the widest")
-    print("  30-day range in the paper. Still single digits and far")
+    print("  The peso fell 6.0% in a month (USD/MXN up 6.4%) and")
+    print("  sits near the top of its own year —")
+    print("  17.22% above the 52-week low, 1.03% below")
+    print("  the high — near the weakest peso print of the year,")
+    print("  not the weakest itself, and the second-widest 30-day")
+    print("  range width in the paper (7.25% of the design rate,")
+    print("  behind only the real at 7.71%). Still single digits")
+    print("  and far")
     print("  inside the +-30% roll trigger. The roll is driven by")
     print("  BTC, not by the peso. But the peso carries its own")
     print("  honest note: it is falling while its central bank cuts")
@@ -1932,7 +1958,10 @@ if __name__ == "__main__":
     print("  bank margin in the paper and the second-largest saving")
     print("  in dollars: BBVA's 4.30% is the widest bank margin in")
     print("  the paper, and the AMM still beats it by")
-    print("  Mex$ 8,391.21 — and beats Wise by Mex$ 1,236.33.")
+    # From the exact nets, not the difference of the rounded
+    # ones: 1,236.32063 rounds to 1,236.32 (B9).
+    print(f"  Mex$ {amm_net_mxn-bank_net_mxn:,.2f} — and beats Wise "
+          f"by Mex$ {amm_net_mxn-wise_net_mxn:,.2f}.")
     assert abs(19.8515 / USD_MXN_DEC2026 - 1) < 0.30
     assert abs(18.4197 / USD_MXN_DEC2026 - 1) < 0.30
 
@@ -2236,44 +2265,63 @@ if __name__ == "__main__":
     # ================================================================
     # Re-centring keeper pay: LP-funded bucket
     # (DECISIONS.md section 14)
-    # Council base scenario: pool TVL US$ 1,000,000,
-    # swap fees US$ 35,000/yr, so the 80/20 split gives
-    # LP US$ 28,000 (2.80% APR) and insurance US$ 7,000.
-    # The carve is 5% of the LP slice = 4% of total
-    # swap fees = US$ 1,400/yr into a pre-funded bucket;
-    # LP net US$ 26,600 = 2.66% APR, insurance slice and
-    # its 2.17-year target timeline (section 8)
-    # unchanged, protocol slice still 0. Re-centrings
-    # 949/yr at 8% vol (section 11 measurement:
-    # 2.6/day x 365), so the bucket accrues about
-    # US$ 1.48 per re-centring against a US$ 2.00 bounty
-    # cap, excess staying as breaker reserve. Keeper
-    # cost scenarios US$ 0.10/1/5 per re-centring cost
-    # US$ 94.90/949/4,745 a year: the first two are
-    # covered by the bucket, the third is 13.6% of all
-    # swap fees and no slice pays it (it would be
-    # 67.8% of the insurance slice; even the US$ 1
-    # scenario is 13.6% of that slice, wrong-way money
-    # delaying the fund target). At 15% vol the cadence
-    # simulation above re-centres 7.8/day against
-    # 2.4333/day at 8%, scaling 949 to 3,042/yr and the
-    # bucket to about US$ 0.46 per re-centring --
-    # frequency is vol-driven, not TVL-driven, so at
-    # US$ 10k TVL (fees scaling with TVL: US$ 350/yr,
-    # bucket US$ 14/yr) no fee formula pays and LP
-    # self-service is the fallback. All figures are
+    # Council base scenario, corrected 2026-12-17 (B9
+    # independent validation; DECISIONS.md section 14
+    # amendment): pool TVL US$ 1,000,000, gross SWAP fees
+    # US$ 25,000/yr (2.50% of TVL at 50x volume, section 8),
+    # so the 80/20 split of that stack gives LP US$ 20,000
+    # (2.00% APR) and insurance US$ 5,000. The old
+    # US$ 35,000 was both fee stacks -- swap plus the
+    # US$ 10,000 unallocated mint/redeem half -- but the
+    # decided carve is taken at swap accrual from the LP
+    # slice of swap fees only, so it never had that base.
+    # The carve stays 5% of the LP slice = 4% of swap fees
+    # = US$ 1,000/yr into a pre-funded bucket; swap LP net
+    # US$ 19,000 = 1.90% APR (2.70% with the 0.80%
+    # unallocated-half LP slice of section 13, which the
+    # carve does not touch), the fund's 2.17-year target
+    # timeline (section 8, all income stacks) unchanged,
+    # protocol slice still 0. The parameter was NOT raised
+    # to restore the mistaken dollar figure: no measured
+    # keeper cost exists, the US$ 1 scenario is still
+    # covered, and section 14's reopening gate (bucket
+    # empty in over 10% of hard/breaker events) is where a
+    # measured cost would raise it. Re-centrings come from
+    # the cadence run printed above, one run only: 888/yr
+    # at 8% vol (73 events in 30 days, annualised; the old
+    # 949 was the separate council run's 2.6/day), so the
+    # bucket accrues about US$ 1.13 per re-centring against
+    # a US$ 2.00 bounty cap, excess staying as breaker
+    # reserve. Keeper cost scenarios US$ 0.10/1/5 per
+    # re-centring cost US$ 88.80/888/4,440 a year: the first
+    # two are covered by the bucket (the US$ 1 scenario by
+    # US$ 112, a thinner margin than the old figures
+    # claimed), the third is 17.8% of all swap fees and no
+    # slice pays it (it would be 88.8% of the swap insurance
+    # slice; even the US$ 1 scenario is 17.8% of that slice,
+    # wrong-way money delaying the fund target). At 15% vol
+    # the same cadence run re-centres 234 times in 30 days
+    # = 2,847/yr and the bucket, fees held fixed, is about
+    # US$ 0.35 per re-centring -- frequency is vol-driven,
+    # not TVL-driven, so at US$ 10k TVL (fees scaling with
+    # TVL: US$ 250/yr, bucket US$ 10/yr) no fee formula pays
+    # and LP self-service is the fallback. All figures are
     # exact dollars from those inputs; the asserts are
     # hand-computed literals.
     # ================================================================
     print("\n== Re-centring keeper pay "
           "(DECISIONS.md section 14) ==")
     kp_tvl = 1_000_000
-    kp_fees = 35_000
+    kp_fees = kp_tvl * 250 // 10_000   # 2.50% of TVL, swap only
     kp_lp = kp_fees * 80 // 100
     kp_insurance = kp_fees - kp_lp
     kp_bucket = kp_lp * 5 // 100
     kp_lp_net = kp_lp - kp_bucket
-    kp_recentres = 949
+    # One run only: annualise the cadence table printed
+    # above (events per day x 365), never a count carried
+    # in from the separate council run.
+    kp_recentres = round(
+        cadence[(0.08, "decided 25bp/24h")][0] * 365)
     kp_per_recentre = kp_bucket / kp_recentres
     print(f"  TVL ${kp_tvl:,}, swap fees ${kp_fees:,}/yr: "
           f"LP slice ${kp_lp:,} ({kp_lp * 100 / kp_tvl:.2f}% APR), "
@@ -2287,13 +2335,14 @@ if __name__ == "__main__":
           f"bounty cap $2.00, excess stays as breaker "
           f"reserve")
     assert (kp_lp, kp_insurance, kp_bucket, kp_lp_net) == \
-        (28_000, 7_000, 1_400, 26_600)
-    assert round(kp_per_recentre, 2) == 1.48
+        (20_000, 5_000, 1_000, 19_000)
+    assert kp_recentres == 888
+    assert round(kp_per_recentre, 2) == 1.13
     assert kp_bucket * 100 // kp_fees == 4
     kp_costs = {}
     for cost in (0.10, 1.00, 5.00):
         annual = cost * kp_recentres
-        kp_costs[cost] = annual
+        kp_costs[cost] = round(annual, 2)
         print(f"  keeper cost ${cost:.2f}/recentre = "
               f"${annual:,.2f}/yr: "
               f"{'covered' if annual <= kp_bucket else 'NOT covered'} "
@@ -2301,32 +2350,32 @@ if __name__ == "__main__":
               f"{annual / kp_fees * 100:.1f}% of swap fees, "
               f"{annual / kp_insurance * 100:.1f}% of the "
               f"insurance slice")
-    assert kp_costs == {0.10: 94.90, 1.00: 949.0,
-                        5.00: 4_745.0}
-    assert round(kp_costs[5.00] / kp_fees * 100, 1) == 13.6
-    assert round(kp_costs[1.00] / kp_insurance * 100, 1) == 13.6
-    assert round(kp_costs[5.00] / kp_insurance * 100, 1) == 67.8
-    # 15% vol: scale the 949 by the cadence simulation's
-    # decided-policy frequencies (7.8 vs 2.4333/day).
+    assert kp_costs == {0.10: 88.80, 1.00: 888.0,
+                        5.00: 4_440.0}
+    assert kp_bucket - kp_costs[1.00] == 112.0
+    assert round(kp_costs[5.00] / kp_fees * 100, 1) == 17.8
+    assert round(kp_costs[1.00] / kp_insurance * 100, 1) == 17.8
+    assert round(kp_costs[5.00] / kp_insurance * 100, 1) == 88.8
+    # 15% vol: the same run's own count, annualised the
+    # same way (234 events in 30 days), never the 8% count
+    # scaled by a ratio from another run.
     kp_recentres_15 = round(
-        kp_recentres
-        * cadence[(0.15, "decided 25bp/24h")][0]
-        / cadence[(0.08, "decided 25bp/24h")][0])
+        cadence[(0.15, "decided 25bp/24h")][0] * 365)
     kp_per_15 = kp_bucket / kp_recentres_15
     print(f"  15% vol: {kp_recentres_15:,}/yr recentres, "
           f"bucket ${kp_per_15:.2f}/recentre")
-    assert kp_recentres_15 == 3_042
-    assert round(kp_per_15, 2) == 0.46
+    assert kp_recentres_15 == 2_847
+    assert round(kp_per_15, 2) == 0.35
     # Launch scale: fees scale with TVL, frequency does
-    # not. US$ 10k TVL at the same fee rate is US$ 350
-    # fees and a US$ 14 bucket against 949 re-centrings.
+    # not. US$ 10k TVL at the same fee rate is US$ 250
+    # fees and a US$ 10 bucket against 888 re-centrings.
     kp_small_fees = kp_fees * 10_000 // kp_tvl
     kp_small_bucket = kp_small_fees * 4 // 100
     print(f"  US$ 10k TVL: fees ${kp_small_fees}/yr, "
           f"bucket ${kp_small_bucket}/yr for "
           f"{kp_recentres} recentres -- no fee formula "
           f"pays; LP self-service fallback")
-    assert (kp_small_fees, kp_small_bucket) == (350, 14)
+    assert (kp_small_fees, kp_small_bucket) == (250, 10)
     print("  Decided (section 14): LP pays via the "
           "pre-funded bucket; insurance slice, protocol "
           "reopen and unpaid cross-subsidy rejected.")
@@ -2337,8 +2386,8 @@ if __name__ == "__main__":
     # The pool's insurance slice (20% of swap fees) is
     # claimed in kind, caller receiving nothing. Council
     # base scenario as section 14: TVL US$ 1,000,000,
-    # swap fees US$ 35,000/yr scaling with TVL, insurance
-    # slice US$ 7,000/yr. Accrual speed by TVL, days for
+    # swap fees US$ 25,000/yr scaling with TVL (swap stack
+    # only, B9 correction), insurance slice US$ 5,000/yr. Accrual speed by TVL, days for
     # the slice to reach the decided 10,000 quote-cent
     # (US$ 100) claim threshold, claims/yr at that
     # threshold, and the 30-day age-backstop accrual.
@@ -2350,9 +2399,9 @@ if __name__ == "__main__":
     # on demand (permissionless, never breaker-gated).
     # Pay scenarios price a dedicated trigger at
     # US$ 0.10/1.00 per claim under daily, per-recentring
-    # (949/yr) and threshold (70/yr at base) cadences
+    # (888/yr) and threshold (50/yr at base) cadences
     # against the insurance slice and the section 14
-    # keeper bucket (US$ 1,400/yr at base). Spam: after
+    # keeper bucket (US$ 1,000/yr at base). Spam: after
     # the first cent, each further cent of insurance
     # allocation needs 5 cents of cumulative swap fees
     # (allocation = fee - floor(80% of fee): 1 cent at
@@ -2361,7 +2410,7 @@ if __name__ == "__main__":
     # claims refuse whole journaling nothing. A composed
     # claim journals at most 5 entries (pool, bound
     # mirror, composed, up to 2 in-kind credits), so the
-    # honest threshold cadence at base is 350 entries/yr.
+    # honest threshold cadence at base is 250 entries/yr.
     # All figures are exact from those inputs; the
     # asserts are hand-computed literals.
     # ================================================================
@@ -2369,7 +2418,7 @@ if __name__ == "__main__":
           "(DECISIONS.md section 16) ==")
     ic_rows = {}
     for ic_tvl in (10_000, 250_000, 1_000_000, 10_000_000):
-        ic_fees = 35_000 * ic_tvl // 1_000_000
+        ic_fees = kp_fees * ic_tvl // kp_tvl
         ic_insurance = ic_fees * 20 // 100
         ic_per_day = ic_insurance / 365
         ic_days_to_threshold = 100 / ic_per_day
@@ -2386,50 +2435,53 @@ if __name__ == "__main__":
               f"({ic_claims_per_year:.1f} claims/yr); "
               f"30-day accrual ${ic_30d:.2f}")
     assert ic_rows == {
-        10_000: (350, 70, 0.19, 521.43, 0.7, 5.75),
-        250_000: (8_750, 1_750, 4.79, 20.86, 17.5, 143.84),
-        1_000_000: (35_000, 7_000, 19.18, 5.21, 70.0,
-                    575.34),
-        10_000_000: (350_000, 70_000, 191.78, 0.52, 700.0,
-                     5_753.42)}
+        10_000: (250, 50, 0.14, 730.0, 0.5, 4.11),
+        250_000: (6_250, 1_250, 3.42, 29.2, 12.5, 102.74),
+        1_000_000: (25_000, 5_000, 13.7, 7.3, 50.0,
+                    410.96),
+        10_000_000: (250_000, 50_000, 136.99, 0.73, 500.0,
+                     4_109.59)}
     ic_pay = {}
     for ic_cadence, ic_n in (("daily", 365),
-                             ("per recentre", 949),
-                             ("threshold", 70)):
+                             ("per recentre", kp_recentres),
+                             ("threshold", kp_insurance // 100)):
         for ic_cost in (0.10, 1.00):
             ic_annual = ic_n * ic_cost
-            ic_pay[(ic_cadence, ic_cost)] = ic_annual
+            ic_pay[(ic_cadence, ic_cost)] = round(ic_annual, 2)
             print(f"  pay {ic_cadence} ({ic_n}/yr) at "
                   f"${ic_cost:.2f}/claim = "
                   f"${ic_annual:,.2f}/yr = "
-                  f"{ic_annual / 7_000 * 100:.2f}% of the "
+                  f"{ic_annual / kp_insurance * 100:.2f}% of the "
                   f"insurance slice, "
-                  f"{ic_annual / 1_400 * 100:.2f}% of the "
+                  f"{ic_annual / kp_bucket * 100:.2f}% of the "
                   "keeper bucket")
     assert ic_pay == {("daily", 0.10): 36.50,
                       ("daily", 1.00): 365.00,
-                      ("per recentre", 0.10): 94.90,
-                      ("per recentre", 1.00): 949.00,
-                      ("threshold", 0.10): 7.00,
-                      ("threshold", 1.00): 70.00}
-    assert round(ic_pay[("threshold", 1.00)] / 7_000 * 100,
+                      ("per recentre", 0.10): 88.80,
+                      ("per recentre", 1.00): 888.00,
+                      ("threshold", 0.10): 5.00,
+                      ("threshold", 1.00): 50.00}
+    assert round(ic_pay[("threshold", 1.00)] / kp_insurance * 100,
                  2) == 1.00
-    assert round(ic_pay[("threshold", 1.00)] / 1_400 * 100,
+    assert round(ic_pay[("threshold", 1.00)] / kp_bucket * 100,
                  2) == 5.00
     # Small pool: the 30-day age sweep is 12 claims/yr
-    # against a US$ 70 slice and a US$ 14 bucket.
+    # against a US$ 50 slice and a US$ 10 bucket -- at
+    # US$ 1 a claim the sweep alone would exceed the whole
+    # bucket, which is why the cadence is policy, stretchable,
+    # and the duty unpaid (delay costs no coverage).
     ic_small = {cost: round(12 * cost, 2)
                 for cost in (0.10, 1.00)}
     print(f"  US$ 10k TVL monthly age sweep: "
           f"${ic_small[0.10]:.2f}/yr at $0.10/claim "
-          f"({ic_small[0.10] / 70 * 100:.1f}% of slice, "
-          f"{ic_small[0.10] / 14 * 100:.1f}% of bucket); "
+          f"({ic_small[0.10] / 50 * 100:.1f}% of slice, "
+          f"{ic_small[0.10] / 10 * 100:.1f}% of bucket); "
           f"${ic_small[1.00]:.2f}/yr at $1.00 "
-          f"({ic_small[1.00] / 70 * 100:.1f}% of slice, "
-          f"{ic_small[1.00] / 14 * 100:.1f}% of bucket) "
+          f"({ic_small[1.00] / 50 * 100:.1f}% of slice, "
+          f"{ic_small[1.00] / 10 * 100:.1f}% of bucket) "
           "-- policy cadence, stretchable, delay is free")
     assert ic_small == {0.10: 1.20, 1.00: 12.00}
-    assert round(ic_small[1.00] / 14 * 100, 1) == 85.7
+    assert round(ic_small[1.00] / 10 * 100, 1) == 120.0
     # Spam cost and honest journal growth.
     ic_alloc = {fee: fee - fee * 80 // 100
                 for fee in (1, 5, 6, 10, 11)}
@@ -2440,11 +2492,11 @@ if __name__ == "__main__":
           "fees, about $100 notional at 5 bp; zero claims "
           "refuse journaling nothing")
     assert ic_alloc == {1: 1, 5: 1, 6: 2, 10: 2, 11: 3}
-    ic_entries = 70 * 5
+    ic_entries = (kp_insurance // 100) * 5
     print(f"  honest cadence journal growth at base: "
-          f"70 claims x at most 5 entries = {ic_entries} "
+          f"{kp_insurance // 100} claims x at most 5 entries = {ic_entries} "
           "entries/yr")
-    assert ic_entries == 350
+    assert ic_entries == 250
     print("  Decided (section 16): permissionless, "
           "unpaid, duty piggybacks on the re-centring "
           "keeper; due at US$100 claimable value or "
@@ -2466,7 +2518,7 @@ if __name__ == "__main__":
     # provider: 80% of the 3% stability fee on US$ 1M is
     # US$ 24,000/yr in total, lumpy at redeem; a 10%
     # share is US$ 2,400/yr. Re-centring keeper bucket:
-    # US$ 1,400/yr (section 14). Unallocated half: mint
+    # US$ 1,000/yr (section 14, swap stack only). Unallocated half: mint
     # plus redeem flow US$ 20M/yr (section 13), LP slice
     # 4 bp = US$ 8,000/yr, insurance slice 1 bp =
     # US$ 2,000/yr. Days for each to reach the decided
@@ -2488,7 +2540,7 @@ if __name__ == "__main__":
     # 80% of 3% stability on TVL, in total and a 10% share.
     ac_hp_total = ac_tvl * 3 * 80 // 10_000
     ac_hp_10 = ac_hp_total // 10
-    ac_recentre_bucket = 1_400
+    ac_recentre_bucket = kp_bucket
     ac_unalloc_lp = 8_000
     ac_unalloc_insurance = 2_000
     assert (ac_roll_keeper, ac_hp_total, ac_hp_10) == \
@@ -2528,7 +2580,7 @@ if __name__ == "__main__":
         "hedge provider, 10% share":
             (2_400, 7.60, 200.00),
         "re-centring keeper bucket":
-            (1_400, 13.04, 116.67),
+            (1_000, 18.25, 83.33),
         "unallocated LP, 10% holder":
             (800, 22.81, 66.67),
         "unallocated LP, 1% holder":
@@ -2556,7 +2608,7 @@ if __name__ == "__main__":
           "re-centring bucket")
     assert round(12 / ac_roll_keeper * 100, 2) == 0.46
     assert round(12 / ac_hp_10 * 100, 2) == 0.50
-    assert round(12 / ac_recentre_bucket * 100, 2) == 0.86
+    assert round(12 / ac_recentre_bucket * 100, 2) == 1.20
     # Small holder: forcing the 0.1% holder (US$ 8/yr)
     # to claim monthly burns a US$ 1 claim against a
     # US$ 0.67 monthly accrual; even yearly it is 12.5%.
@@ -2570,7 +2622,7 @@ if __name__ == "__main__":
     # Unallocated insurance: US$ 50 every 9.13 days is
     # 40 claims/yr; the 30-day accrual is US$ 164.38 and
     # the unpaid piggyback costs US$ 4-40/yr at
-    # US$ 0.10-1.00 a claim, against the US$ 1,400
+    # US$ 0.10-1.00 a claim, against the US$ 1,000
     # re-centring bucket the keeper already earns.
     ac_ins_claims = ac_unalloc_insurance // 50
     ac_ins_30d = ac_unalloc_insurance * 30 / 365
@@ -2672,8 +2724,12 @@ if __name__ == "__main__":
           f"100,000-cent holder exact {hc_whole_exact:,} "
           f"sats; split 10,000 x 10 cents, each exact 0.1 "
           f"sat, floor total {hc_split_floor_total} -- "
-          f"floor-only allocation is escaped by splitting, "
-          f"largest-remainder is not (exact sum)")
+          "floor-only allocation is escaped by splitting; "
+          "largest-remainder keeps the exact sum in aggregate, "
+          "but splitting can still shift sats between holders "
+          "(each identity within one sat of exact, so the shift "
+          "grows with the identities used) -- reporting only, "
+          "never a debit, is what bounds the harm")
     assert (hc_whole_exact, hc_split_floor_total) == (1_000, 0)
     print("  Decided (section 18): largest-remainder "
           "exact-sum over the event-time snapshot, ties by "

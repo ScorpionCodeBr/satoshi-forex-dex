@@ -31,10 +31,12 @@ luck).  Bound statements ("fits inside +-5%") are checked as inequalities.
 EXPECTED_COUNTS pins how many printed numbers each section must yield, so
 a parser that silently stops matching fails instead of passing empty.
 
-Real defects found by this re-derivation are NOT smoothed over: each is
-isolated in its own named test at the bottom, marked expectedFailure with
-the correct value asserted.  If the output is fixed, that test reports an
-unexpected success and the marker must be removed.
+Real defects found by this re-derivation were NOT smoothed over: each was
+isolated in its own named expected-failure test, and on 2026-12-17 all
+eleven in this file were fixed in simulate.py (and the document numbers
+they moved) and converted to the passing regressions at the bottom, at
+full assertion strength -- the corrected superlatives are asserted as
+printed and re-derived, not merely the old phrases asserted absent.
 
 Not validated here (external facts, not arithmetic; this test is offline
 and does not re-fetch any source): the FX/BTC levels, ranges, board rates
@@ -127,10 +129,10 @@ CURRENCIES = [
 # Printed numbers checked per section: header 2 + rate line 4 + locks 3 +
 # settlement 4 rows x 8 + cost heading 1 + cross 4 + range 5 + band 1
 # = 52, plus the section's cost rows and derivable narrative numbers.
-# MXN is two short: its -50% price and its margin over the
-# provider are defects, isolated below.
+# MXN includes its -50% price and its margin over the provider,
+# both fixed 2026-12-17 and pinned again as regressions below.
 EXPECTED_COUNTS = {"BRL": 63, "JPY": 63, "GBP": 65, "CHF": 65, "AUD": 65,
-                   "CAD": 66, "NZD": 66, "SEK": 68, "NOK": 69, "MXN": 67}
+                   "CAD": 66, "NZD": 66, "SEK": 68, "NOK": 69, "MXN": 69}
 
 NUM = r"[+-]?\d[\d,]*(?:\.\d+)?"
 
@@ -294,8 +296,6 @@ class CurrencyOutput(unittest.TestCase):
             tokens = re.findall(NUM, row)
             self.assertEqual(len(tokens), 8, row)
             for k, (token, value) in enumerate(zip(tokens, expected)):
-                if ccy == "MXN" and move == F("0.5") and k == 1:
-                    continue  # defect: test_defect_mxn_half_price_cent
                 self.check(token, value, f"{ccy} settle {float(move)} col {k}")
 
         # Cost comparison.
@@ -394,8 +394,8 @@ class CurrencyOutput(unittest.TestCase):
             m = self.search(rf"beats it by\s+(?:kr|Mex\$) ({NUM}) — and beats "
                             rf"\w+ by (?:kr|Mex\$) ({NUM})", para, ccy)
             self.check(m.group(1), amm - bank, f"{ccy} saving restated")
-            if ccy == "NOK":   # MXN's is a defect, isolated below
-                self.check(m.group(2), amm - provider, "NOK margin over provider")
+            self.check(m.group(2), amm - provider,
+                       f"{ccy} margin over provider")
 
     def test_brl(self): self.validate(CURRENCIES[0])
     def test_jpy(self): self.validate(CURRENCIES[1])
@@ -411,11 +411,11 @@ class CurrencyOutput(unittest.TestCase):
     def test_section_order_and_total_count(self):
         positions = [self.stdout.find(c["header"]) for c in CURRENCIES]
         self.assertEqual(positions, sorted(positions))
-        self.assertEqual(sum(EXPECTED_COUNTS.values()), 657)
+        self.assertEqual(sum(EXPECTED_COUNTS.values()), 659)
 
     def test_superlatives_that_hold(self):
         """Ranking claims that survive re-derivation (the ones that do not
-        are the defect tests below).  Margins exclude the BRL tax."""
+        are the regression tests below).  Margins exclude the BRL tax."""
         margins = sorted((bank_margin_pct(c), c["ccy"]) for c in CURRENCIES)
         self.assertEqual([c for _, c in margins[:3]], ["NOK", "JPY", "SEK"],
                          "NOK thinnest, SEK third-thinnest")
@@ -430,86 +430,109 @@ class CurrencyOutput(unittest.TestCase):
         self.assertGreater(bank_net_and_tokens(nok)[0],
                            provider_net_and_tokens(nok)[0])
 
-    # -- defects, isolated ----------------------------------------------
+    # -- fixed defects, regressions (2026-12-17) -------------------------
     # A one-month return of +x% in USD/<ccy> is NOT an x% fall of the
     # currency: the currency is worth 1/(1+x) of what it was, a fall of
-    # x/(1+x).  SEK, NOK and MXN print the pair return as the fall.
+    # x/(1+x).  SEK, NOK and MXN used to print the pair return.
     def _drift(self, ccy, pair_return_pct, pattern):
         x = F(pair_return_pct) / 100
         token = self.search(pattern, self.sections[ccy], ccy).group(1)
         self.count = 0
         self.check(token, x / (1 + x) * 100, f"{ccy} currency fall")
 
-    @unittest.expectedFailure
-    def test_defect_sek_drift_is_pair_return(self):
-        # Printed 4.73%; USD/SEK +4.73% means the krona fell 4.52%.
+    def test_regression_sek_drift_is_pair_return(self):
+        # Was 4.73%; USD/SEK +4.73% means the krona fell 4.52%.
         self._drift("SEK", "4.73", r"krona fell ([\d.]+)%")
 
-    @unittest.expectedFailure
-    def test_defect_nok_drift_is_pair_return(self):
-        # Printed 3.61%; USD/NOK +3.61% means the krone fell 3.48%.
+    def test_regression_nok_drift_is_pair_return(self):
+        # Was 3.61%; USD/NOK +3.61% means the krone fell 3.48%.
         self._drift("NOK", "3.61", r"krone fell ([\d.]+)%")
 
-    @unittest.expectedFailure
-    def test_defect_mxn_drift_is_pair_return(self):
-        # Printed 6.4%; USD/MXN +6.4% means the peso fell 6.0%.
+    def test_regression_mxn_drift_is_pair_return(self):
+        # Was 6.4%; USD/MXN +6.4% means the peso fell 6.0%.
         self._drift("MXN", "6.4", r"peso fell ([\d.]+)%")
 
     # "Range" claims below are true only for the largest one-sided distance
     # from the design rate, which is not the width of a range.  Widths, in
     # percent of the design rate: BRL 7.71, MXN 7.25, SEK 6.53, NOK 5.78,
     # NZD 5.34, AUD 5.29, CHF 5.07, GBP 4.50, CAD 1.96, JPY 1.66.
-    @unittest.expectedFailure
-    def test_defect_cad_tightest_range(self):
-        if "tightest 30-day range" not in self.sections["CAD"]:
-            return
-        earlier = CURRENCIES[:6]      # through CAD, as designed so far
-        self.assertEqual(min(earlier, key=range_width_pct)["ccy"], "CAD",
-                         "JPY 1.66% wide is tighter than CAD 1.96%")
 
-    @unittest.expectedFailure
-    def test_defect_sek_widest_range_at_the_time(self):
-        if "widest 30-day range" not in self.sections["SEK"]:
-            return
-        earlier = CURRENCIES[:8]
-        self.assertEqual(max(earlier, key=range_width_pct)["ccy"], "SEK",
-                         "BRL 7.71% wide beats SEK 6.53%")
+    def test_regression_cad_tightest_range(self):
+        # Was "the tightest 30-day range": JPY 1.66% wide is
+        # tighter than CAD 1.96%.  The corrected claim, with
+        # both widths re-derived from the published ranges.
+        text = self.sections["CAD"]
+        self.assertNotIn("The tightest 30-day range", text)
+        m = self.search(r"second-tightest 30-day range width so far "
+                        r"\(([\d.]+)%\s+of the design rate, behind only "
+                        r"the yen at ([\d.]+)%\)", text, "CAD width")
+        self.count = 0
+        self.check(m.group(1), range_width_pct(CURRENCIES[5]), "CAD width")
+        self.check(m.group(2), range_width_pct(CURRENCIES[1]), "JPY width")
+        ranked = sorted(CURRENCIES[:6], key=range_width_pct)
+        self.assertEqual([c["ccy"] for c in ranked[:2]], ["JPY", "CAD"])
 
-    @unittest.expectedFailure
-    def test_defect_mxn_widest_range(self):
-        if "widest\n  30-day range" not in self.sections["MXN"]:
-            return
-        self.assertEqual(max(CURRENCIES, key=range_width_pct)["ccy"], "MXN",
-                         "BRL 7.71% wide beats MXN 7.25%")
 
-    @unittest.expectedFailure
-    def test_defect_nzd_weakest_design_rate(self):
-        if "weakest design rate" not in self.sections["NZD"]:
-            return
-        # Distance from the weak end of the own 52-week range: CHF sits
-        # 0.02% below its year high in USD/CHF, AUD 0.40% above its year
-        # low, NZD 0.74% above its own -- NZD is not the closest.
+    def test_regression_sek_widest_range_at_the_time(self):
+        # Was "the widest": BRL 7.71% wide beats SEK 6.53%.
+        text = self.sections["SEK"]
+        m = self.search(r"second-widest 30-day range\s+width in the "
+                        r"paper at the time \(([\d.]+)% of the design\s+"
+                        r"rate, behind only the real at ([\d.]+)%\)",
+                        text, "SEK width")
+        self.count = 0
+        self.check(m.group(1), range_width_pct(CURRENCIES[7]), "SEK width")
+        self.check(m.group(2), range_width_pct(CURRENCIES[0]), "BRL width")
+        ranked = sorted(CURRENCIES[:8], key=range_width_pct, reverse=True)
+        self.assertEqual([c["ccy"] for c in ranked[:2]], ["BRL", "SEK"])
+
+
+    def test_regression_mxn_widest_range(self):
+        # Was "the widest": BRL 7.71% wide beats MXN 7.25%.
+        text = self.sections["MXN"]
+        m = self.search(r"second-widest 30-day\s+range width in the "
+                        r"paper \(([\d.]+)% of the design rate,\s+behind "
+                        r"only the real at ([\d.]+)%\)", text, "MXN width")
+        self.count = 0
+        self.check(m.group(1), range_width_pct(CURRENCIES[9]), "MXN width")
+        self.check(m.group(2), range_width_pct(CURRENCIES[0]), "BRL width")
+        ranked = sorted(CURRENCIES, key=range_width_pct, reverse=True)
+        self.assertEqual([c["ccy"] for c in ranked[:2]], ["BRL", "MXN"])
+
+
+    def test_regression_nzd_weakest_design_rate(self):
+        # Was "the weakest design rate in the paper".  Distance
+        # from the weak end of the own 52-week range: CHF sits
+        # 0.02% below its year high in USD/CHF, AUD 0.40% above
+        # its year low, NZD 0.74% above its own -- NZD is not
+        # the closest, and the output now says so.
+        text = self.sections["NZD"]
+        self.assertNotIn("weakest design rate", text)
+        self.assertIn("the franc and the Aussie sit nearer theirs", text)
         by = {c["ccy"]: c for c in CURRENCIES}
         distance = {
             "CHF": (1 - F(by["CHF"]["fx"]) / F(by["CHF"]["year"][1])) * 100,
             "AUD": (F(by["AUD"]["fx"]) / F(by["AUD"]["year"][0]) - 1) * 100,
             "NZD": (F(by["NZD"]["fx"]) / F(by["NZD"]["year"][0]) - 1) * 100,
         }
-        self.assertEqual(min(distance, key=distance.get), "NZD", distance)
+        self.assertEqual(sorted(distance, key=distance.get),
+                         ["CHF", "AUD", "NZD"], distance)
 
-    @unittest.expectedFailure
-    def test_defect_mxn_weakest_in_a_year(self):
-        if "weakest peso in a year" not in self.sections["MXN"]:
-            return
+
+    def test_regression_mxn_weakest_in_a_year(self):
+        # Was "the weakest peso in a year", in the same paragraph
+        # that says the rate is 1.03% below the 52-week high
+        # (19.7590 vs 19.9656).  Near, not at, is the true claim.
+        text = self.sections["MXN"]
+        self.assertNotIn("the weakest peso in a year", text)
+        self.assertIn("near the weakest peso print of the year", text)
+        self.assertIn("not the weakest itself", text)
         cfg = CURRENCIES[9]
-        # The same paragraph says the rate is 1.03% below the 52-week high
-        # (19.7590 vs 19.9656), so it is not the weakest print of the year.
-        self.assertGreaterEqual(F(cfg["fx"]), F(cfg["year"][1]))
+        self.assertLess(F(cfg["fx"]), F(cfg["year"][1]))
 
-    @unittest.expectedFailure
-    def test_defect_mxn_half_price_cent(self):
+    def test_regression_mxn_half_price_cent(self):
         # Exact half of 974,951.14667 is 487,475.573335, which rounds to
-        # 487,475.57; the row prints 487,475.58 (the half of the already
+        # 487,475.57; the row printed 487,475.58 (the half of the already
         # rounded price), 0.0067 out -- more than half a cent.  The hedge
         # balance is then a positive dust amount, not exactly zero either.
         row = [ln for ln in self.sections["MXN"].splitlines()
@@ -518,9 +541,8 @@ class CurrencyOutput(unittest.TestCase):
         self.check(re.findall(NUM, row)[1], btc_ccy(CURRENCIES[9]) / 2,
                    "MXN -50% price")
 
-    @unittest.expectedFailure
-    def test_defect_mxn_margin_over_provider_cent(self):
-        # Printed Mex$ 1,236.33, which is the difference of the two
+    def test_regression_mxn_margin_over_provider_cent(self):
+        # Was Mex$ 1,236.33, which is the difference of the two
         # already-rounded nets (197,491.21 - 196,254.88).  The exact
         # difference is 1,236.32063, which rounds to 1,236.32.
         cfg = CURRENCIES[9]
@@ -530,16 +552,17 @@ class CurrencyOutput(unittest.TestCase):
         self.check(token, amm_net(cfg) - provider_net_and_tokens(cfg)[0],
                    "MXN margin over provider")
 
-    @unittest.expectedFailure
-    def test_defect_negative_zero_hedge_balance(self):
-        # GBP and AUD feed cent-rounded settlement prices back into the
+    def test_regression_negative_zero_hedge_balance(self):
+        # GBP and AUD fed cent-rounded settlement prices back into the
         # vault, so at -50% the holder takes a hair more than the locked
-        # total and the hedge provider is printed at -0.000000 BTC (-0).
+        # total and the hedge provider was printed at -0.000000 BTC (-0).
         # A hedge balance cannot be negative; exact prices give 0.
-        for ccy in ("GBP", "AUD"):
+        for cfg in CURRENCIES:
+            ccy = cfg["ccy"]
             row = [ln for ln in self.sections[ccy].splitlines()
                    if ln.startswith("settle:")][2]
             self.assertNotIn("-0.000000", row, f"{ccy}: {row}")
+            self.assertIn("HP 0.000000 BTC", row, f"{ccy}: {row}")
 
 
 if __name__ == "__main__":

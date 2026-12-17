@@ -45,11 +45,13 @@ The decided policy, exactly as recorded:
   centre rate reaches 10,000 quote cents, or when the
   oldest unclaimed accrual is 30 days old, whichever
   first. At the section 8/14 base scenario (US$ 1M TVL,
-  US$ 35,000 swap fees/yr, insurance slice US$ 7,000/yr =
-  about US$ 19.18/day) the threshold binds every 5.2 days,
-  about 70 claims/yr; at US$ 250k TVL every 20.9 days; at
-  US$ 10k TVL the slice is about US$ 70/yr and the 30-day
-  age sweep binds instead, about US$ 5.75 a month. The
+  US$ 25,000 gross swap fees/yr, swap stack only as
+  corrected 2026-12-17, insurance slice US$ 5,000/yr =
+  about US$ 13.70/day) the threshold binds every 7.3 days,
+  about 50 claims/yr; at US$ 250k TVL every 29.2 days,
+  barely before the age rule; at US$ 10k TVL the slice is
+  about US$ 50/yr and the 30-day age sweep binds instead,
+  about US$ 4.11 a month. The
   age is a caller assertion here (the keeper's wall clock
   since the oldest unclaimed fee, or since the last claim
   or genesis if that is all it tracks): the journals

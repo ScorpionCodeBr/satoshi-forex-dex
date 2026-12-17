@@ -36,10 +36,12 @@ What this does NOT prove, stated plainly:
     saving/difference derived from the printed bank leg are
     re-derived, the quote itself is taken as a published input.
   * Narrative historical claims (policy rates, export shares)
-    and two carried-over literals (the 2.17-year insurance
-    timeline, the 949/3,042 recentres-per-year measurements
-    from the cadence run) are inputs here, checked only for the
-    arithmetic built on them.
+    and the 2.17-year insurance timeline are inputs here.  The
+    recentres-per-year counts are read from the keeper section
+    itself (sampled; the ops front pins them to the printed
+    cadence table of the same run, after the 2026-12-17 fix
+    that stopped two runs being mixed) and only the arithmetic
+    built on them is checked here.
   * Nothing here says the model is the right model, that rates
     are current, or that any of it survives live markets. It
     proves the printed numbers follow from the stated inputs
@@ -667,22 +669,26 @@ class Output(unittest.TestCase):
             check(self, h, re.search(pat, s)[1], exp)
 
         h, s = self.sec("keeper pay")
-        fees, lp = 35000, 28000
+        # Swap stack only: 2.50% of $1M TVL (B9 correction --
+        # the old 35,000 added the unallocated mint/redeem half).
+        fees, lp = 25000, 20000
         bucket = lp * 5 // 100
+        n8 = int(re.search(r"recentres (\d+)/yr at 8% vol", s)[1])
+        n15 = num(re.search(r"15% vol: ([\d,]+)/yr", s)[1])
         for pat, exp in [(r"LP slice \$([\d,]+)", lp),
                          (r"insurance \$([\d,]+),", fees - lp),
                          (r"bucket \$([\d,]+)/yr", bucket),
                          (r"LP net \$([\d,]+)", lp - bucket),
                          (r"= ([\d.]+)% APR; insurance",
                           (lp - bucket) / 10000),
-                         (r"bucket \$([\d.]+)/recentre", bucket / 949),
-                         (r"3,042/yr recentres, bucket \$([\d.]+)",
-                          bucket / 3042)]:
+                         (r"bucket \$([\d.]+)/recentre", bucket / n8),
+                         (r"[\d,]+/yr recentres, bucket \$([\d.]+)",
+                          bucket / n15)]:
             check(self, h, re.search(pat, s)[1], exp)
         for cost, annual, pf, pi in re.findall(
                 r"keeper cost \$([\d.]+)/recentre = \$([\d,]+\.\d+)/yr:"
                 r"[^;]*; ([\d.]+)% of swap fees, ([\d.]+)%", s):
-            a = float(cost) * 949
+            a = float(cost) * n8
             check(self, h, annual, a)
             check(self, h, pf, a / fees * 100)
             check(self, h, pi, a / (fees - lp) * 100)
@@ -693,7 +699,7 @@ class Output(unittest.TestCase):
                 r"\$([\d,]+)/yr = \$([\d.]+)/day; US\$100 threshold in "
                 r"([\d.]+) days \(([\d.]+) claims/yr\); 30-day accrual "
                 r"\$([\d,]+\.\d+)", s):
-            tvl = num(tvl); fees_e = tvl * 35 / 1000; ins_e = fees_e / 5
+            tvl = num(tvl); fees_e = tvl * 25 / 1000; ins_e = fees_e / 5
             for cell, exp in ((f, fees_e), (ins, ins_e),
                               (day, ins_e / 365), (days, 100 / (ins_e / 365)),
                               (claims, ins_e / 100),
@@ -704,8 +710,8 @@ class Output(unittest.TestCase):
                 r"= ([\d.]+)% of the insurance slice, ([\d.]+)%", s):
             a = int(n) * float(cost)
             check(self, h, annual, a)
-            check(self, h, ps, a / 7000 * 100)
-            check(self, h, pb, a / 1400 * 100)
+            check(self, h, ps, a / 5000 * 100)
+            check(self, h, pb, a / 1000 * 100)
         # insurance cents from cumulative fee cents: 20% slice,
         # first cent at 1 (ceiling), then one per 5
         m = re.search(r"1/5/6/10/11 cents: \[([\d, ]+)\]", s)

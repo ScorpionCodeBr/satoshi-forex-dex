@@ -730,7 +730,7 @@ launch.
 
 SATCAD is the fifth currency of the Phase 5 long tail — and the
 first settled on a daily average rather than a point-in-time fix, and
-the first with the tightest 30-day range in the paper. The Canadian
+one with the second-tightest 30-day range width in the paper so far (1.96% of the design rate; only the yen's 1.66% is tighter). The Canadian
 dollar is the world's eighth most-traded currency (5.8% of global FX
 turnover, BIS Triennial Survey, April 2025, final tables June 2026 —
 6.2% in 2022), about US$ 552 billion a day; USD/CAD is the fifth
@@ -823,11 +823,12 @@ lands near the top of the paper's range, the third-largest in dollars
 after the real and the Mexican peso, because even the cheapest Big Five rate still sits
 more than 2% off the market.
 
-**Volatility check — the calmest month in the paper.** The 30-day
+**Volatility check — near the calmest month in the paper.** The 30-day
 USD/CAD range to 8 December 2026 was 1.41054–1.43848, i.e. −1.06% to
 +0.90% around 1.4256. A month of real moves fits inside ±1.1% — the
-tightest 30-day range of the eight currencies designed so far, far
-inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF and AUD,
+second-tightest 30-day range width so far — 1.96% of the design
+rate, behind only the yen at 1.66% (a range's width is not its
+largest one-sided distance) — far inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF and AUD,
 the roll is driven by BTC, not by the loonie. But the loonie carries
 its own honest note: it is the classic petrocurrency — crude oil is
 Canada's largest export, so its terms of trade move with the oil
@@ -951,11 +952,13 @@ the Canadian, British and Australian bank margins in this paper —
 only the krone's, the yen's and the krona's banks are cheaper — and still the AMM beats it by
 NZ$ 305.50.
 
-**Volatility check — the weakest design rate in the paper.** The
+**Volatility check — near the weak end of its own year.** The
 30-day NZD/USD range to 8 December 2026 was 0.53611–0.56496, i.e.
 −0.74% to +4.60% around 0.5401. A month of real moves fits inside
 ±4.6% — wider than the loonie's ±1.1% but far inside the ±30% roll
-trigger. As with BRL, JPY, GBP, CHF, AUD and CAD, the roll is
+trigger. The design rate sits 0.74% above its 52-week low, near the
+weak end of its own year, though the franc (0.02% from its weak end)
+and the Aussie (0.40%) sit nearer theirs. As with BRL, JPY, GBP, CHF, AUD and CAD, the roll is
 driven by BTC, not by the kiwi. But the kiwi carries its own honest
 note: it is the classic dairy currency — dairy is New Zealand's
 largest export, NZ$ 23.8 billion in 2024, 34% of merchandise
@@ -1089,11 +1092,11 @@ because SEB's 0.86% is the third-thinnest bank margin in the paper, after the
 krone's 0.28% and the yen's 0.62% — and still
 the AMM beats it by kr 838.22.
 
-**Volatility check — the widest 30-day range in the paper at the time.** The
+**Volatility check — the second-widest 30-day range width in the paper at the time.** The
 30-day USD/SEK range to 8 December 2026 was 9.76198–10.43792, i.e.
 −5.73% to +0.80% around 10.3554. A month of real moves fits inside
-±5.8% — wider than the franc's ±5.1%, the previous record, but far
-inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD
+±5.8% — 6.53% of the design rate wide, behind only the real at
+7.71%, but far inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD
 and NZD, the roll is driven by BTC, not by the krona. But the
 krona carries its own honest note: it is the classic
 industrial-export currency — vehicles, machinery and telecom
@@ -1103,7 +1106,8 @@ central bank hikes: the Riksbank lifted its policy rate to 2.00%
 on 4 November 2026, its first hike in three years, with a further
 rise expected in the coming year, and the krona still printed its
 weakest level of the year a month later — USD/SEK up 4.73% in a
-month and 12.25% year to date. High rates did not hold it up; risk
+month (the krona itself down 4.52%: a currency is worth 1/(1+x)
+after its pair rises x) and 12.25% year to date. High rates did not hold it up; risk
 appetite and the dollar did the moving — the same story as the
 kiwi, the Aussie and the loonie, only with the third-thinnest bank
 margin in the paper. And the history is instructive: from
@@ -1253,7 +1257,7 @@ oil sits near US$ 98 a barrel: Norges Bank held its policy rate at
 4.50% on 8 December 2026 (hiked 25 basis points on 24 September,
 its second hike of the cycle; next decision 17 December), with Brent
 at US$ 98.28 a barrel on 1 December, up 53% on a year earlier — and
-the krone still fell 3.61% in a month. High rates and high oil
+the krone still fell 3.48% in a month (USD/NOK up 3.61%). High rates and high oil
 prices did not hold it up; risk appetite and the dollar did the
 moving — the same story as the kiwi, the Aussie, the loonie and the
 krona, only with the thinnest bank margin in the paper and the
@@ -1305,7 +1309,7 @@ User locks 0.010257 BTC, HP locks 0.010257 BTC. Total 0.020514 BTC
 |---|---|---|---|---|
 | 877,456.03 | -10% | 0.011397 BTC = Mex$ 10,000 | 0.009117 BTC = Mex$ 8,000 | -20.0% |
 | 1,072,446.26 | +10% | 0.009324 BTC = Mex$ 10,000 | 0.011189 BTC = Mex$ 12,000 | +20.0% |
-| 487,475.58 | -50% | 0.020514 BTC = Mex$ 10,000 | 0.000000 BTC = Mex$ 0 | -100.0% |
+| 487,475.57 | -50% | 0.020514 BTC = Mex$ 10,000 | 0.000000 BTC = Mex$ 0 | -100.0% |
 | 1,949,902.29 | +100% | 0.005128 BTC = Mex$ 10,000 | 0.015385 BTC = Mex$ 30,000 | +200.0% |
 
 The same vault, the same 2x HP payoff, the same range — only the
@@ -1317,8 +1321,9 @@ the cross EUR/MXN = EUR/USD × USD/MXN. The arithmetic is the same;
 the direction is worth stating so nobody divides by habit. Also note
 the rate itself: USD/MXN 19.7590 sits 17.22% above the 52-week low
 of 16.85701 (3 September 2026) and 1.03% below the 52-week high of
-19.9656 (7 December 2026), so the design is priced at the top of its
-own year — the weakest peso in a year (USD/MXN up 6.4% in the month,
+19.9656 (7 December 2026), so the design is priced near the top of its
+own year, near but not at the weakest peso print of the year
+(USD/MXN up 6.4% in the month, the peso itself down 6.0%,
 13.71% in six months, 9.07% over the year). The design works at any
 level; the note records where the level was.
 
@@ -1379,7 +1384,7 @@ this pair (Wise, 0.68% on a November 2026 live quote — US$ 67.57 on
 US$ 10,000 at the mid-market rate, Glide True Cost index,
 21 November 2026 — applied at the 9 December FIX) nets about
 Mex$ 196,254.88 — better than the bank by a wide margin, but still
-Mex$ 1,236.33 short of the AMM. Unlike NOK, the bank does not beat
+Mex$ 1,236.32 short of the AMM (from the exact nets, not the difference of the rounded ones). Unlike NOK, the bank does not beat
 Wise here: the fintech wins over the bank, and SFD beats both. For
 MXN, SFD wins on price and on access at once, by the second-largest
 saving in dollars in the paper, after the real — because the
@@ -1391,12 +1396,12 @@ is not cherry-picked: on 7 December, Banamex bought dollars at
 and even the best buy that day, Banamex's 19.22, was 3.49% below the
 FIX determined that day (19.9158).
 
-**Volatility check — the widest 30-day range in the paper.** The
+**Volatility check — the second-widest 30-day range width in the paper.** The
 30-day USD/MXN range to 9 December 2026 was 18.4197–19.8515 (daily
 closes, Finnhub OANDA, 9 November–9 December 2026), i.e. −6.78% to
 +0.47% around 19.7590. A month of real moves fits inside ±6.8% —
-wider than the krona's ±5.8%, the previous record, but far inside the
-±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD, NZD, SEK
+7.25% of the design rate wide, behind only the real at 7.71%, but
+far inside the ±30% roll trigger. As with BRL, JPY, GBP, CHF, AUD, CAD, NZD, SEK
 and NOK, the roll is driven by BTC, not by the peso. But the peso
 carries its own honest note: it is falling while its central bank
 cuts and the Fed hikes — Banxico cut its policy rate to 6.25% on
@@ -1925,8 +1930,9 @@ measured.
   at USD/CAD 1.4256 (bank C$ 13,771.00 vs AMM C$ 14,248.87 —
   saving +C$ 477.87, about US$ 335.21, the third-largest in the
   paper). The loonie is the first section settled on a daily average
-  rather than a point-in-time fix, and the calmest month in the
-  paper: a 30-day range of −1.06% to +0.90%. SATNZD design complete
+  rather than a point-in-time fix, and near the calmest month in
+  the paper (second-tightest range width, behind the yen): a
+  30-day range of −1.06% to +0.90%. SATNZD design complete
   December 2026 (§3.11, verified in `simulate.py`): Reserve Bank of
   New Zealand B1 table settlement (WM/LSEG 2pm fix, published ~3pm
   NZ time), vault math at BTC/NZD 87,946.68 on the live BTC level
@@ -1941,7 +1947,8 @@ measured.
   USD/SEK 10.3554 (bank kr 102,664.00 vs AMM kr 103,502.22 — saving
   +kr 838.22, about US$ 80.95, the eighth-largest in the paper).
   The krona is the first section settled on a rate its own central
-  bank does not produce, and, at the time, the widest 30-day range in the paper:
+  bank does not produce, and, at the time, the second-widest
+  30-day range width in the paper (behind the real):
   −5.73% to +0.80%. SATNOK design complete December 2026 (§3.13,
   verified in `simulate.py`): Norges Bank rate settlement (daily
   middle rates based on market rates around 14:15 CET, published
@@ -1964,7 +1971,8 @@ measured.
   about US$ 424.68, the second-largest in the paper). The peso is the
   first section priced at the day's close rather than a round live
   level, the first whose fix is a legally binding settlement rate
-  with a two-day lag, and the widest 30-day range in the paper:
+  with a two-day lag, and the second-widest 30-day range width
+  in the paper (behind the real):
   −6.78% to +0.47%. Prototype and oracle diversity review
   still pending.
   No further scaling without a second audit after any material
@@ -2027,8 +2035,9 @@ measured.
    currency — the first settled on a daily average (Bank of Canada
    daily exchange rate, truncated mean of LSEG quotes 8:00–16:00
    ET, published by 16:30 ET), the eighth most-traded currency
-   after its demotion from seventh, and the calmest month in the
-   paper, a 30-day range of −1.06% to +0.90%. SATNZD design is also
+   after its demotion from seventh, and near the calmest month in
+   the paper (second-tightest range width, behind the yen), a
+   30-day range of −1.06% to +0.90%. SATNZD design is also
    complete (December 2026, §3.11) as the sixth Phase 5 currency —
    the first settled on the Reserve Bank of New Zealand B1 table
    (WM/LSEG 2pm fix), the fifteenth most-traded currency, and the
@@ -2038,8 +2047,8 @@ measured.
    republishes rather than produces (ECB daily concertation ~14:10
    CET, published by the Riksbank at 16:15), the thirteenth
    most-traded currency and the only top-20 currency whose turnover
-   fell in the BIS survey, and the widest 30-day range in the
-   paper at the time. SATNOK design is also complete
+   fell in the BIS survey, and the second-widest 30-day range
+   width in the paper at the time, behind the real. SATNOK design is also complete
    (December 2026, §3.13) as the eighth Phase 5 currency — the first
    settled on a daily middle rate (Norges Bank, market rates around
    14:15 CET, published ~16:00 CET, the USD figure derived from the
@@ -2053,8 +2062,8 @@ measured.
    obligations on 11 December, the slowest fix in the paper), the
    fourteenth most-traded currency and the most-traded Latin American
    currency, and the first section priced at the day's close rather
-   than a round live level, with the widest 30-day range in the
-   paper, −6.78% to +0.47%.
+   than a round live level, with the second-widest 30-day range
+   width in the paper, behind the real, −6.78% to +0.47%.
 5. **AMM design: decided — hybrid adopted** by the project lead
    2026-12-07 on the §4.5 shoot-out evidence (CL primary + stableswap
    fallback + mint/redeem backstop; no design dominated — CL cheapest

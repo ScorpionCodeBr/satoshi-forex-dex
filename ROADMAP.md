@@ -707,7 +707,8 @@
   US$ 80.95, the eighth-largest in the paper). The krona is the
   first section settled on a rate its own central bank does not
   produce, the only top-20 currency whose turnover fell in the BIS
-  survey, and the widest 30-day range in the paper at the time (−5.73% to
+  survey, and the second-widest 30-day range width in the paper at
+  the time, behind the real (−5.73% to
   +0.80%). All ten G10 currencies are now designed (§3.13 SATNOK
   completes the set). Prototype and oracle
   diversity review still pending.
@@ -735,7 +736,8 @@
   about US$ 424.68, the second-largest in the paper). The peso is the
   first section priced at the day's close rather than a round live
   level, the first whose fix is a legally binding settlement rate
-  with a two-day lag, and the widest 30-day range in the paper
+  with a two-day lag, and the second-widest 30-day range width in
+  the paper, behind the real
   (−6.78% to +0.47%). Prototype and oracle diversity review still
   pending.
 - No further scaling without a second audit after any material change

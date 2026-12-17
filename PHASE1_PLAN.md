@@ -2589,14 +2589,20 @@ sats). The payout math is scale-invariant (verified in
   slice (= 4% of swap fees) and bounty cap 200 quote
   cents; legacy genesis means carve 0 forever, legacy
   re-centring entries load with keeper None, payout 0.
-  Base scenario (US$ 1M TVL, US$ 35k swap fees/yr):
-  bucket US$ 1,400/yr, about US$ 1.48 per re-centring
-  at 949/yr, LP APR 2.80% -> 2.66%, insurance
-  timeline unchanged at 2.17y; keeper cost
-  US$ 0.10/1 per re-centring is covered, US$ 5
-  (US$ 4,745/yr, 13.6% of fees) is not and no slice
-  pays it; at 15% vol the bucket is about US$ 0.46
-  per re-centring. The bounty is min(bucket value at
+  Base scenario, corrected 2026-12-17 (B9 validation;
+  DECISIONS.md section 14 amendment -- the old US$ 35k
+  was both fee stacks and 949/yr mixed two cadence
+  runs): US$ 1M TVL, US$ 25k gross swap fees/yr, bucket
+  US$ 1,000/yr, about US$ 1.13 per re-centring at
+  888/yr, swap LP APR 2.00% -> 1.90% (2.80% -> 2.70%
+  with the unallocated slice), insurance timeline
+  unchanged at 2.17y; keeper cost US$ 0.10/1 per
+  re-centring is covered (US$ 1 by US$ 112), US$ 5
+  (US$ 4,440/yr, 17.8% of swap fees) is not and no
+  slice pays it; at 15% vol (2,847/yr, fees held fixed)
+  the bucket is about US$ 0.35 per re-centring. The 5%
+  carve was kept, not raised to restore the mistaken
+  dollar figure. The bounty is min(bucket value at
   the newly booked centre rate, cap), pro-rata across
   bucket currencies, floor cents, excess staying as
   breaker reserve (swap fees are zero during a
@@ -2617,7 +2623,7 @@ sats). The payout math is scale-invariant (verified in
   fails composed replay, forged reason/input/payout
   fails rechained); the router deliberately does not
   expose it. Rejected: insurance slice (wrong-way,
-  14-68% of it), protocol reopen (section 8 gate not
+  18-89% of it), protocol reopen (section 8 gate not
   met), unpaid/roll-keeper cross-subsidy, fixed bounty
   with payable debt and 3x multiplier, vol-scaled
   carve (deferred), 10x-cap reserve floor (reopening
@@ -2718,15 +2724,16 @@ sats). The payout math is scale-invariant (verified in
   least daily), due at 10,000 quote cents of claimable
   value at the booked centre rate or a 30-day-old
   unclaimed accrual, whichever first. Base scenario
-  (US$ 1M TVL, US$ 35k swap fees/yr): the insurance
-  slice is US$ 7,000/yr, about US$ 19.18/day, so the
-  threshold binds every 5.2 days for about 70
-  claims/yr costing US$ 7-70/yr at US$ 0.10-1.00 a
+  (US$ 1M TVL, US$ 25k swap fees/yr as corrected): the
+  insurance slice is US$ 5,000/yr, about US$ 13.70/day,
+  so the threshold binds every 7.3 days for about 50
+  claims/yr costing US$ 5-50/yr at US$ 0.10-1.00 a
   claim (0.10-1.00% of the slice, 0.50-5.00% of the
   section 14 keeper bucket); at US$ 250k TVL the
-  threshold binds every 20.9 days, at US$ 10k the
-  slice is about US$ 70/yr and the 30-day age sweep
-  binds moving about US$ 5.75 a month. Delay costs no
+  threshold binds every 29.2 days, barely before the
+  age rule, at US$ 10k the slice is about US$ 50/yr and
+  the 30-day age sweep binds moving about US$ 4.11 a
+  month. Delay costs no
   coverage -- in-kind counts zero and is never
   converted (section 12), the outstanding amount is
   disclosed by `insurance_claimable`, and whoever
@@ -2751,7 +2758,7 @@ sats). The payout math is scale-invariant (verified in
   journaling nothing, each cent after the first needs
   about 5 cents of swap fees (about US$ 100 notional
   at 5 bp), and the honest cadence journals at most
-  350 entries/yr at base. Honest limits: the unpaid
+  250 entries/yr at base. Honest limits: the unpaid
   duty is production policy, not a code guarantee --
   if no keeper runs the slice waits, disclosed and
   claimable by anyone; at small TVL and high
@@ -2815,14 +2822,14 @@ sats). The payout math is scale-invariant (verified in
   roll keeper US$ 2,600/yr (0.5 bp x 52 weekly rolls,
   US$ 50 in 7.02 days), hedge provider US$ 24,000/yr
   total lumpy at redeem (10% share US$ 2,400, 7.60
-  days), re-centring bucket US$ 1,400/yr (13.04 days,
-  US$ 116.67/month), unallocated LP US$ 8,000/yr total
+  days), re-centring bucket US$ 1,000/yr (18.25 days,
+  US$ 83.33/month), unallocated LP US$ 8,000/yr total
   (10% holder US$ 800, 22.81 days; 1% US$ 80, 228.13
   days), unallocated insurance US$ 2,000/yr (US$ 50 in
   9.13 days, 40 claims/yr, 30-day accrual US$ 164.38,
   piggyback US$ 4-40/yr); monthly professional amounts
-  US$ 216.67 / US$ 200 / US$ 116.67, a US$ 1 claim at
-  0.46/0.50/0.86%. Rejected: signed self-claim only
+  US$ 216.67 / US$ 200 / US$ 83.33, a US$ 1 monthly
+  claim at 0.46/0.50/1.20% of those years. Rejected: signed self-claim only
   (hot key, liveness/key-loss stranding, replay/
   phishing surface, authenticates the string-binder
   not the earner) and an enforcement minimum (strands

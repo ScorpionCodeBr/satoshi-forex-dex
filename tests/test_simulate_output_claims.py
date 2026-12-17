@@ -16,10 +16,12 @@ classified and counted in EXPECTED_COUNTS:
   relations   printed numbers that depend on a seeded sampled
               path upstream, checked only by bounds and by
               relations between printed columns, and labelled
-              as such. The one case here is the 949 re-centrings
-              per year (a sampled 2.6/day cadence measurement
-              carried in from an earlier section): this file does
-              not replay that path, does not claim 949 is right,
+              as such. The one case here is the re-centrings per
+              year (the cadence section's own sampled count,
+              annualised -- 888/yr since the 2026-12-17 B9 fix
+              stopped it mixing two runs; the ops front pins it
+              to the printed table): this file does not replay
+              that path and does not claim the count is right,
               and checks only that it is at least the 365/yr a
               24-hour maximum age forces, identical in both rows,
               and that the money and percentage columns follow
@@ -52,25 +54,26 @@ columns themselves, not just on the re-derivation:
     divergence boundary does not halt and one centavo past it
     does.
 
-Known defect, isolated as an expected failure below and NOT
-fixed here: the printed sentence "largest-remainder is not
-[escaped by splitting] (exact sum)" is false as a universal
-claim. Exact sum is a property of the aggregate; an individual
-holder can still shift sats onto others by splitting into pieces
-whose remainders all rank below the other holders'. Counterexample
-in HaircutRelationsTest. DECISIONS.md section 18 itself claims
-only exact sum and < 1 sat per holder, so the overclaim is the
-simulate.py sentence, and the allocation is reporting-only, never
-a debit -- which bounds the damage but does not make the sentence
-true.
+Defect found here, fixed 2026-12-17 and kept as a regression
+below: the printed sentence "largest-remainder is not [escaped
+by splitting] (exact sum)" was false as a universal claim. Exact
+sum is a property of the aggregate; an individual holder can
+still shift sats onto others by splitting into pieces whose
+remainders all rank below the other holders'. Counterexample in
+the regression test, which now asserts the corrected sentence
+and the shift itself. DECISIONS.md section 18 itself claims only
+exact sum and < 1 sat per holder, and the allocation is
+reporting-only, never a debit -- which bounds the damage but did
+not make the old sentence true.
 
 Not validated here, exactly:
   * section/decision numbers in headers and "Decided" lines
     (locked as text where the header is locked, never counted);
-  * the upstream sampled 2.6/day behind 949, and every other
+  * the upstream sampled cadence behind the re-centring count,
+    and every other
     section of simulate.py (other B9 fronts);
-  * the provenance of the published inputs themselves (that swap
-    fees are 3.5% of TVL, that a claim costs $0.10-1.00, the
+  * the provenance of the published inputs themselves (that gross
+    swap fees are 2.50% of TVL at 50x volume, that a claim costs $0.10-1.00, the
     20/80 split, 50 bps deductible, 5% fund target, the PTAX
     buy/sell pair and the three live venue quotes): locked as
     inputs, not evidence;
@@ -223,14 +226,17 @@ def one(tc, pattern, text, label=""):
 
 
 # Published base scenario, as literals (DECISIONS.md sections
-# 8/13/14, restated in the section 16-17 comments): $1M TVL,
-# swap fees 3.5% of TVL scaling with TVL, 80/20 LP/insurance,
-# keeper bucket 5% of the LP slice, $20M/yr mint+redeem flow.
+# 8/13/14 as corrected 2026-12-17, restated in the section 16-17
+# comments): $1M TVL, gross SWAP fees 2.50% of TVL scaling with
+# TVL (the swap stack only -- the old 3.5% added the unallocated
+# mint/redeem half, which neither the keeper carve nor the pool
+# insurance slice is taken from), 80/20 LP/insurance, keeper
+# bucket 5% of the LP slice, $20M/yr mint+redeem flow.
 BASE_TVL = 1_000_000
-FEE_RATE = Fraction(35, 1000)
+FEE_RATE = Fraction(25, 1000)
 INSURANCE_SHARE = Fraction(20, 100)
-BASE_FEES = BASE_TVL * FEE_RATE                       # 35,000
-BASE_INSURANCE = BASE_FEES * INSURANCE_SHARE          # 7,000
+BASE_FEES = BASE_TVL * FEE_RATE                       # 25,000
+BASE_INSURANCE = BASE_FEES * INSURANCE_SHARE          # 5,000
 BASE_BUCKET = BASE_FEES * Fraction(80, 100) * Fraction(5, 100)
 YEAR = 365
 
@@ -279,7 +285,7 @@ class InsuranceClaimTest(unittest.TestCase):
 
         pay = re.findall(self.PAY, text)
         self.assertEqual(6, len(pay))
-        # Threshold cadence is derived ($7,000 / $100), daily is the
+        # Threshold cadence is derived ($5,000 / $100), daily is the
         # calendar, per-recentre is the sampled upstream count.
         expected_n = {"daily": YEAR,
                       "threshold": BASE_INSURANCE / 100}
@@ -308,8 +314,9 @@ class InsuranceClaimTest(unittest.TestCase):
             check(p_pct_b, annual / BASE_BUCKET * 100, 2)
         self.assertEqual(recentre_counts[0], recentre_counts[1])
 
-        # $10k pool: 12 monthly sweeps against its own $70 slice
-        # and $14 bucket (both re-derived, not read off the row).
+        # $10k pool: 12 monthly sweeps against its own $50 slice
+        # and $10 bucket (both re-derived, not read off the row;
+        # at $1 a claim the sweep exceeds the whole bucket).
         m = one(self, rf"US\$ ({NUM})k TVL monthly age sweep: "
                 rf"\$({NUM})/yr at \$({NUM})/claim \(({NUM})% of "
                 rf"slice, ({NUM})% of bucket\); \$({NUM})/yr at "
@@ -362,7 +369,7 @@ class InsuranceClaimTest(unittest.TestCase):
     def test_trigger_boundaries_and_residue_owner(self):
         # On the printed columns: the $10k pool's 30-day accrual is
         # far under $100, so the age rule, not the threshold, is
-        # what fires there; at $250k the threshold (20.86 days)
+        # what fires there; at $250k the threshold (29.20 days)
         # fires before the 30-day age. The crossover is exactly
         # where 30 days of slice equals $100.
         rows = re.findall(self.ROW, SECTIONS["insurance_claim"])
@@ -619,11 +626,10 @@ class HaircutTest(unittest.TestCase):
                 for h in snapshot:
                     self.assertLess(abs(alloc[h] - exact[h]), 1)
 
-    @unittest.expectedFailure
-    def test_printed_sybil_claim_for_largest_remainder(self):
-        # DEFECT (simulate.py sentence, not DECISIONS.md 18):
-        # "floor-only allocation is escaped by splitting,
-        # largest-remainder is not (exact sum)".
+    def test_regression_printed_sybil_claim_for_largest_remainder(self):
+        # DEFECT, fixed 2026-12-17 (simulate.py sentence, not
+        # DECISIONS.md 18): "floor-only allocation is escaped by
+        # splitting, largest-remainder is not (exact sum)".
         # Counterexample, exact sats. Supply 30 cents, U = 3:
         # A holds 20, B and C 5 each. A whole: exact 2, B/C 0.5
         # each, residual 1 to B or C, A is allocated 2. A split
@@ -632,21 +638,31 @@ class HaircutTest(unittest.TestCase):
         # A is allocated 1, half its haircut, and the other sat
         # lands on B/C. The aggregate is still exactly 3, which
         # is all "exact sum" ever promised. Reporting-only bounds
-        # the harm; it does not rescue the sentence. This test
-        # asserts the printed claim and is expected to fail until
-        # the sentence is corrected (then delete or invert it).
-        self.assertIn("largest-remainder is not (exact sum)",
-                      SECTIONS["haircut"])
+        # the harm; it does not rescue the old sentence. This
+        # regression asserts the corrected sentence is printed,
+        # the old one is gone, and the shift really happens.
+        text = SECTIONS["haircut"]
+        self.assertNotIn("largest-remainder is not (exact sum)", text)
+        self.assertIn("largest-remainder keeps the exact sum in "
+                      "aggregate, but splitting can still shift sats "
+                      "between holders", text)
+        self.assertIn("reporting only, never a debit, is what "
+                      "bounds the harm", text)
         whole, _, _ = largest_remainder(
             3, {"a": 20, "b": 5, "c": 5})
         split_balances = {f"a{i}": 4 for i in range(5)}
         split_balances.update({"b": 5, "c": 5})
-        split, _, _ = largest_remainder(3, split_balances)
+        split, exact, _ = largest_remainder(3, split_balances)
         self.assertEqual(3, sum(split.values()))     # exact sum
-        self.assertGreaterEqual(                      # the claim
-            sum(v for h, v in split.items() if h.startswith("a")),
-            whole["a"])
-
+        self.assertEqual(2, whole["a"])
+        # Splitting halves A's allocation; B and C absorb the sat.
+        self.assertEqual(
+            1, sum(v for h, v in split.items() if h.startswith("a")))
+        self.assertEqual(2, split["b"] + split["c"])
+        # Each identity is still within one sat of exact -- the
+        # only per-holder property largest-remainder promises.
+        for h in split_balances:
+            self.assertLess(abs(split[h] - exact[h]), 1)
 
 class DrawTest(unittest.TestCase):
     def test_all_printed_numbers(self):

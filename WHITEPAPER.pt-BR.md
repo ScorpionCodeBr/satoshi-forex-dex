@@ -771,8 +771,9 @@ oráculos antes de qualquer lançamento.
 
 O SATCAD é a quinta moeda da cauda longa da Fase 5 — e a primeira
 cujo preço de liquidação é uma média diária em vez de um fix de um
-instante, e a primeira com a faixa de 30 dias mais estreita do
-documento. O dólar canadense é a oitava moeda mais negociada do mundo
+instante, e uma com a segunda menor largura de faixa de 30 dias do
+documento até aqui (1,96% da taxa de projeto; só os 1,66% do iene
+são mais estreitos). O dólar canadense é a oitava moeda mais negociada do mundo
 (5,8% do volume global de FX, BIS Triennial Survey, abril de 2025,
 tabelas finais de junho de 2026 — 6,2% em 2022), cerca de US$ 552
 bilhões por dia; USD/CAD é o quinto par mais negociado (5,3%, ~US$
@@ -875,12 +876,13 @@ faixa do documento, a terceira maior em dólares depois do real e do peso mexica
 porque até a taxa mais barata dos Big Five ainda está mais de 2% fora
 do mercado.
 
-**Verificação de volatilidade — o mês mais calmo do documento.** A
+**Verificação de volatilidade — perto do mês mais calmo do documento.** A
 faixa USD/CAD de 30 dias até 8 de dezembro de 2026 foi 1,41054–
 1,43848, isto é, −1,06% a +0,90% em torno de 1,4256. Um mês de
-movimentos reais cabe dentro de ±1,1% — a faixa de 30 dias mais
-estreita das oito moedas projetadas até aqui, bem dentro do gatilho
-de rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF e no AUD, a
+movimentos reais cabe dentro de ±1,1% — a segunda menor largura de
+faixa de 30 dias até aqui, 1,96% da taxa de projeto, atrás só do
+iene, com 1,66% (a largura de uma faixa não é a sua maior distância
+de um lado só) — bem dentro do gatilho de rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF e no AUD, a
 rolagem é movida pelo BTC, não pelo loonie. Mas o loonie carrega a
 sua própria nota honesta: ele é a clássica petromoeda — o petróleo
 bruto é a maior exportação do Canadá, então seus termos de troca se
@@ -1013,11 +1015,15 @@ faixa do documento, a sétima maior em dólares, porque a margem de
 britânico e australiano neste documento — só os bancos da coroa norueguesa, do iene e da coroa sueca são mais
 baratos — e ainda assim o AMM a supera em NZ$ 305,50.
 
-**Verificação de volatilidade — a taxa de projeto mais fraca do
-documento.** A faixa NZD/USD de 30 dias até 8 de dezembro de 2026
+**Verificação de volatilidade — perto da ponta fraca do seu
+próprio ano.** A faixa NZD/USD de 30 dias até 8 de dezembro de 2026
 foi 0,53611–0,56496, isto é, −0,74% a +4,60% em torno de 0,5401. Um
 mês de movimentos reais cabe dentro de ±4,6% — mais larga que os
-±1,1% do loonie, mas bem dentro do gatilho de rolagem de ±30%. Como
+±1,1% do loonie, mas bem dentro do gatilho de rolagem de ±30%. A
+taxa de projeto está 0,74% acima da sua mínima de 52 semanas, perto
+da ponta fraca do seu próprio ano, embora o franco (0,02% da sua
+ponta fraca) e o dólar australiano (0,40%) estejam mais perto das
+deles. Como
 no BRL, no JPY, na GBP, no CHF, no AUD e no CAD, a rolagem é movida
 pelo BTC, não pelo kiwi. Mas o kiwi carrega a sua própria nota
 honesta: ele é a clássica moeda do leite — o leite é a maior
@@ -1159,12 +1165,12 @@ lugar em dólares no documento, a terceira menor, à frente só do iene e da cor
 — porque os 0,86% do SEB são a terceira margem bancária mais fina do documento, depois dos 0,28% da coroa norueguesa e dos 0,62% do iene — e
 ainda assim o AMM a supera em kr 838,22.
 
-**Verificação de volatilidade — a faixa de 30 dias mais larga do
-documento até então.** A faixa USD/SEK de 30 dias até 8 de dezembro de 2026
+**Verificação de volatilidade — a segunda maior largura de faixa
+de 30 dias do documento até então.** A faixa USD/SEK de 30 dias até 8 de dezembro de 2026
 foi 9,76198–10,43792, isto é, −5,73% a +0,80% em torno de 10,3554.
-Um mês de movimentos reais cabe dentro de ±5,8% — mais larga que os
-±5,1% do franco, o recorde anterior, mas bem dentro do gatilho de
-rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF, no AUD, no
+Um mês de movimentos reais cabe dentro de ±5,8% — 6,53% da taxa de
+projeto de largura, atrás só do real, com 7,71%, mas bem dentro do
+gatilho de rolagem de ±30%. Como no BRL, no JPY, na GBP, no CHF, no AUD, no
 CAD e no NZD, a rolagem é movida pelo BTC, não pela coroa. Mas a
 coroa carrega a sua própria nota honesta: ela é a clássica moeda de
 exportação industrial — veículos, máquinas e equipamentos de
@@ -1174,7 +1180,8 @@ está caindo enquanto seu banco central aperta: o Riksbank elevou sua
 taxa básica para 2,00% em 4 de novembro de 2026, sua primeira alta em
 três anos, com nova alta esperada no próximo ano, e a coroa ainda
 assim marcou seu nível mais fraco do ano um mês depois — USD/SEK
-subiu 4,73% em um mês e 12,25% no acumulado do ano. Juros altos não
+subiu 4,73% em um mês (a coroa em si caiu 4,52%: uma moeda vale
+1/(1+x) depois que o par dela sobe x) e 12,25% no acumulado do ano. Juros altos não
 a seguraram; o apetite por risco e o dólar fizeram o movimento — a
 mesma história do kiwi, do dólar australiano e do loonie, só que com
 a terceira margem bancária mais fina do documento. E a história é instrutiva:
@@ -1333,7 +1340,7 @@ sua taxa básica em 4,50% em 8 de dezembro de 2026 (subiu 25
 pontos-base em 24 de setembro, sua segunda alta do ciclo; próxima
 decisão em 17 de dezembro), com o Brent a US$ 98,28 o barril em 1º
 de dezembro, 53% acima do ano anterior — e a coroa ainda assim caiu
-3,61% em um mês. Juros altos e petróleo alto não a seguraram; o
+3,48% em um mês (USD/NOK subiu 3,61%). Juros altos e petróleo alto não a seguraram; o
 apetite por risco e o dólar fizeram o movimento — a mesma história
 do kiwi, do dólar australiano, do loonie e da coroa sueca, só que com
 a margem bancária mais fina do documento e a menor economia. E a
@@ -1390,7 +1397,7 @@ O usuário trava 0,010257 BTC, o HP trava 0,010257 BTC. Total
 |---|---|---|---|---|
 | 877.456,03 | -10% | 0,011397 BTC = Mex$ 10.000 | 0,009117 BTC = Mex$ 8.000 | -20,0% |
 | 1.072.446,26 | +10% | 0,009324 BTC = Mex$ 10.000 | 0,011189 BTC = Mex$ 12.000 | +20,0% |
-| 487.475,58 | -50% | 0,020514 BTC = Mex$ 10.000 | 0,000000 BTC = Mex$ 0 | -100,0% |
+| 487.475,57 | -50% | 0,020514 BTC = Mex$ 10.000 | 0,000000 BTC = Mex$ 0 | -100,0% |
 | 1.949.902,29 | +100% | 0,005128 BTC = Mex$ 10.000 | 0,015385 BTC = Mex$ 30.000 | +200,0% |
 
 O mesmo cofre, o mesmo retorno 2x do HP, a mesma faixa — só a moeda
@@ -1403,8 +1410,9 @@ peso — então a taxa do cofre é uma multiplicação, BTC/MXN = BTC/USD
 Note também a própria taxa: USD/MXN 19,7590 está 17,22% acima da
 mínima de 52 semanas de 16,85701 (3 de setembro de 2026) e 1,03%
 abaixo da máxima de 52 semanas de 19,9656 (7 de dezembro de 2026),
-então o projeto é precificado no topo do seu próprio ano — o peso
-mais fraco em um ano (USD/MXN subiu 6,4% no mês, 13,71% em seis
+então o projeto é precificado perto do topo do seu próprio ano,
+perto — mas não no — peso mais fraco do ano (USD/MXN subiu 6,4% no
+mês, o peso em si caiu 6,0%, 13,71% em seis
 meses, 9,07% no ano). O projeto funciona em qualquer nível; a nota
 registra onde o nível estava.
 
@@ -1471,7 +1479,8 @@ para esse par (Wise, 0,68% numa cotação ao vivo de novembro de 2026
 — US$ 67,57 sobre US$ 10.000 à taxa média de mercado, índice Glide
 True Cost, 21 de novembro de 2026 — aplicada ao FIX de 9 de
 dezembro) entrega cerca de Mex$ 196.254,88 — melhor que o banco por
-uma margem larga, mas ainda Mex$ 1.236,33 abaixo do AMM. Ao
+uma margem larga, mas ainda Mex$ 1.236,32 abaixo do AMM (a partir
+dos líquidos exatos, não da diferença dos arredondados). Ao
 contrário da NOK, o banco não supera a Wise aqui: a fintech vence o
 banco, e a SFD vence os dois. Para o MXN, a SFD vence em preço e em
 acesso ao mesmo tempo, pela segunda maior economia em dólares do
@@ -1484,12 +1493,12 @@ do BBVA em 9 de dezembro ficam na mesma faixa, e até a melhor compra
 daquele dia, os 19,22 do Banamex, estava 3,49% abaixo do FIX
 determinado naquele dia (19,9158).
 
-**Verificação de volatilidade — a faixa de 30 dias mais larga do
-documento.** A faixa USD/MXN de 30 dias até 9 de dezembro de 2026
+**Verificação de volatilidade — a segunda maior largura de faixa
+de 30 dias do documento.** A faixa USD/MXN de 30 dias até 9 de dezembro de 2026
 foi 18,4197–19,8515 (fechamentos diários, OANDA da Finnhub, 9 de
 novembro–9 de dezembro de 2026), isto é, −6,78% a +0,47% em torno de
-19,7590. Um mês de movimentos reais cabe dentro de ±6,8% — mais
-larga que os ±5,8% da coroa sueca, o recorde anterior, mas bem
+19,7590. Um mês de movimentos reais cabe dentro de ±6,8% — 7,25%
+da taxa de projeto de largura, atrás só do real, com 7,71%, mas bem
 dentro do gatilho de rolagem de ±30%. Como no BRL, no JPY, na GBP,
 no CHF, no AUD, no CAD, no NZD, na SEK e na NOK, a rolagem é movida
 pelo BTC, não pelo peso. Mas o peso carrega a sua própria nota
@@ -2052,7 +2061,8 @@ medidas.
   vs AMM C$ 14.248,87 — economia de +C$ 477,87, cerca de US$ 335,21,
   a terceira maior do documento). O loonie é a primeira seção cujo
   preço de liquidação é uma média diária em vez de um fix de um
-  instante, e o mês mais calmo do documento: uma faixa de 30 dias de
+  instante, e perto do mês mais calmo do documento (segunda menor
+  largura de faixa, atrás do iene): uma faixa de 30 dias de
   −1,06% a +0,90%. Projeto do SATNZD concluído em dezembro de 2026
   (§3.11, verificado em `simulate.py`): liquidação pela tabela B1 do
   Reserve Bank of New Zealand (fix das 14h da WM/LSEG, publicado
@@ -2070,8 +2080,9 @@ medidas.
   USD/SEK 10,3554 (banco kr 102.664,00 vs AMM kr 103.502,22 —
   economia de +kr 838,22, cerca de US$ 80,95, a oitava maior do
   documento). A coroa é a primeira seção liquidada por uma taxa que o
-  seu próprio banco central não produz, e, até então, a faixa de 30 dias mais
-  larga do documento: −5,73% a +0,80%. Projeto do SATNOK concluído
+  seu próprio banco central não produz, e, até então, a segunda
+  maior largura de faixa de 30 dias do documento, atrás do real:
+  −5,73% a +0,80%. Projeto do SATNOK concluído
   em dezembro de 2026 (§3.13, verificado em `simulate.py`):
   liquidação pela taxa do Norges Bank (taxas médias diárias baseadas
   nas taxas de mercado por volta das 14:15 (horário da Europa
@@ -2097,7 +2108,8 @@ medidas.
   O peso é a primeira seção precificada pelo fechamento do dia em vez
   de um nível redondo ao vivo, a primeira cujo fix é uma taxa de
   liquidação legalmente vinculante com uma defasagem de dois dias, e
-  a faixa de 30 dias mais larga do documento: −6,78% a +0,47%.
+  a segunda maior largura de faixa de 30 dias do documento, atrás
+  do real: −6,78% a +0,47%.
   Protótipo e revisão de diversidade de oráculos ainda pendentes. Sem mais
   escalada sem uma segunda auditoria após qualquer mudança relevante
   no conjunto de oráculos, no rollup ou na biblioteca DLC.
@@ -2162,8 +2174,9 @@ medidas.
    por uma média diária (taxa de câmbio diária do Banco do Canadá,
    média aparada das cotações da LSEG das 8h às 16h (horário do
    leste), publicada até as 16h30 (horário do leste)), a oitava moeda
-   mais negociada após o rebaixamento da sétima posição, e o mês mais
-   calmo do documento, uma faixa de 30 dias de −1,06% a +0,90%. O projeto do SATNZD
+   mais negociada após o rebaixamento da sétima posição, e perto do
+   mês mais calmo do documento (segunda menor largura de faixa,
+   atrás do iene), uma faixa de 30 dias de −1,06% a +0,90%. O projeto do SATNZD
    também está concluído (dezembro de 2026, §3.11), como a sexta moeda da Fase 5 — a
    primeira liquidada pela tabela B1 do Reserve Bank of New Zealand (fix das 14h da
    WM/LSEG), a décima quinta moeda mais negociada, e a primeira seção precificada na
@@ -2172,8 +2185,8 @@ medidas.
    uma taxa que o seu banco central republica em vez de produzir (concertação diária
    do BCE por volta das 14:10 (horário da Europa Central), publicada pelo Riksbank às
    16:15), a décima terceira moeda mais negociada e a única moeda do top 20 cujo volume
-   caiu na pesquisa do BIS, e a faixa de 30 dias mais larga do documento
-   até então. O projeto do SATNOK também está concluído (dezembro de
+   caiu na pesquisa do BIS, e a segunda maior largura de faixa de
+   30 dias do documento até então, atrás do real. O projeto do SATNOK também está concluído (dezembro de
    2026, §3.13), como a oitava moeda da Fase 5 — a primeira liquidada
    por uma taxa média diária (Norges Bank, taxas de mercado por volta
    das 14:15 no horário da Europa Central, publicada ~16:00, o número
@@ -2188,7 +2201,8 @@ medidas.
    documento), a décima quarta moeda mais negociada e a moeda
    latino-americana mais negociada, e a primeira seção precificada
    pelo fechamento do dia em vez de um nível redondo ao vivo, com a
-   faixa de 30 dias mais larga do documento, −6,78% a +0,47%. Se
+   segunda maior largura de faixa de 30 dias do documento, atrás
+   do real, −6,78% a +0,47%. Se
    contribuidores da comunidade de outra moeda chegarem primeiro, a
    ordem pode mudar — o cofre não se importa.
 5. **Projeto do AMM: decidido — híbrido adotado** pelo responsável

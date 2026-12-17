@@ -1471,25 +1471,68 @@ journaled by mirror/slice so a bypass fails composed
 replay. The router deliberately does not expose it.
 
 **Measurement** (reproduced in `simulate.py` with
-literal asserts; council base scenario: TVL
-US$ 1,000,000, swap fees US$ 35,000/yr):
+literal asserts; council base scenario as corrected by
+the 2026-12-17 amendment below: TVL US$ 1,000,000,
+gross swap fees US$ 25,000/yr):
 
 | Figure | Value |
 |---|---|
-| LP slice (80%) | US$ 28,000/yr = 2.80% APR |
-| Insurance slice (20%) | US$ 7,000/yr, timeline unchanged 2.17y |
-| Carve 5% of LP slice = 4% of fees | bucket US$ 1,400/yr |
-| LP net | US$ 26,600/yr = 2.66% APR |
-| Re-centrings at 8% vol | 949/yr (section 11: 2.6/day) |
-| Bucket per re-centring | about US$ 1.48, cap US$ 2.00 |
-| Keeper cost US$ 0.10 / US$ 1 / US$ 5 | US$ 94.90 / 949 / 4,745 a yr: covered, covered, NOT covered |
-| US$ 5 scenario | 13.6% of all swap fees; no slice pays it |
-| 15% vol (7.8/day cadence) | 3,042/yr, bucket about US$ 0.46/re-centring |
-| US$ 10k TVL, same fee rate | fees US$ 350/yr, bucket US$ 14/yr |
+| LP slice of swap fees (80%) | US$ 20,000/yr = 2.00% APR |
+| Insurance slice of swap fees (20%) | US$ 5,000/yr, fund timeline unchanged 2.17y |
+| Carve 5% of LP slice = 4% of swap fees | bucket US$ 1,000/yr |
+| Swap LP net | US$ 19,000/yr = 1.90% APR (2.70% with section 13's 0.80% unallocated slice) |
+| Re-centrings at 8% vol | 888/yr (the cadence run printed in `simulate.py`: 73 in 30 days) |
+| Bucket per re-centring | about US$ 1.13, cap US$ 2.00 |
+| Keeper cost US$ 0.10 / US$ 1 / US$ 5 | US$ 88.80 / 888 / 4,440 a yr: covered, covered (by US$ 112), NOT covered |
+| US$ 5 scenario | 17.8% of all swap fees; no slice pays it |
+| 15% vol (same run, 234 in 30 days) | 2,847/yr, bucket about US$ 0.35/re-centring, fees held fixed |
+| US$ 10k TVL, same fee rate | fees US$ 250/yr, bucket US$ 10/yr |
+
+**Amendment 2026-12-17 (B9 independent validation,
+council reasoning recorded).** The validation front
+re-derived this section's printed numbers from published
+literals and isolated two real defects. First, the base
+scenario called US$ 35,000 "swap fees": that is both fee
+stacks (US$ 25,000 gross swap at 2.50% of TVL, section 8,
+plus the US$ 10,000 unallocated mint/redeem half), while
+the mechanism decided above carves at swap accrual from
+the LP slice of swap fees only -- the code was always
+swap-only, so the measurement overstated the bucket by
+40% (US$ 1,400 against US$ 1,000), the LP slice, the
+insurance slice and every figure built on them, including
+sections 16 and 17 below. Second, the re-centring counts
+mixed two runs: 949/yr was the council run's 2.6/day
+(section 11), scaled by the reproduction run's ratio to
+3,042/yr at 15% vol, a count neither run produced; both
+counts are now the run printed in `simulate.py` itself,
+annualised the same way (888/yr at 8%, 2,847/yr at 15%).
+The choice the correction forced -- keep the 5% carve on
+the true base, raise it to about 7% to restore
+US$ 1,400, or widen the base to both stacks -- was
+decided on the numbers, not by preserving the old dollar
+figure. Widening the base was rejected: the unallocated
+half is sats at the mint/redeem event (section 13), the
+bucket is pool cents at swap accrual, and section 12
+forbids inventing a conversion between them. Raising the
+carve was rejected for now: no measured keeper cost
+exists, the US$ 1-per-re-centring scenario is still
+covered (US$ 888 against US$ 1,000, a US$ 112 margin --
+thinner than the old figures claimed, and stated as
+such), the US$ 5 scenario was never covered by any slice,
+and the reopening gate below (bucket empty in more than
+10% of hard/breaker events at US$ 250k TVL) is exactly
+where a measured cost raises the carve or cap. The
+genesis default in code (5%, cap 200 quote cents) is
+therefore unchanged; what changed is that the documents
+now price it honestly. At 15% vol with fees held fixed
+the bucket is about US$ 0.35 per re-centring, so a
+high-vol pair needs its per-pool genesis carve set with
+that arithmetic in front of it, not the major-pair
+default assumed sufficient.
 
 **Dissents and rejected alternatives.** Paying from
 the insurance slice was rejected as wrong-way money:
-the US$ 1-5 cost scenarios are 13.6-67.8% of that
+the US$ 1-5 cost scenarios are 17.8-88.8% of that
 slice and would delay the fund target to subsidize
 LP margin. Reopening the protocol slice was rejected:
 the section 8 gate (a named budget of roughly
@@ -1810,17 +1853,19 @@ at the reopening gate below.
 
 **Measurement.** Section 8/14 base scenario, reproduced
 in `simulate.py` with literal asserts: swap fees scale
-with TVL at US$ 35,000/yr per US$ 1M, so the insurance
-slice is US$ 70/yr at US$ 10k TVL (US$ 0.19/day, about
-7.4 cents per re-centring interval at 949/yr), US$
-1,750/yr at US$ 250k (US$ 4.79/day), US$ 7,000/yr at
-US$ 1M (US$ 19.18/day, US$ 7.38 per re-centring) and
-US$ 70,000/yr at US$ 10M (US$ 191.78/day). The US$ 100
-threshold binds every 5.2 days at base (70 claims/yr),
-every 20.9 days at US$ 250k (17.5/yr) and every 0.52
-days at US$ 10M (700/yr); at US$ 10k it would take 521
-days, so the 30-day age sweep binds there instead,
-moving about US$ 5.75 a month. Delay costs the fund
+with TVL at US$ 25,000/yr per US$ 1M (swap stack only,
+section 14 amendment), so the insurance slice is
+US$ 50/yr at US$ 10k TVL (US$ 0.14/day, about 5.6 cents
+per re-centring interval at 888/yr), US$ 1,250/yr at
+US$ 250k (US$ 3.42/day), US$ 5,000/yr at US$ 1M
+(US$ 13.70/day, US$ 5.63 per re-centring) and
+US$ 50,000/yr at US$ 10M (US$ 136.99/day). The US$ 100
+threshold binds every 7.3 days at base (50 claims/yr),
+every 29.2 days at US$ 250k (12.5/yr -- barely before
+the 30-day age rule) and every 0.73 days at US$ 10M
+(500/yr); at US$ 10k it would take 730 days, so the
+30-day age sweep binds there instead, moving about
+US$ 4.11 a month. Delay costs the fund
 nothing measurable: the in-kind cents count zero
 toward coverage and the 500 bps target and are never
 converted (section 12), so an unclaimed slice
@@ -1831,21 +1876,22 @@ sit in the pool fee balance, which withdraw and swaps
 cannot touch. The only delay cost is `draw_in_kind`
 availability, covered by claiming on demand first.
 Pay buys speed nobody needs: at the threshold cadence
-a US$ 0.10/1.00 per-claim cost is US$ 7/70 a year at
+a US$ 0.10/1.00 per-claim cost is US$ 5/50 a year at
 base -- 0.10/1.00% of the insurance slice, 0.50/5.00%
 of the section 14 keeper bucket the piggybacking
 keeper already earns -- while a daily cadence costs
 US$ 36.50/365 and a per-recentring cadence US$
-94.90/949 (13.56% of the slice at US$ 1, the section
+88.80/888 (17.76% of the slice at US$ 1, the section
 14 wrong-way arithmetic again). Funding a bounty from
 the insurance slice would divert the fund's own
 in-kind cents to pay for moving them; funding it from
 the LP bucket would compete with the re-centring
-bounty the bucket is sized for (US$ 1.48 accrued per
+bounty the bucket is sized for (US$ 1.13 accrued per
 re-centring against a US$ 2 cap). At US$ 10k TVL the
 monthly age sweep costs US$ 1.20/12.00 a year against
-a US$ 70 slice and a US$ 14 bucket, so if transaction
-cost is at the high end the keeper stretches the age
+a US$ 50 slice and a US$ 10 bucket -- at US$ 1 a claim
+the sweep alone exceeds the whole bucket -- so if the
+transaction cost is at the high end the keeper stretches the age
 sweep or the LP self-serves -- the cadence is policy,
 not a gate, precisely because skipping it harms
 nothing. Spam is self-funded: zero-outstanding claims
@@ -1859,7 +1905,7 @@ journal growth is therefore proportional to
 fee-generating volume, and the honest threshold
 cadence journals at most 5 entries per composed claim
 (pool, bound mirror, composed, up to 2 in-kind
-credits), 350 entries/yr at base.
+credits), 250 entries/yr at base.
 
 **Votes.** 3-0 on who, pay and cadence; 2-1 against an
 enforcement gate.
@@ -1881,7 +1927,7 @@ enforcement gate.
   plausible per-claim cost at base (US$ 100 against
   US$ 0.10-1.00), and the age backstop keeps a small
   pool's cents from sitting in the pool indefinitely
-  without forcing daily dust claims (US$ 0.19/day at
+  without forcing daily dust claims (US$ 0.14/day at
   US$ 10k) that would cost more than the slice.
 - **Implementation/adversarial.** An advisory judge
   mirroring section 11 is the smallest correct
@@ -2061,8 +2107,9 @@ collateral (section 5), so weekly rolls accrue
 US$ 2,600/yr and US$ 50 in 7.02 days. Hedge provider:
 80% of the 3% stability fee is US$ 24,000/yr in total,
 lumpy at redeem; a 10% share is US$ 2,400/yr, US$ 50 in
-7.60 days. Re-centring keeper bucket: US$ 1,400/yr
-(section 14), US$ 50 in 13.04 days, US$ 116.67/month.
+7.60 days. Re-centring keeper bucket: US$ 1,000/yr
+(section 14 as corrected), US$ 50 in 18.25 days,
+US$ 83.33/month.
 Unallocated half (US$ 20M/yr mint-plus-redeem flow,
 section 13): the LP slice is US$ 8,000/yr in total -- a
 10% holder accrues US$ 800/yr (US$ 50 in 22.81 days), a
@@ -2073,11 +2120,11 @@ claim 12.5% of it, which is why the holder rule is a
 insurance slice is US$ 2,000/yr (US$ 50 in 9.13 days,
 40 claims/yr, 30-day accrual US$ 164.38; the unpaid
 piggyback costs US$ 4-40/yr at US$ 0.10-1.00 a claim
-against the US$ 1,400 bucket the keeper already earns).
+against the US$ 1,000 bucket the keeper already earns).
 Monthly professional amounts: roll keeper US$ 216.67,
 10% hedge provider US$ 200, re-centring keeper
-US$ 116.67; a US$ 1 transaction is 0.46% / 0.50% /
-0.86% of those respectively, so monthly self-triggering
+US$ 83.33; a US$ 1 monthly claim is 0.46% / 0.50% /
+1.20% of those years respectively, so monthly self-triggering
 by the professionals is cheap and no bounty is needed
 to make it happen.
 
@@ -2107,13 +2154,13 @@ to make it happen.
   enough that the beneficiary self-triggers without a
   bounty, and a bounty would only skim the beneficiary
   and invite farming. At base the professionals reach
-  US$ 50 in 7-13 days and a US$ 1 monthly claim costs
-  0.46-0.86% of their monthly accrual. The exception is
+  US$ 50 in 7-18 days and a US$ 1 monthly claim costs
+  0.46-1.20% of their year. The exception is
   the dispersed unallocated-LP holder: a 0.1% holder
   accrues US$ 8/yr, so forcing monthly claims burns
   over 12% of the slice; the 365-day reminder respects
   that arithmetic. The unallocated-insurance piggyback
-  costs US$ 4-40/yr against the keeper's US$ 1,400
+  costs US$ 4-40/yr against the keeper's US$ 1,000
   bucket, and its sats count toward coverage once
   claimed, so the duty is worth performing on cadence.
 - **Implementation.** An advisory pure judge mirroring
@@ -2338,7 +2385,14 @@ allocation is escaped entirely by splitting.
 enforce the event-time snapshot or its hash commitment:
 the snapshot is a caller assertion, and a forged one
 redistributes the whole allocation -- hence reporting
-only, never a debit. Holder balances are not modelled
+only, never a debit. Exact sum is an aggregate property,
+not Sybil-proofness (B9 correction, 2026-12-17): splitting
+one holder into pieces whose remainders all rank below the
+other holders' shifts sats onto them -- supply 30 cents,
+U = 3, a 20-cent holder allocated 2 sats whole and 1 split
+into five -- each identity still within < 1 sat of exact,
+so the shift grows with the identities used. Reporting-only
+is what bounds that harm. Holder balances are not modelled
 in the keeper; only the uncovered total is recorded.
 Who authorizes a `draw` / `draw_in_kind` and what event
 proves a shortfall remain open governance questions;

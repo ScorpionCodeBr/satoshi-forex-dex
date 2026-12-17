@@ -42,13 +42,16 @@ Method -- deliberately non-circular:
     numbers in headers (11, 12, 3.3, ...) are not counted; the
     headers themselves are locked verbatim.
 
-Real defects found are isolated in named expected-failure tests
-at the bottom (not weakened, not fixed here): the keeper section
-calls US$ 35,000 "swap fees" although that is both fee stacks
-(swap alone is US$ 25,000), and its re-centring counts mix the
-council run (2.6/day -> 949/yr) with this run's table (2.4/day),
-inflating the 15%-vol row.  The main keeper test validates the
-arithmetic conditional on the printed inputs, labelled as such.
+Real defects found here were isolated in named expected-failure
+tests and fixed on 2026-12-17, converted to the passing
+regressions at the bottom at full strength: the keeper section
+called US$ 35,000 "swap fees" although that is both fee stacks
+(swap alone is US$ 25,000, and the decided carve is taken from
+the LP slice of swap fees only), and its re-centring counts
+mixed the council run (2.6/day -> 949/yr) with this run's table
+(2.4/day), inflating the 15%-vol row.  The main keeper test now
+re-derives the swap-fee base itself and pins both event counts
+to the printed cadence table of the same run.
 
 Honest limits: the cross-rate line can only prove internal
 consistency (BTC/EUR is defined from EUR/USD, so the "check" is
@@ -89,8 +92,8 @@ EXPECTED_COUNTS = {
                   "relational": 0, "sampled": 0},
     "lp":        {"inputs": 5, "rederived": 18,
                   "relational": 0, "sampled": 0},
-    "keeper":    {"inputs": 12, "rederived": 24,
-                  "relational": 2, "sampled": 0},
+    "keeper":    {"inputs": 10, "rederived": 25,
+                  "relational": 3, "sampled": 0},
 }
 
 # ---- published inputs, as literals ---------------------------------
@@ -680,19 +683,21 @@ class OpsOutput(unittest.TestCase):
             r"\$([\d.]+)/recentre", t)
         return head, events, vol15
 
-    def test_keeper_pay_arithmetic_conditional_on_printed_inputs(self):
-        """Ledger arithmetic given the printed US$ 35,000 / 949.
+    def test_keeper_pay_arithmetic(self):
+        """Keeper ledger from first principles (B9 correction).
 
-        Conditional, labelled: both inputs are defective as
-        labelled/sourced (named tests below).  Given them, every
-        line must still conserve -- the bucket comes out of the
-        LP slice alone, insurance and protocol untouched.
+        The fee base is re-derived, not echoed: gross swap fees
+        are 2.50% of TVL = US$ 25,000, the carve comes out of
+        the LP slice of that stack alone, insurance and protocol
+        untouched, and both re-centring counts must be the
+        printed cadence table's own counts annualised.
         """
         c, t = Counter(), self.text["keeper"]
         head, ev, vol15 = self._keeper_printed()
         fees = _frac(head.group(2))
         self.check(c, "inputs", head.group(1), TVL, exact=True)
-        self.check(c, "inputs", head.group(2), 35_000, exact=True)
+        self.check(c, "rederived", head.group(2), SWAP_FEES_TRUE,
+                   exact=True)
         lp, ins = fees * LP_SHARE, fees * INS_SHARE
         self.check(c, "rederived", head.group(3), lp, exact=True)
         self.check(c, "rederived", head.group(4), lp / TVL * 100)
@@ -728,7 +733,15 @@ class OpsOutput(unittest.TestCase):
         self.assertEqual((lp - bucket) + bucket + ins, fees)
 
         n = _frac(ev.group(1))
-        self.check(c, "inputs", ev.group(1), 949, exact=True)
+        # Sampled, so relational: the count must be an
+        # annualisation the printed 8%-vol cadence column
+        # allows (integer events over 30 days, x 365/30).
+        c["relational"] += 1
+        per_day_8 = self._cadence_rows()[(8, "decided")]["per_day"]
+        allowed_8 = [round(k * 365 / 30) for k in range(self.STEPS + 1)
+                     if abs(k / self.DAYS - per_day_8) <= 0.05 + 1e-9]
+        self.assertIn(int(n), allowed_8,
+                      f"8% count {n} not from the printed table")
         self.check(c, "inputs", ev.group(2), 8, exact=True)
         self.check(c, "rederived", ev.group(3), bucket / n)
         self.check(c, "inputs", ev.group(4), F(2), exact=True)
@@ -753,26 +766,21 @@ class OpsOutput(unittest.TestCase):
             self.check(c, "rederived", r.group(5), annual / fees * 100)
             self.check(c, "rederived", r.group(6), annual / ins * 100)
 
-        # 15%-vol row: relational only.  It scales the printed 949
-        # by the sampled decided-policy ratio, so from the printed
-        # cadence columns it can only be pinned to the range the
-        # integer event counts behind 7.8/day and 2.4/day allow;
-        # the bucket line then follows from the printed count.
+        # 15%-vol row: relational only, and now direct -- the
+        # same run's own integer event count behind the printed
+        # 7.8/day, annualised x 365/30, never another run's
+        # count scaled by a ratio.
         self.check(c, "inputs", vol15.group(1), 15, exact=True)
         rows_c = self._cadence_rows()
-
-        def possible(per_day):
-            return [k for k in range(self.STEPS + 1)
-                    if abs(k / self.DAYS - per_day) <= 0.05 + 1e-9]
-        hi = possible(rows_c[(15, "decided")]["per_day"])
-        lo = possible(rows_c[(8, "decided")]["per_day"])
+        per_day_15 = rows_c[(15, "decided")]["per_day"]
+        allowed_15 = [round(k * 365 / 30)
+                      for k in range(self.STEPS + 1)
+                      if abs(k / self.DAYS - per_day_15) <= 0.05 + 1e-9]
         printed_n15 = _frac(vol15.group(2))
         c["relational"] += 1
-        self.assertTrue(
-            float(n) * min(hi) / max(lo) - 0.5 <= float(printed_n15)
-            <= float(n) * max(hi) / min(lo) + 0.5,
-            f"15% count {printed_n15} outside the printed "
-            f"cadence ratio range")
+        self.assertIn(int(printed_n15), allowed_15,
+                      f"15% count {printed_n15} not an annualisation "
+                      f"of the printed cadence table")
         self.check(c, "relational", vol15.group(3),
                    bucket / printed_n15)
 
@@ -790,11 +798,10 @@ class OpsOutput(unittest.TestCase):
         self.finish("keeper", c)
 
     # ==============================================================
-    # Defects: isolated, assertions at full strength.
+    # Fixed defects: regressions, assertions at full strength.
     # ==============================================================
-    @unittest.expectedFailure
-    def test_DEFECT_keeper_swap_fees_include_mint_redeem_stack(self):
-        """Printed "swap fees $35,000/yr" is both fee stacks.
+    def test_regression_keeper_swap_fees_include_mint_redeem_stack(self):
+        """Was: printed "swap fees $35,000/yr", both fee stacks.
 
         Section 8: gross swap fees are 2.50% of TVL = US$ 25,000
         (the LP section printed just above agrees: 80% of swap =
@@ -802,13 +809,14 @@ class OpsOutput(unittest.TestCase):
         10,000 unallocated mint/redeem half ("across both
         stacks", section 8).  But section 14 carves the bucket
         from "the LP slice of swap fees" only, so the printed
-        bucket US$ 1,400 overstates the swap-only US$ 1,000 by
+        bucket US$ 1,400 overstated the swap-only US$ 1,000 by
         40% (LP slice 28,000 vs 20,000 swap; insurance 7,000 vs
-        5,000 swap; bucket/event $1.48 vs $1.05; the US$ 1/event
-        scenario is covered by US$ 51, not US$ 451; US$ 10k-TVL
-        bucket $14 vs $10).  simulate.py keeper section, the
-        "swap fees" line.  Fix by using 25,000 or relabelling
-        and re-deciding the carve base -- not done here.
+        5,000 swap; US$ 10k-TVL bucket $14 vs $10).  Fixed
+        2026-12-17 by using the swap stack and keeping the
+        decided 5% carve -- no measured keeper cost justifies
+        raising the parameter to restore a mistaken dollar
+        figure (DECISIONS.md section 14 amendment); the
+        downstream section 16/17 numbers moved with it.
         """
         head, _, _ = self._keeper_printed()
         self.assertEqual(
@@ -816,9 +824,8 @@ class OpsOutput(unittest.TestCase):
             "printed swap fees include the unallocated "
             "mint/redeem half")
 
-    @unittest.expectedFailure
-    def test_DEFECT_keeper_recentres_mix_two_cadence_runs(self):
-        """949/yr and 3,042/yr do not come from the table above.
+    def test_regression_keeper_recentres_mix_two_cadence_runs(self):
+        """Was: 949/yr and 3,042/yr, neither from the table above.
 
         949 = 2.6/day x 365, the council run recorded in
         DECISIONS.md section 11; the cadence table printed in
@@ -826,10 +833,10 @@ class OpsOutput(unittest.TestCase):
         for rounding) and 7.8/day at 15% (about 2,847/yr).  The
         15% row scales the council 949 by this run's ratio,
         landing on 3,042 -- a count neither run produced
-        (council: 7.6 x 365 = 2,774; this run: about 2,847), so
-        bucket/event at 15% prints $0.46 instead of about $0.49
-        on its own inputs.  simulate.py keeper section, the
-        "recentres 949/yr" and "15% vol" lines.
+        (council: 7.6 x 365 = 2,774; this run: 2,847).  Fixed
+        2026-12-17: both counts are this run's own cadence
+        table annualised (888/yr and 2,847/yr), and this test
+        pins them to the range the printed table allows.
         """
         _, ev, vol15 = self._keeper_printed()
         rows = self._cadence_rows()
