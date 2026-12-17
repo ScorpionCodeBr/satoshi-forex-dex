@@ -3574,6 +3574,84 @@ escala (verificado no `simulate.py`); só os valores mudam.
   calculados à mão da seção 4.4 e do desenho documentado, e
   os achados medidos fixados como evidência de regressão)
   passam e o `simulate.py` sai com 0.
+- Verificação por propriedades da escada de caps da Fase 3
+  preparada localmente (2026-12-17, quinta parte, enquanto as
+  rolagens on-chain do WP6 esperam o vencimento de
+  2026-12-22): o novo
+  `scripts/verify_cap_ladder_properties.py` confere a escada
+  de caps de supply por moeda em `prototype/cap_ladder.py`
+  (cap da Fase 3 do ROADMAP de US$ 100.000, escala por
+  evidência da Fase 4 para US$ 1.000.000 e US$ 10.000.000)
+  como relações no nível da especificação entre o estado
+  observado antes/depois -- nenhuma função de transição é
+  reimplementada como oráculo de si mesma; caps, o período
+  limpo de 182,5 dias e os limiares de depeg entram como
+  literais da especificação, e uma recusa só conta quando uma
+  condição da especificação para ela valia no estado prévio
+  observado, com atomicidade. Cobertura: tempos de promoção
+  em torno das duas fronteiras de período limpo e do tier
+  máximo para cada moeda (USD/EUR/BRL), grade magnitude x
+  duração de depeg em torno de >100 bps / >3600 s a partir
+  de estados novo, promovido e pausado por draw,
+  draw/post-mortem em cada tier, `check_mint` em torno e
+  muito além de cada cap, todas as 8^5 sequências de 5
+  eventos mais entrelaçamentos de duas moedas com replay de
+  cada journal alcançado, matriz de recusa de entrada
+  malformada (bool como int incluído) e tempo não-monotônico,
+  e forjas de um campo do journal com a cadeia de hashes
+  recalculada; recusas contadas à parte, nunca como passes de
+  propriedade. Medido: 1.614.044 verificações, 0 falhas,
+  60.267 recusas; tempo mínimo da gênese ao tier máximo de
+  exatamente dois períodos limpos (31.536.000 s = 365 dias);
+  o cap nunca diminui, a promoção é de exatamente um tier só
+  após um período limpo completo, exatamente 100 bps ou
+  exatamente 3600 s nunca desqualifica, o `check_mint` nunca
+  permite acima do cap do tier e o cap é exatamente
+  alcançável, moedas totalmente isoladas. Achados medidos,
+  não afirmados para longe: uma promoção atrasada descarta o
+  tempo limpo além de um período em vez de acumulá-lo (tier
+  máximo atrasado segundo a segundo; um período inteiro de
+  atraso significa topo na gênese + 3 períodos); 182 depegs
+  diários no quase-limite de exatamente 100 bps durando um
+  dia cada nunca zeram o relógio -- o limiar é um penhasco,
+  sem acúmulo abaixo dele -- enquanto um depeg
+  desqualificante 1 s antes da promoção a atrasa por um
+  período inteiro menos 1 s, e um draw então com espera de
+  30 dias pelo post-mortem, por um período + 30 dias - 1 s;
+  um draw pausa a escala, mas não a cunhagem (mints até o cap
+  continuam verdadeiros durante a pausa, tier máximo
+  incluído), um segundo draw durante a pausa não exige um
+  segundo post-mortem, e a duração de um depeg
+  desqualificante não é somada ao relógio reiniciado; forjas
+  reencadeadas de campos derivados (tier/relógio/pausa/cap/
+  desqualificante, 90 casos) todas falham no replay, mas 8 de
+  64 forjas reencadeadas de um campo de entrada e
+  alternativas estruturais consistentes com as regras
+  (depeg do meio removido, depeg limpo duplicado,
+  reordenação entre moedas) carregam como histórias
+  alternativas, e um journal prefixo truncado carrega como o
+  estado anterior -- a cadeia de hashes ancora consistência,
+  não história nem comprimento, contra uma cópia externa. Um
+  defeito real achado e corrigido com teste de regressão: o
+  `from_dict` aceitava `version=1.0` e o construtor aceitava
+  `genesis_at=True`/`1.0` junto a um journal (igualdade do
+  Python) contra a forma exata do escritor; ambos agora
+  exigem um int de verdade. Limites honestos: verificação
+  por propriedades sobre grades e sequências curtas
+  exaustivas não é prova formal nem auditoria independente --
+  as auditorias da Fase 3, a verificação formal propriamente
+  dita, o cap imutável de mainnet e qualquer passo em
+  mainnet continuam futuros e dependentes de decisão do
+  dono; fatos de draw/depeg/post-mortem e a conversão de
+  supply para equivalente em USD são afirmações de quem
+  chama. Restante: rolagens on-chain do WP6 no vencimento de
+  2026-12-22. 12 novos testes
+  (`test_cap_ladder_properties.py`: grade reduzida, vetores
+  calculados à mão, achados medidos fixados como evidência
+  de regressão) mais o teste de regressão em
+  `test_cap_ladder.py` passam (52 testes com
+  `test_composed_cap_ladder.py`) e o `simulate.py` sai com 0;
+  a suíte completa do protótipo não foi rodada nesta rodada.
 - Perna de oráculo SATBRL da Fase 2 prototipada localmente
   (2026-12-17, enquanto as rolagens on-chain do WP6 aguardam
   o vencimento de 2026-12-22): o novo módulo puro

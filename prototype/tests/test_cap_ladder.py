@@ -286,6 +286,23 @@ class CapLadderTest(unittest.TestCase):
         with self.assertRaises(CapLadderError):
             CapLadder(GENESIS + 1, journal=ladder.journal)
 
+    def test_version_and_genesis_types_are_exact(self):
+        # Regression (2026-12-17 property-verification round):
+        # Python equality made version=1.0 and, with genesis 1,
+        # genesis_at=True / 1.0 load despite the exact writer
+        # shape (bool is not an int anywhere in this module).
+        ladder = CapLadder(1)
+        for bad_version in (1.0, True, "1", None, 2):
+            data = ladder.to_dict()
+            data["version"] = bad_version
+            with self.assertRaises(CapLadderError):
+                CapLadder.from_dict(data)
+        for bad_genesis in (True, 1.0, "1"):
+            with self.assertRaises(CapLadderError):
+                CapLadder(bad_genesis, journal=ladder.journal)
+        self.assertEqual(
+            CapLadder(1, journal=ladder.journal).genesis_at, 1)
+
     def test_forged_tier_rechained_fails_load(self):
         journal = self._exercised().journal
         advance = next(e for e in journal

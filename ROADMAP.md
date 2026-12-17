@@ -308,6 +308,58 @@
   proof and not an independent audit; both audits and any
   mainnet step remain future and owner-gated; forwards launch
   in Phase 4, after spot is proven.
+- Local preparation ahead of this phase, fifth part (2026-12-17,
+  `scripts/verify_cap_ladder_properties.py`): exhaustive property
+  verification of the per-currency supply-cap ladder
+  (`prototype/cap_ladder.py`, the Phase 3 cap and Phase 4
+  evidence scaling below) as spec-level relations between
+  observed pre/post state from this roadmap and the module's
+  documented design, with no transition function reimplemented
+  as its own oracle -- 1,614,044 checks, 0 failures, over
+  advance timing around both clean-period boundaries and the
+  top tier for every currency, a depeg magnitude x duration
+  grid around the >100 bps / >3600 s thresholds from fresh,
+  promoted and draw-paused states, draw/post-mortem at every
+  tier, `check_mint` supplies/mints around and far beyond every
+  cap, all 8^5 length-5 event sequences (advance/draw/
+  post-mortem/clean/boundary/disqualifying depeg) plus
+  two-currency interleavings with replay of every reached
+  journal, the malformed/non-monotonic refusal matrix, and
+  single-field journal forgeries with the hash chain
+  recomputed; 60,267 refusals counted separately. Measured:
+  minimum genesis-to-top-tier time is exactly two clean
+  periods (31,536,000 s = 365 days); the cap never decreases
+  and promotion is exactly one tier only after a full clean
+  period; exactly 100 bps or exactly 3600 s never
+  disqualifies. Findings measured, not asserted away: a late
+  advance discards clean time beyond one period instead of
+  banking it, delaying the top tier second-for-second (a full
+  period late, top at genesis + 3 periods); 182 daily near-miss
+  depegs at exactly 100 bps lasting a day each never reset the
+  clock (the threshold is a cliff, nothing accumulates below
+  it), while one disqualifying depeg 1 s before promotion
+  delays it by a full period minus 1 s; a draw pauses scaling
+  but not minting (mints up to the cap still check true while
+  paused, at the top tier too), a second draw while paused
+  needs no second post-mortem, and a disqualifying depeg's
+  duration is not added to the restarted clock; rechained
+  derived-field forgeries (tier/clock/pause/cap/disqualifying,
+  90 cases) all fail replay, but 8 of 64 rechained single-field
+  input forgeries and rule-consistent structural alternatives
+  (dropped middle depeg, duplicated clean depeg, cross-currency
+  reorder) load as alternative histories, and a truncated
+  prefix journal loads as the earlier state -- the hash chain
+  anchors consistency, not history or length, against an
+  external copy. One real defect found and fixed with a
+  regression test: `from_dict` accepted `version=1.0` and the
+  constructor accepted `genesis_at=True`/`1.0` beside a journal
+  (Python equality), against the exact writer shape; both now
+  require a true int. Honest limits: grid/sequence property
+  verification is not a formal proof and not an independent
+  audit; both audits, the immutable mainnet cap and any
+  mainnet step remain future and owner-gated; draw/depeg/
+  post-mortem facts and USD-equivalent supply are caller
+  assertions.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 

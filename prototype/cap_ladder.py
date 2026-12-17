@@ -162,7 +162,8 @@ class CapLadder:
         for raw in journal:
             self._load_entry(raw)
         if genesis_at is not None \
-                and genesis_at != self._genesis_at:
+                and (not _is_int(genesis_at)
+                     or genesis_at != self._genesis_at):
             raise CapLadderError(
                 f"genesis_at {genesis_at!r} does not match the "
                 f"journal genesis {self._genesis_at!r}")
@@ -191,8 +192,8 @@ class CapLadder:
                 "version", "kind", "journal"}:
             raise CapLadderError(
                 "ladder state is not the exact writer shape")
-        if data["version"] != CAP_LADDER_VERSION \
-                or isinstance(data["version"], bool) \
+        if not _is_int(data["version"]) \
+                or data["version"] != CAP_LADDER_VERSION \
                 or data["kind"] != CAP_LADDER_KIND:
             raise CapLadderError("ladder version/kind mismatch")
         return cls(journal=data["journal"])

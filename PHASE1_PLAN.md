@@ -3207,6 +3207,75 @@ sats). The payout math is scale-invariant (verified in
   vectors from section 4.4 and the documented design, and
   the measured findings pinned as regression evidence) pass
   and `simulate.py` exits 0.
+- Phase 3 cap-ladder property verification prepared locally
+  (2026-12-17, fifth part, while WP6 on-chain rolls wait for
+  the 2026-12-22 maturity): new
+  `scripts/verify_cap_ladder_properties.py` checks the
+  per-currency supply-cap ladder in `prototype/cap_ladder.py`
+  (ROADMAP Phase 3 cap US$ 100,000, Phase 4 evidence scaling
+  to US$ 1,000,000 and US$ 10,000,000) as spec-level relations
+  between observed pre/post state -- no transition function is
+  reimplemented as its own oracle; caps, the 182.5-day clean
+  period and the depeg thresholds enter as specification
+  literals, and a refusal counts only when a spec condition
+  for it held in the observed pre-state, with atomicity.
+  Coverage: advance timing around both clean-period
+  boundaries and the top tier for every currency (USD/EUR/
+  BRL), depeg magnitude x duration grid around >100 bps /
+  >3600 s from fresh, promoted and draw-paused states,
+  draw/post-mortem at every tier, `check_mint` around and far
+  beyond every cap, all 8^5 length-5 event sequences plus
+  two-currency interleavings with replay of every reached
+  journal, malformed (bool-as-int included) and
+  non-monotonic refusal matrix, and single-field journal
+  forgeries with the hash chain recomputed; refusals counted
+  separately, never as property passes. Measured: 1,614,044
+  checks, 0 failures, 60,267 refusals; minimum
+  genesis-to-top-tier time exactly two clean periods
+  (31,536,000 s = 365 days); cap never decreases, promotion
+  exactly one tier only after a full clean period, exactly
+  100 bps or exactly 3600 s never disqualifies, `check_mint`
+  never permits above the tier cap and the cap is exactly
+  reachable, currencies fully isolated. Findings measured,
+  not asserted away: a late advance discards clean time
+  beyond one period instead of banking it (top tier delayed
+  second-for-second; a full period late means top at genesis
+  + 3 periods); 182 daily near-miss depegs at exactly 100 bps
+  lasting a day each never reset the clock -- the threshold
+  is a cliff with no accumulation below it -- while one
+  disqualifying depeg 1 s before promotion delays it by a
+  full period minus 1 s, and a draw then with a 30-day
+  post-mortem wait by a period + 30 days - 1 s; a draw pauses
+  scaling but not minting (mints up to the cap still check
+  true while paused, top tier included), a second draw while
+  paused needs no second post-mortem, and a disqualifying
+  depeg's duration is not added to the restarted clock;
+  rechained derived-field forgeries (tier/clock/pause/cap/
+  disqualifying, 90 cases) all fail replay, but 8 of 64
+  rechained single-field input forgeries and rule-consistent
+  structural alternatives (dropped middle depeg, duplicated
+  clean depeg, cross-currency reorder) load as alternative
+  histories, and a truncated prefix journal loads as the
+  earlier state -- the hash chain anchors consistency, not
+  history or length, against an external copy. One real
+  defect found and fixed with a regression test: `from_dict`
+  accepted `version=1.0` and the constructor accepted
+  `genesis_at=True`/`1.0` beside a journal (Python equality)
+  against the exact writer shape; both now require a true
+  int. Honest limits: property verification over grids and
+  exhaustive short sequences is not a formal proof and not
+  an independent audit -- the Phase 3 audits, formal
+  verification proper, the immutable mainnet cap and any
+  mainnet step remain future and owner-gated; draw/depeg/
+  post-mortem facts and USD-equivalent supply conversion are
+  caller assertions. Remaining: WP6 on-chain rolls at the
+  2026-12-22 maturity. 12 new tests
+  (`test_cap_ladder_properties.py`: reduced grid,
+  hand-computed vectors, measured findings pinned as
+  regression evidence) plus the regression test in
+  `test_cap_ladder.py` pass (52 tests with
+  `test_composed_cap_ladder.py`) and `simulate.py` exits 0;
+  the full prototype suite was not run this round.
 - Phase 2 SATBRL oracle leg prototyped locally (2026-12-17,
   while WP6 on-chain rolls wait for the 2026-12-22 maturity):
   new pure module `prototype/oracle/brl_leg.py` implements the
