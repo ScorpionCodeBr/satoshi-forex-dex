@@ -83,8 +83,27 @@
 #                 Preflight must not call WP5 ready on a key the
 #                 signer will not load.
 #
+# Corroboration is agreement, not merely attendance: readiness
+# requires every answering endpoint to report the same confirmed
+# figure and the bound view's own corroborated flag to hold (the
+# flag alone never passes anything). Endpoints that disagreed on
+# the confirmed set -- the minimum at the need, another endpoint
+# higher, corroborated False -- passed before, because only the
+# source count and one bound source were re-derived (reproduced
+# 2026-12-17). One outpoint (confirmed or mempool) and one
+# transaction status hold across both wallets, and every figure
+# is a strict int: a bool or float count/shortfall travelled as
+# a figure before. The verdict itself is shape-checked: exactly
+# the four named checks, in order, each with a strict bool, so
+# an empty, partial, duplicated, reordered or forged check list
+# can never read ready (all([]) read ready before).
+#
 # Fail closed: any check that errors is a failed check with the
 # error in its detail, never a crash and never a silent pass.
+# Error details are bounded and failure-proof: a hostile
+# exception whose __str__ raises, or a malformed UTXO carrying a
+# huge value rendered with a bare repr, crashed or flooded the
+# verdict before (reproduced 2026-12-17).
 # Exit 0 only when every check passes (ready for WP5); exit 3 when
 # not ready, mirroring `cli.py chain-status`.
 #
@@ -115,32 +134,68 @@ EXTRA_DIRS = (os.path.expanduser("~/.local/bin"),
 ORACLE_KEY_PATH = Path.home() / ".config" / "sfd-oracle" / "oracle_key.json"
 
 
+CHECK_NAMES = ("tools", "funding", "ledger", "oracle-key")
+MAX_ERROR_LEN = 512
+
+
 def _check(name, ok, detail):
-    return {"name": name, "ok": bool(ok), "detail": detail}
+    return {"name": name, "ok": ok is True, "detail": detail}
+
+
+def _safe_error(exc):
+    """Bounded, failure-proof rendering of an exception."""
+    try:
+        text = str(exc)
+    except Exception:
+        text = "<unrenderable error>"
+    if len(text) > MAX_ERROR_LEN:
+        text = text[:MAX_ERROR_LEN] + "..."
+    return text
+
+
+def _as_path(value):
+    """Path for a str/Path argument, else None (never a crash)."""
+    if type(value) is str or isinstance(value, Path):
+        return Path(value)
+    return None
 
 
 def check_tools(which=shutil.which, extra_dirs=EXTRA_DIRS):
-    missing, found = [], {}
-    for tool in REQUIRED_TOOLS:
-        path = which(tool)
-        if path is None:
-            for d in extra_dirs:
-                cand = os.path.join(d, tool)
-                if os.path.isfile(cand) and os.access(cand, os.X_OK):
-                    path = cand
-                    break
-        if path is None:
-            missing.append(tool)
-        else:
-            found[tool] = path
+    try:
+        if type(extra_dirs) not in (tuple, list) or any(
+                type(d) is not str for d in extra_dirs):
+            raise ValueError("extra_dirs must be a tuple/list of str")
+        missing, found = [], {}
+        for tool in REQUIRED_TOOLS:
+            path = which(tool)
+            # Only a real executable file counts: an empty string
+            # or a directory from a broken lookup read as found
+            # before.
+            if not (type(path) is str and path
+                    and os.path.isfile(path)
+                    and os.access(path, os.X_OK)):
+                path = None
+                for d in extra_dirs:
+                    cand = os.path.join(d, tool)
+                    if os.path.isfile(cand) \
+                            and os.access(cand, os.X_OK):
+                        path = cand
+                        break
+            if path is None:
+                missing.append(tool)
+            else:
+                found[tool] = path
+    except Exception as exc:  # lookup error: fail closed
+        return _check("tools", False,
+                      f"tool lookup failed: {_safe_error(exc)}")
     if missing:
         return _check("tools", False, f"missing: {', '.join(missing)}")
     return _check("tools", True, found)
 
 
 def _is_int(value, lo, hi):
-    return isinstance(value, int) and not isinstance(value, bool) \
-        and lo <= value <= hi
+    # Strict int: bool, float and int subclasses are not figures.
+    return type(value) is int and lo <= value <= hi
 
 
 def _check_utxo_set(name, wallet):
@@ -151,35 +206,38 @@ def _check_utxo_set(name, wallet):
     """
     confirmed = wallet.get("confirmed_utxos")
     mempool = wallet.get("mempool_utxos")
-    if not isinstance(confirmed, list) \
-            or not isinstance(mempool, list) \
+    if type(confirmed) is not list \
+            or type(mempool) is not list \
             or len(confirmed) > chainview.MAX_UTXOS \
             or len(mempool) > chainview.MAX_UTXOS:
         raise ValueError(f"bad utxo lists for {name}")
     seen = set()
     for utxo in confirmed:
-        if not isinstance(utxo, dict) or set(utxo) != {
+        if type(utxo) is not dict or set(utxo) != {
                 "txid", "vout", "value_sats", "block_height",
                 "block_hash", "block_time"} \
+                or type(utxo["txid"]) is not str \
                 or not chainview._is_hex64(utxo["txid"]) \
                 or not _is_int(utxo["vout"], 0, 2**32 - 1) \
                 or not _is_int(utxo["value_sats"], 0,
                                chainview.MAX_MONEY_SATS) \
                 or not _is_int(utxo["block_height"], 0, 10_000_000) \
+                or type(utxo["block_hash"]) is not str \
                 or not chainview._is_hex64(utxo["block_hash"]) \
                 or not _is_int(utxo["block_time"], 1, 2**32 - 1) \
                 or (utxo["txid"], utxo["vout"]) in seen:
-            raise ValueError(f"bad confirmed utxo for {name}: {utxo!r}")
+            raise ValueError(f"bad confirmed utxo for {name}")
         seen.add((utxo["txid"], utxo["vout"]))
     for utxo in mempool:
-        if not isinstance(utxo, dict) or set(utxo) != {
+        if type(utxo) is not dict or set(utxo) != {
                 "txid", "vout", "value_sats"} \
+                or type(utxo["txid"]) is not str \
                 or not chainview._is_hex64(utxo["txid"]) \
                 or not _is_int(utxo["vout"], 0, 2**32 - 1) \
                 or not _is_int(utxo["value_sats"], 0,
                                chainview.MAX_MONEY_SATS) \
                 or (utxo["txid"], utxo["vout"]) in seen:
-            raise ValueError(f"bad mempool utxo for {name}: {utxo!r}")
+            raise ValueError(f"bad mempool utxo for {name}")
         seen.add((utxo["txid"], utxo["vout"]))
     return confirmed, mempool
 
@@ -187,19 +245,25 @@ def _check_utxo_set(name, wallet):
 def check_funding(utxo_status=chainview.utxo_status):
     try:
         result = utxo_status()
-        wallets = result["wallets"]
-        if set(wallets) != set(chainview.DEFAULT_ADDRESSES):
-            raise ValueError(
-                f"wallets {sorted(wallets)} != sfd-user/sfd-hp")
+        wallets = result["wallets"] if type(result) is dict else None
+        if type(wallets) is not dict \
+                or set(wallets) != set(chainview.DEFAULT_ADDRESSES):
+            raise ValueError("wallets != sfd-user/sfd-hp")
         detail = {}
         known_sources = {label for label, _ in chainview.ENDPOINTS}
         all_outpoints = {}
         identity_records = []
         for name, w in wallets.items():
-            if not isinstance(w, dict):
+            if type(w) is not dict:
                 raise ValueError(f"bad wallet view for {name}")
             confirmed_utxos, mempool_utxos = _check_utxo_set(name, w)
-            for utxo in confirmed_utxos:
+            # One outpoint across both wallets, confirmed or
+            # mempool, and one status per transaction (the
+            # identity check below sees the mempool records too):
+            # a mempool outpoint claimed by both sides, and a
+            # transaction confirmed here and mempool there,
+            # passed before.
+            for utxo in confirmed_utxos + mempool_utxos:
                 outpoint = (utxo["txid"], utxo["vout"])
                 if outpoint in all_outpoints:
                     raise ValueError(
@@ -207,11 +271,15 @@ def check_funding(utxo_status=chainview.utxo_status):
                         f"by both {all_outpoints[outpoint]} and "
                         f"{name}; one utxo cannot fund both sides")
                 all_outpoints[outpoint] = name
+            for utxo in confirmed_utxos:
                 identity_records.append((utxo["txid"], {
                     "confirmed": True,
                     "block_height": utxo["block_height"],
                     "block_hash": utxo["block_hash"],
                     "block_time": utxo["block_time"]}))
+            for utxo in mempool_utxos:
+                identity_records.append(
+                    (utxo["txid"], {"confirmed": False}))
             confirmed = w["confirmed_sats"]
             shortfall = w["shortfall_sats"]
             sources = w.get("sources")
@@ -229,23 +297,33 @@ def check_funding(utxo_status=chainview.utxo_status):
                           "utxos_mature_bound", "utxos_final_bound",
                           "utxos_value_bound",
                           "utxos_spend_shape_bound")
-            counts_full = \
-                w.get("utxo_inclusions_bound") \
+            counts_strict = all(
+                _is_int(w.get(k), 0, chainview.MAX_UTXOS)
+                for k in count_keys)
+            counts_full = counts_strict \
+                and w["utxo_inclusions_bound"] \
                 == len(confirmed_utxos) \
-                and w.get("utxos_final_bound") \
-                == len(confirmed_utxos) \
-                and all(_is_int(w.get(k), 0, chainview.MAX_UTXOS)
-                        and w[k] >= len(confirmed_utxos)
+                and w["utxos_final_bound"] == len(confirmed_utxos) \
+                and all(w[k] >= len(confirmed_utxos)
                         + len(mempool_utxos)
                         for k in count_keys
                         if k not in ("utxo_inclusions_bound",
                                      "utxos_final_bound"))
-            counts_none = all(w.get(k) == 0 for k in count_keys)
+            counts_none = counts_strict and all(
+                w[k] == 0 for k in count_keys)
             if not _is_int(confirmed, 0, chainview.MAX_MONEY_SATS) \
                     or confirmed != sum(
                         u["value_sats"] for u in confirmed_utxos) \
+                    or not _is_int(shortfall, 0,
+                                   chainview.FUNDING_NEED_SATS) \
                     or shortfall != max(
                         0, chainview.FUNDING_NEED_SATS - confirmed) \
+                    or type(w.get("address")) is not str \
+                    or type(w.get("script_pubkey_hex")) is not str \
+                    or type(w.get("source")) is not str \
+                    or type(w.get("corroborated")) is not bool \
+                    or not _is_int(w.get("funding_need_sats"), 0,
+                                   chainview.MAX_MONEY_SATS) \
                     or w.get("address") \
                     != chainview.DEFAULT_ADDRESSES[name] \
                     or w.get("script_pubkey_hex") \
@@ -254,30 +332,32 @@ def check_funding(utxo_status=chainview.utxo_status):
                     or w.get("funding_need_sats") \
                     != chainview.FUNDING_NEED_SATS \
                     or w.get("source") not in known_sources \
-                    or not isinstance(sources, dict) or not sources \
+                    or type(sources) is not dict or not sources \
                     or not set(sources) <= known_sources \
                     or any(not _is_int(v, 0,
                                        chainview.MAX_MONEY_SATS)
                            for v in sources.values()) \
                     or confirmed != min(sources.values()) \
                     or sources.get(w.get("source")) != confirmed \
-                    or not isinstance(tips, dict) \
+                    or type(tips) is not dict \
                     or set(tips) != set(sources) \
                     or any(not _is_int(t, 0, 10_000_000)
                            for t in tips.values()) \
                     or any(u["block_height"] > t
                            for u in confirmed_utxos
                            for t in tips.values()) \
-                    or not isinstance(bound_sources, list) \
+                    or type(bound_sources) is not list \
+                    or any(type(b) is not str
+                           for b in bound_sources) \
                     or len(bound_sources) != len(set(bound_sources)) \
                     or not set(bound_sources) <= set(sources) \
-                    or not isinstance(endpoint_errors, list) \
+                    or type(endpoint_errors) is not list \
                     or len(endpoint_errors) > 16 \
-                    or any(not isinstance(e, str) or len(e) > 512
+                    or any(type(e) is not str or len(e) > 512
                            for e in endpoint_errors) \
-                    or not (counts_full and bound_sources
-                            and w.get("source") in bound_sources
-                            or counts_none and not bound_sources):
+                    or not ((counts_full and bound_sources
+                             and w.get("source") in bound_sources)
+                            or (counts_none and not bound_sources)):
                 raise ValueError(f"inconsistent figures for {name}")
             detail[name] = {"address": w["address"],
                             "confirmed_sats": confirmed,
@@ -300,16 +380,41 @@ def check_funding(utxo_status=chainview.utxo_status):
                             "source": w["source"],
                             "sources": dict(sources),
                             "bound_sources": list(bound_sources),
+                            "corroborated": w["corroborated"],
                             "endpoint_errors":
                                 list(endpoint_errors),
                             "tip_heights": dict(tips)}
         chainview._check_block_identity(
             identity_records, "both wallets' confirmed utxos")
+        # The identity check pins one block per height; the
+        # converse holds too -- one block hash sits at one height
+        # with one time, so the same hash claimed at two heights
+        # is a view no chain produces.
+        by_hash = {}
+        for _, status in identity_records:
+            if not status["confirmed"]:
+                continue
+            seen = by_hash.setdefault(
+                status["block_hash"],
+                (status["block_height"], status["block_time"]))
+            if seen != (status["block_height"],
+                        status["block_time"]):
+                raise ValueError(
+                    "one block hash claimed at two heights/times")
     except Exception as exc:  # API down / malformed: fail closed
-        return _check("funding", False, f"chain view failed: {exc}")
+        return _check("funding", False,
+                      f"chain view failed: {_safe_error(exc)}")
+    # Agreement, not attendance: every answering endpoint must
+    # report the same confirmed figure, and the bound view's own
+    # corroborated flag (same confirmed set, which figures alone
+    # cannot show) must hold as a necessary condition -- never
+    # as a sufficient one.
     ready = all(w["confirmed_sats"] >= chainview.FUNDING_NEED_SATS
                 and len(w["sources"])
                 >= chainview.MIN_CORROBORATING_SOURCES
+                and all(v == w["confirmed_sats"]
+                        for v in w["sources"].values())
+                and w["corroborated"]
                 and w["bound_sources"]
                 for w in detail.values())
     return _check("funding", ready, detail)
@@ -330,14 +435,18 @@ _LEDGER_FLAGS = ("invalid_party_key_vaults",
 
 
 def check_ledger(ledger_path):
-    path = Path(ledger_path)
+    path = _as_path(ledger_path)
+    if path is None:
+        return _check("ledger", False,
+                      "ledger path must be a str or Path")
     try:
         st = path.lstat()
     except FileNotFoundError:
         return _check("ledger", True,
                       f"absent ({ledger_path}); fine before first mint")
     except OSError as exc:
-        return _check("ledger", False, f"cannot stat ledger: {exc}")
+        return _check("ledger", False,
+                      f"cannot stat ledger: {_safe_error(exc)}")
     if stat.S_ISLNK(st.st_mode):
         return _check("ledger", False,
                       f"ledger path is a symlink ({ledger_path}); "
@@ -349,22 +458,25 @@ def check_ledger(ledger_path):
     try:
         ledger = lifecycle.Ledger(path)
         status = ledger.status()
+        flags = {name: status[name] for name in _LEDGER_FLAGS
+                 if status[name]}
+        entries, vaults = len(ledger.entries), len(status["vaults"])
     except Exception as exc:  # tampered / corrupt: fail closed
-        return _check("ledger", False, f"replay failed: {exc}")
-    flags = {name: status[name] for name in _LEDGER_FLAGS
-             if status[name]}
+        return _check("ledger", False,
+                      f"replay failed: {_safe_error(exc)}")
     if flags:
         return _check("ledger", False,
-                      {"entries": len(ledger.entries),
-                       "vaults": len(status["vaults"]),
+                      {"entries": entries, "vaults": vaults,
                        "flags": flags})
     return _check("ledger", True,
-                  {"entries": len(ledger.entries),
-                   "vaults": len(status["vaults"])})
+                  {"entries": entries, "vaults": vaults})
 
 
 def check_oracle_key(key_path=ORACLE_KEY_PATH):
-    path = Path(key_path)
+    path = _as_path(key_path)
+    if path is None:
+        return _check("oracle-key", False,
+                      "oracle key path must be a str or Path")
     try:
         st = path.lstat()
     except FileNotFoundError:
@@ -372,7 +484,7 @@ def check_oracle_key(key_path=ORACLE_KEY_PATH):
                       f"absent ({path}); run oracle/attest.py keygen")
     except OSError as exc:
         return _check("oracle-key", False,
-                      f"cannot stat oracle key: {exc}")
+                      f"cannot stat oracle key: {_safe_error(exc)}")
     if stat.S_ISLNK(st.st_mode):
         return _check("oracle-key", False,
                       f"oracle key path is a symlink ({path}); "
@@ -388,8 +500,26 @@ def check_oracle_key(key_path=ORACLE_KEY_PATH):
 
 
 def evaluate(checks):
-    """Verdict over check dicts: ready only if every check passed."""
-    return {"ready_for_wp5": all(c["ok"] for c in checks),
+    """Verdict over check dicts: ready only if every check passed.
+
+    The list itself is shape-checked -- exactly the four named
+    checks, in order, each exactly {name, ok, detail} with a
+    strict bool -- so an empty (all([]) read ready), partial,
+    duplicated, reordered or forged list fails closed instead
+    of passing or crashing.
+    """
+    try:
+        valid = type(checks) is list \
+            and len(checks) == len(CHECK_NAMES) \
+            and all(type(c) is dict
+                    and set(c) == {"name", "ok", "detail"}
+                    and type(c["ok"]) is bool
+                    for c in checks) \
+            and tuple(c["name"] for c in checks) == CHECK_NAMES
+    except Exception:
+        valid = False
+    return {"ready_for_wp5": bool(valid
+                                  and all(c["ok"] for c in checks)),
             "checks": checks}
 
 
@@ -397,7 +527,10 @@ def run(ledger_path="ledger/sfd.jsonl", offline=False,
         utxo_status=chainview.utxo_status,
         oracle_key_path=ORACLE_KEY_PATH):
     checks = [check_tools()]
-    if offline:
+    if type(offline) is not bool:
+        checks.append(_check("funding", False,
+                             "offline flag must be a bool"))
+    elif offline:
         checks.append(_check("funding", False,
                              "not checked (--offline); verdict is "
                              "not-ready by construction"))
