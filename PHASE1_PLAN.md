@@ -3406,6 +3406,32 @@ sats). The payout math is scale-invariant (verified in
   literals: design rates settle and mint/redeem at
   51,120,000 centavos through the collector into
   `build_round`).
+- Phase 2 SATBRL feeds live-verified; Bitso replaced by
+  OKX (2026-12-17, superseding the "live verification
+  pending" limit above): all four venue contracts and
+  the PTAX Olinda contract were fetched live once and
+  answered in exactly the fixture shapes -- Mercado
+  Bitcoin, Binance and Foxbit around R$ 259.5k-260.6k,
+  PTAX 2026-12-16 fix cotacaoCompra 5.76850 /
+  cotacaoVenda 5.76910. Bitso did not: its
+  `btc_brl` ticker answered HTTP 400 "Unknown
+  OrderBook btc_brl" (the book no longer exists
+  there), which left only three live venues, exactly
+  the leg minimum with no redundancy. OKX v5 market
+  ticker (`instId=BTC-BRL`, live-verified the same
+  day: `code` "0", one `data` row, `instType` SPOT,
+  `last` "259800" as a plain decimal string) replaces
+  it in `btc_brl_feed.py` with the same strictness --
+  error envelope, non-string code, zero/two rows,
+  wrong instrument, non-SPOT type and non-string
+  `last` all refuse by name -- restoring the spare
+  venue. Honest limits: live-verified once is not a
+  guarantee the contracts stay (Bitso is the proof),
+  counting venue names still does not verify operator
+  independence, and the Signet SATBRL vault remains
+  pending with the lifecycle ledger dry-run only. 33
+  offline tests pass in the file
+  (`test_btc_brl_feed.py`).
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

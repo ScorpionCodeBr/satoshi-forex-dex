@@ -3,7 +3,7 @@
 # walk-back (ptax_feed.fetch_latest_ptax) and the attest
 # CLI's BRL collector (attest.collect_brl_inputs). No
 # network, no key: every payload is a literal in the
-# researched 2026-12-17 venue shape and every expected
+# live-verified 2026-12-17 venue shape and every expected
 # value is a hand literal at the section 3.5 design
 # rates (BTC/USD 90,000, PTAX buy 5.679660 / sell
 # 5.680340, derived BTC/BRL R$ 511,200 = 51,120,000
@@ -29,9 +29,9 @@ NOW = 1_796_990_000
 MB_ROW = ('{"pair": "BTC-BRL", "last": "511200.00000000", '
           '"high": "520000.00000000", "low": "500000.00000000"}')
 BINANCE_BODY = '{"symbol": "BTCBRL", "price": "511200.00"}'
-BITSO_BODY = ('{"success": true, "payload": '
-              '{"book": "btc_brl", "last": "511200.00", '
-              '"volume": "12.5"}}')
+OKX_ROW = ('{"instType": "SPOT", "instId": "BTC-BRL", '
+           '"last": "511200.00"}')
+OKX_BODY = '{"code": "0", "data": [' + OKX_ROW + '], "msg": ""}'
 FOXBIT_ROW = ('{"market_symbol": "btcbrl", '
               '"last_trade": {"price": "511200.00", '
               '"amount": "0.01"}}')
@@ -114,33 +114,92 @@ class BinanceParserTest(unittest.TestCase):
                     btc_brl_feed.parse_binance_ticker(body)
 
 
-class BitsoParserTest(unittest.TestCase):
+class OkxParserTest(unittest.TestCase):
     def test_happy_path(self):
         self.assertEqual(
-            btc_brl_feed.parse_bitso_ticker(BITSO_BODY),
+            btc_brl_feed.parse_okx_ticker(OKX_BODY),
+            511200.0)
+        self.assertEqual(
+            btc_brl_feed.parse_okx_ticker(
+                OKX_BODY.encode("utf-8")),
             511200.0)
 
-    def test_success_must_be_exactly_true(self):
-        for success in ("false", "1", '"true"', "null"):
-            body = BITSO_BODY.replace("true", success)
-            with self.subTest(success=success):
+    def test_code_must_be_exactly_string_zero(self):
+        # An error envelope refuses by name even with a
+        # well-formed data row inside, and a numeric 0
+        # is a different (unverified) schema.
+        for code in ('"1"', '"50011"', "0", "null", "true"):
+            body = OKX_BODY.replace('"0"', code)
+            with self.subTest(code=code):
                 with self.assertRaisesRegex(
-                        ValueError, "not true"):
-                    btc_brl_feed.parse_bitso_ticker(body)
+                        ValueError, 'not the string "0"'):
+                    btc_brl_feed.parse_okx_ticker(body)
+        with self.assertRaisesRegex(
+                ValueError, 'not the string "0"'):
+            btc_brl_feed.parse_okx_ticker(
+                '{"data": [' + OKX_ROW + ']}')
 
-    def test_wrong_book_and_malformed_refuse(self):
+    def test_data_envelope_shape_refuses(self):
         cases = [
-            (BITSO_BODY.replace('"btc_brl"', '"eth_brl"'),
-             "not btc_brl"),
-            ('{"success": true}', "not an object"),
-            ('{"success": true, "payload": '
-             '{"book": "btc_brl"}}', "missing last"),
             ('[]', "not an object"),
+            ('{"code": "0"}', "missing data"),
+            ('{"code": "0", "data": {"instId": "BTC-BRL"}}',
+             "data field is not a list"),
+            ('{"code": "0", "data": []}', "exactly 1"),
+            # Even identical duplicates: two rows claiming
+            # one market is not the verified contract.
+            ('{"code": "0", "data": [' + OKX_ROW + ', '
+             + OKX_ROW + ']}', "exactly 1"),
+            ('{"code": "0", "data": [511200]}',
+             "not an object"),
         ]
         for body, reason in cases:
             with self.subTest(reason=reason):
                 with self.assertRaisesRegex(ValueError, reason):
-                    btc_brl_feed.parse_bitso_ticker(body)
+                    btc_brl_feed.parse_okx_ticker(body)
+
+    def test_wrong_instrument_or_type_refuses(self):
+        # A BTC/USDT print must never settle as BRL, and
+        # a swap/futures print is not a spot source.
+        cases = [
+            (OKX_BODY.replace('"BTC-BRL"', '"BTC-USDT"'),
+             "not BTC-BRL"),
+            ('{"code": "0", "data": [{"instType": "SPOT", '
+             '"last": "511200.00"}]}', "not BTC-BRL"),
+            (OKX_BODY.replace('"SPOT"', '"SWAP"'),
+             "not SPOT"),
+            (OKX_BODY.replace('"SPOT"', '"FUTURES"'),
+             "not SPOT"),
+            ('{"code": "0", "data": [{"instId": "BTC-BRL", '
+             '"last": "511200.00"}]}', "not SPOT"),
+        ]
+        for body, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    btc_brl_feed.parse_okx_ticker(body)
+
+    def test_missing_or_bad_last_refuses(self):
+        cases = [
+            ('{"code": "0", "data": [{"instType": "SPOT", '
+             '"instId": "BTC-BRL"}]}', "missing last"),
+            (OKX_BODY.replace('"511200.00"', "511200.00"),
+             "not a decimal string"),
+            (OKX_BODY.replace('"511200.00"', "true"),
+             "not a decimal string"),
+            (OKX_BODY.replace('"511200.00"', '"5.112e5"'),
+             "not a plain decimal"),
+            (OKX_BODY.replace('"511200.00"', '"0"'),
+             "not a positive price"),
+        ]
+        for body, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    btc_brl_feed.parse_okx_ticker(body)
+        with self.assertRaisesRegex(ValueError, "duplicate key"):
+            btc_brl_feed.parse_okx_ticker(
+                '{"code": "0", "data": [{"instType": "SPOT", '
+                '"instId": "BTC-BRL", "last": "511200.00", '
+                '"last": "1.00"}]}')
 
 
 class FoxbitParserTest(unittest.TestCase):
@@ -270,9 +329,10 @@ class FetchAggregationTest(unittest.TestCase):
                               '"last": "511000.00"}]',
             "binance": '{"symbol": "BTCBRL", '
                        '"price": "511200.00"}',
-            "bitso": '{"success": true, "payload": '
-                     '{"book": "btc_brl", '
-                     '"last": "511400.00"}}',
+            "okx": '{"code": "0", "data": '
+                   '[{"instType": "SPOT", '
+                   '"instId": "BTC-BRL", '
+                   '"last": "511400.00"}], "msg": ""}',
             "foxbit": '{"data": [{"market_symbol": "btcbrl", '
                       '"last_trade": '
                       '{"price": "511600.00"}}]}',
@@ -289,7 +349,7 @@ class FetchAggregationTest(unittest.TestCase):
             opener=fake_opener, timeout=7)
         self.assertEqual(prices, {"mercado_bitcoin": 511000.0,
                                   "binance": 511200.0,
-                                  "bitso": 511400.0,
+                                  "okx": 511400.0,
                                   "foxbit": 511600.0})
         self.assertEqual(errors, {})
         self.assertEqual(
@@ -298,7 +358,8 @@ class FetchAggregationTest(unittest.TestCase):
              "?symbols=BTC-BRL",
              "https://data-api.binance.vision/api/v3/ticker"
              "/price?symbol=BTCBRL",
-             "https://api.bitso.com/v3/ticker/?book=btc_brl",
+             "https://www.okx.com/api/v5/market/ticker"
+             "?instId=BTC-BRL",
              "https://api.foxbit.com.br/rest/v3/markets"
              "/btcbrl/ticker/24hr"])
         self.assertEqual([t for _, t in calls], [7, 7, 7, 7])
@@ -314,20 +375,20 @@ class FetchAggregationTest(unittest.TestCase):
                 return "[" + MB_ROW + "]"
             if "binance" in url:
                 return BINANCE_BODY
-            return BITSO_BODY.encode("utf-8")
+            return OKX_BODY.encode("utf-8")
 
         prices, errors = btc_brl_feed.fetch_btc_brl_spot(
             opener=fake_opener)
         self.assertEqual(prices, {"mercado_bitcoin": 511200.0,
                                   "binance": 511200.0,
-                                  "bitso": 511200.0})
+                                  "okx": 511200.0})
         self.assertEqual(list(errors), ["foxbit"])
         self.assertIn("connection refused", errors["foxbit"])
 
     def test_bad_timeout_refuses_before_any_fetch(self):
         with self.assertRaisesRegex(ValueError, "timeout"):
             btc_brl_feed.fetch_btc_brl_spot(
-                opener=lambda url, timeout: BITSO_BODY,
+                opener=lambda url, timeout: OKX_BODY,
                 timeout=0)
 
 
@@ -442,7 +503,7 @@ class CollectBrlInputsTest(unittest.TestCase):
             spot_fetcher=lambda: (
                 {"mercado_bitcoin": 511000.0,
                  "binance": 511200.0,
-                 "bitso": 511400.0}, {}),
+                 "okx": 511400.0}, {}),
             ptax_fetcher=fake_ptax)
         self.assertEqual(halts, [])
         self.assertEqual(errors, {})
@@ -473,8 +534,8 @@ class CollectBrlInputsTest(unittest.TestCase):
         self.assertEqual(leg["cross_divergence_bps"], 0.0)
         self.assertEqual(
             leg["sources"],
-            {"btc_brl_spot": ["binance", "bitso",
-                              "mercado_bitcoin"]})
+            {"btc_brl_spot": ["binance",
+                              "mercado_bitcoin", "okx"]})
 
     def test_ptax_failure_is_halt_with_no_kwargs(self):
         def failing_ptax(today):
@@ -484,11 +545,11 @@ class CollectBrlInputsTest(unittest.TestCase):
         kwargs, spot, errors, halts = attest.collect_brl_inputs(
             today=datetime.date(2026, 12, 13),
             spot_fetcher=lambda: ({"binance": 511200.0},
-                                  {"bitso": "down"}),
+                                  {"okx": "down"}),
             ptax_fetcher=failing_ptax)
         self.assertIsNone(kwargs)
         self.assertEqual(spot, {"binance": 511200.0})
-        self.assertEqual(errors, {"bitso": "down"})
+        self.assertEqual(errors, {"okx": "down"})
         self.assertEqual(len(halts), 1)
         self.assertIn("PTAX fetch failed", halts[0])
         self.assertIn("2026-12-06..2026-12-13", halts[0])

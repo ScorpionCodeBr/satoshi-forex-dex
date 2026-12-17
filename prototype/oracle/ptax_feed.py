@@ -4,7 +4,8 @@
 # adapter feeds).
 #
 # Source: the Banco Central do Brasil Olinda OData service,
-# no key required (researched 2026-12-17):
+# no key required (researched and live-verified
+# 2026-12-17):
 #
 #   https://olinda.bcb.gov.br/olinda/servico/PTAX/versao/v1/odata
 #   CotacaoDolarDia(dataCotacao=@dataCotacao)
@@ -65,10 +66,14 @@
 #
 # Honest limits: wired into the attest CLI 2026-12-17
 # (`attest --with-brl`, with the live BTC/BRL spot feed
-# in btc_brl_feed.py), offline-tested with fixture
-# payloads in the researched Olinda shape; no live
-# Olinda response has been fetched by the test suite,
-# and the Signet SATBRL vault remains pending.
+# in btc_brl_feed.py) and offline-tested with fixture
+# payloads; the Olinda contract was live-verified
+# 2026-12-17 -- the 2026-12-16 fix answered
+# cotacaoCompra 5.76850 / cotacaoVenda 5.76910 in
+# exactly the researched shape (the test suite itself
+# never touches the network, and one live check is
+# not a guarantee the contract stays). The Signet
+# SATBRL vault remains pending.
 # Freshness (how old a fix may be) stays
 # brl_leg.ptax_reference_failure's call; this module
 # only proves the payload is one exact, unambiguous fix

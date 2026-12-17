@@ -2826,6 +2826,7 @@ if __name__ == "__main__":
           "settlement/roll at the fix; lifecycle/Rust currency "
           "set widened to BRL 2026-12-17); PTAX + live "
           "BTC/BRL spot feeds wired into `attest --with-brl` "
-          "2026-12-17 (fixture-tested, no live response "
-          "fetched yet); a Signet SATBRL vault remains "
+          "2026-12-17 (contracts live-verified the same "
+          "day; Bitso's btc_brl book was gone, replaced "
+          "by OKX BTC-BRL); a Signet SATBRL vault remains "
           "pending.")

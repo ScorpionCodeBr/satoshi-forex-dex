@@ -3,9 +3,11 @@
 # SATBRL next"; brl_leg.py carries the two-price leg this
 # feed feeds, ptax_feed.py its PTAX settlement side).
 #
-# Venue contracts researched 2026-12-17 (fixtures only --
-# no live response has been fetched yet, and the test
-# suite never touches the network):
+# Venue contracts live-verified 2026-12-17 (each
+# endpoint fetched once that day and answered in
+# exactly the shape below, prices around
+# R$ 259.5k-260.6k; the test suite itself never
+# touches the network):
 #
 #   - mercado_bitcoin: GET https://api.mercadobitcoin.net
 #     /api/v4/tickers?symbols=BTC-BRL -> a JSON list of
@@ -16,10 +18,11 @@
 #     /api/v3/ticker/price?symbol=BTCBRL (the
 #     market-data-only host) -> {"symbol": "BTCBRL",
 #     "price": "511200.00"}.
-#   - bitso: GET https://api.bitso.com/v3/ticker/
-#     ?book=btc_brl -> {"success": true, "payload":
-#     {"book": "btc_brl", "last": "511200.00", ...}},
-#     decimals as strings.
+#   - okx: GET https://www.okx.com/api/v5/market/ticker
+#     ?instId=BTC-BRL -> {"code": "0", "data":
+#     [{"instType": "SPOT", "instId": "BTC-BRL",
+#     "last": "259800", ...}], "msg": ""}, "last" as a
+#     plain decimal string.
 #   - foxbit: GET https://api.foxbit.com.br/rest/v3
 #     /markets/btcbrl/ticker/24hr (public, no
 #     credentials) -> {"data": [{"market_symbol":
@@ -29,21 +32,33 @@
 #     fourth venue: it is winding down its Brazil
 #     exchange operations.)
 #
+# Bitso was the third venue until the 2026-12-17 live
+# check: GET https://api.bitso.com/v3/ticker/
+# ?book=btc_brl answered HTTP 400 {"error": {"code":
+# 20, "message": "Unknown OrderBook btc_brl"}} -- the
+# book no longer exists there, so the four-venue set
+# effectively had only three live venues, exactly the
+# leg minimum with no redundancy. OKX (above,
+# live-verified the same day) replaces it and
+# restores the spare venue.
+#
 # Four venues against the brl_leg minimum
 # (MIN_BTC_BRL_SOURCES = 3): one venue failure now
 # leaves three prices and still meets the minimum;
 # two failures leave two and the BRL leg halts in
 # build_brl_leg/build_round. Honest limits: the venue
-# contracts are researched fixtures -- no live
-# response has been fetched yet -- and counting venue
-# names does not by itself verify operator
+# contracts were live-verified once, on 2026-12-17 --
+# that is not a guarantee they stay as verified (the
+# Bitso removal above is the proof) -- and counting
+# venue names does not by itself verify operator
 # independence.
 #
 # Strictness mirrors ptax_feed.py: payloads parse through
 # oracle.strict_json_loads (duplicate keys and non-JSON
-# constants refuse), the symbol/book must match exactly
-# (a BTC/USDT print under a BTC/BRL label is a wrong
-# price, not a source), and the price must be a plain
+# constants refuse), the symbol/instrument must match
+# exactly (a BTC/USDT print under a BTC/BRL label is a
+# wrong price, not a source), and the price must be a
+# plain
 # decimal string parsed with Decimal -- a JSON number,
 # a bool, a signed/exponent/whitespace-padded string,
 # zero, a negative, or a price at or above the plausible
@@ -73,7 +88,8 @@ VENUE_URLS = {
                         "/api/v4/tickers?symbols=BTC-BRL"),
     "binance": ("https://data-api.binance.vision"
                 "/api/v3/ticker/price?symbol=BTCBRL"),
-    "bitso": "https://api.bitso.com/v3/ticker/?book=btc_brl",
+    "okx": ("https://www.okx.com/api/v5/market/ticker"
+            "?instId=BTC-BRL"),
     "foxbit": ("https://api.foxbit.com.br/rest/v3/markets"
                "/btcbrl/ticker/24hr"),
 }
@@ -184,31 +200,49 @@ def parse_binance_ticker(payload):
     return _price_brl(data["price"], venue, "price")
 
 
-def parse_bitso_ticker(payload):
-    """BTC/BRL last price (float BRL) from a Bitso v3
-    ticker payload. "success" must be exactly true (an
-    error envelope carrying a stale payload is not a
-    print) and the payload book must be btc_brl exactly."""
-    venue = "bitso"
+def parse_okx_ticker(payload):
+    """BTC/BRL last price (float BRL) from an OKX v5
+    market ticker payload. "code" must be exactly the
+    string "0" (an error envelope carrying data is not
+    a print, and a numeric 0 is a different schema),
+    "data" must carry exactly one row, and the row must
+    name instId BTC-BRL with instType SPOT exactly --
+    a swap/futures print under a BTC-BRL label is a
+    wrong price, not a source."""
+    venue = "okx"
     data = oracle.strict_json_loads(
         _payload_text(payload, venue), f"{venue} payload")
     if not isinstance(data, dict):
         raise ValueError(f"{venue} payload is not an object")
-    if data.get("success") is not True:
+    if data.get("code") != "0":
         raise ValueError(
-            f"{venue} success {data.get('success')!r} is not "
-            "true; refusing an error envelope as a print")
-    book_payload = data.get("payload")
-    if not isinstance(book_payload, dict):
+            f"{venue} code {data.get('code')!r} is not the "
+            'string "0"; refusing an error envelope as a '
+            "print")
+    if "data" not in data:
+        raise ValueError(f"{venue} payload is missing data")
+    rows = data["data"]
+    if not isinstance(rows, list):
+        raise ValueError(f"{venue} data field is not a list")
+    if len(rows) != 1:
         raise ValueError(
-            f"{venue} payload field is not an object")
-    if book_payload.get("book") != "btc_brl":
+            f"{venue} data carries {len(rows)} ticker rows, "
+            "need exactly 1")
+    row = rows[0]
+    if not isinstance(row, dict):
         raise ValueError(
-            f"{venue} book {book_payload.get('book')!r} is "
-            "not btc_brl; refusing a wrong-market print")
-    if "last" not in book_payload:
-        raise ValueError(f"{venue} payload is missing last")
-    return _price_brl(book_payload["last"], venue, "last")
+            f"{venue} ticker row {row!r} is not an object")
+    if row.get("instId") != "BTC-BRL":
+        raise ValueError(
+            f"{venue} instId {row.get('instId')!r} is not "
+            "BTC-BRL; refusing a wrong-market print")
+    if row.get("instType") != "SPOT":
+        raise ValueError(
+            f"{venue} instType {row.get('instType')!r} is "
+            "not SPOT; refusing a non-spot print")
+    if "last" not in row:
+        raise ValueError(f"{venue} ticker row is missing last")
+    return _price_brl(row["last"], venue, "last")
 
 
 def parse_foxbit_ticker(payload):
@@ -259,7 +293,7 @@ def parse_foxbit_ticker(payload):
 _PARSERS = {
     "mercado_bitcoin": parse_mercado_bitcoin_ticker,
     "binance": parse_binance_ticker,
-    "bitso": parse_bitso_ticker,
+    "okx": parse_okx_ticker,
     "foxbit": parse_foxbit_ticker,
 }
 

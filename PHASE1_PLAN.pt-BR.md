@@ -3799,6 +3799,34 @@ escala (verificado no `simulate.py`); só os valores mudam.
   mão: as taxas de desenho liquidam e fazem mint/redeem
   em 51.120.000 centavos pelo coletor até o
   `build_round`).
+- Fase 2 feeds SATBRL verificados ao vivo; Bitso
+  substituída pela OKX (2026-12-17, substituindo o
+  limite de "verificação ao vivo pendente" acima): os
+  quatro contratos de venues e o contrato Olinda da
+  PTAX foram buscados ao vivo uma vez e responderam
+  exatamente nos formatos das fixtures -- Mercado
+  Bitcoin, Binance e Foxbit em torno de
+  R$ 259,5 mil-260,6 mil, PTAX com fixação de
+  2026-12-16 cotacaoCompra 5,76850 / cotacaoVenda
+  5,76910. A Bitso, não: o ticker `btc_brl` dela
+  respondeu HTTP 400 "Unknown OrderBook btc_brl" (o
+  book não existe mais lá), o que deixava só três
+  venues vivas, exatamente o mínimo da perna, sem
+  redundância. O ticker de mercado v5 da OKX
+  (`instId=BTC-BRL`, verificado ao vivo no mesmo dia:
+  `code` "0", uma linha em `data`, `instType` SPOT,
+  `last` "259800" como string decimal simples) a
+  substitui no `btc_brl_feed.py` com o mesmo rigor --
+  envelope de erro, code que não é string, zero/duas
+  linhas, instrumento errado, tipo não-SPOT e `last`
+  que não é string recusam pelo nome -- restaurando
+  a venue reserva. Limites honestos: verificar ao
+  vivo uma vez não garante que os contratos fiquem
+  (a Bitso é a prova), contar nomes de venues segue
+  sem verificar a independência dos operadores, e o
+  cofre SATBRL na Signet segue pendente, com o
+  livro-razão do lifecycle só em dry-run. 33 testes
+  offline passam no arquivo (`test_btc_brl_feed.py`).
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

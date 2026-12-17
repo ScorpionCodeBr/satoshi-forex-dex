@@ -109,19 +109,33 @@
   named no-fix, and returns exactly the
   `ptax_buy_usd_brl_micro` / `ptax_sell_usd_brl_micro` /
   `ptax_date` inputs `build_brl_leg`/`build_round` take;
-  fetch is injectable-opener and untested against the
-  network. Live BTC/BRL spot feed + attest wiring done
-  2026-12-17 (`prototype/oracle/btc_brl_feed.py`,
+  fetch is injectable-opener, and the Olinda contract
+  was live-verified 2026-12-17 (2026-12-16 fix:
+  cotacaoCompra 5.76850 / cotacaoVenda 5.76910, in the
+  researched shape). Live BTC/BRL spot feed + attest
+  wiring done 2026-12-17
+  (`prototype/oracle/btc_brl_feed.py`,
   `attest --with-brl`, 26 new offline tests; fourth
-  venue added same day, 31 tests in the file): four
-  venues (Mercado Bitcoin v4 tickers, Binance
-  market-data ticker/price, Bitso v3 ticker, Foxbit
+  venue added same day, 33 tests in the file after the
+  OKX swap below): four venues (Mercado Bitcoin v4
+  tickers, Binance market-data ticker/price, OKX v5
+  market ticker -- `code` exactly the string "0",
+  exactly one `data` row, `instId` BTC-BRL with
+  `instType` SPOT, `last` decimal string -- and Foxbit
   REST v3 ticker/24hr -- public endpoint, `data`
   envelope with exactly one `btcbrl` row and nested
   `last_trade.price` string; NovaDAX considered and
   rejected, winding down its Brazil exchange
-  operations), strict
-  parsers (exact symbol/book, plain decimal-string
+  operations). Bitso v3 was the third venue until the
+  2026-12-17 live check answered HTTP 400 "Unknown
+  OrderBook btc_brl" -- the book no longer exists
+  there, leaving only three live venues, exactly the
+  leg minimum with no redundancy -- so OKX, verified
+  live the same day, replaced it. All four venue
+  contracts and PTAX were live-verified 2026-12-17
+  (venue prices around R$ 259.5k-260.6k, each in the
+  fixture shape). Strict
+  parsers (exact symbol/instrument, plain decimal-string
   price via Decimal, positive and below a plausible
   bound, duplicate rows and error envelopes refuse),
   `(prices, errors)` aggregation mirroring the BTC/USD
@@ -133,13 +147,14 @@
   `build_round`). Without `--with-brl` the attest CLI
   is unchanged. Honest limits: four venues against the
   leg minimum of three -- one venue failure still meets
-  the minimum, two halt the BRL leg -- the venue
-  contracts are researched fixtures, no live response
-  fetched yet, and counting venue names does not by
-  itself verify operator independence. Still pending,
-  honestly: live verification of the venue
-  contracts, and the Signet SATBRL vault; the lifecycle
-  ledger remains dry-run only. PTAX side decided
+  the minimum, two halt the BRL leg -- the venue and
+  PTAX contracts were live-verified once, on
+  2026-12-17, which is not a guarantee they stay as
+  verified (the Bitso removal is the proof), and
+  counting venue names does not by itself verify
+  operator independence. Still pending, honestly: the
+  Signet SATBRL vault; the lifecycle ledger remains
+  dry-run only. PTAX side decided
   2026-12-17 (DECISIONS.md §20, internal council): the leg
   binds to the exact midpoint of the PTAX buy and sell
   sides -- both required and named separately, a missing
