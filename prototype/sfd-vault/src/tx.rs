@@ -287,7 +287,7 @@ fn check_wp5_pair(first: &VaultTerms, second: &VaultTerms, gate: &str) -> Result
 }
 
 /// The two party keys named in the terms, parsed.
-fn terms_party_keys(terms: &VaultTerms) -> Result<(PublicKey, PublicKey), TxError> {
+pub(crate) fn terms_party_keys(terms: &VaultTerms) -> Result<(PublicKey, PublicKey), TxError> {
     check_terms_valid(terms)?;
     let user_pk = PublicKey::from_slice(&terms.user_pubkey)
         .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
@@ -301,7 +301,7 @@ fn terms_party_keys(terms: &VaultTerms) -> Result<(PublicKey, PublicKey), TxErro
 /// (`2C` at 2x, `3C` at 1.5x) in satoshis. Every
 /// builder, signer, and verifier compares against this instead of
 /// trusting a caller-supplied key or output.
-fn expected_funding_txout(terms: &VaultTerms) -> Result<TxOut, TxError> {
+pub(crate) fn expected_funding_txout(terms: &VaultTerms) -> Result<TxOut, TxError> {
     let (user_pk, hp_pk) = terms_party_keys(terms)?;
     let internal = aggregate_internal_key(&user_pk, &hp_pk)?;
     Ok(TxOut {
@@ -316,7 +316,10 @@ fn expected_funding_txout(terms: &VaultTerms) -> Result<TxOut, TxError> {
 /// fund — a failure that would otherwise surface only at
 /// settlement, or when the oracle went silent and the refund was
 /// the only exit.
-fn check_funding_txout_is_vaults(terms: &VaultTerms, funding: &TxOut) -> Result<(), TxError> {
+pub(crate) fn check_funding_txout_is_vaults(
+    terms: &VaultTerms,
+    funding: &TxOut,
+) -> Result<(), TxError> {
     if *funding != expected_funding_txout(terms)? {
         return Err(TxError::InvalidTransaction(
             "funding output is not this vault's Taproot output for its \
@@ -1273,7 +1276,7 @@ pub fn tweaked_aggregate_pubkey(
 /// The `KeyAggContext` the CET adaptor signatures are made under:
 /// the two parties' keys, sorted as in `keys::aggregate_keys`, with
 /// the key-path-only (empty-merkle-root) Taproot tweak applied.
-fn tweaked_key_agg_context(
+pub(crate) fn tweaked_key_agg_context(
     user_pk: &PublicKey,
     hp_pk: &PublicKey,
 ) -> Result<KeyAggContext, TxError> {
@@ -1558,7 +1561,7 @@ fn presign_all_cets_with_locktime(
 /// settlement, with the refund timelock as the only exit. Refuse
 /// at setup instead. A nonce key equal to the oracle key is
 /// refused too: the attestation secret would expose the key.
-fn check_oracle_announcement_keys(
+pub(crate) fn check_oracle_announcement_keys(
     oracle_pk: &PublicKey,
     oracle_nonce_pk: &PublicKey,
 ) -> Result<(), TxError> {
@@ -1845,7 +1848,10 @@ pub fn verify_presigned_oracle_set_cets(
 /// party unwind at par while the 6-of-7 CET is supposed to have the
 /// funding output to itself. The refund must sit strictly after the
 /// normal CETs' locktime.
-fn check_tier_refund_window(terms: &VaultTerms, refund_locktime: u32) -> Result<(), TxError> {
+pub(crate) fn check_tier_refund_window(
+    terms: &VaultTerms,
+    refund_locktime: u32,
+) -> Result<(), TxError> {
     let normal =
         crate::oracle_set::tier_cet_locktime(crate::oracle_set::OracleTier::Normal, terms.maturity)
             .map_err(|e| TxError::InvalidTransaction(e.to_string()))?;
@@ -4466,14 +4472,14 @@ const SETUP_KIND_ORACLE_SET_PUBNONCES: u8 = 4;
 const SETUP_KIND_ORACLE_SET_PARTIALS: u8 = 5;
 const SETUP_KIND_ORACLE_SET_PRESIGNED: u8 = 6;
 
-fn party_tag(party: RollParty) -> u8 {
+pub(crate) fn party_tag(party: RollParty) -> u8 {
     match party {
         RollParty::User => 0,
         RollParty::Hp => 1,
     }
 }
 
-fn party_name(party: RollParty) -> &'static str {
+pub(crate) fn party_name(party: RollParty) -> &'static str {
     match party {
         RollParty::User => "user",
         RollParty::Hp => "HP",

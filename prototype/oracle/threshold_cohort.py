@@ -37,13 +37,18 @@
 # funded against (cohort_set_id), because a threshold could sign
 # a second pair for one cohort and only the pinned one funds.
 #
-# Honest limits. In-process prototype: one process holds all
-# seven operators' shares, as TierEvent does; per-operator
-# transport of the cohort event (tier_operator.py envelopes) is
-# not wired here, and neither is the driver choosing a cohort
-# at mint, the variable-length CET pre-signing in the Rust
-# transaction layer, or a regtest spend -- those are the named
-# remaining wiring, not claims. Privacy, precisely: the oracle
+# Honest limits. THIS module is the in-process prototype: one
+# process holds all seven operators' shares, as TierEvent does.
+# The per-operator path -- dealerless key and cohort-nonce DKGs,
+# FROST announcement signing and the attestation-share exchange
+# over the authenticated transport envelopes, no object holding
+# another operator's share -- is cohort_operator.py, with its
+# own stated limits (in-memory, boardless, emulated carrier).
+# Per-operator transport of the signed announcements and reveals
+# is cohort_transport.py (the section 31 flood), and the driver
+# choosing a cohort at mint is cohort_driver.py; the Rust
+# transaction layer and a regtest spend are their own A15
+# sub-items, judged where they live, not claims here. Privacy, precisely: the oracle
 # tiers learn no vault id, entry price, notional, or party from
 # announcement or attestation, and cannot censor one vault
 # without censoring its whole cohort visibly. Funding
@@ -76,6 +81,9 @@ SIGNING_DOMAIN = b"sfd-threshold-cohort-announcement/v0\n"
 DAY = 86_400
 MIN_LEAD_DAYS = 8
 AGENDA_DAYS = 14
+VAULT_CYCLE_DAYS = 7   # DECISIONS.md section 32 weekly cycle
+REVEAL_FIELDS = {"version", "kind", "tier", "event_id", "currency",
+                 "maturity", "cohort_set_id", "bucket", "secret"}
 
 
 def cohort_event_id(currency, maturity):
@@ -83,16 +91,43 @@ def cohort_event_id(currency, maturity):
 
 
 def agenda(currency, now):
-    """The rolling public agenda: the next AGENDA_DAYS daily
-    maturities (00:00 UTC) at least MIN_LEAD_DAYS ahead. Pure
-    calendar, known before any vault exists; a 7-day vault
-    funded today always finds its maturity on it."""
+    """The rolling ANNOUNCEMENT agenda: the next AGENDA_DAYS
+    daily maturities (00:00 UTC) at least MIN_LEAD_DAYS ahead,
+    i.e. the cohorts the tiers still have to announce. Pure
+    calendar, known before any vault exists.
+
+    Corrected 2026-12-17 (driver wiring): this docstring used to
+    claim a 7-day vault funded today finds its maturity on this
+    agenda. It does not -- every maturity here is 8-9+ days out,
+    by construction. The cohort a vault funds against was
+    announced at least a day ago; cohort_maturity_for_mint below
+    is that (unique) maturity, and conflating the two agendas
+    would have stretched every cohort vault past its weekly
+    cycle."""
     if currency not in cohort.CURRENCIES:
         raise ThresholdCohortError(f"unknown currency {currency!r}")
     first = (now // DAY + MIN_LEAD_DAYS + 1) * DAY
     return [{"event_id": cohort_event_id(currency, m),
              "currency": currency, "maturity": m}
             for m in range(first, first + AGENDA_DAYS * DAY, DAY)]
+
+
+def cohort_maturity_for_mint(now):
+    """The one cohort maturity a vault minted at `now` funds
+    against: the first 00:00 UTC at least VAULT_CYCLE_DAYS out.
+
+    Unique, and always in [now + 7d, now + 8d): standardized
+    maturity means the weekly cycle is 7 days plus the time of
+    day the vault was funded, never less than the decided cycle
+    and never a calendar accident beyond one day. Because the
+    announcement lead is 8 days, this cohort was necessarily
+    announced before `now` -- a driver offered an announcement
+    made after the mint, or for any other maturity, is being
+    offered a per-vault event in cohort clothing and refuses."""
+    if not isinstance(now, int) or isinstance(now, bool) or now <= 0:
+        raise ThresholdCohortError("now is not a positive integer")
+    earliest = now + VAULT_CYCLE_DAYS * DAY
+    return -(-earliest // DAY) * DAY
 
 
 def _check_schedule(currency, maturity, announced_at, failures):
@@ -296,6 +331,20 @@ def verify_cohort_set(announcements):
     return failures
 
 
+def announcement_signing_bytes(announcement):
+    """Domain-separated canonical JSON of one cohort
+    announcement -- the exact bytes a tier FROST-signs, in
+    process (sign_announcement) or per operator over transport
+    envelopes (cohort_operator.py). One definition, so the two
+    paths cannot sign different bytes for one announcement."""
+    failures = verify_announcement(announcement)
+    if failures:
+        raise ThresholdCohortError(f"unusable announcement: {failures}")
+    return SIGNING_DOMAIN + json.dumps(
+        announcement, sort_keys=True, separators=(",", ":"),
+        allow_nan=False).encode()
+
+
 def sign_announcement(event, signer_ids):
     """FROST-sign one cohort announcement with fresh signing
     nonces (td's core: per-share verification, pinned-point R
@@ -313,9 +362,7 @@ def sign_announcement(event, signer_ids):
         raise ThresholdCohortError(
             "a participant already attested; announcement signing "
             "is closed for this cohort")
-    message = SIGNING_DOMAIN + json.dumps(
-        ann, sort_keys=True, separators=(",", ":"),
-        allow_nan=False).encode()
+    message = announcement_signing_bytes(ann)
     signature = td._frost_sign_tier(event, signer_ids, message,
                                     "cohort announcement")
     signed = {"announcement": ann,
@@ -348,9 +395,7 @@ def verify_signed_announcement(signed):
     if sig[:32] in pinned:
         failures.append("announcement signature R equals a pinned "
                         "point; releasing it would leak the tier key")
-    message = SIGNING_DOMAIN + json.dumps(
-        ann, sort_keys=True, separators=(",", ":"),
-        allow_nan=False).encode()
+    message = announcement_signing_bytes(ann)
     if not schnorr_verify(bytes.fromhex(ann["oracle_pubkey"])[1:],
                           hashlib.sha256(message).digest(), sig):
         failures.append("announcement signature does not verify "
@@ -445,3 +490,112 @@ def verify_attestation(announcement, secret_hex, *, bucket):
         _message(announcement, bucket),
         bytes.fromhex(announcement["nonce_pubkey"])[1:]
         + bytes.fromhex(secret_hex))
+
+
+def verify_signed_cohort_set(signed_pair, tier_pubkeys):
+    """Failure strings for {tier: signed announcement} judged
+    against PINNED tier keys; empty = usable.
+
+    The pinned keys are not optional decoration. An announcement
+    is signed by the tier key it carries, so a verifier that
+    checks only internal consistency accepts a cohort invented
+    wholesale by anyone with two DKGs -- valid schedule, valid
+    FROST signatures, attacker's nonces. `tier_pubkeys` is
+    {tier: compressed 33-byte hex} from the caller's own roster
+    configuration, never from the material under judgement."""
+    if not isinstance(tier_pubkeys, dict) \
+            or set(tier_pubkeys) != {"normal", "stress"}:
+        return ["pinned tier pubkeys must carry exactly normal "
+                "and stress"]
+    if not isinstance(signed_pair, dict) \
+            or set(signed_pair) != {"normal", "stress"}:
+        return ["signed cohort set must carry exactly normal "
+                "and stress"]
+    failures = []
+    announcements = {}
+    for tier in ("normal", "stress"):
+        failures += [f"{tier}: {f}" for f in
+                     verify_signed_announcement(signed_pair[tier])]
+        signed = signed_pair[tier]
+        ann = signed.get("announcement") \
+            if isinstance(signed, dict) else None
+        if isinstance(ann, dict):
+            announcements[tier] = ann
+            if ann.get("tier") != tier:
+                failures.append(f"{tier}: announcement labels "
+                                f"itself {ann.get('tier')!r}")
+            if ann.get("oracle_pubkey") != tier_pubkeys[tier]:
+                failures.append(
+                    f"{tier}: oracle_pubkey is not the pinned "
+                    "tier key; a self-signed cohort is not the "
+                    "oracle's cohort")
+    if len(announcements) == 2:
+        failures += [f for f in verify_cohort_set(announcements)
+                     if "tiers disagree" in f
+                     or "distinct points" in f]
+    return failures
+
+
+def make_reveal(announcements, tier, bucket, secret_hex):
+    """The wire reveal for one tier: event, pinned set, bucket,
+    secret -- no vault, exact fields. Verified before it is
+    handed out, so a producer bug cannot put a bad secret on
+    the wire labelled as a reveal."""
+    if tier not in ("normal", "stress"):
+        raise ThresholdCohortError(f"unknown tier {tier!r}")
+    ann = announcements[tier]
+    reveal = {"version": ANNOUNCEMENT_VERSION,
+              "kind": "sfd_cohort_reveal", "tier": tier,
+              "event_id": ann["event_id"],
+              "currency": ann["currency"],
+              "maturity": ann["maturity"],
+              "cohort_set_id": cohort_set_id(announcements),
+              "bucket": bucket, "secret": secret_hex}
+    failures = verify_cohort_reveal(reveal, announcements)
+    if failures:
+        raise ThresholdCohortError(
+            f"reveal does not verify: {failures}")
+    return reveal
+
+
+def verify_cohort_reveal(reveal, announcements):
+    """Failure strings; empty = this secret settles this bucket
+    of this pinned cohort set and nothing else. Exact fields (a
+    riding vault_id refuses), event re-derived from the pinned
+    announcements, set id recomputed, and the secret judged by
+    verify_attestation -- adaptor point AND BIP340 signature --
+    never by the label the sender put on it."""
+    if not isinstance(reveal, dict) or set(reveal) != REVEAL_FIELDS:
+        return ["reveal fields are not the writer's (a reveal "
+                "naming a vault, or anything else, refuses)"]
+    failures = verify_cohort_set(announcements)
+    if failures:
+        return [f"pinned announcements unusable: {f}"
+                for f in failures]
+    if reveal.get("version") != ANNOUNCEMENT_VERSION \
+            or isinstance(reveal.get("version"), bool):
+        failures.append("version is not 1")
+    if reveal.get("kind") != "sfd_cohort_reveal":
+        failures.append("kind is not sfd_cohort_reveal")
+    tier = reveal.get("tier")
+    if tier not in ("normal", "stress"):
+        return failures + [f"tier {tier!r} is not normal/stress"]
+    ann = announcements[tier]
+    for field in ("event_id", "currency", "maturity"):
+        if reveal.get(field) != ann[field]:
+            failures.append(f"reveal {field} is not the pinned "
+                            "cohort's; an old or foreign event "
+                            "does not settle this one")
+    if reveal.get("cohort_set_id") != cohort_set_id(announcements):
+        failures.append("cohort_set_id is not the pinned set's; "
+                        "a second signed pair for one cohort "
+                        "settles nothing here")
+    bucket = reveal.get("bucket")
+    if not isinstance(bucket, int) or isinstance(bucket, bool) \
+            or bucket < 0:
+        failures.append("bucket is not a non-negative integer")
+    elif not verify_attestation(ann, reveal.get("secret"),
+                                bucket=bucket):
+        failures.append("secret does not complete this bucket's "
+                        "adaptor point under the pinned tier key")
+    return failures

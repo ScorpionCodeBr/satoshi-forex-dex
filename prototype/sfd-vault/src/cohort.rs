@@ -7,9 +7,11 @@
 //! settlement price fell into. This module is what a vault needs
 //! to pre-sign against that announcement without the oracle ever
 //! seeing the vault: the pinned representative table, the vault's
-//! own CET plan (buckets whose representative lies in
-//! `[0.5x, 2.0x]` of entry, about 278 CETs against the per-vault
-//! 301, no CET outside the band and no tail CETs invented), the
+//! own CET plan (buckets whose representative lies in the class
+//! band of entry -- `[0.5x, 2.0x]` at 2x, `[P0/3, 2.0x]` at 1.5x
+//! (slice B10 economics), 277-278 / 359-360 CETs on the prototype
+//! vaults against the per-vault 301, no CET outside the band and
+//! no tail CETs invented), the
 //! 32-byte bucket message byte-identical to Python, and the
 //! per-bucket adaptor point `T_k = R + e_k*P` under a tier's
 //! pinned key and cohort nonce. Cross-language vectors below pin
@@ -25,11 +27,13 @@
 //! the vault side only needs representatives, so no boundary
 //! table is faked here.
 //!
-//! Not yet wired, named not hidden: the transaction layer still
-//! pre-signs the fixed 301-step per-vault grid (`tx.rs` shapes,
-//! encodings, and verifiers assume 301); variable-length cohort
-//! pre-signing, the driver choosing a cohort at mint, and a
-//! regtest spend of a cohort CET are the remaining A15 wiring.
+//! Variable-length pre-signing of this plan -- both threshold
+//! tiers, the refund, the two-party MuSig2 exchange, storage and
+//! the secret-free receiving gates -- lives in
+//! `crate::cohort_tx`; the fixed 301-step per-vault grid in
+//! `crate::tx` is unchanged. Still outside this crate, named not
+//! hidden: the driver choosing a cohort at mint, per-operator
+//! transport, and a regtest spend of a cohort CET.
 //! Privacy precision lives in threshold_cohort.py: the oracle
 //! cannot single out a vault; chain amounts and timing stay
 //! public, and that is not anonymity.
@@ -42,7 +46,7 @@ use sha2::{Digest, Sha256};
 
 use crate::adaptor::outcome_challenge;
 use crate::cet::settle_sats;
-use crate::terms::{Currency, LeverageClass, VaultTerms};
+use crate::terms::{Currency, VaultTerms};
 
 /// Highest pinned bucket.
 pub const MAX_BUCKET: u32 = 5500;
@@ -61,31 +65,38 @@ pub fn bucket_representative_cents(bucket: u32) -> Option<u64> {
     REPRESENTATIVES.get(bucket as usize).copied()
 }
 
-/// Every cohort CET for these terms, or a refusal: invalid terms,
-/// a 1.5x vault (below), or a band reaching past the pinned table.
+/// Every cohort CET for these terms, or a refusal: invalid terms
+/// or a band reaching past the pinned table.
+///
+/// The band is the leverage class's own (slices A15/B10): a
+/// bucket is pre-signed iff its representative lies in
+/// `[P0/2, 2*P0]` at 2x or `[P0/3, 2*P0]` at 1.5x, judged on the
+/// exact integers (`2*rep >= P0` / `3*rep >= P0`, `rep <= 2*P0`)
+/// -- never on a rounded bps label, so the 1.5x floor is the
+/// class floor `P0/3` itself, not 3,333 bps of it. Payouts are
+/// `crate::cet::settle_sats` at the representative against the
+/// class total (`2C` / `3C`), so `user + hp == total` per CET by
+/// construction and the extra 1.5x cushion between `P0/3` and
+/// `P0/2` carries real CETs instead of stranding on the refund
+/// timelock. Semantics kept from the 2x design, not widened: the
+/// test is on the representative, no bucket outside the band is
+/// signed, and no clamped tail CET is invented -- an attested
+/// bucket whose representative sits outside the band completes
+/// nothing, exactly as a price outside the per-vault grid does.
+/// The count is a function of entry price and class (the grid is
+/// geometric, the band multiplicative), which is why the
+/// transaction layer in `crate::cohort_tx` is variable-length.
 pub fn vault_cet_plan(terms: &VaultTerms) -> Result<Vec<CohortCet>, &'static str> {
     terms.validate().map_err(|_| "vault terms do not validate")?;
-    // Fail closed on the 1.5x class (slices B10/A15). This plan's
-    // band is the A15 2x band, [0.5x, 2.0x] of entry, hard-coded in
-    // the range test below and in the Python cohort code it is
-    // byte-identical to. A 1.5x vault floors at P0/3: running it
-    // through here would pre-sign no CET for prices between P0/3 and
-    // 0.5x -- exactly the cushion the class was bought for -- and
-    // the attested bucket there would complete nothing, stranding
-    // the vault on its refund timelock while looking covered. The
-    // 1.5x cohort band ([P0/3, 2.0x], its bucket count, and its
-    // Python twin) is A15 wiring not yet done; until it exists, a
-    // 1.5x vault uses the per-vault 301-CET grid.
-    if terms.leverage_class != LeverageClass::TwoX {
-        return Err("cohort band is the A15 2x band [0.5x, 2.0x] of entry; \
-                    a 1.5x vault floors at P0/3 and has no cohort band yet \
-                    (A15 wiring), refusing rather than pre-signing a band \
-                    that leaves its cushion uncovered");
-    }
     let p0 = terms.p0_cents as u128;
     if REPRESENTATIVES[MAX_BUCKET as usize] as u128 <= 2 * p0 {
-        return Err("vault band reaches past the pinned cohort table;                     refusing rather than extrapolating in floats");
+        return Err("vault band reaches past the pinned cohort table; \
+                    refusing rather than extrapolating in floats");
     }
+    // Floor divisor of the class: total_multiple is 2 at 2x and 3
+    // at 1.5x, and the floor is P0 over exactly that multiple
+    // (the price where the user row reaches the whole total).
+    let floor_multiple = terms.leverage_class.total_multiple() as u128;
     let mut plan = Vec::new();
     for (k, &rep) in REPRESENTATIVES.iter().enumerate() {
         let rep128 = rep as u128;
@@ -94,8 +105,8 @@ pub fn vault_cet_plan(terms: &VaultTerms) -> Result<Vec<CohortCet>, &'static str
         }
         // Representatives below a few hundred cents repeat (buckets
         // narrower than one cent); a real entry band never lives
-        // there, and the range test is the Python one exactly.
-        if 2 * rep128 >= p0 {
+        // there, and the 2x range test is the Python one exactly.
+        if floor_multiple * rep128 >= p0 {
             let (user_sats, hp_sats) = settle_sats(terms, rep);
             plan.push(CohortCet {
                 bucket: k as u32,
@@ -104,6 +115,10 @@ pub fn vault_cet_plan(terms: &VaultTerms) -> Result<Vec<CohortCet>, &'static str
                 hp_sats,
             });
         }
+    }
+    if plan.is_empty() {
+        return Err("cohort plan is empty; no bucket representative \
+                    lies in the class band of this entry price");
     }
     Ok(plan)
 }
@@ -1079,7 +1094,11 @@ static REPRESENTATIVES: [u64; 5501] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terms::tests::{satusd_1_5x_prototype, satusd_prototype};
+    use crate::terms::tests::{
+        satbrl_prototype, sateur_1_5x_prototype, sateur_prototype, satusd_1_5x_prototype,
+        satusd_prototype, HP_PK, USER_PK,
+    };
+    use crate::terms::LeverageClass;
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -1159,16 +1178,86 @@ mod tests {
     }
 
     #[test]
-    fn one_point_five_x_terms_are_refused_by_name_not_given_the_2x_band() {
-        // The A15 band starts at 0.5x of entry; a 1.5x vault floors
-        // at P0/3, so a plan here would leave every price between
-        // the two -- the class's whole extra cushion -- without a
-        // CET. Refused by name until A15 wires the 1.5x band.
-        let err = vault_cet_plan(&satusd_1_5x_prototype()).unwrap_err();
-        assert!(err.contains("A15") && err.contains("1.5x"), "{err}");
-        // The 2x plan is untouched by the gate.
-        assert!(!vault_cet_plan(&satusd_prototype())
-            .expect("2x plan")
-            .is_empty());
+    fn one_point_five_x_band_covers_the_cushion_and_conserves() {
+        // Regression for the named refusal this replaces: a 1.5x
+        // vault floors at P0/3, so the 2x band would have left
+        // every representative between P0/3 and P0/2 -- the whole
+        // extra cushion the class was bought for -- without a CET.
+        // Measured on the pinned table, 2026-12-17.
+        let terms = satusd_1_5x_prototype();
+        let plan = vault_cet_plan(&terms).expect("1.5x cohort plan");
+        assert_eq!(plan.len(), 360);
+        assert_eq!(
+            plan[0],
+            CohortCet { bucket: 2990, price_cents: 3_003_371, user_sats: 332_959, hp_sats: 374 }
+        );
+        assert_eq!(
+            *plan.last().unwrap(),
+            CohortCet { bucket: 3349, price_cents: 17_998_040, user_sats: 55_562, hp_sats: 277_771 }
+        );
+        // The neighbours just outside are outside on the exact
+        // integers: 3*2,988,429 < 9,000,000 and 18,088,030 > 2*P0.
+        assert_eq!(bucket_representative_cents(2989), Some(2_988_429));
+        assert!(3 * 2_988_429u128 < terms.p0_cents as u128);
+        assert_eq!(bucket_representative_cents(3350), Some(18_088_030));
+        // 82 CETs live in the cushion the 2x band does not sign
+        // (360 - 278, same cap bucket), each conserving 3C.
+        let two_x = vault_cet_plan(&satusd_prototype()).unwrap();
+        assert_eq!(plan.len() - two_x.len(), 82);
+        assert_eq!(plan[82].bucket, two_x[0].bucket);
+        for cet in &plan {
+            assert_eq!(cet.user_sats + cet.hp_sats, terms.total_sats());
+            assert_eq!(terms.total_sats(), 333_333);
+            assert!(3 * cet.price_cents as u128 >= terms.p0_cents as u128);
+            assert!(cet.price_cents as u128 <= 2 * terms.p0_cents as u128);
+        }
+        assert!(plan.windows(2).all(|w| w[1].bucket == w[0].bucket + 1
+            && w[1].price_cents > w[0].price_cents
+            && w[1].user_sats < w[0].user_sats));
+    }
+
+    #[test]
+    fn plan_counts_by_class_and_currency_are_pinned() {
+        // Variable length is the point: the count moves with entry
+        // price and class, so nothing downstream may assume 301
+        // (or 278). BRL 1.5x is the SATBRL numbers in the 1.5x
+        // class, built here because terms.rs pins no such helper.
+        let satbrl_1_5x = VaultTerms::new_with_leverage_class(
+            USER_PK,
+            HP_PK,
+            Currency::Brl,
+            51_300_000,
+            1_000_000,
+            1_700_000_000,
+            LeverageClass::OnePointFiveX,
+        )
+        .unwrap();
+        let cases = [
+            (satusd_prototype(), 278usize, 3072u32, 3349u32),
+            (satusd_1_5x_prototype(), 360, 2990, 3349),
+            (sateur_prototype(), 278, 3056, 3333),
+            (sateur_1_5x_prototype(), 359, 2975, 3333),
+            (satbrl_prototype(), 277, 3421, 3697),
+            (satbrl_1_5x, 359, 3339, 3697),
+        ];
+        for (terms, n, first, last) in cases {
+            let plan = vault_cet_plan(&terms).unwrap();
+            assert_eq!(plan.len(), n, "{:?} {:?}", terms.currency, terms.leverage_class);
+            assert_eq!(plan[0].bucket, first);
+            assert_eq!(plan.last().unwrap().bucket, last);
+            assert!(plan
+                .iter()
+                .all(|c| c.user_sats + c.hp_sats == terms.total_sats()));
+        }
+        // EUR 1.5x ends, for the Python twin to pin against.
+        let eur = vault_cet_plan(&sateur_1_5x_prototype()).unwrap();
+        assert_eq!(
+            eur[0],
+            CohortCet { bucket: 2975, price_cents: 2_786_879, user_sats: 358_824, hp_sats: 1_176 }
+        );
+        assert_eq!(
+            *eur.last().unwrap(),
+            CohortCet { bucket: 3333, price_cents: 16_617_597, user_sats: 60_177, hp_sats: 299_823 }
+        );
     }
 }

@@ -13,6 +13,7 @@
 pub mod adaptor;
 pub mod cet;
 pub mod cohort;
+pub mod cohort_tx;
 pub mod keys;
 pub mod oracle_set;
 pub mod terms;
@@ -27,6 +28,16 @@ pub use adaptor::{
 pub use cet::{
     all_cets, cet_for_price, cet_payout, roll_top_up_sats, settle_sats, CetPayout, CET_COUNT,
     CET_STEP_BPS,
+};
+pub use cohort_tx::{
+    aggregate_cohort_signatures, begin_cohort_signing, complete_cohort_cet,
+    decode_cohort_partial_signatures, decode_cohort_presigned_setup, decode_cohort_pubnonces,
+    encode_cohort_partial_signatures, encode_cohort_presigned_setup, encode_cohort_pubnonces,
+    presign_cohort_setup, verify_cohort_presigned_setup, verify_completed_cohort_cet,
+    verify_presigned_cohort_cets, CohortPartialSignatures, CohortPresignedSetup, CohortPubNonces,
+    CohortSet, CohortSetupParameters, CohortSigningSession, CohortTierAnnouncement,
+    PresignedCohortCet, COHORT_DAY_SECONDS, COHORT_ENCODING_MAGIC, COHORT_ENCODING_VERSION,
+    COHORT_MIN_LEAD_DAYS,
 };
 pub use keys::{aggregate_keys, KeyAggError};
 pub use oracle_set::{

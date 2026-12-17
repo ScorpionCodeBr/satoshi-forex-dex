@@ -3646,3 +3646,85 @@ pay whoever learns to fake one. **Reopening trigger:** a signed
 refusal over an authenticated co-sign transport, where refusal is
 attributable evidence rather than an absence. Protocol fees remain
 ledger numbers; no CET output collects one on chain.
+
+## 36. Cohort buckets closed in emulation: variable pre-signing, regtest shares, pinned driver, per-operator event, 1.5x band (A15)
+
+Decided and built 2026-12-17 (hard mode, slice A15), closing the
+five remainders named in section 33 and the v1.0 ruler. Prototype
+only: no real funds, no mainnet, no live oracle. Emulation is
+labelled emulation throughout.
+
+**Variable-length pre-signing (Rust).** `cohort_tx.rs` is the real
+two-party MuSig2 exchange over the cohort plan, not a secret-holding
+shortcut: a `CohortSet` in which no vault is representable,
+`cohort_set_id` byte-identical to the Python canonical hash (pinned
+cross-language vector), nonces domain-separated by cohort/tier/
+bucket, conservation asserted per CET line and per transaction,
+secret-free gates that re-derive plan, adaptor points, transactions
+and fees from the terms and the pinned set, and an own `SFDC` v1
+encoding whose header binds vault id, set id and an explicit count.
+Payouts are not stored, so a tampered payout is unrepresentable in
+the blob. The fixed 301-step per-vault path and its `SFD1` encoding
+are untouched. Measured counts: USD 278 CETs per tier at 2x
+(buckets 3072-3349), 360 at 1.5x (2990-3349); EUR 278/359; BRL
+277/359.
+
+**1.5x cohort band [P0/3, 2.0x].** Exact integers in both
+languages (`total_multiple * representative >= P0`), identical
+pinned vectors, no tail CETs, representative semantics declared.
+USD 1.5x signs 82 cushion CETs the 2x band never signed. A real
+defect was found and fixed with a regression: the Python plan had
+no class parameter and silently applied the 2x band to any total,
+leaving the cushion uncovered while looking covered; the Rust side
+had refused 1.5x by name, correctly.
+
+**Regtest from threshold shares.** `rehearse_cohort_cet.py`, 26/26
+checks on a throwaway Bitcoin Core regtest node (mocktime is an
+emulated clock, labelled): the USD 1.5x cushion bucket 3000
+(~0.351x P0, absent from the 2x plan) settled by the 6-of-7 stress
+tier and a EUR 2x bucket by the 5-of-7 normal tier, outputs checked
+on chain against a plan re-derived in the script without importing
+the code under test, conservation exact. Consensus negatives:
+normal CETs `non-final` inside the stress window, a raw-adapted
+CET with the real neighbouring-bucket secret rejected as an invalid
+Schnorr signature. Gate and share-layer refusals are named as such,
+never dressed as consensus.
+
+**Driver pinning and setup.** Maturity is derived from the mint
+(first 00:00 UTC at least 7 days out; a defect was fixed here: the
+announcement agenda can never contain a fundable 7-day maturity,
+and its docstring claimed otherwise). Tier keys are pinned by the
+caller, never read from the material judged -- a self-signed cohort
+with valid FROST signatures under attacker keys was accepted before,
+and is refused by name now, with regression. The pin lives in a
+hash-chained journal re-judged on reopen; WP5 setup consumes it,
+creates no vault-id announcement, and judges every Rust figure
+against an independent Python plan. Standardized cohort terms make
+the vault id reproducible, which turned the legacy deterministic
+MuSig2 nonce seed into a key-leak shape on a rebuilt setup; cohort
+setup now draws fresh operating-system seeds per party per
+invocation, proved by test (identical inputs, identical header,
+different signatures).
+
+**Per-operator event.** Announcements and reveals ride the section
+31 leaderless flood; the cohort DKG, FROST announcement shares and
+attestation shares are per operator over the existing authenticated
+envelopes. The DKG is dealerless Joint-Feldman (not full GJKR: a
+rushing dealer can abort selectively, group-key uniformity is not
+claimed); no operator object holds another's share, proved by deep
+object scan with a positive control. A real share for another
+bucket is equivocation with cryptographic evidence, not a routing
+error, because the catastrophic cohort case is the double reveal.
+
+**Limits, not claims.** Logical operators in one physical process;
+the cohort operator is in memory (no durable burn-before-reveal,
+board or reshare -- folding cohorts into the durable tier operator
+is the named remainder of that layer). WP5 cohort complete and roll
+refuse by name: settlement is proved in regtest and the recorded
+WP5 exit is the signed refund, but reveal-to-broadcast wiring and
+roll from a cohort CET do not exist yet. The driver stays 2x only.
+Vault id is not unique per cohort/terms/parties; fresh seeds close
+the key leak, lifecycle confusion deserves its own decision. No
+live oracle, liquidity, peg or operator independence is proved.
+Privacy precisely: non-singling-out by the oracle, not anonymity --
+funding amounts and timing stay public.
