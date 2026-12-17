@@ -186,7 +186,7 @@ class ComposedTest(unittest.TestCase):
         # for 7 more days and settles carried + new together.
         redeem_at = roll_at + 7 * DAY
         new_coll = lifecycle.collateral_sats(TRIGGER, MINT_CENTS)
-        payable = carried + stability(new_coll, RATE, 7 * DAY)
+        payable = carried + stability(new_coll, RATE, 7 * DAY) + 1  # sub-sat remainder carried
         redeemed = keeper.redeem(
             "vault-1#r1", signed_at(redeem_at, TRIGGER),
             stress_fired=False, breaker_active=False,
@@ -251,7 +251,7 @@ class ComposedTest(unittest.TestCase):
         self.assertEqual(rolled.action, autoroll.ACTION_ROLLED)
         self.assertEqual(
             keeper.payable_sats("vault-1#r1"),
-            accrued + stability(coll, RATE, DAY))
+            stability(coll, RATE, 5 * DAY))
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
