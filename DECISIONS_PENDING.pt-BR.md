@@ -29,7 +29,6 @@ tomada — nunca adotada nem rejeitada em silêncio.
 
 | # | Decisão | Gatilho / evidência exigida | Fatia |
 |---|---|---|---|
-| 1 | Fator R corrigido da SOL-03: adotar, adaptar ou rejeitar. O candidato desativado está construído e o shortfall exposto; a decisão econômica não foi tomada | Conselho sobre os números do candidato; se adotado, ligação e anti-corrida-bancária na mesma fatia | B12 |
 | 2 | Pausa classe-B da SOL-04 + alargamento da liquidez concentrada (C4/G4/M3): desenho e parâmetros. Hoje só existe uma sobretaxa de fim de semana opt-in | Conselho com números de simulação de estresse (quem paga, por linha) antes de qualquer ligação | B11 |
 | 3 | Definição de churn e tempo-até-o-fundo-alvo, para a linha do tempo do fundo no ABM de estresse significar uma coisa declarada | Conselho fixando as definições dentro do trabalho de ledger da B8 | B8 |
 | 4 | Haircut quantificado além do fundo: um fundo de 5% cobre um gap de 2x só até cerca de -51,5% (`V1_RULER.pt-BR.md`); alocação e regras de saque já estão decididas (seções 18-19), o parâmetro/divulgação quantificado não | Conselho com o ledger quem-paga da B8; o número publicado tem de vir de código rodando | B8 |
