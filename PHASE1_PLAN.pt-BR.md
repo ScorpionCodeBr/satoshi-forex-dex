@@ -7377,7 +7377,7 @@ segundo operador. Contagens atuais, medidas em 2026-12-17 nesta
 dia, não totais atuais): `scripts/audit_currency_math.py` 167
 checagens, 0 falhas (executado, saída 0); `simulate.py` saída 0
 (executado); a descoberta de testes Python a partir da raiz do
-repositório conta 848 testes em `prototype/tests` e 402 em
+repositório conta 848 testes em `prototype/tests` e 402 testes em
 `prototype/oracle/tests` (contados, não executados por inteiro para
 esta nota); a crate Rust carrega 111 funções `#[test]` (contadas no
 código-fonte; `cargo test --offline -- --list` não terminou de
