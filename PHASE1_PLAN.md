@@ -3364,12 +3364,16 @@ sats). The payout math is scale-invariant (verified in
 - Phase 2 live BTC/BRL spot feed + attest wiring
   (2026-12-17, `prototype/oracle/btc_brl_feed.py`,
   `attest --with-brl`): the SATBRL leg's live side now
-  has a source feed over three venues in the researched
+  has a source feed over four venues in the researched
   2026-12-17 contracts -- Mercado Bitcoin v4 tickers
   (`BTC-BRL` row by `pair`/`symbol`, `last` as a decimal
   string), Binance market-data `ticker/price`
   (`BTCBRL`), Bitso v3 ticker (`btc_brl`, `success`
-  exactly true) -- with strict parsers (duplicate JSON
+  exactly true), Foxbit REST v3 `ticker/24hr` (public
+  endpoint; `data` envelope with exactly one `btcbrl`
+  row, nested `last_trade.price` string; NovaDAX
+  considered and rejected, winding down its Brazil
+  exchange operations) -- with strict parsers (duplicate JSON
   keys refuse, symbol/book must match exactly, price
   must be a plain unsigned decimal string parsed via
   Decimal, positive and below a R$ 1 billion plausible
@@ -3391,15 +3395,17 @@ sats). The payout math is scale-invariant (verified in
   signature, exit 2, while spot errors print like the
   other legs and fewer than 3 venues halts inside
   `build_round`. Without the flag the CLI is unchanged.
-  Honest limits: exactly three venues is the leg
-  minimum with no redundancy -- one venue failure halts
-  the BRL leg until a fourth independent venue is
-  added -- the venue contracts are researched fixtures
-  with no live response fetched yet, and the Signet
-  SATBRL vault remains pending. 26 new offline tests
-  pass (`test_btc_brl_feed.py`, hand literals: design
-  rates settle and mint/redeem at 51,120,000 centavos
-  through the collector into `build_round`).
+  Honest limits: four venues against the leg minimum
+  of three -- one venue failure still meets the
+  minimum, two halt the BRL leg -- the venue contracts
+  are researched fixtures with no live response fetched
+  yet (live verification pending), counting venue names
+  does not by itself verify operator independence, and
+  the Signet SATBRL vault remains pending. 31 offline
+  tests pass in the file (`test_btc_brl_feed.py`, hand
+  literals: design rates settle and mint/redeem at
+  51,120,000 centavos through the collector into
+  `build_round`).
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

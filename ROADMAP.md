@@ -112,9 +112,15 @@
   fetch is injectable-opener and untested against the
   network. Live BTC/BRL spot feed + attest wiring done
   2026-12-17 (`prototype/oracle/btc_brl_feed.py`,
-  `attest --with-brl`, 26 new offline tests): three
+  `attest --with-brl`, 26 new offline tests; fourth
+  venue added same day, 31 tests in the file): four
   venues (Mercado Bitcoin v4 tickers, Binance
-  market-data ticker/price, Bitso v3 ticker), strict
+  market-data ticker/price, Bitso v3 ticker, Foxbit
+  REST v3 ticker/24hr -- public endpoint, `data`
+  envelope with exactly one `btcbrl` row and nested
+  `last_trade.price` string; NovaDAX considered and
+  rejected, winding down its Brazil exchange
+  operations), strict
   parsers (exact symbol/book, plain decimal-string
   price via Decimal, positive and below a plausible
   bound, duplicate rows and error envelopes refuse),
@@ -125,12 +131,13 @@
   failure halts the attest run with halt evidence and
   no signature, fewer than 3 spot venues halts inside
   `build_round`). Without `--with-brl` the attest CLI
-  is unchanged. Honest limits: exactly three venues is
-  the leg minimum with no redundancy -- one venue
-  failure halts the BRL leg -- and the venue contracts
-  are researched fixtures, no live response fetched
-  yet. Still pending, honestly: a fourth independent
-  BTC/BRL venue, live verification of the venue
+  is unchanged. Honest limits: four venues against the
+  leg minimum of three -- one venue failure still meets
+  the minimum, two halt the BRL leg -- the venue
+  contracts are researched fixtures, no live response
+  fetched yet, and counting venue names does not by
+  itself verify operator independence. Still pending,
+  honestly: live verification of the venue
   contracts, and the Signet SATBRL vault; the lifecycle
   ledger remains dry-run only. PTAX side decided
   2026-12-17 (DECISIONS.md §20, internal council): the leg

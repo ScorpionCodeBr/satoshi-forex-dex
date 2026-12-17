@@ -32,6 +32,10 @@ BINANCE_BODY = '{"symbol": "BTCBRL", "price": "511200.00"}'
 BITSO_BODY = ('{"success": true, "payload": '
               '{"book": "btc_brl", "last": "511200.00", '
               '"volume": "12.5"}}')
+FOXBIT_ROW = ('{"market_symbol": "btcbrl", '
+              '"last_trade": {"price": "511200.00", '
+              '"amount": "0.01"}}')
+FOXBIT_BODY = '{"data": [' + FOXBIT_ROW + ']}'
 
 
 class MercadoBitcoinParserTest(unittest.TestCase):
@@ -139,6 +143,86 @@ class BitsoParserTest(unittest.TestCase):
                     btc_brl_feed.parse_bitso_ticker(body)
 
 
+class FoxbitParserTest(unittest.TestCase):
+    def test_happy_path(self):
+        self.assertEqual(
+            btc_brl_feed.parse_foxbit_ticker(FOXBIT_BODY),
+            511200.0)
+        self.assertEqual(
+            btc_brl_feed.parse_foxbit_ticker(
+                FOXBIT_BODY.encode("utf-8")),
+            511200.0)
+
+    def test_wrong_market_symbol_refuses(self):
+        # A BTC/USDT print must never settle as BRL.
+        with self.assertRaisesRegex(ValueError, "not btcbrl"):
+            btc_brl_feed.parse_foxbit_ticker(
+                FOXBIT_BODY.replace('"btcbrl"', '"btcusdt"'))
+        with self.assertRaisesRegex(ValueError, "not btcbrl"):
+            btc_brl_feed.parse_foxbit_ticker(
+                '{"data": [{"last_trade": '
+                '{"price": "511200.00"}}]}')
+
+    def test_data_envelope_shape_refuses(self):
+        cases = [
+            ('[]', "not an object"),
+            ('{}', "missing data"),
+            ('{"data": {"market_symbol": "btcbrl"}}',
+             "data field is not a list"),
+            ('{"data": "btcbrl"}',
+             "data field is not a list"),
+            ('{"data": []}', "exactly 1"),
+            # Even identical duplicates: two rows claiming
+            # one market is not the researched contract.
+            ('{"data": [' + FOXBIT_ROW + ', ' + FOXBIT_ROW
+             + ']}', "exactly 1"),
+            ('{"data": [511200]}', "not an object"),
+        ]
+        for body, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    btc_brl_feed.parse_foxbit_ticker(body)
+
+    def test_missing_last_trade_or_price_refuses(self):
+        cases = [
+            ('{"data": [{"market_symbol": "btcbrl"}]}',
+             "missing last_trade"),
+            ('{"data": [{"market_symbol": "btcbrl", '
+             '"last_trade": "511200.00"}]}',
+             "last_trade field is not an object"),
+            ('{"data": [{"market_symbol": "btcbrl", '
+             '"last_trade": {}}]}',
+             "last_trade is missing price"),
+        ]
+        for body, reason in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    btc_brl_feed.parse_foxbit_ticker(body)
+
+    def test_bad_prices_and_duplicate_keys_refuse(self):
+        cases = [
+            ('511200.00', "not a decimal string"),
+            ('true', "not a decimal string"),
+            ('"5.112e5"', "not a plain decimal"),
+            ('"+511200.00"', "not a plain decimal"),
+            ('"-511200.00"', "not a plain decimal"),
+            ('"0"', "not a positive price"),
+            ('"0.00"', "not a positive price"),
+            ('"1000000000.00"', "plausible-price bound"),
+        ]
+        for price, reason in cases:
+            body = ('{"data": [{"market_symbol": "btcbrl", '
+                    '"last_trade": {"price": %s}}]}' % price)
+            with self.subTest(price=price):
+                with self.assertRaisesRegex(ValueError, reason):
+                    btc_brl_feed.parse_foxbit_ticker(body)
+        with self.assertRaisesRegex(ValueError, "duplicate key"):
+            btc_brl_feed.parse_foxbit_ticker(
+                '{"data": [{"market_symbol": "btcbrl", '
+                '"last_trade": {"price": "511200.00", '
+                '"price": "1.00"}}]}')
+
+
 class PriceStrictnessTest(unittest.TestCase):
     # The same price-field rule on every venue: plain
     # unsigned decimal string, positive, below the
@@ -189,6 +273,9 @@ class FetchAggregationTest(unittest.TestCase):
             "bitso": '{"success": true, "payload": '
                      '{"book": "btc_brl", '
                      '"last": "511400.00"}}',
+            "foxbit": '{"data": [{"market_symbol": "btcbrl", '
+                      '"last_trade": '
+                      '{"price": "511600.00"}}]}',
         }
 
         def fake_opener(url, timeout):
@@ -202,7 +289,8 @@ class FetchAggregationTest(unittest.TestCase):
             opener=fake_opener, timeout=7)
         self.assertEqual(prices, {"mercado_bitcoin": 511000.0,
                                   "binance": 511200.0,
-                                  "bitso": 511400.0})
+                                  "bitso": 511400.0,
+                                  "foxbit": 511600.0})
         self.assertEqual(errors, {})
         self.assertEqual(
             [url for url, _ in calls],
@@ -210,25 +298,31 @@ class FetchAggregationTest(unittest.TestCase):
              "?symbols=BTC-BRL",
              "https://data-api.binance.vision/api/v3/ticker"
              "/price?symbol=BTCBRL",
-             "https://api.bitso.com/v3/ticker/?book=btc_brl"])
-        self.assertEqual([t for _, t in calls], [7, 7, 7])
+             "https://api.bitso.com/v3/ticker/?book=btc_brl",
+             "https://api.foxbit.com.br/rest/v3/markets"
+             "/btcbrl/ticker/24hr"])
+        self.assertEqual([t for _, t in calls], [7, 7, 7, 7])
 
-    def test_one_venue_down_leaves_two_prices_one_error(self):
-        # Exactly three venues is the leg minimum: this
-        # shape is what build_round then halts on.
+    def test_foxbit_down_still_leaves_three_prices(self):
+        # Four venues against the leg minimum of three:
+        # one failure (here foxbit) still meets it; two
+        # would leave build_round to halt.
         def fake_opener(url, timeout):
-            if "binance" in url:
+            if "foxbit" in url:
                 raise OSError("connection refused")
             if "mercadobitcoin" in url:
                 return "[" + MB_ROW + "]"
+            if "binance" in url:
+                return BINANCE_BODY
             return BITSO_BODY.encode("utf-8")
 
         prices, errors = btc_brl_feed.fetch_btc_brl_spot(
             opener=fake_opener)
         self.assertEqual(prices, {"mercado_bitcoin": 511200.0,
+                                  "binance": 511200.0,
                                   "bitso": 511200.0})
-        self.assertEqual(list(errors), ["binance"])
-        self.assertIn("connection refused", errors["binance"])
+        self.assertEqual(list(errors), ["foxbit"])
+        self.assertIn("connection refused", errors["foxbit"])
 
     def test_bad_timeout_refuses_before_any_fetch(self):
         with self.assertRaisesRegex(ValueError, "timeout"):

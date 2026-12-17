@@ -20,14 +20,24 @@
 #     ?book=btc_brl -> {"success": true, "payload":
 #     {"book": "btc_brl", "last": "511200.00", ...}},
 #     decimals as strings.
+#   - foxbit: GET https://api.foxbit.com.br/rest/v3
+#     /markets/btcbrl/ticker/24hr (public, no
+#     credentials) -> {"data": [{"market_symbol":
+#     "btcbrl", "last_trade": {"price": "511200.00",
+#     ...}, ...}]}, amounts/prices as strings.
+#     (NovaDAX was considered and rejected as the
+#     fourth venue: it is winding down its Brazil
+#     exchange operations.)
 #
-# Exactly three venues is the brl_leg minimum
-# (MIN_BTC_BRL_SOURCES = 3), with no redundancy: one
-# venue failure leaves two prices and the BRL leg halts
-# in build_brl_leg/build_round. That is the honest
-# state, recorded here rather than papered over -- a
-# fourth independent venue is pending work, and until
-# it exists this feed's liveness is the weakest venue's.
+# Four venues against the brl_leg minimum
+# (MIN_BTC_BRL_SOURCES = 3): one venue failure now
+# leaves three prices and still meets the minimum;
+# two failures leave two and the BRL leg halts in
+# build_brl_leg/build_round. Honest limits: the venue
+# contracts are researched fixtures -- no live
+# response has been fetched yet -- and counting venue
+# names does not by itself verify operator
+# independence.
 #
 # Strictness mirrors ptax_feed.py: payloads parse through
 # oracle.strict_json_loads (duplicate keys and non-JSON
@@ -64,6 +74,8 @@ VENUE_URLS = {
     "binance": ("https://data-api.binance.vision"
                 "/api/v3/ticker/price?symbol=BTCBRL"),
     "bitso": "https://api.bitso.com/v3/ticker/?book=btc_brl",
+    "foxbit": ("https://api.foxbit.com.br/rest/v3/markets"
+               "/btcbrl/ticker/24hr"),
 }
 # Sanity bound, not a market claim (see header).
 MAX_PLAUSIBLE_PRICE_BRL = Decimal(1_000_000_000)
@@ -199,10 +211,56 @@ def parse_bitso_ticker(payload):
     return _price_brl(book_payload["last"], venue, "last")
 
 
+def parse_foxbit_ticker(payload):
+    """BTC/BRL last-trade price (float BRL) from a Foxbit
+    REST v3 ticker/24hr payload. The "data" envelope must
+    carry exactly one ticker row -- zero is a missing
+    market and two is an ambiguous one, duplicates refuse
+    even when identical -- the row's market_symbol must
+    be btcbrl exactly, and the price is the nested
+    last_trade.price decimal string."""
+    venue = "foxbit"
+    data = oracle.strict_json_loads(
+        _payload_text(payload, venue), f"{venue} payload")
+    if not isinstance(data, dict):
+        raise ValueError(f"{venue} payload is not an object")
+    if "data" not in data:
+        raise ValueError(f"{venue} payload is missing data")
+    rows = data["data"]
+    if not isinstance(rows, list):
+        raise ValueError(f"{venue} data field is not a list")
+    if len(rows) != 1:
+        raise ValueError(
+            f"{venue} data carries {len(rows)} ticker rows, "
+            "need exactly 1")
+    row = rows[0]
+    if not isinstance(row, dict):
+        raise ValueError(
+            f"{venue} ticker row {row!r} is not an object")
+    if row.get("market_symbol") != "btcbrl":
+        raise ValueError(
+            f"{venue} market_symbol "
+            f"{row.get('market_symbol')!r} is not btcbrl; "
+            "refusing a wrong-market print")
+    if "last_trade" not in row:
+        raise ValueError(
+            f"{venue} ticker row is missing last_trade")
+    last_trade = row["last_trade"]
+    if not isinstance(last_trade, dict):
+        raise ValueError(
+            f"{venue} last_trade field is not an object")
+    if "price" not in last_trade:
+        raise ValueError(
+            f"{venue} last_trade is missing price")
+    return _price_brl(last_trade["price"], venue,
+                      "last_trade price")
+
+
 _PARSERS = {
     "mercado_bitcoin": parse_mercado_bitcoin_ticker,
     "binance": parse_binance_ticker,
     "bitso": parse_bitso_ticker,
+    "foxbit": parse_foxbit_ticker,
 }
 
 
@@ -233,14 +291,15 @@ def _default_opener(url, timeout):
 
 
 def fetch_btc_brl_spot(opener=None, timeout=15):
-    """Live BTC/BRL spot from the three venues, as
+    """Live BTC/BRL spot from the four venues, as
     (prices, errors) dicts keyed by venue -- the
     oracle.fetch_btc_usd_spot shape, so the prices dict
     splats into build_brl_leg/build_round as
     btc_brl_spot_prices. A failed venue lands in errors
-    with its named reason; with exactly three venues
-    (the leg minimum) any failure leaves the leg short
-    and build_round halts -- recorded, never overridden.
+    with its named reason; one failure still leaves
+    three prices (the leg minimum), two leave the leg
+    short and build_round halts -- recorded, never
+    overridden.
     `opener(url, timeout)` is injectable and returns the
     response bytes or text; tests pass a fake and never
     touch the network."""

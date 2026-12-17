@@ -3754,13 +3754,17 @@ escala (verificado no `simulate.py`); só os valores mudam.
 - Fase 2 feed ao vivo de spot BTC/BRL + ligação no
   attest (2026-12-17, `prototype/oracle/btc_brl_feed.py`,
   `attest --with-brl`): o lado ao vivo da perna SATBRL
-  agora tem um feed de fonte sobre três venues nos
+  agora tem um feed de fonte sobre quatro venues nos
   contratos pesquisados em 2026-12-17 -- tickers v4 do
   Mercado Bitcoin (linha `BTC-BRL` por `pair`/`symbol`,
   `last` como string decimal), `ticker/price` de dados
   de mercado da Binance (`BTCBRL`), ticker v3 da Bitso
-  (`btc_brl`, `success` exatamente true) -- com parsers
-  estritos (chaves JSON duplicadas recusam,
+  (`btc_brl`, `success` exatamente true), `ticker/24hr`
+  REST v3 da Foxbit (endpoint público; envelope `data`
+  com exatamente uma linha `btcbrl`, string aninhada
+  `last_trade.price`; NovaDAX considerada e rejeitada,
+  encerrando suas operações de exchange no Brasil) --
+  com parsers estritos (chaves JSON duplicadas recusam,
   símbolo/book precisa casar exatamente, o preço precisa
   ser uma string decimal simples sem sinal parseada via
   Decimal, positivo e abaixo de um teto plausível de
@@ -3783,16 +3787,18 @@ escala (verificado no `simulate.py`); só os valores mudam.
   sem assinatura, saída 2, enquanto erros de spot são
   impressos como os das outras pernas e menos de 3
   venues para dentro do `build_round`. Sem a flag, o
-  CLI não muda. Limites honestos: exatamente três
-  venues é o mínimo da perna, sem redundância -- a
-  falha de uma venue para a perna BRL até uma quarta
-  venue independente ser adicionada -- os contratos das
-  venues são fixtures pesquisadas, sem nenhuma resposta
-  ao vivo buscada ainda, e o cofre SATBRL na Signet
-  segue pendente. 26 novos testes offline passam
-  (`test_btc_brl_feed.py`, literais à mão: as taxas de
-  desenho liquidam e fazem mint/redeem em 51.120.000
-  centavos pelo coletor até o `build_round`).
+  CLI não muda. Limites honestos: quatro venues contra
+  o mínimo de três da perna -- a falha de uma venue
+  ainda atende ao mínimo, duas param a perna BRL -- os
+  contratos das venues são fixtures pesquisadas, sem
+  nenhuma resposta ao vivo buscada ainda (verificação
+  ao vivo pendente), contar nomes de venues não verifica
+  por si só a independência dos operadores, e o cofre
+  SATBRL na Signet segue pendente. 31 testes offline
+  passam no arquivo (`test_btc_brl_feed.py`, literais à
+  mão: as taxas de desenho liquidam e fazem mint/redeem
+  em 51.120.000 centavos pelo coletor até o
+  `build_round`).
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer
