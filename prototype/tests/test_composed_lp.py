@@ -821,6 +821,52 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
                 call()
         self.assertEqual(keeper.to_dict(), before)
 
+    def test_claim_due_judge_advisory_and_no_gate(self):
+        # Section 16 mirror: pool_insurance_claim_due
+        # judges the cadence advisedly and gates nothing.
+        # The fixture claimable is USD 108 cents only, so
+        # the claimable value is exactly 108 quote cents,
+        # below the 10,000 threshold.
+        keeper = self.keeper_with_fees()
+        self.assertEqual(keeper.pool_insurance_claimable(),
+                         {"EUR": 0, "USD": 108})
+        before = keeper.to_dict()
+        judgement = keeper.pool_insurance_claim_due()
+        self.assertFalse(judgement.due)
+        self.assertEqual(judgement.reason, "not_due")
+        self.assertEqual(
+            judgement.claimable_value_quote_cents, 108)
+        self.assertEqual(judgement.threshold_quote_cents,
+                         10_000)
+        aged = keeper.pool_insurance_claim_due(
+            unclaimed_age_seconds=2_592_000)
+        self.assertTrue(aged.due)
+        self.assertEqual(aged.reason, "max_age")
+        for bad_age in (-1, True, 2_592_000.0):
+            with self.assertRaises(composed.ComposedError):
+                keeper.pool_insurance_claim_due(
+                    unclaimed_age_seconds=bad_age)
+        # Judging journals and mutates nothing.
+        self.assertEqual(keeper.to_dict(), before)
+        # No enforcement gate: the below-threshold claim
+        # still applies and credits in kind atomically.
+        result = keeper.claim_pool_insurance_fees()
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents), (0, 108))
+        self.assertEqual(keeper.in_kind_cents("USD"), 108)
+        judgement = keeper.pool_insurance_claim_due(
+            unclaimed_age_seconds=10 * 2_592_000)
+        self.assertFalse(judgement.due)
+        self.assertEqual(judgement.reason, "zero")
+        # No pool / unopened pool refuse to judge.
+        keeper = make_keeper(with_pool=False, open_pool=False)
+        with self.assertRaises(composed.ComposedError):
+            keeper.pool_insurance_claim_due()
+        keeper = make_keeper(open_pool=False)
+        with self.assertRaises(composed.ComposedError):
+            keeper.pool_insurance_claim_due()
+
     def test_interleaved_with_lp_claim(self):
         keeper = self.keeper_with_fees()
         keeper.claim_pool_lp_fees("bob")

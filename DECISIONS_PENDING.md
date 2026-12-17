@@ -489,14 +489,32 @@ no policy for the stranded locked portion is decided
 or implied). What remains
 named later slices: a protocol payout
 only if a nonzero protocol budget is decided (the slice
-is 0% today, so no claim mechanism exists); and who
-triggers the insurance claim in production (keeper
-cadence and pay for that claim, unspecified; the
-recentre cadence is decided in DECISIONS.md section
-11 and who pays that keeper in section 14 -- the LP,
-through a pre-funded bucket carved from the LP slice
-of swap fees, bounty only on a due re-centring,
-capped per event, excess kept as breaker reserve);
+is 0% today, so no claim mechanism exists); (who
+triggers the insurance claim in production is now
+decided, DECISIONS.md section 16, internal council
+2026-12-16, 3-0 on who/pay/cadence and 2-1 against an
+enforcement gate, risk dissenting: anyone,
+permissionlessly and unpaid -- no bounty, no carve,
+the caller still receives nothing -- the production
+duty piggybacking on the re-centring keeper process,
+checked when it evaluates a re-centring and at least
+daily, due at 10,000 quote cents of claimable value
+at the booked centre rate or a 30-day-old unclaimed
+accrual, judged advisedly by
+`insurance_claim_policy.py` via `insurance_claim_due`
+/ `pool_insurance_claim_due` and gating nothing, so a
+below-threshold claim at any age, during a breaker
+included, still applies and whoever executes a
+`draw_in_kind` claims first if needed; at the base
+scenario the slice accrues about US$ 19.18/day, the
+threshold binds every 5.2 days for about 70 claims/yr
+costing US$ 7-70/yr at US$ 0.10-1.00 a claim, delay
+costs no coverage because in-kind counts zero
+(section 12), and spam is self-funded -- zero claims
+refuse journaling nothing and each cent after the
+first needs about 5 cents of swap fees; reopening at
+the section 8 gate-2 review on measured transaction
+cost, claim latency, draw usage and journal growth);
 and authenticating the recentre-keeper identity now
 recorded per re-centring and authorizing that
 keeper's claim (the identity is a caller assertion,

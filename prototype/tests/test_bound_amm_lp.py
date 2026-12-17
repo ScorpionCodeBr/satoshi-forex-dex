@@ -1024,6 +1024,61 @@ class BoundAmmInsuranceClaimsTest(unittest.TestCase):
         with self.assertRaises(bound_amm.BoundAmmError):
             bound_amm.BoundAmm.from_dict(data)
 
+    def test_claim_due_judge_advisory_and_no_gate(self):
+        # Section 16: insurance_claim_due judges the
+        # cadence advisedly (10,000 quote cents of
+        # claimable value at the centre rate, or a
+        # 30-day-old unclaimed accrual) and gates nothing.
+        pool = self.two_holder_pool_with_fees()
+        self.assertEqual(pool.insurance_claimable,
+                         {"EUR": 102, "USD": 108})
+        snapshot = copy.deepcopy(pool.to_dict())
+        judgement = pool.insurance_claim_due()
+        self.assertFalse(judgement.due)
+        self.assertEqual(judgement.reason, "not_due")
+        self.assertEqual(judgement.threshold_quote_cents,
+                         10_000)
+        # Value recomputed from the booked centre rate:
+        # 108 USD cents plus 102 EUR cents at that rate,
+        # floored -- about 218, far below the threshold.
+        num, den = pool.oracle_rate
+        expected_value = 108 + 102 * num // den
+        self.assertEqual(
+            judgement.claimable_value_quote_cents,
+            expected_value)
+        self.assertGreater(expected_value, 200)
+        self.assertLess(expected_value, 300)
+        # Age backstop: 30 days is 2,592,000 seconds.
+        self.assertEqual(
+            pool.insurance_claim_due(
+                unclaimed_age_seconds=2_591_999).reason,
+            "not_due")
+        aged = pool.insurance_claim_due(
+            unclaimed_age_seconds=2_592_000)
+        self.assertTrue(aged.due)
+        self.assertEqual(aged.reason, "max_age")
+        # Judging journals and mutates nothing; a malformed
+        # age refuses the same way.
+        for bad_age in (-1, True, 2_592_000.0):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                pool.insurance_claim_due(
+                    unclaimed_age_seconds=bad_age)
+        self.assertEqual(pool.to_dict(), snapshot)
+        # No enforcement gate: the below-threshold claim
+        # still applies, unpaid, exactly as before.
+        result = pool.claim_insurance_fees()
+        self.assertEqual(
+            (result.base_payout_cents,
+             result.quote_payout_cents), (102, 108))
+        # After the claim, zero is never due, however old.
+        judgement = pool.insurance_claim_due(
+            unclaimed_age_seconds=10 * 2_592_000)
+        self.assertFalse(judgement.due)
+        self.assertEqual(judgement.reason, "zero")
+        # An unopened pool refuses to judge.
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound().insurance_claim_due()
+
     def test_old_journal_without_insurance_claim_loads(self):
         pool = self.two_holder_pool_with_fees()
         pool.claim_lp_fees("bob")

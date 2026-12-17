@@ -2689,9 +2689,10 @@ sats). The payout math is scale-invariant (verified in
   review (US$ 250k TVL / six months) with measured
   keeper cost, LVR, centre error and churn evidence.
   Remaining: WP6 on-chain rolls at the 2026-12-22
-  maturity, insurance-claim trigger, keeper identity
-  authentication and keeper-claim cadence
-  authorization. 5 new tests and 4 rewritten
+  maturity, keeper identity authentication and
+  keeper-claim cadence authorization (the
+  insurance-claim trigger is decided in the next
+  entry). 5 new tests and 4 rewritten
   (recentre_keeper, hand-computed boundary literals:
   refusal at 1,799s with the same round booking and
   paying the 200 cap at 1,800s, `not_due` refused at
@@ -2703,6 +2704,75 @@ sats). The payout math is scale-invariant (verified in
   legacy inside-interval journal loading, composed
   refusal journaling nothing) pass, the full prototype
   suite passes (663 tests), and `simulate.py` exits 0.
+- Phase 2 insurance-claim trigger decided and
+  implemented (2026-12-16, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity): the council
+  decided (DECISIONS.md section 16, 3-0 on
+  who/pay/cadence, 2-1 against an enforcement gate
+  with the risk seat dissenting) that anyone triggers
+  the pool insurance claim, permissionlessly and
+  unpaid -- no bounty, no carve from any slice, the
+  caller still receives nothing -- with the production
+  duty piggybacking on the re-centring keeper process
+  (checked when it evaluates a re-centring and at
+  least daily), due at 10,000 quote cents of claimable
+  value at the booked centre rate or a 30-day-old
+  unclaimed accrual, whichever first. Base scenario
+  (US$ 1M TVL, US$ 35k swap fees/yr): the insurance
+  slice is US$ 7,000/yr, about US$ 19.18/day, so the
+  threshold binds every 5.2 days for about 70
+  claims/yr costing US$ 7-70/yr at US$ 0.10-1.00 a
+  claim (0.10-1.00% of the slice, 0.50-5.00% of the
+  section 14 keeper bucket); at US$ 250k TVL the
+  threshold binds every 20.9 days, at US$ 10k the
+  slice is about US$ 70/yr and the 30-day age sweep
+  binds moving about US$ 5.75 a month. Delay costs no
+  coverage -- in-kind counts zero and is never
+  converted (section 12), the outstanding amount is
+  disclosed by `insurance_claimable`, and whoever
+  executes a `draw_in_kind` claims first if needed --
+  so pay would buy speed nobody needs, from the
+  fund's own wrong-way slice or the LP's re-centring
+  bucket. Implemented as the pure advisory judge
+  `prototype/insurance_claim_policy.py` (exact
+  Fraction value at the centre rate, boundary
+  inclusive, age a caller assertion since the journals
+  record no claim timestamps), wired as
+  `BoundAmm.insurance_claim_due()` and mirrored as
+  `ComposedKeeper.pool_insurance_claim_due()`, gating
+  nothing: a below-threshold claim at any age, during
+  a breaker included, still applies exactly as
+  before, journal shapes and replay unchanged, legacy
+  journals loading as before; the claim is not made
+  atomic inside `recentre()` or a roll (coupling
+  bound booking to composed in-kind crediting, with
+  the common zero-outstanding refusal inside, to save
+  one call). Spam is self-funded: zero claims refuse
+  journaling nothing, each cent after the first needs
+  about 5 cents of swap fees (about US$ 100 notional
+  at 5 bp), and the honest cadence journals at most
+  350 entries/yr at base. Honest limits: the unpaid
+  duty is production policy, not a code guarantee --
+  if no keeper runs the slice waits, disclosed and
+  claimable by anyone; at small TVL and high
+  transaction cost the age sweep stretches or the LP
+  self-serves; who authorizes `draw_in_kind`, the
+  unallocated-half claims' trigger, and every
+  attributed claim's authorization/cadence remain
+  open; reopening at the section 8 gate-2 review
+  (US$ 250k TVL / six months) on measured transaction
+  cost, claim latency, draw usage and journal growth.
+  Remaining: WP6 on-chain rolls at the 2026-12-22
+  maturity, keeper identity authentication and
+  keeper-claim cadence authorization. 8 new tests
+  (insurance_claim_policy boundary literals at rates
+  3/2 and 1/3, age boundary 2,591,999/2,592,000
+  seconds, malformed refusals; bound and composed
+  wiring judged not due, due by age, judging
+  journaling nothing, below-threshold claim still
+  applying and crediting in kind, zero never due)
+  pass, the full prototype suite passes (671 tests),
+  and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

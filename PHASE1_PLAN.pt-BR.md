@@ -2996,10 +2996,11 @@ escala (verificado no `simulate.py`); só os valores mudam.
   revisão gate-2 da seção 8 (TVL de US$ 250k / seis
   meses) com custo do keeper medido, LVR, erro do
   centro e evidência de churn. Restante: rolagens
-  on-chain do WP6 no vencimento de 2026-12-22, gatilho
-  do claim do seguro, autenticação da identidade do
-  keeper e autorização da cadência do claim do
-  keeper. 5 novos testes e 4 reescritos
+  on-chain do WP6 no vencimento de 2026-12-22,
+  autenticação da identidade do keeper e autorização
+  da cadência do claim do keeper (o gatilho do claim
+  do seguro está decidido na próxima entrada). 5 novos
+  testes e 4 reescritos
   (recentre_keeper, literais de fronteira calculados
   à mão: recusa em 1.799s com o mesmo round
   registrando e pagando o teto de 200 em 1.800s,
@@ -3014,6 +3015,83 @@ escala (verificado no `simulate.py`); só os valores mudam.
   registrando nada) passam, a suíte completa do
   protótipo passa (663 testes) e o `simulate.py` sai
   com 0.
+- Gatilho do claim do seguro da Fase 2 decidido e
+  implementado (2026-12-16, enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22):
+  o conselho decidiu (DECISIONS.md seção 16, 3-0 em
+  quem/pagamento/cadência, 2-1 contra uma trava de
+  enforcement com dissenso do assento de risco) que
+  qualquer um dispara o claim do seguro da pool, sem
+  permissão e sem pagamento -- sem bounty, sem recorte
+  de nenhuma fatia, quem chama continua não recebendo
+  nada -- com o dever em produção pegando carona no
+  processo keeper de recentragem (verificado quando
+  ele avalia uma recentragem e pelo menos uma vez ao
+  dia), devido a 10.000 centavos quote de valor
+  reivindicável à taxa do centro registrada ou a um
+  acúmulo não reivindicado de 30 dias, o que vier
+  primeiro. Cenário base (TVL de US$ 1M, fees de swap
+  de US$ 35k/ano): a fatia do seguro é US$ 7.000/ano,
+  cerca de US$ 19,18/dia, então o limiar liga a cada
+  5,2 dias para cerca de 70 claims/ano custando
+  US$ 7-70/ano a US$ 0,10-1,00 por claim (0,10-1,00%
+  da fatia, 0,50-5,00% do bucket do keeper da seção
+  14); com TVL de US$ 250k o limiar liga a cada 20,9
+  dias, com US$ 10k a fatia é cerca de US$ 70/ano e a
+  varredura por idade de 30 dias liga movendo cerca de
+  US$ 5,75 por mês. O atraso não custa cobertura -- em
+  espécie conta zero e nunca é convertido (seção 12),
+  o montante outstanding é divulgado pelo
+  `insurance_claimable`, e quem executa um
+  `draw_in_kind` reivindica antes se precisar --
+  então pagar compraria velocidade de que ninguém
+  precisa, da fatia wrong-way do próprio fundo ou do
+  bucket de recentragem do LP. Implementado como o
+  juiz consultivo puro
+  `prototype/insurance_claim_policy.py` (valor exato
+  em Fraction à taxa do centro, fronteira inclusiva,
+  idade como afirmação de quem chama já que os
+  journals não registram timestamps de claim), ligado
+  como `BoundAmm.insurance_claim_due()` e espelhado
+  como `ComposedKeeper.pool_insurance_claim_due()`,
+  sem travar nada: um claim abaixo do limiar em
+  qualquer idade, durante um breaker inclusive,
+  continua aplicando exatamente como antes, formatos
+  de journal e replay inalterados, journals legados
+  carregando como antes; o claim não é tornado atômico
+  dentro do `recentre()` nem de uma rolagem (acoplar
+  o booking bound ao crédito em espécie composto, com
+  a recusa comum de outstanding zerado dentro, para
+  economizar uma chamada). Spam se autofinancia:
+  claims zerados recusam sem registrar nada, cada
+  centavo depois do primeiro precisa de cerca de 5
+  centavos de fees de swap (cerca de US$ 100 de
+  nocional a 5 bp), e a cadência honesta registra no
+  máximo 350 entradas/ano no cenário base. Limites
+  honestos: o dever sem pagamento é política de
+  produção, não garantia de código -- se nenhum
+  keeper rodar, a fatia espera, divulgada e
+  reivindicável por qualquer um; com TVL pequeno e
+  custo de transação alto, a varredura por idade
+  estica ou o LP se autosserve; quem autoriza o
+  `draw_in_kind`, o gatilho dos claims da metade sem
+  destinação e a autorização/cadência de todo claim
+  atribuído continuam em aberto; reabertura na revisão
+  gate-2 da seção 8 (TVL de US$ 250k / seis meses) com
+  custo de transação, latência do claim, uso do draw
+  e crescimento do journal medidos. Restante: rolagens
+  on-chain do WP6 no vencimento de 2026-12-22,
+  autenticação da identidade do keeper e autorização
+  da cadência do claim do keeper. 8 novos testes
+  (literais de fronteira do insurance_claim_policy às
+  taxas 3/2 e 1/3, fronteira de idade
+  2.591.999/2.592.000 segundos, recusas por entrada
+  malformada; fiação bound e composta julgada não
+  devida, devida por idade, julgar sem registrar nada,
+  claim abaixo do limiar ainda aplicando e creditando
+  em espécie, zero nunca devido) passam, a suíte
+  completa do protótipo passa (671 testes) e o
+  `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

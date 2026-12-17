@@ -523,15 +523,35 @@ travada stranded é decidida ou implicada).
 O que continua fatias nomeadas posteriores:
 um pagamento do protocolo só se um
 orçamento de protocolo não zero for decidido (a fatia é
-0% hoje, então não existe mecanismo de claim); e quem
-dispara o claim do seguro em produção (cadência e
-pagamento do keeper desse claim, não especificados; a
-cadência de recentragem está decidida na seção 11 do
-DECISIONS.md e quem paga aquele keeper na seção 14 --
-o LP, por um bucket pré-financiado recortado da fatia
-do LP das fees de swap, bounty só numa recentragem
-devida, com teto por evento, o excesso guardado como
-reserva de breaker); e autenticar a identidade do
+0% hoje, então não existe mecanismo de claim); (quem
+dispara o claim do seguro em produção agora está
+decidido, DECISIONS.md seção 16, conselho interno
+2026-12-16, 3-0 em quem/pagamento/cadência e 2-1 contra
+uma trava de enforcement, com dissenso do assento de
+risco: qualquer um, sem permissão e sem pagamento --
+sem bounty, sem recorte de fatia, quem chama continua
+não recebendo nada -- o dever em produção pegando
+carona no processo keeper de recentragem, verificado
+quando ele avalia uma recentragem e pelo menos uma vez
+ao dia, devido a 10.000 centavos quote de valor
+reivindicável à taxa do centro registrada ou a um
+acúmulo não reivindicado de 30 dias, julgado de forma
+consultiva pelo `insurance_claim_policy.py` via
+`insurance_claim_due` / `pool_insurance_claim_due` e
+sem travar nada, então um claim abaixo do limiar em
+qualquer idade, durante um breaker inclusive, continua
+aplicando, e quem executa um `draw_in_kind` reivindica
+antes se precisar; no cenário base a fatia acumula
+cerca de US$ 19,18/dia, o limiar liga a cada 5,2 dias
+para cerca de 70 claims/ano custando US$ 7-70/ano a
+US$ 0,10-1,00 por claim, o atraso não custa cobertura
+porque em espécie conta zero (seção 12), e spam se
+autofinancia -- claims zerados recusam sem registrar
+nada e cada centavo depois do primeiro precisa de
+cerca de 5 centavos de fees de swap; reabertura na
+revisão gate-2 da seção 8 com custo de transação,
+latência do claim, uso do draw e crescimento do
+journal medidos); e autenticar a identidade do
 keeper de recentragem agora registrada por
 recentragem e autorizar o claim desse keeper (a
 identidade é uma afirmação de quem chama,

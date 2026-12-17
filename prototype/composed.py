@@ -496,9 +496,13 @@
 # in_kind_counted_cents mirror the decided figures), the
 # protocol slice is 0%
 # decided with no claim mechanism, who triggers the
-# insurance claim in production (keeper cadence and
-# pay) is unspecified -- a separate open item from the
-# decided re-centring keeper pay -- the keeper
+# insurance claim in production is decided (section
+# 16: anyone, permissionlessly and unpaid, the duty
+# piggybacking on the re-centring keeper process at
+# the advisory cadence pool_insurance_claim_due()
+# judges -- 10,000 quote cents of claimable value at
+# the centre rate or a 30-day-old unclaimed accrual --
+# with no enforcement gate), the keeper
 # roll-fee remainder is
 # claimable out of accrual (claim_keeper_fees) into the
 # executing keeper's paid bucket when roll/step recorded
@@ -1544,6 +1548,29 @@ class ComposedKeeper:
             return self._pool_lp(
                 "reading pool insurance fee claims"
             ).insurance_claimable
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def pool_insurance_claim_due(
+            self, *, unclaimed_age_seconds=None):
+        """Whether a pool insurance claim is due under the
+        decided cadence (DECISIONS.md section 16), judged
+        by the bound pool, which derives the claimable
+        amounts and the booked centre rate itself
+        (bound_amm.py). Advisory only: it gates neither
+        claim_pool_insurance_fees nor anything else,
+        journals nothing, and mutates nothing; the
+        optional unclaimed-accrual age is a caller
+        assertion. The production duty piggybacks on the
+        re-centring keeper process, unpaid, and anyone
+        may trigger the claim at any time. No composed
+        pool, an unopened pool, or a malformed age raises
+        ComposedError."""
+        try:
+            return self._pool_lp(
+                "judging the pool insurance claim cadence"
+            ).insurance_claim_due(
+                unclaimed_age_seconds=unclaimed_age_seconds)
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 

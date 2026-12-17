@@ -183,11 +183,16 @@
 #   converting it into, or crediting it to, the
 #   sats-denominated per-currency fund in insurance.py
 #   is NOT designed -- the units differ and no price is
-#   invented here -- and remains a named later slice, as
-#   does who triggers the claim in production (keeper
-#   cadence and pay unspecified -- a separate open item;
-#   the re-centring keeper's pay is decided, section
-#   14, below). Conservation, per currency at all
+#   invented here -- and remains a named later slice.
+#   Who triggers the claim in production is decided
+#   (section 16): anyone, permissionlessly, unpaid -- the
+#   production duty piggybacks on the re-centring keeper
+#   process at the cadence insurance_claim_policy.py
+#   judges (10,000 quote cents of claimable value at the
+#   centre rate, or a 30-day-old unclaimed accrual), with
+#   no enforcement gate, so a claim below the threshold
+#   still applies here exactly as before. Conservation,
+#   per currency at all
 #   times: fee balance = unallocated recentre dust +
 #   insurance allocation - insurance paid + protocol
 #   allocation + LP allocation - keeper carve

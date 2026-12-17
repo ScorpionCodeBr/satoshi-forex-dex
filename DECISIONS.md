@@ -1733,3 +1733,233 @@ that presented flat rounds inside the interval now
 present hard-deviation rounds or wait out the
 interval, listed in the slice report. Emulation
 only: no token, no deployment, no real funds.
+
+## 16. Insurance-claim trigger: permissionless, unpaid,
+keeper piggyback cadence, no enforcement gate
+
+Decided 2026-12-16 by the internal council (risk,
+LP/fund economics, implementation/adversarial seats)
+under the delegated technical decision method of the
+same day. The question sections 8, 10, 11 and 14 left
+open: who triggers the pool insurance claim
+(`claim_insurance_fees` / `claim_pool_insurance_fees`)
+in production, at what cadence, and whether that
+trigger is paid. The caller receives nothing -- amount
+and destination are fixed by the 80/20/0 split, the
+payout is credited in kind to the insurance fund
+atomically in composed.py -- so the triggerer is
+unpaid today and no caller authorization exists.
+**Who, pay and cadence carried 3-0. Rejecting an
+enforcement gate carried 2-1**, dissent recorded
+below. Reversible by a later council with measurement,
+at the reopening gate below.
+
+**Decision.**
+
+1. **Who: anyone, permissionlessly, as today.** No
+   designated or authorized claimer is invented, and
+   the claim stays callable at any time, in any amount
+   outstanding above zero, during a breaker included
+   (it prices nothing; refusing would trap fund fees).
+   The production duty piggybacks on the re-centring
+   keeper process: the keeper that already monitors
+   the pool and is paid for its presence through the
+   section 14 bucket checks the cadence judge below
+   whenever it evaluates a re-centring, and at least
+   daily, and triggers the claim when due. Whoever
+   executes a `draw_in_kind` claims first if the
+   in-kind balance needs the outstanding slice; that
+   is a second call, not a coupled transition.
+2. **Pay: none.** No bounty, no carve from any slice,
+   the caller still receives nothing, and the 80/20/0
+   split and the section 14 carve/cap are unchanged.
+3. **Cadence: due at 10,000 quote cents of claimable
+   value at the booked centre rate, or when the oldest
+   unclaimed accrual is 30 days old, whichever first**
+   -- judged advisedly by the pure
+   `prototype/insurance_claim_policy.py`, wired as
+   `BoundAmm.insurance_claim_due()` and mirrored as
+   `ComposedKeeper.pool_insurance_claim_due()`. The
+   age is a caller assertion (the keeper's wall clock;
+   the journals record no claim timestamps and none
+   are added). Zero claimable is never due.
+4. **No enforcement gate.** A claim below the
+   threshold, at any age, still applies exactly as
+   before this section, journal shapes and replay
+   unchanged, so legacy journals load exactly as
+   before and a forged payout still fails replay
+   recomputation. The claim is likewise not made
+   atomic inside `recentre()` or a roll: the in-kind
+   credit lives in composed.py, a zero-outstanding
+   claim is common (and refuses whole), roll cadence
+   is per-vault maturity unrelated to pool fees, and
+   coupling would change recentre's journal shape and
+   failure semantics to save one call the keeper
+   process can simply make next.
+
+**Measurement.** Section 8/14 base scenario, reproduced
+in `simulate.py` with literal asserts: swap fees scale
+with TVL at US$ 35,000/yr per US$ 1M, so the insurance
+slice is US$ 70/yr at US$ 10k TVL (US$ 0.19/day, about
+7.4 cents per re-centring interval at 949/yr), US$
+1,750/yr at US$ 250k (US$ 4.79/day), US$ 7,000/yr at
+US$ 1M (US$ 19.18/day, US$ 7.38 per re-centring) and
+US$ 70,000/yr at US$ 10M (US$ 191.78/day). The US$ 100
+threshold binds every 5.2 days at base (70 claims/yr),
+every 20.9 days at US$ 250k (17.5/yr) and every 0.52
+days at US$ 10M (700/yr); at US$ 10k it would take 521
+days, so the 30-day age sweep binds there instead,
+moving about US$ 5.75 a month. Delay costs the fund
+nothing measurable: the in-kind cents count zero
+toward coverage and the 500 bps target and are never
+converted (section 12), so an unclaimed slice
+understates no coverage figure and delays no sats
+accumulation, and the outstanding amount is already
+disclosed by `insurance_claimable`; unclaimed cents
+sit in the pool fee balance, which withdraw and swaps
+cannot touch. The only delay cost is `draw_in_kind`
+availability, covered by claiming on demand first.
+Pay buys speed nobody needs: at the threshold cadence
+a US$ 0.10/1.00 per-claim cost is US$ 7/70 a year at
+base -- 0.10/1.00% of the insurance slice, 0.50/5.00%
+of the section 14 keeper bucket the piggybacking
+keeper already earns -- while a daily cadence costs
+US$ 36.50/365 and a per-recentring cadence US$
+94.90/949 (13.56% of the slice at US$ 1, the section
+14 wrong-way arithmetic again). Funding a bounty from
+the insurance slice would divert the fund's own
+in-kind cents to pay for moving them; funding it from
+the LP bucket would compete with the re-centring
+bounty the bucket is sized for (US$ 1.48 accrued per
+re-centring against a US$ 2 cap). At US$ 10k TVL the
+monthly age sweep costs US$ 1.20/12.00 a year against
+a US$ 70 slice and a US$ 14 bucket, so if transaction
+cost is at the high end the keeper stretches the age
+sweep or the LP self-serves -- the cadence is policy,
+not a gate, precisely because skipping it harms
+nothing. Spam is self-funded: zero-outstanding claims
+refuse whole and journal nothing, and after the first
+cent each further cent of insurance allocation needs
+5 cents of cumulative swap fees (allocation at
+cumulative fee 1/5/6/10/11 cents is 1/1/2/2/3 cents),
+about US$ 100 of swap notional at the 5 bp fee, with
+the caller paying its own transaction cost; worst-case
+journal growth is therefore proportional to
+fee-generating volume, and the honest threshold
+cadence journals at most 5 entries per composed claim
+(pool, bound mirror, composed, up to 2 in-kind
+credits), 350 entries/yr at base.
+
+**Votes.** 3-0 on who, pay and cadence; 2-1 against an
+enforcement gate.
+
+- **Risk.** Delay is not a solvency exposure: section
+  12 already counts the slice at zero, the fee balance
+  cannot leak to LPs or swaps, and the one real need
+  -- same-currency cents for a draw -- can claim on
+  demand, permissionlessly, during a breaker included.
+  Paying from the insurance slice is wrong-way money
+  for bookkeeping; paying from the LP bucket raids the
+  breaker reserve. Dissent on the gate, below.
+- **LP/fund economics.** The beneficiary of a prompt
+  claim is nobody in particular: coverage, target,
+  LP APR and the fund timeline are all unchanged by
+  claim timing, so there is no beneficiary to charge
+  as section 14 charged the LP. The threshold keeps
+  the swept amount two orders of magnitude above a
+  plausible per-claim cost at base (US$ 100 against
+  US$ 0.10-1.00), and the age backstop keeps a small
+  pool's cents from sitting in the pool indefinitely
+  without forcing daily dust claims (US$ 0.19/day at
+  US$ 10k) that would cost more than the slice.
+- **Implementation/adversarial.** An advisory judge
+  mirroring section 11 is the smallest correct
+  mechanism: no journal field, no replay change, no
+  legacy break, no identity invented, and the value
+  is judged exactly (Fraction at the booked centre,
+  boundary inclusive) from facts the pool itself
+  records. Atomic piggyback inside recentre couples
+  bound-layer booking to composed-layer crediting and
+  must special-case the common zero-outstanding
+  refusal inside a transition whose refusal semantics
+  section 15 just settled; policy piggyback gets the
+  same cadence with none of that. A gate would need a
+  new journal field to be re-judged on replay, and a
+  forged entry could simply present the legacy shape
+  without it -- cadence enforcement that forgery
+  bypasses by omission, bought with a trapped-draw
+  failure mode.
+
+**Dissent on the gate (risk seat, outvoted 2-1).**
+Refuse claims below a minimum claimable value (the
+threshold itself) in the bound/composed layer, so
+tiny-claim journal bloat is impossible rather than
+merely self-funded, with the age rule as the escape
+for small pools. The LP/fund-economics and
+implementation seats answered that the escape needs a
+judged age the journals do not record, that a
+draw-need escape asserted by the caller defeats the
+gate against exactly the griefer it targets, that a
+wind-down residual below the gate would strand
+forever, and that the measured bloat is bounded by
+fee volume the caller pays for -- a gate trades a
+bounded, self-funded cost for an unbounded
+availability failure.
+
+**Risks and honest limits.** The unpaid duty is
+production policy, not a code guarantee: if no keeper
+runs, the slice waits, disclosed and claimable by
+anyone, and only `draw_in_kind` availability is
+affected. The keeper bears the marginal transaction
+cost of about 70 claims/yr at base against its
+section 14 bucket; at small TVL and high transaction
+cost that cost can exceed the bucket, and the honest
+answer is a stretched age sweep or LP self-service,
+as in section 14. The age input is unauthenticated
+keeper assertion, advisory only. Who authorizes a
+`draw_in_kind` and what same-currency obligation it
+pays remain open, the same governance question as
+`draw` (section 12); the unallocated-half claims'
+trigger, and every attributed claim's authorization
+and cadence, likewise remain open -- this section
+decides the pool insurance claim only.
+
+**Reopening gate.** The section 8 gate-2 review
+(US$ 250k TVL / six months), with measured transaction
+cost per claim, realised claim latency against the
+threshold, `draw_in_kind` usage, and tiny-claim
+journal growth against the swap journal. Pay returns
+only if the unpaid duty demonstrably is not performed
+AND delay has acquired a measured cost (for example
+`draw_in_kind` becoming a production path with a
+deadline), with the funding slice named first; a gate
+returns only if tiny-claim bloat is measured material
+against the swap journal, with a replay-judgeable
+design that cannot trap a draw.
+
+**Implemented with the decision.**
+`prototype/insurance_claim_policy.py` (the pure judge:
+threshold 10,000 quote cents, max unclaimed age
+2,592,000 seconds, exact Fraction value floored for
+reporting, strict-int validation, reasons
+`threshold` / `max_age` / `not_due` / `zero`),
+`bound_amm.py` (`insurance_claim_due()` deriving
+claimable amounts and centre rate from the pool;
+header and claim docstring updated from unspecified
+to this decision), `composed.py`
+(`pool_insurance_claim_due()` mirror; header updated),
+`amm.py` (header updated; claim mechanics untouched),
+the measurement in `simulate.py` with literal asserts,
+and hand-computed tests (pure judge boundary literals
+at rates 3/2 and 1/3, age boundary at 2,591,999 /
+2,592,000 seconds, malformed-input refusals; bound
+and composed wiring with the fixture claimable judged
+not due, due by age, judging journaling nothing, the
+below-threshold claim still applying and crediting in
+kind, zero never due, unopened/no-pool refusal).
+Journal shapes are unchanged -- this is cadence
+policy, no new transition -- so legacy journals load
+exactly as before and forged payouts still fail
+replay. DECISIONS_PENDING and PHASE1_PLAN EN+PT
+synced. Emulation only: no token, no deployment, no
+real funds.

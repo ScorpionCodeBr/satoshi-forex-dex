@@ -229,8 +229,15 @@
 # conversion into sats is not designed),
 # while the protocol slice is 0% decided and has no
 # claim mechanism. Who triggers the insurance claim in
-# production (keeper cadence and pay) is unspecified --
-# a separate open item; the recentre cadence (section
+# production is decided (section 16): anyone,
+# permissionlessly and unpaid, the production duty
+# piggybacking on the re-centring keeper process;
+# insurance_claim_due() below is the advisory cadence
+# judge (insurance_claim_policy.py: 10,000 quote cents
+# of claimable value at the booked centre rate, or a
+# 30-day-old unclaimed accrual), gating nothing -- a
+# claim below the threshold, at any age, during a
+# breaker, still applies. The recentre cadence (section
 # 11) and who pays that keeper (section 14) are both
 # decided, and claim_recentre_keeper_fees here pays the
 # named keeper's whole claimable bounty bucket in kind,
@@ -333,6 +340,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import amm  # noqa: E402
 import booking  # noqa: E402
+import insurance_claim_policy  # noqa: E402
 import recentre_policy  # noqa: E402
 
 BOUND_AMM_VERSION = 1
@@ -926,6 +934,41 @@ class BoundAmm:
         return self._require_pool(
             "reading insurance fee claims").insurance_claimable
 
+    def insurance_claim_due(self, *,
+                            unclaimed_age_seconds=None):
+        """Whether an insurance claim is due under the
+        decided cadence (DECISIONS.md section 16), judged
+        by insurance_claim_policy.judge. Advisory only:
+        the production duty piggybacks on the re-centring
+        keeper process, unpaid, and this accessor journals
+        nothing and gates nothing -- claim_insurance_fees
+        below the threshold, at any age, during a breaker,
+        still applies exactly as before section 16, and
+        anyone may trigger it. The pool derives its own
+        inputs: the claimable amounts and the booked
+        centre rate. The caller supplies only what the
+        pool cannot know: optionally the age of the oldest
+        unclaimed accrual in seconds (the keeper's wall
+        clock; the journals record no claim timestamps),
+        a caller assertion, unauthenticated here. A
+        malformed age (non-int, bool, negative) raises
+        BoundAmmError and mutates and journals nothing, as
+        does an unopened pool. Returns the policy's
+        InsuranceClaimJudgement."""
+        pool = self._require_pool(
+            "judging the insurance claim cadence")
+        claimable = pool.insurance_claimable
+        centre_num, centre_den = pool.oracle_rate
+        try:
+            return insurance_claim_policy.judge(
+                claimable[self._base_currency],
+                claimable[self._quote_currency],
+                centre_num, centre_den,
+                unclaimed_age_seconds=unclaimed_age_seconds)
+        except insurance_claim_policy \
+                .InsuranceClaimPolicyError as exc:
+            raise BoundAmmError(str(exc)) from exc
+
     @property
     def recentre_keeper_carve_percent(self):
         """Genesis keeper carve term (amm.py, section
@@ -1289,7 +1332,12 @@ class BoundAmm:
         payout and the LP slice, protocol slice and
         recentre dust are untouched. The caller receives
         nothing -- the payout is to the insurance fund, so
-        no caller authorization is invented or needed.
+        no caller authorization is invented or needed, and
+        no bounty is paid (section 16: the production duty
+        piggybacks unpaid on the re-centring keeper
+        process; insurance_claim_due judges the cadence
+        advisedly and gates nothing, so a claim below the
+        threshold still applies).
         Composed.py credits the payout to the insurance.py
         in-kind cents ledger (conversion into sats is not
         designed; header). Returns a

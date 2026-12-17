@@ -2272,3 +2272,123 @@ if __name__ == "__main__":
     print("  Decided (section 14): LP pays via the "
           "pre-funded bucket; insurance slice, protocol "
           "reopen and unpaid cross-subsidy rejected.")
+
+    # ================================================================
+    # Insurance-claim trigger: cadence and pay
+    # (DECISIONS.md section 16)
+    # The pool's insurance slice (20% of swap fees) is
+    # claimed in kind, caller receiving nothing. Council
+    # base scenario as section 14: TVL US$ 1,000,000,
+    # swap fees US$ 35,000/yr scaling with TVL, insurance
+    # slice US$ 7,000/yr. Accrual speed by TVL, days for
+    # the slice to reach the decided 10,000 quote-cent
+    # (US$ 100) claim threshold, claims/yr at that
+    # threshold, and the 30-day age-backstop accrual.
+    # Delay cost is zero in coverage terms: in-kind cents
+    # count zero toward coverage/target and are never
+    # converted (section 12), and the outstanding amount
+    # is disclosed by insurance_claimable; the only cost
+    # is draw_in_kind availability, covered by claiming
+    # on demand (permissionless, never breaker-gated).
+    # Pay scenarios price a dedicated trigger at
+    # US$ 0.10/1.00 per claim under daily, per-recentring
+    # (949/yr) and threshold (70/yr at base) cadences
+    # against the insurance slice and the section 14
+    # keeper bucket (US$ 1,400/yr at base). Spam: after
+    # the first cent, each further cent of insurance
+    # allocation needs 5 cents of cumulative swap fees
+    # (allocation = fee - floor(80% of fee): 1 cent at
+    # fee 1, 2 cents at fee 6), about US$ 100 of swap
+    # notional at the 5 bp fee, and zero-outstanding
+    # claims refuse whole journaling nothing. A composed
+    # claim journals at most 5 entries (pool, bound
+    # mirror, composed, up to 2 in-kind credits), so the
+    # honest threshold cadence at base is 350 entries/yr.
+    # All figures are exact from those inputs; the
+    # asserts are hand-computed literals.
+    # ================================================================
+    print("\n== Insurance-claim trigger "
+          "(DECISIONS.md section 16) ==")
+    ic_rows = {}
+    for ic_tvl in (10_000, 250_000, 1_000_000, 10_000_000):
+        ic_fees = 35_000 * ic_tvl // 1_000_000
+        ic_insurance = ic_fees * 20 // 100
+        ic_per_day = ic_insurance / 365
+        ic_days_to_threshold = 100 / ic_per_day
+        ic_claims_per_year = ic_insurance / 100
+        ic_30d = ic_insurance * 30 / 365
+        ic_rows[ic_tvl] = (
+            ic_fees, ic_insurance, round(ic_per_day, 2),
+            round(ic_days_to_threshold, 2),
+            ic_claims_per_year, round(ic_30d, 2))
+        print(f"  TVL ${ic_tvl:,}: fees ${ic_fees:,}/yr, "
+              f"insurance ${ic_insurance:,}/yr = "
+              f"${ic_per_day:.2f}/day; US$100 threshold in "
+              f"{ic_days_to_threshold:.2f} days "
+              f"({ic_claims_per_year:.1f} claims/yr); "
+              f"30-day accrual ${ic_30d:.2f}")
+    assert ic_rows == {
+        10_000: (350, 70, 0.19, 521.43, 0.7, 5.75),
+        250_000: (8_750, 1_750, 4.79, 20.86, 17.5, 143.84),
+        1_000_000: (35_000, 7_000, 19.18, 5.21, 70.0,
+                    575.34),
+        10_000_000: (350_000, 70_000, 191.78, 0.52, 700.0,
+                     5_753.42)}
+    ic_pay = {}
+    for ic_cadence, ic_n in (("daily", 365),
+                             ("per recentre", 949),
+                             ("threshold", 70)):
+        for ic_cost in (0.10, 1.00):
+            ic_annual = ic_n * ic_cost
+            ic_pay[(ic_cadence, ic_cost)] = ic_annual
+            print(f"  pay {ic_cadence} ({ic_n}/yr) at "
+                  f"${ic_cost:.2f}/claim = "
+                  f"${ic_annual:,.2f}/yr = "
+                  f"{ic_annual / 7_000 * 100:.2f}% of the "
+                  f"insurance slice, "
+                  f"{ic_annual / 1_400 * 100:.2f}% of the "
+                  "keeper bucket")
+    assert ic_pay == {("daily", 0.10): 36.50,
+                      ("daily", 1.00): 365.00,
+                      ("per recentre", 0.10): 94.90,
+                      ("per recentre", 1.00): 949.00,
+                      ("threshold", 0.10): 7.00,
+                      ("threshold", 1.00): 70.00}
+    assert round(ic_pay[("threshold", 1.00)] / 7_000 * 100,
+                 2) == 1.00
+    assert round(ic_pay[("threshold", 1.00)] / 1_400 * 100,
+                 2) == 5.00
+    # Small pool: the 30-day age sweep is 12 claims/yr
+    # against a US$ 70 slice and a US$ 14 bucket.
+    ic_small = {cost: round(12 * cost, 2)
+                for cost in (0.10, 1.00)}
+    print(f"  US$ 10k TVL monthly age sweep: "
+          f"${ic_small[0.10]:.2f}/yr at $0.10/claim "
+          f"({ic_small[0.10] / 70 * 100:.1f}% of slice, "
+          f"{ic_small[0.10] / 14 * 100:.1f}% of bucket); "
+          f"${ic_small[1.00]:.2f}/yr at $1.00 "
+          f"({ic_small[1.00] / 70 * 100:.1f}% of slice, "
+          f"{ic_small[1.00] / 14 * 100:.1f}% of bucket) "
+          "-- policy cadence, stretchable, delay is free")
+    assert ic_small == {0.10: 1.20, 1.00: 12.00}
+    assert round(ic_small[1.00] / 14 * 100, 1) == 85.7
+    # Spam cost and honest journal growth.
+    ic_alloc = {fee: fee - fee * 80 // 100
+                for fee in (1, 5, 6, 10, 11)}
+    print(f"  insurance allocation at cumulative fee "
+          f"1/5/6/10/11 cents: "
+          f"{[ic_alloc[f] for f in (1, 5, 6, 10, 11)]} "
+          "-- each cent after the first needs 5 cents of "
+          "fees, about $100 notional at 5 bp; zero claims "
+          "refuse journaling nothing")
+    assert ic_alloc == {1: 1, 5: 1, 6: 2, 10: 2, 11: 3}
+    ic_entries = 70 * 5
+    print(f"  honest cadence journal growth at base: "
+          f"70 claims x at most 5 entries = {ic_entries} "
+          "entries/yr")
+    assert ic_entries == 350
+    print("  Decided (section 16): permissionless, "
+          "unpaid, duty piggybacks on the re-centring "
+          "keeper; due at US$100 claimable value or "
+          "30-day-old accrual; no enforcement gate, "
+          "breaker never gates.")
