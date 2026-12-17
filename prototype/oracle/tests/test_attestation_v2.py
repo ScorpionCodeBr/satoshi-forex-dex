@@ -57,9 +57,13 @@ def amm_selection(stress=False, breaker=False):
 
 
 def build(sel=None, tier="normal", **overrides):
+    sel = sel if sel is not None else selection()
     kwargs = dict(
-        selection=sel if sel is not None else selection(),
-        twap_end=NOW,
+        selection=sel,
+        # A selection that carries bounds signs its own end
+        # (NOW is off the amm_rate minute grid); the hourly
+        # selection carries none and keeps NOW.
+        twap_end=getattr(sel, "twap_end", NOW),
         btc_usd_spot_prices={"coinbase": 90_010.0, "kraken": 89_990.0,
                              "bitstamp": 90_000.0},
         btc_eur_spot_prices={"coinbase": 83_340.0, "kraken": 83_330.0,
@@ -302,6 +306,90 @@ class RoundIntegrityTest(unittest.TestCase):
             rnd, TIER_PUBKEYS, purpose="settlement", stress_fired=1,
             breaker_active=False, now=NOW)
         self.assertFalse(verdict.ok)
+
+
+class TwapEndBoundsTest(unittest.TestCase):
+    """The signed window must be the window the price was
+    computed over. An amm_rate selection carries its validated
+    bounds (stress_twap.AmmRateSelection), so the builder must
+    refuse to sign that price under any other twap_end; and
+    twap_end itself is a strict epoch int, never coerced."""
+
+    def test_amm_price_cannot_be_signed_under_another_window(self):
+        sel = amm_selection()
+        for forged in (sel.twap_end - 300, NOW, sel.twap_end + 60):
+            # NOW is 20s past the minute grid, so it is not the
+            # selection's end either -- the old builder signed
+            # exactly this mismatch in this file's fixtures.
+            self.assertNotEqual(forged, sel.twap_end)
+            rnd, halts = build(sel, twap_end=forged)
+            self.assertIsNone(rnd, forged)
+            self.assertTrue(any("twap_end" in h for h in halts), halts)
+
+    def test_matching_amm_bounds_build_and_validate(self):
+        sel = amm_selection()
+        rnd, halts = build(sel, twap_end=sel.twap_end)
+        self.assertEqual(halts, [])
+        self.assertEqual((rnd["twap_start"], rnd["twap_end"]),
+                         (sel.twap_start, sel.twap_end))
+        verdict = validate(oracle.sign_round(rnd, TIER_SECRETS["normal"]),
+                           purpose="amm_rate")
+        self.assertTrue(verdict.ok, verdict.failures)
+
+    def test_carried_bounds_that_do_not_span_the_window_halt(self):
+        # A duck-typed selection whose bounds span 299s under a
+        # 300s label is not signed just because its end matches.
+        from types import SimpleNamespace
+        sel = amm_selection()
+        forged = SimpleNamespace(
+            attested_price_cents=sel.attested_price_cents,
+            window_seconds=300, twap_start=sel.twap_end - 299,
+            twap_end=sel.twap_end)
+        rnd, halts = build(forged, twap_end=sel.twap_end)
+        self.assertIsNone(rnd)
+        self.assertTrue(any("twap" in h for h in halts), halts)
+
+    def test_twap_end_is_a_strict_int_never_coerced(self):
+        class Epoch(int):
+            pass
+        for bad in (True, float(NOW), NOW + 0.5, str(NOW), None,
+                    Epoch(NOW)):
+            for sel in (selection(), amm_selection()):
+                rnd, halts = build(sel, twap_end=bad)
+                self.assertIsNone(rnd, (bad, sel.window_seconds))
+                self.assertTrue(any("twap_end" in h for h in halts),
+                                (bad, halts))
+
+    def test_huge_twap_end_halts_without_crashing(self):
+        # 10**5000 exceeds the int-to-string digit limit; the
+        # halt message must stay bounded, not raise.
+        rnd, halts = build(twap_end=10 ** 5000)
+        self.assertIsNone(rnd)
+        self.assertTrue(halts)
+        self.assertTrue(all(len(h) < 300 for h in halts), halts)
+
+    def test_window_that_has_not_closed_halts(self):
+        # validate_round_v2 refuses twap_end in the future and
+        # signed_at before twap_end; the builder signs at now,
+        # so it must not produce that round in the first place.
+        rnd, halts = build(twap_end=NOW + 60)
+        self.assertIsNone(rnd)
+        self.assertTrue(any("future" in h or "closed" in h
+                            for h in halts), halts)
+        rnd, halts = build(twap_end=NOW)
+        self.assertEqual(halts, [])
+
+    def test_stress_selection_without_bounds_still_builds(self):
+        # Honest limit: StressTwapSelection carries no bounds, so
+        # the builder can only judge twap_end's type and that the
+        # window has closed -- which hour the hourly price came
+        # from stays the caller's responsibility.
+        sel = selection(stress=True)
+        self.assertFalse(hasattr(sel, "twap_end"))
+        rnd, halts = build(sel, twap_end=NOW)
+        self.assertEqual(halts, [])
+        self.assertEqual((rnd["twap_start"], rnd["twap_end"]),
+                         (NOW - 900, NOW))
 
 
 if __name__ == "__main__":

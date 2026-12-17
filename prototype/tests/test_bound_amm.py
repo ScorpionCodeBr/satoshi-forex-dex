@@ -82,6 +82,18 @@ def signed(sel=None, tier="normal", **overrides):
         ecb_date="2026-12-10", threshold_tier=tier,
         oracle_set_id=ORACLE_SET_ID, now=NOW)
     kwargs.update(overrides)
+    sel = kwargs["selection"]
+    if hasattr(sel, "twap_end") \
+            and kwargs["twap_end"] != sel.twap_end:
+        # A time-shifted amm_rate fixture is a real 300s
+        # selector window ending at the requested minute (same
+        # flat price); the builder refuses an amm_rate price
+        # signed under any window but its own.
+        end = kwargs["twap_end"] - (kwargs["twap_end"] % 60)
+        sel = stress_twap.select_amm_rate(
+            [(end - 300 + 60 * i, sel.attested_price_cents)
+             for i in range(6)])
+        kwargs.update(selection=sel, twap_end=sel.twap_end)
     rnd, halts = attestation_v2.build_round_v2(**kwargs)
     assert not halts, halts
     return oracle.sign_round(rnd, TIER_SECRETS[tier])
@@ -513,8 +525,12 @@ class BreakerPauseTest(unittest.TestCase):
         pool = opened()
         self.stress_recentre(pool)
         # Derived breaker covers [trigger, trigger+3600);
-        # the stress centre is trusted inside it.
-        edge = NOW + bound_amm.BREAKER_CENTRE_MAX_AGE_SECONDS
+        # the stress centre is trusted inside it. The trigger
+        # is the later signed TWAP end -- the genesis amm_rate
+        # window's own grid end, NOW floored to the minute,
+        # not the booking time NOW.
+        edge = (NOW - NOW % 60
+                + bound_amm.BREAKER_CENTRE_MAX_AGE_SECONDS)
         self.assertTrue(pool.centre_trusted(
             breaker_active=True, now=edge - 1))
         # Claiming the breaker still on at/after its end

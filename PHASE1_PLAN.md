@@ -6596,9 +6596,10 @@ second-operator runbook repetition. Current counts, measured
 of their day, not current totals): `scripts/audit_currency_math.py`
 167 checks, 0 failures (run, exit 0); `simulate.py` exit 0 (run);
 Python test discovery from the repo root counts 935 tests in
-`prototype/tests` and 431 tests in `prototype/oracle/tests` (both run
-in full 2026-12-17 after the loop-branch integration: 935 OK with
-24 skipped, 431 OK); the Rust crate carries 113 `#[test]`
+`prototype/tests` and 438 tests in `prototype/oracle/tests` (both run
+in full 2026-12-17 after the loop-branch integration at 935 OK with
+24 skipped and 431 OK; 7 TWAP-bounds tests were added after that run
+and passed with the affected suites, no full re-run claimed here); the Rust crate carries 113 `#[test]`
 functions (counted in source; `cargo test --offline -- --list` did
 not finish compiling within 180 s in the counting environment, so
 no cargo run is claimed here). Nothing in this plan upgrades a

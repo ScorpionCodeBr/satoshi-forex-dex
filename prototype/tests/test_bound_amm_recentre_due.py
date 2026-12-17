@@ -110,6 +110,18 @@ def signed(sel=None, tier="normal", **overrides):
         ecb_date="2026-12-10", threshold_tier=tier,
         oracle_set_id=ORACLE_SET_ID, now=NOW)
     kwargs.update(overrides)
+    sel = kwargs["selection"]
+    if hasattr(sel, "twap_end") \
+            and kwargs["twap_end"] != sel.twap_end:
+        # A time-shifted amm_rate fixture is a real 300s
+        # selector window ending at the requested minute (same
+        # flat price); the builder refuses an amm_rate price
+        # signed under any window but its own.
+        end = kwargs["twap_end"] - (kwargs["twap_end"] % 60)
+        sel = stress_twap.select_amm_rate(
+            [(end - 300 + 60 * i, sel.attested_price_cents)
+             for i in range(6)])
+        kwargs.update(selection=sel, twap_end=sel.twap_end)
     rnd, halts = attestation_v2.build_round_v2(**kwargs)
     assert not halts, halts
     return oracle.sign_round(rnd, TIER_SECRETS[tier])
@@ -241,19 +253,24 @@ class RecentreDueTest(unittest.TestCase):
 
     def test_breaker_hold_then_refresh_at_one_hour(self):
         pool = breaker_booked()
-        for age in (600, HOUR - 1):
+        # The derived trigger is the genesis amm_rate window's
+        # own grid end (NOW floored to the minute), so the
+        # breaker clears this many seconds after the booking.
+        clears = HOUR - NOW % 60
+        for age in (600, clears - 1):
             j = self.judge(pool, STRESS_CENTRE, age=age,
                            breaker_active=True)
             self.assertFalse(j.due, age)
             self.assertEqual(j.reason, "breaker_hold")
-        # At exactly 1 hour the derived breaker itself has
-        # cleared ([trigger, trigger+3600)); a quiet centre
-        # is simply not due. Claiming it still on refuses.
-        j = self.judge(pool, STRESS_CENTRE, age=HOUR)
+        # At exactly 1 hour after the trigger the derived
+        # breaker itself has cleared ([trigger, trigger+3600));
+        # a quiet centre is simply not due. Claiming it still
+        # on refuses.
+        j = self.judge(pool, STRESS_CENTRE, age=clears)
         self.assertFalse(j.due)
         self.assertEqual(j.reason, "not_due")
         with self.assertRaises(bound_amm.BoundAmmError):
-            self.judge(pool, STRESS_CENTRE, age=HOUR,
+            self.judge(pool, STRESS_CENTRE, age=clears,
                        breaker_active=True)
 
     def test_malformed_input_refuses_whole(self):

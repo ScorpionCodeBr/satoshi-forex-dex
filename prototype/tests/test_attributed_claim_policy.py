@@ -101,6 +101,9 @@ def signed(price_cents=BASE, tier="normal", twap_end=NOW,
         end = twap_end - (twap_end % 60)
         selection = stress_twap.select_amm_rate(
             [(end - 300 + 60 * i, price) for i in range(6)])
+        # Sign the selection's own window: the builder refuses
+        # an amm_rate price under any other twap_end.
+        twap_end = selection.twap_end
     kwargs = dict(
         selection=selection, twap_end=twap_end,
         btc_usd_spot_prices={"coinbase": 90_010.0,

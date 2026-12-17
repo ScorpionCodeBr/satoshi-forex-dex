@@ -72,6 +72,9 @@ def signed(btc_cents=P0_CENTS, eur_usd=1.08, tier="normal",
         end = twap_end - (twap_end % 60)
         selection = stress_twap.select_amm_rate(
             [(end - 300 + 60 * i, price) for i in range(6)])
+        # Sign the selection's own window: the builder refuses
+        # an amm_rate price under any other twap_end.
+        twap_end = selection.twap_end
     btc_eur = (btc_cents / 100) / eur_usd
     ecb_date = (datetime.datetime.fromtimestamp(
         now, datetime.timezone.utc).date()

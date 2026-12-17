@@ -147,6 +147,15 @@ ROUND_V2_FIELDS_BRL = ROUND_V2_FIELDS | {"brl_leg"}
 _ORACLE_SET_ID_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _show_int(value):
+    """Bounded rendering of a strict int (stress_twap's shape):
+    a huge epoch must halt, not trip the int-to-string digit
+    limit while its halt message is being built."""
+    if value.bit_length() > 256:
+        return f"<int with {value.bit_length()} bits>"
+    return str(value)
+
+
 @dataclass(frozen=True)
 class Verdict:
     """Policy verdict for one v2 round.
@@ -178,7 +187,20 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
     carrying the 300s window (stress_twap.select_amm_rate): its
     attested price and window are taken as signed facts, so the
     builder cannot pair a window label with another window's
-    price. Which window a purpose requires is the validator's
+    price. When the selection carries its own bounds (the
+    amm_rate selection does, validated in stress_twap), the
+    caller-supplied ``twap_end`` must be that selection's end,
+    so its price cannot be signed as if it covered a different
+    window either; ``twap_end`` is a strict epoch int, never
+    coerced, and a window that has not closed by ``now`` halts
+    (validate_round_v2 refuses a future twap_end and a
+    signed_at before it, and this builder signs at ``now``).
+    Honest limit: StressTwapSelection carries no bounds, so for
+    the 3600s/900s selections only the type and the closed
+    window are judged here -- which hour the hourly price came
+    from stays the caller's responsibility, and freshness stays
+    the validator's booking-time rule, not mirrored here.
+    Which window a purpose requires is the validator's
     rule, judged at booking; the builder only refuses a window
     no purpose uses. Returns (round, halt_reasons) like
     oracle.build_round:
@@ -200,6 +222,35 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
         halts.append(f"selection window {window!r} is not "
                      f"{NORMAL_WINDOW_SECONDS}, {STRESS_WINDOW_SECONDS} "
                      f"or {AMM_RATE_WINDOW_SECONDS}")
+    # The signed bounds are confronted with the selection's own,
+    # never taken on the caller's word alone: int(twap_end) used
+    # to coerce bool/float/str and to sign an amm_rate price
+    # under any window the caller named.
+    if type(twap_end) is not int:
+        halts.append("twap_end must be a strict int (epoch seconds), "
+                     f"got {type(twap_end).__name__}")
+    else:
+        if twap_end > now:
+            halts.append(f"twap_end {_show_int(twap_end)} is in the "
+                         "future (the window has not closed)")
+        sel_start = getattr(selection, "twap_start", None)
+        sel_end = getattr(selection, "twap_end", None)
+        if sel_start is not None or sel_end is not None:
+            if type(sel_start) is not int or type(sel_end) is not int:
+                halts.append("selection twap bounds are not strict "
+                             "ints")
+            elif isinstance(window, int) \
+                    and sel_end - sel_start != window:
+                halts.append(
+                    f"selection twap bounds span "
+                    f"{_show_int(sel_end - sel_start)}s, not its "
+                    f"{window}s window")
+            elif twap_end != sel_end:
+                halts.append(
+                    f"twap_end {_show_int(twap_end)} is not the "
+                    f"selection's own twap_end {_show_int(sel_end)}; "
+                    "its price was computed over that window, not "
+                    "this one")
     if len(btc_usd_spot_prices) < MIN_BTC_SOURCES:
         halts.append(f"btc_usd spot: {len(btc_usd_spot_prices)} sources, "
                      f"need {MIN_BTC_SOURCES}")
@@ -240,8 +291,8 @@ def build_round_v2(*, selection, twap_end, btc_usd_spot_prices,
         "signed_at": now,
         "btc_usd_twap_cents": btc_usd_cents,
         "twap_window_seconds": window,
-        "twap_start": int(twap_end) - window,
-        "twap_end": int(twap_end),
+        "twap_start": twap_end - window,
+        "twap_end": twap_end,
         "eur_usd_micro": eur_usd_micro,
         "btc_eur_derived_cents": derived_btc_eur_cents(
             btc_usd_cents, eur_usd_micro),

@@ -81,6 +81,18 @@ def signed(sel=None, tier="normal", **overrides):
         ecb_date="2026-12-10", threshold_tier=tier,
         oracle_set_id=ORACLE_SET_ID, now=NOW)
     kwargs.update(overrides)
+    sel = kwargs["selection"]
+    if hasattr(sel, "twap_end") \
+            and kwargs["twap_end"] != sel.twap_end:
+        # A time-shifted amm_rate fixture is a real 300s
+        # selector window ending at the requested minute (same
+        # flat price); the builder refuses an amm_rate price
+        # signed under any window but its own.
+        end = kwargs["twap_end"] - (kwargs["twap_end"] % 60)
+        sel = stress_twap.select_amm_rate(
+            [(end - 300 + 60 * i, sel.attested_price_cents)
+             for i in range(6)])
+        kwargs.update(selection=sel, twap_end=sel.twap_end)
     rnd, halts = attestation_v2.build_round_v2(**kwargs)
     assert not halts, halts
     return oracle.sign_round(rnd, TIER_SECRETS[tier])

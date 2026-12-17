@@ -233,6 +233,18 @@ def signed(sel=None, tier="normal", **overrides):
         ecb_date="2026-12-10", threshold_tier=tier,
         oracle_set_id=ORACLE_SET_ID, now=NOW)
     kwargs.update(overrides)
+    sel = kwargs["selection"]
+    if hasattr(sel, "twap_end") \
+            and kwargs["twap_end"] != sel.twap_end:
+        # A time-shifted amm_rate fixture is a real 300s
+        # selector window ending at the requested minute (same
+        # flat price); the builder refuses an amm_rate price
+        # signed under any window but its own.
+        end = kwargs["twap_end"] - (kwargs["twap_end"] % 60)
+        sel = stress_twap.select_amm_rate(
+            [(end - 300 + 60 * i, sel.attested_price_cents)
+             for i in range(6)])
+        kwargs.update(selection=sel, twap_end=sel.twap_end)
     rnd, halts = attestation_v2.build_round_v2(**kwargs)
     assert not halts, halts
     return oracle.sign_round(rnd, TIER_SECRETS[tier])
@@ -1088,8 +1100,13 @@ def check_breaker_gate(r):
             and result.entry["breaker_active"] is True,
             f"{result.entry}")
     booked_at = NOW + 3_600
+    # The derived trigger is the stress round's own amm_rate
+    # grid end (booked_at floored to the minute), so the
+    # breaker clears this many seconds after the booking --
+    # its hour runs from the trigger, not the booking time.
+    clears = SPEC_BREAKER_CENTRE_MAX_AGE - booked_at % 60
     for age in range(0, 2 * SPEC_BREAKER_CENTRE_MAX_AGE + 1):
-        if age < SPEC_BREAKER_CENTRE_MAX_AGE:
+        if age < clears:
             trusted = pool.centre_trusted(
                 breaker_active=True, now=booked_at + age)
             r.check("breaker_trust_window", trusted is True,
@@ -1108,22 +1125,22 @@ def check_breaker_gate(r):
     # the context is journaled.
     quoted = pool.quote("base_to_quote", 1_000,
                         breaker_active=True,
-                        now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE - 1)
+                        now=booked_at + clears - 1)
     r.check("breaker_quote_resumed", quoted.net_out_cents > 0,
             f"{quoted}")
     swapped = pool.swap("base_to_quote", 1_000,
                         breaker_active=True,
-                        now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE - 1)
+                        now=booked_at + clears - 1)
     r.check("breaker_swap_journaled_context",
             swapped.entry["breaker_active"] is True
             and swapped.entry["now"]
-            == booked_at + SPEC_BREAKER_CENTRE_MAX_AGE - 1,
+            == booked_at + clears - 1,
             f"{swapped.entry}")
     expect_raise(
         r, "breaker_centre_expired",
         lambda: pool.swap(
             "base_to_quote", 1_000, breaker_active=True,
-            now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE + 1),
+            now=booked_at + clears + 1),
         pool)
     # A centre booked in an earlier breaker does not carry
     # into a later one (age alone decides), and once the
@@ -1131,10 +1148,10 @@ def check_breaker_gate(r):
     r.check("breaker_clears_resumes",
             pool.centre_trusted(
                 breaker_active=False,
-                now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE) is True
+                now=booked_at + clears) is True
             and pool.quote(
                 "base_to_quote", 1_000,
-                now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE)
+                now=booked_at + clears)
             .net_out_cents > 0,
             "calm trading did not resume")
     # breaker_hold: refreshing a fresh stress centre with a
