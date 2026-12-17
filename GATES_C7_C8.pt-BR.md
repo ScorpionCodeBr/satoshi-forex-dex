@@ -93,8 +93,16 @@ da régua em silêncio, README imprimindo o número pretendido como recibo.
    US$ 1, o pior desvio é **50,4 pb no 2x e 83,0 pb na 1.5x**, não os
    40/79 pb de uma varredura de 10 em 10 pb (correção datada na régua);
    o dedutível de 50 pb do fundo, descrito como absorvendo o ruído da
-   grade de CETs, não absorve 83,0 pb. A questão do dedutível está por
-   decidir.
+   grade de CETs, não absorve 83,0 pb. **Decidido em 2026-12-17
+   (DECISIONS 39, `docs/grid-deductible-council.pt-BR.md`), ainda não
+   ligado:** o dedutível é só primeira perda do gap e nunca encontra o
+   desvio dentro da banda (erro de categoria na redação da DECISIONS
+   19); a grade v2 de razão constante, os mesmos 301 CETs, medida em
+   emulação com pior exato de 23,2/30,0 pb, está adotada. Este resto só
+   fecha quando a fatia v2 nomeada (termos versionados,
+   Python/oráculo/Rust/limiar/WP5, vetores, regtest perto do piso 1.5x)
+   pousar; tolerância interina de 50,4/83,0 pb, bilateral, o fundo não
+   cobre.
 5. **Buracos de ligação nomeados na DECISIONS 37:** a conclusão do
    driver WP5 não está ligada às caudas (ela queima o nonce do oráculo
    antes do cross-check em Rust; a ordem tem de inverter); a retaguarda

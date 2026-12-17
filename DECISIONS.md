@@ -3896,3 +3896,47 @@ settles at the clamp at maturity instead of the refund. The
 insurance fund, protocol fees and the cap still have no L1
 carrier between bilateral strangers; adoption, live liquidity and
 real peg stability remain post-v1.0 limits.
+
+## 39. Grid deviation is not the deductible's job: geometric grid v2 adopted, 50 bp gap first loss stands (C8 remainder 4)
+
+Decided by the internal council 2026-12-17, criteria fixed before
+counting and every option counted with who pays per line:
+`docs/grid-deductible-council.md` (Portuguese pair alongside),
+`scripts/council_grid_deductible.py`, regression
+`tests/test_grid_deductible_council.py`. Offline, labelled emulation
+and declared scenarios; no real funds, mainnet or token.
+
+**Category error corrected.** The 50 bp deductible acts only below
+the floor, where tail 301 pays the whole vault and no grid CET is
+chosen; the grid deviation (wired, every US$ 1: worst -50.4 bp at
+2x, +83.0 bp at 1.5x, signed means -0.43/-0.00 bp) occurs only in
+band, a bilateral holder/provider transfer the fund never sees.
+Section 19's "absorbs grid noise" is superseded; its 50 bp
+first-loss rule stands unchanged.
+
+**Decision.** Per-class or measured-plus-cap deductibles rejected
+(the holder pays more in the crash, the in-band worst unchanged);
+finer linear rejected (501 CETs at 1.5x, +66% weekly pre-signing,
+worst still at the floor); holder-favourable rounding rejected
+(about 1,342/1,492 bp/year systematic against a 240 bp/year provider
+funding share); fund reimbursement rejected (one-way option, about
+333/370 bp/year against 60 bp/year of fund share, and no L1 carrier,
+section 35). Adopted: **constant-ratio grid v2, same 301 grid CETs
+plus tails**, peg and endpoints exact, 150/150 (2x) and 184/116
+(1.5x) intervals below/above the peg, prices pinned in ppm of P0
+with hashes locked by test, exact-midpoint selection (the wired 2x
+50.4 against an exact 50.0 is legacy double rounding). Measured in
+emulation: exact worst **23.2 bp (2x) / 30.0 bp (1.5x)**, means
++0.02/+0.04 bp, zero extra CETs, CPU, bytes or trust; mean absolute
+deviation honestly unchanged (11.55/14.93 bp). The cohort table was
+already geometric (201/200); the per-vault grid was the outlier.
+
+**Open, named.** Decided, not wired, so C8 remainder 4 does not
+close: versioned grid terms/id (legacy vaults settle v1), pinned
+table and selector in Python lifecycle, oracle announcements, Rust
+CET, threshold and WP5, spec amendment, cross-language vectors, a
+regtest settlement near the 1.5x floor. Interim declared surface:
+in-band tolerance 50.4/83.0 bp, bilateral, the fund does not cover
+it. Reopening trigger: a wired v2 worst above 50 bp in any class,
+or a fund L1 carrier existing (remainder 3), which would make
+reimbursement priceable again.

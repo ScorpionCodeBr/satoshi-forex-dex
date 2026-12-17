@@ -91,7 +91,15 @@ intended number as a receipt.
    worst deviation is **50.4 bp at 2x and 83.0 bp at 1.5x**, not the
    40/79 bp a 10 bp sweep found (dated correction in the ruler); the
    fund's 50 bp deductible, described as absorbing CET-grid noise,
-   does not absorb 83.0 bp. The deductible question is undecided.
+   does not absorb 83.0 bp. **Decided 2026-12-17 (DECISIONS 39,
+   `docs/grid-deductible-council.md`), not yet wired:** the deductible
+   is gap-only first loss and never meets the in-band deviation (a
+   category error in DECISIONS 19's wording); constant-ratio grid v2,
+   same 301 CETs, measured in emulation at exact worst 23.2/30.0 bp,
+   is adopted. This remainder closes only when the named v2 slice
+   (versioned terms, Python/oracle/Rust/threshold/WP5, vectors,
+   regtest near the 1.5x floor) lands; interim tolerance 50.4/83.0 bp,
+   bilateral, the fund does not cover it.
 5. **Wiring gaps named in DECISIONS 37:** WP5 driver completion is
    not wired to tails (it burns the oracle nonce before the Rust
    cross-check; the order must reverse); the router backstop still
