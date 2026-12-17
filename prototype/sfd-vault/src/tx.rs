@@ -24,12 +24,28 @@
 //! for the key-path-only case (bitcoin/bips
 //! `bip-0341/wallet-test-vectors.json`, first entry).
 //!
-//! Fee rule (prototype decision, recorded for the plan): the CET pays
-//! the user exactly the §3.3 payout, and the miner fee comes out of
-//! the HP's share. The acceptance criterion is that the on-chain split
-//! matches `user = M / P1` within 1 satoshi, so the user's output must
-//! not carry the fee. With `fee_sats = 0` the CET reproduces the §3.3
-//! rows exactly.
+//! Fee rule (adversarial audit 2026-12-17, C1/P0-1): the miner fee
+//! comes out of the HP's share whenever that share covers the agreed
+//! fee plus the P2TR dust threshold, so the user is paid exactly the
+//! section 3.3 row there. When it does not -- at the floor step the HP
+//! share is 0 -- the HP output is omitted entirely and the CET is a
+//! single-output transaction to the user; the effective fee is
+//! `max(agreed fee, HP share)` (`cet_effective_fee_sats`), so the
+//! user pays only the shortfall `agreed fee - HP share`, at most the
+//! whole agreed fee (e.g. 200 sats on a 222,222-sat vault, 0.09% of
+//! 2C) in the worst case, and the user row is exact whenever the HP
+//! share covers the fee. This was chosen over an explicit
+//! `fee_reserve` funded at opening: a reserve changes the funding
+//! output away from `2C`, rippling through terms, funding PSBT
+//! shares, refund and roll splits and every receiving gate, and
+//! leaves the reserve-minus-fee remainder to allocate at every other
+//! step, all to save the user at most one agreed CET fee in the one
+//! state where the HP has already lost its whole collateral. The
+//! shortfall rule keeps `2C` exact, conserves satoshis exactly at
+//! every step, and makes every grid CET relayable when the agreed
+//! fee is positive. With `fee_sats = 0` a two-output CET still
+//! reproduces the section 3.3 rows exactly (and, carrying no fee,
+//! still refuses completion).
 //!
 //! Signet only. No mainnet transaction, no real BTC, no token.
 
@@ -1084,15 +1100,45 @@ pub fn payout_script_pubkey(party_pubkey: &[u8; 33]) -> Result<ScriptBuf, TxErro
     p2tr_script_pubkey(&internal)
 }
 
+/// The fee a CET actually carries for a payout row and the parties'
+/// agreed fee (audit C1/P0-1; see the module docs for why this rule
+/// and not a funded fee reserve).
+///
+/// If the HP share covers the agreed fee plus the P2TR dust
+/// threshold, the effective fee is the agreed fee and the CET has
+/// two outputs. Otherwise the HP output would be dust (or zero, at
+/// the floor), so it is omitted and the effective fee is
+/// `max(agreed fee, HP share)`: a dust HP share rides into the fee
+/// instead of to either party (the user row stays exact when the
+/// share covers the fee), and when the share cannot cover the fee
+/// the user pays only the shortfall, at most the whole agreed fee
+/// at step 0. Every builder, signer and verifier derives the fee
+/// through this one function, so the recorded `PresignedCet::fee_sats`
+/// is always the fee the transaction carries.
+pub fn cet_effective_fee_sats(payout: &CetPayout, agreed_fee_sats: u64) -> u64 {
+    if payout.hp_sats >= agreed_fee_sats.saturating_add(P2TR_DUST_SATS) {
+        agreed_fee_sats
+    } else {
+        agreed_fee_sats.max(payout.hp_sats)
+    }
+}
+
 /// Build one CET: spends the funding output and pays the settlement
-/// split — `user_sats` to the user, `hp_sats - fee_sats` to the HP.
-/// The fee comes out of the HP's share (see the module docs), so with
-/// `fee_sats = 0` the outputs reproduce the §3.3 rows exactly.
+/// split under the fee rule in `cet_effective_fee_sats` --
+/// `user_sats` to the user and `hp_sats - agreed fee` to the HP when
+/// the HP output is not dust, otherwise a single output of
+/// `2C - effective fee` to the user (the floor CET included: the
+/// user receives `2C - agreed fee`, never a zero-fee, zero-output
+/// transaction that cannot relay). Outputs plus the effective fee
+/// equal the funding value exactly. A fee (or vault) that would
+/// leave the user's own output below dust is refused rather than
+/// built non-relayable.
 ///
 /// The transaction is version 2, locktime 0, one input with final
 /// sequence (no relative locktime, no RBF signalling). It is unsigned:
 /// the witness is filled in by adapting the pre-signed adaptor
 /// signature once the oracle attests (see `sign_cet_tx_adaptor`).
+/// Tier grids use `cet_tx_with_locktime` instead (audit C2/P0-3).
 pub fn cet_tx(
     funding_outpoint: OutPoint,
     funding_txout: &TxOut,
@@ -1101,6 +1147,33 @@ pub fn cet_tx(
     hp_pubkey: &[u8; 33],
     fee_sats: u64,
 ) -> Result<Transaction, TxError> {
+    cet_tx_with_locktime(
+        funding_outpoint,
+        funding_txout,
+        payout,
+        user_pubkey,
+        hp_pubkey,
+        fee_sats,
+        0,
+    )
+}
+
+/// `cet_tx` with an absolute `nLockTime` (Unix timestamp, 0 for
+/// none). A non-zero locktime also switches the input sequence to
+/// `0xFFFFFFFE` (`ENABLE_LOCKTIME`): the final sequence would
+/// silently disable `nLockTime`, exactly as in `refund_tx`. The
+/// BIP-341 sighash commits to both fields, so a pre-signed CET
+/// cannot be re-timed after signing.
+#[allow(clippy::too_many_arguments)]
+pub fn cet_tx_with_locktime(
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    payout: &CetPayout,
+    user_pubkey: &[u8; 33],
+    hp_pubkey: &[u8; 33],
+    fee_sats: u64,
+    locktime: u32,
+) -> Result<Transaction, TxError> {
     let input_value = funding_txout.value.to_sat();
     if payout.user_sats + payout.hp_sats != input_value {
         return Err(TxError::InvalidTransaction(format!(
@@ -1108,31 +1181,44 @@ pub fn cet_tx(
             payout.user_sats, payout.hp_sats
         )));
     }
-    if fee_sats > payout.hp_sats {
+    let effective_fee = cet_effective_fee_sats(payout, fee_sats);
+    let two_outputs = payout.hp_sats >= fee_sats.saturating_add(P2TR_DUST_SATS);
+    let user_output = if two_outputs {
+        payout.user_sats
+    } else {
+        input_value.saturating_sub(effective_fee)
+    };
+    if user_output < P2TR_DUST_SATS {
         return Err(TxError::InvalidTransaction(format!(
-            "fee {fee_sats} exceeds the HP share {}",
-            payout.hp_sats
+            "agreed CET fee {fee_sats} leaves the user output {user_output} sats, \
+             below the {P2TR_DUST_SATS}-sat P2TR dust threshold; the fee is \
+             absurd for this vault or the vault is too small to settle"
         )));
+    }
+    let mut output = vec![TxOut {
+        value: Amount::from_sat(user_output),
+        script_pubkey: payout_script_pubkey(user_pubkey)?,
+    }];
+    if two_outputs {
+        output.push(TxOut {
+            value: Amount::from_sat(payout.hp_sats - fee_sats),
+            script_pubkey: payout_script_pubkey(hp_pubkey)?,
+        });
     }
     Ok(Transaction {
         version: Version(2),
-        lock_time: LockTime::ZERO,
+        lock_time: LockTime::from_consensus(locktime),
         input: vec![TxIn {
             previous_output: funding_outpoint,
             script_sig: ScriptBuf::new(),
-            sequence: Sequence::MAX,
+            sequence: if locktime == 0 {
+                Sequence::MAX
+            } else {
+                Sequence(0xFFFF_FFFE)
+            },
             witness: Default::default(),
         }],
-        output: vec![
-            TxOut {
-                value: Amount::from_sat(payout.user_sats),
-                script_pubkey: payout_script_pubkey(user_pubkey)?,
-            },
-            TxOut {
-                value: Amount::from_sat(payout.hp_sats - fee_sats),
-                script_pubkey: payout_script_pubkey(hp_pubkey)?,
-            },
-        ],
+        output,
     })
 }
 
@@ -1274,7 +1360,7 @@ pub fn sign_cet_tx_adaptor_point(
 
 /// One pre-signed CET: the unsigned transaction, its adaptor
 /// signature under that step's own oracle outcome point, and the
-/// fee actually taken from the HP share (see `presign_all_cets`).
+/// effective fee the transaction carries (see `cet_effective_fee_sats`).
 #[derive(Debug, Clone)]
 pub struct PresignedCet {
     pub payout: CetPayout,
@@ -1309,14 +1395,12 @@ pub struct PresignedCet {
 /// if the vault id also repeated, but fresh seeds are the rule
 /// regardless.
 ///
-/// Fee: `fee_sats` is taken from the HP share per CET, capped at
-/// that share — at the floor step the HP share is 0, so that CET
-/// carries no fee and, as built, a zero-value HP output. A
-/// zero-fee, dust-output settlement will not relay as-is; who
-/// pays at the floor (user share, CPFP from the user's output,
-/// or a fee-bump reserve) is a recorded open question for WP5,
-/// not silently decided here. The fee actually taken is recorded
-/// per CET in `PresignedCet::fee_sats`.
+/// Fee: the effective fee per CET is `cet_effective_fee_sats`
+/// (audit C1/P0-1): from the HP share where that share covers fee
+/// plus dust, otherwise a single-output CET to the user whose fee
+/// is `max(agreed fee, HP share)` -- at the floor the user pays
+/// the agreed fee and receives `2C - agreed fee`. The effective
+/// fee is recorded per CET in `PresignedCet::fee_sats`.
 #[allow(clippy::too_many_arguments)]
 pub fn presign_all_cets(
     user_sk: &SecretKey,
@@ -1356,7 +1440,7 @@ pub fn presign_all_cets(
         .ok_or_else(|| {
             TxError::InvalidKeys(format!("outcome point is infinity at step {}", payout.step))
         })?;
-        let fee = fee_sats.min(payout.hp_sats);
+        let fee = cet_effective_fee_sats(&payout, fee_sats);
         let (tx, adaptor_sig) = sign_cet_tx_adaptor_point(
             user_sk,
             hp_sk,
@@ -1428,8 +1512,8 @@ fn check_oracle_announcement_keys(
 /// fixed, and the only exit left for that outcome is the refund
 /// timelock. This re-derives everything from public inputs: the
 /// set must hold exactly the 301 grid steps in order, each payout
-/// must equal the grid row, each fee must equal `fee_sats` capped
-/// at the HP share, each adaptor point must equal that step's
+/// must equal the grid row, each fee must equal the effective fee for
+/// `fee_sats` under the dust/floor rule, each adaptor point must equal that step's
 /// oracle outcome point under the announced keys, each transaction
 /// must equal the rebuilt CET spending the agreed funding
 /// outpoint, the funding output must be this vault's Taproot
@@ -1487,11 +1571,11 @@ pub fn verify_presigned_cets(
                 expected_payout.hp_sats
             )));
         }
-        let expected_fee = fee_sats.min(expected_payout.hp_sats);
+        let expected_fee = cet_effective_fee_sats(&expected_payout, fee_sats);
         if cet.fee_sats != expected_fee {
             return Err(TxError::InvalidTransaction(format!(
                 "CET at step {step} records fee {} sats, expected {expected_fee} \
-                 (agreed fee capped at the HP share)",
+                 (effective fee under the dust/floor rule)",
                 cet.fee_sats
             )));
         }
@@ -1661,7 +1745,7 @@ pub const P2TR_DUST_SATS: u64 = 330;
 /// The CET is bound to the agreement before any witness is
 /// attached, mirroring `complete_signed_refund`: it must be this
 /// vault's grid row for its recorded step (payout re-derived from
-/// `terms`), carry the agreed fee capped at the HP share, be
+/// `terms`), carry the effective fee for the agreed fee, be
 /// encrypted under that step's oracle outcome point from the
 /// announced keys, and equal the rebuilt CET spending the agreed
 /// funding outpoint and this vault's `2 * C` funding output.
@@ -1674,13 +1758,13 @@ pub const P2TR_DUST_SATS: u64 = 330;
 /// CET's own outcome adaptor point (a neighbouring step's reveal,
 /// or any other secret, is refused by name instead of producing an
 /// invalid witness); the CET must still be unsigned (one input,
-/// two outputs, empty witness); and the result must actually relay
-/// — a zero recorded fee or a payout below the P2TR dust threshold
-/// is refused rather than handed back as "broadcast-ready". That
-/// last guard is what keeps the floor CET (HP share 0, fee capped
-/// to 0) from being silently completed: who pays at the floor
-/// stays the recorded open WP5 question. This function broadcasts
-/// nothing.
+/// one or two outputs, empty witness); and the result must actually
+/// relay -- a zero effective fee (only possible when the agreed
+/// fee itself is zero) or a payout below the P2TR dust threshold
+/// is refused rather than handed back as "broadcast-ready". The
+/// floor CET completes like any other step: one output of
+/// `2C - agreed fee` to the user (audit C1/P0-1). This function
+/// broadcasts nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn complete_cet(
     presigned: &PresignedCet,
@@ -1711,11 +1795,11 @@ pub fn complete_cet(
             expected_payout.hp_sats
         )));
     }
-    let expected_fee = fee_sats.min(expected_payout.hp_sats);
+    let expected_fee = cet_effective_fee_sats(&expected_payout, fee_sats);
     if presigned.fee_sats != expected_fee {
         return Err(TxError::InvalidTransaction(format!(
             "CET at step {step} records fee {} sats, expected {expected_fee} \
-             (agreed fee capped at the HP share)",
+             (effective fee under the dust/floor rule)",
             presigned.fee_sats
         )));
     }
@@ -1743,15 +1827,15 @@ pub fn complete_cet(
         )));
     }
     let tx = &presigned.tx;
-    if tx.input.len() != 1 || tx.output.len() != 2 || !tx.input[0].witness.is_empty() {
+    if tx.input.len() != 1 || tx.output.is_empty() || tx.output.len() > 2 || !tx.input[0].witness.is_empty() {
         return Err(TxError::InvalidTransaction(
-            "CET must be unsigned with one input and two outputs".to_string(),
+            "CET must be unsigned with one input and one or two outputs".to_string(),
         ));
     }
     if presigned.fee_sats == 0 {
         return Err(TxError::InvalidTransaction(format!(
             "CET at step {} carries no fee and would not relay; \
-             who pays at the floor is an open WP5 question",
+             the agreed CET fee must be positive",
             presigned.payout.step
         )));
     }
@@ -1820,9 +1904,8 @@ pub fn complete_cet(
 ///
 /// With no secrets, the agreed CET is re-derived from the terms,
 /// the attested grid `step`, the funding outpoint, and the agreed
-/// fee (capped at the HP share, exactly as `complete_cet` caps it;
-/// a zero effective fee is refused as non-relaying, mirroring its
-/// floor guard). The received transaction, witness stripped, must
+/// fee (effective fee under the dust/floor rule, as `complete_cet`;
+/// a zero effective fee is refused as non-relaying). The received transaction, witness stripped, must
 /// equal that re-derivation exactly — inputs, sequence, locktime,
 /// payout scripts, and amounts — and its witness must be exactly
 /// one 64-byte `SIGHASH_DEFAULT` signature verifying over the
@@ -1853,11 +1936,11 @@ pub fn verify_completed_cet(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
-    let expected_fee = fee_sats.min(payout.hp_sats);
+    let expected_fee = cet_effective_fee_sats(&payout, fee_sats);
     if expected_fee == 0 {
         return Err(TxError::InvalidTransaction(format!(
             "CET at step {step} carries no fee and would not relay; \
-             who pays at the floor is an open WP5 question"
+             the agreed CET fee must be positive"
         )));
     }
     let expected = cet_tx(
@@ -2311,7 +2394,7 @@ pub struct VaultCetPlan<'a> {
     pub funding_outpoint: OutPoint,
     /// The funding output at that outpoint.
     pub funding_txout: &'a TxOut,
-    /// The agreed CET fee, satoshis (capped at the HP share).
+    /// The agreed CET fee, satoshis (effective fee per `cet_effective_fee_sats`).
     pub fee_sats: u64,
 }
 
@@ -2593,9 +2676,11 @@ pub fn roll_tx(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
-    if cet_fee_sats > payout.hp_sats {
+    if payout.hp_sats < cet_fee_sats.saturating_add(P2TR_DUST_SATS) {
         return Err(TxError::InvalidTransaction(format!(
-            "CET fee {cet_fee_sats} exceeds the HP share {}",
+            "HP share {} does not cover the agreed CET fee {cet_fee_sats} plus \
+             dust, so that CET is single-output to the user (audit C1/P0-1) \
+             and has no HP payout output to roll; settle instead of rolling",
             payout.hp_sats
         )));
     }
@@ -2808,9 +2893,11 @@ pub fn roll_withdraw_tx(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
-    if cet_fee_sats > payout.hp_sats {
+    if payout.hp_sats < cet_fee_sats.saturating_add(P2TR_DUST_SATS) {
         return Err(TxError::InvalidTransaction(format!(
-            "CET fee {cet_fee_sats} exceeds the HP share {}",
+            "HP share {} does not cover the agreed CET fee {cet_fee_sats} plus \
+             dust, so that CET is single-output to the user (audit C1/P0-1) \
+             and has no HP payout output to roll; settle instead of rolling",
             payout.hp_sats
         )));
     }
@@ -3499,8 +3586,8 @@ pub struct VaultPartialSignatures {
 }
 
 /// The rebuilt signing inputs for the CET grid: payout row,
-/// transaction, BIP-341 sighash, oracle outcome point, and the fee
-/// actually taken from the HP share, per step. Shared by the
+/// transaction, BIP-341 sighash, oracle outcome point, and the
+/// effective fee, per step. Shared by the
 /// per-party session and the secret-free aggregation so both sides
 /// sign and check exactly the same bytes.
 #[allow(clippy::type_complexity)]
@@ -3523,7 +3610,7 @@ fn cet_signing_inputs(
         .ok_or_else(|| {
             TxError::InvalidKeys(format!("outcome point is infinity at step {}", payout.step))
         })?;
-        let fee = fee_sats.min(payout.hp_sats);
+        let fee = cet_effective_fee_sats(&payout, fee_sats);
         let tx = cet_tx(
             funding_outpoint,
             funding_txout,
@@ -6247,21 +6334,36 @@ mod tests {
     }
 
     #[test]
-    fn cet_tx_rejects_a_fee_above_the_hp_share_and_a_bad_payout() {
+    fn cet_tx_rejects_a_dust_user_output_and_a_bad_payout() {
         let terms = satusd_prototype();
         let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
             .expect("aggregate works");
         let funding = funding_txout(&terms, &internal).expect("funding works");
         let payout = cet_payout(&terms, 120).expect("step 120 exists");
 
-        // The fee cannot exceed the HP's share.
-        assert!(cet_tx(
+        // A fee above the HP's share is no longer an error by
+        // itself -- refusing it was the floor deadlock (audit
+        // C1/P0-1): the CET becomes single-output and the user
+        // pays the shortfall. What still refuses is a fee that
+        // would leave the user's own output below dust.
+        let single = cet_tx(
             funding_outpoint(),
             &funding,
             &payout,
             &terms.user_pubkey,
             &terms.hp_pubkey,
             121_213,
+        )
+        .expect("fee above the HP share builds single-output");
+        assert_eq!(single.output.len(), 1);
+        assert_eq!(single.output[0].value.to_sat(), terms.total_sats() - 121_213);
+        assert!(cet_tx(
+            funding_outpoint(),
+            &funding,
+            &payout,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            terms.total_sats() - P2TR_DUST_SATS + 1,
         )
         .is_err());
         // A payout that does not sum to the funding value is rejected.
@@ -6298,7 +6400,13 @@ mod tests {
                 )
                 .expect("CET builds");
                 assert_eq!(tx.output[0].value.to_sat(), payout.user_sats);
-                assert_eq!(tx.output[1].value.to_sat(), payout.hp_sats);
+                if step == 0 {
+                    // Floor: no zero-value HP output (audit C1/P0-1);
+                    // with fee 0 the single output is the whole 2C.
+                    assert_eq!(tx.output.len(), 1);
+                } else {
+                    assert_eq!(tx.output[1].value.to_sat(), payout.hp_sats);
+                }
                 let out_sum: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
                 assert_eq!(out_sum, terms.total_sats(), "step {step}");
             }
@@ -7725,10 +7833,13 @@ mod tests {
             points.sort();
             points.dedup();
             assert_eq!(points.len(), crate::cet::CET_COUNT);
-            // Fee is capped at the HP share: the floor CET (HP 0)
-            // carries no fee, the +10% CET carries the full 1,000.
+            // The floor CET (HP 0) carries the full agreed fee out
+            // of the user's 2C as a single output (audit C1/P0-1);
+            // the +10% CET carries it out of the HP share.
             assert_eq!(presigned[0].payout.hp_sats, 0);
-            assert_eq!(presigned[0].fee_sats, 0);
+            assert_eq!(presigned[0].fee_sats, 1_000);
+            assert_eq!(presigned[0].tx.output.len(), 1);
+            assert_eq!(presigned[0].tx.output[0].value.to_sat(), terms.total_sats() - 1_000);
             assert_eq!(presigned[120].fee_sats, 1_000);
             assert_eq!(
                 presigned[120].tx.output[1].value.to_sat(),
@@ -8186,7 +8297,7 @@ mod tests {
     }
 
     #[test]
-    fn complete_cet_refuses_zero_fee_and_dust_floor() {
+    fn complete_cet_refuses_zero_agreed_fee_and_smuggled_floor() {
         let terms = satusd_prototype();
         let funding = funding_for(&terms);
         let presigned = presign_all_cets(
@@ -8202,9 +8313,10 @@ mod tests {
             [0x92; 32],
         )
         .expect("whole grid pre-signs");
-        // Floor step: HP share 0, fee capped to 0 — completion
-        // refuses instead of returning a non-relaying tx, even
-        // with the correct attestation secret for that step.
+        // Floor step: HP share 0, but the CET now carries the
+        // agreed fee as a single output to the user (audit
+        // C1/P0-1) and completes; only a zero agreed fee or a
+        // hand-edited record refuses.
         let floor_secret = crate::adaptor::oracle_attestation_secret(
             &secret(3),
             &secret(4),
@@ -8212,8 +8324,8 @@ mod tests {
             &presigned[0].payout,
         )
         .expect("floor attestation secret exists");
-        assert_eq!(presigned[0].fee_sats, 0);
-        assert!(complete_cet(
+        assert_eq!(presigned[0].fee_sats, 200);
+        let completed = complete_cet(
             &presigned[0],
             &terms,
             &pubkey_of(&secret(3)),
@@ -8223,11 +8335,19 @@ mod tests {
             200,
             &floor_secret,
         )
+        .expect("floor CET completes relayable");
+        assert_eq!(completed.output.len(), 1);
+        assert_eq!(completed.output[0].value.to_sat(), terms.total_sats() - 200);
+        // A zero agreed fee still refuses: no fee, no relay.
+        assert!(complete_cet(
+            &presigned[0], &terms, &pubkey_of(&secret(3)), &pubkey_of(&secret(4)),
+            funding_outpoint(), &funding, 0, &floor_secret,
+        )
         .is_err());
-        // Hand-edited fee record cannot smuggle the dust output
-        // past the guard either.
+        // A hand-edited fee record cannot smuggle a different fee
+        // past the gate either.
         let mut smuggled = presigned[0].clone();
-        smuggled.fee_sats = 200;
+        smuggled.fee_sats = 199;
         assert!(complete_cet(
             &smuggled,
             &terms,
@@ -12671,5 +12791,67 @@ mod tests {
         // Honest terms still build at the same entry points.
         refund_tx(&honest, funding_outpoint(), &funding, locktime, 100, 100)
             .expect("honest refund builds");
+    }
+
+    #[test]
+    fn floor_cet_is_single_output_relayable_and_completes() {
+        // Adversarial-audit C1/P0-1 regression: step 0 (-50%) used to
+        // carry fee 0 and a zero-value HP output, so complete_cet
+        // refused it and no relayable settlement existed exactly at
+        // the peg's worst case. It must now be a single-output CET
+        // paying the user 2C - agreed fee, and every grid CET must
+        // relay (fee > 0, no dust output, exact conservation).
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let presigned = presign_all_cets(
+            &secret(1), &secret(2), &pubkey_of(&secret(3)), &pubkey_of(&secret(4)),
+            &terms, funding_outpoint(), &funding, 200, [0x91; 32], [0x92; 32],
+        ).expect("whole grid pre-signs");
+        for cet in &presigned {
+            assert!(cet.fee_sats > 0, "step {} fee", cet.payout.step);
+            assert!(cet.tx.output.iter().all(|o| o.value.to_sat() >= P2TR_DUST_SATS),
+                "step {} has a dust output", cet.payout.step);
+            assert_eq!(cet.tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>() + cet.fee_sats,
+                terms.total_sats(), "step {} conservation", cet.payout.step);
+        }
+        assert_eq!(presigned[0].payout.hp_sats, 0);
+        assert_eq!(presigned[0].fee_sats, 200);
+        assert_eq!(presigned[0].tx.output.len(), 1);
+        assert_eq!(presigned[0].tx.output[0].value.to_sat(), terms.total_sats() - 200);
+        assert_eq!(presigned[0].tx.output[0].script_pubkey,
+            payout_script_pubkey(&terms.user_pubkey).expect("user script"));
+        // Steps whose HP share covers fee + dust still pay the user
+        // the exact grid row (the peg is untouched there).
+        assert_eq!(presigned[120].tx.output[0].value.to_sat(), presigned[120].payout.user_sats);
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3), &secret(4), &terms, &presigned[0].payout)
+            .expect("floor attestation exists");
+        let completed = complete_cet(&presigned[0], &terms, &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)), funding_outpoint(), &funding, 200, &revealed)
+            .expect("floor CET completes");
+        assert_eq!(completed.output.len(), 1);
+        assert_eq!(completed.input[0].witness[0].len(), 64);
+        verify_completed_cet(&completed, &terms, 0, funding_outpoint(), &funding, 200)
+            .expect("received floor CET verifies");
+        // Dust boundary, synthetic rows over the same funding value:
+        // HP 400 with fee 200 would leave a 200-sat dust output, so
+        // the HP output is omitted and its whole share is the fee
+        // (user exact); HP 100 cannot cover the fee, so the user
+        // pays only the 100-sat shortfall; HP 530 leaves exactly
+        // the 330-sat dust threshold and keeps two outputs.
+        let row = |hp: u64| CetPayout { step: 0, price_bps: 5_000, price_cents: 1,
+            user_sats: terms.total_sats() - hp, hp_sats: hp };
+        let tx = cet_tx(funding_outpoint(), &funding, &row(400),
+            &terms.user_pubkey, &terms.hp_pubkey, 200).expect("hp 400 builds");
+        assert_eq!(tx.output.len(), 1);
+        assert_eq!(tx.output[0].value.to_sat(), terms.total_sats() - 400);
+        let tx = cet_tx(funding_outpoint(), &funding, &row(100),
+            &terms.user_pubkey, &terms.hp_pubkey, 200).expect("hp 100 builds");
+        assert_eq!(tx.output.len(), 1);
+        assert_eq!(tx.output[0].value.to_sat(), terms.total_sats() - 200);
+        let tx = cet_tx(funding_outpoint(), &funding, &row(530),
+            &terms.user_pubkey, &terms.hp_pubkey, 200).expect("hp 530 builds");
+        assert_eq!(tx.output.len(), 2);
+        assert_eq!(tx.output[1].value.to_sat(), 330);
     }
 }

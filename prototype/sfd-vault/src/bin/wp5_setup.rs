@@ -484,7 +484,9 @@ fn main() {
             println!("step={}", target.payout.step);
             println!("price_cents={}", target.payout.price_cents);
             println!("user_sats={}", target.payout.user_sats);
-            println!("hp_sats={}", target.payout.hp_sats - target.fee_sats);
+            println!("hp_sats={}", target.tx.output.get(1).map(|o| o.value.to_sat()).unwrap_or(0));
+            println!("outputs={}", target.tx.output.len());
+            println!("user_output_sats={}", target.tx.output[0].value.to_sat());
             println!("fee_sats={}", target.fee_sats);
         }
 

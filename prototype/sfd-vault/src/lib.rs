@@ -32,7 +32,8 @@ pub use oracle_set::{OracleSet, OracleTier, TierAnnouncement, ORACLE_PARTICIPANT
 pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 pub use tx::{
     aggregate_internal_key, aggregate_oracle_set_signatures, aggregate_vault_signatures,
-    begin_oracle_set_signing, begin_vault_signing, cet_sighash, cet_tx, complete_cet,
+    begin_oracle_set_signing, begin_vault_signing, cet_effective_fee_sats, cet_sighash, cet_tx,
+    cet_tx_with_locktime, complete_cet,
     complete_signed_refund, decode_oracle_set_partial_signatures,
     decode_oracle_set_presigned_setup, decode_oracle_set_pubnonces, decode_presigned_setup,
     decode_vault_partial_signatures, decode_vault_pubnonces,
