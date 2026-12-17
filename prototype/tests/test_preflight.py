@@ -388,6 +388,130 @@ class PreflightTest(unittest.TestCase):
         self.assertFalse(loose["ok"])
         self.assertIn("0o644", loose["detail"])
 
+    def test_disagreeing_endpoints_do_not_pass_funding(self):
+        # Corroboration was attendance, not agreement: the
+        # minimum at exactly the need, another endpoint higher
+        # and corroborated False (the bound view's own verdict
+        # on a disagreed set) passed, because only the source
+        # count and one bound source were re-derived (reproduced
+        # 2026-12-17). Disagreement reports, never passes; the
+        # same holds when figures agree but the set did not.
+        result = funding(True, 241_111)
+        w = result["wallets"]["sfd-user"]
+        other = [k for k in w["sources"] if k != w["source"]][0]
+        w["sources"][other] = 300_000
+        w["corroborated"] = False
+        check = preflight.check_funding(lambda: result)
+        self.assertFalse(check["ok"])
+        self.assertEqual(
+            check["detail"]["sfd-user"]["confirmed_sats"], 241_111)
+        result = funding(True, 241_111)
+        result["wallets"]["sfd-hp"]["corroborated"] = False
+        self.assertFalse(
+            preflight.check_funding(lambda: result)["ok"])
+        self.assertTrue(preflight.check_funding(
+            lambda: funding(True, 241_111))["ok"])
+
+    def test_verdict_shape_is_checked(self):
+        # all([]) read ready, and so did any partial, duplicated,
+        # reordered or forged check list (reproduced 2026-12-17).
+        good = [{"name": n, "ok": True, "detail": "d"}
+                for n in ("tools", "funding", "ledger",
+                          "oracle-key")]
+        self.assertTrue(preflight.evaluate(good)["ready_for_wp5"])
+        forged = dict(good[1], ok="yes")
+        for bad in ([], good[:3], good + good[:1], good[::-1],
+                    [good[0]] * 4, [good[0], forged] + good[2:],
+                    None, "checks"):
+            self.assertFalse(
+                preflight.evaluate(bad)["ready_for_wp5"], bad)
+
+    def test_broken_tool_lookup_fails_closed(self):
+        # A raising lookup crashed the preflight and an
+        # empty-string path read as found (reproduced 2026-12-17).
+        def raising(name):
+            raise RuntimeError("lookup down")
+        check = preflight.check_tools(which=raising, extra_dirs=())
+        self.assertFalse(check["ok"])
+        self.assertIn("lookup down", check["detail"])
+        for which in (lambda n: "", lambda n: 42,
+                      lambda n: "/nonexistent/" + n):
+            self.assertFalse(preflight.check_tools(
+                which=which, extra_dirs=())["ok"])
+
+    def test_figures_are_strict_ints(self):
+        # Bool/float counts, shortfall and funding need travelled
+        # as figures (True inclusions, False shortfall, 241111.0
+        # need all passed; reproduced 2026-12-17).
+        result = funding(True, 241_111)
+        w = result["wallets"]["sfd-user"]
+        w.update(utxo_inclusions_bound=True, utxos_final_bound=1.0,
+                 shortfall_sats=False, funding_need_sats=241_111.0)
+        self.assertFalse(
+            preflight.check_funding(lambda: result)["ok"])
+
+    def test_cross_wallet_mempool_and_block_identity(self):
+        # One mempool outpoint claimed by both wallets, a
+        # transaction confirmed here and mempool there, and one
+        # block hash at two heights all passed (2026-12-17).
+        counts = ("utxos_bound", "utxos_unspent_bound",
+                  "utxos_mature_bound", "utxos_value_bound",
+                  "utxos_spend_shape_bound")
+        result = funding(True, 241_111)
+        for w in result["wallets"].values():
+            w["mempool_utxos"] = [{"txid": "ff" * 32, "vout": 0,
+                                   "value_sats": 5_000}]
+            for k in counts:
+                w[k] = 2
+        self.assertFalse(
+            preflight.check_funding(lambda: result)["ok"])
+        result = funding(True, 241_111)
+        w = result["wallets"]["sfd-user"]
+        w["mempool_utxos"] = [{
+            "txid": w["confirmed_utxos"][0]["txid"], "vout": 1,
+            "value_sats": 5}]
+        for k in counts:
+            w[k] = 2
+        self.assertFalse(
+            preflight.check_funding(lambda: result)["ok"])
+        result = funding(True, 241_111)
+        result["wallets"]["sfd-hp"]["confirmed_utxos"][0][
+            "block_height"] = 99
+        self.assertFalse(
+            preflight.check_funding(lambda: result)["ok"])
+
+    def test_error_details_are_bounded_and_failure_proof(self):
+        # A hostile exception __str__ crashed the verdict and a
+        # huge malformed UTXO flooded it (reproduced 2026-12-17).
+        class BadStr(Exception):
+            def __str__(self):
+                raise RuntimeError("hostile str")
+
+        def boom():
+            raise BadStr()
+        check = preflight.check_funding(boom)
+        self.assertFalse(check["ok"])
+        result = funding(True, 241_111)
+        result["wallets"]["sfd-user"]["confirmed_utxos"][0][
+            "value_sats"] = "x" * 100_000
+        check = preflight.check_funding(lambda: result)
+        self.assertFalse(check["ok"])
+        self.assertLessEqual(len(check["detail"]), 600)
+
+    def test_malformed_paths_and_offline_flag_fail_closed(self):
+        # Non-str/Path paths crashed; a non-bool offline flag was
+        # truthiness (reproduced 2026-12-17).
+        for bad in (None, 1, b"x", ["x"]):
+            self.assertFalse(preflight.check_ledger(bad)["ok"])
+            self.assertFalse(preflight.check_oracle_key(bad)["ok"])
+        called = []
+        result = preflight.run(
+            ledger_path=self.ledger, offline="yes",
+            utxo_status=lambda: called.append(1),
+            oracle_key_path=self.key)
+        self.assertFalse(result["ready_for_wp5"])
+        self.assertEqual(called, [])
+
     def test_missing_tool_is_named(self):
         check = preflight.check_tools(which=lambda name: None,
                                       extra_dirs=())
