@@ -3408,3 +3408,60 @@ sockets, bandwidth, peer discovery, spam/DoS limits and a
 confidential channel stay deployment limits. Threshold signing after
 agreement is the separate A10 session; its liveness under the same
 faults is not proven by this harness and is not claimed here.
+
+## 32. Small-vault mining fees: capped pass-through, no hard minimum, weekly cycle stands; bonded capacity registry built (B10)
+
+Decided 2026-12-17 (hard mode, slice B10) by internal council,
+closing the item section 30 left open. Numbers measured by running
+the B8 integer-satoshi who-pays ledger through
+`scripts/council_small_vault_fees.py` (conservation asserted on
+every path, scenario price 100,000, 3% funding, 400 paths per
+stochastic cell); full record in
+`docs/b10-bonded-capacity-and-small-vault-fees-2026-12-17.md`
+(EN/PT-BR). Emulation only; nothing here authorises mainnet.
+
+**Decision.** The holder reimburses the HP's CET and roll mining
+fees at each roll, capped at the fee rate in the HP's signed
+capacity commitment and agreed at inception
+(`prototype/mining_fee_pass_through.py`). Flat price, 10,000 vault,
+20 sat/vB: HP -161 -> +237 bp/yr, holder 375 -> 773 bp/yr all-in;
+the surcharge is 40 bp at 100,000 and 3,983 bp at 1,000, quoted in
+bp of notional before minting. Above the cap every satoshi is the
+HP's own, because the HP co-signs the roll and influences the fee
+paid; the funding fee stays explicit inception terms; a holder who
+will not pay settles and supply shrinks (section 25); no L1 shape
+changes. A hard minimum notional is rejected: breakeven 16,701 at
+20 sat/vB but 83,506 at 100, a vault breakeven at 20 loses its HP
+960 bp/yr at 100 with grandfathering, and exclusion protects
+nobody in a spike -- section 22(4) is amended accordingly, the
+inception minimum becoming a quoted cost disclosure, dust floors
+unchanged. A longer cycle is rejected for v1.0: 28-day rolls cut
+miners 403 -> 107 bp flat at 20 sat/vB but the HP still loses
+282 bp at 100, bear out-of-range probability rises 0.5% -> 2.5% a
+year on a stale strike (mean haircut 2.7 -> 8.4 bp, ~481 bp when
+it happens, daily trigger checks flattering long cycles most), and
+cycle length fragments oracle maturity, funding settlement and
+keeper cadence. Reopening gate: measured trigger liveness and fee
+percentiles from a live testnet. Limits stated: total system cost
+unchanged, retail sizes still belong to section 23 batching,
+protection is only as good as the offered cap, the cap bounds the
+rate never the count of early rolls, and no demand elasticity is
+modelled -- an HP can rationally offer the vault, nothing proves a
+holder pays.
+
+**Registry.** `prototype/hp_capacity.py` (20 tests with the
+pass-through) builds section 25 prerequisite 1: BIP340-signed
+commitments with exact field sets, bond UTXO checked through an
+injected chain view at registration and again at reservation
+(unspent, signer's, confirmed, at least the implied lock; no chain
+view, no registry), one outpoint one live commitment, sequenced
+revocation grandfathering vaults, utilisation per currency and
+class where no capacity is a paused mint, post-reservation rate on
+the decided capped kink, pause beyond capacity. Honest limit: a
+bond UTXO is proof of funds at check time, not a slashable lock on
+today's Bitcoin; the funded 2-of-2 output remains the only holder
+collateral, the bond covers the lock not top-ups, and the price
+argument must come from the authenticated round in the wired
+motor. B10 stays partial: journaled accrual wiring, the signed v2
+spot field plus M8, and the 1.5x class across fronts remain,
+exactly as listed in the record.
