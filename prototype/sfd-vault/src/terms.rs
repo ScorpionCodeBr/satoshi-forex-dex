@@ -64,6 +64,13 @@ pub enum Currency {
     Usd,
     /// Euro: P0 in euro cents per BTC, mint in euro cents.
     Eur,
+    /// Brazilian real (Phase 2 SATBRL, WHITEPAPER.md section 3.5):
+    /// P0 in centavos per BTC, mint in centavos. Which price a
+    /// transition binds to -- live spot median at mint, PTAX-derived
+    /// fix at settlement/roll -- is the oracle leg's rule
+    /// (prototype/oracle/brl_leg.py), not the terms'; the terms
+    /// carry whichever P0 the mint bound to.
+    Brl,
 }
 
 impl Currency {
@@ -72,6 +79,7 @@ impl Currency {
         match self {
             Currency::Usd => 0x55, // 'U'
             Currency::Eur => 0x45, // 'E'
+            Currency::Brl => 0x42, // 'B'
         }
     }
 }
@@ -87,7 +95,7 @@ pub struct VaultTerms {
     pub user_pubkey: [u8; 33],
     /// Hedge-provider public key, 33-byte compressed secp256k1.
     pub hp_pubkey: [u8; 33],
-    /// Vault currency (USD for SATUSD, EUR for SATEUR).
+    /// Vault currency (USD for SATUSD, EUR for SATEUR, BRL for SATBRL).
     pub currency: Currency,
     /// Entry price, cents of the vault currency per BTC (e.g. SATUSD
     /// $90,000 = 9,000,000; SATEUR 83,333.33 EUR = 8,333,333).
@@ -291,6 +299,22 @@ pub(crate) mod tests {
         .expect("prototype SATEUR terms are valid")
     }
 
+    /// Prototype SATBRL vault: R$ 10,000 at the section 3.5 live
+    /// spot median R$ 513,000.00 (51,300,000 centavos; a mint binds
+    /// to the live price, the PTAX fix R$ 511,200.00 binds
+    /// settlement/roll -- brl_leg.py).
+    pub fn satbrl_prototype() -> VaultTerms {
+        VaultTerms::new(
+            USER_PK,
+            HP_PK,
+            Currency::Brl,
+            51_300_000,
+            1_000_000,
+            1_700_000_000,
+        )
+        .expect("prototype SATBRL terms are valid")
+    }
+
     #[test]
     fn satusd_prototype_collateral_is_111111_sats_per_side() {
         let t = satusd_prototype();
@@ -305,6 +329,42 @@ pub(crate) mod tests {
         // floor(100 / 83,333.333... * 1e8) = floor(120,000.0048) = 120,000.
         assert_eq!(t.collateral_sats, 120_000);
         assert_eq!(t.total_sats(), 240_000);
+    }
+
+    #[test]
+    fn satbrl_prototype_collateral_and_vault_id_match_python() {
+        let t = satbrl_prototype();
+        // floor(1,000,000 / 51,300,000 * 1e8) = floor(1,949,317.79)
+        // = 1,949,317 sats per side, hand-computed.
+        assert_eq!(t.collateral_sats, 1_949_317);
+        assert_eq!(t.total_sats(), 3_898_634);
+        assert_eq!(t.maturity, 1_700_000_000 + 604_800);
+        t.validate().expect("honest SATBRL terms validate");
+        // Cross-language pinned vector: Python
+        // lifecycle.vault_id_hex(USER_PK, HP_PK, "BRL", 51_300_000,
+        // 1_000_000, 1_700_000_000) and oracle/dlc.vault_id over
+        // the same inputs both give this hex (tag byte 0x42 'B'
+        // between the pubkeys and the big-endian u64 fields); the
+        // same literal is pinned in
+        // prototype/tests/test_lifecycle_brl.py.
+        assert_eq!(
+            t.vault_id_hex(),
+            "fa601e61f604e028dbf18d47602d496d6088526733d73a2dc4d0348869e0040b"
+        );
+        // Same numbers, other currency: a different vault (the tag
+        // byte is in the hash, so BRL terms can never collide with
+        // USD/EUR terms at equal price/notional).
+        let usd_same_numbers = VaultTerms::new(
+            USER_PK,
+            HP_PK,
+            Currency::Usd,
+            51_300_000,
+            1_000_000,
+            1_700_000_000,
+        )
+        .expect("valid terms");
+        assert_ne!(t.vault_id, usd_same_numbers.vault_id);
+        assert_eq!(Currency::Brl.tag(), 0x42);
     }
 
     #[test]
@@ -402,7 +462,7 @@ pub(crate) mod tests {
         // Every derived field must re-derive from the defining
         // fields; editing any field without re-deriving the rest
         // is refused, naming the inconsistency.
-        for honest in [satusd_prototype(), sateur_prototype()] {
+        for honest in [satusd_prototype(), sateur_prototype(), satbrl_prototype()] {
             honest.validate().expect("honest terms validate");
 
             let mut inflated = honest.clone();

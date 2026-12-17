@@ -1,7 +1,8 @@
 # SFD Phase 1 lifecycle driver core (PHASE1_PLAN.md WP4, first slice).
 #
-# Append-only JSONL ledger + vault state machine for the SATUSD and
-# SATEUR prototype vaults. The integer math mirrors the Rust crate
+# Append-only JSONL ledger + vault state machine for the SATUSD,
+# SATEUR and (Phase 2, 2026-12-17) SATBRL prototype vaults. The
+# integer math mirrors the Rust crate
 # (prototype/sfd-vault/src/terms.rs and cet.rs) exactly: collateral is
 # floor(mint * 1e8 / P0), settlement is round-half-up clamped to the
 # vault total, and the payout that a DLC would enforce is the nearest
@@ -114,6 +115,31 @@
 # Settle stays anytime: it is the redeem exit, always available
 # (section 4.1), and charges the recorded redeem fee.
 #
+# SATBRL (Phase 2, WHITEPAPER.md section 3.5): CURRENCIES carries
+# BRL (tag 0x42, terms.rs Currency::Brl), and a BRL transition
+# prices off the verified round's brl_leg through
+# brl_leg.select_price_cents, never mixing the two section 3.5
+# prices: an attested mint's P0 must equal the live BTC/BRL spot
+# median (mint executes at a live quote), while settle and roll
+# bind to the PTAX-derived settlement price (PTAX fixes what is
+# owed; a roll's successor reopens at that fix, the engine.py
+# precedent). A BRL mint/settle/roll against a round with no
+# brl_leg, or a malformed leg, refuses with a named
+# LifecycleError before anything is journaled -- never a fallback
+# to the USD/EUR price. verify_round already judges a present
+# leg field by field; the refusal here covers the leg-less round,
+# which is a valid Phase 1 shape for USD/EUR and no price at all
+# for BRL. An operator-asserted fixture mint stays available for
+# BRL under the same label as USD/EUR. The settlement record
+# shape is unchanged (attested_price_cents carries the selected
+# price; the PTAX micro/date stay in the round, which the ledger
+# does not store -- the same limit USD/EUR closes already carry).
+# cross_check stays the WP6 USD/EUR check explicitly and ignores
+# BRL closes. Honest limits: no live PTAX/spot feed (inputs are
+# caller-supplied), which PTAX side (buy/sell/midpoint) the leg
+# binds to is undecided, no Signet SATBRL vault, and this ledger
+# is still dry-run only.
+#
 # Signet only. No mainnet, no token, no real funds.
 
 import errno
@@ -126,6 +152,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
+import brl_leg  # noqa: E402
 import oracle  # noqa: E402
 
 SATS_PER_BTC = 100_000_000
@@ -137,7 +164,7 @@ ROLL_TRIGGER_BPS = 3_000  # +-30% early roll, whitepaper sections 3.2/9
 MINT_FEE_BPS = 10    # 0.10%, whitepaper section 4.1 / simulate.py
 REDEEM_FEE_BPS = 10  # 0.10%, taken on the BTC leg (simulate.py)
 CROSS_TOLERANCE_BPS = 50  # 0.5%, whitepaper section 5 / WP6 pass bar
-CURRENCIES = {"USD": 0x55, "EUR": 0x45}  # tag bytes, terms.rs Currency
+CURRENCIES = {"USD": 0x55, "EUR": 0x45, "BRL": 0x42}  # tags, terms.rs
 KNOWN_KINDS = {"pin-oracle", "mint", "settle", "roll"}
 _CHAIN_FIELDS = {"seq", "prev_hash", "entry_hash"}
 # Exact field shape per kind, as the writers below emit them.
@@ -311,7 +338,8 @@ def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
                  created_at):
     """sha256(user || hp || tag || P0 || mint || created_at), terms.rs."""
     if currency not in CURRENCIES:
-        raise LifecycleError(f"unknown currency {currency!r} (USD or EUR)")
+        raise LifecycleError(
+            f"unknown currency {currency!r} (USD, EUR or BRL)")
     _check_party_keys(user_pubkey, hp_pubkey)
     h = hashlib.sha256()
     h.update(user_pubkey)
@@ -962,7 +990,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
         if failures:
             raise LifecycleError("oracle round refused: "
                                  + "; ".join(failures))
-        attested = _attested_price_cents(currency, attestation)
+        attested = _attested_price_cents(currency, attestation, "mint")
         if p0_cents != attested:
             raise LifecycleError(
                 f"P0 {p0_cents} cents does not equal the attested "
@@ -1018,19 +1046,52 @@ def _require_pinned_oracle(ledger, oracle_pubkey):
             "refusing a round from an unpinned signer")
 
 
-def _attested_price_cents(currency, rnd):
-    # USD settles on the attested BTC/USD TWAP; EUR on the derived
-    # BTC/EUR (whitepaper section 3.4 -- the cross is arithmetic).
-    return rnd["btc_usd_twap_cents"] if currency == "USD" \
-        else rnd["btc_eur_derived_cents"]
+def _attested_price_cents(currency, rnd, purpose):
+    # USD prices on the attested BTC/USD TWAP; EUR on the derived
+    # BTC/EUR (whitepaper section 3.4 -- the cross is arithmetic),
+    # for every purpose. BRL selects per purpose from the round's
+    # brl_leg (header): "mint" the live spot median,
+    # "settlement"/"roll" the PTAX-derived fix. A round with no
+    # brl_leg is a valid Phase 1 shape verify_round accepts, so
+    # the BRL refusal must happen here, named, before anything is
+    # journaled -- never a fallback to the USD/EUR price.
+    if currency == "USD":
+        return rnd["btc_usd_twap_cents"]
+    if currency == "EUR":
+        return rnd["btc_eur_derived_cents"]
+    if currency != "BRL":
+        raise LifecycleError(
+            f"unknown currency {currency!r} (USD, EUR or BRL)")
+    leg = rnd.get("brl_leg") if isinstance(rnd, dict) else None
+    try:
+        price = brl_leg.select_price_cents(leg, purpose)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise LifecycleError(
+            f"BRL {purpose} round carries no usable brl_leg "
+            f"({exc}); refusing before journaling -- a BRL vault "
+            "never prices off the USD/EUR leg") from exc
+    if not _is_positive_int(price) or not _is_positive_int(
+            leg.get("settlement_btc_brl_cents")) \
+            or not _is_positive_int(
+                leg.get("mint_redeem_btc_brl_cents")):
+        raise LifecycleError(
+            f"BRL {purpose} brl_leg prices are not positive "
+            "integers; refusing before journaling")
+    return price
 
 
-def _settlement(ledger, vault, rnd, oracle_pubkey, now):
+def _is_positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and value > 0
+
+
+def _settlement(ledger, vault, rnd, oracle_pubkey, now,
+                purpose="settlement"):
     _require_pinned_oracle(ledger, oracle_pubkey)
     failures = oracle.verify_round(rnd, oracle_pubkey, now=now)
     if failures:
         raise LifecycleError("oracle round refused: " + "; ".join(failures))
-    p1 = _attested_price_cents(vault["currency"], rnd)
+    p1 = _attested_price_cents(vault["currency"], rnd, purpose)
     cet = cet_for_price(vault["p0_cents"], vault["mint_cents"],
                         vault["total_sats"], p1)
     if cet is None:
@@ -1107,7 +1168,8 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
     PHASE1_PLAN.md WP6 top-up of 102,857 sats (0.00102857 BTC).
     """
     vault = _open_vault(ledger, vault_id)
-    settlement = _settlement(ledger, vault, attestation, oracle_pubkey, now)
+    settlement = _settlement(ledger, vault, attestation, oracle_pubkey,
+                             now, purpose="roll")
     p1 = settlement["attested_price_cents"]
     if not roll_due(vault["p0_cents"], p1, attestation["signed_at"],
                     vault["maturity"]):
@@ -1167,11 +1229,16 @@ def cross_check(ledger):
     consistency check -- it catches a mismatched round, a wrong
     leg, or rounding drift, not a dishonest oracle. The WP6
     acceptance itself still needs both payouts on Signet.
+
+    USD/EUR-only, explicitly: this is the WP6 pair check, so BRL
+    closes in the same ledger are ignored here, never counted as
+    a leg and never a reason to refuse the USD/EUR comparison.
     """
     ledger._require_sound_pin()
     closed = {}
     for entry in ledger.entries:
-        if entry.get("kind") in ("settle", "roll"):
+        if entry.get("kind") in ("settle", "roll") \
+                and entry.get("currency") in ("USD", "EUR"):
             closed[entry.get("currency")] = entry  # latest wins
     if set(closed) != {"USD", "EUR"}:
         raise LifecycleError(

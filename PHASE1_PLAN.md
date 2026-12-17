@@ -3253,6 +3253,54 @@ sats). The payout math is scale-invariant (verified in
   usable for a USD vault, unknown currency refused, replay
   round-trip and forged-amount refusal) pass, the prototype
   suite passes (756 tests), and `simulate.py` exits 0.
+- Phase 2 lifecycle/Rust currency widening (2026-12-17): BRL
+  joins `lifecycle.CURRENCIES` and the Rust currency set
+  (`Currency::Brl` in `terms.rs`, tag byte 0x42 on both sides;
+  the vault-id cross-language literal for the prototype SATBRL
+  terms -- R$ 10,000 mint at the live R$ 513,000.00 median,
+  collateral 1,949,317 sats/side -- is pinned in both test
+  suites, and `oracle/dlc.vault_id` plus the DLC/threshold
+  announcement currency sets widen with it so no side names a
+  currency the other refuses). The dry-run lifecycle ledger
+  prices BRL off the verified round's `brl_leg` through
+  `brl_leg.select_price_cents`, the engine precedent: an
+  attested mint's P0 must equal the live spot median (a mint at
+  the PTAX fix is refused), settle and roll bind to the
+  PTAX-derived settlement price with the successor reopening at
+  the fix, and a BRL mint/settle/roll against a leg-less round
+  (a valid Phase 1 shape for USD/EUR) or a malformed leg
+  refuses with a named `LifecycleError` before anything is
+  journaled -- never a fallback to the USD/EUR price; ledger
+  bytes are asserted unchanged across each refusal. The
+  operator-asserted fixture mint contract is unchanged for
+  BRL, settlement record shapes are unchanged (the PTAX
+  micro/date stay in the round, which the ledger does not
+  store -- the USD/EUR close limit), `cli.py` mint accepts
+  BRL, the WP6 cross-check stays USD/EUR-only explicitly
+  (BRL closes ignored, not counted and not a refusal), and the
+  Rust WP5 pair gate now refuses any pairing but one SATUSD +
+  one SATEUR by name in release builds too (it was a
+  same-currency check plus a `debug_assert`, which a USD/BRL
+  pair would have passed). `cap_ladder` and insurance validate
+  against `lifecycle.CURRENCIES`, so BRL is a known currency
+  there now; their unknown-currency tests moved to JPY.
+  Honest limits, unchanged: inputs caller-supplied, no live
+  PTAX/spot feed; PTAX buy/sell/midpoint side undecided; no
+  Signet SATBRL vault (`wp5.py`/`wp5_setup` stay USD/EUR --
+  that is the WP5 pair driver, not the currency set); the
+  lifecycle ledger remains dry-run only. 10 new tests
+  (`prototype/tests/test_lifecycle_brl.py`: hand-computed
+  literals at BTC/USD 90,000 x PTAX 5.68 = 51,120,000
+  centavos settlement vs 51,300,000 live -- settle CET step
+  99 user 1,959,113 / HP 1,939,521, maturity roll successor
+  collateral 1,956,181 with HP top-up 16,660, -30% trigger
+  roll at the 35,784,000 fix -- leg-less and malformed-leg
+  refusal with the ledger byte-unchanged, cross-check
+  ignoring a BRL close, unknown currency still refused) plus
+  Rust terms/oracle-set/pair tests pass, the prototype suite
+  passes (766 tests), the oracle suite passes from the repo
+  root (347 tests), `cargo test` passes (110 tests), and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

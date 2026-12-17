@@ -2780,5 +2780,7 @@ if __name__ == "__main__":
     print("  PTAX fixes the amount owed; a live quote moves "
           "the money. Wired into the attestation round as the "
           "optional brl_leg field and consumed by the engine "
-          "(mint/redeem live, settlement/roll at the fix); a "
-          "live feed and a Signet SATBRL vault remain pending.")
+          "and the lifecycle ledger (mint/redeem live, "
+          "settlement/roll at the fix; lifecycle/Rust currency "
+          "set widened to BRL 2026-12-17); a live feed and a "
+          "Signet SATBRL vault remain pending.")

@@ -81,13 +81,13 @@
 # refusals ARE recorded.
 #
 # SATBRL (Phase 2, WHITEPAPER.md section 3.5): open_vault also
-# accepts currency "BRL" -- engine emulation only. The booking
-# pin currency is a free-form name ("SATBRL"), but
-# lifecycle.CURRENCIES and the Rust terms currency set are NOT
-# extended by this slice, so no lifecycle ledger record or
-# on-chain vault can carry BRL yet; that widening, a live
-# PTAX/spot feed, the PTAX buy/sell/midpoint side choice and a
-# Signet SATBRL vault remain pending. A BRL vault prices every
+# accepts currency "BRL". The booking pin currency is a
+# free-form name ("SATBRL"); lifecycle.CURRENCIES and the Rust
+# terms currency set were widened to BRL on 2026-12-17 (tag
+# 0x42), so a lifecycle ledger record can carry BRL too, priced
+# off the same leg the same way. A live PTAX/spot feed, the
+# PTAX buy/sell/midpoint side choice and a Signet SATBRL vault
+# remain pending. A BRL vault prices every
 # transition off the booked round's "brl_leg" through
 # brl_leg.select_price_cents, never mixing the two section 3.5
 # prices (PTAX fixes the amount owed; a live quote moves the
@@ -146,9 +146,9 @@ import booking  # noqa: E402
 import brl_leg  # noqa: E402
 import lifecycle  # noqa: E402
 
-# Currencies this engine emulates. BRL is engine-only (header):
-# lifecycle.CURRENCIES / Rust terms stay USD/EUR for now.
-ENGINE_CURRENCIES = frozenset(lifecycle.CURRENCIES) | {"BRL"}
+# Currencies this engine emulates: exactly the lifecycle set
+# (USD/EUR/BRL since the 2026-12-17 widening, header).
+ENGINE_CURRENCIES = frozenset(lifecycle.CURRENCIES)
 
 ENGINE_VERSION = 1
 ENGINE_KIND = "sfd_engine"

@@ -835,9 +835,12 @@ def check_in_kind_keeper(r, reduced):
     def state():
         return ({c: keeper.balances(c) for c in currencies},
                 len(keeper.journal))
+    # JPY is the unknown-currency case; BRL was, until the
+    # 2026-12-17 lifecycle widening made it known to insurance
+    # too (it validates against lifecycle.CURRENCIES).
     bad_credits = [("USD", 0), ("USD", -1), ("USD", True),
                    ("USD", 1.5), ("USD", "10"), ("USD", None),
-                   ("BRL", 10), (None, 10), ("usd", 10)]
+                   ("JPY", 10), (None, 10), ("usd", 10)]
     for currency, amount in bad_credits:
         before = state()
         try:

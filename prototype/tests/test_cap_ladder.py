@@ -90,7 +90,10 @@ class CapLadderTest(unittest.TestCase):
                 CapLadder(bad)
 
     def test_unknown_currency_everywhere(self):
-        for bad in ("BRL", "usd", "", None, True, 7):
+        # BRL was the unknown example until the 2026-12-17
+        # lifecycle widening made it a known currency here too
+        # (cap_ladder validates against lifecycle.CURRENCIES).
+        for bad in ("JPY", "usd", "", None, True, 7):
             self.assert_refuses(self.ladder.record_draw, bad,
                                 GENESIS)
             with self.assertRaises(CapLadderError):

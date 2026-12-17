@@ -233,17 +233,23 @@ fn check_wp5_pair(first: &VaultTerms, second: &VaultTerms, gate: &str) -> Result
              and funds two distinct vaults"
         )));
     }
-    if first.currency == second.currency {
-        return Err(TxError::InvalidTransaction(format!(
-            "{gate} pair must be one SATUSD and one SATEUR vault; \
-             two vaults in the same currency leave the other leg \
-             of WP5 unbuilt and the WP6 cross without a leg"
-        )));
-    }
-    debug_assert!(matches!(
+    // Explicit pair, not just "different currencies": since the
+    // Phase 2 widening a BRL vault is a valid terms currency, and
+    // a USD/BRL (or EUR/BRL) pair would otherwise pass a
+    // same-currency check and leave the WP6 cross without its
+    // euro leg while looking complete. The WP5 pair is exactly
+    // one SATUSD and one SATEUR; a Signet SATBRL vault is a
+    // later, separate acceptance, not a WP5 leg.
+    if !matches!(
         (first.currency, second.currency),
         (Currency::Usd, Currency::Eur) | (Currency::Eur, Currency::Usd)
-    ));
+    ) {
+        return Err(TxError::InvalidTransaction(format!(
+            "{gate} pair must be one SATUSD and one SATEUR vault; \
+             any other pairing leaves a leg of WP5 unbuilt and \
+             the WP6 cross without a leg"
+        )));
+    }
     if first.user_pubkey != second.user_pubkey || first.hp_pubkey != second.hp_pubkey {
         return Err(TxError::InvalidKeys(format!(
             "{gate} pair must name the same user and HP keys in \
@@ -5953,7 +5959,7 @@ pub fn verify_signed_roll_setup_pair_fresh(
 mod tests {
     use super::*;
     use crate::cet::cet_payout;
-    use crate::terms::tests::{sateur_prototype, satusd_prototype};
+    use crate::terms::tests::{satbrl_prototype, sateur_prototype, satusd_prototype};
     use bitcoin::consensus::encode::serialize;
     use bitcoin::hashes::sha256d;
     use bitcoin::Txid;
@@ -12524,6 +12530,22 @@ mod tests {
             err.to_string().contains("one SATUSD and one SATEUR"),
             "{err}"
         );
+
+        // A SATBRL leg is not a WP5 leg either (Phase 2 widening):
+        // USD/BRL and EUR/BRL pairings are refused by name, in
+        // release builds too -- the pair check is explicit, not a
+        // debug_assert behind a same-currency check.
+        let brl = satbrl_prototype();
+        for (first, first_user, first_hp) in
+            [(&usd, &usd_user, &usd_hp), (&eur, &eur_user, &eur_hp)]
+        {
+            let err = verify_pubnonce_pair(first, first_user, first_hp, &brl, &eur_user, &eur_hp)
+                .expect_err("BRL leg refused as a WP5 pair leg");
+            assert!(
+                err.to_string().contains("one SATUSD and one SATEUR"),
+                "{err}"
+            );
+        }
 
         // A euro leg with a different HP, and one with the
         // parties swapped, are not the pair the two wallets fund.

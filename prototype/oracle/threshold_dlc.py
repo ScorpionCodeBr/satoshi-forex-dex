@@ -230,7 +230,7 @@ class TierEvent:
             raise ThresholdDlcError(f"unknown tier {tier!r}")
         threshold = TIER_THRESHOLDS[tier] if threshold is None \
             else threshold
-        if currency not in ("USD", "EUR"):
+        if currency not in ("USD", "EUR", "BRL"):
             raise ThresholdDlcError(f"unknown currency {currency!r}")
         if not isinstance(event_id, str) or not event_id:
             raise ThresholdDlcError("event_id must be non-empty")
@@ -356,9 +356,9 @@ def verify_announcement(ann):
     if len(vault_id) != 32 or vault_id.hex() != vault_id_hex:
         failures.append("vault_id is not canonical lowercase "
                         "32-byte hex")
-    if ann.get("currency") not in ("USD", "EUR"):
+    if ann.get("currency") not in ("USD", "EUR", "BRL"):
         failures.append(f"currency {ann.get('currency')!r} is not "
-                        "USD/EUR")
+                        "USD/EUR/BRL")
     maturity, announced_at = ann.get("maturity"), ann.get("announced_at")
     if not isinstance(maturity, int) or isinstance(maturity, bool) \
             or maturity <= 0:

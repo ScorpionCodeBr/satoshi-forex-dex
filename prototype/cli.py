@@ -63,7 +63,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     mint = sub.add_parser("mint", help="record a new vault (dry-run)")
-    mint.add_argument("--currency", choices=["USD", "EUR"], required=True)
+    mint.add_argument("--currency", choices=["USD", "EUR", "BRL"],
+                      required=True)
     mint.add_argument("--p0-cents", type=int, required=True)
     mint.add_argument("--mint-cents", type=int, default=10_000)
     mint.add_argument("--user-pubkey", required=True, help="33-byte hex")

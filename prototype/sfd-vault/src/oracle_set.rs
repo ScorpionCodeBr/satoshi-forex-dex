@@ -248,6 +248,7 @@ impl OracleSet {
             match self.currency {
                 Currency::Usd => "USD",
                 Currency::Eur => "EUR",
+                Currency::Brl => "BRL",
             },
             json_string(&self.event_id),
             RANGE_MAX_BPS,
@@ -453,6 +454,20 @@ pub(crate) mod tests {
         // The set binds to the prototype SATUSD terms it names.
         set.validate_for_terms(&satusd_prototype())
             .expect("vector set binds to prototype terms");
+    }
+
+    #[test]
+    fn brl_currency_names_itself_brl_in_canonical_json() {
+        // Phase 2 widening: the announcement currency name must be
+        // the same string Python threshold_dlc.py accepts ("BRL"),
+        // or the canonical JSON -- and the oracle_set_id hashed
+        // from it -- would differ across languages for a SATBRL
+        // vault.
+        let mut set = vector_set();
+        set.currency = Currency::Brl;
+        let json = set.canonical_json();
+        assert_eq!(json.matches("\"currency\":\"BRL\"").count(), 2, "{json}");
+        assert!(!json.contains("\"currency\":\"USD\""), "{json}");
     }
 
     #[test]

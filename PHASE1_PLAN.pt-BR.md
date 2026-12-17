@@ -3631,6 +3631,60 @@ escala (verificado no `simulate.py`); só os valores mudam.
   recusada, round-trip de replay e recusa de valor forjado)
   passam, a suíte do protótipo passa (756 testes) e o
   `simulate.py` sai com 0.
+- Ampliação de moeda do lifecycle/Rust da Fase 2 (2026-12-17):
+  BRL entra em `lifecycle.CURRENCIES` e no conjunto de moedas
+  do Rust (`Currency::Brl` em `terms.rs`, byte de marca 0x42
+  dos dois lados; o literal entre linguagens do id do cofre
+  para os termos SATBRL do protótipo -- mint de R$ 10.000 na
+  mediana spot ao vivo de R$ 513.000,00, colateral de
+  1.949.317 sats/lado -- está fixado nas duas suítes de
+  teste, e `oracle/dlc.vault_id` mais os conjuntos de moeda
+  dos anúncios DLC/threshold ampliam junto, para nenhum lado
+  nomear uma moeda que o outro recusa). O livro-razão do
+  lifecycle, ainda só dry-run, precifica BRL a partir do
+  `brl_leg` da rodada verificada via
+  `brl_leg.select_price_cents`, o precedente do motor: o P0 de
+  um mint atestado precisa ser igual à mediana spot ao vivo
+  (um mint na fixação PTAX é recusado), liquidação e rolagem
+  se vinculam ao preço de liquidação derivado da PTAX com o
+  sucessor reabrindo na fixação, e um mint/liquidação/rolagem
+  BRL contra uma rodada sem perna (um formato válido da
+  Fase 1 para USD/EUR) ou com perna malformada recusa com um
+  `LifecycleError` nomeado antes de qualquer registro -- nunca
+  um fallback para o preço USD/EUR; os bytes do livro são
+  conferidos inalterados a cada recusa. O contrato do mint
+  fixture declarado pelo operador não muda para BRL, os
+  formatos do registro de liquidação não mudam (o micro/data
+  da PTAX ficam na rodada, que o livro não guarda -- o limite
+  de fechamento de USD/EUR), o mint do `cli.py` aceita BRL, o
+  cross-check do WP6 continua só USD/EUR explicitamente
+  (fechos BRL ignorados, não contados e sem virar recusa) e o
+  portão do par WP5 no Rust agora recusa qualquer pareamento
+  que não seja um SATUSD + um SATEUR, pelo nome, também em
+  builds release (era uma checagem de mesma moeda mais um
+  `debug_assert`, que um par USD/BRL teria passado).
+  `cap_ladder` e o seguro validam contra
+  `lifecycle.CURRENCIES`, então BRL é moeda conhecida lá
+  agora; os testes de moeda desconhecida deles passaram para
+  JPY. Limites honestos, inalterados: entradas vêm de quem
+  chama, nenhum feed ao vivo de PTAX/spot; lado
+  compra/venda/ponto médio da PTAX indeciso; sem cofre SATBRL
+  na Signet (`wp5.py`/`wp5_setup` continuam USD/EUR -- são o
+  driver do par WP5, não o conjunto de moedas); o livro do
+  lifecycle continua só dry-run. 10 novos testes
+  (`prototype/tests/test_lifecycle_brl.py`: literais
+  calculados à mão a BTC/USD 90.000 x PTAX 5,68 = 51.120.000
+  centavos de liquidação vs 51.300.000 ao vivo -- passo CET
+  99 na liquidação, usuário 1.959.113 / HP 1.939.521, rolagem
+  na maturidade com colateral do sucessor 1.956.181 e aporte
+  do HP de 16.660, rolagem no gatilho de -30% na fixação de
+  35.784.000 -- recusa sem perna e com perna malformada com o
+  livro byte-idêntico, cross-check ignorando um fecho BRL,
+  moeda desconhecida ainda recusada) mais testes Rust de
+  termos/oracle-set/par passam, a suíte do protótipo passa
+  (766 testes), a suíte do oráculo passa a partir da raiz do
+  repo (347 testes), o `cargo test` passa (110 testes) e o
+  `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

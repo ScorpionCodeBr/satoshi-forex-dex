@@ -83,12 +83,23 @@
   at the PTAX-derived settlement price -- refusing a leg-less
   or malformed-leg BRL round before booking so it is not
   burned (9 new tests, `prototype/tests/test_engine_brl.py`,
-  hand-computed literals at the design rates). Still pending,
+  hand-computed literals at the design rates).
+  Lifecycle/Rust widening done 2026-12-17: BRL joins
+  `lifecycle.CURRENCIES` and the Rust currency set
+  (`Currency::Brl`, tag byte 0x42 on both sides, vault-id
+  cross-language literal pinned in both test suites), the
+  dry-run lifecycle ledger mints SATBRL at the leg's live spot
+  median and settles/rolls at the PTAX-derived fix (successor
+  reopening at the fix), refusing a leg-less or malformed-leg
+  BRL round before journaling, never falling back to the
+  USD/EUR price; the WP6 cross-check stays USD/EUR-only
+  explicitly and the WP5 pair gate refuses a BRL leg by name
+  (10 new Python tests, `prototype/tests/test_lifecycle_brl.py`,
+  plus Rust terms/oracle-set/pair tests). Still pending,
   honestly: which PTAX side (buy/sell/midpoint) the leg binds
-  to, a live PTAX/spot feed (inputs are caller-supplied),
-  widening `lifecycle.CURRENCIES` and the Rust currency set
-  beyond USD/EUR (BRL is engine emulation only), and the
-  Signet SATBRL vault.
+  to, a live PTAX/spot feed (inputs are caller-supplied), and
+  the Signet SATBRL vault; the lifecycle ledger remains
+  dry-run only.
 - AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
   `simulate.py`): no design dominates — CL cheapest in-range but
   hard-caps, high-A stableswap drains at near-peg prices; hybrid

@@ -100,7 +100,7 @@ def cet_message(vault_id, step, price_bps, user_sats, hp_sats):
 def vault_id(user_pubkey33, hp_pubkey33, currency, p0_cents,
              mint_cents, created_at):
     """Mirror of Rust VaultTerms::new's vault id hash."""
-    tag = {"USD": 0x55, "EUR": 0x45}.get(currency)
+    tag = {"USD": 0x55, "EUR": 0x45, "BRL": 0x42}.get(currency)
     if tag is None:
         raise ValueError(f"unknown currency {currency!r}")
     hasher = hashlib.sha256()
@@ -164,7 +164,7 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
     Published before funding: the parties derive every CET's
     adaptor point from it (`outcome_adaptor_point`) and pre-sign
     the whole grid. A fresh nonce per vault -- see module docs."""
-    if currency not in ("USD", "EUR"):
+    if currency not in ("USD", "EUR", "BRL"):
         raise ValueError(f"unknown currency {currency!r}")
     if not isinstance(event_id, str) or not event_id:
         raise ValueError("event_id must be a non-empty string")
@@ -280,8 +280,8 @@ def verify_announcement(ann, oracle_xonly=None):
         vault_id_bytes = b""
     if len(vault_id_bytes) != 32 or vault_id_bytes.hex() != vault_id_hex:
         failures.append("vault_id is not canonical lowercase 32-byte hex")
-    if ann.get("currency") not in ("USD", "EUR"):
-        failures.append(f"currency {ann.get('currency')!r} is not USD/EUR")
+    if ann.get("currency") not in ("USD", "EUR", "BRL"):
+        failures.append(f"currency {ann.get('currency')!r} is not USD/EUR/BRL")
     maturity = ann.get("maturity")
     announced_at = ann.get("announced_at")
     if not isinstance(maturity, int) or isinstance(maturity, bool) \

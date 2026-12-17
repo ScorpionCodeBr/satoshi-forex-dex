@@ -97,10 +97,13 @@
 # selects mint/redeem at the live price and gap-settle/roll/
 # roll-check at the PTAX-derived settlement price through
 # select_price_cents, refusing a leg-less BRL round before
-# booking). Not wired into any live PTAX/spot feed, and
-# lifecycle.CURRENCIES / the Rust currency set do not carry
-# BRL yet; the PTAX side choice above, that widening, and a
-# Signet SATBRL vault remain pending. Signet/test design
+# booking), and by the lifecycle ledger (prototype/lifecycle.py
+# carries BRL in CURRENCIES, tag 0x42 matching the Rust
+# Currency::Brl, mint P0 at the live price and settle/roll at
+# the PTAX fix, refusing a leg-less BRL round before
+# journaling; 2026-12-17). Not wired into any live PTAX/spot
+# feed; the PTAX side choice above and a Signet SATBRL vault
+# remain pending. Signet/test design
 # only. No mainnet, no token, no real funds.
 
 import datetime
