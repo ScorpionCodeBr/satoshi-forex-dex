@@ -7,8 +7,9 @@ manual roll (PHASE1_PLAN.md). Steps that cannot run yet are marked
 **PENDING** with the exact blocker — nothing here upgrades a target
 to a result. WP7 acceptance ("a reader who did not build the
 prototype can fund, settle, and roll a vault by following this
-runbook alone") is **not** claimed until WP5/WP6 have run on chain
-and a second operator has repeated them.
+runbook alone") is **not** claimed until the WP6 rolls have run on
+chain (due 2026-12-22; WP5 funding/settlement ran 2026-12-15, block
+335268) and a second operator has repeated them.
 
 ## 0. Preflight — can WP5 start?
 
@@ -152,7 +153,7 @@ sats on the prototype SATEUR vault at −30%). This layer builds no
 transaction, signs nothing, broadcasts nothing; `--broadcast` is
 refused explicitly.
 
-## 5. On-chain acceptance (WP5/WP6, **PENDING**)
+## 5. On-chain acceptance (WP5 done 2026-12-15; WP6 rolls due 2026-12-22)
 
 Coins landed (§2) and the corroborated chain view is green
 (preflight exit 0, 2026-12-15 -- see §0). Acceptance started
@@ -388,18 +389,36 @@ file.
 
 ```bash
 python3 simulate.py                                   # exit 0
-cd prototype && cargo test --offline                  # 45 Rust tests
-python3 -m unittest discover -s tests                 # WP4 + preflight
-python3 -m unittest discover -s oracle/tests          # WP3 oracle
+python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
+cd prototype && cargo test --offline                  # 111 Rust #[test] fns counted in source (2026-12-17)
+python3 -m unittest discover -s tests                 # 848 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s oracle/tests          # 402 tests counted from repo root (2026-12-17)
 ```
 
-## 7. Phase 2 notes (notes, not decisions)
+Counts above were measured 2026-12-17: audit and simulate were run
+(exit 0); Python counts are unittest discovery counts from the repo
+root; the Rust count is `#[test]` functions in source (a
+`cargo test --offline -- --list` run did not finish compiling within
+180 s in the counting environment, so no cargo pass is claimed).
 
-- FROST 5-of-7 oracle must preserve: attestation format, 1-hour
-  TWAP windows, 0.5% outlier/discard rule, halt-on-divergence.
+## 7. Phase 2 notes (decisions recorded in DECISIONS.md)
+
+- Threshold oracle must preserve: attestation format, 1-hour TWAP
+  windows (15-minute TWAP in a stress hour, DECISIONS.md §3), 0.5%
+  outlier/discard rule, halt-on-divergence — under **two distinct
+  FROST group keys** (normal 5-of-7, stress 6-of-7), each tier with
+  its own CET grid and a fresh per-vault-event nonce DKG
+  (PHASE1_PLAN.md WP7). The stress tier is a booking rule, not yet an
+  L1 lock.
 - AMM first pool SATEUR/SATUSD, hybrid design (owner decision
-  2026-12-07). SATBRL is the next currency (width frozen until the
-  Signet prototype runs).
-- Open owner gates, untouched here: rollup choice, BULL2 tradable
-  vs internal accounting, launch order of currencies, fee recipient
-  and roll-fee policy.
+  2026-12-07; genesis A = 25, CL range 50 bps vol-scaled, fee split
+  80/20/0, reserves 50/50 — DECISIONS.md §§8–9). SATBRL is the next
+  currency (width frozen until the Signet prototype runs).
+- Decided since this runbook was drafted (DECISIONS.md §§1–20;
+  `spec/params.json`): rollup target Citrea (§1), BULL2 tradable per
+  currency (§2), oracle lag (§3), protocol roll fee 1 bp with
+  50% insurance / 50% keeper split (§5), breaker swap pause (§10),
+  re-centring cadence/keeper pay (§§11, 14–15), insurance
+  claim/draw rules (§§12–13, 16–19), PTAX midpoint (§20). Still open:
+  launch order of currencies, deployment/audit, L1 enforcement of
+  the stress tier, and any HP-economics redesign.

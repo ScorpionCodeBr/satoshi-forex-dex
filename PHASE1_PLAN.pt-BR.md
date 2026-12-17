@@ -7296,8 +7296,9 @@ navegador, não de uma decisão.
 
 ## 8. Critérios de saída (a Fase 1 termina quando todos estes valem)
 
-- [ ] As duas carteiras financiadas pela faucet; pagamento de teste
-      confirmado.
+- [x] As duas carteiras financiadas pela faucet; pagamento de teste
+      confirmado (241.111 sats confirmados em cada uma, distribuição
+      confirmada no bloco Signet 335210, 2026-12-14/15).
 - [x] Tabelas de CETs do SATUSD + SATEUR geradas, conferindo com as
       linhas do `simulate.py` dentro de 1 satoshi (crate do WP2,
       2026-12-10 — 35 testes Rust depois que o construtor de CETs
@@ -7306,16 +7307,25 @@ navegador, não de uma decisão.
       preços atestados conferem com checagens independentes dentro de
       0,5% (WP3, 2026-12-11: divergência do cruzamento de 0,11 bps na
       primeira rodada ao vivo).
-- [ ] Os dois cofres financiados e liquidados na Signet; pagamentos
-      conferem com a simulação dentro de 1 satoshi.
-- [ ] Cruzamento implícito SATEUR/SATUSD dentro de 0,5% do EUR/USD do
-      oráculo.
-- [ ] Uma rolagem manual executada com o aporte exato do HP
-      (0,00102857 BTC na escala do protótipo).
+- [x] Os dois cofres financiados e liquidados na Signet; pagamentos
+      conferem com a simulação dentro de 1 satoshi (WP5 fechado em
+      2026-12-15: SATUSD e SATEUR liquidados numa única rodada do
+      oráculo, as duas CETs confirmadas no bloco Signet 335268).
+- [x] Cruzamento implícito SATEUR/SATUSD dentro de 0,5% do EUR/USD do
+      oráculo (perna de cruzamento do WP6, 2026-12-15: divergência de
+      0,66 pb).
+- [ ] Uma rolagem manual executada com o aporte exato do HP — **ainda
+      não vencida**: os dois cofres liquidaram dentro da banda de
+      ±30%, então as rolagens do WP6 vencem no vencimento em
+      2026-12-22 (SATUSD época 1797918628, SATEUR época 1797938074;
+      aporte exato do SATEUR de 500 sats, SATUSD na forma de saque,
+      DECISIONS.md §4).
 - [ ] Runbook completo; um segundo operador consegue repetir a
-      execução.
-- [ ] Nenhuma transação de mainnet, nenhum fundo real, nenhum material
-      de chave privada no repositório, no chat ou em qualquer log.
+      execução (runbook redigido; repetição por segundo operador ainda
+      não feita).
+- [x] Nenhuma transação de mainnet, nenhum fundo real, nenhum material
+      de chave privada no repositório, no chat ou em qualquer log
+      (vale em 2026-12-17; só moedas de teste da Signet).
 
 ## 9. Nota de verificação
 
@@ -7357,7 +7367,20 @@ de financiamento e 1 teste de identidade do financiamento no
 preflight, 2026-12-13; 2 testes de corroboração entre endpoints e
 1 teste de re-derivação entre endpoints no preflight,
 2026-12-13; 2 testes de corroboração de endpoint único e 1
-teste de fonte única no preflight, 2026-12-13). O que a Fase 1
-ainda não fez — financiamento, liquidação e rolagem na Signet — está
-listado como aberto em cada pacote de trabalho acima. Nada neste
-plano promove uma meta a resultado.
+teste de fonte única no preflight, 2026-12-13). Sincronização de status (2026-12-17): financiamento e liquidação na
+Signet estão **feitos** (WP5 fechado em 2026-12-15, as duas CETs
+confirmadas no bloco 335268) e a perna de cruzamento do WP6 está
+feita (0,66 pb); o que a Fase 1 ainda não fez são as rolagens do WP6
+no vencimento (vencem em 2026-12-22) e a repetição do runbook por um
+segundo operador. Contagens atuais, medidas em 2026-12-17 nesta
+árvore (as contagens históricas acima são registros datados do seu
+dia, não totais atuais): `scripts/audit_currency_math.py` 167
+checagens, 0 falhas (executado, saída 0); `simulate.py` saída 0
+(executado); a descoberta de testes Python a partir da raiz do
+repositório conta 848 testes em `prototype/tests` e 402 testes em
+`prototype/oracle/tests` (contados, não executados por inteiro para
+esta nota); a crate Rust carrega 111 funções `#[test]` (contadas no
+código-fonte; `cargo test --offline -- --list` não terminou de
+compilar em 180 s no ambiente de contagem, então nenhuma execução do
+cargo é afirmada aqui). Nada neste plano promove uma meta a
+resultado.

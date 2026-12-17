@@ -6522,21 +6522,31 @@ listed in §2 — and the faucet, which needs a browser, not a decision.
 
 ## 8. Exit criteria (Phase 1 is done when all of these hold)
 
-- [ ] Both wallets funded from the faucet; test payment confirmed.
+- [x] Both wallets funded from the faucet; test payment confirmed
+      (241,111 confirmed sats each, distribution confirmed in Signet
+      block 335210, 2026-12-14/15).
 - [x] CET tables for SATUSD + SATEUR generated, matching `simulate.py`
       rows within 1 satoshi (WP2 crate, 2026-12-10 — 35 Rust tests
       after the CET builder landed 2026-12-11).
 - [x] Single-oracle attestation service signs and verifies; attested
       prices match independent checks within 0.5% (WP3, 2026-12-11:
       cross divergence 0.11 bps on the first live round).
-- [ ] Both vaults funded and settled on Signet; payouts match the
-      simulation within 1 satoshi.
-- [ ] Implied SATEUR/SATUSD cross within 0.5% of the oracle EUR/USD.
-- [ ] One manual roll executed with the exact HP top-up
-      (0.00102857 BTC on the prototype scale).
-- [ ] Runbook complete; a second operator can repeat the run.
-- [ ] No mainnet transaction, no real funds, no private key material
-      in the repo, in chat, or in any log.
+- [x] Both vaults funded and settled on Signet; payouts match the
+      simulation within 1 satoshi (WP5 closed 2026-12-15: SATUSD and
+      SATEUR settled on one oracle round, both CETs confirmed in
+      Signet block 335268).
+- [x] Implied SATEUR/SATUSD cross within 0.5% of the oracle EUR/USD
+      (WP6 cross leg, 2026-12-15: 0.66 bps divergence).
+- [ ] One manual roll executed with the exact HP top-up — **not due
+      yet**: both vaults settled inside the ±30% band, so the WP6
+      rolls fall due at maturity on 2026-12-22 (SATUSD epoch
+      1797918628, SATEUR epoch 1797938074; SATEUR exact top-up
+      500 sats, SATUSD withdrawal shape, DECISIONS.md §4).
+- [ ] Runbook complete; a second operator can repeat the run
+      (runbook drafted; second-operator repetition not yet done).
+- [x] No mainnet transaction, no real funds, no private key material
+      in the repo, in chat, or in any log (holds as of 2026-12-17;
+      Signet test coins only).
 
 ## 9. Verification note
 
@@ -6577,6 +6587,18 @@ funding-identity test, 2026-12-13; 2 cross-endpoint corroboration
 tests and 1 preflight cross-endpoint re-derivation test,
 2026-12-13; 2 lone-endpoint corroboration tests and 1
 preflight lone-source test, 2026-12-13).
-What Phase 1 has not done — funding, settlement, roll on
-Signet — is listed as open in every work package above. Nothing in
-this plan upgrades a target to a result.
+Status synchronization (2026-12-17): funding and settlement on
+Signet are **done** (WP5 closed 2026-12-15, both CETs confirmed in
+block 335268) and the WP6 cross leg is done (0.66 bps); what Phase 1
+has not done is the WP6 rolls at maturity (due 2026-12-22) and the
+second-operator runbook repetition. Current counts, measured
+2026-12-17 in this tree (historical counts above are dated records
+of their day, not current totals): `scripts/audit_currency_math.py`
+167 checks, 0 failures (run, exit 0); `simulate.py` exit 0 (run);
+Python test discovery from the repo root counts 848 tests in
+`prototype/tests` and 402 tests in `prototype/oracle/tests` (counted, not
+run in full for this note); the Rust crate carries 111 `#[test]`
+functions (counted in source; `cargo test --offline -- --list` did
+not finish compiling within 180 s in the counting environment, so
+no cargo run is claimed here). Nothing in this plan upgrades a
+target to a result.

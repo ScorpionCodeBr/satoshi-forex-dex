@@ -166,11 +166,32 @@ CNY, AUD, CAD, MXN, ZAR, KRW, INR, …):
   (no valor exato de `M` na moeda X) e o HP recebe o resto.
 - O pagamento do HP é uma **posição 2x comprada em BTC na moeda X**:
   `retorno do HP = 2 * (P1 / P0 - 1)`.
-- Faixa `[0,5x, 2,0x] P0`, rolagem a cada 7 dias, rolagem antecipada a
-  ±30%, TWAP de 1 hora, oráculo FROST 5-de-7 — idêntico ao SATD (§4–§6 do
-  whitepaper do Satoshi Dollar, incorporado aqui por referência).
+- Faixa `[0,5x, 2,0x] P0`, rolagem a cada 7 dias, rolagem antecipada a ±30%,
+  TWAP de 1 hora (TWAP de 15 minutos numa hora de estresse, DECISIONS.md §3)
+  e um oráculo de limiar com **duas chaves de grupo FROST distintas** —
+  normal 5-de-7 e estresse 6-de-7, cada uma com sua própria grade de CETs —
+  mais um DKG de nonce novo por evento de cofre em cada nível, porque uma
+  assinatura agregada FROST sob uma única chave não prova quantos operadores
+  assinaram e não completa uma CET pré-assinada (PHASE1_PLAN.md WP7). A
+  matemática do cofre é idêntica à do SATD (§4–§6 do whitepaper do Satoshi
+  Dollar, incorporado por referência); a construção do oráculo com duas
+  chaves é a correção da Fase 2 à redação antiga de chave única.
 - **SATUSD é o SATD renomeado.** Sem mudança de projeto; o cofre do dólar
   é o primeiro cofre SATX.
+
+**Regimes de preço usados abaixo (datados, ilustrativos — leia antes de
+comparar seções).** As seções de moedas foram projetadas em dias
+diferentes e **não** compartilham um único preço de BTC: as §3.3–§3.6
+usam a base de projeto BTC/USD US$ 90.000; as §3.7–§3.13 usam o nível
+então ao vivo de US$ 47.500; a §3.14 usa o fechamento de 9 de dezembro
+de 2026, US$ 49.342,13. Os cruzamentos em EUR usam o EUR/USD
+ilustrativo de 1,08 em todo o documento, enquanto as tabelas oficiais
+citadas nas mesmas seções implicam cerca de 1,0846–1,0863, uma
+diferença sistemática de 0,39%–0,81%. Os números históricos são
+mantidos como projetados e rotulados por regime aqui, em vez de
+reescritos em silêncio; onde um número é recalculado, a conta é
+mostrada no lugar. Os parâmetros vigentes do protocolo estão em
+`spec/params.json` (DECISIONS.md §§1–20).
 
 ### 3.3 Exemplo — SATEUR, verificado por simulação
 
@@ -350,17 +371,22 @@ whitepaper diz isso claramente.
 
 **Prova de custo, à taxa de dezembro de 2026.** US$ 10.000 → JPY a
 USD/JPY 160,65: a rota do banco converte pela TTB dos megabancos —
-¥ 1,00 abaixo do ponto médio, cerca de 0,62% em um sentido (tabela do
-MUFG/SMBC, 8 de dezembro de 2026: TTB ¥ 159,40/159,55 contra ponto
+¥ 1,00 abaixo do ponto médio, cerca de 0,62% em um sentido (quadro dos
+megabancos, 8 de dezembro de 2026: TTB ¥ 159,40/159,55 contra ponto
 médio ¥ 160,40/160,55) — e paga a tarifa de recebimento de ¥ 1.500
-sobre uma transferência em moeda estrangeira convertida para iene,
-entregando líquidos **¥ 1.595.000**; a rota do AMM do SFD entrega
-**¥ 1.605.696,75**; a rota de cunhagem/resgate entrega
-**¥ 1.603.288,61**. A economia é **+¥ 10.696,75**, cerca de
-**US$ 66,58**. Esta era a menor economia do whitepaper na época — o Japão não tem
+sobre uma transferência em moeda estrangeira convertida para iene.
+Recalculado sobre o quadro citado (correção, 2026-12-17: um rascunho
+anterior aplicou o spread de ¥ 1,00 à taxa da seção, 160,65, e usou
+TTB 159,65, subestimando a economia em ¥ 2.500):
+US$ 10.000 × ¥ 159,40 = ¥ 1.594.000, menos a tarifa de ¥ 1.500,
+entrega líquidos **¥ 1.592.500**; a rota do AMM do SFD entrega
+**¥ 1.605.696,75** (US$ 10.000 × 160,65 × (1 − 0,0005)); a rota de
+cunhagem/resgate entrega **¥ 1.603.288,61**. A economia é
+¥ 1.605.696,75 − ¥ 1.592.500 = **+¥ 13.196,75**, cerca de
+**US$ 82,14** (13.196,75 / 160,65). Esta era a menor economia do whitepaper na época — o Japão não tem
 IOF, e o USD/JPY tinha o spread mais apertado dos megabancos entre todos
 os pares SATX na época — e o whitepaper a mantém visível em vez de escondê-la:
-até a melhor rota de fintech para esse par (Wise, cerca de 0,4–0,7%
+até a melhor rota de fintech para esse par (cerca de 0,4–0,7%
 no total) custa aproximadamente dez vezes a taxa do AMM do SFD, e
 ainda corre sobre trilhos bancários com uma espera de 2–5 dias do
 SWIFT por trás. Para o JPY, o SFD vence menos no preço e mais no
@@ -845,7 +871,7 @@ CAD, a SFD vence em preço e em acesso ao mesmo tempo: o RBC está
 perto da ponta cara dos cinco bancos comparados naquele dia — o
 National Bank foi o melhor, a 2,28% abaixo do mercado, o Scotiabank
 o pior, a 3,17%, a média 2,77% — e a economia cai perto do topo da
-faixa do documento, a terceira maior em dólares depois do real e do loonie,
+faixa do documento, a terceira maior em dólares depois do real e do peso mexicano,
 porque até a taxa mais barata dos Big Five ainda está mais de 2% fora
 do mercado.
 
@@ -1536,12 +1562,16 @@ troca de € 10.000 → dólar acima (10.794,60 vs 10.778,41) — por isso os
 pools existem — mas o caminho de cunhagem/resgate é a retaguarda que
 limita o quanto um pool pode se desviar.
 
-Provedores de liquidez ganham a taxa de 0,05% mais uma parte das taxas de
-cunhagem/resgate quando seu pool é a rota mais barata. As faixas dos pools
-são estreitas por projeto (um par de stablecoins se move devagar), então
-a eficiência de capital é alta; um provedor de liquidez não assume risco
-direcional de câmbio além do risco de peg dos dois tokens, que é o mesmo
-risco de manter qualquer um dos tokens.
+Provedores de liquidez ganham a taxa de 0,05% (fatia de 80% do LP na
+divisão de taxas, DECISIONS.md §8) mais uma parte atribuída das taxas
+de cunhagem/resgate. As faixas dos pools são estreitas por projeto (um
+par de stablecoins se move devagar), então a eficiência de capital é
+alta — e o risco do LP **não** é o mesmo de manter qualquer um dos
+tokens: numa saída unilateral o pool termina com ~100% do token sendo
+vendido (teste de estresse da §4.5), então o LP está vendido na opção
+de despeg/fluxo tóxico e paga perda-versus-rebalanceamento contra um
+centro defasado. O fundo de seguro cobre o peg do detentor, não as
+perdas do LP.
 
 ### 4.3 Liquidação atômica
 
@@ -1566,11 +1596,27 @@ termo do SFD são DLCs com data futura de liquidação:
   recebe R$ 583.200 em vez de R$ 540.000 — o hedge pagou.
 - O contrato a termo é um DLC entre o hedger e um HP, com a mesma trava
   2-de-2 e liquidação por oráculo, mais um prêmio pago ao HP pelo
-  compromisso de 90 dias. Sem chamadas de margem: os dois lados são
-  totalmente colateralizados na origem, então um movimento contra o HP
-  não produz inadimplência — produz um pagamento menor, limitado pela
-  faixa do DLC, com rolagens se o movimento passar de ±30% antes do
-  vencimento.
+  compromisso de 90 dias. Sem chamadas de margem — mas leia o preço em
+  colateral dessa frase: para limitar o pior caso dentro da faixa do
+  DLC, **o hedger trava 2x o valor travado em BTC na origem e o HP
+  trava 1x** (a assimetria [0,5x, 2,0x]: o hedger está vendido na
+  moeda, então ela dobrar machuca o dobro do que cair pela metade
+  ajuda; `prototype/forwards.py`). Para o exemplo de € 100.000, são
+  cerca de € 200.000 em BTC travados pelo exportador para proteger
+  € 100.000 — o custo de capital é o principal limite do produto, não
+  uma nota de rodapé.
+- **A taxa garantida vale só dentro de [0,5x, 2,0x]** do preço de
+  exercício (e do preço inicial do BTC para a perna de conversão).
+  Fora dessa banda o pagamento é limitado ao valor da fronteira: a
+  garantia quebra assimetricamente em movimentos extremos, entregando
+  o pagamento da fronteira em vez do valor travado. Rolagens a ±30%
+  reancoram a faixa antes do vencimento, e uma rolagem pode exigir
+  **aportes** de qualquer lado quando o colateral recalculado do
+  sucessor passa do pagamento daquele lado no contrato antigo
+  (movimentos combinados de câmbio + BTC tornam o aporte maior que
+  qualquer perna sozinha). "Sem chamadas de margem" significa sem
+  chamadas *intradiárias* dentro da banda; não significa sem capital
+  adicional numa rolagem.
 
 Os contratos a termo são lançados depois que o mercado à vista for provado
 (veja o roteiro, §10). São o recurso que transforma o SFD de um local de
@@ -1578,11 +1624,18 @@ trocas numa ferramenta de tesouraria.
 
 ### 4.5 Disputa de projeto do AMM (simulação, dezembro de 2026)
 
-A seção 4.2 propõe liquidez concentrada recentrada no oráculo; a §12.5
-mantém a escolha em aberto contra um stableswap estilo Curve. A disputa
-abaixo simula os dois no mesmo pool, para que a decisão seja tomada com
-números, e não por gosto. Ela não toma a decisão — isso continua em
-aberto para o responsável pelo projeto.
+A seção 4.2 propõe liquidez concentrada recentrada no oráculo contra
+um invariante stableswap. A disputa abaixo simula os dois no mesmo
+pool, para que a decisão pudesse ser tomada com números, e não por
+gosto. Ela é mantida como o registro datado da evidência: o híbrido
+foi adotado (2026-12-07, §12 item 5) e seus parâmetros de gênese foram
+depois decididos em DECISIONS.md §§8–11 — stableswap A = 25, faixa CL
+de 50 pb de meia-largura escalada pela volatilidade do par, divisão de
+taxas 80/20/0 (LP/seguro/protocolo), reservas de gênese 50% CL / 50%
+stableswap, trocas pausando durante um disjuntor até uma recentragem
+no nível de estresse (DECISIONS.md §10). O A = 100/1000 e a faixa de
+±0,1% da própria disputa são entradas da simulação, não os termos de
+gênese adotados.
 
 Configuração: pool SATEUR/SATUSD, TVL de US$ 1.000.000, balanceado
 (US$ 500.000 de cada lado), taxa do oráculo 1,08 USD/EUR. Quatro
@@ -1650,7 +1703,7 @@ concentra liquidez em torno de um preço que se move, usando um oráculo
 interno de EMA, e só rebalanceia quando as taxas acumuladas cobrem o
 custo da mudança — então a recentragem não sangra os LPs a cada tick.
 O projeto de CL recentrada no oráculo do SFD usaria a mesma proteção,
-com o oráculo externo 5-de-7 no lugar da EMA interna.
+com o oráculo externo de limiar (duas chaves de grupo FROST, §5) no lugar da EMA interna.
 
 Decisão (o responsável pelo projeto, 7 de dezembro de 2026): o híbrido foi adotado — CL
 como caminho primário de execução (mais barata para o fluxo normal,
@@ -1671,7 +1724,8 @@ divide em dois:
    vista direto do mesmo conjunto de exchanges do SATD (Binance, Coinbase,
    Kraken, Bitstamp, mais uma exchange local onde o par é líquido, por
    exemplo uma exchange brasileira para BTC/BRL). Mediana, TWAP de 1 hora,
-   rejeição de outliers de 1%, FROST 5-de-7.
+   rejeição de outliers de 1%, assinatura de limiar sob duas chaves de
+   grupo FROST (normal 5-de-7, estresse 6-de-7; veja abaixo).
 2. **BTC/X para pares finos, via cruzamento:** `BTC/X = BTC/USD × USD/X`,
    onde USD/X vem da taxa de referência do banco central (referência do
    euro do BCE, H.10 do Fed, PTAX do Banco Central do Brasil e
@@ -1682,24 +1736,66 @@ divide em dois:
    liquidação, o preço à vista ao vivo entre os preços de referência —
    está desenvolvido por completo na §3.5.
 
-Os preços de liquidação e rolagem usam o TWAP de 1 hora; a recentragem do
-AMM usa um TWAP de 5 minutos, para que um pool não seja arrastado por uma
-única cotação. Disjuntor (igual ao SATD): um movimento de BTC maior que 20%
-em 1 hora pausa a cunhagem por 1 hora e exige 6 de 7 assinaturas para a
-liquidação.
+Os preços de liquidação e rolagem usam o TWAP de 1 hora — encurtado
+para os últimos 15 minutos da hora quando o movimento de 1 hora passa
+de 20% (estritamente maior; DECISIONS.md §3, Fase 2) — e a recentragem
+do AMM usa um TWAP de 5 minutos, para que um pool não seja arrastado
+por uma única cotação. Disjuntor: um movimento de BTC maior que 20% em
+1 hora (TWAP hora a hora contra o TWAP da hora anterior) pausa a
+cunhagem por 1 hora e exige o nível de estresse para a liquidação.
+
+**Duas chaves de grupo, não uma (correção).** "5-de-7, 6-de-7 sob
+estresse" não pode ser uma única chave FROST: uma assinatura agregada
+sob uma única chave de grupo não prova quantos operadores assinaram, e
+uma agregada FROST não completa uma CET pré-assinada, porque seus
+fatores de vínculo fazem o nonce agregado depender da mensagem e do
+subconjunto de assinantes. Cada nível tem, portanto, sua **própria
+chave de grupo FROST** (normal 5-de-7, estresse 6-de-7, fixadas nos
+termos do cofre), sua própria grade disjunta de 301 pontos de CET e um
+**DKG de nonce novo por evento de cofre em cada nível** — tanto a
+chave do nível quanto o nonce do evento são compartilhados por limiar,
+ninguém detém nenhum dos dois (PHASE1_PLAN.md WP7). O nível é provado
+por qual chave fixada verifica. Limite honesto: o nível de estresse
+ainda é uma regra de registro, não uma trava em L1 — a grade normal
+continua gastável por cinco operadores em conluio; impor o nível de
+estresse em L1 é trabalho em aberto, não uma propriedade que este
+projeto já tenha.
+
+**Fixings diários vs o TWAP de 5 minutos (limite, declarado
+abertamente).** Para pares cuja perna de câmbio é um fixing diário de
+banco central (GBP, CHF, AUD, CAD, NZD, SEK, NOK, MXN entre as seções
+projetadas — um fixing por dia útil, e no caso mexicano um fix
+juridicamente vinculante determinado dois dias bancários antes de
+liquidar obrigações), um TWAP de 5 minutos dessa perna é constante por
+~24 horas, e por 48–60 horas num fim de semana. A perna em BTC ainda
+se move, então o cruzamento se move — mas a perna de câmbio não, e o
+centro do AMM pode estar defasado contra a taxa de câmbio verdadeira
+exatamente quando os mercados reabrem ou uma notícia quebra num fim de
+semana. "24/7" na §6 significa, portanto, que o local nunca fecha,
+**não** que todo par cote uma taxa de câmbio fresca às 3h de um
+domingo. A mitigação é uma proposta de projeto sob avaliação do
+conselho, não adotada: sobretaxa de fim de semana e faixa CL mais
+larga para pares de fixing diário da noite de sexta à noite de domingo
+UTC (veja §9, propostas). Até ser adotada e medida, o fluxo de fim de
+semana nesses pares é adversamente selecionado contra os LPs por
+construção.
 
 Risco residual, declarado abertamente: o conjunto de oráculos é o ponto
 de confiança de todas as moedas ao mesmo tempo. Um conluio 5-de-7 sobre o
-BTC/USD corrompe todos os cofres SATX; um conluio sobre um cruzamento de
+BTC/USD (o nível normal) corrompe todos os cofres SATX; um conluio sobre um cruzamento de
 câmbio corrompe só os cofres daquela moeda. Diversificar operadores,
 jurisdições e fontes de dados por moeda, portanto, não é acabamento — é o
 modelo de segurança.
 
 ## 6. Vantagens — investigadas, com números
 
-1. **24/7/365.** O mercado nunca fecha. Gaps de fim de semana, fechamento
-   de sexta à noite e feriados desaparecem. Um detentor pode sair ou se
-   proteger às 3h da manhã de um domingo com a mesma taxa de uma terça.
+1. **Local 24/7/365, com uma ressalva de fixing.** O mercado nunca
+   fecha: um detentor pode sair ou se proteger às 3h da manhã de um
+   domingo com a mesma taxa de protocolo de uma terça. O que não
+   desaparece é o calendário de fixings de câmbio: para pares de
+   fixing diário, a perna de câmbio é o fix do último dia útil durante
+   todo o fim de semana (§5), então o preço de domingo pode estar
+   defasado na perna de câmbio mesmo com a perna em BTC ao vivo.
 2. **Liquidação atômica, sem risco Herstatt.** D+2 e bancos correspondentes
    viram uma transação. A falha da contraparte durante a janela de
    liquidação é impossível por construção.
@@ -1725,9 +1821,14 @@ modelo de segurança.
    Sem conta para congelar, sem corretora para travar a negociação, sem
    Estado para desbancarizá-lo no nível do protocolo. O resgate é em BTC,
    não numa promessa de banco.
-8. **Microcâmbio viável.** Uma remessa de US$ 50 paga 0,05% (US$ 0,03 no
-   caminho AMM), não uma tarifa de US$ 25–50. Remessas, pagamentos de
-   freelancers e pequenos hedges passam a ser econômicos.
+8. **A taxa de protocolo do microcâmbio é minúscula; o custo total
+   decide.** Uma remessa de US$ 50 paga 0,05% de taxa de protocolo
+   (US$ 0,03, arredondado) no caminho AMM, não uma tarifa de
+   US$ 25–50 — **se** os dois lados já tiverem saldos no rollup. Abrir/
+   rolar um cofre em L1 (~370 vB, cerca de 7.400 sats a 20 sats/vB ≈
+   US$ 3,52 com BTC a US$ 47.500) ou pagar spreads de entrada/saída
+   fiat por remessa dominaria um ticket de US$ 50; veja a tabela de
+   custos em duas colunas abaixo.
 9. **Dinheiro programável.** Folha de pagamento na moeda do trabalhador,
    DCA automático entre moedas, regras de tesouraria em código ("se EUR/BRL
    cruzar 6,00, proteja 50%"), contratos a termo que se liquidam sozinhos.
@@ -1745,28 +1846,40 @@ modelo de segurança.
     colateral, transmitido por streaming ou fracionado, no mesmo rollup,
     sem sair do sistema. Um dólar, um euro e um real viram peças de Lego
     na mesma carteira.
-13. **Sem alargamento de spread no fim de semana.** Os spreads não alargam
-    na sexta à noite porque não há sexta à noite. A taxa é um parâmetro,
-    não uma função do medo de um dealer.
+13. **Sem spread de dealer no fim de semana — mas veja a ressalva de
+   fixing.** A taxa do protocolo não alarga na sexta à noite; ela é um
+   parâmetro, não uma função do medo de um dealer. O preço central em
+   pares de fixing diário ainda pode estar defasado no fim de semana
+   (§5), o que é um limite de precisão de preço, não uma taxa — e uma
+   sobretaxa de fim de semana para esses pares é uma proposta sob
+   avaliação (§9), não adotada.
 14. **Uma auditoria, todas as moedas.** A matemática do cofre não depende
     da moeda (§3.1). Auditar o cofre uma vez audita o mecanismo para todos
     os SATX. Moedas novas são um preço de referência e um conjunto de
     parâmetros, não um novo sistema confiável.
 
-### Comparação de custo — US$ 10.000, USD → BRL (ilustrativo)
+### Comparação de custo — US$ 10.000, USD → BRL (ilustrativo, duas colunas)
 
-| Rota | Custo | Líquido recebido |
-|---|---|---|
-| Banco: 2% de spread + 3,5% de IOF (Brasil, câmbio em cartão/dinheiro) | US$ 550,00 (5,50%) | R$ 51.030,00 a 5,40* |
-| SFD AMM: taxa de troca de 0,05% | US$ 5,00 (0,05%) | R$ 53.973,00 |
-| SFD cunhagem/resgate: 0,20% | US$ 20,00 (0,20%) | R$ 53.892,00 |
-| **Economia, AMM vs banco** | **US$ 545,00** | **+R$ 2.943,00** |
+Custo de protocolo é o que o SFD cobra. Custo total fiat-a-fiat é o
+que uma pessoa que começa e termina em dinheiro de banco realmente
+paga; os dois nunca devem ser citados como um número só.
 
-\* Perna bancária mostrada bruta de qualquer tarifa de remessa; as tarifas
-tornam a rota bancária pior. Taxas ilustrativas (USD/BRL 5,40); os spreads
-de banco variam por banco, valor e canal. O ponto é a ordem de grandeza:
-uma taxa de protocolo de 0,05% contra um custo intermediado de 5,5% é uma
-diferença de 100x, e é o mesmo percentual para US$ 50 e para US$ 5 milhões.
+| Rota | Custo de protocolo | Custo total fiat-a-fiat (absoluto) | Líquido recebido |
+|---|---|---|---|
+| Banco: 2% de spread + 3,5% de IOF (Brasil, câmbio em cartão/dinheiro) | — | US$ 550,00 (5,50%), bruto de qualquer tarifa de remessa | R$ 51.030,00 a 5,40* |
+| SFD AMM, os dois lados já no rollup | US$ 5,00 (0,05%) | US$ 5,00 + gás do rollup (variável, ainda não mensurável) + qualquer spread de entrada/saída realmente pago | R$ 53.973,00 antes de gás/rampas |
+| SFD cunhagem/resgate (caminho do cofre) | US$ 20,00 (0,20%) | US$ 20,00 + taxas de mineração L1 de abertura/rolagem (~370 vB por rolagem; 7.400 sats a 20 sats/vB ≈ US$ 3,52 com BTC a US$ 47.500, ≈ US$ 6,66 a US$ 90.000) + gás do rollup + rampas | R$ 53.892,00 antes de L1/gás/rampas |
+| Qualquer rota SFD, se a saída fiat for tributada como câmbio bancário | como acima | some o imposto aplicável na perna bancária — por exemplo, IOF de 3,5% sobre US$ 10.000 seria US$ 350,00, apagando a maior parte da economia | depende de jurisdição/canal |
+
+\* Taxas ilustrativas (USD/BRL 5,40); os spreads de banco variam por
+banco, valor e canal. Leia em dinheiro absoluto: a economia de
+protocolo contra a rota do banco é US$ 545,00 sobre US$ 10.000 antes
+de gás, taxas L1, spreads de rampa e qualquer imposto na perna
+bancária; cada um desses é uma dedução real e variável, e em tickets
+pequenos o custo fixo em L1 domina (ticket de US$ 50: US$ 0,03 de taxa
+de protocolo vs ≈US$ 3,52 por uma rolagem L1 nas premissas
+declaradas). Este documento não afirma uma economia total até gás,
+rampa e imposto serem medidos para uma rota concreta.
 
 ## 7. Taxas e seguro, por moeda
 
@@ -1778,20 +1891,40 @@ As taxas são idênticas para todo SATX (iguais às do SATD):
 | Resgate | 0,10% |
 | Troca AMM | 0,05% |
 | Taxa de estabilidade ao HP | 1–8% ao ano, padrão 3%, algorítmica conforme a liquidez de HP |
+| Taxa de rolagem do protocolo | 0,01% (1 pb) do colateral sucessor por rolagem, paga pelo lado do usuário, no máximo uma vez a cada 7 dias por linhagem de cofre; piso de 50% para o fundo de seguro daquela moeda, o restante para o keeper que executou a rolagem (DECISIONS.md §5) |
+| Taxas de mineração L1 (não são receita do protocolo) | Financiamento, liquidação e cada rolagem semanal são transações Bitcoin L1 (~370 vB por rolagem; 7.400 sats a 20 sats/vB). Pagas aos mineradores, variáveis com o mercado de taxas, e maiores que a taxa de rolagem do protocolo de 1 pb em taxas altas |
 | Prêmio de contrato a termo | Definido pela concorrência entre HPs por vencimento (contratos a termo lançados na Fase 4) |
 
 Para € 10.000 SATEUR em 30 dias: cunhagem € 10,00 + estabilidade
 € 24,66 + resgate € 10,00 = **€ 44,66** — a mesma aritmética do SATD,
-em euros.
+em euros. Manter a posição através das rolagens adiciona a taxa de
+rolagem do protocolo: 1 pb por rolagem, no máximo uma vez a cada
+7 dias, ou seja, no máximo € 1,00 por semana sobre € 10.000 (teto de
+0,52%/ano) — não as pernas de cunhagem/resgate de 0,10%, que uma
+rolagem não cobra de novo.
+
+**Rolagens semanais precisam do usuário (ou de um delegado) online.**
+Uma rolagem fecha e reabre um DLC 2-de-2 em L1, então precisa da
+co-assinatura do lado do usuário a cada 7 dias (ou no gatilho de
+±30%). Custódia fria passiva não rola sozinha: um usuário offline além
+do vencimento cai no caminho de reembolso com timelock, não num cofre
+rolado. Rolagem delegada/em lote é uma proposta de projeto sob
+avaliação (§9), não uma propriedade do projeto atual; milhares de
+cofres também significam milhares de transações L1 semanais competindo
+por espaço de bloco.
 
 O seguro é **por moeda**, não compartilhado entre moedas: cada SATX tem
 seu próprio fundo com meta de 5% da oferta daquela moeda, mantido em BTC
 num cofre DLC separado com o mesmo conjunto de oráculos, financiado por
 50% das taxas de cunhagem/resgate daquela moeda + 20% da sua taxa de
-estabilidade. Um crash com gap em BTC/BRL não drena o fundo do euro, e
-vice-versa. Se o fundo de uma moeda se esgotar, o déficit é compartilhado
-proporcionalmente pelos detentores daquela moeda apenas, no resgate —
-transparente, declarado antecipadamente, nunca socializado entre moedas.
+estabilidade. Fundos por moeda isolam uma falha da perna de câmbio de
+uma moeda; eles **não** isolam o risco compartilhado dominante — toda
+moeda compartilha o colateral em BTC e a perna BTC/USD do oráculo,
+então um crash com gap do BTC atinge todos os fundos ao mesmo tempo, e
+um gap de −60% cria um déficit várias vezes a meta de 5%. Se o fundo
+de uma moeda se esgotar, o déficit é compartilhado proporcionalmente
+pelos detentores daquela moeda apenas, no resgate — transparente,
+declarado antecipadamente, nunca socializado entre moedas.
 
 ## 8. Parâmetros (v0.1 — iguais para todo SATX)
 
@@ -1801,11 +1934,14 @@ transparente, declarado antecipadamente, nunca socializado entre moedas.
 | Faixa do DLC | [0,5x, 2,0x] P0 |
 | Ciclo de rolagem | 7 dias |
 | Gatilho de rolagem antecipada | ±30% de P0 |
-| Limite do oráculo | FROST 5-de-7, 6-de-7 sob estresse |
-| TWAP do oráculo | 1 hora (liquidação/rolagem); 5 minutos (recentragem do AMM) |
+| Limite do oráculo | Duas chaves de grupo FROST: normal 5-de-7, estresse 6-de-7, cada uma com sua grade de CETs + DKG de nonce por evento (§5) |
+| TWAP do oráculo | 1 hora (liquidação/rolagem), 15 minutos numa hora de estresse (DECISIONS.md §3); 5 minutos (recentragem do AMM) |
+| Disjuntor | >20% em 1 hora: cunhagem pausa 1 hora, liquidação no nível de estresse, trocas/depósitos do AMM pausam até uma recentragem no nível de estresse (DECISIONS.md §10) |
+| Gênese do AMM (par maior) | Híbrido CL + stableswap; A = 25, faixa CL de 50 pb de meia-largura escalada por volatilidade, reservas 50/50, divisão de taxas 80/20/0 LP/seguro/protocolo (DECISIONS.md §§8–9) |
 | Taxa de cunhagem / resgate | 0,10% cada |
 | Taxa de troca AMM | 0,05% |
 | Taxa de estabilidade | 1–8% ao ano, padrão 3% |
+| Taxa de rolagem do protocolo | 1 pb do colateral sucessor, o lado do usuário paga, ≤1 cobrança / 7 dias / linhagem, 50% fundo de seguro / 50% keeper executor |
 | Meta do seguro | 5% da oferta daquela moeda |
 | Janela de saída forçada | 7 dias |
 | Tetos de oferta (por fase, por moeda) | US$ 100 mil equiv. → US$ 1 mi → US$ 10 mi (veja §10) |
@@ -1827,6 +1963,21 @@ transparente, declarado antecipadamente, nunca socializado entre moedas.
 
 Registro completo de riscos: [RISKS.md](RISKS.md).
 
+**Propostas sob avaliação do conselho — não adotadas.** As seguintes
+são registradas para que os limites acima não sejam lidos como
+resolvidos; nenhuma faz parte do projeto atual, e cada uma precisa de
+decisão do conselho com evidência de simulação/baseada em agentes
+antes da adoção: (i) funding dinâmico (com kink) do HP substituindo a
+banda fixa de estabilidade de 1–8%, liquidado a cada rolagem semanal;
+(ii) um pool omnibus de HP emitindo BULL2 contra cofres agrupados, de
+modo que o pool — não um vendedor de token desacoplado — financie os
+aportes; (iii) uma tranche subordinada de seguro absorvendo gaps além
+de −50%; (iv) rolagens L1 em lote/delegadas para detentores passivos
+não precisarem co-assinar semanalmente; (v) sobretaxa de fim de semana
+e faixa CL mais larga para pares de fixing diário. Até um registro de
+decisão adotar uma delas, os limites honestos das §§4.4, 5, 6 e 7
+valem como escritos.
+
 ## 10. Roteiro (proposto)
 
 - **Fase 0 — Especificação + simulação (agora):** este whitepaper, o
@@ -1836,10 +1987,11 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
   oráculo único, rolagem manual, 1 cofre por moeda, sem valor real.
   Provar a matemática de pagamento e a aritmética da taxa cruzada na
   testnet do Bitcoin.
-- **Fase 2 — Oráculo de limite + testnet de rollup:** oráculo FROST 5-de-7
-  com cruzamentos BTC/USD e EUR/USD, rolagem automática, cunhagem/resgate
-  na testnet de um rollup ZK, primeiro pool AMM (SATEUR/SATUSD). Testnet
-  pública, bug bounty. Acrescentar o SATBRL em seguida — a moeda onde o
+- **Fase 2 — Oráculo de limite + testnet de rollup:** oráculo FROST de
+  dois níveis (chaves de grupo normal 5-de-7 / estresse 6-de-7, §5) com
+  cruzamentos BTC/USD e EUR/USD, rolagem automática, cunhagem/resgate
+  na testnet do alvo de rollup decidido (Citrea, DECISIONS.md §1),
+  primeiro pool AMM (SATEUR/SATUSD). Testnet pública, bug bounty. Acrescentar o SATBRL em seguida — a moeda onde o
   custo bancário é maior e a vantagem é mais fácil de medir.
 - **Fase 3 — Auditoria + mainnet guardada:** 2 auditorias independentes +
   verificação formal das fórmulas de pagamento e de taxa cruzada. Teto de
@@ -1953,16 +2105,24 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
 | Governança / admin | Nenhuma, imutável | Empresa | Token de DAO | DAO / empresa |
 | Em produção? | Não — só projeto | Sim — mainnet da Arc em 22 de set. de 2026, só instituições aprovadas | Sim | Sim |
 
-## 12. Decisões em aberto
+## 12. Decisões — decididas e ainda em aberto
 
 1. **Nome / tickers:** confirmado por o responsável pelo projeto em 07/12/2026 — Satoshi Forex DEX (SFD); tokens SATX. SATUSD substitui SATD.
-2. **Escolha do rollup:** Alpen Strata vs Citrea vs rollup BitVM2 próprio
-   (decide a prova da ponte, não a matemática do DLC ou do cruzamento).
-   Herdado do SATD, ainda em aberto.
-3. **BULL2:** token negociável ou contabilidade interna? Negociável traz
-   mais liquidez de HP por moeda, mas um segundo token para manter por
-   moeda — ou um BULL2 para todas as moedas, com o risco cambial
-   agrupado? Indeciso; precisa de modelagem.
+2. **Escolha do rollup: decidida — Citrea** (DECISIONS.md §1,
+   2026-12-15), sobre o candidato de reserva e sobre um rollup BitVM2
+   próprio. A interface agnóstica de rollup é mantida; os portões de
+   reavaliação (incidente na ponte, saída forçada não demonstrável em
+   testnet, entre outros) estão registrados em DECISIONS.md §1. Isso
+   decide a prova da ponte e o alvo de implantação, não a matemática
+   do DLC ou do cruzamento.
+3. **BULL2: decidido — negociável, um token por moeda** (DECISIONS.md
+   §2, 2026-12-15), emitido 1:1 apenas contra cofres financiados, a
+   partir da Fase 2. Transferir o token não transfere as chaves de
+   contraparte do DLC — o HP de registro mantém as obrigações de
+   aporte e rolagem. Esse desacoplamento é um limite de risco moral
+   registrado; qualquer redesenho (funding dinâmico, pool omnibus,
+   tranches) é decisão do conselho com evidência de simulação, não
+   adotado aqui (veja a nota de proposta na §9).
 4. **Ordem de lançamento das moedas:** SATUSD + SATEUR primeiro é a
    proposta, SATBRL em segundo para a prova da vantagem de custo. O
    projeto do SATBRL está concluído (dezembro de 2026, §3.5); seu
@@ -2001,7 +2161,14 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    do BCE por volta das 14:10 (horário da Europa Central), publicada pelo Riksbank às
    16:15), a décima terceira moeda mais negociada e a única moeda do top 20 cujo volume
    caiu na pesquisa do BIS, e a faixa de 30 dias mais larga do documento
-   até então. O projeto do SATMXN também está concluído (dezembro de
+   até então. O projeto do SATNOK também está concluído (dezembro de
+   2026, §3.13), como a oitava moeda da Fase 5 — a primeira liquidada
+   por uma taxa média diária (Norges Bank, taxas de mercado por volta
+   das 14:15 no horário da Europa Central, publicada ~16:00, o número
+   em USD derivado da concertação do BCE EUR/NOK / EUR/USD), a décima
+   sexta moeda mais negociada, a menor economia do documento (cerca
+   de US$ 22,58) e a última do conjunto G10 projetada. O projeto do
+   SATMXN também está concluído (dezembro de
    2026, §3.14), como a nona moeda da Fase 5 — a primeira liquidada
    pelo FIX do Banxico (média das cotações atacadistas para liquidação
    em 48 horas; o FIX determinado em 9 de dezembro de 2026 é 19,7590,
@@ -2012,19 +2179,27 @@ Registro completo de riscos: [RISKS.md](RISKS.md).
    faixa de 30 dias mais larga do documento, −6,78% a +0,47%. Se
    contribuidores da comunidade de outra moeda chegarem primeiro, a
    ordem pode mudar — o cofre não se importa.
-5. **Projeto do AMM:** liquidez concentrada recentrada no oráculo
-   (proposta) vs invariante stableswap estilo Curve com peg de oráculo.
-   Disputa por simulação concluída (dezembro de 2026, §4.5,
-   `simulate.py`): nenhum projeto domina — a CL é a mais barata dentro
-   da sua faixa, mas trava em ~€ 463.000 de fluxo unilateral num pool
-   de US$ 1 milhão, enquanto o stableswap de A alto continua cotando
-   perto do peg enquanto é drenado. O candidato principal é um híbrido
+5. **Projeto do AMM: decidido — híbrido adotado** pelo responsável
+   pelo projeto em 07/12/2026 com base na evidência da disputa da §4.5
    (CL primária + stableswap de retaguarda + cunhagem/resgate como
-   última retaguarda). Decidido por o responsável pelo projeto em 07/12/2026: híbrido adotado, com base na evidência da disputa da §4.5.
+   última retaguarda; nenhum projeto dominava — CL mais barata na
+   faixa, mas travando em ~€ 463.000 de fluxo unilateral num pool de
+   US$ 1 milhão, stableswap de A alto cotando perto do peg enquanto
+   drenado). Parâmetros de gênese decididos depois em DECISIONS.md
+   §§8–11: A = 25, faixa CL de 50 pb escalada por volatilidade, divisão
+   de taxas 80/20/0, reservas 50/50, pausa de trocas no disjuntor até
+   recentragem no nível de estresse, cadência de recentragem com
+   gatilho de 25 pb / idade máxima do centro de 24 h. O atraso do
+   oráculo (TWAP de estresse de 15 minutos), a taxa de rolagem do
+   protocolo de 1 pb, as regras de saque/reivindicação do seguro e o
+   ponto médio da PTAX estão igualmente decididos em DECISIONS.md §§3,
+   5, 12–20; `spec/params.json` é o índice de parâmetros.
 6. **Construir ou publicar como proposta primeiro?** O padrão do SATD /
    BTCDOWN foi: whitepaper + simulação em público, convidar
    contribuidores. O mesmo padrão serve aqui, com tetos por fase e
-   auditorias antes de qualquer BTC real.
+   auditorias antes de qualquer BTC real. Ainda em aberto no sentido
+   de que nenhuma decisão de implantação, auditoria ou lançamento foi
+   tomada; nada neste documento autoriza mainnet ou fundos reais.
 
 ---
 
@@ -2053,11 +2228,11 @@ Slippage (pb) = (taxa do oráculo - preço de execução) / taxa do oráculo * 1
 ```
 
 **Verificação — checagem cruzada independente (dezembro de 2026).**
-O `simulate.py` verifica cada número derivado nas §§3.5–3.13. Uma
+O `simulate.py` verifica cada número derivado nas §§3.5–3.14. Uma
 segunda checagem independente, `scripts/audit_currency_math.py`,
 recomputa os mesmos números a partir das taxas pesquisadas, com
 aritmética Decimal e sem nenhum código compartilhado com o
-`simulate.py`: 144 verificações nas nove seções projetadas (taxas de
+`simulate.py`: 167 verificações nas dez seções projetadas (§§3.5–§3.14; executado em 2026-12-17, saída 0) (taxas de
 cofre, valores travados, tabelas de liquidação, provas de custo,
 economias em moeda local e em dólares, cruzes em EUR, valores líquidos
 AMM de EUR → X, faixas de 30 dias, posições de 52 semanas), 0 falhas.
@@ -2065,7 +2240,7 @@ A auditoria existe porque a taxa de cofre do SATSEK foi publicada
 errada — BTC/SEK 4.586,98, dividindo por USD/SEK em vez de
 multiplicar — e foi corrigida para 491.881,50 após o upload; a auditoria
 confere a direção da divisão/multiplicação, e todos os demais valores
-derivados, nas nove seções.
+derivados, nas dez seções.
 
 ## Apêndice B — referências
 

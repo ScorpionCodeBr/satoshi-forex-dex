@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""SFD docs-as-code sync validator (audit 2026-12-17, TASK-15/M9).
+
+Validates, offline and with the standard library only:
+
+1. ``spec/params.json`` (the SSOT index of DECISIONS.md sections 1-20)
+   parses, and its key values are present, with the same value, in the
+   English and Portuguese whitepapers (and, where stated, in
+   ARCHITECTURE.md / ROADMAP.md / prototype/runbook.md).
+2. Numbered-section parity between each EN document and its
+   ``.pt-BR.md`` pair (WHITEPAPER, PHASE1_PLAN, MANIFESTO).
+3. Declared test/check counts against their source: the
+   audit_currency_math check count (by running it), Python unittest
+   discovery counts, and the Rust ``#[test]`` count in source.
+4. Known stale phrases from the 2026-12-17 adversarial audit stay gone
+   (decided items listed as open, one-key FROST wording in the
+   normative sections, duplicated decree reference, stale Signet
+   status, the circular SATCAD ranking, the old JPY bank net).
+
+Usage: ``python3 scripts/check_docs_sync.py [--root PATH]``
+Exit 0 when every check passes, 1 otherwise. ``--root`` exists so a
+mutated temporary copy can be shown to fail without touching the tree.
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+FAILS = []
+OKS = []
+
+
+def check(name, condition, detail=""):
+    if condition:
+        OKS.append(name)
+    else:
+        FAILS.append(f"{name}: {detail}" if detail else name)
+
+
+def read(root, rel):
+    path = root / rel
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def section_numbers(text):
+    return re.findall(r"^#{2,3} (\d+(?:\.\d+)?)\.", text, re.M)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    args = parser.parse_args()
+    root = Path(args.root).resolve()
+
+    params_path = root / "spec" / "params.json"
+    check("spec/params.json exists", params_path.exists())
+    if not params_path.exists():
+        return report()
+    try:
+        params = json.loads(params_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        check("spec/params.json parses", False, str(exc))
+        return report()
+    check("spec/params.json parses", True)
+
+    def val(*keys):
+        node = params
+        for key in keys:
+            node = node[key]
+        return node["value"] if isinstance(node, dict) and "value" in node else node
+
+    wp = read(root, "WHITEPAPER.md")
+    wp_pt = read(root, "WHITEPAPER.pt-BR.md")
+    arch = read(root, "ARCHITECTURE.md")
+    roadmap = read(root, "ROADMAP.md")
+    runbook = read(root, "prototype/runbook.md")
+    phase1 = read(root, "PHASE1_PLAN.md")
+    phase1_pt = read(root, "PHASE1_PLAN.pt-BR.md")
+
+    # --- 1. SSOT key values present and equal in EN and PT-BR ---------
+    # (label, params value, EN needle, PT needle); needles are built
+    # from the params value so editing params.json without the docs
+    # (or vice versa) fails here.
+    roll_bps = val("fees", "protocol_roll_fee_bps")
+    ceiling = val("fees", "protocol_roll_fee_annual_ceiling_bps") / 100
+    amm_a = val("amm", "genesis_stableswap_amplification_A")
+    cl_bps = val("amm", "genesis_cl_range_half_width_bps")
+    split = "/".join(str(val("amm", k)) for k in (
+        "fee_split_lp_percent", "fee_split_insurance_percent",
+        "fee_split_protocol_percent"))
+    pairs = [
+        ("roll fee bps", f"{roll_bps} bp", f"{roll_bps} pb"),
+        ("roll fee percent", "0.01%", "0,01%"),
+        ("roll fee ceiling", f"{ceiling:.2f}%", f"{ceiling:.2f}%".replace(".", ",")),
+        ("roll fee split EN/PT", "50% insurance", "50% fundo de seguro"),
+        ("mint/redeem fee", "0.10% each", "0,10% cada"),
+        ("amm swap fee", "0.05%", "0,05%"),
+        ("stability band", "1–8% APY, default 3%", "1–8% ao ano, padrão 3%"),
+        ("insurance target", "5% of that currency's supply",
+         "5% da oferta daquela moeda"),
+        ("amm A", f"A = {amm_a}", f"A = {amm_a}"),
+        ("cl range", f"{cl_bps} bps", f"{cl_bps} pb"),
+        ("fee split", split, split),
+        ("reserves 50/50", "50% CL / 50% stableswap", "50% CL / 50%"),
+        ("breaker move", ">20% in 1 hour", ">20% em 1 hora"),
+        ("stress twap", "15 minutes in a stress hour",
+         "15 minutos numa hora de estresse"),
+        ("rollup target", "Citrea", "Citrea"),
+        ("bull2 per currency", "one token per currency", "um token por moeda"),
+        ("two frost keys", "two distinct FROST group keys",
+         "duas chaves de grupo FROST distintas"),
+        ("event nonce dkg", "per-vault-event nonce DKG",
+         "DKG de nonce novo por evento de cofre"),
+        ("jpy bank net recalculated", "¥ 1,592,500", "¥ 1.592.500"),
+        ("jpy saving recalculated", "+¥ 13,196.75", "+¥ 13.196,75"),
+        ("satnok in section 12", "SATNOK design is also complete",
+         "SATNOK também está concluído"),
+        ("forwards 2x collateral", "hedger locks 2x", "hedger trava 2x"),
+        ("forwards band", "[0.5x, 2.0x]", "[0,5x, 2,0x]"),
+        ("weekly co-sign", "co-signature every 7 days",
+         "co-assinatura do lado do usuário a cada 7 dias"),
+        ("proposals not adopted", "Proposals under council evaluation — not adopted",
+         "Propostas sob avaliação do conselho — não adotadas"),
+    ]
+    for label, en_needle, pt_needle in pairs:
+        check(f"params value in WHITEPAPER.md: {label}", en_needle in wp,
+              f"missing {en_needle!r}")
+        check(f"params value in WHITEPAPER.pt-BR.md: {label}",
+              pt_needle in wp_pt, f"missing {pt_needle!r}")
+
+    # Params self-consistency for the values the docs quote.
+    check("params roll fee is 1 bp", roll_bps == 1, f"got {roll_bps}")
+    check("params ceiling is 52 bps/year",
+          val("fees", "protocol_roll_fee_annual_ceiling_bps") == 52)
+    check("params fee split sums to 100",
+          sum(val("amm", k) for k in ("fee_split_lp_percent",
+              "fee_split_insurance_percent",
+              "fee_split_protocol_percent")) == 100)
+    check("params bond recorded undecided, not invented",
+          val("bond", "keeper_bond") is None)
+
+    for label, text, needle in [
+        ("ARCHITECTURE rollup decided", arch, "decided Phase 2 target: Citrea"),
+        ("ARCHITECTURE two frost keys", arch, "two distinct FROST group"),
+        ("ARCHITECTURE amm genesis", arch, f"A = {amm_a}"),
+        ("ROADMAP signet wp5 done", roadmap, "both CETs confirmed in block 335268"),
+        ("ROADMAP wp6 rolls dated", roadmap, "maturity on 2026-12-22"),
+        ("runbook wp5 done title", runbook, "WP5 done 2026-12-15"),
+        ("runbook decided rollup", runbook, "rollup target Citrea"),
+        ("PHASE1 wp5 block", phase1, "block 335268"),
+        ("PHASE1.pt-BR wp5 block", phase1_pt, "bloco Signet 335268"),
+    ]:
+        check(label, needle in text, f"missing {needle!r}")
+
+    # --- 2. EN/PT-BR numbered-section parity --------------------------
+    for base in ("WHITEPAPER", "PHASE1_PLAN", "MANIFESTO"):
+        en = section_numbers(read(root, f"{base}.md"))
+        pt = section_numbers(read(root, f"{base}.pt-BR.md"))
+        check(f"section parity {base} ({len(en)} sections)", en == pt,
+              f"EN {en} != PT {pt}")
+
+    # --- 3. Declared counts vs source ---------------------------------
+    audit_script = root / "scripts" / "audit_currency_math.py"
+    if audit_script.exists() and (root / "WHITEPAPER.md").exists():
+        proc = subprocess.run(
+            [sys.executable, str(audit_script)],
+            capture_output=True, text=True, timeout=120)
+        match = re.search(r"(\d+) checks passed, (\d+) failed", proc.stdout)
+        check("audit_currency_math runs exit 0", proc.returncode == 0,
+              proc.stdout + proc.stderr)
+        if match:
+            declared = match.group(1)
+            for label, text in [("WHITEPAPER.md", wp),
+                                ("WHITEPAPER.pt-BR.md", wp_pt),
+                                ("ROADMAP.md", roadmap),
+                                ("PHASE1_PLAN.md", phase1)]:
+                check(f"declared audit count {declared} in {label}",
+                      f"{declared} checks" in text
+                      or f"{declared} verificações" in text
+                      or f"{declared} checagens" in text)
+    for rel, declared_in in [("prototype/tests", phase1),
+                             ("prototype/oracle/tests", phase1)]:
+        tests_dir = root / rel
+        if tests_dir.is_dir():
+            suite = unittest.defaultTestLoader.discover(
+                str(tests_dir), top_level_dir=str(root))
+            count = suite.countTestCases()
+            check(f"declared {rel} count {count} in PHASE1_PLAN.md",
+                  f"{count} tests" in declared_in
+                  or f"{count} testes" in read(root, "PHASE1_PLAN.pt-BR.md"))
+            check(f"declared {rel} count {count} in runbook",
+                  f"{count} tests counted" in runbook)
+    rust_src = root / "prototype" / "sfd-vault" / "src"
+    if rust_src.is_dir():
+        rust_count = sum(
+            path.read_text(encoding="utf-8", errors="ignore").count("#[test]")
+            for path in rust_src.rglob("*.rs"))
+        check(f"declared Rust count {rust_count} in PHASE1_PLAN.md",
+              f"{rust_count} `#[test]`" in phase1)
+        check(f"declared Rust count {rust_count} in runbook",
+              f"{rust_count} Rust" in runbook)
+
+    # --- 4. Stale audit phrases stay gone -----------------------------
+    stale = [
+        ("WHITEPAPER.md", wp, "still open.\n3. **BULL2:** tradable token or"),
+        ("WHITEPAPER.md", wp, "Undecided; needs modelling"),
+        ("WHITEPAPER.md", wp, "after the real and the loonie"),
+        ("WHITEPAPER.md", wp, "netting **¥ 1,595,000**"),
+        ("WHITEPAPER.pt-BR.md", wp_pt, "depois do real e do loonie"),
+        ("WHITEPAPER.pt-BR.md", wp_pt, "líquidos **¥ 1.595.000**"),
+        ("ARCHITECTURE.md", arch, "## Open decisions"),
+        ("ROADMAP.md", roadmap, "No vault has run on Signet yet.\n\n## Phase 2"),
+        ("prototype/runbook.md", runbook, "WP5/WP6, **PENDING**"),
+        ("PHASE1_PLAN.md", phase1,
+         "What Phase 1 has not done — funding, settlement, roll on"),
+    ]
+    for label, text, needle in stale:
+        check(f"stale phrase absent in {label}: {needle[:40]!r}",
+              needle not in text)
+
+    # Duplicated decree reference in Appendix B (EN and PT-BR).
+    for label, text, marker in [
+            ("WHITEPAPER.md", wp, "## Appendix B"),
+            ("WHITEPAPER.pt-BR.md", wp_pt, "## Apêndice B")]:
+        appendix = text.split(marker, 1)[1] if marker in text else ""
+        entries = appendix.count("12,499/2025") + appendix.count("12.499/2025")
+        check(f"single decree entry in {label} Appendix B", entries == 1,
+              f"found {entries}")
+
+    return report()
+
+
+def report():
+    print(f"check_docs_sync: {len(OKS)} checks passed, {len(FAILS)} failed")
+    for failure in FAILS:
+        print("FAIL:", failure)
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

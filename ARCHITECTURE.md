@@ -18,9 +18,10 @@ DLC Vaults — Bitcoin L1, one vault family per currency X
    |
    | ZK proof of lock (BitVM2-anchored, proof only, no custody)
    v
-ZK Rollup (EVM-equivalent, e.g. Alpen Strata / Citrea style)
+ZK Rollup (EVM-equivalent; decided Phase 2 target: Citrea,
+  DECISIONS.md §1 — rollup-agnostic interface kept)
   - SATX mint / redeem / rollover engine (immutable, per currency)
-  - BULL2 accounting for hedge providers (per vault)
+  - BULL2 tradable token, one per currency (DECISIONS.md §2; Phase 2)
   - Per-currency insurance fund accounting
   - Forex DEX: AMM pools (SATX/SATY) + mint/redeem router
    |
@@ -47,15 +48,22 @@ Identical to the SATD vault, parameterized by currency X:
 ### 2. Oracle
 
 - **7 independent oracles**, different organizations, infrastructure,
-  jurisdictions. **5-of-7 FROST** threshold Schnorr; 6-of-7 in stress
-  (BTC moves >20% in 1 hour).
+  jurisdictions. Threshold Schnorr under **two distinct FROST group
+  keys**: normal 5-of-7 and stress 6-of-7 (BTC moves >20% in 1 hour),
+  each tier with its own disjoint CET grid and a fresh per-vault-event
+  nonce DKG — one key cannot prove signer count, and a FROST aggregate
+  cannot complete a pre-signed CET (PHASE1_PLAN.md WP7). The stress
+  tier is a booking rule, not yet an L1 lock: the normal grid remains
+  spendable by five colluding operators (honest limit).
 - **BTC/USD:** median of Binance, Coinbase, Kraken, Bitstamp spot.
 - **BTC/X (liquid X):** direct BTC/X spot from the same set plus a
   local exchange where the pair is liquid.
 - **BTC/X (thin X):** `BTC/USD × USD/X`, where USD/X is the median of
   the central-bank reference rate (ECB, Fed H.10, BCB PTAX, …) and two
   commercial FX feeds. Outlier rejection 0.5% for crosses, 1% for BTC.
-- **TWAPs:** 1 hour for settlement/roll; 5 minutes for AMM re-centring.
+- **TWAPs:** 1 hour for settlement/roll, shortened to 15 minutes in a
+  stress hour (>20% move, DECISIONS.md §3); 5 minutes for AMM
+  re-centring.
 - Oracle identities, keys, and feeds are public. Anyone can verify a
   signature against the published price.
 
@@ -88,12 +96,17 @@ any pair, including pairs with no pool. It is also the arbitrage bound:
 a pool quoting worse than this rate (after fees) gets arbitraged.
 
 **b) AMM pools (fast path).**
-Concentrated-liquidity SATX/SATY pools, centred on the oracle cross
-rate, re-centred automatically as the 5-minute TWAP moves. Fee 0.05%.
-One rollup transaction, atomic. Liquidity providers earn the fee;
-their risk is the peg risk of the two tokens, not directional FX risk
-beyond that. Pool ranges are narrow by design (stablecoin pairs move
-slowly), so capital efficiency is high.
+Hybrid SATX/SATY pools (decided 2026-12-07; genesis parameters
+DECISIONS.md §§8–11): oracle-re-centred concentrated liquidity as the
+primary leg (genesis range 50 bps half-width, volatility-scaled),
+stableswap fallback (A = 25), mint/redeem as final backstop; genesis
+reserves 50% CL / 50% stableswap; fee 0.05%, split 80/20/0
+LP/insurance/protocol until the insurance fund reaches its 5% target.
+Centred on the oracle cross rate, re-centred on the 5-minute TWAP
+(25 bp soft trigger, 24 h maximum centre age, DECISIONS.md §11).
+During a circuit breaker, swaps and LP deposits pause until a
+stress-tier re-centring (DECISIONS.md §10); withdraw and fee claims
+never pause. One rollup transaction, atomic.
 
 The router picks the cheapest path for the requested size: AMM for
 small/medium swaps inside pool depth, mint/redeem for large swaps or
@@ -142,10 +155,27 @@ number. Do not quote a mint/redeem net from memory — run the script.
 - This architecture has **not** been audited. Treat it as a design to
   be broken, not as a system to trust with funds.
 
-## Open decisions
+## Decisions — decided and still open
 
-- Rollup: Alpen Strata vs Citrea vs custom BitVM2 rollup.
-- AMM: oracle-re-centred concentrated liquidity (proposed) vs
-  Curve-style stableswap invariant. Needs a simulation shoot-out.
-- BULL2: tradable per currency, one token across currencies, or
-  internal accounting only?
+Decided (DECISIONS.md §§1–20; parameter index `spec/params.json`):
+
+- Rollup: **Citrea** is the Phase 2 target (§1), with recorded
+  re-evaluation gates; the rollup-agnostic interface is kept.
+- BULL2: **tradable, one token per currency**, 1:1 against funded
+  vaults, Phase 2 (§2). Token transfer does not transfer DLC
+  counterparty keys (recorded moral-hazard limit).
+- Oracle lag: 15-minute TWAP in stress hours (§3); authenticated
+  transport before share resharing (§6); PTAX exact midpoint (§20).
+- Protocol roll fee: 1 bp, user pays, 50% insurance / 50% keeper,
+  0.52%/year ceiling (§5).
+- AMM: hybrid adopted; A = 25, CL range 50 bps vol-scaled, fee split
+  80/20/0, reserves 50/50 (§§8–9); breaker swap pause until a
+  stress-tier re-centring (§10); re-centring cadence, keeper pay and
+  partial enforcement (§§11, 14–15); insurance claim/draw/haircut
+  rules (§§12–13, 16–19).
+
+Still open (not decided here or in DECISIONS.md): deployment/audit/
+launch, L1 enforcement of the stress tier, keeper/operator bond (no
+bond parameter exists), and any HP-economics redesign (dynamic
+funding, omnibus pool, insurance tranche) — council decisions with
+simulation evidence, not adopted in these documents.

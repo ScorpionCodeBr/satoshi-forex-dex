@@ -1,0 +1,473 @@
+{
+  "_meta": {
+    "name": "Satoshi Forex DEX (SFD) protocol parameters — single source of truth",
+    "version": "2026-12-17",
+    "status": "design/emulation only; no mainnet, no real funds",
+    "source_of_truth": "DECISIONS.md sections 1-20 (decided values); WHITEPAPER.md sections 7-8 for base fees not re-decided in DECISIONS.md",
+    "rule": "Change a parameter here and in DECISIONS.md together; scripts/check_docs_sync.py validates the key values against the EN/PT-BR docs. Superseded values (DECISIONS.md section 7) are recorded under superseded, never as current."
+  },
+  "rollup": {
+    "target": {
+      "value": "Citrea",
+      "unit": "name",
+      "source": "DECISIONS.md §1",
+      "note": "Phase 2 target; rollup-agnostic interface kept; forced exit to L1 within 7 days must be demonstrated on testnet before deployment with value"
+    },
+    "forced_exit_window_days": {
+      "value": 7,
+      "unit": "days",
+      "source": "DECISIONS.md §1; WHITEPAPER.md §8"
+    },
+    "bridge_denomination_btc": {
+      "value": 10,
+      "unit": "BTC",
+      "source": "DECISIONS.md §1",
+      "note": "Fixed denomination noted 2026-09; gas asset only, vault BTC never bridges"
+    }
+  },
+  "bull2": {
+    "tradable": {
+      "value": true,
+      "unit": "bool",
+      "source": "DECISIONS.md §2",
+      "note": "Phase 2 only; Phase 1 stays accounting"
+    },
+    "per_currency": {
+      "value": true,
+      "unit": "bool",
+      "source": "DECISIONS.md §2",
+      "note": "One BULL2 per currency, not a basket"
+    },
+    "issuance_ratio_to_funded_vaults": {
+      "value": "1:1",
+      "unit": "ratio",
+      "source": "DECISIONS.md §2"
+    },
+    "transfer_transfers_dlc_keys": {
+      "value": false,
+      "unit": "bool",
+      "source": "DECISIONS.md §2",
+      "note": "HP of record keeps top-up/roll obligations; known moral-hazard limit under council review, not redesigned here"
+    }
+  },
+  "vault": {
+    "collateral_per_side_percent_of_mint": {
+      "value": 100,
+      "unit": "percent",
+      "source": "WHITEPAPER.md §8"
+    },
+    "total_locked_percent_of_mint": {
+      "value": 200,
+      "unit": "percent",
+      "source": "WHITEPAPER.md §8"
+    },
+    "dlc_range_low_multiple": {
+      "value": 0.5,
+      "unit": "x P0",
+      "source": "WHITEPAPER.md §8"
+    },
+    "dlc_range_high_multiple": {
+      "value": 2.0,
+      "unit": "x P0",
+      "source": "WHITEPAPER.md §8"
+    },
+    "roll_cycle_days": {
+      "value": 7,
+      "unit": "days",
+      "source": "WHITEPAPER.md §8"
+    },
+    "early_roll_trigger_percent": {
+      "value": 30,
+      "unit": "percent from P0, either direction",
+      "source": "WHITEPAPER.md §8"
+    },
+    "cet_grid_steps": {
+      "value": 301,
+      "unit": "steps",
+      "source": "PHASE1_PLAN.md WP2/WP7 (per-tier grids)",
+      "note": "Each oracle tier derives its own disjoint 301-point grid"
+    }
+  },
+  "fees": {
+    "mint_bps": {
+      "value": 10,
+      "unit": "bps",
+      "source": "WHITEPAPER.md §7 (0.10%)"
+    },
+    "redeem_bps": {
+      "value": 10,
+      "unit": "bps",
+      "source": "WHITEPAPER.md §7 (0.10%)"
+    },
+    "amm_swap_bps": {
+      "value": 5,
+      "unit": "bps",
+      "source": "WHITEPAPER.md §7 (0.05%)"
+    },
+    "stability_min_bps_per_year": {
+      "value": 100,
+      "unit": "bps/year",
+      "source": "WHITEPAPER.md §7 (1% APY)"
+    },
+    "stability_max_bps_per_year": {
+      "value": 800,
+      "unit": "bps/year",
+      "source": "WHITEPAPER.md §7 (8% APY)"
+    },
+    "stability_default_bps_per_year": {
+      "value": 300,
+      "unit": "bps/year",
+      "source": "WHITEPAPER.md §7 (3% APY)"
+    },
+    "protocol_roll_fee_bps": {
+      "value": 1,
+      "unit": "bps of successor collateral per side",
+      "source": "DECISIONS.md §5",
+      "note": "Paid by the user side; Phase 2 keeper rolls only; not the L1 miner fee"
+    },
+    "protocol_roll_fee_annual_ceiling_bps": {
+      "value": 52,
+      "unit": "bps/year",
+      "source": "DECISIONS.md §5",
+      "note": "At most one charge per 7 days per vault lineage (0.52%/year ceiling)"
+    },
+    "protocol_roll_fee_min_interval_seconds": {
+      "value": 604800,
+      "unit": "seconds",
+      "source": "DECISIONS.md §5"
+    },
+    "protocol_roll_fee_insurance_percent": {
+      "value": 50,
+      "unit": "percent, floor",
+      "source": "DECISIONS.md §5",
+      "note": "Remainder to the executing keeper"
+    },
+    "protocol_roll_fee_keeper_percent": {
+      "value": 50,
+      "unit": "percent, remainder",
+      "source": "DECISIONS.md §5"
+    },
+    "protocol_roll_fee_floor_sats": {
+      "value": 0,
+      "unit": "sats",
+      "source": "DECISIONS.md §5",
+      "note": "Floor rounding, no minimum"
+    }
+  },
+  "insurance": {
+    "fund_target_bps_of_supply": {
+      "value": 500,
+      "unit": "bps (5%)",
+      "source": "WHITEPAPER.md §7; DECISIONS.md §12"
+    },
+    "mint_redeem_fee_to_fund_percent": {
+      "value": 50,
+      "unit": "percent",
+      "source": "WHITEPAPER.md §7"
+    },
+    "stability_fee_to_fund_percent": {
+      "value": 20,
+      "unit": "percent",
+      "source": "WHITEPAPER.md §7"
+    },
+    "in_kind_counted_toward_coverage_percent": {
+      "value": 0,
+      "unit": "percent",
+      "source": "DECISIONS.md §12",
+      "note": "Segregated in-kind cents count zero, never converted"
+    },
+    "gap_deductible_bps": {
+      "value": 50,
+      "unit": "bps of sats owed",
+      "source": "DECISIONS.md §19",
+      "note": "Holder first loss, floor-rounded"
+    },
+    "claim_trigger": {
+      "value": "permissionless, unpaid",
+      "unit": "policy",
+      "source": "DECISIONS.md §16"
+    },
+    "claim_due_threshold_quote_cents": {
+      "value": 10000,
+      "unit": "quote cents",
+      "source": "DECISIONS.md §16"
+    },
+    "claim_due_max_unclaimed_age_days": {
+      "value": 30,
+      "unit": "days",
+      "source": "DECISIONS.md §16",
+      "note": "Advisory cadence, no enforcement gate"
+    }
+  },
+  "oracle": {
+    "operators": {
+      "value": 7,
+      "unit": "operators",
+      "source": "WHITEPAPER.md §5/§8"
+    },
+    "normal_threshold": {
+      "value": "5-of-7",
+      "unit": "threshold",
+      "source": "WHITEPAPER.md §8; PHASE1_PLAN.md WP7",
+      "note": "Own FROST group key for the normal tier"
+    },
+    "stress_threshold": {
+      "value": "6-of-7",
+      "unit": "threshold",
+      "source": "WHITEPAPER.md §8; PHASE1_PLAN.md WP7",
+      "note": "Own distinct FROST group key for the stress tier; one key cannot prove signer count"
+    },
+    "group_keys": {
+      "value": 2,
+      "unit": "distinct FROST group keys (normal + stress)",
+      "source": "PHASE1_PLAN.md WP7"
+    },
+    "event_nonce": {
+      "value": "fresh per-vault-event nonce DKG per tier",
+      "unit": "policy",
+      "source": "PHASE1_PLAN.md WP7",
+      "note": "A FROST aggregate cannot complete a pre-signed CET; both tier key and event nonce are threshold-shared"
+    },
+    "settlement_twap_seconds": {
+      "value": 3600,
+      "unit": "seconds",
+      "source": "WHITEPAPER.md §5/§8"
+    },
+    "stress_twap_seconds": {
+      "value": 900,
+      "unit": "seconds",
+      "source": "DECISIONS.md §3",
+      "note": "Last 15 minutes when the 1-hour move exceeds 20% (strictly greater)"
+    },
+    "amm_recentring_twap_seconds": {
+      "value": 300,
+      "unit": "seconds",
+      "source": "WHITEPAPER.md §5/§8"
+    },
+    "breaker_move_percent_in_1h": {
+      "value": 20,
+      "unit": "percent, strictly greater",
+      "source": "DECISIONS.md §3",
+      "note": "Hour-over-hour TWAP vs previous hour TWAP"
+    },
+    "breaker_mint_pause_seconds": {
+      "value": 3600,
+      "unit": "seconds",
+      "source": "WHITEPAPER.md §5"
+    },
+    "cross_divergence_halt_percent": {
+      "value": 0.5,
+      "unit": "percent",
+      "source": "DECISIONS.md §3; WHITEPAPER.md §5"
+    },
+    "btc_outlier_rejection_percent": {
+      "value": 1,
+      "unit": "percent",
+      "source": "WHITEPAPER.md §5"
+    },
+    "transport_before_resharing": {
+      "value": true,
+      "unit": "bool",
+      "source": "DECISIONS.md §6",
+      "note": "Authenticated transport first; no resharing over an unauthenticated channel"
+    },
+    "ptax_side": {
+      "value": "exact midpoint of buy and sell",
+      "unit": "policy",
+      "source": "DECISIONS.md §20",
+      "note": "Both sides required; inverted pair halts; legacy one-sided leg refuses"
+    }
+  },
+  "amm": {
+    "design": {
+      "value": "hybrid: oracle-re-centred concentrated liquidity primary, stableswap fallback, mint/redeem backstop",
+      "unit": "policy",
+      "source": "WHITEPAPER.md §4.5 (decided 2026-12-07); DECISIONS.md §§8-9"
+    },
+    "genesis_stableswap_amplification_A": {
+      "value": 25,
+      "unit": "A, major pair ~8% annual vol",
+      "source": "DECISIONS.md §8",
+      "note": "A=10 above 11% vol"
+    },
+    "genesis_cl_range_half_width_bps": {
+      "value": 50,
+      "unit": "bps, major pair ~8% annual vol",
+      "source": "DECISIONS.md §8",
+      "note": "Volatility-scaled: clamp(25, round(50*(vol/8%)^2), 200) bps"
+    },
+    "cl_range_volatility_formula": {
+      "value": "clamp(25, round(50 * (vol/8%)^2), 200) bps",
+      "unit": "formula",
+      "source": "DECISIONS.md §8"
+    },
+    "fee_split_lp_percent": {
+      "value": 80,
+      "unit": "percent",
+      "source": "DECISIONS.md §8",
+      "note": "Both fee stacks, until the fund reaches its 5% target, then reopened"
+    },
+    "fee_split_insurance_percent": {
+      "value": 20,
+      "unit": "percent",
+      "source": "DECISIONS.md §8"
+    },
+    "fee_split_protocol_percent": {
+      "value": 0,
+      "unit": "percent",
+      "source": "DECISIONS.md §8",
+      "note": "Until a named protocol budget exists"
+    },
+    "genesis_cl_reserve_share_percent": {
+      "value": 50,
+      "unit": "percent of genesis reserves per currency",
+      "source": "DECISIONS.md §9",
+      "note": "Stableswap takes the other 50%; genesis default, not a live invariant"
+    },
+    "breaker_swap_policy": {
+      "value": "pause until a stress-tier (6-of-7) re-centring booked during the breaker, then resume for at most 1 hour from that booking",
+      "unit": "policy",
+      "source": "DECISIONS.md §10",
+      "note": "LP deposits pause under the same gate; withdraw and fee claims never pause"
+    },
+    "breaker_centre_max_age_seconds": {
+      "value": 3600,
+      "unit": "seconds",
+      "source": "DECISIONS.md §10"
+    }
+  },
+  "recentring": {
+    "soft_trigger_formula": {
+      "value": "clamp(50% of CL half-width, 15 bps, 50 bps)",
+      "unit": "formula",
+      "source": "DECISIONS.md §11",
+      "note": "25 bps at the genesis 50 bps half-width"
+    },
+    "soft_trigger_genesis_bps": {
+      "value": 25,
+      "unit": "bps",
+      "source": "DECISIONS.md §11"
+    },
+    "max_centre_age_hours": {
+      "value": 24,
+      "unit": "hours",
+      "source": "DECISIONS.md §11"
+    },
+    "min_interval_minutes": {
+      "value": 30,
+      "unit": "minutes",
+      "source": "DECISIONS.md §11"
+    },
+    "hard_override_formula": {
+      "value": "min(50 bps, 75% of CL half-width)",
+      "unit": "formula",
+      "source": "DECISIONS.md §11",
+      "note": "37.5 bps at genesis; ignores fees guard and minimum interval"
+    },
+    "keeper_payer": {
+      "value": "LP, via pre-funded bucket carved from the LP slice",
+      "unit": "policy",
+      "source": "DECISIONS.md §14"
+    },
+    "keeper_carve_percent_of_lp_slice": {
+      "value": 5,
+      "unit": "percent, genesis default",
+      "source": "DECISIONS.md §14"
+    },
+    "keeper_bounty_cap_quote_cents": {
+      "value": 200,
+      "unit": "quote cents per due re-centring, genesis default",
+      "source": "DECISIONS.md §14"
+    },
+    "enforcement": {
+      "value": "partial: breaker-hold and min-interval anti-abuse cases refuse; other non-due re-centrings apply and pay 0",
+      "unit": "policy",
+      "source": "DECISIONS.md §15"
+    }
+  },
+  "claims": {
+    "attributed_trigger": {
+      "value": "permissionless, unpaid, whole-bucket only",
+      "unit": "policy",
+      "source": "DECISIONS.md §17"
+    },
+    "sats_claim_threshold_sats": {
+      "value": 100000,
+      "unit": "sats",
+      "source": "DECISIONS.md §17"
+    },
+    "recentre_keeper_claim_threshold_quote_cents": {
+      "value": 5000,
+      "unit": "quote cents",
+      "source": "DECISIONS.md §17"
+    },
+    "max_unclaimed_age_days": {
+      "value": 30,
+      "unit": "days",
+      "source": "DECISIONS.md §17",
+      "note": "Keeper/HP/re-centring-keeper/unallocated-insurance"
+    },
+    "unallocated_lp_reminder_days": {
+      "value": 365,
+      "unit": "days",
+      "source": "DECISIONS.md §17"
+    },
+    "unallocated_half_lp_slice": {
+      "value": "fee-per-share attribution in sats (80% of the unallocated 5 bp = 4 bp of notional)",
+      "unit": "policy",
+      "source": "DECISIONS.md §13"
+    }
+  },
+  "haircut": {
+    "allocation": {
+      "value": "largest-remainder exact-sum over the event-time snapshot, reporting only",
+      "unit": "policy",
+      "source": "DECISIONS.md §18"
+    },
+    "draw_authorization": {
+      "value": "the journaled gap event authorizes; permissionless unpaid reference-only trigger; single-use; holder-settlement escrow destination",
+      "unit": "policy",
+      "source": "DECISIONS.md §19"
+    },
+    "stability_unpaid_drawable": {
+      "value": false,
+      "unit": "bool",
+      "source": "DECISIONS.md §19"
+    }
+  },
+  "supply_caps": {
+    "tiers_usd_equivalent": [
+      100000,
+      1000000,
+      10000000
+    ],
+    "tiers_source": "WHITEPAPER.md §8/§10; ROADMAP.md Phases 3-4",
+    "clean_period_months_per_promotion": {
+      "value": 6,
+      "unit": "months",
+      "source": "WHITEPAPER.md §10",
+      "note": "No insurance draw and no depeg >1% for >1 hour, per currency"
+    },
+    "depeg_disqualifier": {
+      "value": ">100 bps for >3600 s",
+      "unit": "threshold",
+      "source": "ROADMAP.md Phase 4 (cap ladder design choice, labelled)"
+    }
+  },
+  "bond": {
+    "keeper_bond": {
+      "value": null,
+      "unit": "not decided",
+      "source": "DECISIONS.md §§1-20 contain no keeper/operator bond parameter",
+      "note": "Recorded as undecided rather than invented; any bond is a future council decision"
+    }
+  },
+  "superseded": {
+    "amm_section7": {
+      "A": 50,
+      "cl_range_bps": 25,
+      "fee_split": "70/30/0",
+      "source": "DECISIONS.md §7, superseded in part by §8 the same day (2026-12-16)"
+    }
+  }
+}
