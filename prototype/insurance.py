@@ -225,7 +225,8 @@
 #   unallocated balance whichever of this claim and
 #   claim_unallocated_insurance runs first. The caller
 #   receives nothing and no amount argument exists, so
-#   no partial claim, cadence or pay policy is invented:
+#   no partial claim exists (trigger, payee proof and
+#   advisory cadence are section 17, gating nothing):
 #   like claim_keeper_fees, the claim only moves sats
 #   already allocated by the decided split (DECISIONS.md
 #   section 8). An unknown currency or a zero claimable
@@ -245,8 +246,12 @@
 #   unallocated_lp_claim shape, so a legacy full-slice
 #   claim (amount == claimable) and a partial holder
 #   claim are the same entry kind, recomputed the same
-#   way on replay. Who may trigger a claim and on what
-#   cadence remain unspecified (honest limits).
+#   way on replay. Who may trigger a claim, what proves
+#   the payee and on what cadence are decided in
+#   DECISIONS.md section 17 (permissionless, unpaid;
+#   authentication binds identity to payout destination
+#   on the rollup; advisory cadence judged in
+#   composed.py, gating nothing; honest limits).
 # - roll(..., keeper_id=None) optionally records the
 #   executing keeper's identity in the roll_carry entry:
 #   None (the default, and every pre-attribution journal
@@ -275,17 +280,20 @@
 #   claim naming no keeper must not move an attributed
 #   keeper's accrual into the collective paid ledger.
 #   The caller receives nothing and no amount argument
-#   exists, so no partial claim, cadence or pay policy
-#   is invented: like claim_unallocated_insurance, the
+#   exists, so no partial claim exists (trigger, payee
+#   proof and advisory cadence are section 17, gating
+#   nothing): like claim_unallocated_insurance, the
 #   claim only moves sats already allocated by the
 #   decided split (DECISIONS.md section 5). An unknown
 #   currency, a malformed keeper_id or a zero bucket
 #   claimable (no charged roll yet for that bucket, or a
 #   second claim with no new roll fee) refuses whole,
 #   mutating and journaling nothing. Who may trigger a
-#   keeper's claim, what proves the keeper's identity and
-#   on what cadence remain unspecified (honest limits)
-#   -- nothing here invents them.
+#   keeper's claim, what proves the keeper's identity
+#   and on what cadence are decided in DECISIONS.md
+#   section 17 (permissionless, unpaid; rollup
+#   destination binding; advisory cadence judged in
+#   composed.py, gating nothing; honest limits).
 # - redeem(..., hp_id=None) optionally records the hedge
 #   provider's identity in the redeem entry: None (the
 #   default, and every pre-attribution journal entry) is
@@ -315,7 +323,7 @@
 #   must not move an attributed hedge provider's accrual
 #   into the collective paid ledger. The caller receives
 #   nothing and no amount argument exists, so no partial
-#   claim, cadence or pay policy is invented: like
+#   claim exists (section 17, gating nothing): like
 #   claim_keeper_fees, the claim only moves sats already
 #   allocated by the decided split (floor 20% fund /
 #   remainder hedge provider, above). An unknown
@@ -323,10 +331,12 @@
 #   claimable (no stability settlement yet for that
 #   bucket, or a second claim with no new settlement)
 #   refuses whole, mutating and journaling nothing. Who
-#   may trigger a hedge provider's claim, what proves the
-#   hedge provider's identity and on what cadence remain
-#   unspecified (honest limits) -- nothing here invents
-#   them.
+#   may trigger a hedge provider's claim, what proves
+#   the hedge provider's identity and on what cadence
+#   are decided in DECISIONS.md section 17
+#   (permissionless, unpaid; rollup destination binding;
+#   advisory cadence judged in composed.py, gating
+#   nothing; honest limits).
 # - Reporting is per currency: fund, in-kind balance,
 #   cumulative in-kind credited and drawn (cents,
 #   separate above),
@@ -475,38 +485,49 @@
 # bucket), and paying a holder still only moves
 # claimable to that holder's paid ledger there: the
 # caller receives no sats, the holder identity is a
-# caller assertion, and real sats transfer awaits
-# authenticated identity/rollup. Authorization and
-# cadence for the claims are not designed. The protocol
-# slice is 0% decided with no mechanism. Who triggers
-# the unallocated claims in production (keeper
-# cadence and pay) is unspecified, and the claims do not
-# gate on the 5% target: the split reopens at the target
-# per section 8, and that reopening is governance; the
-# claims only move slices already allocated. The
+# caller assertion here, and real sats transfer awaits
+# the rollup destination binding of section 17, which
+# decides these claims' trigger, payee proof and
+# cadence: permissionless and unpaid, authentication
+# binding identity to payout destination on the rollup
+# (an unbound or unattributed bucket has no payee and
+# is never the triggerer's), due advisedly at 100,000
+# sats claimable or a 365-day-old holder accrual (the
+# unallocated-insurance slice piggybacking unpaid on
+# the re-centring keeper at the 30-day rule, its sats
+# counting toward coverage once claimed), judged in
+# composed.py and gating nothing -- this prototype
+# cannot enforce the binding, so the claims are ledger
+# moves, not payment. The protocol slice is 0% decided
+# with no mechanism. The claims do not gate on the 5%
+# target: the split reopens at the target per section
+# 8, and that reopening is governance; the claims only
+# move slices already allocated. The
 # keeper roll-fee remainder is claimable out of accrual
 # (claim_keeper_fees above) into the collective
 # keeper_paid_sats ledger and, when roll() records a
 # keeper_id, into that keeper's own paid bucket, but the
-# identity is an unauthenticated caller assertion --
-# nothing here proves the named keeper executed the roll
-# or may trigger its claim, rolls recorded without an
-# identity stay in the unattributed bucket claimable
-# only as such, and authorization and cadence for the
-# claim are not designed and nothing here invents them;
-# the caller receives nothing. The
+# identity is an unauthenticated caller assertion here
+# -- nothing here proves the named keeper executed the
+# roll, rolls recorded without an identity stay in the
+# unattributed bucket claimable only as such, and
+# section 17 decides the trigger (permissionless,
+# unpaid), the rollup destination binding that proves
+# the payee, and the advisory cadence (100,000 sats or
+# 30 days, judged in composed.py, gating nothing); the
+# caller receives nothing. The
 # hedge-provider stability-fee remainder is likewise
 # claimable out of accrual (claim_hp_fees above) into
 # the collective hp_paid_sats ledger and, when redeem()
 # records an hp_id, into that hedge provider's own paid
 # bucket, but the identity is an unauthenticated caller
-# assertion -- nothing here proves the named hedge
-# provider hedged the vault or may trigger its claim,
-# settlements recorded without an identity stay in the
-# unattributed bucket claimable only as such, and
-# authorization and cadence for the claim are not
-# designed and nothing here invents them; the caller
-# receives nothing. The unallocated-LP attribution
+# assertion here -- nothing here proves the named hedge
+# provider hedged the vault, settlements recorded
+# without an identity stay in the unattributed bucket
+# claimable only as such, and section 17 decides the
+# trigger, payee proof and cadence on the same terms as
+# the keeper claim above; the caller receives nothing.
+# The unallocated-LP attribution
 # above stays pooled in this keeper; the individual
 # accumulator is composed.py state (section 13).
 # In-kind conversion/counting is
@@ -1432,8 +1453,11 @@ class InsuranceKeeper:
         unallocated half of mint/redeem fees into this
         currency's fund (header): exactly
         unallocated_insurance_claimable_sats, sats on both
-        sides, the caller receives nothing, so no price,
-        policy or caller authorization is invented. An
+        sides, the caller receives nothing. Section 17
+        decides the trigger (permissionless, unpaid,
+        piggybacking on the re-centring keeper process)
+        and the advisory cadence judged in composed.py,
+        gating nothing. An
         unknown currency or a zero claimable (no fees yet,
         or a second claim with no new fees) raises
         InsuranceError mutating and journaling nothing.
@@ -1455,8 +1479,10 @@ class InsuranceKeeper:
         unallocated_lp_claimable_sats into the cumulative
         unallocated_lp_paid_sats ledger, sats on both
         sides, the caller receives nothing and no amount
-        argument exists, so no cadence, pay policy or
-        caller authorization is invented. This standalone
+        argument exists. Section 17 decides the trigger
+        (permissionless, unpaid; the unattributed bucket
+        has no payee) and the advisory cadence judged in
+        composed.py, gating nothing. This standalone
         claim moves the whole outstanding slice (the
         legacy collective behaviour); composed.py, which
         owns the individual attribution of DECISIONS.md
@@ -1513,9 +1539,12 @@ class InsuranceKeeper:
         (header): exactly that bucket's claimable into its
         paid ledger and the collective keeper_paid_sats,
         sats on both sides, the caller receives nothing
-        and no amount argument exists, so no partial
-        claim, cadence, pay policy or caller authorization
-        is invented. keeper_id=None claims only the
+        and no amount argument exists, so no partial claim
+        exists. Section 17 decides the trigger
+        (permissionless, unpaid; authentication binds
+        identity to payout destination on the rollup) and
+        the advisory cadence judged in composed.py,
+        gating nothing. keeper_id=None claims only the
         unattributed bucket (the pre-attribution
         behaviour); there is no collective sweep of
         attributed accrual. An unknown currency, a
@@ -1543,8 +1572,12 @@ class InsuranceKeeper:
         into its paid ledger and the collective
         hp_paid_sats, sats on both sides, the caller
         receives nothing and no amount argument exists, so
-        no partial claim, cadence, pay policy or caller
-        authorization is invented. hp_id=None claims only
+        no partial claim exists. Section 17 decides the
+        trigger (permissionless, unpaid; authentication
+        binds identity to payout destination on the
+        rollup) and the advisory cadence judged in
+        composed.py, gating nothing. hp_id=None claims
+        only
         the unattributed bucket (the pre-attribution
         behaviour); there is no collective sweep of
         attributed accrual. An unknown currency, a

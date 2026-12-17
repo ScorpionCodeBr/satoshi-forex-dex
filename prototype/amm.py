@@ -318,9 +318,14 @@
 # fallback is the honest answer -- re-centring
 # frequency is vol-driven, not TVL-driven, so at small
 # TVL no fee formula pays; keeper identity is a caller
-# assertion, not authenticated, the same open item as
-# the roll keeper, and claim authorization/cadence is
-# unspecified beyond the named-bucket whole claim),
+# assertion here, not authenticated; who triggers its
+# claim, what proves the payee and at what cadence are
+# decided in section 17 -- permissionless and unpaid,
+# authentication binding identity to payout destination
+# on the rollup, due advisedly at 5,000 quote cents of
+# claimable value at the booked centre or a 30-day-old
+# accrual, judged in bound_amm.py/composed.py and
+# gating nothing),
 # the locked genesis portion of LP
 # fees accrues to nobody and stays stranded in the fee
 # balance, and withdraw does not pay fees; LP
@@ -1756,8 +1761,12 @@ class HybridAmm:
         and journals nothing. The caller receives
         nothing beyond the named bucket: identity is a
         caller assertion, unauthenticated here, exactly
-        as the roll keeper's is (section 14 limits).
-        Never breaker-gated: it prices nothing."""
+        as the roll keeper's is (section 17 decides the
+        trigger -- permissionless, unpaid -- the rollup
+        destination binding that proves the payee, and
+        the advisory cadence judged in bound_amm.py,
+        gating nothing). Never breaker-gated: it prices
+        nothing."""
         self._check_keeper_id(keeper_id, required=True)
         claimable = self._keeper_claimable.get(keeper_id)
         if claimable is None:

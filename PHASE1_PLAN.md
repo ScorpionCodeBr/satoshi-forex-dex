@@ -2756,16 +2756,18 @@ sats). The payout math is scale-invariant (verified in
   if no keeper runs the slice waits, disclosed and
   claimable by anyone; at small TVL and high
   transaction cost the age sweep stretches or the LP
-  self-serves; who authorizes `draw_in_kind`, the
-  unallocated-half claims' trigger, and every
-  attributed claim's authorization/cadence remain
-  open; reopening at the section 8 gate-2 review
-  (US$ 250k TVL / six months) on measured transaction
-  cost, claim latency, draw usage and journal growth.
-  Remaining: WP6 on-chain rolls at the 2026-12-22
-  maturity, keeper identity authentication and
-  keeper-claim cadence authorization. 8 new tests
-  (insurance_claim_policy boundary literals at rates
+  self-serves; who authorizes `draw_in_kind` remains
+  open, and the unallocated-half claims' trigger and
+  every attributed claim's authorization/cadence are
+  decided in the next entry (section 17); reopening at
+  the section 8 gate-2 review (US$ 250k TVL / six
+  months) on measured transaction cost, claim latency,
+  draw usage and journal growth. Remaining: WP6
+  on-chain rolls at the 2026-12-22 maturity (keeper
+  identity authentication and keeper-claim cadence
+  authorization are decided in the next entry). 8 new
+  tests (insurance_claim_policy boundary literals at
+  rates
   3/2 and 1/3, age boundary 2,591,999/2,592,000
   seconds, malformed refusals; bound and composed
   wiring judged not due, due by age, judging
@@ -2773,6 +2775,100 @@ sats). The payout math is scale-invariant (verified in
   applying and crediting in kind, zero never due)
   pass, the full prototype suite passes (671 tests),
   and `simulate.py` exits 0.
+- Phase 2 attributed-claim authorization/cadence/pay
+  decided and implemented (2026-12-16, while WP6
+  on-chain rolls wait for the 2026-12-22 maturity): the
+  council decided (DECISIONS.md section 17, 3-0) that
+  the five whole-bucket claims whose caller receives
+  nothing -- executing-keeper roll remainder,
+  hedge-provider stability remainder, unallocated-LP
+  per holder, re-centring keeper bounty, unallocated
+  insurance into the fund -- are triggered
+  permissionlessly and unpaid (no bounty: a skim/tax on
+  the beneficiary and a farming surface; the beneficiary
+  normally self-triggers and bears the transaction
+  cost; the unallocated-insurance claim piggybacks
+  unpaid on the re-centring keeper process like section
+  16, except its sats count toward coverage once
+  claimed), with authentication binding identity to
+  payout destination on the rollup rather than the
+  per-claim trigger (destination/pubkey bound at or
+  before first credit; registration/change by
+  domain-separated signature plus proof of control of
+  the new destination under a timelock/two-step change
+  with cancellation, claims during the window to the
+  old destination; an unbound production claim refuses
+  and stays claimable, never to the paid ledger or the
+  triggerer; unattributed buckets have no payee and
+  stay until bound/governance, legacy string buckets
+  paid-ledger-only until bound via an earning
+  credential), at an advisory cadence gating nothing:
+  due at 100,000 sats claimable (0.001 BTC, US$
+  47.50-90 across the paper/design BTC levels, around
+  the economics seat's US$ 50 where a US$ 0.10-1.00
+  claim cost is 0.2-2%) or 5,000 quote cents of value
+  at the booked centre for the re-centring keeper, or
+  at a 30-day-old unclaimed accrual -- a 365-day
+  reminder for the unallocated-LP holder, because a
+  0.1% holder accrues US$ 8/yr at base and a US$ 1
+  claim is 12.5% of that. Base scenario (US$ 1M TVL):
+  roll keeper US$ 2,600/yr (0.5 bp x 52 weekly rolls,
+  US$ 50 in 7.02 days), hedge provider US$ 24,000/yr
+  total lumpy at redeem (10% share US$ 2,400, 7.60
+  days), re-centring bucket US$ 1,400/yr (13.04 days,
+  US$ 116.67/month), unallocated LP US$ 8,000/yr total
+  (10% holder US$ 800, 22.81 days; 1% US$ 80, 228.13
+  days), unallocated insurance US$ 2,000/yr (US$ 50 in
+  9.13 days, 40 claims/yr, 30-day accrual US$ 164.38,
+  piggyback US$ 4-40/yr); monthly professional amounts
+  US$ 216.67 / US$ 200 / US$ 116.67, a US$ 1 claim at
+  0.46/0.50/0.86%. Rejected: signed self-claim only
+  (hot key, liveness/key-loss stranding, replay/
+  phishing surface, authenticates the string-binder
+  not the earner) and an enforcement minimum (strands
+  exit/wind-down dust, no journaled age, legacy-shape
+  forgery bypass); a recipient-set minimum/opt-out is
+  an allowed production preference, not a protocol
+  gate. Implemented as the pure advisory judge
+  `prototype/attributed_claim_policy.py` (exact Fraction
+  valuation at the booked centre, age a caller
+  assertion since the journals record no timestamps,
+  zero never due), wired as
+  `BoundAmm.recentre_keeper_claim_due()`, mirrored as
+  `ComposedKeeper.pool_recentre_keeper_claim_due()`,
+  plus `keeper_claim_due()` / `hp_claim_due()` /
+  `unallocated_insurance_claim_due()` /
+  `unallocated_lp_claim_due_for()` over the existing
+  claimable accessors (a None identity refuses whole:
+  no payee), gating nothing: a below-threshold claim at
+  any age still applies exactly as before, journal
+  shapes and replay unchanged, legacy journals loading
+  as before. Honest limits: the prototype cannot
+  enforce destination binding, so until the rollup
+  registry exists the claims are ledger moves not
+  payment; the earning-event identity is still a
+  caller-asserted string (upstream forgery/squatting
+  surface); permissionless triggering can force timing
+  (tax/accounting/dust/privacy linkage), the claim
+  crediting the paid ledger with the actual transfer
+  owner-batched in production; who authorizes
+  `draw`/`draw_in_kind` and any nonzero protocol payout
+  remain open; reopening at the section 8 gate-2 review
+  (US$ 250k TVL / six months) or earlier on
+  forced-claim harm, destination fraud, bloat or
+  inactive balances, threshold at 50-100x measured
+  transaction cost. Remaining: WP6 on-chain rolls at
+  the 2026-12-22 maturity. 16 new tests
+  (attributed_claim_policy boundary literals at
+  99,999/100,000 sats and 4,999/5,000 cents, Fraction
+  valuation at rates 3/2 and 1/3, age boundaries
+  2,591,999/2,592,000 and 31,535,999/31,536,000
+  seconds, zero-but-old never due, bool/float/negative
+  refusals; bound and composed wiring judged not due,
+  due by age, None/unknown/malformed refusing whole,
+  judging journaling nothing, below-threshold claims
+  still applying) pass, the full prototype suite passes
+  (687 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

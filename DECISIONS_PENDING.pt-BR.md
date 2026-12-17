@@ -353,9 +353,10 @@ também pode ser reivindicada para o próprio fundo
 pelo `composed.py` registrado por fatia como o `draw`: a
 divisão decidida 80/20/0 da metade sem destinação
 acumulada já creditada menos o total já reivindicado,
-sats dos dois lados e o fundo como destinatário, então
-nenhum preço, política ou autorização de quem chama é
-inventado e quem chama não recebe nada; claims de moeda
+sats dos dois lados e o fundo como destinatário, e
+quem chama não recebe nada (quem dispara em produção,
+em que cadência e pagamento, está decidido na seção 17
+do DECISIONS.md, abaixo); claims de moeda
 desconhecida e com nada a reivindicar recusam inteiros,
 um claim em bypass falha no replay do composed, e o
 claim não trava na meta de 5% -- reabrir a divisão na
@@ -381,8 +382,9 @@ varredura coletiva do accrual atribuído, então o
 comportamento anterior à atribuição é preservado
 exatamente onde ele se aplicava. Quem chama não recebe
 nada e não existe argumento de valor, então nenhum
-claim parcial, cadência ou política de pagamento é
-inventado; claims de moeda desconhecida, identidade
+claim parcial existe (disparo, prova do beneficiário
+e cadência consultiva são a seção 17 do DECISIONS.md,
+abaixo); claims de moeda desconhecida, identidade
 malformada e com nada a reivindicar recusam inteiros,
 uma identidade de keeper ou valor forjado falha no
 replay mesmo com hashes recalculados, e um claim em
@@ -391,9 +393,10 @@ reivindicável/pago por keeper e os ids de keeper
 conhecidos são accessors públicos de reporting
 (`keeper_*_sats_for`, `keeper_ids`, espelhados pelo
 `composed.py` via `_report`). A identidade é uma
-afirmação registrada de quem chama, não autenticada:
-quem pode disparar o claim de um keeper e o que prova
-a identidade continuam não especificados). O resto do
+afirmação registrada de quem chama, não autenticada
+aqui: quem pode disparar o claim de um keeper, o que
+prova o beneficiário e em que cadência estão decididos
+na seção 17 do DECISIONS.md, abaixo). O resto do
 hedge provider da taxa de estabilidade paga agora
 também pode ser reivindicado para fora do accrual por
 hedge provider (`claim_hp_fees` do `insurance.py`,
@@ -415,8 +418,9 @@ atribuído -- sem varredura coletiva do accrual
 atribuído, então o comportamento anterior à atribuição
 é preservado exatamente onde ele se aplicava. Quem
 chama não recebe nada e não existe argumento de valor,
-então nenhum claim parcial, cadência ou política de
-pagamento é inventado; claims de moeda desconhecida,
+então nenhum claim parcial existe (disparo, prova do beneficiário
+e cadência consultiva são a seção 17 do DECISIONS.md,
+abaixo); claims de moeda desconhecida,
 identidade malformada e com nada a reivindicar recusam
 inteiros, uma identidade de hedge provider ou valor
 forjado falha no replay mesmo com hashes recalculados,
@@ -425,9 +429,10 @@ Creditado/reivindicável/pago por hedge provider e os
 ids de hedge provider conhecidos são accessors públicos
 de reporting (`hp_*_sats_for`, `hp_ids`, espelhados
 pelo `composed.py` via `_report`). A identidade é uma
-afirmação registrada de quem chama, não autenticada:
-quem pode disparar o claim de um hedge provider e o
-que prova a identidade continuam não especificados). A
+afirmação registrada de quem chama, não autenticada
+aqui: quem pode disparar o claim de um hedge provider,
+o que prova o beneficiário e em que cadência estão
+decididos na seção 17 do DECISIONS.md, abaixo). A
 fatia do LP da metade sem destinação
 das taxas de mint/redeem agora também é atribuída a
 detentores individuais da pool e reivindicável por
@@ -551,37 +556,84 @@ nada e cada centavo depois do primeiro precisa de
 cerca de 5 centavos de fees de swap; reabertura na
 revisão gate-2 da seção 8 com custo de transação,
 latência do claim, uso do draw e crescimento do
-journal medidos); e autenticar a identidade do
-keeper de recentragem agora registrada por
-recentragem e autorizar o claim desse keeper (a
-identidade é uma afirmação de quem chama,
-recentragens registradas sem uma não pagam bounty, e
-a autorização e a cadência desse claim também não
-estão especificadas); e autenticar a identidade do keeper que executou agora
-registrada por rolagem e autorizar o claim desse keeper
-(a identidade é uma afirmação de quem chama, rolagens
-registradas sem uma continuam não atribuídas e
-reivindicáveis só como tal, e a autorização e a
-cadência desse claim também não estão especificadas); e
-autenticar a identidade do hedge provider agora
-registrada por liquidação de redeem e autorizar o
-claim desse hedge provider (a identidade é uma
-afirmação de quem chama, liquidações registradas sem
-uma continuam não atribuídas e reivindicáveis só como
-tal, e a autorização e a cadência desse claim também
-não estão especificadas); e autenticar a identidade
-do detentor da pool agora registrada por claim da
-fatia do LP sem destinação e autorizar o claim desse
-detentor (a atribuição em si está decidida,
-DECISIONS.md seção 13; a identidade é uma afirmação
-de quem chama, quem chama não recebe sats, a
-transferência real espera identidade
-autenticada/rollup, e a autorização e a cadência
-desse claim também não estão especificadas; o fluxo
-que nunca usou a pool é pago aos detentores da pool
-pela divisão da seção 8 como decidida, com sua
-objeção registrada -- a seção 13 atribui, não
-re-decide).
+journal medidos); e o disparo, a prova do beneficiário
+e a cadência dos claims atribuídos agora também estão
+decididos (DECISIONS.md seção 17, conselho interno
+2026-12-16, 3-0: o resto de rolagem do keeper que
+executou, o resto de estabilidade do hedge provider, a
+fatia do detentor do LP sem destinação, o bounty do
+keeper de recentragem e a fatia do seguro sem
+destinação para o fundo são disparados sem permissão e
+sem pagamento, só o bucket inteiro, quem chama não
+controlando nem valor nem destino e não recebendo nada
+-- nenhum bounty, que tiraria uma fatia do beneficiário
+e convidaria farming; o beneficiário normalmente
+dispara ele mesmo e arca com o custo da transação, e o
+claim do seguro sem destinação pega carona sem
+pagamento no processo do keeper de recentragem como na
+seção 16, exceto que esses sats contam para a
+cobertura depois de reivindicados. A autenticação
+vincula a identidade ao destino de pagamento no rollup,
+não ao disparo de cada claim: a identidade, no fundo, é
+o destino/chave pública vinculado na primeira
+creditação ou antes dela, registro/mudança exige
+assinatura com separação de domínio da chave de
+identidade mais prova de controle do novo destino, sob
+mudança com timelock/dois passos e cancelamento, claims
+durante a janela pagando o destino antigo; um claim de
+produção sem vínculo recusa e continua reivindicável,
+nunca movendo para o livro de pagos nem para quem
+disparou, e buckets não atribuídos não têm beneficiário
+e ficam até serem vinculados ou a governança decidir,
+buckets legados de string ficando só no livro de pagos
+até serem vinculados por uma credencial de ganho. Claim
+assinado só pelo próprio foi rejeitado (chave quente,
+aprisionamento por liveness/perda de chave, superfície
+de replay/phishing, autentica quem vinculou a string,
+não quem ganhou), assim como um mínimo imposto
+(aprisiona poeira de saída/encerramento, sem idade
+registrada, bypass por forja em formato legado); um
+mínimo/opt-out definido pelo beneficiário é preferência
+de produção permitida, não trava de protocolo. A
+cadência é consultiva e não trava nada -- um claim
+abaixo do limiar continua aplicando, journals/replay
+inalterados: devido a 100.000 sats reivindicáveis para
+os claims em sats (0,001 BTC, US$ 47,50-90 entre os
+níveis de BTC do paper/do desenho, em torno dos US$ 50
+da cadeira de economia, onde um custo de claim de US$
+0,10-1,00 é 0,2-2%) ou 5.000 centavos da moeda de
+cotação de valor no centro registrado para o keeper de
+recentragem, ou numa idade máxima sem reivindicar de
+30 dias -- 365 dias para o detentor do LP sem
+destinação, porque um detentor de 0,1% acumula US$
+8/ano na base e forçar claims mensais queima mais de
+12% -- julgado pelo `attributed_claim_policy.py` via
+`recentre_keeper_claim_due` /
+`pool_recentre_keeper_claim_due` / `keeper_claim_due` /
+`hp_claim_due` / `unallocated_insurance_claim_due` /
+`unallocated_lp_claim_due_for`, idade como afirmação de
+quem chama e zero nunca devido. Na base os
+profissionais chegam a US$ 50 em 7,02 (keeper de
+rolagem, US$ 2.600/ano) / 7,60 (hedge provider de 10%,
+US$ 2.400/ano de US$ 24.000 no total) / 13,04 dias
+(bucket de recentragem US$ 1.400/ano), mensais de US$
+216,67 / US$ 200 / US$ 116,67 com um claim de US$ 1 a
+0,46/0,50/0,86%; o seguro sem destinação acumula US$
+2.000/ano (US$ 50 em 9,13 dias, 40 claims/ano, carona
+US$ 4-40/ano). Limites honestos: o protótipo não pode
+impor o vínculo de destino, então até o registro do
+rollup existir os claims são movimentos de livro, não
+pagamento, a identidade do evento de ganho continua uma
+string afirmada por quem chama (superfície de
+forja/squatting a montante), e o disparo sem permissão
+pode forçar o momento; reabertura na revisão gate-2 da
+seção 8 ou antes em dano por claim forçado, fraude de
+destino, inchaço ou saldos inativos, limiar a 50-100x o
+custo de transação medido. A atribuição em si continua
+a seção 13; o fluxo que nunca usou a pool é pago aos
+detentores da pool pela divisão da seção 8 como
+decidida, com sua objeção registrada -- a seção 13
+atribui, não re-decide).
 A política de conversão/contagem em espécie agora está
 decidida (DECISIONS.md seção 12, conselho interno
 2026-12-16: centavos em espécie contam ZERO para
@@ -650,11 +702,12 @@ são zero durante um breaker; a divisão de fees 80/20/0
 está inalterada, o recorte fica dentro da fatia do LP
 e a linha do tempo do seguro não é tocada.
 Implementado em `amm.py`/`bound_amm.py`/`composed.py`
-com a medição em `simulate.py`). O que resta desse
-item é autenticar a identidade do keeper e autorizar
-a cadência do claim do keeper; a própria imposição da
-cadência está decidida e implementada (seção 15
-acima). A escada
+com a medição em `simulate.py`). Autenticar a
+identidade do keeper e autorizar a cadência do claim
+do keeper estão decididos na seção 17 acima (vínculo
+de destino no rollup; cadência consultiva, sem trava);
+a própria imposição da cadência está decidida e
+implementada (seção 15 acima). A escada
 de teto de oferta por moeda da Fase 4 (ROADMAP.md Fases
 3-4) agora também está desenhada e implementada
 localmente (`prototype/cap_ladder.py`) e ligada de

@@ -241,7 +241,16 @@
 # 11) and who pays that keeper (section 14) are both
 # decided, and claim_recentre_keeper_fees here pays the
 # named keeper's whole claimable bounty bucket in kind,
-# mirroring claim_lp_fees and never breaker-gated. The
+# mirroring claim_lp_fees and never breaker-gated. Who
+# triggers that claim, what proves the payee and at what
+# cadence are decided too (section 17): permissionless
+# and unpaid, authentication binding the keeper identity
+# to its payout destination on the rollup rather than
+# the trigger, due advisedly at 5,000 quote cents of
+# claimable value at the booked centre or a 30-day-old
+# unclaimed accrual -- recentre_keeper_claim_due() below
+# judges that cadence (attributed_claim_policy.py),
+# gating nothing. The
 # composed keeper
 # (composed.py) exposes LP transitions and the fee
 # claims through deposit_pool/withdraw_pool/
@@ -322,10 +331,12 @@
 # remains, self-funded, with the centre staying fresh.
 # Between re-centrings swaps still trade at the last
 # booked centre however old it gets. Keeper
-# identity is a caller assertion, not authenticated,
-# the same open item as the roll keeper; at launch or
-# near-zero fees the bucket is empty, a due re-centring
-# pays 0 and LP self-service is the fallback.
+# identity is a caller assertion here, not
+# authenticated -- section 17 binds it to a payout
+# destination on the rollup, which this prototype cannot
+# enforce, so the claim is a ledger move, not payment;
+# at launch or near-zero fees the bucket is empty, a due
+# re-centring pays 0 and LP self-service is the fallback.
 # Signet/test design only: no mainnet, no
 # token, no real funds.
 
@@ -339,6 +350,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import amm  # noqa: E402
+import attributed_claim_policy  # noqa: E402
 import booking  # noqa: E402
 import insurance_claim_policy  # noqa: E402
 import recentre_policy  # noqa: E402
@@ -1031,6 +1043,50 @@ class BoundAmm:
         except amm.AmmError as exc:
             raise BoundAmmError(str(exc)) from exc
 
+    def recentre_keeper_claim_due(self, keeper_id, *,
+                                  unclaimed_age_seconds=None):
+        """Whether the named keeper's bounty claim is due
+        under the decided cadence (DECISIONS.md section
+        17), judged by attributed_claim_policy. Advisory
+        only: the trigger is permissionless and unpaid,
+        authentication binds the keeper identity to its
+        payout destination on the rollup (not the trigger),
+        and this accessor journals nothing and gates
+        nothing -- claim_recentre_keeper_fees below the
+        threshold, at any age, still applies exactly as
+        before section 17. The pool derives its own
+        inputs: that keeper's claimable cents and the
+        booked centre rate. The caller supplies only what
+        the pool cannot know: optionally the age of the
+        oldest unclaimed accrual in seconds (the keeper's
+        wall clock; the journals record no claim
+        timestamps), a caller assertion, unauthenticated
+        here. A malformed or unknown keeper (None
+        included: the unattributed bucket has no payee), a
+        malformed age (non-int, bool, negative), or an
+        unopened pool raises BoundAmmError and mutates and
+        journals nothing. Returns the policy's
+        AttributedClaimJudgement."""
+        pool = self._require_pool(
+            "judging the re-centring keeper claim cadence")
+        try:
+            claimable = pool.recentre_keeper_claimable(
+                keeper_id)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
+        centre_num, centre_den = pool.oracle_rate
+        try:
+            return attributed_claim_policy \
+                .judge_recentre_keeper_claim(
+                    claimable[self._base_currency],
+                    claimable[self._quote_currency],
+                    centre_num, centre_den,
+                    unclaimed_age_seconds=
+                    unclaimed_age_seconds)
+        except attributed_claim_policy \
+                .AttributedClaimPolicyError as exc:
+            raise BoundAmmError(str(exc)) from exc
+
     # -- genesis / re-centring -----------------------------------------
 
     def open(self, rnd, *, stress_fired, breaker_active, now,
@@ -1378,9 +1434,14 @@ class BoundAmm:
         BoundAmmError and mutates and journals nothing
         -- no round is presented, so nothing books. The
         caller receives nothing beyond the named bucket;
-        identity is a caller assertion. Claims never
-        pause during a breaker: they price nothing
-        (header)."""
+        identity is a caller assertion here (section 17:
+        the trigger is permissionless and unpaid,
+        authentication binds identity to payout
+        destination on the rollup, and
+        recentre_keeper_claim_due judges the advisory
+        cadence gating nothing, so a below-threshold claim
+        still applies). Claims never pause during a
+        breaker: they price nothing (header)."""
         pool = self._require_pool(
             "claiming re-centring keeper fees from it")
         self._check_keeper_id(keeper_id, required=True)

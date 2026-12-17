@@ -330,9 +330,10 @@ claimable into the fund itself (`insurance.py`
 journaled by slice like `draw`: the decided 80/20/0 split
 of the cumulative unallocated half ever credited minus
 the cumulative already claimed, sats on both sides and
-the fund the recipient, so no price, policy or caller
-authorization is invented and the caller receives
-nothing; unknown-currency and zero-claimable claims
+the fund the recipient and the caller receives
+nothing (who triggers it in production, at what
+cadence and pay, is decided in DECISIONS.md section
+17, below); unknown-currency and zero-claimable claims
 refuse whole, a bypass claim fails composed replay, and
 the claim does not gate on the 5% target -- reopening
 the split at the target is governance). The keeper
@@ -355,7 +356,8 @@ only the unattributed bucket -- there is no collective
 sweep of attributed accrual, so the pre-attribution
 behaviour is preserved exactly where it applied. The
 caller receives nothing and no amount argument exists,
-so no partial claim, cadence or pay policy is invented;
+so no partial claim exists (trigger, payee proof and
+advisory cadence are DECISIONS.md section 17, below);
 unknown-currency, malformed-identity and zero-claimable
 claims refuse whole, a forged keeper identity or amount
 fails replay even rechained, and a bypass claim fails
@@ -363,9 +365,10 @@ composed replay. Per-keeper credited/claimable/paid and
 the known keeper ids are public reporting accessors
 (`keeper_*_sats_for`, `keeper_ids`, mirrored by
 `composed.py` via `_report`). The identity is a recorded
-caller assertion, not an authenticated one: who may
-trigger a keeper's claim and what proves the identity
-remain unspecified). The hedge-provider remainder of
+caller assertion, not an authenticated one here: who
+may trigger a keeper's claim, what proves the payee
+and at what cadence are decided in DECISIONS.md
+section 17, below). The hedge-provider remainder of
 the paid stability fee is now likewise claimable out
 of accrual per hedge provider (`insurance.py`
 `claim_hp_fees`, exposed by `composed.py` journaled by
@@ -385,7 +388,8 @@ only the unattributed bucket -- there is no collective
 sweep of attributed accrual, so the pre-attribution
 behaviour is preserved exactly where it applied. The
 caller receives nothing and no amount argument exists,
-so no partial claim, cadence or pay policy is invented;
+so no partial claim exists (trigger, payee proof and
+advisory cadence are DECISIONS.md section 17, below);
 unknown-currency, malformed-identity and zero-claimable
 claims refuse whole, a forged hedge-provider identity
 or amount fails replay even rechained, and a bypass
@@ -394,9 +398,10 @@ credited/claimable/paid and the known hedge-provider
 ids are public reporting accessors (`hp_*_sats_for`,
 `hp_ids`, mirrored by `composed.py` via `_report`). The
 identity is a recorded caller assertion, not an
-authenticated one: who may trigger a hedge provider's
-claim and what proves the identity remain
-unspecified). The LP slice of the
+authenticated one here: who may trigger a hedge
+provider's claim, what proves the payee and at what
+cadence are decided in DECISIONS.md section 17,
+below). The LP slice of the
 unallocated half of mint/redeem fees is now likewise
 attributed to individual pool holders and claimable
 per holder (DECISIONS.md section 13, internal council
@@ -515,35 +520,77 @@ refuse journaling nothing and each cent after the
 first needs about 5 cents of swap fees; reopening at
 the section 8 gate-2 review on measured transaction
 cost, claim latency, draw usage and journal growth);
-and authenticating the recentre-keeper identity now
-recorded per re-centring and authorizing that
-keeper's claim (the identity is a caller assertion,
-re-centrings recorded without one pay no bounty, and
-authorization and cadence for that claim are likewise
-unspecified);
-and authenticating the executing-keeper identity now
-recorded per roll and authorizing that keeper's claim
-(the identity is a caller assertion, rolls recorded
-without one stay unattributed and claimable only as
-such, and authorization and cadence for that claim are
-likewise unspecified); and authenticating the
-hedge-provider identity now recorded per redeem
-settlement and authorizing that hedge provider's claim
-(the identity is a caller assertion, settlements
-recorded without one stay unattributed and claimable
-only as such, and authorization and cadence for that
-claim are likewise unspecified); and authenticating the
-pool-holder identity now recorded per unallocated-LP
-claim and authorizing that holder's claim (attribution
-itself is decided, DECISIONS.md section 13; the
-identity is a caller assertion, the caller receives
-no sats, real transfer awaits authenticated
-identity/rollup, and authorization and cadence for
-that claim are likewise unspecified; flow that never
-used the pool is paid to pool holders under the
-section 8 split as decided, with its recorded
-objection -- section 13 attributes it, it does not
-re-decide it).
+and the attributed claims' trigger, payee proof and
+cadence are now likewise decided (DECISIONS.md section
+17, internal council 2026-12-16, 3-0: the
+executing-keeper roll remainder, the hedge-provider
+stability remainder, the unallocated-LP holder slice,
+the re-centring keeper bounty and the unallocated
+insurance slice into the fund are triggered
+permissionlessly and unpaid, whole-bucket only, the
+caller controlling neither amount nor destination and
+receiving nothing -- no bounty, which would skim the
+beneficiary and invite farming; the beneficiary
+normally self-triggers and bears the transaction cost,
+and the unallocated-insurance claim piggybacks unpaid
+on the re-centring keeper process like section 16,
+except its sats count toward coverage once claimed.
+Authentication binds identity to payout destination on
+the rollup, not the per-claim trigger: the identity
+ultimately is the destination/pubkey bound at or
+before the first credit, registration/change needs a
+domain-separated signature from the identity key plus
+proof of control of the new destination under a
+timelock/two-step change with cancellation, claims
+during the window paying the old destination; an
+unbound production claim refuses and stays claimable,
+never moving to the paid ledger or the triggerer, and
+unattributed buckets have no payee and stay until bound
+or governance decides, legacy string buckets staying
+paid-ledger-only until bound via an earning credential.
+Signed self-claim only was rejected (hot key,
+liveness/key-loss stranding, replay/phishing surface,
+authenticates the string-binder not the earner), as was
+an enforcement minimum (strands exit/wind-down dust, no
+journaled age, legacy-shape forgery bypass); a
+recipient-set minimum/opt-out is an allowed production
+preference, not a protocol gate. Cadence is advisory
+and gates nothing -- a below-threshold claim still
+applies, journals/replay unchanged: due at 100,000
+sats claimable for the sats claims (0.001 BTC, US$
+47.50-90 across the paper/design BTC levels, around
+the economics seat's US$ 50 where a US$ 0.10-1.00 claim
+cost is 0.2-2%) or 5,000 quote cents of value at the
+booked centre for the re-centring keeper, or at a
+maximum unclaimed age of 30 days -- 365 days for the
+unallocated-LP holder, because a 0.1% holder accrues
+US$ 8/yr at base and forcing monthly claims burns over
+12% -- judged by `attributed_claim_policy.py` via
+`recentre_keeper_claim_due` /
+`pool_recentre_keeper_claim_due` / `keeper_claim_due` /
+`hp_claim_due` / `unallocated_insurance_claim_due` /
+`unallocated_lp_claim_due_for`, age a caller assertion
+and zero never due. At base the professionals reach
+US$ 50 in 7.02 (roll keeper, US$ 2,600/yr) / 7.60 (10%
+hedge provider, US$ 2,400/yr of US$ 24,000 total) /
+13.04 days (re-centring bucket US$ 1,400/yr), monthly
+US$ 216.67 / US$ 200 / US$ 116.67 with a US$ 1 claim at
+0.46/0.50/0.86%; unallocated insurance accrues US$
+2,000/yr (US$ 50 in 9.13 days, 40 claims/yr, piggyback
+US$ 4-40/yr). Honest limits: the prototype cannot
+enforce destination binding, so until the rollup
+registry exists the claims are ledger moves not
+payment, the earning-event identity is still a
+caller-asserted string (upstream forgery/squatting
+surface), and permissionless triggering can force
+timing; reopening at the section 8 gate-2 review or
+earlier on forced-claim harm, destination fraud, bloat
+or inactive balances, threshold at 50-100x measured
+transaction cost. Attribution itself remains section
+13; flow that never used the pool is paid to pool
+holders under the section 8 split as decided, with its
+recorded objection -- section 13 attributes it, it
+does not re-decide it).
 The in-kind conversion/counting policy is now decided
 (DECISIONS.md section 12, internal council 2026-12-16:
 in-kind cents count ZERO toward coverage and the
@@ -607,10 +654,11 @@ fees are zero during a breaker; the 80/20/0 fee split
 is unchanged, the carve sits inside the LP slice, and
 the insurance timeline is untouched. Implemented in
 `amm.py`/`bound_amm.py`/`composed.py` with the
-measurement in `simulate.py`). What remains of that
-item is authenticating the keeper identity and
-authorizing the keeper claim's cadence; cadence
-enforcement itself is decided and implemented
+measurement in `simulate.py`). Authenticating the
+keeper identity and authorizing the keeper claim's
+cadence are decided in section 17 above (destination
+binding on the rollup; advisory cadence, no gate);
+cadence enforcement itself is decided and implemented
 (section 15 above). The Phase 4 per-currency supply-cap
 ladder (ROADMAP.md Phases 3-4) is now likewise designed
 and implemented locally (`prototype/cap_ladder.py`) and

@@ -3074,15 +3074,17 @@ escala (verificado no `simulate.py`); só os valores mudam.
   reivindicável por qualquer um; com TVL pequeno e
   custo de transação alto, a varredura por idade
   estica ou o LP se autosserve; quem autoriza o
-  `draw_in_kind`, o gatilho dos claims da metade sem
-  destinação e a autorização/cadência de todo claim
-  atribuído continuam em aberto; reabertura na revisão
-  gate-2 da seção 8 (TVL de US$ 250k / seis meses) com
-  custo de transação, latência do claim, uso do draw
-  e crescimento do journal medidos. Restante: rolagens
-  on-chain do WP6 no vencimento de 2026-12-22,
-  autenticação da identidade do keeper e autorização
-  da cadência do claim do keeper. 8 novos testes
+  `draw_in_kind` continua em aberto, e o gatilho dos
+  claims da metade sem destinação e a
+  autorização/cadência de todo claim atribuído estão
+  decididos na próxima entrada (seção 17); reabertura
+  na revisão gate-2 da seção 8 (TVL de US$ 250k / seis
+  meses) com custo de transação, latência do claim, uso
+  do draw e crescimento do journal medidos. Restante:
+  rolagens on-chain do WP6 no vencimento de 2026-12-22
+  (autenticação da identidade do keeper e autorização
+  da cadência do claim do keeper estão decididas na
+  próxima entrada). 8 novos testes
   (literais de fronteira do insurance_claim_policy às
   taxas 3/2 e 1/3, fronteira de idade
   2.591.999/2.592.000 segundos, recusas por entrada
@@ -3091,6 +3093,110 @@ escala (verificado no `simulate.py`); só os valores mudam.
   claim abaixo do limiar ainda aplicando e creditando
   em espécie, zero nunca devido) passam, a suíte
   completa do protótipo passa (671 testes) e o
+  `simulate.py` sai com 0.
+- Autorização/cadência/pagamento dos claims atribuídos
+  da Fase 2 decididos e implementados (2026-12-16,
+  enquanto as rolagens on-chain do WP6 esperam o
+  vencimento de 2026-12-22): o conselho decidiu
+  (DECISIONS.md seção 17, 3-0) que os cinco claims de
+  bucket inteiro em que quem chama não recebe nada --
+  resto de rolagem do keeper que executou, resto de
+  estabilidade do hedge provider, LP sem destinação por
+  detentor, bounty do keeper de recentragem, seguro sem
+  destinação para o fundo -- são disparados sem
+  permissão e sem pagamento (nenhum bounty: uma
+  fatia/imposto sobre o beneficiário e uma superfície
+  de farming; o beneficiário normalmente dispara ele
+  mesmo e arca com o custo da transação; o claim do
+  seguro sem destinação pega carona sem pagamento no
+  processo do keeper de recentragem como na seção 16,
+  exceto que esses sats contam para a cobertura depois
+  de reivindicados), com a autenticação vinculando a
+  identidade ao destino de pagamento no rollup, não ao
+  disparo de cada claim (destino/chave pública vinculado
+  na primeira creditação ou antes dela; registro/mudança
+  por assinatura com separação de domínio mais prova de
+  controle do novo destino sob mudança com
+  timelock/dois passos e cancelamento, claims durante a
+  janela para o destino antigo; um claim de produção
+  sem vínculo recusa e continua reivindicável, nunca
+  para o livro de pagos nem para quem disparou; buckets
+  não atribuídos não têm beneficiário e ficam até serem
+  vinculados/governança, buckets legados de string só
+  no livro de pagos até serem vinculados por uma
+  credencial de ganho), numa cadência consultiva que não
+  trava nada: devido a 100.000 sats reivindicáveis
+  (0,001 BTC, US$ 47,50-90 entre os níveis de BTC do
+  paper/do desenho, em torno dos US$ 50 da cadeira de
+  economia, onde um custo de claim de US$ 0,10-1,00 é
+  0,2-2%) ou 5.000 centavos da moeda de cotação de
+  valor no centro registrado para o keeper de
+  recentragem, ou num acúmulo não reivindicado de
+  30 dias -- um lembrete de 365 dias para o detentor do
+  LP sem destinação, porque um detentor de 0,1% acumula
+  US$ 8/ano na base e um claim de US$ 1 é 12,5% disso.
+  Cenário base (TVL de US$ 1M): keeper de rolagem US$
+  2.600/ano (0,5 bp x 52 rolagens semanais, US$ 50 em
+  7,02 dias), hedge provider US$ 24.000/ano no total,
+  irregular no redeem (fatia de 10% US$ 2.400, 7,60
+  dias), bucket de recentragem US$ 1.400/ano (13,04
+  dias, US$ 116,67/mês), LP sem destinação US$ 8.000/ano
+  no total (detentor de 10% US$ 800, 22,81 dias; 1%
+  US$ 80, 228,13 dias), seguro sem destinação US$
+  2.000/ano (US$ 50 em 9,13 dias, 40 claims/ano, acúmulo
+  de 30 dias US$ 164,38, carona US$ 4-40/ano); valores
+  mensais dos profissionais US$ 216,67 / US$ 200 / US$
+  116,67, um claim de US$ 1 a 0,46/0,50/0,86%.
+  Rejeitados: claim assinado só pelo próprio (chave
+  quente, aprisionamento por liveness/perda de chave,
+  superfície de replay/phishing, autentica quem vinculou
+  a string, não quem ganhou) e um mínimo imposto
+  (aprisiona poeira de saída/encerramento, sem idade
+  registrada, bypass por forja em formato legado); um
+  mínimo/opt-out definido pelo beneficiário é
+  preferência de produção permitida, não trava de
+  protocolo. Implementado como o juiz consultivo puro
+  `prototype/attributed_claim_policy.py` (valoração
+  exata em Fraction no centro registrado, idade como
+  afirmação de quem chama já que os journals não
+  registram timestamps, zero nunca devido), ligado como
+  `BoundAmm.recentre_keeper_claim_due()`, espelhado como
+  `ComposedKeeper.pool_recentre_keeper_claim_due()`,
+  mais `keeper_claim_due()` / `hp_claim_due()` /
+  `unallocated_insurance_claim_due()` /
+  `unallocated_lp_claim_due_for()` sobre os accessors de
+  reivindicável existentes (uma identidade None recusa
+  inteira: sem beneficiário), sem travar nada: um claim
+  abaixo do limiar em qualquer idade continua aplicando
+  exatamente como antes, formatos de journal e replay
+  inalterados, journals legados carregando como antes.
+  Limites honestos: o protótipo não pode impor o vínculo
+  de destino, então até o registro do rollup existir os
+  claims são movimentos de livro, não pagamento; a
+  identidade do evento de ganho continua uma string
+  afirmada por quem chama (superfície de forja/squatting
+  a montante); o disparo sem permissão pode forçar o
+  momento (imposto/contabilidade/poeira/vínculo de
+  privacidade), o claim creditando o livro de pagos com
+  a transferência real agrupada pelo dono em produção;
+  quem autoriza `draw`/`draw_in_kind` e qualquer
+  pagamento de protocolo diferente de zero continuam em
+  aberto; reabertura na revisão gate-2 da seção 8 (TVL
+  de US$ 250k / seis meses) ou antes em dano por claim
+  forçado, fraude de destino, inchaço ou saldos
+  inativos, limiar a 50-100x o custo de transação
+  medido. Restante: rolagens on-chain do WP6 no
+  vencimento de 2026-12-22. 16 novos testes (literais de
+  fronteira do attributed_claim_policy a
+  99.999/100.000 sats e 4.999/5.000 centavos, valoração
+  em Fraction às taxas 3/2 e 1/3, fronteiras de idade
+  2.591.999/2.592.000 e 31.535.999/31.536.000 segundos,
+  zero mas velho nunca devido, recusas por
+  bool/float/negativo; fiação bound e composta julgada
+  não devida, devida por idade, None/desconhecido/
+  malformado recusando inteiro, julgar sem registrar
+  nada, claims abaixo do limiar ainda aplicando) passam,
+  a suíte completa do protótipo passa (687 testes) e o
   `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento

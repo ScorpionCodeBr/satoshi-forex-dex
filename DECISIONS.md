@@ -1921,8 +1921,9 @@ keeper assertion, advisory only. Who authorizes a
 pays remain open, the same governance question as
 `draw` (section 12); the unallocated-half claims'
 trigger, and every attributed claim's authorization
-and cadence, likewise remain open -- this section
-decides the pool insurance claim only.
+and cadence, likewise remain open at this section --
+this section decides the pool insurance claim only
+(since decided in section 17).
 
 **Reopening gate.** The section 8 gate-2 review
 (US$ 250k TVL / six months), with measured transaction
@@ -1963,3 +1964,232 @@ exactly as before and forged payouts still fail
 replay. DECISIONS_PENDING and PHASE1_PLAN EN+PT
 synced. Emulation only: no token, no deployment, no
 real funds.
+
+## 17. Attributed claims: permissionless unpaid trigger,
+destination binding, advisory cadence, no gate
+
+Decided 2026-12-16 by the internal council (risk,
+economics, implementation seats) under the delegated
+technical decision method of the same day. The question
+sections 13 and 14 and the insurance.py / composed.py
+headers left open: for the five whole-bucket claims
+whose caller receives nothing -- the executing keeper's
+roll-fee remainder (`claim_keeper_fees`), the hedge
+provider's stability-fee remainder (`claim_hp_fees`),
+one holder's unallocated-LP slice
+(`claim_unallocated_lp_for`), the re-centring keeper's
+bounty bucket (`claim_recentre_keeper_fees`), and the
+unallocated insurance slice into the fund
+(`claim_unallocated_insurance`) -- who may trigger them,
+what proves the payee, at what cadence, and whether the
+trigger is paid. **Carried 3-0.** Reversible by a later
+council with measurement, at the reopening gate below.
+Section 16 decided the pool insurance claim only; this
+section decides the attributed claims and the
+unallocated-half claims it left open.
+
+**Decision.**
+
+1. **Trigger: permissionless and unpaid, whole-bucket
+   only.** Anyone may trigger any of these claims; the
+   caller controls neither amount nor destination and
+   receives nothing. There is no bounty: a bounty would
+   be a skim/tax on the beneficiary and a farming
+   surface. The beneficiary normally self-triggers and
+   bears the transaction cost. The unallocated-insurance
+   claim, whose beneficiary is the fund, piggybacks
+   unpaid on the re-centring keeper process like the
+   section 16 pool insurance claim -- with one
+   difference: unlike section 16's in-kind cents, which
+   count zero toward coverage and never convert
+   (section 12), these sats count toward coverage once
+   claimed, so this cadence is not stretched the way a
+   zero-counting slice could be.
+2. **Authentication binds identity to payout
+   destination on the rollup, not the per-claim
+   trigger.** The identity ultimately is the
+   destination/pubkey bound at or before the first
+   credit. Registration or change needs a
+   domain-separated signature from the identity key plus
+   proof of control of the new destination, under a
+   timelock/two-step change with cancellation; claims
+   during the window pay the old destination. If no
+   destination is bound, a production attributed claim
+   refuses and the amount stays claimable -- it never
+   moves to the paid ledger and never to the triggerer.
+   Unattributed (None) buckets have no payee, are never
+   the triggerer's, and stay until bound or governance
+   decides; legacy string buckets are paid-ledger-only
+   until bound via an earning credential, retroactively
+   unprovable. A recipient-set minimum/opt-out is an
+   allowed production preference, not a protocol gate.
+3. **Cadence: advisory, no gate.** Due at the threshold
+   OR at the maximum unclaimed age, whichever first; a
+   claim below the threshold, at any age, still applies
+   exactly as before this section, journal shapes and
+   replay unchanged. Thresholds are per unit, with no
+   conversion invented: **100,000 sats** for the sats
+   claims (0.001 BTC; US$ 47.50 at the paper's
+   US$ 47,500 level, US$ 90 at the US$ 90,000 design
+   base -- around the economics seat's US$ 50, where a
+   US$ 0.10-1.00 claim cost is 0.2-2%) and **5,000
+   quote cents** for the re-centring keeper's cents
+   valued at the booked centre. Maximum age **30 days**
+   for keeper / hedge-provider / re-centring-keeper /
+   unallocated-insurance; a **365-day reminder** for the
+   unallocated-LP holder, because dispersed small
+   holders forced monthly would burn over 12% (below).
+   The age is a caller assertion: the journals record no
+   timestamps and none are added, because the judge is
+   advisory. Zero claimable is never due, however old.
+
+**Measurement.** Section 8 base scenario (US$ 1M TVL),
+reproduced in `simulate.py` with hand-literal asserts.
+Roll keeper: the remainder is 0.5 bp of rolled
+collateral (section 5), so weekly rolls accrue
+US$ 2,600/yr and US$ 50 in 7.02 days. Hedge provider:
+80% of the 3% stability fee is US$ 24,000/yr in total,
+lumpy at redeem; a 10% share is US$ 2,400/yr, US$ 50 in
+7.60 days. Re-centring keeper bucket: US$ 1,400/yr
+(section 14), US$ 50 in 13.04 days, US$ 116.67/month.
+Unallocated half (US$ 20M/yr mint-plus-redeem flow,
+section 13): the LP slice is US$ 8,000/yr in total -- a
+10% holder accrues US$ 800/yr (US$ 50 in 22.81 days), a
+1% holder US$ 80/yr (228.13 days), a 0.1% holder
+US$ 8/yr, whose 12-month accrual is US$ 8 and a US$ 1
+claim 12.5% of it, which is why the holder rule is a
+365-day reminder and not the 30-day rule -- and the
+insurance slice is US$ 2,000/yr (US$ 50 in 9.13 days,
+40 claims/yr, 30-day accrual US$ 164.38; the unpaid
+piggyback costs US$ 4-40/yr at US$ 0.10-1.00 a claim
+against the US$ 1,400 bucket the keeper already earns).
+Monthly professional amounts: roll keeper US$ 216.67,
+10% hedge provider US$ 200, re-centring keeper
+US$ 116.67; a US$ 1 transaction is 0.46% / 0.50% /
+0.86% of those respectively, so monthly self-triggering
+by the professionals is cheap and no bounty is needed
+to make it happen.
+
+**Votes.** 3-0 (risk, economics, implementation).
+
+- **Risk.** The destination precondition is the
+  security core: because amount and destination are
+  fixed by the bucket and its bound destination, a
+  permissionless trigger cannot divert anything, while
+  an unbound bucket must refuse in production rather
+  than pay a paid ledger nobody can draw on or, worse,
+  the triggerer. Binding at or before first credit,
+  with signed registration, proof of control of the new
+  destination and a timelock/two-step change with
+  cancellation (claims during the window to the old
+  destination), is what makes destination fraud a
+  detectable, cancellable event instead of a silent
+  redirect. Unattributed buckets have no payee and are
+  never the triggerer's; legacy string buckets stay
+  paid-ledger-only until bound via an earning
+  credential, because retroactive proof of who earned
+  them does not exist.
+- **Economics.** The threshold sits around US$ 50
+  (100,000 sats is US$ 47.50-90 across the paper/design
+  BTC levels; 5,000 quote cents is US$ 50 exactly),
+  where a US$ 0.10-1.00 claim cost is 0.2-2% -- cheap
+  enough that the beneficiary self-triggers without a
+  bounty, and a bounty would only skim the beneficiary
+  and invite farming. At base the professionals reach
+  US$ 50 in 7-13 days and a US$ 1 monthly claim costs
+  0.46-0.86% of their monthly accrual. The exception is
+  the dispersed unallocated-LP holder: a 0.1% holder
+  accrues US$ 8/yr, so forcing monthly claims burns
+  over 12% of the slice; the 365-day reminder respects
+  that arithmetic. The unallocated-insurance piggyback
+  costs US$ 4-40/yr against the keeper's US$ 1,400
+  bucket, and its sats count toward coverage once
+  claimed, so the duty is worth performing on cadence.
+- **Implementation.** An advisory pure judge mirroring
+  section 16 is the smallest correct mechanism: no
+  journal field, no replay change, no legacy break, no
+  identity invented in the prototype, exact Fraction
+  valuation of the re-centring keeper's cents at the
+  booked centre, and due accessors that derive the
+  claimable from the existing accessors and journal
+  nothing. The two rejected alternatives both fail on
+  mechanism, below.
+
+**Rejected.**
+
+- **Signed self-claim only (option B).** Requiring the
+  beneficiary's signature on every claim needs a hot
+  key online, strands the balance on liveness failure
+  or key loss, opens a replay/phishing surface around
+  claim signing, and -- decisively -- authenticates
+  whoever bound the string, not whoever earned the
+  bucket. Destination binding authenticates the payout,
+  which is the thing at risk, without putting a key in
+  the claim path.
+- **Enforcement minimum (option C).** Refusing claims
+  below a minimum strands exit/wind-down dust forever,
+  cannot be re-judged on replay because the journals
+  record no age, and a legacy-shape entry would bypass
+  it by omission -- the section 16 gate argument again,
+  with a beneficiary's own money trapped this time. A
+  recipient-set minimum/opt-out remains allowed as a
+  production preference; it is not a protocol gate.
+
+**Risks and honest limits.** The prototype cannot
+enforce destination binding: until the rollup registry
+exists these claims are ledger moves, not payment, and
+the earning-event identity is still a caller-asserted
+string -- an upstream forgery/squatting surface this
+section does not close (whoever records a keeper/hp/
+holder string at the earning event names the bucket).
+Permissionless triggering can force timing on a
+beneficiary (tax/accounting/dust/privacy linkage); the
+claim credits the paid ledger and the actual transfer
+is owner-batched in production, which bounds but does
+not remove that. The age input is an unauthenticated
+caller assertion, advisory only. Who authorizes a
+`draw` / `draw_in_kind` and what a nonzero protocol
+budget would pay remain open governance questions.
+
+**Reopening gate.** The section 8 gate-2 review
+(US$ 250k TVL / six months), or earlier on forced-claim
+harm, destination fraud, journal bloat or inactive
+balances. The threshold rule of thumb is 50-100x the
+measured transaction cost, dropping toward US$ 10 if
+cost settles at US$ 0.10.
+
+**Implemented with the decision.**
+`prototype/attributed_claim_policy.py` (the pure judge:
+sats threshold 100,000, re-centring-keeper threshold
+5,000 quote cents valued exactly as a Fraction at the
+booked centre and floored for reporting, maximum ages
+2,592,000 / 31,536,000 seconds, strict-int validation
+with bool refused, reasons `threshold` / `max_age` /
+`not_due` / `zero`), `bound_amm.py`
+(`recentre_keeper_claim_due()` deriving that keeper's
+claimable cents and centre rate from the pool; header
+and claim docstring updated from unspecified to this
+decision), `composed.py` (`pool_recentre_keeper_claim_
+due()` mirror plus `keeper_claim_due()` /
+`hp_claim_due()` / `unallocated_insurance_claim_due()` /
+`unallocated_lp_claim_due_for()` over the existing
+claimable accessors, a None identity refusing whole --
+no payee; header and claim docstrings updated),
+`amm.py` and `insurance.py` (headers and claim
+docstrings updated; claim mechanics untouched, draw /
+draw_in_kind authorization left open), the measurement
+in `simulate.py` with hand-literal asserts, and
+hand-computed tests (pure-judge boundary literals at
+99,999/100,000 sats and 4,999/5,000 cents, Fraction
+valuation at rates 3/2 and 1/3, age boundaries at
+2,591,999/2,592,000 and 31,535,999/31,536,000 seconds,
+zero-but-old never due, bool/float/negative refusals;
+bound and composed wiring with fixture claimable judged
+not due, due by age, None/unknown/malformed refusing
+whole, judging journaling nothing, below-threshold
+claims still applying). Journal shapes are unchanged --
+this is authorization/cadence policy, no new transition
+-- so legacy journals load exactly as before and forged
+amounts still fail replay. DECISIONS_PENDING and
+PHASE1_PLAN EN+PT synced. Emulation only: no token, no
+deployment, no real funds.

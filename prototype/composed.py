@@ -478,10 +478,16 @@
 # shares and the fee claims are the pool's
 # (amm.py/bound_amm.py), exposed here unchanged, the
 # re-centring keeper bucket is carved from the LP
-# slice under section 14 (identity a caller assertion,
-# claim authorization/cadence unspecified beyond the
-# named-bucket whole claim, an empty bucket at launch
-# paying 0 with LP self-service the fallback), the
+# slice under section 14 (identity a caller assertion
+# here; who triggers its claim, what proves the payee
+# and at what cadence are decided in section 17 --
+# permissionless and unpaid, authentication binding
+# identity to payout destination on the rollup, due
+# advisedly at 5,000 quote cents of claimable value at
+# the booked centre or a 30-day-old accrual, judged by
+# pool_recentre_keeper_claim_due() and gating nothing;
+# an empty bucket at launch pays 0 with LP self-service
+# the fallback), the
 # insurance payout is credited in kind per currency to
 # the insurance.py in-kind ledger (segregated cents,
 # creditable and drawable in the same currency only:
@@ -507,29 +513,45 @@
 # claimable out of accrual (claim_keeper_fees) into the
 # executing keeper's paid bucket when roll/step recorded
 # a keeper_id (the unattributed bucket otherwise, with
-# no collective sweep of attributed accrual), but the
-# identity is an unauthenticated caller assertion and
-# authorization and cadence for the claim are not
-# designed, the
+# no collective sweep of attributed accrual); the
+# identity is an unauthenticated caller assertion here,
+# and who triggers the claim, what proves the payee and
+# at what cadence are decided in section 17 --
+# permissionless and unpaid, authentication binding
+# identity to payout destination on the rollup (the
+# unattributed bucket has no payee and is never the
+# triggerer's), due advisedly at 100,000 sats claimable
+# or a 30-day-old accrual, judged by keeper_claim_due()
+# and gating nothing -- the
 # hedge-provider stability-fee remainder is claimable
 # out of accrual (claim_hp_fees) into that hedge
 # provider's paid bucket when redeem/swap recorded an
 # hp_id (the unattributed bucket otherwise, with no
-# collective sweep of attributed accrual), but the
-# identity is an unauthenticated caller assertion and
-# authorization and cadence for the claim are not
-# designed, the LP slice of the unallocated
+# collective sweep of attributed accrual); the identity
+# is an unauthenticated caller assertion here, and the
+# claim's trigger, payee proof and cadence are decided
+# in section 17 on the same terms as the keeper claim
+# above, judged by hp_claim_due(), the LP slice of the
+# unallocated
 # mint/redeem half is attributed to individual pool
 # holders by the fee-per-share accumulator above
 # (DECISIONS.md section 13) and claimable per holder
 # (claim_unallocated_lp_for) or, collectively, only
 # its exact pre-pool/out-of-pair bucket
 # (claim_unallocated_lp), but the holder identity is
-# an unauthenticated caller assertion, the caller
+# an unauthenticated caller assertion here, the caller
 # receives no sats (claimable moves to the holder's
-# paid ledger; real transfer awaits authenticated
-# identity/rollup), authorization and cadence for
-# the claims are not designed, flow before the pool
+# paid ledger; real transfer awaits the rollup
+# destination binding of section 17, which also decides
+# these claims' trigger, payee proof and cadence:
+# permissionless and unpaid, due advisedly at 100,000
+# sats claimable or, for a holder, a 365-day-old
+# accrual -- the dispersed-small-holder reminder --
+# judged by unallocated_lp_claim_due_for() and
+# unallocated_insurance_claim_due() (the insurance slice
+# piggybacking unpaid on the re-centring keeper, its
+# sats counting toward coverage once claimed) and
+# gating nothing), flow before the pool
 # opens or outside the pair is never retro-attributed
 # to later holders, the locked-genesis/index-dust
 # residual is stranded and swept by nobody, and a
@@ -552,6 +574,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import amm  # noqa: E402
+import attributed_claim_policy  # noqa: E402
 import autoroll  # noqa: E402
 import booking  # noqa: E402
 import bound_amm  # noqa: E402
@@ -1654,6 +1677,34 @@ class ComposedKeeper:
         except bound_amm.BoundAmmError as exc:
             raise ComposedError(str(exc)) from exc
 
+    def pool_recentre_keeper_claim_due(
+            self, keeper_id, *, unclaimed_age_seconds=None):
+        """Whether the named re-centring keeper's bounty
+        claim is due under the decided cadence
+        (DECISIONS.md section 17), judged by the bound
+        pool, which derives that keeper's claimable cents
+        and the booked centre rate itself (bound_amm.py).
+        Advisory only: the trigger is permissionless and
+        unpaid, authentication binds the keeper identity
+        to its payout destination on the rollup (not the
+        trigger), and this accessor gates neither
+        claim_pool_recentre_keeper_fees nor anything
+        else, journals nothing, and mutates nothing; the
+        optional unclaimed-accrual age is a caller
+        assertion. No composed pool, an unopened pool, a
+        malformed or unknown keeper (None included: the
+        unattributed bucket has no payee), or a malformed
+        age raises ComposedError."""
+        try:
+            return self._pool_lp(
+                "judging the pool re-centring keeper claim "
+                "cadence"
+            ).recentre_keeper_claim_due(
+                keeper_id,
+                unclaimed_age_seconds=unclaimed_age_seconds)
+        except bound_amm.BoundAmmError as exc:
+            raise ComposedError(str(exc)) from exc
+
     def pool_recentre_due(self, oracle_rate_num,
                           oracle_rate_den, *, now,
                           breaker_active=False,
@@ -1947,6 +1998,120 @@ class ComposedKeeper:
         return self._report(
             self._insurance.hp_paid_sats_for,
             currency, hp_id)
+
+    # -- attributed-claim cadence (section 17) -----------------------
+    #
+    # Advisory judges only, mirroring pool_insurance_
+    # claim_due (section 16): they derive the claimable
+    # sats from the existing accessors, journal nothing,
+    # mutate nothing and gate nothing -- a claim below
+    # the threshold, at any age, still applies exactly as
+    # before section 17. The trigger is permissionless
+    # and unpaid; authentication binds the named identity
+    # to its payout destination on the rollup, not the
+    # trigger, which this prototype cannot enforce (the
+    # claims are ledger moves, not payment). The optional
+    # unclaimed-accrual age is a caller assertion: the
+    # journals record no claim timestamps.
+
+    @staticmethod
+    def _judge_sats_claim(claimable_sats,
+                          unclaimed_age_seconds,
+                          max_unclaimed_age_seconds=
+                          attributed_claim_policy
+                          .MAX_UNCLAIMED_AGE_SECONDS):
+        try:
+            return attributed_claim_policy.judge_sats_claim(
+                claimable_sats,
+                unclaimed_age_seconds=unclaimed_age_seconds,
+                max_unclaimed_age_seconds=
+                max_unclaimed_age_seconds)
+        except attributed_claim_policy \
+                .AttributedClaimPolicyError as exc:
+            raise ComposedError(str(exc)) from exc
+
+    def keeper_claim_due(self, currency, keeper_id, *,
+                         unclaimed_age_seconds=None):
+        """Whether the named executing keeper's roll-fee
+        remainder claim for the currency is due under the
+        decided cadence (DECISIONS.md section 17: 100,000
+        sats claimable or a 30-day-old unclaimed accrual,
+        judged advisedly, gating nothing). keeper_id=None
+        raises ComposedError: the unattributed bucket has
+        no payee and is never the triggerer's. An unknown
+        currency, a malformed or unknown keeper, or a
+        malformed age likewise raises ComposedError,
+        mutating and journaling nothing."""
+        if keeper_id is None:
+            raise ComposedError(
+                "keeper_claim_due needs a named keeper: the "
+                "unattributed bucket has no payee and is "
+                "never the triggerer's (section 17); "
+                "refusing whole, mutating nothing")
+        return self._judge_sats_claim(
+            self.keeper_claimable_sats_for(currency,
+                                           keeper_id),
+            unclaimed_age_seconds)
+
+    def hp_claim_due(self, currency, hp_id, *,
+                     unclaimed_age_seconds=None):
+        """Whether the named hedge provider's stability-
+        fee remainder claim for the currency is due under
+        the decided cadence (DECISIONS.md section 17:
+        100,000 sats claimable or a 30-day-old unclaimed
+        accrual, judged advisedly, gating nothing).
+        hp_id=None raises ComposedError: the unattributed
+        bucket has no payee and is never the triggerer's.
+        An unknown currency, a malformed or unknown hedge
+        provider, or a malformed age likewise raises
+        ComposedError, mutating and journaling nothing."""
+        if hp_id is None:
+            raise ComposedError(
+                "hp_claim_due needs a named hedge provider: "
+                "the unattributed bucket has no payee and "
+                "is never the triggerer's (section 17); "
+                "refusing whole, mutating nothing")
+        return self._judge_sats_claim(
+            self.hp_claimable_sats_for(currency, hp_id),
+            unclaimed_age_seconds)
+
+    def unallocated_insurance_claim_due(
+            self, currency, *, unclaimed_age_seconds=None):
+        """Whether the unallocated insurance slice claim
+        into the currency's fund is due under the decided
+        cadence (DECISIONS.md section 17: 100,000 sats
+        claimable or a 30-day-old unclaimed accrual,
+        judged advisedly, gating nothing; the production
+        duty piggybacks unpaid on the re-centring keeper
+        process, like section 16, and these sats count
+        toward coverage once claimed, unlike section 16's
+        in-kind cents). An unknown currency or a
+        malformed age raises ComposedError, mutating and
+        journaling nothing."""
+        return self._judge_sats_claim(
+            self.unallocated_insurance_claimable_sats(
+                currency),
+            unclaimed_age_seconds)
+
+    def unallocated_lp_claim_due_for(
+            self, currency, holder, *,
+            unclaimed_age_seconds=None):
+        """Whether one holder's unallocated-LP slice
+        claim for the currency is due under the decided
+        cadence (DECISIONS.md section 17: 100,000 sats
+        claimable or a 365-day-old unclaimed accrual --
+        the dispersed-small-holder reminder, not the
+        30-day rule -- judged advisedly, gating nothing).
+        An unknown currency, a malformed or unknown holder
+        (None included: no payee), or a malformed age
+        raises ComposedError, mutating and journaling
+        nothing."""
+        return self._judge_sats_claim(
+            self.unallocated_lp_claimable_sats_for(
+                currency, holder),
+            unclaimed_age_seconds,
+            attributed_claim_policy
+            .UNALLOCATED_LP_MAX_UNCLAIMED_AGE_SECONDS)
 
     def draw_count(self, currency):
         return self._report(self._insurance.draw_count, currency)
@@ -2370,8 +2535,12 @@ class ComposedKeeper:
         unknown currency, or nothing claimable (no fees
         yet, or a second claim with no new fees) -- raise
         ComposedError and mutate and record nothing. The
-        caller receives nothing, so no caller
-        authorization is invented."""
+        caller receives nothing. Section 17 decides the
+        trigger (permissionless, unpaid, piggybacking on
+        the re-centring keeper process) and the advisory
+        cadence unallocated_insurance_claim_due judges,
+        gating nothing, so a below-threshold claim still
+        applies."""
         before = self._lens()
         entry = self._call(
             self._insurance.claim_unallocated_insurance,
@@ -2406,8 +2575,10 @@ class ComposedKeeper:
         (no pre-pool/out-of-pair fees, or a second claim
         with no new such fees) -- raise ComposedError
         and mutate and record nothing. The caller
-        receives nothing, so no caller authorization,
-        cadence or pay policy is invented."""
+        receives nothing. Section 17 decides the trigger
+        (permissionless, unpaid; this unattributed bucket
+        has no payee and is never the triggerer's) and
+        the advisory cadence, gating nothing."""
         self._report(self._insurance.balances, currency)
         amount = self._unallocated_lp.collective_claimable(
             currency)
@@ -2459,10 +2630,12 @@ class ComposedKeeper:
         and record nothing. The caller receives no sats:
         claimable moves to that holder's paid ledger
         (unallocated_lp_paid_sats_for), the identity is
-        a caller assertion, and real sats transfer
-        awaits authenticated identity/rollup, so no
-        caller authorization, cadence or pay policy is
-        invented. Works after a full exit."""
+        a caller assertion here, and real sats transfer
+        awaits the rollup destination binding of section
+        17, which decides the trigger (permissionless,
+        unpaid) and the advisory cadence
+        unallocated_lp_claim_due_for judges, gating
+        nothing. Works after a full exit."""
         self._unallocated_lp._require_holder_name(holder)
         self._report(self._insurance.balances, currency)
         amount = self._unallocated_lp.claimable(holder,
@@ -2508,9 +2681,11 @@ class ComposedKeeper:
         claimable for that bucket (no charged roll yet, or
         a second claim with no new roll fee) -- raise
         ComposedError and mutate and record nothing. The
-        caller receives nothing, so no caller
-        authorization, cadence or pay policy is invented
-        (insurance.py)."""
+        caller receives nothing. Section 17 decides the
+        trigger (permissionless, unpaid; authentication
+        binds identity to payout destination on the
+        rollup) and the advisory cadence keeper_claim_due
+        judges, gating nothing (insurance.py)."""
         self._require_keeper_id(keeper_id)
         before = self._lens()
         entry = self._call(
@@ -2539,9 +2714,11 @@ class ComposedKeeper:
         for that bucket (no stability settlement yet, or a
         second claim with no new settlement) -- raise
         ComposedError and mutate and record nothing. The
-        caller receives nothing, so no caller
-        authorization, cadence or pay policy is invented
-        (insurance.py)."""
+        caller receives nothing. Section 17 decides the
+        trigger (permissionless, unpaid; authentication
+        binds identity to payout destination on the
+        rollup) and the advisory cadence hp_claim_due
+        judges, gating nothing (insurance.py)."""
         self._require_hp_id(hp_id)
         before = self._lens()
         entry = self._call(
@@ -2839,9 +3016,13 @@ class ComposedKeeper:
         ComposedError and mutates and records nothing;
         no round is presented, so nothing books. The
         caller receives nothing beyond the named bucket;
-        identity is a caller assertion. Claims never
-        pause during a breaker (header); the router
-        deliberately does not expose the claim."""
+        identity is a caller assertion here (section 17:
+        permissionless unpaid trigger, authentication
+        binding identity to payout destination on the
+        rollup, advisory cadence judged by
+        pool_recentre_keeper_claim_due, gating nothing).
+        Claims never pause during a breaker (header); the
+        router deliberately does not expose the claim."""
         bound = self._require_router(
             "claiming pool re-centring keeper fees").bound_amm
         if not isinstance(keeper_id, str) \

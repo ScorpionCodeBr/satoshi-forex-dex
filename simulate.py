@@ -2392,3 +2392,144 @@ if __name__ == "__main__":
           "keeper; due at US$100 claimable value or "
           "30-day-old accrual; no enforcement gate, "
           "breaker never gates.")
+
+    # ================================================================
+    # Attributed-claim authorization/cadence/pay
+    # (DECISIONS.md section 17)
+    # Five whole-bucket claims whose caller receives
+    # nothing: executing-keeper roll remainder,
+    # hedge-provider stability remainder, unallocated-LP
+    # per holder, re-centring keeper bounty, and
+    # unallocated insurance into the fund. Section 8 base
+    # scenario: US$ 1M TVL. Roll keeper: the keeper
+    # remainder is 0.5 bp of rolled collateral (section
+    # 5: 1 bp roll fee, floor half to the fund); weekly
+    # rolls (52/yr) on US$ 1M accrue US$ 2,600/yr. Hedge
+    # provider: 80% of the 3% stability fee on US$ 1M is
+    # US$ 24,000/yr in total, lumpy at redeem; a 10%
+    # share is US$ 2,400/yr. Re-centring keeper bucket:
+    # US$ 1,400/yr (section 14). Unallocated half: mint
+    # plus redeem flow US$ 20M/yr (section 13), LP slice
+    # 4 bp = US$ 8,000/yr, insurance slice 1 bp =
+    # US$ 2,000/yr. Days for each to reach the decided
+    # US$ 50-scale threshold (100,000 sats = 0.001 BTC =
+    # US$ 47.50 at the paper's US$ 47,500 level, US$ 90
+    # at the US$ 90,000 design base; 5,000 quote cents
+    # for the re-centring keeper), monthly amounts for
+    # the professional claimants, and the small-holder
+    # arithmetic behind the 365-day unallocated-LP
+    # reminder. A US$ 0.10-1.00 claim cost is 0.2-2% of
+    # US$ 50. All figures are exact from those inputs;
+    # the asserts are hand-computed literals.
+    # ================================================================
+    print("\n== Attributed-claim authorization/cadence "
+          "(DECISIONS.md section 17) ==")
+    ac_tvl = 1_000_000
+    # 0.5 bp = 5/100,000 of collateral, 52 rolls/yr.
+    ac_roll_keeper = ac_tvl * 5 * 52 // 100_000
+    # 80% of 3% stability on TVL, in total and a 10% share.
+    ac_hp_total = ac_tvl * 3 * 80 // 10_000
+    ac_hp_10 = ac_hp_total // 10
+    ac_recentre_bucket = 1_400
+    ac_unalloc_lp = 8_000
+    ac_unalloc_insurance = 2_000
+    assert (ac_roll_keeper, ac_hp_total, ac_hp_10) == \
+        (2_600, 24_000, 2_400)
+    from decimal import Decimal, ROUND_HALF_UP
+    ac_rows = {}
+    for ac_name, ac_annual in (
+            ("roll keeper (weekly rolls)", ac_roll_keeper),
+            ("hedge provider, 10% share", ac_hp_10),
+            ("re-centring keeper bucket",
+             ac_recentre_bucket),
+            ("unallocated LP, 10% holder",
+             ac_unalloc_lp // 10),
+            ("unallocated LP, 1% holder",
+             ac_unalloc_lp // 100),
+            ("unallocated LP, 0.1% holder",
+             ac_unalloc_lp // 1_000),
+            ("unallocated insurance into fund",
+             ac_unalloc_insurance)):
+        ac_days_to_50 = 50 * 365 / ac_annual
+        ac_monthly = ac_annual / 12
+        # Half-up to cents/days-hundredths, as quoted in
+        # DECISIONS.md section 17 (228.125 days is
+        # 228.13, not banker's 228.12).
+        ac_rows[ac_name] = (
+            ac_annual,
+            float(Decimal(ac_days_to_50).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP)),
+            float(Decimal(ac_monthly).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP)))
+        print(f"  {ac_name}: ${ac_annual:,}/yr, "
+              f"US$50 in {ac_rows[ac_name][1]:.2f} days, "
+              f"${ac_rows[ac_name][2]:,.2f}/month")
+    assert ac_rows == {
+        "roll keeper (weekly rolls)":
+            (2_600, 7.02, 216.67),
+        "hedge provider, 10% share":
+            (2_400, 7.60, 200.00),
+        "re-centring keeper bucket":
+            (1_400, 13.04, 116.67),
+        "unallocated LP, 10% holder":
+            (800, 22.81, 66.67),
+        "unallocated LP, 1% holder":
+            (80, 228.13, 6.67),
+        "unallocated LP, 0.1% holder":
+            (8, 2_281.25, 0.67),
+        "unallocated insurance into fund":
+            (2_000, 9.13, 166.67)}
+    # Threshold value: 100,000 sats = 0.001 BTC.
+    ac_threshold_usd = {47_500: 47.50, 90_000: 90.00}
+    for ac_btc, ac_usd in ac_threshold_usd.items():
+        print(f"  100,000 sats at BTC ${ac_btc:,} = "
+              f"${100_000 / 100_000_000 * ac_btc:,.2f}")
+        assert 100_000 / 100_000_000 * ac_btc == ac_usd
+    # Claim cost against the US$ 50 scale and against a
+    # monthly professional claim.
+    print("  claim cost $0.10-1.00 is "
+          f"{0.10 / 50 * 100:.1f}-{1.00 / 50 * 100:.1f}% "
+          "of $50; $1.00 monthly is "
+          f"{12 / ac_roll_keeper * 100:.2f}% of the roll "
+          "keeper's year, "
+          f"{12 / ac_hp_10 * 100:.2f}% of the 10% hedge "
+          "provider's, "
+          f"{12 / ac_recentre_bucket * 100:.2f}% of the "
+          "re-centring bucket")
+    assert round(12 / ac_roll_keeper * 100, 2) == 0.46
+    assert round(12 / ac_hp_10 * 100, 2) == 0.50
+    assert round(12 / ac_recentre_bucket * 100, 2) == 0.86
+    # Small holder: forcing the 0.1% holder (US$ 8/yr)
+    # to claim monthly burns a US$ 1 claim against a
+    # US$ 0.67 monthly accrual; even yearly it is 12.5%.
+    ac_small_year = ac_unalloc_lp // 1_000
+    print(f"  0.1% unallocated-LP holder: "
+          f"${ac_small_year}/yr, a $1 claim is "
+          f"{1 / ac_small_year * 100:.1f}% of a year's "
+          "accrual -- 365-day reminder, not monthly")
+    assert ac_small_year == 8
+    assert 1 / ac_small_year * 100 == 12.5
+    # Unallocated insurance: US$ 50 every 9.13 days is
+    # 40 claims/yr; the 30-day accrual is US$ 164.38 and
+    # the unpaid piggyback costs US$ 4-40/yr at
+    # US$ 0.10-1.00 a claim, against the US$ 1,400
+    # re-centring bucket the keeper already earns.
+    ac_ins_claims = ac_unalloc_insurance // 50
+    ac_ins_30d = ac_unalloc_insurance * 30 / 365
+    print(f"  unallocated insurance: {ac_ins_claims} "
+          f"claims/yr at $50, 30-day accrual "
+          f"${ac_ins_30d:,.2f}; piggyback cost "
+          f"${ac_ins_claims * 0.10:,.2f}-"
+          f"${ac_ins_claims * 1.00:,.2f}/yr against the "
+          f"${ac_recentre_bucket:,} bucket")
+    assert ac_ins_claims == 40
+    assert round(ac_ins_30d, 2) == 164.38
+    assert (ac_ins_claims * 0.10,
+            ac_ins_claims * 1.00) == (4.00, 40.00)
+    print("  Decided (section 17): permissionless, "
+          "unpaid, whole-bucket trigger; authentication "
+          "binds identity to payout destination on the "
+          "rollup, not the trigger; advisory cadence due "
+          "at 100,000 sats / 5,000 quote cents or 30 days "
+          "(365-day unallocated-LP reminder); no "
+          "enforcement gate.")
