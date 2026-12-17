@@ -3304,6 +3304,46 @@ escala (verificado no `simulate.py`); só os valores mudam.
   referência ou história legada exata sem afrouxar
   asserções) passam, a suíte completa do protótipo
   passa (717 testes) e o `simulate.py` sai com 0.
+- Verificação por propriedades do payout da Fase 3
+  preparada localmente (2026-12-16, enquanto as rolagens
+  on-chain do WP6 esperam o vencimento de 2026-12-22):
+  o novo `scripts/verify_payout_properties.py` confere a
+  matemática de payout dos cofres em
+  `prototype/lifecycle.py` (colateral, liquidação, grade
+  e seleção de CETs, gatilho de rolagem, taxas) e a
+  aritmética de cross-rate da seção 3.4 contra a
+  especificação da seção 3.2 do whitepaper calculada de
+  forma independente em aritmética racional exata
+  (`fractions.Fraction`) -- nenhum valor esperado copia
+  uma fórmula da implementação. Grade: preços de entrada
+  de 1 centavo a 10^15 centavos/BTC, mints de 1 centavo a
+  10^12 centavos, todos os passos de CET, preços de
+  liquidação dentro e além de [0,5x, 2,0x], incluindo as
+  fronteiras exatas 0,5x/0,7x/1,3x/2,0x +-1 centavo.
+  Medido: 243.105 verificações, 0 falhas; erro de peg de
+  no máximo 0,5 sat sem clamp; a reivindicação exata do
+  usuário no piso de 0,5x excede o total travado em no
+  máximo 1,98 sats na grade (o limite do floor do
+  colateral é <2 sats, então não há achado de shortfall);
+  erro de seleção do CET mais próximo de no máximo
+  23,53 bps contra meio passo de 25 bps; erro do retorno
+  2x do HP dentro do seu limite de arredondamento em
+  sats (pior caso 93,5% do limite). Limites honestos:
+  verificação por propriedades sobre uma grade não é
+  prova formal nem auditoria independente -- as
+  auditorias da Fase 3, a verificação formal propriamente
+  dita e qualquer passo em mainnet continuam futuros e
+  dependentes de decisão do dono; cofres dust cujo
+  colateral arredonda para 0 sats são recusados no mint
+  e contados à parte, não verificados no payout.
+  Restante: rolagens on-chain do WP6 no vencimento de
+  2026-12-22. 5 novos testes
+  (`test_payout_properties.py`: grade reduzida mais o
+  exemplo trabalhado da seção 3.3 como vetores fixos,
+  dentro de 1 sat da reivindicação exata da especificação
+  e da granularidade de exibição de 100 sats do paper)
+  passam, a suíte completa do protótipo passa (722
+  testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

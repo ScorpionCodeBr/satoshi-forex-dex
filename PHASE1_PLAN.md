@@ -2969,6 +2969,40 @@ sats). The payout math is scale-invariant (verified in
   or exact legacy history without weakening
   assertions) pass, the full prototype suite passes
   (717 tests), and `simulate.py` exits 0.
+- Phase 3 payout property verification prepared locally
+  (2026-12-16, while WP6 on-chain rolls wait for the
+  2026-12-22 maturity): new
+  `scripts/verify_payout_properties.py` checks the vault
+  payout math in `prototype/lifecycle.py` (collateral,
+  settlement, CET grid and selection, roll trigger, fees)
+  plus the section 3.4 cross-rate arithmetic against the
+  whitepaper section 3.2 specification computed
+  independently in exact rational arithmetic
+  (`fractions.Fraction`) -- no expected value copies an
+  implementation formula. Grid: entry prices 1 cent to
+  10^15 cents/BTC, mints 1 cent to 10^12 cents, every CET
+  step, settlement prices across and beyond [0.5x, 2.0x]
+  including the exact 0.5x/0.7x/1.3x/2.0x boundaries
+  +-1 cent. Measured: 243,105 checks, 0 failures; peg
+  error at most 0.5 sat when unclamped; the exact user
+  claim at the 0.5x floor exceeds the locked total by at
+  most 1.98 sats on the grid (collateral-floor bound
+  <2 sats, so no shortfall finding); nearest-CET selection
+  error at most 23.53 bps against a 25 bp half-step; HP
+  2x return error within its sat-rounding bound (worst
+  93.5% of the bound). Honest limits: property
+  verification over a grid is not a formal proof and not
+  an independent audit -- the Phase 3 audits, formal
+  verification proper and any mainnet step remain future
+  and owner-gated; dust vaults whose collateral floors to
+  0 sats are refused at mint and counted separately, not
+  payout-verified. Remaining: WP6 on-chain rolls at the
+  2026-12-22 maturity. 5 new tests
+  (`test_payout_properties.py`: reduced grid plus the
+  section 3.3 worked example as fixed vectors, within
+  1 sat of the exact spec claim and within the paper's
+  100-sat display granularity) pass, the full prototype
+  suite passes (722 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

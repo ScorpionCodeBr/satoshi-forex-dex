@@ -64,6 +64,20 @@
 
 - 2 independent audits + formal verification of the payout and
   cross-rate formulas.
+- Local preparation ahead of this phase (2026-12-16,
+  `scripts/verify_payout_properties.py`): exhaustive property
+  verification of the vault payout math (`prototype/lifecycle.py`)
+  against the whitepaper section 3.2 specification computed
+  independently in exact rational arithmetic -- 243,105 checks, 0
+  failures, over entry prices from 1 cent to 10^15 cents/BTC,
+  mints from 1 cent up, every CET step, and settlement prices
+  across and beyond the [0.5x, 2.0x] range. Measured worst cases:
+  peg error 0.5 sat when unclamped, exact-claim shortfall at the
+  0.5x floor 1.98 sats (the collateral-floor bound is <2 sats),
+  nearest-CET selection error 23.53 bps (half a step is 25 bps).
+  Honest limit: property verification over a grid is not a formal
+  proof and not an independent audit; both audits and any mainnet
+  step remain future and owner-gated.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 
