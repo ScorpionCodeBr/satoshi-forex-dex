@@ -110,10 +110,29 @@
   `ptax_buy_usd_brl_micro` / `ptax_sell_usd_brl_micro` /
   `ptax_date` inputs `build_brl_leg`/`build_round` take;
   fetch is injectable-opener and untested against the
-  network. Still pending, honestly: wiring the adapter
-  into the attest CLI, a live BTC/BRL spot feed, and the
-  Signet SATBRL vault; the lifecycle ledger remains
-  dry-run only. PTAX side decided
+  network. Live BTC/BRL spot feed + attest wiring done
+  2026-12-17 (`prototype/oracle/btc_brl_feed.py`,
+  `attest --with-brl`, 26 new offline tests): three
+  venues (Mercado Bitcoin v4 tickers, Binance
+  market-data ticker/price, Bitso v3 ticker), strict
+  parsers (exact symbol/book, plain decimal-string
+  price via Decimal, positive and below a plausible
+  bound, duplicate rows and error envelopes refuse),
+  `(prices, errors)` aggregation mirroring the BTC/USD
+  spot fetch, and the PTAX adapter wired in with a
+  bounded walk back over weekend/holiday no-fix days
+  only (any other PTAX error propagates; a PTAX fetch
+  failure halts the attest run with halt evidence and
+  no signature, fewer than 3 spot venues halts inside
+  `build_round`). Without `--with-brl` the attest CLI
+  is unchanged. Honest limits: exactly three venues is
+  the leg minimum with no redundancy -- one venue
+  failure halts the BRL leg -- and the venue contracts
+  are researched fixtures, no live response fetched
+  yet. Still pending, honestly: a fourth independent
+  BTC/BRL venue, live verification of the venue
+  contracts, and the Signet SATBRL vault; the lifecycle
+  ledger remains dry-run only. PTAX side decided
   2026-12-17 (DECISIONS.md §20, internal council): the leg
   binds to the exact midpoint of the PTAX buy and sell
   sides -- both required and named separately, a missing

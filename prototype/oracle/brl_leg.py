@@ -112,13 +112,17 @@
 # carries BRL in CURRENCIES, tag 0x42 matching the Rust
 # Currency::Brl, mint P0 at the live price and settle/roll at
 # the PTAX fix, refusing a leg-less BRL round before
-# journaling; 2026-12-17). The PTAX side now has a feed
-# adapter (ptax_feed.py: BCB Olinda OData CotacaoDolarDia,
-# Decimal-exact micro conversion, closing-bulletin and
-# no-fix refusals by name), but it is not yet wired into
-# the attest CLI, and a live BTC/BRL spot feed and a
-# Signet SATBRL vault remain pending. Signet/test design
-# only. No mainnet, no token, no real funds.
+# journaling; 2026-12-17). Both sides now have feed
+# adapters wired into the attest CLI (`attest
+# --with-brl`, 2026-12-17): ptax_feed.py (BCB Olinda
+# OData CotacaoDolarDia, Decimal-exact micro conversion,
+# closing-bulletin refusals, bounded walk back over
+# no-fix days) and btc_brl_feed.py (three live BTC/BRL
+# venues -- exactly this leg's minimum, so one venue
+# failure halts the leg; fixture-tested against the
+# researched contracts, no live response fetched yet).
+# A Signet SATBRL vault remains pending. Signet/test
+# design only. No mainnet, no token, no real funds.
 
 import datetime
 import math

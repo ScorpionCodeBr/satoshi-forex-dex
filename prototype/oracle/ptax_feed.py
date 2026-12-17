@@ -48,20 +48,32 @@
 #
 # No fix is not a price: an empty "value" list (weekend,
 # holiday, or a date whose fix is not published yet)
-# refuses by name as a no-fix, so the caller waits or
-# falls back to the previous business day explicitly --
-# the adapter never invents, carries forward, or
-# substitutes a rate.
+# refuses as NoFix, a named ValueError subclass, so a
+# caller can tell "no fix that day" apart from every
+# other refusal. fetch_latest_ptax is that caller: it
+# walks back from a given date over no-fix days only,
+# at most PTAX_MAX_AGE_DAYS, and returns the freshest
+# fix with its own date attached -- the walk is the
+# explicit previous-business-day decision, bounded and
+# recorded in the returned ptax_date, never a silent
+# carry-forward. Any other error (malformed payload, no
+# closing bulletin, transport failure) propagates at
+# once: walking back past a broken feed would settle on
+# an older fix precisely when the feed cannot be
+# trusted. The adapter never invents or substitutes a
+# rate.
 #
-# Honest limits: this adapter is offline-testable and not
-# yet wired into the attest CLI -- fetch_ptax exists with
-# an injectable opener, but no caller in the tree calls
-# it, and the live BTC/BRL spot feed and the Signet
-# SATBRL vault remain pending. Freshness (how old a fix
-# may be) stays brl_leg.ptax_reference_failure's call;
-# this module only proves the payload is one exact,
-# unambiguous fix for the date it claims. Signet/test
-# design only. No mainnet, no token, no real funds.
+# Honest limits: wired into the attest CLI 2026-12-17
+# (`attest --with-brl`, with the live BTC/BRL spot feed
+# in btc_brl_feed.py), offline-tested with fixture
+# payloads in the researched Olinda shape; no live
+# Olinda response has been fetched by the test suite,
+# and the Signet SATBRL vault remains pending.
+# Freshness (how old a fix may be) stays
+# brl_leg.ptax_reference_failure's call; this module
+# only proves the payload is one exact, unambiguous fix
+# for the date it claims. Signet/test design only. No
+# mainnet, no token, no real funds.
 
 import datetime
 import json
@@ -80,6 +92,21 @@ MAX_PLAUSIBLE_RATE = Decimal(1_000_000)
 # Same response cap as oracle.py's feed boundary; a PTAX
 # day payload is a few hundred bytes.
 MAX_RESPONSE_BYTES = 1024 * 1024
+# Walk-back bound for fetch_latest_ptax, mirroring
+# brl_leg.PTAX_MAX_AGE_DAYS (the labelled design choice
+# recorded there): a fix older than this is a stuck or
+# replayed feed to the leg, so walking back further
+# would only fetch a fix the leg then halts on.
+PTAX_MAX_AGE_DAYS = 7
+
+
+class NoFix(ValueError):
+    """No PTAX fix for the asked date (empty "value":
+    weekend, holiday, or not yet published). A subclass
+    so fetch_latest_ptax can walk back over exactly this
+    refusal and no other; every other ValueError from
+    this module is a broken or ambiguous payload and
+    must propagate, never be walked past."""
 
 _TIMESTAMP_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?$")
@@ -242,7 +269,7 @@ def parse_ptax_response(payload, expected_date=None):
     if not isinstance(rows, list):
         raise ValueError("PTAX payload 'value' is not a list")
     if not rows:
-        raise ValueError(
+        raise NoFix(
             "no PTAX fix in payload (empty 'value': weekend, "
             "holiday, or not yet published) -- a no-fix "
             "refusal, not a price")
@@ -328,9 +355,9 @@ def fetch_ptax(day, opener=None, timeout=15):
     touch the network. The parsed fix must be dated
     `day` itself (expected_date), so a stale or wrong-day
     answer refuses instead of settling. A no-fix day
-    (weekend/holiday) raises the parser's named refusal;
-    choosing the previous business day is the caller's
-    explicit decision, never this function's silent one.
+    (weekend/holiday) raises NoFix; choosing the previous
+    business day is fetch_latest_ptax's explicit,
+    bounded walk, never this function's silent one.
     """
     if isinstance(timeout, bool) \
             or not isinstance(timeout, (int, float)) \
@@ -341,3 +368,39 @@ def fetch_ptax(day, opener=None, timeout=15):
     url = cotacao_dolar_dia_url(day)
     body = (opener or _default_opener)(url, timeout)
     return parse_ptax_response(body, expected_date=day)
+
+
+def fetch_latest_ptax(start_day, opener=None, timeout=15):
+    """Freshest PTAX fix on or before `start_day`.
+
+    Tries `start_day`, then walks back one calendar day
+    at a time while the refusal is NoFix (weekend,
+    holiday, not yet published), at most
+    PTAX_MAX_AGE_DAYS back -- the oldest fix returned is
+    exactly that many days before `start_day`, still
+    inside brl_leg's freshness bound. The returned dict
+    carries the fix's own ptax_date, so how far the walk
+    went is recorded in the round, never hidden. Any
+    other error propagates immediately with no further
+    days tried: a malformed payload, a missing closing
+    bulletin or a transport failure is a broken feed,
+    and settling on an older fix because today's answer
+    cannot be trusted is exactly backwards. If every day
+    in range is a no-fix, raises NoFix naming the range
+    tried. `opener` is fetch_ptax's injectable opener.
+    """
+    start_day = _canonical_date(start_day, "ptax date")
+    for age in range(PTAX_MAX_AGE_DAYS + 1):
+        day = start_day - datetime.timedelta(days=age)
+        try:
+            return fetch_ptax(day, opener=opener,
+                              timeout=timeout)
+        except NoFix:
+            continue
+    oldest = start_day - datetime.timedelta(
+        days=PTAX_MAX_AGE_DAYS)
+    raise NoFix(
+        f"no PTAX fix in range {oldest.isoformat()}.."
+        f"{start_day.isoformat()} ({PTAX_MAX_AGE_DAYS + 1} "
+        "days tried, all no-fix); refusing to walk back "
+        "past the freshness bound")

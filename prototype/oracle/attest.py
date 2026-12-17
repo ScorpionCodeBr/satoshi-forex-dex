@@ -6,16 +6,20 @@
 # (in the run output and RUNBOOK.md). Signet prototype only.
 
 import argparse
+import datetime
 import json
 import os
 import secrets
 import sys
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import btc_brl_feed  # noqa: E402
 import oracle  # noqa: E402
+import ptax_feed  # noqa: E402
 from bip340 import pubkey_from_secret  # noqa: E402
 
 KEY_PATH = Path.home() / ".config" / "sfd-oracle" / "oracle_key.json"
@@ -124,7 +128,55 @@ def cmd_keygen(_args):
     return 0
 
 
-def cmd_attest(_args):
+def collect_brl_inputs(today=None, spot_fetcher=None,
+                       ptax_fetcher=None):
+    """SATBRL inputs for oracle.build_round (--with-brl).
+
+    Returns (build_round_kwargs, spot_prices, spot_errors,
+    halt_reasons). On success build_round_kwargs carries
+    the PTAX buy/sell micro pair, ptax_date and
+    btc_brl_spot_prices, and halt_reasons is empty. A PTAX
+    fetch failure is a halt here, not a build_round input:
+    there is no fix to judge, so kwargs is None and
+    halt_reasons names the failure -- the caller records
+    the halt and issues no signature. Spot failures are
+    not decided here: prices/errors pass through as the
+    other legs' do, and fewer than 3 venues halts inside
+    build_round by name. `today` defaults to the current
+    America/Sao_Paulo date (PTAX is a Brasilia fixing;
+    the walk back over weekend/holiday no-fix days is
+    ptax_feed.fetch_latest_ptax's). Both fetchers are
+    injectable so this is unit-testable with no key and
+    no network: spot_fetcher() -> (prices, errors),
+    ptax_fetcher(today) -> the ptax_feed fix dict.
+    """
+    if today is None:
+        today = datetime.datetime.now(
+            ZoneInfo("America/Sao_Paulo")).date()
+    try:
+        spot_prices, spot_errors = (
+            spot_fetcher or btc_brl_feed.fetch_btc_brl_spot)()
+    except Exception as exc:  # noqa: BLE001 - halt via build_round
+        spot_prices = {}
+        spot_errors = {"btc_brl_spot": str(exc) or repr(exc)}
+    try:
+        fix = (ptax_fetcher
+               or ptax_feed.fetch_latest_ptax)(today)
+        kwargs = {
+            "ptax_buy_usd_brl_micro":
+                fix["ptax_buy_usd_brl_micro"],
+            "ptax_sell_usd_brl_micro":
+                fix["ptax_sell_usd_brl_micro"],
+            "ptax_date": fix["ptax_date"],
+            "btc_brl_spot_prices": spot_prices,
+        }
+    except Exception as exc:  # noqa: BLE001 - named halt, no signature
+        return None, spot_prices, spot_errors, [
+            f"brl: PTAX fetch failed: {exc}"]
+    return kwargs, spot_prices, spot_errors, []
+
+
+def cmd_attest(args):
     secret = load_secret()
     pubkey = pubkey_from_secret(secret)
     samples = oracle.fetch_minute_medians(minutes=90)
@@ -140,12 +192,34 @@ def cmd_attest(_args):
     print(f"btc_usd spot: {btc_spot} errors: {btc_err}")
     print(f"btc_eur spot: {btc_eur_spot} errors: {be_err}")
     print(f"eur_usd: {eur_usd} ecb_date: {ecb_date} errors: {eur_err}")
+    brl_kwargs = {}
+    if getattr(args, "with_brl", False):
+        brl_kwargs, brl_spot, brl_err, brl_halts = \
+            collect_brl_inputs()
+        print(f"btc_brl spot: {brl_spot} errors: {brl_err}")
+        if brl_halts:
+            # No PTAX fix, no round: halt evidence with
+            # round None, no signature -- the same record
+            # shape a build_round precondition halt takes.
+            RUNS_DIR.mkdir(exist_ok=True)
+            stamp = time.strftime("%Y-%m-%dT%H%M%SZ",
+                                  time.gmtime())
+            record = {"halted": True,
+                      "halt_reasons": brl_halts,
+                      "round": None}
+            path = _write_evidence(f"halt-{stamp}", record)
+            print(f"HALT (no signature issued): {brl_halts}")
+            print(f"halt record: {path}")
+            return 2
+        print(f"ptax: buy {brl_kwargs['ptax_buy_usd_brl_micro']} "
+              f"sell {brl_kwargs['ptax_sell_usd_brl_micro']} "
+              f"micro date {brl_kwargs['ptax_date']}")
     print(f"btc_usd 1h TWAP: {btc_twap:.2f} window {start}..{end} "
           f"({len(window_samples)} minute medians)")
     rnd, halts = oracle.build_round(
         btc_usd_twap=btc_twap, twap_start=start, twap_end=end,
         btc_usd_spot_prices=btc_spot, btc_eur_spot_prices=btc_eur_spot,
-        eur_usd_prices=eur_usd, ecb_date=ecb_date)
+        eur_usd_prices=eur_usd, ecb_date=ecb_date, **brl_kwargs)
     RUNS_DIR.mkdir(exist_ok=True)
     stamp = time.strftime("%Y-%m-%dT%H%M%SZ", time.gmtime())
     if halts:
@@ -190,7 +264,13 @@ def main():
     parser = argparse.ArgumentParser(description="SFD Phase 1 oracle (WP3)")
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("keygen")
-    sub.add_parser("attest")
+    attest_parser = sub.add_parser("attest")
+    attest_parser.add_argument(
+        "--with-brl", action="store_true",
+        help="carry the Phase 2 SATBRL leg: fetch the PTAX "
+             "fix (walking back over no-fix days) and live "
+             "BTC/BRL spot; a PTAX failure halts with no "
+             "signature")
     verify = sub.add_parser("verify")
     verify.add_argument("file")
     verify.add_argument("--pubkey", help="oracle public key hex (default: local key)")

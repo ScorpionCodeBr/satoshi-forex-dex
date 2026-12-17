@@ -2824,5 +2824,8 @@ if __name__ == "__main__":
           "optional brl_leg field and consumed by the engine "
           "and the lifecycle ledger (mint/redeem live, "
           "settlement/roll at the fix; lifecycle/Rust currency "
-          "set widened to BRL 2026-12-17); a live feed and a "
-          "Signet SATBRL vault remain pending.")
+          "set widened to BRL 2026-12-17); PTAX + live "
+          "BTC/BRL spot feeds wired into `attest --with-brl` "
+          "2026-12-17 (fixture-tested, no live response "
+          "fetched yet); a Signet SATBRL vault remains "
+          "pending.")
