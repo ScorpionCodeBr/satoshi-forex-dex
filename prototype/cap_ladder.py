@@ -75,6 +75,8 @@ import copy
 import hashlib
 import json
 import sys
+from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
@@ -150,6 +152,112 @@ def _entry_hash(entry):
 
 def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+# -- SOL-03 corrected redemption factor (candidate, disabled) -----------
+
+@dataclass(frozen=True)
+class RedemptionFactorUpdate:
+    """Result of corrected_redemption_factor (all exact Fractions).
+
+    r_new is the clamped factor; liability_cut_units is what the
+    factor move actually removes from the liability;
+    uncovered_shortfall_units is the part of the uncovered value
+    the remaining liability could not absorb. The shortfall is
+    always exposed: the clamp never hides insufficiency.
+    liability_cut_units + uncovered_shortfall_units ==
+    uncovered_value_units exactly."""
+
+    r_new: Fraction
+    uncovered_value_units: Fraction
+    liability_cut_units: Fraction
+    uncovered_shortfall_units: Fraction
+
+
+def corrected_redemption_factor(r_old, uncovered_sats,
+                                supply_units,
+                                btc_price_units_per_btc):
+    """SOL-03 global redemption factor R_X, corrected form.
+
+    DISABLED CANDIDATE: nothing calls this. It is not wired
+    into check_mint, any settlement, or any live path; adopting
+    a global haircut factor at all is an economic decision for
+    the internal council, with numbers, recorded in
+    DECISIONS.md before any wiring. This function only builds
+    and measures the corrected algebra.
+
+    Source semantics (formal-solutions audit, SOL-03): R_X is a
+    per-currency redemption scale, initialised at 1 and stated
+    there as lying in (0, 1]; U is an uncovered deficit in sats
+    at a gap settlement; S_X is the currency's supply; P is the
+    BTC price in that currency, so the uncovered value is
+    U * P / 10**8 in the currency's units. Here supply_units
+    and btc_price_units_per_btc must use the same unit (for
+    example both cents: supply in cents, price in cents per
+    BTC). R = 0 is also accepted as an input even though the
+    source states (0, 1]: 0 is the terminal state the clamp
+    below can produce, and a further call must expose the full
+    shortfall instead of erroring it away.
+
+    The audited form R_new = R_old * (1 - U_value / S) is wrong
+    twice, as measured in
+    tests/test_audit_20261217_py.py::test_sol03_r_factor_divergence:
+    the liability cut S * (R_old - R_new) is R_old * U_value, so
+    at R_old = 1/2, S = 1000, U_value = 100 it cuts 50, not 100;
+    and U_value > S drives R_new negative. Dividing the bracket
+    by R_old would fix the cut but is undefined at R_old = 0.
+    The equivalent subtractive form used here needs no such
+    division:
+
+        U_value = U * P / 10**8            (exact Fraction)
+        absorbed = min(U_value, S * R_old) (liability available)
+        R_new = R_old - absorbed / S       (in [0, R_old])
+        shortfall = U_value - absorbed     (exposed, >= 0)
+
+    So when the remaining liability suffices the cut is exactly
+    U_value, never R_old * U_value; when it does not, R_new
+    clamps at exactly 0 and the uncovered residual is returned
+    rather than silently dropped. R_new never exceeds R_old:
+    this factor only ever haircuts, it never restores.
+
+    Exact arithmetic only: r_old must be an int or Fraction in
+    [0, 1], the rest integers (uncovered_sats >= 0,
+    supply_units > 0, btc_price_units_per_btc > 0). Bool,
+    float, str and out-of-range inputs raise CapLadderError.
+    Inputs are caller assertions: no price authentication, no
+    proof the deficit or supply is real, and no atomicity or
+    bank-run property is claimed for an unwired pure function.
+    """
+    if isinstance(r_old, bool) \
+            or not isinstance(r_old, (int, Fraction)):
+        raise CapLadderError(
+            "r_old is not an exact int or Fraction")
+    r_old = Fraction(r_old)
+    if not 0 <= r_old <= 1:
+        raise CapLadderError("r_old is outside [0, 1]")
+    if not _is_int(uncovered_sats) or uncovered_sats < 0:
+        raise CapLadderError(
+            "uncovered_sats is not a non-negative integer")
+    if not _is_int(supply_units) or supply_units <= 0:
+        raise CapLadderError(
+            "supply_units is not a positive integer")
+    if not _is_int(btc_price_units_per_btc) \
+            or btc_price_units_per_btc <= 0:
+        raise CapLadderError(
+            "btc_price_units_per_btc is not a positive integer")
+    uncovered_value = Fraction(
+        uncovered_sats * btc_price_units_per_btc, 100_000_000)
+    absorbed = min(uncovered_value, supply_units * r_old)
+    r_new = r_old - absorbed / supply_units
+    # Explicit clamp as a belt over the algebra: absorbed is
+    # already bounded by the remaining liability, so this can
+    # only bind at the exact endpoints 0 and r_old.
+    r_new = min(r_old, max(Fraction(0), r_new))
+    return RedemptionFactorUpdate(
+        r_new=r_new,
+        uncovered_value_units=uncovered_value,
+        liability_cut_units=absorbed,
+        uncovered_shortfall_units=uncovered_value - absorbed)
 
 
 class CapLadder:

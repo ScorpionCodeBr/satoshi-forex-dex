@@ -391,7 +391,7 @@ file.
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
 (cd prototype && cargo test --offline)                # 113 Rust #[test] fns counted in source (2026-12-17)
-python3 -m unittest discover -s prototype/tests       # 935 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s prototype/tests       # 945 tests counted from repo root (2026-12-17)
 python3 -m unittest discover -s prototype/oracle/tests # 438 tests counted from repo root (2026-12-17)
 ```
 

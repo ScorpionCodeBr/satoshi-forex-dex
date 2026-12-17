@@ -638,7 +638,7 @@ is unchanged: nothing here authorises mainnet.
 |---|---|
 | SOL-01 k classes / volatility funding / discount | algebra exact above floor only; kappa1 under-compensates by factor k, corrected term busts the 12% cap — volatility fee and `rmax>=35%` rejected; issuance discount a capped Phase-2 candidate (`1138b1a`, DECISIONS 22) |
 | SOL-02 worst-of / commit-and-settle / real band | worst-of proof exact but rejected as default (honest cost); disabled code `3ee5726`; zero-EV claim refuted (14/15 of face); real band as cost identity |
-| SOL-03 conditioned cap / R factor | fund gate and `dynamic_cap` built (`3bb1b28`, not in `check_mint`: zero-fund genesis); **R factor not adopted, open corrected form**: Rold<1 under-covers (50 vs 100 measured), U>S gives R<0, needs clamp/correction (`3ee5726`) |
+| SOL-03 conditioned cap / R factor | fund gate and `dynamic_cap` built (`3bb1b28`, not in `check_mint`: zero-fund genesis); **R factor not adopted; corrected form now built as a disabled candidate** (`cap_ladder.corrected_redemption_factor`, exact Fractions, nothing calls it): the audited `Rold*(1-Uvalue/S)` cut only `Rold*Uvalue` (50 vs 100 measured) and went negative for Uvalue>S; the subtractive form `Rnew = Rold - min(Uvalue, S*Rold)/S` cuts exactly Uvalue when liability suffices (the measured case now cuts 100), clamps in [0, Rold], and returns the uncovered shortfall instead of hiding it behind the clamp (10 independent tests, `prototype/tests/test_sol03_r_factor.py`). **Adoption stays open**: a global haircut factor is an economic decision for the internal council with numbers, and any wiring, atomicity or bank-run property is unbuilt and unclaimed |
 | SOL-04 KKT / class-B pause | **not implemented, open**; only opt-in weekend surcharge (`bd31352`) |
 | SOL-05 SATX collar forwards | adopted modified, disabled, capped and wrong-way (`1138b1a`) |
 | SOL-06 Mmin / 52 window / TCO | formula exact, stale-price headline rejected, inception-only minimum; 52 semi-open window exact |
@@ -666,7 +666,9 @@ with stronger assertions, then the full suite passed.
 
 ### Still open, plainly
 
-KKT/class-B pause (SOL-04); a corrected R factor (SOL-03); complete
+KKT/class-B pause (SOL-04); council adoption and any wiring of the
+corrected R factor (SOL-03: the disabled candidate is built and
+tested, the economic decision and live path are not); complete
 independent validation of `simulate.py` (P7); any omnibus/batching build (SOL-09 itself decided,
 DECISIONS section 23: Tier 1 bilateral for now); Noise_XX implementation;
 C5 BFT/DKG and C6 digit decomposition; absolute 6-of-7 L1 enforcement
