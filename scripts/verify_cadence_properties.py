@@ -174,7 +174,8 @@ def recentre_call(r, deviation_bps, half_width, age,
             judgement.deviation_bps == deviation_bps, where)
     r.check("recentre_threshold_bounds",
             SPEC_TRIGGER_FLOOR_BPS <= trigger <= SPEC_TRIGGER_CAP_BPS
-            and 0 < hard <= SPEC_HARD_CAP_BPS, where)
+            and Fraction(75, 4) <= hard <= SPEC_HARD_CAP_BPS
+            and hard >= trigger, where)
     r.check("recentre_reason_known",
             judgement.reason in RECENTRE_DUE_REASONS
             | RECENTRE_NOT_DUE_REASONS
@@ -281,12 +282,14 @@ def check_recentre_half_width_exhaustive(r, reduced):
     the measured degenerate regimes (hard below the floored
     trigger; trigger and hard both capped)."""
     # Hand-computed from section 11's stated clamp/min at
-    # named half-widths (spec points, not a formula oracle):
-    # floor binds to 30, cap binds from 100; hard reaches its
-    # 50 cap at 67 (75% of 66 is 49.5, of 67 is 50.25).
+    # named half-widths (spec points, not a formula oracle),
+    # with the audit P3 effective-half-width floor of 25 bps:
+    # below 25 soft=15/hard=18.75; floor binds to 30, cap
+    # binds from 100; hard reaches its 50 cap at 67.
     hand_points = {
-        1: (15, Fraction(3, 4)), 19: (15, Fraction(57, 4)),
-        20: (15, 15), 30: (15, Fraction(45, 2)),
+        1: (15, Fraction(75, 4)), 19: (15, Fraction(75, 4)),
+        20: (15, Fraction(75, 4)), 25: (15, Fraction(75, 4)),
+        30: (15, Fraction(45, 2)),
         31: (Fraction(31, 2), Fraction(93, 4)),
         50: (25, Fraction(75, 2)), 66: (33, Fraction(99, 2)),
         67: (Fraction(67, 2), 50), 99: (Fraction(99, 2), 50),
@@ -325,13 +328,13 @@ def check_recentre_half_width_exhaustive(r, reduced):
         r.measure_max("measured_recentre_trigger_minus_hard_bps",
                       trigger - hard, f"hw={half_width}")
     if not reduced:
-        # Measured regimes over the whole legal range: the
-        # floored trigger sits above the hard override for
-        # narrow pools, and both caps coincide for wide ones.
+        # Measured regimes over the whole legal range: since
+        # the audit P3 floor, hard is never below the soft
+        # trigger; both caps coincide for wide pools.
         r.check("measured_recentre_degenerate_half_widths",
-                hard_below_trigger == 19
-                and first_hard_not_below == 20
-                and hard_equals_trigger == 1 + (9_999 - 100 + 1)
+                hard_below_trigger == 0
+                and first_hard_not_below == 1
+                and hard_equals_trigger == (9_999 - 100 + 1)
                 and trigger_at_floor == 30
                 and trigger_at_cap == 9_999 - 100 + 1
                 and hard_at_cap == 9_999 - 67 + 1,
@@ -341,11 +344,11 @@ def check_recentre_half_width_exhaustive(r, reduced):
                 f"{trigger_at_cap}/{hard_at_cap}")
         r.measure_max("measured_recentre_hard_below_trigger_widths",
                       hard_below_trigger,
-                      "half-widths 1..19 bps: hard override below "
-                      "the 15 bps floored soft trigger")
+                      "no half-width: hard >= soft everywhere "
+                      "since the audit P3 floor")
         r.measure_max("measured_recentre_trigger_equals_hard_widths",
                       hard_equals_trigger,
-                      "half-width 20 and 100..9999 bps: trigger "
+                      "half-widths 100..9999 bps: trigger "
                       "equals hard, soft reason unreachable")
 
 
@@ -519,21 +522,20 @@ def check_recentre_boundaries(r, reduced):
                       f"asserted age within 600 s of the "
                       f"{boundary} s boundary can flip the "
                       "judgement (section 15 TWAP freshness)")
-    # Measured degenerate regimes, named: at half-width 1 bp
-    # a 1 bp deviation is already a hard override (hard
-    # 0.75 bps) far below the 15 bps floored soft trigger,
-    # yet inside a breaker that same drift is a hold,
-    # because the breaker refresh keys on the soft trigger,
-    # not the hard override; at half-width 100 bps trigger
-    # and hard coincide at 50, so the soft reason never
-    # fires and 49.5 bps is simply not due.
+    # Measured degenerate regimes, named (audit P3 fixed):
+    # at half-width 1 bp the 25 bps effective floor gives
+    # soft 15 / hard 18.75, so a 1 bp deviation is not_due
+    # and a breaker hold -- no emergency is trapped; at
+    # half-width 100 bps trigger and hard coincide at 50,
+    # so the soft reason never fires and 49.5 bps is
+    # simply not due.
     narrow = recentre_call(r, 1, 1, 3_600)
     narrow_breaker = recentre_call(r, 1, 1, 0, breaker=True,
                                    booked=True)
     wide_below = recentre_call(r, Fraction(99, 2), 100, 3_600)
     wide_at = recentre_call(r, 50, 100, 3_600)
     r.check("measured_degenerate_regime_judgements",
-            narrow.reason == "hard_deviation"
+            narrow.reason == "not_due"
             and narrow_breaker.reason == "breaker_hold"
             and wide_below.reason == "not_due"
             and wide_at.reason == "hard_deviation",
@@ -542,9 +544,8 @@ def check_recentre_boundaries(r, reduced):
             f"wide_below={wide_below.reason} wide_at={wide_at.reason}")
     r.measure_min("measured_narrow_pool_hard_override_bps",
                   narrow.hard_bps,
-                  "half-width 1 bp: hard override at 0.75 bps "
-                  "vs 15 bps floored trigger; breaker drift "
-                  "still keys on the trigger")
+                  "half-width 1 bp: hard override at 18.75 bps "
+                  "vs 15 bps floored trigger (audit P3 floor)")
 
 
 # ----------------------------------------------------------------

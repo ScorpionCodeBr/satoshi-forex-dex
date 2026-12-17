@@ -16,8 +16,10 @@ due and why. It keeps no journal and moves nothing.
 The decided policy, exactly as recorded:
 
 - Soft trigger: centre-vs-oracle deviation >=
-  clamp(50% of the CL half-width, 15 bps, 50 bps). At the
-  genesis half-width of 50 bps the trigger is 25 bps.
+  clamp(50% of the effective CL half-width, 15 bps, 50
+  bps), where the effective half-width is floored at
+  25 bps (2026-12-17 audit P3). At the genesis half-width
+  of 50 bps the trigger is 25 bps.
 - Maximum centre age: 24 hours. A centre that old is due
   for refresh however quiet the market has been; this is
   a hard deadline, not deferred by the fees guard.
@@ -37,7 +39,14 @@ The decided policy, exactly as recorded:
   are below the estimated keeper cost. The guard never
   defers the max-age deadline or the hard override.
 - Hard override: deviation >= min(50 bps, 75% of the
-  half-width) -- 37.5 bps at genesis -- is due at once,
+  effective half-width) -- 37.5 bps at genesis, 18.75 bps
+  at the 25 bps floor -- is due at once. The floor is
+  what guarantees hard >= soft at every legal half-width:
+  pre-fix, half-widths 1..19 bps had hard (75%) below the
+  15 bps floored soft trigger, so an emergency deviation
+  could sit trapped in breaker_hold. With the floor,
+  soft = 15 and hard = 18.75 below 25 bps, soft = hw/2
+  and hard = 3hw/4 (capped 50/50) above it.
   ignoring the guard and the minimum interval. The centre
   is most of the way to the edge of its range; waiting
   for fees or for the interval leaves swaps pricing
@@ -47,7 +56,8 @@ The decided policy, exactly as recorded:
   not booked during this breaker, and as a refresh if a
   centre booked during the breaker is at least 1 hour
   old (section 10 trusts such a centre for at most the
-  breaker's hour) or has drifted to the soft trigger.
+  breaker's hour) or has drifted to
+  min(soft trigger, hard override).
   Breaker bookings ignore the guard and the interval;
   reopening the pool is not deferred to save keeper cost.
 
@@ -114,10 +124,14 @@ from fractions import Fraction
 TRIGGER_HALF_WIDTH_FRACTION = Fraction(1, 2)
 TRIGGER_FLOOR_BPS = Fraction(15)
 TRIGGER_CAP_BPS = Fraction(50)
-# Hard override: min(cap, 75% of half-width); 37.5 bps at
-# genesis.
+# Hard override: min(cap, 75% of effective half-width);
+# 37.5 bps at genesis.
 HARD_HALF_WIDTH_FRACTION = Fraction(3, 4)
 HARD_CAP_BPS = Fraction(50)
+# Effective half-width floor (audit P3): thresholds are
+# computed as if the half-width were at least 25 bps, so
+# hard >= soft for every legal half-width 1..9999.
+MIN_EFFECTIVE_HALF_WIDTH_BPS = 25
 # Maximum centre age: 24 hours, a hard deadline.
 MAX_CENTRE_AGE_SECONDS = 24 * 3600
 # Minimum interval between ordinary re-centrings.
@@ -182,9 +196,9 @@ class RecentreJudgement:
         # deviation/thresholds contradict (section 11
         # precedence: the hard override is judged before the
         # soft trigger and the max age, the breaker branch
-        # before both, so a breaker hold may sit above the
-        # hard override at a narrow half-width). Only
-        # judge() constructs these.
+        # before both; hard >= soft always since the audit
+        # P3 effective-half-width floor). Only judge()
+        # constructs these.
         if type(self.due) is not bool:
             raise RecentringPolicyError(
                 f"due must be a strict bool, got {_show(self.due)}")
@@ -214,7 +228,7 @@ class RecentreJudgement:
             raise RecentringPolicyError(
                 f"trigger_bps {_show(self.trigger_bps)} outside "
                 "the section 11 clamp")
-        if not 0 < self.hard_bps <= HARD_CAP_BPS:
+        if not Fraction(75, 4) <= self.hard_bps <= HARD_CAP_BPS:
             raise RecentringPolicyError(
                 f"hard_bps {_show(self.hard_bps)} outside the "
                 "section 11 cap")
@@ -228,7 +242,7 @@ class RecentreJudgement:
             "deferred_fees": trig <= dev < hard,
             "max_age": dev < hard,
             "not_due": dev < trig and dev < hard,
-            "breaker_hold": dev < trig,
+            "breaker_hold": dev < min(trig, hard),
         }[self.reason]
         if not consistent:
             raise RecentringPolicyError(
@@ -313,13 +327,16 @@ def judge(centre_num, centre_den, oracle_num, oracle_den,
     centre = Fraction(centre_num, centre_den)
     oracle = Fraction(oracle_num, oracle_den)
     deviation_bps = abs(oracle / centre - 1) * 10000
+    effective_half_width = max(
+        half_width_bps, MIN_EFFECTIVE_HALF_WIDTH_BPS)
     trigger_bps = min(
         TRIGGER_CAP_BPS,
         max(TRIGGER_FLOOR_BPS,
-            TRIGGER_HALF_WIDTH_FRACTION * half_width_bps))
+            TRIGGER_HALF_WIDTH_FRACTION
+            * effective_half_width))
     hard_bps = min(
         HARD_CAP_BPS,
-        HARD_HALF_WIDTH_FRACTION * half_width_bps)
+        HARD_HALF_WIDTH_FRACTION * effective_half_width)
 
     def result(due, reason):
         return RecentreJudgement(
@@ -331,7 +348,8 @@ def judge(centre_num, centre_den, oracle_num, oracle_den,
         if (not centre_booked_during_breaker
                 or centre_age_seconds
                 >= BREAKER_CENTRE_MAX_AGE_SECONDS
-                or deviation_bps >= trigger_bps):
+                or deviation_bps
+                >= min(trigger_bps, hard_bps)):
             return result(True, "breaker_stress")
         return result(False, "breaker_hold")
 

@@ -1475,3 +1475,18 @@ def cross_check(ledger):
         "mode": "dry-run (ledger arithmetic; WP6 on-chain payouts "
                 "still gated on faucet coins)",
     }
+
+
+def worst_of_spot_twap_cents(purpose, twap_cents, spot_cents,
+                             enabled=False):
+    """SOL-02, OFF by default (economics to council): mint
+    min(TWAP,spot), redeem max(TWAP,spot). Not wired into
+    transitions; spot must be attested, never caller-free."""
+    if purpose not in ("mint", "redeem") or not _is_int(twap_cents) \
+            or not _is_int(spot_cents) or twap_cents <= 0 \
+            or spot_cents <= 0:
+        raise LifecycleError("worst-of inputs malformed")
+    if not enabled:
+        return twap_cents
+    return min(twap_cents, spot_cents) if purpose == "mint" \
+        else max(twap_cents, spot_cents)

@@ -95,6 +95,15 @@ CAP_TIERS_USD_CENTS = (100_000_00, 1_000_000_00, 10_000_000_00)
 CLEAN_PERIOD_SECONDS = 365 * 86_400 // 2
 DEPEG_THRESHOLD_BPS = 100      # >1% ...
 DEPEG_MAX_SECONDS = 3_600      # ... for >1 hour disqualifies
+# Audit P1-4 / SOL-12.3 / SOL-03: near-miss accumulator and
+# cumulative depeg budget over a rolling 30 days, fund
+# adequacy gate on promotion, mint blocked while draw-paused.
+NEAR_MISS_THRESHOLD_BPS = 50
+NEAR_MISS_MAX_SECONDS = 4 * 3_600
+DEPEG_WINDOW_SECONDS = 30 * 86_400
+DEPEG_BUDGET_FREE_BPS = 25
+DEPEG_BUDGET_BPS_SECONDS = 3_600 * 150
+FUND_GATE_BPS = 250            # 2.5% of supply
 
 _GENESIS_FIELDS = {"seq", "prev_hash", "kind", "genesis_at",
                    "currencies", "entry_hash"}
@@ -106,6 +115,9 @@ _DEPEG_FIELDS = {"seq", "prev_hash", "kind", "currency",
                  "disqualifying", "tier_after",
                  "clean_since_after", "scaling_paused_after",
                  "entry_hash"}
+_DEPEG_FIELDS_CURRENT = _DEPEG_FIELDS | {
+    "near_miss_seconds_30d", "depeg_budget_bps_seconds_30d",
+    "clock_reset"}
 _POST_MORTEM_FIELDS = {"seq", "prev_hash", "kind", "currency",
                        "now", "tier_after", "clean_since_after",
                        "scaling_paused_after", "entry_hash"}
@@ -113,6 +125,8 @@ _ADVANCE_FIELDS = {"seq", "prev_hash", "kind", "currency",
                    "now", "tier_before", "tier_after",
                    "cap_usd_cents_after", "clean_since_after",
                    "scaling_paused_after", "entry_hash"}
+_ADVANCE_FIELDS_CURRENT = _ADVANCE_FIELDS | {
+    "fund_usd_cents", "supply_usd_cents"}
 _FIELDS = {"genesis": _GENESIS_FIELDS, "draw": _DRAW_FIELDS,
            "depeg": _DEPEG_FIELDS,
            "post_mortem": _POST_MORTEM_FIELDS,
@@ -223,14 +237,17 @@ class CapLadder:
         return copy.deepcopy(
             self._apply_post_mortem(currency, now))
 
-    def advance(self, currency, now):
+    def advance(self, currency, now, *, fund_usd_cents=None,
+                supply_usd_cents=None):
         """Promote one tier iff not paused, not already at the
         top tier, and a full clean period has elapsed since
         clean_since; the clock restarts at now. One tier per
         call even if two periods elapsed. Unmet conditions
         refuse whole and journal nothing (failed attempts are
         not journaled). Returns the journal entry."""
-        return copy.deepcopy(self._apply_advance(currency, now))
+        return copy.deepcopy(self._apply_advance(
+            currency, now, fund_usd_cents=fund_usd_cents,
+            supply_usd_cents=supply_usd_cents))
 
     # -- reporting -----------------------------------------------------
 
@@ -274,7 +291,19 @@ class CapLadder:
         if not _is_int(mint_usd_cents) or mint_usd_cents <= 0:
             raise CapLadderError(
                 "mint_usd_cents is not a positive integer")
+        if self._require_currency(currency)["scaling_paused"]:
+            return False  # SOL-12.3: no mint while draw-paused
         return current_supply_usd_cents + mint_usd_cents <= cap
+
+    def dynamic_cap_usd_cents(self, currency, fund_usd_cents):
+        """SOL-03 conditioned cap min(tier, fund/2.5%). Not
+        applied inside check_mint: a zero fund at genesis
+        would forbid the first mint that funds it; promotion
+        is gated instead (divergence recorded)."""
+        if not _is_int(fund_usd_cents) or fund_usd_cents < 0:
+            raise CapLadderError("fund_usd_cents malformed")
+        return min(self.cap_usd_cents(currency),
+                   fund_usd_cents * 10_000 // FUND_GATE_BPS)
 
     # -- application (shared by live path and replay) ------------------
 
@@ -290,6 +319,7 @@ class CapLadder:
         self._state = {
             currency: {"tier": 0, "clean_since": genesis_at,
                        "scaling_paused": False,
+                       "depeg_events": [],
                        "last_event_at": genesis_at}
             for currency in lifecycle.CURRENCIES}
         return entry
@@ -307,7 +337,7 @@ class CapLadder:
         return entry
 
     def _apply_depeg(self, currency, magnitude_bps,
-                     duration_seconds, now):
+                     duration_seconds, now, legacy=False):
         state = self._require_event(currency, now)
         if not _is_int(magnitude_bps) or magnitude_bps <= 0:
             raise CapLadderError(
@@ -317,16 +347,32 @@ class CapLadder:
                 "duration_seconds is not a positive integer")
         disqualifying = magnitude_bps > DEPEG_THRESHOLD_BPS \
             and duration_seconds > DEPEG_MAX_SECONDS
-        clean_since_after = now if disqualifying \
+        state["depeg_events"].append(
+            (now, magnitude_bps, duration_seconds))
+        window = [e for e in state["depeg_events"]
+                  if now - DEPEG_WINDOW_SECONDS < e[0] <= now]
+        near = sum(d for _, m, d in window
+                   if m > NEAR_MISS_THRESHOLD_BPS)
+        budget = sum(max(0, m - DEPEG_BUDGET_FREE_BPS) * d
+                     for _, m, d in window)
+        clock_reset = disqualifying or (
+            not legacy and (near > NEAR_MISS_MAX_SECONDS
+                            or budget > DEPEG_BUDGET_BPS_SECONDS))
+        clean_since_after = now if clock_reset \
             else state["clean_since"]
-        entry = self._append({
+        body = {
             "kind": "depeg", "currency": currency,
             "magnitude_bps": magnitude_bps,
             "duration_seconds": duration_seconds, "now": now,
             "disqualifying": disqualifying,
             "tier_after": state["tier"],
             "clean_since_after": clean_since_after,
-            "scaling_paused_after": state["scaling_paused"]})
+            "scaling_paused_after": state["scaling_paused"]}
+        if not legacy:
+            body.update(near_miss_seconds_30d=near,
+                        depeg_budget_bps_seconds_30d=budget,
+                        clock_reset=clock_reset)
+        entry = self._append(body)
         state["clean_since"] = clean_since_after
         state["last_event_at"] = now
         return entry
@@ -347,7 +393,8 @@ class CapLadder:
         state["last_event_at"] = now
         return entry
 
-    def _apply_advance(self, currency, now):
+    def _apply_advance(self, currency, now, fund_usd_cents=None,
+                       supply_usd_cents=None, legacy=False):
         state = self._require_event(currency, now)
         if state["scaling_paused"]:
             raise CapLadderError(
@@ -365,15 +412,33 @@ class CapLadder:
                 f"available at "
                 f"{state['clean_since'] + CLEAN_PERIOD_SECONDS}, "
                 f"now {now}")
+        if not legacy:
+            if not _is_int(fund_usd_cents) or fund_usd_cents < 0 \
+                    or not _is_int(supply_usd_cents) \
+                    or supply_usd_cents < 0:
+                raise CapLadderError(
+                    "advance requires fund_usd_cents and "
+                    "supply_usd_cents as non-negative integers "
+                    "(fund adequacy gate, audit P1-4)")
+            if fund_usd_cents * 10_000 \
+                    < supply_usd_cents * FUND_GATE_BPS:
+                raise CapLadderError(
+                    f"insurance fund {fund_usd_cents} is below "
+                    f"2.5% of supply {supply_usd_cents}; cap "
+                    "promotion refused (SOL-03)")
         tier_after = state["tier"] + 1
-        entry = self._append({
+        body = {
             "kind": "advance", "currency": currency, "now": now,
             "tier_before": state["tier"],
             "tier_after": tier_after,
             "cap_usd_cents_after":
                 CAP_TIERS_USD_CENTS[tier_after],
             "clean_since_after": now,
-            "scaling_paused_after": False})
+            "scaling_paused_after": False}
+        if not legacy:
+            body.update(fund_usd_cents=fund_usd_cents,
+                        supply_usd_cents=supply_usd_cents)
+        entry = self._append(body)
         state["tier"] = tier_after
         state["clean_since"] = now
         state["last_event_at"] = now
@@ -422,7 +487,11 @@ class CapLadder:
             raise CapLadderError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind")) \
             if isinstance(raw.get("kind"), str) else None
-        if fields is None or set(raw) != fields:
+        current = {"depeg": _DEPEG_FIELDS_CURRENT,
+                   "advance": _ADVANCE_FIELDS_CURRENT}.get(
+                       raw.get("kind")) \
+            if isinstance(raw.get("kind"), str) else None
+        if fields is None or set(raw) not in (fields, current):
             raise CapLadderError(
                 "journal entry kind/fields are not the writer's "
                 f"({raw.get('kind')!r})")
@@ -460,13 +529,17 @@ class CapLadder:
             elif kind == "depeg":
                 rebuilt = self._apply_depeg(
                     entry["currency"], entry["magnitude_bps"],
-                    entry["duration_seconds"], entry["now"])
+                    entry["duration_seconds"], entry["now"],
+                    legacy="clock_reset" not in entry)
             elif kind == "post_mortem":
                 rebuilt = self._apply_post_mortem(
                     entry["currency"], entry["now"])
             else:  # advance
                 rebuilt = self._apply_advance(
-                    entry["currency"], entry["now"])
+                    entry["currency"], entry["now"],
+                    fund_usd_cents=entry.get("fund_usd_cents"),
+                    supply_usd_cents=entry.get("supply_usd_cents"),
+                    legacy="fund_usd_cents" not in entry)
         if rebuilt != entry:
             raise CapLadderError(
                 "journal entry does not recompute from the "

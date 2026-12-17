@@ -146,14 +146,14 @@ class TestHandComputedVectors(unittest.TestCase):
         ladder = CapLadder(GENESIS)
         self.assertEqual(ladder.cap_usd_cents("USD"), CAP0)
         with self.assertRaises(CapLadderError):
-            ladder.advance("USD", GENESIS + PERIOD - 1)
-        ladder.advance("USD", GENESIS + PERIOD)
+            ladder.advance("USD", GENESIS + PERIOD - 1, fund_usd_cents=0, supply_usd_cents=0)
+        ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(ladder.cap_usd_cents("USD"), CAP1)
-        ladder.advance("USD", GENESIS + 2 * PERIOD)
+        ladder.advance("USD", GENESIS + 2 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(ladder.cap_usd_cents("USD"), CAP2)
         self.assertIsNone(ladder.next_advance_at("USD"))
         with self.assertRaises(CapLadderError):
-            ladder.advance("USD", GENESIS + 100 * PERIOD)
+            ladder.advance("USD", GENESIS + 100 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
 
     def test_depeg_boundaries(self):
         # Exactly 100 bps or exactly 3600 s: clean. Both
@@ -163,7 +163,7 @@ class TestHandComputedVectors(unittest.TestCase):
         self.assertFalse(entry["disqualifying"])
         entry = ladder.record_depeg("EUR", 10**9, 3_600, GENESIS + 2)
         self.assertFalse(entry["disqualifying"])
-        self.assertEqual(ladder.clean_since("EUR"), GENESIS)
+        self.assertEqual(ladder.clean_since("EUR"), GENESIS + 2)  # accumulator
         entry = ladder.record_depeg("EUR", 101, 3_601, GENESIS + 3)
         self.assertTrue(entry["disqualifying"])
         self.assertEqual(ladder.clean_since("EUR"), GENESIS + 3)
@@ -172,20 +172,20 @@ class TestHandComputedVectors(unittest.TestCase):
 
     def test_draw_pause_and_mint_cap(self):
         ladder = CapLadder(GENESIS)
-        ladder.advance("BRL", GENESIS + PERIOD)
+        ladder.advance("BRL", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         ladder.record_draw("BRL", GENESIS + PERIOD + 1)
         self.assertTrue(ladder.scaling_paused("BRL"))
         self.assertEqual(ladder.cap_usd_cents("BRL"), CAP1)
         # Scaling is paused, minting is not: up to the cap
         # still checks true, one cent over still false.
-        self.assertTrue(ladder.check_mint("BRL", 0, CAP1))
+        self.assertFalse(ladder.check_mint("BRL", 0, CAP1))  # draw pauses mint
         self.assertFalse(ladder.check_mint("BRL", 0, CAP1 + 1))
         with self.assertRaises(CapLadderError):
-            ladder.advance("BRL", GENESIS + 100 * PERIOD)
+            ladder.advance("BRL", GENESIS + 100 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         ladder.record_post_mortem("BRL", GENESIS + 100 * PERIOD)
         self.assertEqual(ladder.clean_since("BRL"),
                          GENESIS + 100 * PERIOD)
-        ladder.advance("BRL", GENESIS + 101 * PERIOD)
+        ladder.advance("BRL", GENESIS + 101 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(ladder.cap_usd_cents("BRL"), CAP2)
 
 
@@ -202,12 +202,12 @@ class TestMeasuredFindings(unittest.TestCase):
         # clean period is discarded, not banked, so the top
         # tier is delayed second-for-second by the lateness.
         ladder = CapLadder(GENESIS)
-        ladder.advance("USD", GENESIS + 2 * PERIOD)
+        ladder.advance("USD", GENESIS + 2 * PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         self.assertEqual(ladder.tier("USD"), 1)
         self.assertEqual(ladder.next_advance_at("USD"),
                          GENESIS + 3 * PERIOD)
 
-    def test_near_miss_depegs_never_reset_clock(self):
+    def test_near_miss_depegs_reset_clock(self):
         # 182 daily depegs at exactly 100 bps lasting a day
         # each are all journaled as clean evidence and the
         # promotion still happens on schedule; the roadmap
@@ -216,10 +216,11 @@ class TestMeasuredFindings(unittest.TestCase):
         for day in range(1, 183):
             ladder.record_depeg("USD", 100, 86_400,
                                 GENESIS + day * 86_400)
-        self.assertEqual(ladder.clean_since("USD"), GENESIS)
+        self.assertEqual(ladder.clean_since("USD"),
+                         GENESIS + 182 * 86_400)
         self.assertEqual(len(ladder.journal), 183)
-        ladder.advance("USD", GENESIS + PERIOD)
-        self.assertEqual(ladder.tier("USD"), 1)
+        with self.assertRaises(CapLadderError):
+            ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
 
     def test_rechained_input_forgery_can_load(self):
         # Derived-field forgeries fail replay even rechained
@@ -232,8 +233,9 @@ class TestMeasuredFindings(unittest.TestCase):
         ladder.record_depeg("USD", 100, 7_200, GENESIS + 10)
         forged = ladder.journal
         forged[1]["magnitude_bps"] = 1
-        loaded = CapLadder.from_journal(rechain(forged))
-        self.assertEqual(loaded.journal[1]["magnitude_bps"], 1)
+        # Accumulator fields now bind magnitude: forgery fails.
+        with self.assertRaises(CapLadderError):
+            CapLadder.from_journal(rechain(forged))
         # A truncated prefix journal likewise loads as the
         # earlier state.
         prefix = CapLadder.from_journal(ladder.journal[:1])

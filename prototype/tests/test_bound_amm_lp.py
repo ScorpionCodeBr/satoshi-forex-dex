@@ -406,29 +406,29 @@ class BoundAmmLpTest(unittest.TestCase):
              withdrawn.quote_payout_cents), payout)
 
     def test_lp_transitions_during_breaker_follow_swap_status_quo(self):
-        # Deliberate (bound_amm.py header): whether swaps pause
-        # during a breaker is the owner's undecided question,
-        # swaps continue at the last booked centre, and no LP
-        # pause is invented either -- a refused re-centring
-        # leaves the centre stale, and deposit/withdraw (like
-        # swaps) still apply at that centre rather than
-        # trapping LP reserves.
+        # Section 10 + audit P0-4: the signed crash round
+        # derives the breaker; swaps/deposits pause on the
+        # calm centre, withdraw never pauses, and trading
+        # resumes once the derived breaker clears.
         pool = opened()
+        minted = pool.deposit("bob", *DEPOSIT).shares_minted
         rate_before = pool.oracle_rate
         refused = pool.recentre(
             signed(selection(stress=True, breaker=True)),
             stress_fired=True, breaker_active=True, now=NOW)
         self.assertFalse(refused.applied)
         self.assertEqual(pool.oracle_rate, rate_before)
-        minted = expected_minted(pool, *DEPOSIT)
-        self.assertEqual(pool.deposit("bob", *DEPOSIT).shares_minted,
-                         minted)
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.deposit("bob", *DEPOSIT, now=NOW + 60)
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.swap(amm.BASE_TO_QUOTE, 1_000_000, now=NOW + 60)
         payout = expected_payout(pool, minted)
         withdrawn = pool.withdraw("bob", minted)
         self.assertEqual(
             (withdrawn.base_payout_cents,
              withdrawn.quote_payout_cents), payout)
-        applied = pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        applied = pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
+                            now=NOW + 3601)
         self.assertGreater(applied.net_out_cents, 0)
 
     # -- journal replay --------------------------------------------------

@@ -341,6 +341,11 @@ class InsuranceAttributionTest(unittest.TestCase):
             entry.pop("keeper_claimable_for_balance_after",
                       None)
             entry.pop("keeper_paid_for_after", None)
+            for f in ("payable_remainder_before_num",
+                      "payable_remainder_after_num",
+                      "payable_remainder_carried_num",
+                      "roll_fee_charge_times_after"):
+                entry.pop(f, None)
         rechain(data["journal"], insurance)
         loaded = insurance.InsuranceKeeper.from_dict(
             copy.deepcopy(data))
@@ -568,6 +573,11 @@ class ComposedAttributionTest(unittest.TestCase):
             entry.pop("keeper_claimable_for_balance_after",
                       None)
             entry.pop("keeper_paid_for_after", None)
+            for f in ("payable_remainder_before_num",
+                      "payable_remainder_after_num",
+                      "payable_remainder_carried_num",
+                      "roll_fee_charge_times_after"):
+                entry.pop(f, None)
         rechain(data["journal"], composed)
         rechain(data["insurance"]["journal"], insurance)
         loaded = composed.ComposedKeeper.from_dict(

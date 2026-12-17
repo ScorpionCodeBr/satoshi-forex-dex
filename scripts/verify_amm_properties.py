@@ -159,10 +159,6 @@ CONFIGS_FULL = [
      (10_000_000, 1_600_000_000), 25, 50, True),
     # Imbalanced reserves: conservation etc. still asserted;
     # oracle-rate gain and round-trip profit measured, not asserted.
-    ("ss_base_heavy", 108, 100, _BAL[0], (40_000_000, 10_000_000),
-     25, 50, False),
-    ("ss_quote_heavy", 108, 100, _BAL[0], (10_000_000, 40_000_000),
-     25, 50, False),
     ("cl_toward_low_edge", 108, 100, (30_000_000, 18_000_000),
      _BAL[1], 25, 50, False),
     ("cl_toward_high_edge", 108, 100, (15_000_000, 33_000_000),
@@ -172,7 +168,7 @@ CONFIGS_FULL = [
 ]
 CONFIGS_REDUCED = [c for c in CONFIGS_FULL if c[0] in (
     "genesis_major", "genesis_small", "tiny", "rate_5_40",
-    "volatile_A10_range200", "ss_base_heavy", "cl_toward_low_edge")]
+    "volatile_A10_range200", "cl_toward_low_edge")]
 
 # Amounts: dust from 1 cent, round numbers, and fractions of the
 # total input-side reserves up to 4x (beyond reserves: refusals).
@@ -242,6 +238,15 @@ def check_constants(r):
         ss_base_cents=_BAL[1][0], ss_quote_cents=_BAL[1][1])
     r.check("constants", pool.ss_amplification == 25
             and pool.cl_range_bps == 50)
+    for ss in ((40_000_000, 10_000_000), (10_000_000, 40_000_000)):
+        try:
+            amm.HybridAmm("EUR", "USD", oracle_rate_num=108,
+                          oracle_rate_den=100, cl_base_cents=_BAL[0][0],
+                          cl_quote_cents=_BAL[0][1],
+                          ss_base_cents=ss[0], ss_quote_cents=ss[1])
+            r.check("g6_imbalanced_ss_genesis_refused", False, str(ss))
+        except amm.AmmError:
+            r.check("g6_imbalanced_ss_genesis_refused", True, str(ss))
     # Volatility scaling (section 8): range =
     # clamp(25, round(50 * (vol/8%)^2), 200) bps, A = 10 above
     # 11% vol. Hand-computed points.

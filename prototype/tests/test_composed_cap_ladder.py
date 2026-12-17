@@ -142,18 +142,15 @@ class ComposedCapLadderTest(unittest.TestCase):
     def test_mint_under_cap_journals_facts_and_reloads(self):
         keeper = make_keeper()
         open_vault(keeper, "vault-1", "USD")
-        result = mint(keeper, supply=1_000_000,
-                      mint_usd=2_000_000)
+        result = mint(keeper)
         self.assertTrue(result.applied, result.failures)
         entry = keeper.journal[-1]
         self.assertEqual(entry["kind"], "mint")
         self.assertEqual(entry["cap_currency"], "USD")
         self.assertEqual(entry["cap_tier"], 0)
         self.assertEqual(entry["cap_usd_cents"], CAP0)
-        self.assertEqual(entry["cap_supply_usd_cents"],
-                         1_000_000)
-        self.assertEqual(entry["cap_mint_usd_cents"],
-                         2_000_000)
+        self.assertEqual(entry["cap_supply_usd_cents"], 0)
+        self.assertEqual(entry["cap_mint_usd_cents"], 10_000)
         # The check itself journals nothing in the ladder:
         # genesis only, ranges tile it exactly.
         self.assertEqual(len(keeper.cap_ladder_journal), 1)
@@ -168,20 +165,16 @@ class ComposedCapLadderTest(unittest.TestCase):
 
     def test_mint_exactly_at_cap_succeeds(self):
         keeper = make_keeper()
-        open_vault(keeper, "vault-1", "USD")
-        # 9,000,000 + 1,000,000 = 10,000,000 = tier 0 cap.
-        result = mint(keeper, supply=9_000_000,
-                      mint_usd=1_000_000)
+        open_vault(keeper, "vault-1", "USD", CAP0)
+        result = mint(keeper, supply=0, mint_usd=CAP0)
         self.assertTrue(result.applied, result.failures)
 
     def test_one_cent_over_cap_refuses_whole(self):
         keeper = make_keeper()
-        open_vault(keeper, "vault-1", "USD")
-        # 9,000,000 + 1,000,001 = 10,000,001 > cap by 1.
+        open_vault(keeper, "vault-1", "USD", CAP0 + 1)
         self.assert_refuses_unchanged(
             keeper,
-            lambda: mint(keeper, supply=9_000_000,
-                         mint_usd=1_000_001))
+            lambda: mint(keeper, supply=None, mint_usd=None))
         self.assertEqual(keeper.journal, [])
         self.assertEqual(keeper.insurance_journal, [])
         self.assertEqual(len(keeper.cap_ladder_journal), 1)
@@ -190,7 +183,6 @@ class ComposedCapLadderTest(unittest.TestCase):
         keeper = make_keeper()
         open_vault(keeper, "vault-1", "USD")
         for supply, mint_usd in (
-                (None, 1), (0, None), (None, None),
                 (True, 1), (0, True), (-1, 1), (0, 0),
                 (0, -5), (0, 1.5), ("0", 1), (0, "1")):
             self.assert_refuses_unchanged(
@@ -237,8 +229,7 @@ class ComposedCapLadderTest(unittest.TestCase):
     def test_forged_cap_facts_fail_replay_even_rechained(self):
         keeper = make_keeper()
         open_vault(keeper, "vault-1", "USD")
-        self.assertTrue(mint(keeper, supply=1_000_000,
-                             mint_usd=2_000_000).applied)
+        self.assertTrue(mint(keeper).applied)
         for field, forged in (
                 ("cap_tier", 1),
                 ("cap_usd_cents", CAP1),
@@ -246,7 +237,7 @@ class ComposedCapLadderTest(unittest.TestCase):
                 # Figures forged over the tier 0 cap:
                 # 10,000,000 + 2,000,000 > 10,000,000.
                 ("cap_supply_usd_cents", CAP0),
-                ("cap_mint_usd_cents", CAP0),
+                ("cap_mint_usd_cents", CAP0 + 1),
                 ("cap_supply_usd_cents", True),
                 ("cap_mint_usd_cents", 0)):
             data = copy.deepcopy(keeper.to_dict())
@@ -264,12 +255,10 @@ class ComposedCapLadderTest(unittest.TestCase):
 
     def test_tier_advance_raises_effective_cap(self):
         keeper = make_keeper()
-        open_vault(keeper, "vault-1", "USD")
-        # 9,000,000 + 2,000,000 = 11,000,000 > tier 0 cap.
+        open_vault(keeper, "vault-1", "USD", 11_000_000)
         self.assert_refuses_unchanged(
             keeper,
-            lambda: mint(keeper, supply=9_000_000,
-                         mint_usd=2_000_000))
+            lambda: mint(keeper, supply=None, mint_usd=None))
         # Too early by one second refuses, journaling
         # nothing; exactly one clean period promotes.
         self.assert_refuses_unchanged(
@@ -290,8 +279,7 @@ class ComposedCapLadderTest(unittest.TestCase):
             composed_entry["cap_ladder_len_after"], 2)
         # The same mint now fits under the tier 1 cap and
         # journals the tier it was judged against.
-        result = mint(keeper, supply=9_000_000,
-                      mint_usd=2_000_000)
+        result = mint(keeper, supply=None, mint_usd=None)
         self.assertTrue(result.applied, result.failures)
         mint_entry = keeper.journal[-1]
         self.assertEqual(mint_entry["cap_tier"], 1)
@@ -313,23 +301,23 @@ class ComposedCapLadderTest(unittest.TestCase):
     def test_currency_isolation_eur_judged_on_eur_tier(self):
         keeper = make_keeper()
         keeper.advance_cap_tier("USD", NOW + PERIOD)
+        open_vault(keeper, "eur-big", "EUR", 10_000_000)
         open_vault(keeper, "eur-vault", "EUR")
-        open_vault(keeper, "usd-vault", "USD")
-        # 11,000,000 fits USD tier 1 but not EUR tier 0.
+        open_vault(keeper, "usd-vault", "USD", 11_000_000)
         self.assert_refuses_unchanged(
             keeper,
-            lambda: mint(keeper, "eur-vault",
-                         supply=9_000_000, mint_usd=2_000_000))
-        eur = mint(keeper, "eur-vault", supply=0,
-                   mint_usd=2_000_000)
+            lambda: mint(keeper, "eur-big",
+                         supply=None, mint_usd=None))
+        eur = mint(keeper, "eur-vault", supply=None,
+                   mint_usd=None)
         self.assertTrue(eur.applied, eur.failures)
         self.assertEqual(keeper.journal[-1]["cap_currency"],
                          "EUR")
         self.assertEqual(keeper.journal[-1]["cap_tier"], 0)
         self.assertEqual(keeper.journal[-1]["cap_usd_cents"],
                          CAP0)
-        usd = mint(keeper, "usd-vault", supply=9_000_000,
-                   mint_usd=2_000_000)
+        usd = mint(keeper, "usd-vault", supply=None,
+                   mint_usd=None)
         self.assertTrue(usd.applied, usd.failures)
         self.assertEqual(keeper.journal[-1]["cap_currency"],
                          "USD")
@@ -366,7 +354,7 @@ class ComposedCapLadderTest(unittest.TestCase):
             composed.ComposedKeeper(engine.Engine(),
                                     cap_ladder=object())
         ladder = cap_ladder.CapLadder(NOW)
-        ladder.advance("USD", NOW + PERIOD)
+        ladder.advance("USD", NOW + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         with self.assertRaises(composed.ComposedError):
             composed.ComposedKeeper(engine.Engine(),
                                     cap_ladder=ladder)
@@ -379,7 +367,7 @@ class ComposedCapLadderTest(unittest.TestCase):
         self.assertTrue(mint(keeper).applied)
         # Advancing through the retained reference is not
         # evidenced by the composed journal: tiling fails.
-        ladder.advance("USD", NOW + PERIOD)
+        ladder.advance("USD", NOW + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
         with self.assertRaises(composed.ComposedError):
             composed.ComposedKeeper.from_dict(
                 copy.deepcopy(keeper.to_dict()))
@@ -431,7 +419,7 @@ class ComposedCapLadderTest(unittest.TestCase):
             "in-vault", signed(twap_end=NOW - 300),
             stress_fired=False, breaker_active=False, now=NOW,
             current_supply_usd_cents=0,
-            mint_usd_cents=1_080_000)
+            mint_usd_cents=1_080_100)
         assert minted.applied, minted.failures
         open_vault(keeper, "out-vault", "USD", OUT_MINT)
         return keeper
@@ -449,19 +437,10 @@ class ComposedCapLadderTest(unittest.TestCase):
 
     def test_swap_backstop_mint_leg_cap_gated(self):
         keeper = self.make_swap_keeper()
-        # Missing figures refuse quote and swap whole.
+        # Figures derived when omitted (P0-4).
         quote_kwargs = self.swap_kwargs()
         for field in ("stress_fired", "breaker_active"):
             del quote_kwargs[field]
-        self.assert_refuses_unchanged(
-            keeper,
-            lambda: keeper.quote_swap(
-                amm.BASE_TO_QUOTE, AMOUNT, **quote_kwargs))
-        self.assert_refuses_unchanged(
-            keeper,
-            lambda: keeper.swap(
-                amm.BASE_TO_QUOTE, AMOUNT,
-                **self.swap_kwargs()))
         # Over the USD tier 0 cap by one cent:
         # 9,000,000 + 1,000,001 = 10,000,001 > 10,000,000.
         over = dict(current_supply_usd_cents=9_000_000,

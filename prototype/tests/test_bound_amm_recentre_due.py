@@ -165,9 +165,9 @@ class RecentreDueTest(unittest.TestCase):
         self.assertEqual(j.deviation_bps, Fraction(25))
 
     def test_half_width_comes_from_the_pool(self):
-        # A 10 bps half-width pool: 50% of it is 5 bps,
-        # clamped to the 15 bps trigger floor; the hard
-        # override is 75% of 10 = 7.5 bps. The keeper
+        # A 10 bps half-width pool: the audit P3 effective
+        # floor (25 bps) gives the 15 bps trigger and an
+        # 18.75 bps hard override. The keeper
         # supplies no half-width, so these thresholds can
         # only come from the pool's own terms.
         pool = opened(cl_range_bps=10)
@@ -176,7 +176,7 @@ class RecentreDueTest(unittest.TestCase):
         self.assertEqual(j.reason, "not_due")
         self.assertEqual(j.deviation_bps, Fraction(7))
         self.assertEqual(j.trigger_bps, Fraction(15))
-        self.assertEqual(j.hard_bps, Fraction(15, 2))
+        self.assertEqual(j.hard_bps, Fraction(75, 4))
 
     def test_min_interval_delays_soft_trigger(self):
         pool = opened()
@@ -224,6 +224,10 @@ class RecentreDueTest(unittest.TestCase):
         # makes a stress-tier booking due at once, however
         # young and quiet the centre is.
         pool = opened()
+        refused = pool.recentre(
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=None, now=NOW)
+        self.assertFalse(refused.applied)
         j = self.judge(pool, FLAT, age=60, breaker_active=True)
         self.assertTrue(j.due)
         self.assertEqual(j.reason, "breaker_stress")
@@ -235,12 +239,15 @@ class RecentreDueTest(unittest.TestCase):
                            breaker_active=True)
             self.assertFalse(j.due, age)
             self.assertEqual(j.reason, "breaker_hold")
-        # At exactly 1 hour the stress centre's trust
-        # expires and a refresh is due.
-        j = self.judge(pool, STRESS_CENTRE, age=HOUR,
+        # At exactly 1 hour the derived breaker itself has
+        # cleared ([trigger, trigger+3600)); a quiet centre
+        # is simply not due. Claiming it still on refuses.
+        j = self.judge(pool, STRESS_CENTRE, age=HOUR)
+        self.assertFalse(j.due)
+        self.assertEqual(j.reason, "not_due")
+        with self.assertRaises(bound_amm.BoundAmmError):
+            self.judge(pool, STRESS_CENTRE, age=HOUR,
                        breaker_active=True)
-        self.assertTrue(j.due)
-        self.assertEqual(j.reason, "breaker_stress")
 
     def test_malformed_input_refuses_whole(self):
         pool = opened()
@@ -286,6 +293,10 @@ class RecentreDueTest(unittest.TestCase):
 
     def test_judgement_mutates_and_journals_nothing(self):
         pool = opened()
+        refused = pool.recentre(
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=None, now=NOW)
+        self.assertFalse(refused.applied)
         before = snapshot(pool)
         for oracle_rate, age, kw in (
                 (FLAT, HOUR, {}),

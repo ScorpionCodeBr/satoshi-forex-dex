@@ -159,7 +159,7 @@ def check_state_invariants(r, ladder, where):
         # in every state (paused included: the pause is on
         # scaling, and the cap still binds minting).
         r.check("state_mint_boundary",
-                ladder.check_mint(currency, 0, cap)
+                ladder.check_mint(currency, 0, cap) == (not paused)
                 and not ladder.check_mint(currency, 0, cap + 1)
                 and not ladder.check_mint(currency, cap, 1),
                 f"{where} {currency} cap={cap}")
@@ -176,7 +176,8 @@ def attempt(r, ladder, kind, currency, now, *extra):
     pre_tier, pre_cap, pre_clean, pre_paused, _ = before[currency]
     call = {"draw": ladder.record_draw,
             "post_mortem": ladder.record_post_mortem,
-            "advance": ladder.advance,
+            "advance": lambda c, n: ladder.advance(
+                c, n, fund_usd_cents=0, supply_usd_cents=0),
             "depeg": ladder.record_depeg}[kind]
     args = (currency, *extra, now) if kind == "depeg" \
         else (currency, now)
@@ -258,8 +259,18 @@ def attempt(r, ladder, kind, currency, now, *extra):
         r.check("depeg_disqualifying_rule",
                 entry["disqualifying"] == disqualifying,
                 f"{where} disqualifying={entry['disqualifying']}")
+        events = [(e["now"], e["magnitude_bps"],
+                   e["duration_seconds"])
+                  for e in before_journal
+                  if e["kind"] == "depeg"
+                  and e["currency"] == currency]
+        events.append((now, magnitude, duration))
+        win = [e for e in events if now - 30*86400 < e[0] <= now]
+        reset = disqualifying or sum(
+            d for _, m, d in win if m > 50) > 4*3600 or sum(
+            max(0, m-25)*d for _, m, d in win) > 3600*150
         r.check("depeg_clock_effect",
-                clean == (now if disqualifying else pre_clean)
+                clean == (now if reset else pre_clean)
                 and tier == pre_tier and paused == pre_paused,
                 f"{where} clean {pre_clean}->{clean} "
                 f"paused {pre_paused}->{paused}")
@@ -417,7 +428,9 @@ def check_depeg_grid(r, reduced):
         r.check("depeg_exact_boundaries",
                 entry["disqualifying"] == expected
                 and ladder.clean_since("USD")
-                == (GENESIS + 5 if expected else GENESIS),
+                == (GENESIS + 5 if (expected or duration > 4*3600
+                    or max(0, magnitude-25)*duration > 3600*150)
+                    else GENESIS),
                 f"mag={magnitude} dur={duration}")
     # Measured: repeated near-miss depegs never reset the
     # clock -- a year of daily 100 bps depegs lasting a day
@@ -430,13 +443,13 @@ def check_depeg_grid(r, reduced):
         for day in range(1, days + 1):
             ladder.record_depeg("USD", magnitude, duration,
                                 GENESIS + day * 86_400)
-        r.check("measured_near_miss_depegs_never_reset",
-                ladder.clean_since("USD") == GENESIS
+        r.check("measured_near_miss_depegs_reset",
+                ladder.clean_since("USD") == GENESIS + days*86_400
                 and len(ladder.journal) == 1 + days,
                 f"mag={magnitude} dur={duration} days={days}")
         attempt(r, ladder, "advance", "USD", GENESIS + SPEC_PERIOD)
-        r.check("measured_near_miss_depegs_never_reset",
-                ladder.tier("USD") == 1,
+        r.check("measured_near_miss_depegs_reset",
+                ladder.tier("USD") == 0,
                 f"mag={magnitude} dur={duration}")
         r.measure_max("measured_near_miss_depegs_journaled",
                       days, f"mag={magnitude} dur={duration}")
@@ -491,8 +504,8 @@ def check_draw_post_mortem(r, reduced):
             # Minting is not paused: the cap still binds, and
             # mints up to it still check true while paused.
             cap = SPEC_CAPS_CENTS[tier]
-            r.check("draw_does_not_pause_mint_check",
-                    ladder.check_mint(currency, 0, cap)
+            r.check("draw_pauses_mint_check",
+                    not ladder.check_mint(currency, 0, cap)
                     and not ladder.check_mint(currency, 0, cap + 1),
                     f"tier={tier} {currency}")
             post_at = draw_at + 100 * SPEC_PERIOD + 30 * 86_400
@@ -554,7 +567,7 @@ def check_mint_grid(r, reduced):
         now = GENESIS
         for _ in range(tier):
             now += SPEC_PERIOD
-            ladder.advance("USD", now)
+            ladder.advance("USD", now, fund_usd_cents=0, supply_usd_cents=0)
         cap = SPEC_CAPS_CENTS[tier]
         supplies = [0, 1, cap // 2, cap - 1, cap, cap + 1,
                     2 * cap, 10**15]
@@ -662,7 +675,7 @@ def check_malformed(r, reduced):
         _refuses(r, "currency_malformed", ladder,
                  lambda bad=bad: ladder.record_draw(bad, GENESIS))
         _refuses(r, "currency_malformed", ladder,
-                 lambda bad=bad: ladder.advance(bad, GENESIS))
+                 lambda bad=bad: ladder.advance(bad, GENESIS, fund_usd_cents=0, supply_usd_cents=0))
         _refuses(r, "currency_malformed", ladder,
                  lambda bad=bad: ladder.tier(bad))
         _refuses(r, "currency_malformed", ladder,
@@ -671,7 +684,7 @@ def check_malformed(r, reduced):
         _refuses(r, "now_malformed", ladder,
                  lambda bad=bad: ladder.record_draw("EUR", bad))
         _refuses(r, "now_malformed", ladder,
-                 lambda bad=bad: ladder.advance("EUR", bad))
+                 lambda bad=bad: ladder.advance("EUR", bad, fund_usd_cents=0, supply_usd_cents=0))
         _refuses(r, "now_malformed", ladder,
                  lambda bad=bad: ladder.record_post_mortem(
                      "EUR", bad))
@@ -697,7 +710,7 @@ def check_malformed(r, reduced):
         _refuses(r, "time_backwards", ladder,
                  lambda back=back: ladder.record_draw("USD", back))
         _refuses(r, "time_backwards", ladder,
-                 lambda back=back: ladder.advance("USD", back))
+                 lambda back=back: ladder.advance("USD", back, fund_usd_cents=0, supply_usd_cents=0))
         _refuses(r, "time_backwards", ladder,
                  lambda back=back: ladder.record_depeg(
                      "USD", 101, 3_601, back))
@@ -767,10 +780,10 @@ def _exercised_journal():
     ladder = CapLadder(GENESIS)
     ladder.record_depeg("USD", 100, 7_200, GENESIS + 10)
     ladder.record_depeg("EUR", 250, 7_200, GENESIS + 20)
-    ladder.advance("USD", GENESIS + SPEC_PERIOD)
+    ladder.advance("USD", GENESIS + SPEC_PERIOD, fund_usd_cents=0, supply_usd_cents=0)
     ladder.record_draw("USD", GENESIS + SPEC_PERIOD + 5)
     ladder.record_post_mortem("USD", GENESIS + SPEC_PERIOD + 50)
-    ladder.advance("BRL", GENESIS + SPEC_PERIOD)
+    ladder.advance("BRL", GENESIS + SPEC_PERIOD, fund_usd_cents=0, supply_usd_cents=0)
     return ladder
 
 
@@ -883,7 +896,7 @@ def check_replay_tampering(r, reduced):
     # consistency, not history (header).
     consistent_alternatives = [
         journal[:2] + journal[3:],
-        journal[:2] + [journal[1]] + journal[2:],
+        # duplicating a depeg now fails: accumulator binds it
         [journal[0], journal[2], journal[1]] + journal[3:],
     ]
     for alternative in consistent_alternatives:

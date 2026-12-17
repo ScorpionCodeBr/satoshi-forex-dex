@@ -103,6 +103,59 @@ GENESIS_PREV_HASH = "0" * 64
 # amm_rate repeat with distinct rounds.
 SINGLE_USE_PURPOSES = ("mint", "settlement")
 
+# Circuit breaker derivation (2026-12-17 audit P0-4): a
+# BTC/USD TWAP move strictly over 20% between signed
+# rounds recorded in the ledger whose TWAP ends are at
+# most one hour apart activates the breaker for 3600 s
+# from the later round's TWAP end. Only rounds whose
+# recorded evaluation verified the signature under a
+# pinned key count -- a forged crash round triggers
+# nothing, while a signed round rejected for its tier
+# during the breaker is exactly the evidence that the
+# breaker is on.
+BREAKER_WINDOW_SECONDS = 3600
+BREAKER_DURATION_SECONDS = 3600
+
+
+def round_observation(rnd):
+    """(twap_end, btc_usd_twap_cents) of a round, or None
+    when either field is not a strict positive int."""
+    if not isinstance(rnd, dict):
+        return None
+    end, price = rnd.get("twap_end"), rnd.get("btc_usd_twap_cents")
+    if type(end) is not int or type(price) is not int \
+            or end < 0 or price <= 0:
+        return None
+    return end, price
+
+
+def breaker_trigger_times(observations):
+    """Trigger times of the derived circuit breaker over
+    (twap_end, price) observations: for each observation,
+    a move strictly over 20% against any other observation
+    at most BREAKER_WINDOW_SECONDS earlier (same TWAP end
+    with a conflicting signed price included) triggers at
+    the later TWAP end. Exact integer arithmetic, the
+    stress_twap 20% rule: abs(new-ref) * 5 > ref."""
+    ordered = sorted(set(observations))
+    triggers = []
+    for i, (end, price) in enumerate(ordered):
+        for ref_end, ref_price in ordered[:i + 1]:
+            if (ref_end, ref_price) == (end, price):
+                continue
+            if 0 <= end - ref_end <= BREAKER_WINDOW_SECONDS \
+                    and abs(price - ref_price) * 5 > ref_price:
+                triggers.append(end)
+                break
+    return triggers
+
+
+def derived_breaker_active(observations, now):
+    """Whether the derived breaker covers now:
+    [trigger, trigger + 3600) for some trigger."""
+    return any(t <= now < t + BREAKER_DURATION_SECONDS
+               for t in breaker_trigger_times(observations))
+
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _ENTRY_DOMAIN = b"sfd-booking-v1\n"
 _ROUND_DOMAIN = b"sfd-booking-round-v1\n"
@@ -312,6 +365,75 @@ class BookingLedger:
             entry_hash=entry["entry_hash"], tier=verdict.tier,
             window_seconds=verdict.window_seconds,
             round_hash=entry["round_hash"])
+
+    def signed_observations(self, vault_id=None, *,
+                            before_seq=None, booked_at_or_before=None):
+        """(twap_end, price) of every recorded booking round
+        whose evaluation verified its signature under the
+        pinned keys (header: booked rounds and signed
+        rejections alike; forged or wrong-set rounds never
+        count). Optionally only one vault, only entries
+        before a seq (replay prefix), or only attempts
+        booked at or before a time."""
+        observations = []
+        for entry in self._entries:
+            if entry["kind"] != "booking":
+                continue
+            if vault_id is not None \
+                    and entry["vault_id"] != vault_id:
+                continue
+            if before_seq is not None \
+                    and entry["seq"] >= before_seq:
+                continue
+            if booked_at_or_before is not None \
+                    and entry["booked_at"] > booked_at_or_before:
+                continue
+            if entry["tier"] not in ("normal", "stress"):
+                continue
+            if any(f.startswith("signature")
+                   or f.startswith("threshold_tier")
+                   or "oracle_set_id does not match" in f
+                   for f in entry["failures"]):
+                continue
+            observation = round_observation(entry["round"])
+            if observation is not None:
+                observations.append(observation)
+        return observations
+
+    def derived_breaker_active(self, now, *, vault_id=None,
+                               candidate_round=None,
+                               before_seq=None):
+        """Breaker state at now derived from this ledger's
+        signed rounds (plus a candidate round being
+        presented, whose signature the booking evaluation
+        is about to judge -- a forged candidate can only
+        get itself rejected, never recorded as signed
+        evidence)."""
+        observations = self.signed_observations(
+            vault_id, before_seq=before_seq,
+            booked_at_or_before=None if before_seq is not None
+            else now)
+        candidate = round_observation(candidate_round)
+        if candidate is not None:
+            observations.append(candidate)
+        return derived_breaker_active(observations, now)
+
+    def preview(self, rnd, *, vault_id, purpose, stress_fired,
+                breaker_active, now):
+        """Booking failures without recording (audit P6 quote
+        validation: signature, tier, freshness, set, replay)."""
+        pin = self._pins.get(vault_id) if isinstance(vault_id, str) else None
+        if pin is None:
+            return (f"vault {vault_id!r} is not pinned",)
+        try:
+            rnd = _normalize_round(rnd)
+        except Exception as exc:
+            return (str(exc),)
+        return self._evaluate(rnd, vault_id=vault_id, pin=pin,
+                              purpose=purpose,
+                              stress_fired=stress_fired,
+                              breaker_active=breaker_active,
+                              now=now)[0]
 
     def _evaluate(self, rnd, *, vault_id, pin, purpose, stress_fired,
                   breaker_active, now):

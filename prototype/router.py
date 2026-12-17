@@ -258,6 +258,8 @@ _FIELDS = {"amm_swap": (_AMM_FIELDS, _AMM_FIELDS | _HOOK_FIELDS,
                              _BACKSTOP_FIELDS | _BREAKER_FIELDS,
                              _BACKSTOP_FIELDS | _HOOK_FIELDS
                              | {"breaker_active"})}
+_FIELDS["amm_swap"] += tuple(f | {"stress_fired"} for f in _FIELDS["amm_swap"][2:])
+_FIELDS["backstop_swap"] += tuple(f | {"stress_fired"} for f in _FIELDS["backstop_swap"][2:])
 
 
 class RouterError(Exception):
@@ -316,6 +318,14 @@ class BackstopQuote:
     leftover_sats: int
     net_out_cents: int
     stability: StabilityQuote | None = None
+
+    @property
+    def leftover_value_cents(self):
+        return self.leftover_sats * self.mint_price_cents // 100_000_000
+
+    @property
+    def effective_value_cents(self):
+        return self.net_out_cents + self.leftover_value_cents
 
 
 @dataclass(frozen=True)
@@ -387,8 +397,12 @@ def _price_cents(currency, rnd):
     so no round is burned on it)."""
     if not isinstance(rnd, dict):
         return None
-    price = rnd.get("btc_usd_twap_cents" if currency == "USD"
-                    else "btc_eur_derived_cents")
+    if currency not in ("USD", "EUR", "BRL"):
+        return None  # explicit map, no EUR fallback (SOL-12.4)
+    try:
+        price = engine._price_cents(currency, rnd, "mint")
+    except Exception:
+        return None
     return price if _is_int(price) and price > 0 else None
 
 
@@ -450,7 +464,8 @@ class Router:
     def quote(self, direction, amount_in_cents, *,
               input_vault_id, output_vault_id, redeem_round,
               mint_round, min_amount_out_cents=0, now=None,
-              rate_bps=None, breaker_active=False):
+              rate_bps=None, breaker_active=False,
+              stress_fired=False):
         """Price both routes, mutating and booking nothing.
         In hook mode now and rate_bps are required explicit
         inputs (the stability accrual point and rate); a
@@ -465,7 +480,8 @@ class Router:
                            mint_round=mint_round,
                            min_amount_out_cents=min_amount_out_cents,
                            now=now, rate_bps=rate_bps,
-                           breaker_active=breaker_active)
+                           breaker_active=breaker_active,
+                           stress_fired=stress_fired)
 
     def _require_hook_inputs(self, now, rate_bps):
         if self._stability_payable_fn is None:
@@ -490,6 +506,8 @@ class Router:
                input_vault_id, output_vault_id, redeem_round,
                mint_round, min_amount_out_cents, now=None,
                rate_bps=None, breaker_active=False,
+               stress_fired=False, validate_rounds=True,
+               legacy_objective=False,
                stability_payable_override=_NO_OVERRIDE):
         input_currency, output_currency = self._currencies(direction)
         if not _is_int(amount_in_cents) or amount_in_cents <= 0:
@@ -536,11 +554,15 @@ class Router:
                 input_currency, output_currency, amount_in_cents,
                 input_vault_id, output_vault_id, redeem_round,
                 mint_round, payable_fn=payable_fn, now=now,
-                rate_bps=rate_bps)
+                rate_bps=rate_bps, stress_fired=stress_fired,
+                breaker_active=breaker_active,
+                validate_rounds=validate_rounds)
         chosen, net = self._choose(
             amm_quote.net_out_cents if amm_quote else None,
             backstop.net_out_cents if backstop else None,
-            min_amount_out_cents)
+            min_amount_out_cents,
+            None if legacy_objective or not backstop
+            else backstop.effective_value_cents)
         return RouterQuote(
             direction=direction, input_currency=input_currency,
             output_currency=output_currency,
@@ -554,14 +576,17 @@ class Router:
             backstop_stability=stability)
 
     @staticmethod
-    def _choose(amm_net, backstop_net, min_amount_out_cents):
+    def _choose(amm_net, backstop_net, min_amount_out_cents,
+                backstop_effective=None):
         """Better net wins, tie to the AMM (header); a route
         below the caller's minimum is not a candidate."""
         amm_ok = amm_net is not None \
             and amm_net >= min_amount_out_cents
         backstop_ok = backstop_net is not None \
             and backstop_net >= min_amount_out_cents
-        if amm_ok and (not backstop_ok or amm_net >= backstop_net):
+        value = backstop_net if backstop_effective is None \
+            else backstop_effective
+        if amm_ok and (not backstop_ok or amm_net >= value):
             return ROUTE_AMM, amm_net
         if backstop_ok:
             return ROUTE_BACKSTOP, backstop_net
@@ -571,7 +596,9 @@ class Router:
                         amount_in_cents, input_vault_id,
                         output_vault_id, redeem_round, mint_round,
                         *, payable_fn=None, now=None,
-                        rate_bps=None):
+                        rate_bps=None, stress_fired=False,
+                        breaker_active=False,
+                        validate_rounds=True):
         """(BackstopQuote, None, stability) or (None, refusal,
         stability-or-None). Every refusal here is a
         pre-check: nothing is booked, so no round is burned
@@ -638,6 +665,22 @@ class Router:
                 "the same round is presented for both legs; a "
                 "round books once, so the redeem and mint legs "
                 "need distinct rounds")
+        if validate_rounds:
+            if not _is_int(now) or now < 0:
+                return refuse("backstop quote requires now to "
+                              "validate round freshness/tier/"
+                              "signature (audit P6)")
+            for leg, rnd, vid, purpose in (
+                    ("redeem", redeem_round, input_vault_id,
+                     "settlement"),
+                    ("mint", mint_round, output_vault_id, "mint")):
+                failures = self._engine.booking_ledger.preview(
+                    rnd, vault_id=vid, purpose=purpose,
+                    stress_fired=stress_fired,
+                    breaker_active=breaker_active, now=now)
+                if failures:
+                    return refuse(f"{leg} round would not book: "
+                                  + "; ".join(failures))
         redeem_price = _price_cents(input_currency, redeem_round)
         mint_price = _price_cents(output_currency, mint_round)
         if redeem_price is None or mint_price is None:
@@ -733,7 +776,8 @@ class Router:
             output_vault_id=output_vault_id,
             redeem_round=redeem_round, mint_round=mint_round,
             min_amount_out_cents=min_amount_out_cents, now=now,
-            rate_bps=rate_bps, breaker_active=breaker_active)
+            rate_bps=rate_bps, breaker_active=breaker_active,
+            stress_fired=stress_fired)
         if quoted.chosen_route is None:
             raise RouterError(
                 "no route can execute this swap: AMM "
@@ -751,7 +795,8 @@ class Router:
             return self._execute_amm(
                 quoted, redeem_round, mint_round,
                 bound_len, engine_len, now=now, rate_bps=rate_bps,
-                breaker_active=breaker_active)
+                breaker_active=breaker_active,
+                stress_fired=stress_fired)
         return self._execute_backstop(
             quoted, redeem_round, mint_round,
             stress_fired=stress_fired,
@@ -761,7 +806,7 @@ class Router:
 
     def _common_entry(self, quoted, redeem_round, mint_round,
                       bound_len, engine_len, *, now, rate_bps,
-                      breaker_active):
+                      breaker_active, stress_fired=False):
         entry = {
             "direction": quoted.direction,
             "amount_in_cents": quoted.amount_in_cents,
@@ -781,6 +826,7 @@ class Router:
             "bound_journal_len": bound_len,
             "engine_journal_len": engine_len,
             "breaker_active": breaker_active, "now": now,
+            "stress_fired": stress_fired,
             "net_out_cents": quoted.net_out_cents}
         if self._leg_fn is not None:
             stability = quoted.backstop_stability
@@ -797,11 +843,12 @@ class Router:
 
     def _execute_amm(self, quoted, redeem_round, mint_round,
                      bound_len, engine_len, *, now, rate_bps,
-                     breaker_active):
+                     breaker_active, stress_fired=False):
         body = self._common_entry(quoted, redeem_round, mint_round,
                                   bound_len, engine_len, now=now,
                                   rate_bps=rate_bps,
-                                  breaker_active=breaker_active)
+                                  breaker_active=breaker_active,
+                                  stress_fired=stress_fired)
         try:
             priced = self._bound.swap(
                 quoted.direction, quoted.amount_in_cents,
@@ -921,7 +968,8 @@ class Router:
         body = self._common_entry(quoted, redeem_round, mint_round,
                                   bound_len, engine_len, now=now,
                                   rate_bps=rate_bps,
-                                  breaker_active=breaker_active)
+                                  breaker_active=breaker_active,
+                                  stress_fired=stress_fired)
         entry = self._append({
             **body, "kind": "backstop_swap",
             "redeem_journal_seq": redeem.journal_seq,
@@ -1100,6 +1148,9 @@ class Router:
                 now=entry.get("now"),
                 rate_bps=entry["rate_bps"] if hook_mode else None,
                 breaker_active=breaker_active,
+                stress_fired=entry.get("stress_fired", False),
+                validate_rounds="stress_fired" in entry,
+                legacy_objective="stress_fired" not in entry,
                 stability_payable_override=
                 entry["stability_payable_sats"] if hook_mode
                 else _NO_OVERRIDE)
