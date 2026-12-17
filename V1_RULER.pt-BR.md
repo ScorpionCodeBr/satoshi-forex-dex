@@ -120,15 +120,15 @@ e ciclo mais longo rejeitados); essa ligação agora está fechada na B10 (emula
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
-| C1 | Fonte única da verdade + docs-sync | fechada | `spec/params.json`, docs-sync 91/91 |
+| C1 | Fonte única da verdade + docs-sync | fechada | `spec/params.json`, docs-sync 106/106 |
 | C2 | Paridade EN/PT-BR do whitepaper e correções de docs da auditoria | fechada | D1–D6, D8 corrigidos; D7 rotulado |
-| C3 | README de vitrine | fechada | vitrine EN/PT-BR, diagrama provado/emulação/limite, pesos reproduzíveis das Fases 0–5 = 40,8%, exageros removidos, docs-sync 91/91 |
+| C3 | README de vitrine | fechada | vitrine EN/PT-BR, diagrama provado/emulação/limite, pesos reproduzíveis das Fases 0–5 = 40,8%, exageros removidos, docs-sync 106/106 |
 | C4 | Manual/runbook como produto | parcial (resta só C6) | manual bilíngue como produto (`MANUAL.md`/`.pt-BR.md`: pré-requisitos exatos por trilha, trilhas do zero, diagrama de fluxo em texto marcado provado/emulação/limite, exemplo numérico real de regtest com quem paga cada taxa, erros comuns, o que cada prova prova e não prova, limites honestos) e runbook do operador agora bilíngue em paridade completa, todo comando/caminho documentado conferido contra a árvore e travado pelo docs-sync (paridade de seções, contagens PT, subcomandos e caminhos .py existem); defeitos reais de doc corrigidos (raízes de trabalho misturadas, comentário de CET sob `confirm-refund` com a linha de broadcast faltando, narrativa de contagens e faixa de DECISIONS obsoletas, README de regtest ainda dizendo que a Signet estava bloqueada, versão do desenho no README 0.3.0 vs 0.7.0). Restante exato, sozinho: C6 — ninguém ainda executou do zero seguindo só o manual, então C4 não fecha e nenhuma porcentagem se move |
-| C5 | `DECISIONS_PENDING` como lista curta aberta com gatilhos | fechada | lista curta aberta com gatilhos EN/PT-BR, narrativa longa arquivada com data, docs-sync 91/91 |
+| C5 | `DECISIONS_PENDING` como lista curta aberta com gatilhos | fechada | lista curta aberta com gatilhos EN/PT-BR, narrativa longa arquivada com data, docs-sync 106/106 |
 | C6 | Aceitação do zero (clone limpo, só o manual) | aberta | aceitação ainda pendente: suítes de integração existem; ainda sem execução em clone limpo só com o manual |
 | C7 | Clientes ocultos rigorosos (só o manual, técnico rigoroso, usuário apressado) com notas | aberta | sem evidência na árvore |
 | C8 | Passada adversarial final + conselhão de fechamento sobre esta régua | aberta | auditorias/conselhos anteriores existem; falta a passada pós-correções |
-| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8) 0.5.0 (A10/A14, validação da B9, portão do binário WP5) 0.6.0 (B9 fechada, registro da B10 + DECISIONS 32) e depois 0.7.0 (A13 fechada, baldes de coorte da A15 + DECISIONS 33, ligação da B10 + DECISIONS 34–35), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
+| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8) 0.5.0 (A10/A14, validação da B9, portão do binário WP5) 0.6.0 (B9 fechada, registro da B10 + DECISIONS 32) e depois 0.7.0 (A13 fechada, baldes de coorte da A15 + DECISIONS 33, ligação da B10 + DECISIONS 34–35) e depois 0.8.0 (A8 roll do driver em regtest fechada, B10 1.5x fechada em emulação, manual da C4 parcial), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
 
 ## Limites honestos pós-v1.0 (nunca travas, nunca "esperando")
 

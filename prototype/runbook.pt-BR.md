@@ -411,8 +411,8 @@ arquivo.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 verificações, 0 falhas (2026-12-17)
-(cd prototype && cargo test --offline)                # 116 funções #[test] em Rust contadas no código-fonte (2026-12-17); também constrói target/debug/wp5_setup
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1066 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
+(cd prototype && cargo test --offline)                # 131 funções #[test] em Rust contadas no código-fonte (2026-12-17); também constrói target/debug/wp5_setup
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1096 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
 python3 -m unittest discover -s prototype/oracle/tests # 483 testes contados a partir da raiz do repositório (2026-12-17)
 python3 -m unittest discover -s tests                  # 93 testes independentes de simulate/matemática do whitepaper (2026-12-17; os 14 defeitos isolados do simulate.py estão corrigidos e suas regressões passam em força total, fatia B9 fechada); omitido aqui até a passagem de correção de 2026-12-17
 ```

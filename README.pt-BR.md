@@ -14,7 +14,7 @@ Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) ·
 Desenho completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) ·
 Régua fechada da v1.0: [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md) ·
 Manual (comece aqui): [MANUAL.pt-BR.md](MANUAL.pt-BR.md) ·
-Versão do desenho **0.7.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
+Versão do desenho **0.8.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
 desenho, motor e simulações na régua fechada, NÃO um produto:
 adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
 mainnet só com decisão expressa nova do dono.
@@ -27,7 +27,7 @@ dois denominadores diferentes.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **30/37 fatias fechadas = 81%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **32/37 fatias fechadas = 86% (86,5%)** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -43,12 +43,13 @@ Decidido, e portanto sem "esperando o dono" em lugar nenhum:
 - **Conselhos econômicos (seções 21–22):** funding com joelho e teto (teto
   rígido de 12%, a cunhagem pausa em vez de a taxa subir sem limite), classe
   de cofre 1.5x, nenhuma tranche subordinada em BTC, taxa de divergência,
-  forwards com teto, fatia do oráculo desde a gênese. Muito disso está
-  codificado **desligado** e ainda não ligado — é a fatia parcial B10,
-  declarada abertamente: o registro de capacidade HP bonded e o
-  repasse com teto das taxas de mineração em cofres pequenos (seção
-  32) estão construídos; faltam ligação ao journal, spot assinado e
-  1.5x.
+  forwards com teto, fatia do oráculo desde a gênese. A fatia B10
+  ligou isso em emulação (2026-12-17): registro de capacidade HP
+  bonded, funding no journal, repasse com teto das taxas de
+  mineração, spot assinado com pausa de cunhagem e a classe 1.5x em
+  termos L1, grade CET e journal do engine — com limites nomeados na
+  régua (driver WP5 ainda só 2x, sem banda de coorte 1.5x nem gasto
+  em regtest, sem capital HP vivo).
 - Alvo e reserva de rollup, atraso do oráculo, parâmetros da pool, taxa de
   rolagem e ponto médio da PTAX: DECISIONS.md seções 1–20, indexadas em
   `spec/params.json`.
@@ -79,7 +80,7 @@ flowchart LR
     O2["Oráculo de limiar 5-de-7 / 6-de-7<br/>PROVADO em regtest: shares completaram<br/>os dois CETs; um processo, sem independência"] -.->|"rodada v2 assinada: produtor, engine e<br/>sessão de transporte prontos (emulação loopback)"| V
     V -->|"CET na faixa [0,5x, 2,0x]"| S["Liquidação em BTC<br/>usuário: valor de M, antes das taxas;<br/>provedor: o resto"]
     V -->|"oráculo silencioso"| R["Reembolso com timelock"]
-    V -->|"7 dias ou ±30%"| RO["Rolagem para cofre sucessor<br/>formas provadas; rolagem pelo driver<br/>e na Signet ainda abertas"]
+    V -->|"7 dias ou ±30%"| RO["Rolagem para cofre sucessor<br/>rolagens pelo driver e keeper<br/>provadas em regtest; Signet<br/>é observação datada"]
     V -.->|"só contabilidade"| E["Motor + seguro + rolagem automática<br/>EMULAÇÃO, um processo"]
     E -.-> A["AMM ligado ao oráculo + router<br/>EMULAÇÃO: cofres inteiros,<br/>sem pool, sem liquidez viva"]
     A -.-> F["SATX fungível / omnibus / cunhagem-resgate<br/>em rollup / mainnet<br/>LIMITE PÓS-v1.0, não construído"]
@@ -104,13 +105,15 @@ flowchart LR
    recebe o valor de face de volta".
 2. **Rolagens.** A cada 7 dias, ou antes a ±30%, o cofre deve rolar para um
    sucessor ao novo preço. As formas de rolagem e a aritmética exata de
-   aporte/saque estão construídas e testadas; a rolagem em regtest pelo
-   driver e o keeper on-chain são fatias abertas da v1.0; a
+   aporte/saque estão construídas e testadas, e tanto a rolagem em
+   regtest pelo driver (A8) quanto a do keeper on-chain (A13) estão
+   fechadas em regtest; a
    sobrevivência ao mercado de taxas (construtor CPFP simples, teto
    obrigatório, ensaio de congestionamento em regtest) está fechada,
    sem driver de auto-bump ao vivo. Rolagem precisa de
-   co-assinaturas; recusa ou timeout precisam cair para o reembolso, e
-   provar esse caminho faz parte da régua.
+   co-assinaturas; recusa ou timeout liquida o CET atestado sozinho
+   (nunca um reembolso que pagaria a parte que recusou), e o
+   reembolso pré-assinado só roda sob silêncio do oráculo.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
    um oráculo na Signet; shares FROST de limiar provadas em regtest num

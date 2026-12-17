@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.7.0 (2026-12-17).**
+**Versão atual do desenho: 0.8.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,48 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.8.0 — 2026-12-17
+
+Bump minor: duas fatias fechadas e o manual como produto dentro de
+uma fatia que segue parcial. Estado: 32/37 fatias da v1.0 fechadas
+(86%, 86,5%; A 14/15, B 13/13, C 5/9) ao lado de 40,8% da visão
+completa das Fases 0-5 (`V1_RULER.pt-BR.md`), sem mudança: o roll
+em regtest pelo driver fica dentro da entrega já parcial de roll
+manual da Fase 1 (critério on-chain: o roll datado em Signet de
+2026-12-22), e a classe 1.5x é termos/grade de biblioteca mais
+emulação de journal em um processo dentro da entrega de economia
+já parcial. Abertas exatamente: A15, C4 (resta só C6), C6, C7, C8.
+
+- **A8 fechada (regtest).** As próprias funções do driver, na ordem
+  do runbook, contra um nó regtest descartável (33 checagens):
+  setup, assinatura PSBT real de carteira, leituras de cadeia
+  vinculadas, aporte exato de 95.738 sats a -30% e saque de
+  50.782 sats a +30%, quem-paga exato a partir de prevouts
+  vinculados, grade reaberta liquidada e reembolso reaberto
+  confirmado (`prototype/regtest/DRIVER_ROLL.pt-BR.md`). Um nó
+  local, oráculo de teste, passos exatos, sem sessão MuSig2
+  interativa; o roll em Signet em 2026-12-22 é observação datada e
+  a falha reabre a A8.
+- **B10 fechada (emulação).** A classe 1.5x (HP 2C, total 3C, piso
+  P0/3) em termos L1/id de cofre em Rust, grade de 301 CETs por
+  cofre, conjuntos de oráculo, transações e lifecycle, journal do
+  engine, keepers e ligação econômica em Python; journals legados
+  carregam como 2x, adulteração falha no replay. A -60% o CET 1.5x
+  ainda paga 100,00% contra 82,00% de recuperação de gap a 2x.
+  Limites nomeados: driver WP5 ainda só 2x, banda de coorte da A15
+  recusa 1.5x pelo nome, sem gasto 1.5x em regtest, sem capital HP
+  vivo nem peg provados.
+- **C4 parcial, resta só C6.** Manual e runbook bilíngues como
+  produto, comandos documentados travados pelo docs-sync; ninguém
+  ainda executou do zero seguindo só o manual, então a C4 não
+  fecha.
+- Checagens de integração rodadas pelo integrador: Python
+  direcionado 45 + 190 OK, `cargo test --offline` completo 130 de
+  biblioteca + 1 de binário aprovados, docs-sync reexecutado limpo
+  após remediar as contagens (1096 em prototype/tests); sem
+  afirmar reexecução completa do Python pesado nem do ensaio em
+  regtest.
 
 ## 0.7.0 — 2026-12-17
 

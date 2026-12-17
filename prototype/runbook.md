@@ -412,7 +412,7 @@ file.
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
 (cd prototype && cargo test --offline)                # 131 Rust #[test] fns counted in source (2026-12-17); also builds target/debug/wp5_setup
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1089 tests counted from repo root (2026-12-17, binary gate included)
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1096 tests counted from repo root (2026-12-17, binary gate included)
 python3 -m unittest discover -s prototype/oracle/tests # 483 tests counted from repo root (2026-12-17)
 python3 -m unittest discover -s tests                  # 93 independent simulate/whitepaper-math tests (2026-12-17; the 14 isolated simulate.py defects are fixed and their regressions pass at full strength, slice B9 closed); omitted here until the 2026-12-17 correction pass
 ```

@@ -117,15 +117,15 @@ rejected); that wiring is now closed in B10 (emulation, limits above).
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
-| C1 | Single source of truth + docs-sync | closed | `spec/params.json`, docs-sync 91/91 |
+| C1 | Single source of truth + docs-sync | closed | `spec/params.json`, docs-sync 106/106 |
 | C2 | Whitepaper EN/PT-BR parity and audit doc fixes | closed | D1–D6, D8 fixed; D7 labelled |
-| C3 | Showcase README | closed | EN/PT-BR showcase, proven/emulation/limit flow diagram, reproducible Phase 0–5 weights = 40.8%, overclaims removed, docs-sync 91/91 |
+| C3 | Showcase README | closed | EN/PT-BR showcase, proven/emulation/limit flow diagram, reproducible Phase 0–5 weights = 40.8%, overclaims removed, docs-sync 106/106 |
 | C4 | Manual/runbook as product | partial (only C6 remains) | bilingual manual as product (`MANUAL.md`/`.pt-BR.md`: exact prerequisites per track, from-zero tracks, text flow diagram marked proven/emulation/limit, real regtest numeric example with who pays each fee, common errors, what each proof does and does not prove, honest limits) and the operator runbook now bilingual in full parity, every documented command/path checked against the tree and locked by docs-sync (section parity, PT counts, subcommands and .py paths exist); real doc defects fixed (mixed working roots, CET comment under `confirm-refund` with the broadcast line missing, stale count narrative and DECISIONS range, regtest README still saying Signet was blocked, README design version 0.3.0 vs 0.7.0). Exact remaining, alone: C6 — nobody has yet executed it from zero following only the manual, so C4 does not close and no percentage moves |
-| C5 | `DECISIONS_PENDING` as a short open list with triggers | closed | short open list with triggers EN/PT-BR, long narrative archived dated, docs-sync 91/91 |
+| C5 | `DECISIONS_PENDING` as a short open list with triggers | closed | short open list with triggers EN/PT-BR, long narrative archived dated, docs-sync 106/106 |
 | C6 | From-zero acceptance (clean clone, manual only) | open | acceptance still pending: integration suites exist; no clean-clone manual-only run yet |
 | C7 | Hidden rigorous clients (manual-only, rigorous technician, hurried user) with grades | open | no evidence in tree |
 | C8 | Final adversarial pass + closing council on this ruler | open | earlier audits/councils exist; post-fix pass missing |
-| C9 | Versioning + honest label | closed | design 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8), 0.5.0 (A10/A14, B9 validation, WP5 binary gate), 0.6.0 (B9 closed, B10 registry + DECISIONS 32), then 0.7.0 (A13 closed, A15 cohort buckets + DECISIONS 33, B10 wiring + DECISIONS 34–35), changelog EN/PT-BR with versioning rule and honest label |
+| C9 | Versioning + honest label | closed | design 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8), 0.5.0 (A10/A14, B9 validation, WP5 binary gate), 0.6.0 (B9 closed, B10 registry + DECISIONS 32), then 0.7.0 (A13 closed, A15 cohort buckets + DECISIONS 33, B10 wiring + DECISIONS 34–35), then 0.8.0 (A8 driver regtest roll closed, B10 1.5x closed in emulation, C4 manual partial), changelog EN/PT-BR with versioning rule and honest label |
 
 ## Honest post-v1.0 limits (never gates, never "waiting")
 

@@ -14,7 +14,7 @@ Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
 Manual (start here): [MANUAL.md](MANUAL.md) ·
-Design version **0.7.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
+Design version **0.8.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.
@@ -27,7 +27,7 @@ a coincidence of two different denominators.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **30/37 slices closed = 81%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **32/37 slices closed = 86% (86.5%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -42,11 +42,12 @@ Decided, and therefore not "waiting on the owner" anywhere:
 - **Economics councils (sections 21–22):** capped kinked funding (12% hard
   cap, mint pauses instead of the fee rising without bound), a 1.5x vault
   class, no BTC-denominated subordinated tranche, a divergence fee, capped
-  forwards, oracle fee slice from genesis. Much of this is coded **disabled**
-  and not yet wired in — that is partial slice B10, stated plainly:
-  the bonded HP capacity registry and the capped small-vault
-  mining-fee pass-through (section 32) are built, journal wiring,
-  signed spot and 1.5x remain.
+  forwards, oracle fee slice from genesis. Slice B10 wired it in
+  emulation (2026-12-17): bonded HP capacity registry, journaled
+  funding, capped mining-fee pass-through, signed spot with mint
+  pause, and the 1.5x class across L1 terms, CET grid and engine
+  journal — with named limits in the ruler (WP5 driver still 2x
+  only, no 1.5x cohort band or regtest spend, no live HP capital).
 - Rollup target and fallback, oracle lag, pool parameters, roll fee and
   PTAX midpoint: DECISIONS.md sections 1–20, indexed in `spec/params.json`.
 
@@ -77,7 +78,7 @@ flowchart LR
     O2["Threshold oracle 5-of-7 / 6-of-7<br/>PROVEN on regtest: shares completed<br/>both tier CETs; one process, no independence"] -.->|"signed v2 round: producer, engine and<br/>transport session built (loopback emulation)"| V
     V -->|"CET in range [0.5x, 2.0x]"| S["Settlement in BTC<br/>user: M worth, before fees;<br/>provider: the rest"]
     V -->|"oracle silent"| R["Timelocked refund"]
-    V -->|"7 days or ±30%"| RO["Roll into a successor vault<br/>shapes proven; driver-level<br/>and Signet roll still open"]
+    V -->|"7 days or ±30%"| RO["Roll into a successor vault<br/>driver and keeper rolls<br/>proven on regtest; Signet<br/>roll a dated observation"]
     V -.->|"accounting only"| E["Engine + insurance + auto-roll<br/>EMULATION, one process"]
     E -.-> A["Oracle-bound AMM + router<br/>EMULATION: whole vaults,<br/>no pool, no live liquidity"]
     A -.-> F["Fungible SATX / omnibus / rollup<br/>mint-redeem / mainnet<br/>POST-v1.0 LIMIT, not built"]
@@ -101,11 +102,14 @@ flowchart LR
    get face back".
 2. **Rolls.** Every 7 days, or early at ±30%, the vault is meant to roll
    into a successor at the new price. Roll shapes and exact top-up /
-   withdrawal arithmetic are built and tested; the driver-level regtest
-   roll and the on-chain keeper are open v1.0 slices; fee-market
+   withdrawal arithmetic are built and tested, and both the
+   driver-level regtest roll (A8) and the on-chain keeper roll
+   (A13) are closed on regtest; fee-market
    survival (plain CPFP builder, mandatory cap, regtest congestion
-   rehearsal) is closed, with no live auto-bump driver. A roll needs co-signatures; refusal or timeout must
-   fall back to refund, and proving that path is part of the ruler.
+   rehearsal) is closed, with no live auto-bump driver. A roll needs
+   co-signatures; refusal or timeout settles the attested CET alone
+   (never a refund that would pay the refusing party), and the
+   pre-signed refund runs only under oracle silence.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
    Signet; threshold FROST shares proven on regtest in one process, the

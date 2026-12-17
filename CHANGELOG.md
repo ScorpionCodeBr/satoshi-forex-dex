@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.7.0 (2026-12-17).**
+**Current design version: 0.8.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,45 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.8.0 — 2026-12-17
+
+Minor bump: two closed slices and the manual as product inside a
+slice that stays partial. State: 32/37 v1.0 slices closed (86%,
+86.5%; A 14/15, B 13/13, C 5/9) beside 40.8% of the full Phases
+0-5 vision (`V1_RULER.md`), unchanged: the driver-level regtest
+roll sits inside the already-partial Phase-1 manual-roll
+deliverable (on-chain criterion: the dated 2026-12-22 Signet
+roll), and the 1.5x class is library terms/grid plus one-process
+journal emulation inside the already-partial economics
+deliverable. Open exactly: A15, C4 (only C6 remains), C6, C7, C8.
+
+- **A8 closed (regtest).** The driver's own functions in runbook
+  order against a throwaway regtest node (33 checks): setup, real
+  wallet PSBT signing, bound chain reads, exact top-up 95,738
+  sats at -30% and withdrawal 50,782 sats at +30%, who-pays exact
+  from bound prevouts, reopened grid settled and reopened refund
+  confirmed (`prototype/regtest/DRIVER_ROLL.md`). One local node,
+  test oracle, exact steps, no interactive MuSig2 session; the
+  Signet roll on 2026-12-22 is a dated observation and failure
+  reopens A8.
+- **B10 closed (emulation).** The 1.5x class (HP 2C, total 3C,
+  floor P0/3) across Rust L1 terms/vault id, per-vault 301-CET
+  grid, oracle sets, transactions and the Python lifecycle,
+  engine journal, keepers and economics wiring; legacy journals
+  load as 2x, tampering fails replay. At -60% the 1.5x CET still
+  pays 100.00% vs 82.00% gap recovery at 2x. Limits named: WP5
+  driver still 2x only, A15 cohort band refuses 1.5x by name, no
+  1.5x regtest spend, no live HP capital or peg proved.
+- **C4 partial, only C6 remains.** Bilingual manual and runbook
+  as product, documented commands locked by docs-sync; nobody
+  has yet executed it from zero following only the manual, so C4
+  does not close.
+- Integration checks run by the integrator: targeted Python
+  45 + 190 OK, full `cargo test --offline` 130 lib + 1 bin
+  passed, docs-sync re-run clean after re-measuring counts
+  (1096 prototype/tests); no full heavy Python suite or regtest
+  rehearsal re-run claimed.
 
 ## 0.7.0 — 2026-12-17
 
