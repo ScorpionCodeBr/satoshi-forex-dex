@@ -2,6 +2,17 @@
 
 Design only. No code is deployed, no mainnet, no audit yet.
 
+> **Dated superseding note, 2026-12-17 (C7 finding).** The body below
+> is v0.3.0 text, two generations behind: no cohort buckets, no tail
+> CETs, no Tier-1 bilateral v1.0 scope as decided, and this file is
+> still English-only. What governs today is `V1_RULER.md` (35/37 =
+> 94.6% of v1.0 beside 40.8% of the full vision; C7/C8 open,
+> `GATES_C7_C8.md`), `DECISIONS.md` through section 38 and
+> `CHANGELOG.md` (design 0.10.0); where they disagree with this body,
+> they win. The rewrite is a named open C7 item — this note is not it,
+> and the body is deliberately not renumbered. NOT a product: adoption
+> zero, no live liquidity, real stability/peg unproven.
+
 ## Overview
 
 Three layers, same as Satoshi Dollar, plus a fourth: the Forex DEX.

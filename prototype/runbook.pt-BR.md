@@ -444,11 +444,11 @@ arquivo.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 verificações, 0 falhas (2026-12-17)
-(cd prototype && cargo test --offline)                # 138 funções #[test] em Rust contadas no código-fonte (2026-12-17); NÃO deixa target/debug/wp5_setup (C6)
+(cd prototype && cargo test --offline)                # 142 funções #[test] em Rust contadas no código-fonte (2026-12-17, depois das frentes de cauda; rode as suítes pesadas de coorte em release -- um setup de coorte em debug é cerca de 293 CPU-segundos contra 38,5 em release, DECISIONS 38); NÃO deixa target/debug/wp5_setup (C6)
 (cd prototype && cargo build --offline --bin wp5_setup)  # exigido pelo portão abaixo
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1115 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
-python3 -m unittest discover -s prototype/oracle/tests # 501 testes contados a partir da raiz do repositório (2026-12-17)
-python3 -m unittest discover -s tests                  # 93 testes independentes de simulate/matemática do whitepaper (2026-12-17; os 14 defeitos isolados do simulate.py estão corrigidos e suas regressões passam em força total, fatia B9 fechada); omitido aqui até a passagem de correção de 2026-12-17
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1128 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
+python3 -m unittest discover -s prototype/oracle/tests # 507 testes contados a partir da raiz do repositório (2026-12-17)
+python3 -m unittest discover -s tests                  # 98 testes da raiz (simulate/matemática do whitepaper independentes mais as regressões de superfície dos portões) (2026-12-17; os 14 defeitos isolados do simulate.py estão corrigidos e suas regressões passam em força total, fatia B9 fechada); omitido aqui até a passagem de correção de 2026-12-17
 ```
 
 A ordem importa. Os 24 testes de ida e volta de configuração/conclusão do WP5 precisam do

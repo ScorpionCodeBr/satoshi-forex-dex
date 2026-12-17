@@ -3808,7 +3808,13 @@ in funding. **Cohort tails do not exist yet**: cohort buckets
 still end at the band and fall to refund outside it; that is a
 separate front with its own design (aggregated tail buckets in
 the event, or another form), and no per-vault number above
-applies to a cohort vault. WP5 driver completion is not wired to
+applies to a cohort vault. *(Dated amendment, 2026-12-17, same
+day: that separate front then decided and implemented cohort
+tails in emulation -- section 38 below supersedes the preceding
+sentence. The original text stands as the record of this
+section's scope; no per-vault regtest number above becomes a
+cohort number, because no cohort tail CET has been spent in
+regtest.)* WP5 driver completion is not wired to
 tails (it burns the oracle nonce before the Rust cross-check;
 wiring needs that order reversed), the router backstop still
 refuses out-of-band quotes (journal-pinned; admitting 302 needs
@@ -3820,3 +3826,73 @@ wrong-outcome reveals refused by consensus); threshold-tier
 tails are library-tested, not yet rehearsed on chain. Early
 (unilateral, pre-maturity) settlement in the threshold path is
 unchanged by this section.
+
+## 38. Cohort tails: full-table enumeration, 5,501 buckets a tier (C8 adversarial)
+
+Decided by the internal council and implemented in emulation
+2026-12-17, the cohort half of the C8 finding section 37 closed
+per vault. Full record, criteria fixed before counting, measured
+unit costs, every option counted and the reasons each was
+rejected: `docs/cohort-tail-council.md` (Portuguese pair
+alongside). This section is the numbered summary, not a second
+derivation. Offline and labelled emulation only; no real funds,
+mainnet, token or live oracle.
+
+**Defect.** A cohort vault pre-signed only its band (USD
+prototypes, US$ 100 at 90,000: 2x buckets 3072..3349, 1.5x
+2990..3349). One bucket under the 2x floor completed nothing, so
+the refund paid the user 111,111 of 222,222 sats where the floor
+bucket paid 221,194; an edge print was worth a bribe of the whole
+counterparty share, 50.0% of the 2x vault and 66.7% at 1.5x.
+
+**Decision.** Every cohort vault signs all 5,501 buckets a tier
+(0..5500): the band at its representatives exactly as before,
+below the floor the whole total to the user, above the cap the
+cap split (55,556/166,666 sats on the 2x prototype, 55,556/277,777
+at 1.5x) -- the same clamp as section 37, so one crash never
+settles two ways. The attested bucket is clamped to the pinned
+table and the message layer refuses a bucket past it. It was the
+only complete shape with no new trust, liveness or reconciliation
+surface: one nonce, one reveal, announcement format untouched, no
+reference price a cohort can refuse in a volatile week; privacy
+improves, because every vault of every class and entry signs,
+stores and sends the same count and byte sizes. Extended band was
+rejected outright (the same cliff in sats, moved); window plus
+aggregated tails refuses entry exactly when volatile; digit
+decomposition multiplies nonce ceremonies and liveness by 13;
+the coarse second event is the pre-designed successor, at the
+pre-registered reopening trigger in the council record.
+
+**Price, measured, not hidden.** About 38.5 CPU-seconds of
+pre-signing a vault in release, both parties and aggregation
+included (roughly half a party), 759,340 bytes stored, about
+1.08 MB a party on the wire -- roughly 8-19 times the
+alternatives; a provider with 10,000 cohort vaults signs about 53
+CPU-hours a week and stores 7.6 GB. A cheap phone was not
+measured: no physical hardware exists in this project, so phone
+time is an unmeasured limit. Debug setups cost about 293
+CPU-seconds each against 38.5 in release, so cohort-heavy suites
+belong in release. Exactly one CET ever confirms, so network fees
+do not differ by shape; each party pays its own CPU, storage and
+wire.
+
+**Implemented and proved in emulation.** Python and Rust
+whole-table plans with the band pinned at its indices, clamped
+attestation, a verifier that refuses a band-only plan by name,
+gates and messages whole-table, a transaction-layer test
+completing a below-floor bucket (single output, total minus fee)
+and a cap-tail bucket from the reveal alone while a neighbouring
+reveal still refuses, and a regression that failed on the old
+code: every bucket settles and conserves, clamps exact, no
+one-bucket jump reaches 1% of the total.
+
+**Honest limits.** No cohort tail CET was spent in regtest: the
+rehearsal derives the whole-table plan independently and still
+spends band and cushion rows, so a cohort tail spend is a named
+open C8 item (`GATES_C7_C8.md`), not evidence claimed here. Early
+roll at +/-30% stays cooperative only on the cohort (and
+threshold) path; what closed is that refusal plus a crash now
+settles at the clamp at maturity instead of the refund. The
+insurance fund, protocol fees and the cap still have no L1
+carrier between bilateral strangers; adoption, live liquidity and
+real peg stability remain post-v1.0 limits.

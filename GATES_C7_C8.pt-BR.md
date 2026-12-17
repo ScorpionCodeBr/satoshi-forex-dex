@@ -1,0 +1,237 @@
+# Portões C7 e C8 — clientes ocultos e passada adversarial final (2026-12-17)
+
+[English](GATES_C7_C8.md)
+
+**Veredito: nenhum dos dois portões fecha nesta rodada. 35/37 fatias da
+v1.0 = 94,6%, ao lado de 40,8% da visão completa das Fases 0–5
+(`V1_RULER.pt-BR.md`). Desenho, motor e simulações, NÃO um produto —
+adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
+mainnet só com decisão expressa nova do dono.** A passada adversarial
+achou um defeito crítico reproduzido exatamente no cenário que o
+projeto inteiro diz temer; as caudas que ela exigiu foram construídas
+no mesmo dia (DECISIONS 37–38), e os restos abaixo são a razão de os
+portões ainda não fecharem. Rebaixá-los a limites pós-v1.0 para fechar
+100% seria o 100% falso que a régua proíbe.
+
+Por que as réguas não se mexeram: as caudas que faltavam eram um
+defeito dentro de fatias já fechadas e do portão C8, não uma fatia nova
+da v1.0, então construí-las não fecha fatia nenhuma (35/37 = 94,6%
+fica); e são correção dentro de entregas do roadmap já parciais (limiar,
+economia), sem operadores independentes, rede viva, liquidez ou gap
+real, então a visão completa fica em 40,8%.
+
+As frentes de clientes e adversarial rodaram em cópias limpas de
+`c65e835`; as frentes de cauda e esta integração vieram por cima dele.
+Só offline, regtest e emulação rotulada; sem dinheiro real, mainnet,
+implantação ou token.
+
+## 1. C8 adversarial — crítico achado, caudas construídas, portão aberto
+
+### Crítico, como reproduzido: a liquidação fora da banda não existia no L1
+
+Não existia CET de cauda em caminho nenhum (por cofre, limiar, coorte).
+Além da banda, a única saída era o reembolso com timelock, o colateral
+de cada lado de volta. No exemplo do próprio README (face US$ 10.000,
+`P0` US$ 90.000, 11.111.111 sats por lado): a −50,0% o CET do piso
+pagava 100% da face, a **−50,1% não havia CET** e o reembolso pagava
+**49,9% da face** — cerca de 50 pontos por um print de 0,1%, e um
+incentivo direto a suborno no piso. A −60% o reembolso no L1 era
+**US$ 4.000 (40%)** enquanto o README imprimia o modelo pretendido com
+clamp, US$ 8.000; a 1.5x a −70% reembolsava 30% antes de qualquer fundo
+de livro-razão; a +100,1% o reembolso entregava ao usuário BTC valendo
+200,1% da face e o provedor perdia o upside que tinha comprado. Os
+baldes de coorte terminavam nas mesmas bordas. Era sabido nas
+profundezas (DECISIONS 30 e 33 chamam o clamp de modelo, não prova de
+liquidação) e tinha sumido da superfície — nenhum item pendente, limites
+da régua em silêncio, README imprimindo o número pretendido como recibo.
+
+### O que foi construído depois (2026-12-17)
+
+- **Caudas por cofre (DECISIONS 37).** Dois desfechos anunciados a mais,
+  **303 CETs por tier** nos caminhos de oráculo único e dos dois tiers
+  de limiar: o passo 301 abaixo do piso paga o cofre inteiro ao
+  usuário, o passo 302 acima do teto paga exatamente o split do teto;
+  sentinelas, nunca preços; anúncios pré-caudas falham fechados;
+  conservação nos 303 desfechos, nas duas classes. A −60% paga agora
+  22.222.222 sats = US$ 8.000 = 80% da face antes de fundo/taxas, a
+  −50,1% 99,80%, contínuo nas duas bordas. **Confirmado em regtest,
+  oráculo único 2x USD, 19/19 checagens**
+  (`prototype/regtest/rehearse_tail_cets.py`): no cofre protótipo de
+  US$ 100 a 301 confirmou como uma saída de 222.022 sats depois da taxa
+  de 200 sats, a 302 como 55.556 / 166.466, e o próprio consenso
+  recusou o segredo do piso/teto na cauda. Caudas de limiar são só
+  testadas em biblioteca.
+- **Caudas de coorte (DECISIONS 38, `docs/cohort-tail-council.pt-BR.md`).**
+  Conselho com critérios fixados antes de contar e todas as formas
+  contadas escolheu a **enumeração completa, 5.501 baldes por tier**, o
+  mesmo clamp, um nonce e uma revelação, contagens e tamanhos em bytes
+  idênticos para todo cofre. Implementada em Python e Rust **em
+  emulação**; a regressão do penhasco falhava no código velho e passa
+  agora (todo balde liquida e conserva, nenhum salto de um balde chega
+  a 1% do total, planos só-de-banda recusam pelo nome). O preço medido é
+  real: cerca de 38,5 CPU-segundos de pré-assinatura por cofre em
+  release, 759.340 bytes guardados, cerca de 293 CPU-segundos em debug
+  por setup completo — suítes de coorte pertencem ao release. **Nenhum
+  CET de cauda de coorte foi gasto em regtest.**
+
+### Restos do C8, exatamente
+
+1. **Nenhum gasto de cauda de coorte em regtest**, e **caudas de limiar
+   não ensaiadas em cadeia** (só biblioteca).
+2. **Não existe liquidação antecipada unilateral nos caminhos de limiar
+   e de coorte.** Os CETs de tier têm `lock_time = maturidade`
+   (estresse) ou +3.600 s (normal), então a rolagem antecipada de ±30% é
+   só cooperativa: recusa mais nova queda agora liquida no clamp da
+   cauda na maturidade, em vez do reembolso, mas nada pode ser travado
+   antes. Só o caminho de oráculo único liquida o CET atestado sozinho.
+3. **O fundo de seguro, as taxas de protocolo e o teto não têm portador
+   no L1** entre dois estranhos bilaterais (DECISIONS 35: números de
+   livro-razão; nenhuma saída de CET coleta taxa de protocolo em
+   cadeia). Quem guarda o BTC do fundo, paga o saque ou impõe o teto
+   não está construído.
+4. **O desvio da grade passa do dedutível do fundo.** Varrido a cada
+   US$ 1, o pior desvio é **50,4 pb no 2x e 83,0 pb na 1.5x**, não os
+   40/79 pb de uma varredura de 10 em 10 pb (correção datada na régua);
+   o dedutível de 50 pb do fundo, descrito como absorvendo o ruído da
+   grade de CETs, não absorve 83,0 pb. A questão do dedutível está por
+   decidir.
+5. **Buracos de ligação nomeados na DECISIONS 37:** a conclusão do
+   driver WP5 não está ligada às caudas (ela queima o nonce do oráculo
+   antes do cross-check em Rust; a ordem tem de inverter); a retaguarda
+   do router ainda recusa cotações fora da banda (admitir a 302 exige
+   decisão de cotação versionada); o `settle()` do lifecycle registra a
+   linha de taxa de resgate na 301 onde o caminho de gap do engine não
+   cobra nenhuma.
+6. **Graça mínima no construtor do reembolso:** a biblioteca crua aceita
+   locktime um segundo depois da maturidade no caminho de oráculo único
+   (os drivers fixam 86.400 s); uma graça mínima no construtor, com os
+   próprios testes, está aberta.
+7. **Atraso do catálogo da auditoria:** `ADVERSARIAL_AUDIT_2026-12-17.md`
+   ainda lista fatias fechadas como abertas contra a própria regra de
+   atualização; o viés do DKG Joint-Feldman e o Noise_XX revisado seguem
+   limites reais. O tempo-ao-fundo da B8 também inclui receita de troca
+   de uma pool que o Tier 1 não tem (cenário declarado, agora dito na
+   régua).
+8. **O conselhão de fechamento sobre esta régua não foi realizado.** O C8
+   é a passada adversarial mais esse conselhão; passada sozinha não o
+   fecha.
+
+### Ataques que falharam (solidez, com evidência)
+
+Conservação nos 301 passos da grade, 2x e 1.5x, sem exceção (e agora
+nos 303 desfechos e nos 5.501 baldes de coorte); o quem-paga não é
+provedor-lucrando-por-construção — o contrário, o provedor perde
+161 pb/ano em preço parado nos termos declarados, pagador nomeado por
+linha; a janela de 3.600 s do oráculo 6-de-7 é real no código e o limite
+dela declarado com precisão; rolagem de coorte recusada pelo nome; pausa
+classe-B, escada de tetos, 1.5x, ligação econômica, keeper: 84 testes
+direcionados OK, AMM 18 OK (sem exaustão própria de invariantes da AMM —
+limite declarado da passada); contagens exatas por coleta em `c65e835`;
+nenhum "100%" de progresso fora do rótulo obrigatório. O defeito era a
+cauda, não o miolo.
+
+## 2. C7 clientes ocultos rigorosos — executado em parte, portão aberto
+
+Notas como entregues: **técnico rigoroso 7,5/10, usuário apressado
+6/10.** A frente só-manual deixou saídas de corrida, mas **nenhum
+relatório com nota chegou à integração, então nenhuma nota de só-manual
+é reivindicada aqui** — inventar uma seria exatamente o que os clientes
+existem para pegar; esse relatório é ele próprio um resto do C7.
+
+O que eles verificaram em `c65e835`: toda contagem declarada exata
+(1.115 do protótipo com o portão do binário WP5 e zero pulados, rodados
+por inteiro pelo técnico, Rust 137 de biblioteca + 1 de binário, raiz
+93, docs-sync 114, auditoria de moedas 167, `simulate.py` byte a byte
+idêntico entre sementes de hash); números econômicos reproduzem ao ponto
+base; disciplina de inteiros real; 0 links quebrados; sem segredos,
+dados pessoais ou lixo rastreado. As medições do apressado: primeiro
+comando a 84,3% do README, 677 linhas de saída sem veredito, e
+"Guaranteed" impresso para um forward com teto.
+
+Corrigido e reverificado nesta rodada:
+
+- `simulate.py`: sem "Guaranteed" para o forward com teto (valor do
+  strike dentro da banda, NOT guaranteed, o pagamento tem teto além
+  dela); faixa de laboratório primeiro, veredito `OK:` por último;
+  `--help` é ajuda de verdade e argumento desconhecido sai com erro;
+  toda linha de economia da AMM diz modelo, sem AMM/liquidez vivas;
+  régua USD/EUR/BRL nomeada, o resto rotulado desenho de moedas
+  posteriores. Travado por `tests/test_gate_surface_claims.py`.
+- README EN/PT-BR: quickstart logo depois do parágrafo do laboratório,
+  frase velha das duas réguas e contradição da 1.5x fora, a cauda
+  contada nas duas metades (penhasco histórico e caudas construídas com
+  a fronteira de evidência delas), rolagem por caminho, 94,6% sem 95%
+  arredondado para cima.
+- **Nota datada de superação** no topo do whitepaper (EN/PT-BR) e da
+  arquitetura: o corpo é texto v0.3.0, quem manda é a régua e a
+  DECISIONS. Nota não é a reescrita.
+- Versões alinhadas (seção 4) e contagens remedidas (seção 3); gargalos
+  da régua, limites da B10 e desvio da grade corrigidos.
+
+### Restos do C7, exatamente
+
+1. **Sem CI hospedada, e sem corrida completa registrada na cabeça
+   nova.** A corrida completa do oráculo, **501/501, foi na cabeça
+   pré-caudas `c65e835`** (2026-12-17, comando documentado, 0 falhas, 0
+   pulados) — evidência real daquela árvore, não prova desta. Na árvore
+   mesclada as contagens são 1.128 do protótipo / 507 do oráculo / 142
+   `#[test]` em Rust / 98 da raiz, remedidas por coleta, e as suítes
+   completas 1.128/507 e os ensaios em regtest **não** foram reexecutados
+   por inteiro na cabeça nova. Rust completo em release na integração:
+   141 da lib + 1 do bin passaram, 0 falhas (`cargo test --offline --release` completo na árvore integrada; a primeira corrida completa pegou uma asserção de coorte velha -- balde 3071 esperado ausente, agora a cauda limitada -- corrigida para afirmar a divisão exata da cauda e a recusa além da tabela fixada, e a suíte completa reexecutada verde).
+2. **Reescrita do whitepaper/arquitetura** (corpo v0.3.0, zero baldes de
+   coorte, sem caudas) — nota datada posta, reescrita aberta.
+3. **O relatório com nota do cliente só-manual** (acima), e o próprio
+   manual: ele quase não cobre a coorte e não cobre as caudas;
+   `prototype/README.md` continua datado de 2026-12-10 na substância
+   (bloqueio de faucet, contagens e layout velhos). Nenhum dos dois foi
+   corrigido aqui.
+4. Aberto nomeado, não corrigido aqui: um registro dedicado com saída do
+   26/26 de regtest da A15; nomes reais de empresas/locais que restam em
+   documentos públicos velhos e no código de feed, contra a convenção do
+   autor (nomes não reproduzidos aqui; a varredura é item próprio); o
+   docs-sync ainda não checa string de versão nenhuma; `tx.rs` com 13.807
+   linhas antes das caudas; oito documentos da raiz só em inglês,
+   incluindo `DECISIONS.md` e `ARCHITECTURE.md`; sem pin de
+   `rust-toolchain`; custo de verificação (dezenas de minutos, setups de
+   coorte em debug de cerca de 293 CPU-segundos cada, sem paralelismo nem
+   CI); densidade de siglas na primeira tela do README.
+
+## 3. Testes rodados e não rodados, exatamente
+
+Em `c65e835`, pelas frentes: protótipo 1.115 OK por inteiro (zero
+pulados, portão WP5 ligado), Rust 137+1 OK, raiz 93 OK, docs-sync
+114/114, auditoria de moedas 167, módulos de coorte do oráculo 33 OK,
+**oráculo completo 501/501 OK** (cabeça pré-caudas, seção 2),
+direcionados adversariais 84+16+18 OK. Frentes de cauda: caudas por
+cofre em regtest 19/19, regressão do penhasco de coorte e testes de
+cauda da camada de transações em emulação. Na integração, na árvore
+mesclada: contagens remedidas por coleta (1.128 / 507 / 142 Rust / 98 da
+raiz), raiz 98 OK, direcionados de cauda/lifecycle/engine 76 OK, Python
+de coorte 26 OK, docs-sync e os testes de superfície dos portões
+reexecutados depois da passada de documentação; Rust completo em
+release: 141 da lib + 1 do bin passaram, 0 falhas (`cargo test --offline --release` completo na árvore integrada; a primeira corrida completa pegou uma asserção de coorte velha -- balde 3071 esperado ausente, agora a cauda limitada -- corrigida para afirmar a divisão exata da cauda e a recusa além da tabela fixada, e a suíte completa reexecutada verde).
+
+**Não rodado, nomeado:** as suítes completas de 1.128 do protótipo e 507
+do oráculo na cabeça nova, os ensaios em regtest reexecutados na cabeça
+nova (o ensaio de cauda 19/19 é da frente de cauda, na árvore dela),
+qualquer gasto de cauda de coorte em regtest, Signet qualquer coisa. A
+rolagem WP6 na Signet, com vencimento em 2026-12-22, é uma observação
+datada, não um resultado.
+
+## 4. Versão
+
+**0.10.0, um minor** pela regra registrada: nenhuma fatia fechou, mas o
+desenho mudou por decisão — desfechos de cauda por cofre (DECISIONS 37)
+e enumeração de coorte da tabela inteira (DECISIONS 38) são um desenho
+de liquidação diferente do 0.9.0, então um número de patch o
+subestimaria. A crate Rust vai de 0.4.0 para 0.10.0 porque a própria
+entrada 0.4.0 do changelog declarou que a versão da crate segue a versão
+do desenho e depois perdeu cinco bumps. O corpo do whitepaper/arquitetura
+continua rotulado texto v0.3.0 sob a nota datada de superação até a
+reescrita — renumerar um corpo não reescrito seria a mentira que os
+clientes apontaram.
+
+Desenho, motor e simulações na régua fechada de `V1_RULER.pt-BR.md`,
+**NÃO um produto** — adoção zero, sem liquidez viva, estabilidade/peg
+reais não provados, mainnet só com decisão expressa nova do dono.

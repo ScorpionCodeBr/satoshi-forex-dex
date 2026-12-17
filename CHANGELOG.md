@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.9.0 (2026-12-17).**
+**Current design version: 0.10.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,53 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.10.0 — 2026-12-17
+
+Minor bump: a decided design change, no slice closed. State: 35/37
+v1.0 slices closed (94.6%; A 15/15, B 13/13, C 7/9) beside 40.8% of
+the full Phases 0-5 vision, both unchanged — the missing tails were a
+defect inside already-closed slices and the C8 gate, not a new slice,
+and correctness inside already-partial roadmap deliverables
+(`GATES_C7_C8.md`). Open exactly: C7 and C8, remainders named there.
+Not 100%, not a product.
+
+- **C8 adversarial pass executed; critical reproduced.** No
+  out-of-band L1 settlement existed in any path: 49.9% of face by
+  refund at -50.1% against 100% at -50.0%, US$ 4,000 (40%) at -60%
+  where the README printed the intended US$ 8,000, 200.1% to the user
+  at +100.1%. Grid deviation corrected to 50.4 bp (2x) / 83.0 bp
+  (1.5x) against the fund's 50 bp deductible.
+- **Per-vault tail CETs built (DECISIONS 37).** 303 CETs a tier, step
+  301 whole vault to the user below the floor, step 302 the cap split
+  above the cap, single-oracle and threshold; regtest-confirmed
+  single-oracle 19/19 (222,022-sat single output; 55,556/166,466;
+  consensus refused the wrong secret), threshold library-tested only.
+  Limits: WP5 completion not wired to tails, router backstop refuses
+  out-of-band quotes, lifecycle-vs-engine fee gap on 301, early roll
+  cooperative only on threshold/cohort, fund without an L1 carrier.
+- **Cohort tails decided and built in emulation (DECISIONS 38,
+  `docs/cohort-tail-council.md`).** Full enumeration, 5,501 buckets a
+  tier, same clamp, cliff regression passing; about 38.5 CPU-seconds
+  a vault in release, 759,340 bytes, about 293 debug CPU-seconds a
+  setup. **No cohort tail CET spent in regtest** — named C8 remainder.
+- **C7 hidden clients, in part.** Rigorous technician 7.5/10, hurried
+  user 6/10; no graded manual-only report reached integration, so no
+  grade is claimed. `simulate.py` no longer prints "Guaranteed" for
+  the capped forward, banner/verdict/`--help` fixed and
+  regression-locked; README quickstart and truthful tail surface
+  EN/PT-BR; dated superseding note on the v0.3.0 whitepaper and
+  architecture (rewrite still open). Oracle complete 501/501 was on
+  the pre-tail head `c65e835`, not this tree; no hosted CI, no complete
+  run on the new head.
+- Counts re-measured by collection on the merged tree: 1,128
+  prototype, 507 oracle, 142 Rust `#[test]`, 98 root. Run at
+  integration: root 98 OK, targeted tail/lifecycle/engine 76 OK,
+  cohort Python 26 OK, docs-sync and gate-surface tests after the
+  documentation pass; Rust full release: 141 lib + 1 bin passed, 0 failed (full `cargo test --offline --release` on the merged tree; the first full run caught one stale cohort assertion -- bucket 3071 expected absent, now the clamped tail -- corrected to assert the exact tail split and refusal past the pinned table, then the full suite re-run green). Not run
+  complete on the new head: the 1,128/507 suites and the regtest
+  rehearsals. Rust crate 0.4.0 to 0.10.0 (the 0.4.0 entry declared the
+  crate follows the design version; five bumps had been missed).
 
 ## 0.9.0 — 2026-12-17
 

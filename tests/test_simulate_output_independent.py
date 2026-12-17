@@ -262,7 +262,7 @@ class Output(unittest.TestCase):
 
         h, s = self.sec("Forward hedge")
         g = 100000 * eur_usd * usd_brl
-        for pat, exp in [(r"Guaranteed: R\$ ([\d,]+\.\d+)", g),
+        for pat, exp in [(r"NOT guaranteed; beyond the band the payoff caps\): R\$ ([\d,]+\.\d+)", g),
                          (r"is 6.20: unhedged R\$ ([\d,]+\.\d+)", 620000),
                          (r"is 5.40: unhedged R\$ ([\d,]+\.\d+)", 540000)]:
             check(self, h, re.search(pat, s)[1], exp)
@@ -544,7 +544,7 @@ class Output(unittest.TestCase):
                                      r"([\d,]+\.\d+)", s)[1], vault)
             bank = num(re.search(r"Bank \(.*?\): net (?:R\$ )?([\d,]+\.\d+)",
                                  s)[1])
-            m = re.search(r"Saving, AMM vs bank: (?:US\$ [\d.]+ \| )?"
+            m = re.search(r"Saving, AMM vs bank \(model, no live AMM/liquidity\): (?:US\$ [\d.]+ \| )?"
                           r"\+?(?:R\$ )?([\d,]+\.\d+)", s)
             check(self, h, m[1], float(amm) - bank, extra_tol=0.01)
             # EUR cross swap

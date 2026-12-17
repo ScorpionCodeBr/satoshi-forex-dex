@@ -2153,7 +2153,13 @@ mod tests {
                 .to_string();
             assert!(err.contains("does not match"), "{err}");
         }
-        assert!(loaded.cet(OracleTier::Stress, 3071).is_none());
+        // Full enumeration (DECISIONS 38): bucket 3071, one under
+        // the 2x floor, now exists as the clamped tail (whole vault
+        // to the user); only buckets past the pinned table refuse.
+        let tail = loaded.cet(OracleTier::Stress, 3071).unwrap();
+        assert_eq!(tail.cet.hp_sats, 0);
+        assert_eq!(tail.cet.user_sats, 222_222);
+        assert!(loaded.cet(OracleTier::Stress, 5_501).is_none());
         assert!(verify_completed_cohort_cet(
             &done,
             &set,

@@ -9,12 +9,22 @@ engine and market. Adoption is zero, there is no live liquidity, no token,
 no mainnet deployment, no independent audit, and no real funds. Do not send
 funds to any address claiming to be SATX.
 
+**Run it in 30 seconds** (Python 3, standard library only, POSIX shell,
+offline; reference environment Python 3.12.3 on Linux — native Windows
+is not claimed as tested). From the repository root:
+
+```bash
+git clone https://github.com/ScorpionCodeBr/satoshi-forex-dex.git sfd
+cd sfd
+python3 simulate.py   # laboratory emulation; ends with an OK verdict
+```
+
 Portuguese: [README.pt-BR.md](README.pt-BR.md) ·
 Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
 Manual (start here): [MANUAL.md](MANUAL.md) ·
-Design version **0.9.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
+Design version **0.10.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.
@@ -22,12 +32,12 @@ mainnet only on the owner's new express decision.
 ## Status, on two rulers (2026-12-17)
 
 Both numbers are always reported together, so closing the v1.0 scope can
-never look like a jump in progress. That they land near each other today is
-a coincidence of two different denominators.
+never look like a jump in progress. The distance between them is the
+point: a nearly closed laboratory ruler beside a much larger vision.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **35/37 slices closed = 95% (94.6%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **35/37 slices closed = 94.6%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -47,7 +57,9 @@ Decided, and therefore not "waiting on the owner" anywhere:
   funding, capped mining-fee pass-through, signed spot with mint
   pause, and the 1.5x class across L1 terms, CET grid and engine
   journal — with named limits in the ruler (WP5 driver still 2x
-  only, no 1.5x cohort band or regtest spend, no live HP capital).
+  only, no live HP capital). A15 then built the 1.5x cohort band
+  [P0/3, 2.0x] and confirmed a 1.5x cohort bucket on regtest
+  (26/26 checks, emulation limits in the ruler).
 - Rollup target and fallback, oracle lag, pool parameters, roll fee and
   PTAX midpoint: DECISIONS.md sections 1–20, indexed in `spec/params.json`.
 
@@ -72,7 +84,7 @@ or that seven independent operators exist. The WP6 Signet roll maturing
 
 ```mermaid
 flowchart LR
-    U["User<br/>(own key)"] -->|"locks M/P0 BTC"| V["Bilateral Taproot DLC vault<br/>301 CETs + timelocked refund<br/>PROVEN: regtest + Signet USD/EUR"]
+    U["User<br/>(own key)"] -->|"locks M/P0 BTC"| V["Bilateral Taproot DLC vault<br/>303 CETs (grid + 2 tails) + timelocked refund<br/>PROVEN: regtest (tails single-oracle); Signet USD/EUR pre-tail"]
     H["Hedge provider<br/>(own key)"] -->|"locks M/P0 BTC"| V
     O1["Single oracle, TWAP<br/>PROVEN on Signet"] -->|"attestation"| V
     O2["Threshold oracle 5-of-7 / 6-of-7<br/>PROVEN on regtest: shares completed<br/>both tier CETs; one process, no independence"] -.->|"signed v2 round: producer, engine and<br/>transport session built (loopback emulation)"| V
@@ -98,8 +110,17 @@ flowchart LR
    BTC exposure. **Below 0.5x there is not enough BTC in the vault to pay
    face** — the shortfall is real, the insurance fund is finite (a 5% fund
    covers a 2x gap only to about −51.5%), and beyond it the design states a
-   pro-rata haircut. No sentence in this repo should be read as "you always
-   get face back".
+   pro-rata haircut **in the ledger model**. Out of band, the per-vault
+   L1 tail now exists (DECISIONS 37, 2026-12-17): two more announced
+   outcomes, **303 CETs a tier** — below the floor the whole vault to
+   the user, above the cap the cap split — regtest-confirmed on the
+   single-oracle path, library-tested on the threshold path. Cohort
+   vaults sign the whole table, **5,501 buckets a tier** (DECISIONS
+   38), in emulation **without a cohort tail spend in regtest yet**.
+   The refund is again the exit for oracle silence only; what no tail
+   creates is collateral, and the fund still has no L1 carrier
+   (`GATES_C7_C8.md`). No
+   sentence in this repo should be read as "you always get face back".
 2. **Rolls.** Every 7 days, or early at ±30%, the vault is meant to roll
    into a successor at the new price. Roll shapes and exact top-up /
    withdrawal arithmetic are built and tested, and both the
@@ -107,9 +128,15 @@ flowchart LR
    (A13) are closed on regtest; fee-market
    survival (plain CPFP builder, mandatory cap, regtest congestion
    rehearsal) is closed, with no live auto-bump driver. A roll needs
-   co-signatures; refusal or timeout settles the attested CET alone
-   (never a refund that would pay the refusing party), and the
-   pre-signed refund runs only under oracle silence.
+   co-signatures. **Per path, precisely (C8 adversarial finding):**
+   on the single-oracle path, refusal or timeout settles the attested
+   CET alone; on the threshold and cohort paths the tier CETs carry
+   `lock_time = maturity` (stress) or +3,600 s (normal), so an early
+   ±30% roll is **cooperative only** — there is no unilateral early
+   settlement before maturity, and a refusal followed by a further
+   fall settles only at maturity, at the tail clamp below — nothing
+   can be locked in early. Unilateral early
+   events are a named open design item, not a built exit.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
    Signet; threshold FROST shares proven on regtest in one process, the
@@ -141,11 +168,45 @@ L1 miner fees, funding/stability and spread are **not** in this table.
 | US$ 90,000 (unchanged) | 11,111,111 sats | 11,111,111 sats | Both whole |
 | US$ 99,000 (+10%) | 10,101,010 sats | 12,121,212 sats | Face; provider gains 2x the move |
 | US$ 180,000 (+100%, cap) | 5,555,556 sats | 16,666,666 sats | Face at the top of the grid |
-| US$ 36,000 (−60%, gap) | 22,222,222 sats = **US$ 8,000** | 0 | **US$ 2,000 short of face** before any fund; no CET exists below the floor |
+| US$ 36,000 (−60%, gap, per-vault tail 301) | 22,222,222 sats = **US$ 8,000 (80% of face, before fund/fees)** | 0 | Whole vault to the user, built 2026-12-17 (DECISIONS 37); before that day the refund paid US$ 4,000 (40%) — see below |
 
-That last row is the honest centre of the design: collateral, not a
-promise, is what pays. The 1.5x class and the fund shrink the hole in
-simulation (DECISIONS.md section 21); neither has met a real gap.
+**The tail: a critical cliff found, then built (2026-12-17).** The C8
+adversarial pass reproduced, from the code, that no tail CET existed
+in any path: at −50.0% the floor CET paid 100% of face, at **−50.1%
+there was no CET** and the timelocked refund paid **49.9% of face** —
+a cliff of about 50 points for a 0.1% print, a direct bribe incentive
+at the floor; at −60% the L1 result was **US$ 4,000 (40%)**, not the
+US$ 8,000 an earlier edition of this table printed from the intended
+model, and at +100.1% the refund handed the user BTC worth 200.1% of
+face. That historical cliff is the reason the tails exist, and it
+stays on this page so the correction is auditable.
+
+What was then built, precisely. **Per vault (DECISIONS 37): 303 CETs a
+tier** — step 301 below the floor pays the whole vault to the user
+(−60%: 22,222,222 sats = US$ 8,000 = 80% of face, before fund and
+fees; −50.1%: 99.80%), step 302 above the cap pays exactly the cap
+split. Both tails are **regtest-confirmed on the single-oracle path**
+(19/19 checks; on the US$ 100 prototype vault, 301 confirmed as a
+single 222,022-sat output after the 200-sat fee, 302 as 55,556 /
+166,466, and consensus itself refused the floor/cap secret on the
+tail); threshold-tier tails are library-tested, **not yet rehearsed
+on chain**. **Cohort (DECISIONS 38): full enumeration, 5,501 buckets a
+tier**, the same clamp, implemented and regression-proved **in
+emulation, with no cohort tail CET spent in regtest yet** — that
+spend is a named open C8 item, so no cohort number here is chain
+evidence. A tail is a capped split, not the peg: below the floor the
+vault is worth less than face, the insurance obligation is real and
+**the fund still has no L1 carrier** between bilateral strangers, and
+an early ±30% roll stays **cooperative only** on the threshold and
+cohort paths. C8 therefore stays open by name (`GATES_C7_C8.md`);
+relabelling its remainders post-v1.0 to close 100% would be a false
+100%.
+
+Collateral, not a promise, is what pays — past the band, the whole
+vault, which is still worth less than face below the floor. The 1.5x
+class and the fund shrink the hole in simulation (DECISIONS.md
+section 21); neither has met a real gap, and the fund has no L1
+carrier between two bilateral strangers yet (ledger numbers only).
 
 Forwards, corrected: the whitepaper's € 100,000 example at EUR/BRL 5.832
 has a strike value of R$ 583,200 **inside its collateral band**. It is a
@@ -198,7 +259,7 @@ not tax advice.
 ```bash
 python3 simulate.py                 # whitepaper arithmetic, offline
 python3 scripts/check_docs_sync.py  # docs/params parity checks
-python3 -m unittest discover -s tests  # independent math checks
+python3 -m unittest discover -s tests  # root checks only; the full suite is far larger (runbook section 6)
 ```
 
 The full suite (Rust, prototype, oracle, and the WP5 binary gate

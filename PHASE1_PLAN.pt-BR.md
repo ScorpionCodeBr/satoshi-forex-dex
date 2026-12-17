@@ -7402,3 +7402,17 @@ coorte da A15; `cargo test --offline` completo executado em
 2026-12-17 na árvore de integração mesclada: 137 de biblioteca + 1
 de binário aprovados, 0 falhas). Nada neste plano promove uma meta a
 resultado.
+
+Nota de contagem, 2026-12-17 (frentes de cauda, DECISIONS 37-38;
+supera os totais atuais acima, que ficam como registro do seu dia): a
+descoberta a partir da raiz do repositório na árvore mesclada conta
+1128 testes em `prototype/tests` e 507 testes em
+`prototype/oracle/tests`, a crate Rust carrega 142 funções `#[test]`
+e a suíte da raiz tem 98 testes. Contagem não é corrida: na integração
+a raiz 98 rodou OK, direcionados de cauda/lifecycle/engine 76 OK e
+Python de coorte 26 OK; as suítes completas 1128/507 e os ensaios em
+regtest não foram reexecutados por inteiro na cabeça nova, e a corrida
+completa do oráculo, 501/501, foi na cabeça pré-caudas `c65e835`
+(`GATES_C7_C8.pt-BR.md`). Suítes pesadas de coorte pertencem ao release
+(cerca de 293 CPU-segundos em debug por setup completo de coorte
+contra 38,5 em release).

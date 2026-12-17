@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.9.0 (2026-12-17).**
+**Versão atual do desenho: 0.10.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,57 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.10.0 — 2026-12-17
+
+Bump minor: uma mudança de desenho decidida, nenhuma fatia fechada.
+Estado: 35/37 fatias da v1.0 fechadas (94,6%; A 15/15, B 13/13, C 7/9)
+ao lado de 40,8% da visão completa das Fases 0-5, os dois sem mudança —
+as caudas que faltavam eram um defeito dentro de fatias já fechadas e
+do portão C8, não uma fatia nova, e correção dentro de entregas do
+roadmap já parciais (`GATES_C7_C8.pt-BR.md`). Aberto exatamente: C7 e
+C8, restos nomeados ali. Não é 100%, não é um produto.
+
+- **Passada adversarial do C8 executada; crítico reproduzido.** Não
+  existia liquidação L1 fora da banda em caminho nenhum: 49,9% da face
+  por reembolso a -50,1% contra 100% a -50,0%, US$ 4.000 (40%) a -60%
+  onde o README imprimia os US$ 8.000 pretendidos, 200,1% ao usuário a
+  +100,1%. Desvio da grade corrigido para 50,4 pb (2x) / 83,0 pb (1.5x)
+  contra o dedutível de 50 pb do fundo.
+- **CETs de cauda por cofre construídos (DECISIONS 37).** 303 CETs por
+  tier, passo 301 cofre inteiro ao usuário abaixo do piso, passo 302 o
+  split do teto acima do teto, oráculo único e limiar; confirmado em
+  regtest no oráculo único 19/19 (saída única de 222.022 sats;
+  55.556/166.466; o consenso recusou o segredo errado), limiar só em
+  biblioteca. Limites: conclusão do WP5 não ligada às caudas,
+  retaguarda do router recusa cotações fora da banda, buraco de taxa
+  lifecycle-vs-engine na 301, rolagem antecipada só cooperativa em
+  limiar/coorte, fundo sem portador no L1.
+- **Caudas de coorte decididas e construídas em emulação (DECISIONS 38,
+  `docs/cohort-tail-council.pt-BR.md`).** Enumeração completa, 5.501
+  baldes por tier, mesmo clamp, regressão do penhasco passando; cerca
+  de 38,5 CPU-segundos por cofre em release, 759.340 bytes, cerca de
+  293 CPU-segundos em debug por setup. **Nenhum CET de cauda de coorte
+  gasto em regtest** — resto nomeado do C8.
+- **Clientes ocultos do C7, em parte.** Técnico rigoroso 7,5/10, usuário
+  apressado 6/10; nenhum relatório com nota do só-manual chegou à
+  integração, então nenhuma nota é reivindicada. O `simulate.py` não
+  imprime mais "Guaranteed" para o forward com teto,
+  faixa/veredito/`--help` corrigidos e travados por regressão; quickstart
+  do README e superfície de cauda verdadeira EN/PT-BR; nota datada de
+  superação no whitepaper e na arquitetura v0.3.0 (reescrita ainda
+  aberta). O oráculo completo 501/501 foi na cabeça pré-caudas
+  `c65e835`, não nesta árvore; sem CI hospedada, sem corrida completa na
+  cabeça nova.
+- Contagens remedidas por coleta na árvore mesclada: 1.128 do protótipo,
+  507 do oráculo, 142 `#[test]` em Rust, 98 da raiz. Rodado na
+  integração: raiz 98 OK, direcionados de cauda/lifecycle/engine 76 OK,
+  Python de coorte 26 OK, docs-sync e testes de superfície dos portões
+  depois da passada de documentação; Rust completo em release:
+  141 da lib + 1 do bin passaram, 0 falhas (`cargo test --offline --release` completo na árvore integrada; a primeira corrida completa pegou uma asserção de coorte velha -- balde 3071 esperado ausente, agora a cauda limitada -- corrigida para afirmar a divisão exata da cauda e a recusa além da tabela fixada, e a suíte completa reexecutada verde). Não rodado por inteiro na cabeça nova: as suítes
+  1.128/507 e os ensaios em regtest. Crate Rust de 0.4.0 para 0.10.0 (a
+  entrada 0.4.0 declarou que a crate segue a versão do desenho; cinco
+  bumps tinham sido perdidos).
 
 ## 0.9.0 — 2026-12-17
 

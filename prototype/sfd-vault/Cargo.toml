@@ -1,6 +1,6 @@
 [package]
 name = "sfd-vault"
-version = "0.4.0"
+version = "0.10.0"
 edition = "2021"
 description = "SFD Phase 1 vault terms and CET payout math (PHASE1_PLAN.md WP2)"
 license = "MIT"

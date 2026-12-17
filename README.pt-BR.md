@@ -9,12 +9,22 @@ Bitcoin e um motor e mercado emulados. A adoção é zero, não há liquidez
 viva, token, implantação em mainnet, auditoria independente nem fundos
 reais. Não envie fundos para nenhum endereço que afirme ser SATX.
 
+**Rode em 30 segundos** (Python 3, só biblioteca padrão, shell POSIX,
+offline; ambiente de referência Python 3.12.3 em Linux — Windows
+nativo não é reivindicado como testado). Da raiz do repositório:
+
+```bash
+git clone https://github.com/ScorpionCodeBr/satoshi-forex-dex.git sfd
+cd sfd
+python3 simulate.py   # emulação de laboratório (saída em inglês); termina com veredito OK
+```
+
 Inglês: [README.md](README.md) ·
 Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) ·
 Desenho completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) ·
 Régua fechada da v1.0: [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md) ·
 Manual (comece aqui): [MANUAL.pt-BR.md](MANUAL.pt-BR.md) ·
-Versão do desenho **0.9.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
+Versão do desenho **0.10.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
 desenho, motor e simulações na régua fechada, NÃO um produto:
 adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
 mainnet só com decisão expressa nova do dono.
@@ -22,12 +32,12 @@ mainnet só com decisão expressa nova do dono.
 ## Estado, em duas réguas (2026-12-17)
 
 Os dois números são sempre reportados juntos, para fechar o escopo da v1.0
-nunca parecer um salto de progresso. Estarem perto hoje é coincidência de
-dois denominadores diferentes.
+nunca parecer um salto de progresso. A distância entre eles é o ponto:
+uma régua de laboratório quase fechada ao lado de uma visão muito maior.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **35/37 fatias fechadas = 95% (94,6%)** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **35/37 fatias fechadas = 94,6%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -48,8 +58,10 @@ Decidido, e portanto sem "esperando o dono" em lugar nenhum:
   bonded, funding no journal, repasse com teto das taxas de
   mineração, spot assinado com pausa de cunhagem e a classe 1.5x em
   termos L1, grade CET e journal do engine — com limites nomeados na
-  régua (driver WP5 ainda só 2x, sem banda de coorte 1.5x nem gasto
-  em regtest, sem capital HP vivo).
+  régua (driver WP5 ainda só 2x, sem capital HP vivo). A A15 depois
+  construiu a banda de coorte 1.5x [P0/3, 2,0x] e confirmou um balde
+  de coorte 1.5x em regtest (26/26 checagens, limites de emulação na
+  régua).
 - Alvo e reserva de rollup, atraso do oráculo, parâmetros da pool, taxa de
   rolagem e ponto médio da PTAX: DECISIONS.md seções 1–20, indexadas em
   `spec/params.json`.
@@ -74,7 +86,7 @@ independentes existam. A rolagem WP6 na Signet, com vencimento em
 
 ```mermaid
 flowchart LR
-    U["Usuário<br/>(chave própria)"] -->|"trava M/P0 BTC"| V["Cofre DLC Taproot bilateral<br/>301 CETs + reembolso com timelock<br/>PROVADO: regtest + Signet USD/EUR"]
+    U["Usuário<br/>(chave própria)"] -->|"trava M/P0 BTC"| V["Cofre DLC Taproot bilateral<br/>303 CETs (grade + 2 caudas) + reembolso com timelock<br/>PROVADO: regtest (caudas oráculo único); Signet USD/EUR pré-caudas"]
     H["Provedor de hedge<br/>(chave própria)"] -->|"trava M/P0 BTC"| V
     O1["Oráculo único, TWAP<br/>PROVADO na Signet"] -->|"atestação"| V
     O2["Oráculo de limiar 5-de-7 / 6-de-7<br/>PROVADO em regtest: shares completaram<br/>os dois CETs; um processo, sem independência"] -.->|"rodada v2 assinada: produtor, engine e<br/>sessão de transporte prontos (emulação loopback)"| V
@@ -101,8 +113,17 @@ flowchart LR
    0,5x não há BTC suficiente no cofre para pagar o valor de face** — a
    falta é real, o fundo de seguro é finito (um fundo de 5% cobre um gap do
    2x só até cerca de −51,5%) e, além dele, o desenho declara um haircut
-   proporcional. Nenhuma frase deste repo deve ser lida como "você sempre
-   recebe o valor de face de volta".
+   proporcional **no modelo de livro-razão**. Fora da banda, a cauda
+   L1 por cofre agora existe (DECISIONS 37, 2026-12-17): dois desfechos
+   anunciados a mais, **303 CETs por tier** — abaixo do piso o cofre
+   inteiro ao usuário, acima do teto o split do teto — confirmada em
+   regtest no caminho de oráculo único, testada em biblioteca no de
+   limiar. Cofres de coorte assinam a tabela inteira, **5.501 baldes
+   por tier** (DECISIONS 38), em emulação **sem gasto de cauda de
+   coorte em regtest ainda**. O reembolso volta a ser só a saída para o
+   silêncio do oráculo; o que nenhuma cauda cria é colateral, e o fundo
+   ainda não tem portador no L1 (`GATES_C7_C8.pt-BR.md`). Nenhuma frase deste repo deve ser lida como
+   "você sempre recebe o valor de face de volta".
 2. **Rolagens.** A cada 7 dias, ou antes a ±30%, o cofre deve rolar para um
    sucessor ao novo preço. As formas de rolagem e a aritmética exata de
    aporte/saque estão construídas e testadas, e tanto a rolagem em
@@ -111,9 +132,16 @@ flowchart LR
    sobrevivência ao mercado de taxas (construtor CPFP simples, teto
    obrigatório, ensaio de congestionamento em regtest) está fechada,
    sem driver de auto-bump ao vivo. Rolagem precisa de
-   co-assinaturas; recusa ou timeout liquida o CET atestado sozinho
-   (nunca um reembolso que pagaria a parte que recusou), e o
-   reembolso pré-assinado só roda sob silêncio do oráculo.
+   co-assinaturas. **Por caminho, com precisão (achado adversarial do
+   C8):** no caminho de oráculo único, recusa ou timeout liquida o CET
+   atestado sozinho; nos caminhos de limiar e de coorte os CETs de tier
+   têm `lock_time = maturidade` (estresse) ou +3.600 s (normal), então
+   a rolagem antecipada de ±30% é **só cooperativa** — não há
+   liquidação unilateral antecipada antes da maturidade, e uma recusa
+   seguida de nova queda só liquida na maturidade, no clamp da cauda
+   abaixo — nada pode ser travado antes.
+   Eventos antecipados unilaterais são item de desenho aberto nomeado,
+   não saída construída.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
    um oráculo na Signet; shares FROST de limiar provadas em regtest num
@@ -148,11 +176,47 @@ funding/estabilidade e spread **não** estão nesta tabela.
 | US$ 90.000 (inalterado) | 11.111.111 sats | 11.111.111 sats | Os dois inteiros |
 | US$ 99.000 (+10%) | 10.101.010 sats | 12.121.212 sats | Valor de face; provedor ganha 2x o movimento |
 | US$ 180.000 (+100%, teto) | 5.555.556 sats | 16.666.666 sats | Valor de face no topo da grade |
-| US$ 36.000 (−60%, gap) | 22.222.222 sats = **US$ 8.000** | 0 | **US$ 2.000 abaixo do valor de face** antes de qualquer fundo; não existe CET abaixo do piso |
+| US$ 36.000 (−60%, gap, cauda por cofre 301) | 22.222.222 sats = **US$ 8.000 (80% da face, antes de fundo/taxas)** | 0 | Cofre inteiro ao usuário, construído em 2026-12-17 (DECISIONS 37); antes desse dia o reembolso pagava US$ 4.000 (40%) — veja abaixo |
 
-Essa última linha é o centro honesto do desenho: quem paga é o colateral,
-não uma promessa. A classe 1.5x e o fundo encolhem o buraco em simulação
-(DECISIONS.md seção 21); nenhum dos dois enfrentou um gap real.
+**A cauda: um penhasco crítico achado, depois construído
+(2026-12-17).** O passe adversarial do C8 reproduziu, do código, que
+não existia CET de cauda em caminho nenhum: a −50,0% o CET do piso
+pagava 100% da face, a **−50,1% não havia CET** e o reembolso com
+timelock pagava **49,9% da face** — um penhasco de cerca de 50 pontos
+por um print de 0,1%, incentivo direto a suborno no piso; a −60% o
+resultado L1 era **US$ 4.000 (40%)**, não os US$ 8.000 que uma edição
+anterior desta tabela imprimiu do modelo pretendido, e a +100,1% o
+reembolso entregava ao usuário BTC valendo 200,1% da face. Esse
+penhasco histórico é a razão de as caudas existirem, e fica nesta
+página para a correção ser auditável.
+
+O que foi construído depois, com precisão. **Por cofre (DECISIONS 37):
+303 CETs por tier** — o passo 301 abaixo do piso paga o cofre inteiro
+ao usuário (−60%: 22.222.222 sats = US$ 8.000 = 80% da face, antes de
+fundo e taxas; −50,1%: 99,80%), o passo 302 acima do teto paga
+exatamente o split do teto. As duas caudas estão **confirmadas em
+regtest no caminho de oráculo único** (19/19 checagens; no cofre
+protótipo de US$ 100, a 301 confirmou como uma única saída de 222.022
+sats depois da taxa de 200 sats, a 302 como 55.556 / 166.466, e o
+próprio consenso recusou o segredo do piso/teto na cauda); caudas de
+limiar são testadas em biblioteca, **ainda não ensaiadas em cadeia**.
+**Coorte (DECISIONS 38): enumeração completa, 5.501 baldes por tier**,
+o mesmo clamp, implementada e provada por regressão **em emulação, sem
+nenhum CET de cauda de coorte gasto em regtest ainda** — esse gasto é
+item aberto nomeado do C8, então nenhum número de coorte aqui é
+evidência de cadeia. Cauda é split com teto, não o peg: abaixo do piso
+o cofre vale menos que a face, a obrigação do seguro é real e **o
+fundo ainda não tem portador no L1** entre estranhos bilaterais, e a
+rolagem antecipada de ±30% continua **só cooperativa** nos caminhos de
+limiar e de coorte. O C8 portanto continua aberto pelo nome
+(`GATES_C7_C8.pt-BR.md`); rebaixar os restos dele a pós-v1.0 para
+fechar 100% seria um 100% falso.
+
+Quem paga é o colateral, não uma promessa — além da banda, o cofre
+inteiro, que abaixo do piso ainda vale menos que a face. A classe 1.5x
+e o fundo encolhem o buraco em simulação (DECISIONS.md seção 21);
+nenhum dos dois enfrentou um gap real, e o fundo ainda não tem portador
+no L1 entre dois estranhos bilaterais (só números de livro-razão).
 
 Forwards, corrigido: o exemplo de € 100.000 do paper a EUR/BRL 5,832 tem
 valor de strike de R$ 583.200 **dentro da sua banda de colateral**. É um
@@ -205,7 +269,7 @@ reporte onde você mora; isto não é consultoria tributária.
 ```bash
 python3 simulate.py                 # aritmética do paper, offline
 python3 scripts/check_docs_sync.py  # checagens de paridade docs/parâmetros
-python3 -m unittest discover -s tests  # checagens matemáticas independentes
+python3 -m unittest discover -s tests  # só a raiz; a suíte completa é bem maior (runbook, seção 6)
 ```
 
 A suíte completa (Rust, protótipo, oráculo e o portão do binário

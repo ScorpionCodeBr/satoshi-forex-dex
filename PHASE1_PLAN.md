@@ -6617,3 +6617,16 @@ functions (131 + 7 A15 cohort; full `cargo test --offline` run
 2026-12-17 on the merged integration tree: 137 lib + 1 bin passed,
 0 failed). Nothing in this plan upgrades a
 target to a result.
+
+Count note, 2026-12-17 (tail fronts, DECISIONS 37-38; supersedes the
+current totals above, which stand as their day's record): discovery
+from the repo root on the merged tree counts 1128 tests in
+`prototype/tests` and 507 tests in `prototype/oracle/tests`, the Rust
+crate carries 142 `#[test]` functions, and the root suite is 98 tests.
+Counts are not runs: at integration the root 98 ran OK, targeted
+tail/lifecycle/engine 76 OK and cohort Python 26 OK; the complete
+1128/507 suites and the regtest rehearsals were not re-run complete
+on the new head, and the oracle's complete 501/501 run was on the
+pre-tail head `c65e835` (`GATES_C7_C8.md`). Cohort-heavy suites belong
+in release (about 293 debug CPU-seconds a full cohort setup against
+38.5 in release).

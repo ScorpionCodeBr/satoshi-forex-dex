@@ -7,6 +7,19 @@
 **Language:** American English. Portuguese version: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md).
 **Predecessor:** Satoshi Dollar (SATD) — this paper generalizes SATD from one currency (USD) to every fiat currency, and adds the Forex DEX. SATD becomes SATUSD, one member of the SATX family.
 
+> **Dated superseding note, 2026-12-17 (C7 finding).** The body below
+> is v0.3.0 text and is two generations behind the current design: it
+> has no cohort buckets, no tail CETs, and does not state the Tier-1
+> bilateral v1.0 scope as decided. What governs today is
+> `V1_RULER.md` (35/37 slices = 94.6% of v1.0, beside 40.8% of the
+> full vision; C7/C8 open, `GATES_C7_C8.md`), `DECISIONS.md` (through
+> section 38: per-vault tails, cohort full enumeration) and
+> `CHANGELOG.md` (design 0.10.0). Where this body and those files
+> disagree, those files win. The full rewrite is a named open C7 item;
+> this note is not the rewrite, and the body is deliberately not
+> renumbered. Design, motor and simulations, NOT a product — adoption
+> zero, no live liquidity, real stability/peg unproven.
+
 ## Abstract
 
 Satoshi Forex DEX generalizes the Satoshi Dollar vault to any fiat currency and
