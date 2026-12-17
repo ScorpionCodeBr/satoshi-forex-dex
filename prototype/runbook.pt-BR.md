@@ -167,6 +167,39 @@ sats no vault SATEUR do protótipo a −30%). Esta camada não constrói nenhuma
 transação, não assina nada, não transmite nada; `--broadcast` é
 recusado explicitamente.
 
+### 4.1 Replay executável, sem operador (adicionado pela C6)
+
+O bloco acima é a forma do operador; os placeholders dele não rodam
+do zero, uma rodada gravada é recusada como velha sem `--now`, o
+`cross-check` recusa se não houver um cofre USD **e** um EUR
+fechados, e um roll é recusado se não estiver vencido (vencimento
+ou +-30%) — tudo achado executando, na fatia C6. Este replay usa as
+rodadas assinadas já na árvore, `--now`/`--created-at` históricos
+(replay rotulado, nunca preço vivo) e duas chaves públicas só de
+teste (o gerador da curva e o dobro dele; nunca use para nada real).
+Medido em 2026-12-17: EUR 240.588 sats/lado, USD 224.165 sats/lado,
+ambos liquidados no passo CET 103, desvio do cross-check 0 bps
+dentro da tolerância de 50 bps. Um roll desses cofres é
+corretamente recusado como não vencido; a aritmética do roll é
+provada pelas suítes e pelo ensaio regtest, não por este replay.
+
+```bash
+cd prototype
+K=40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+U=0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+H=02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+A1=oracle/runs/attestation-2026-12-15T054748Z.json
+A2=oracle/runs/attestation-2026-12-15T113553Z.json
+python3 cli.py --ledger ledger/replay.jsonl pin-oracle --oracle-pubkey $K
+python3 cli.py --ledger ledger/replay.jsonl mint --currency EUR --p0-cents 4156483 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668
+python3 cli.py --ledger ledger/replay.jsonl mint --currency USD --p0-cents 4460987 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668
+python3 cli.py --ledger ledger/replay.jsonl status
+# settle with the vault_id each mint printed (EUR, then USD):
+python3 cli.py --ledger ledger/replay.jsonl settle --vault-id <EUR vault_id> --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger ledger/replay.jsonl settle --vault-id <USD vault_id> --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger ledger/replay.jsonl cross-check
+```
+
 ## 5. Aceitação na cadeia (WP5 feito em 2026-12-15; rolagens do WP6 previstas para 2026-12-22)
 
 As moedas chegaram (§2) e a visão corroborada da cadeia está verde
@@ -411,7 +444,8 @@ arquivo.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 verificações, 0 falhas (2026-12-17)
-(cd prototype && cargo test --offline)                # 131 funções #[test] em Rust contadas no código-fonte (2026-12-17); também constrói target/debug/wp5_setup
+(cd prototype && cargo test --offline)                # 131 funções #[test] em Rust contadas no código-fonte (2026-12-17); NÃO deixa target/debug/wp5_setup (C6)
+(cd prototype && cargo build --offline --bin wp5_setup)  # exigido pelo portão abaixo
 SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1096 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
 python3 -m unittest discover -s prototype/oracle/tests # 483 testes contados a partir da raiz do repositório (2026-12-17)
 python3 -m unittest discover -s tests                  # 93 testes independentes de simulate/matemática do whitepaper (2026-12-17; os 14 defeitos isolados do simulate.py estão corrigidos e suas regressões passam em força total, fatia B9 fechada); omitido aqui até a passagem de correção de 2026-12-17
@@ -435,7 +469,7 @@ As contagens acima não são impressões mantidas à mão:
 rederiva a contagem de verificações da auditoria rodando-a, as contagens em Python
 por descoberta de unittest e a contagem em Rust a partir das funções `#[test]`
 no código-fonte, e falha se este arquivo declarar qualquer outra coisa — ele
-passou 106/106 quando esta edição foi verificada (2026-12-17),
+passou 114/114 quando esta edição foi verificada (2026-12-17, regressões da C6 incluídas),
 incluindo as verificações de paridade do manual e de comandos documentados que ela adiciona. Uma contagem de descoberta
 não é uma aprovação: somente uma suíte que você realmente rodou, com o seu código de saída, é
 evidência, e um pulo nunca é uma aprovação. Rode as suítes em Python a partir
