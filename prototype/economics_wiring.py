@@ -50,10 +50,18 @@
 # a holder who will not pay is the section 25 shrink case, not
 # enforced here. Bond re-checks on load need a chain view that
 # still shows the bonds; a moved bond fails the load loudly rather
-# than silently trusting history. 2x USD/EUR only: the engine
-# journal still assumes equal sides (1.5x is B10's remaining
-# cross-front bit) and BRL executes at its live leg, so M8 there
-# would price the wrong gap. One keeper, one process.
+# than silently trusting history. USD/EUR in BOTH classes (section
+# 21): the class is pinned in the engine open, the reservation
+# and funding utilisation are per currency and class (2x
+# capacity never funds a 1.5x mint, or the reverse), the 1.5x
+# bond is the registry's 200%-of-notional lock, and funding is
+# charged on notional in both classes, so equal utilisation
+# costs the holder the same sats and the 1.5x HP earns half the
+# yield on its lock -- the decided trade, stated not hidden.
+# default_leverage_class is the section 21 policy default, not
+# a gate. BRL stays outside the wired motor (declared limit):
+# it executes at its live leg, so M8 there would price the
+# wrong gap. One keeper, one process.
 
 import copy
 import hashlib
@@ -79,6 +87,41 @@ _TWAP = {"USD": "btc_usd_twap_cents", "EUR": "btc_eur_derived_cents"}
 
 class WiringError(Exception):
     pass
+
+
+# DECISIONS.md section 21 class-switch threshold: fund coverage
+# below 2.5% of supply defaults new vaults to 1.5x.
+FUND_COVERAGE_CLASS_SWITCH_BPS = 250
+
+
+def default_leverage_class(*, mature, fund_coverage_bps=None):
+    """The section 21 DEFAULT class for a new vault.
+
+    1.5x for new/thin currencies and whenever fund coverage is
+    below 2.5% of supply (or unknown: an unmeasured fund is not
+    a fund at target); 2x only for a mature currency with the
+    fund at or above the threshold. This is a default, not a
+    hard gate, and no gate is added here: section 21 decided a
+    default and a mandatory class was rejected, so an explicit
+    leverage_class in the vault terms (open_vault) remains
+    possible in either direction -- the bonded capacity of the
+    chosen class still has to exist, which is the real quantity
+    constraint. Callers who want the policy pass this result
+    into open_vault; the motor never silently overrides terms.
+    """
+    if not isinstance(mature, bool):
+        raise WiringError("mature must be a boolean")
+    if fund_coverage_bps is not None and (
+            not isinstance(fund_coverage_bps, int)
+            or isinstance(fund_coverage_bps, bool)
+            or fund_coverage_bps < 0):
+        raise WiringError(
+            "fund_coverage_bps must be a non-negative integer "
+            "or None (unknown)")
+    if not mature or fund_coverage_bps is None \
+            or fund_coverage_bps < FUND_COVERAGE_CLASS_SWITCH_BPS:
+        return "1.5x"
+    return "2x"
 
 
 def _hash(entry):
@@ -126,8 +169,9 @@ class WiredMotor:
     def open_vault(self, vault_id, **terms):
         if terms.get("currency") not in _SPOT:
             raise WiringError(
-                "wired motor is USD/EUR 2x only (module limits); "
-                "BRL and 1.5x are not silently approximated")
+                "wired motor is USD/EUR only, in both leverage "
+                "classes (module limits); BRL executes at its "
+                "live leg and is not silently approximated")
         return self.engine.open_vault(vault_id, **terms)
 
     def _round_prices(self, currency, rnd):
@@ -143,14 +187,20 @@ class WiredMotor:
 
     # ------------------------------------------------------------ mint
     def mint(self, vault_id, rnd, *, stress_fired, breaker_active, now,
-             leverage_class="2x"):
+             leverage_class=None):
+        # The class comes from the vault terms pinned at open;
+        # a caller may restate it, never change it.
         state = self.engine.vault(vault_id)
         if state is None:
             raise WiringError(f"vault {vault_id!r} is not open")
-        if leverage_class != "2x":
+        pinned = state.get("leverage_class", "2x")
+        if leverage_class is not None and leverage_class != pinned:
             raise WiringError(
-                "1.5x is not wired: engine journal and L1 terms "
-                "still assume equal sides (B10 remaining bit)")
+                f"mint class {leverage_class!r} is not the "
+                f"vault's pinned class {pinned!r}; terms do not "
+                "change at mint, and the other class's bonded "
+                "capacity funds nothing here")
+        leverage_class = pinned
         currency = state["currency"]
         twap, spot = self._round_prices(currency, rnd)
         divergence = funding_curve.signed_divergence_bps(twap, spot)
@@ -347,6 +397,15 @@ class WiredMotor:
             elif kind == "revoke":
                 self.registry.revoke(e["revocation"], now=e["now"])
             elif kind == "mint":
+                state = self.engine.vault(e["vault_id"])
+                if state is None \
+                        or state.get("leverage_class", "2x") \
+                        != e["leverage_class"] \
+                        or state["currency"] != e["currency"] \
+                        or state["mint_cents"] != e["notional_cents"]:
+                    raise WiringError(
+                        "mint class/currency/notional do not match "
+                        "the engine terms pinned at open")
                 r = self.registry.reserve(
                     e["vault_id"], e["currency"], e["leverage_class"],
                     e["notional_cents"], now=e["now"],

@@ -71,7 +71,7 @@ use sha2::{Digest, Sha256};
 
 use crate::adaptor::oracle_outcome_adaptor_point;
 use crate::cet::{all_cets, CET_COUNT, CET_STEP_BPS};
-use crate::terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
+use crate::terms::{Currency, LeverageClass, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 
 /// Oracle operators in the Phase 2 set (whitepaper sections 5/9).
 pub const ORACLE_PARTICIPANTS: u32 = 7;
@@ -145,7 +145,7 @@ pub struct TierAnnouncement {
 
 /// The pinned pair of tier announcements for one vault settlement
 /// event. Field-for-field the Python announcement dicts of
-/// `threshold_dlc.py` (version 2, the WP2 grid descriptor), so
+/// `threshold_dlc.py` (version 2, the class grid descriptor), so
 /// `oracle_set_id` hashes the identical canonical JSON on both
 /// sides of the language boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,6 +156,15 @@ pub struct OracleSet {
     pub vault_id: [u8; 32],
     /// The vault currency.
     pub currency: Currency,
+    /// The leverage class both tiers announce (slice B10). One
+    /// field for the set, not one per tier: the Python
+    /// `verify_oracle_set` refuses tiers that disagree on the grid
+    /// dict, and a single field makes that disagreement
+    /// unrepresentable here. It selects the announcement grid
+    /// descriptor in the canonical JSON -- the legacy 2x dict byte
+    /// for byte, or the 1.5x dict naming the class -- and
+    /// `validate_for_terms` requires it to equal the terms' class.
+    pub leverage_class: LeverageClass,
     /// Vault maturity, Unix seconds; both tiers attest this event.
     pub maturity: u64,
     /// When the set was announced, Unix seconds, before maturity.
@@ -193,6 +202,11 @@ impl OracleSet {
     /// would make the tiers indistinguishable to v2 verification,
     /// and a nonce equal to its own tier key exposes that key in
     /// the attestation secret.
+    ///
+    /// This is the 2x constructor, signature and semantics
+    /// unchanged: the set it builds announces the legacy WP2 grid
+    /// dict, byte for byte. A 1.5x set is an explicit choice through
+    /// `new_with_leverage_class`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         event_id: String,
@@ -203,10 +217,38 @@ impl OracleSet {
         normal: TierAnnouncement,
         stress: TierAnnouncement,
     ) -> Result<Self, &'static str> {
+        Self::new_with_leverage_class(
+            event_id,
+            vault_id,
+            currency,
+            maturity,
+            announced_at,
+            normal,
+            stress,
+            LeverageClass::TwoX,
+        )
+    }
+
+    /// `new` announcing a stated leverage class. Every refusal of
+    /// `new` applies; the class only selects the grid descriptor
+    /// both tier announcements carry (see `announcement_json`) and
+    /// the class `validate_for_terms` will require of the terms.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_leverage_class(
+        event_id: String,
+        vault_id: [u8; 32],
+        currency: Currency,
+        maturity: u64,
+        announced_at: u64,
+        normal: TierAnnouncement,
+        stress: TierAnnouncement,
+        leverage_class: LeverageClass,
+    ) -> Result<Self, &'static str> {
         let set = Self {
             event_id,
             vault_id,
             currency,
+            leverage_class,
             maturity,
             announced_at,
             normal,
@@ -258,8 +300,9 @@ impl OracleSet {
     }
 
     /// Validate the set AND its binding to these vault terms: the
-    /// grids settle the vault the terms define, in its currency, at
-    /// its maturity -- a set announced for another vault (or the
+    /// grids settle the vault the terms define, in its currency and
+    /// leverage class, at its maturity -- a set announced for
+    /// another vault (or the
     /// same vault id at a moved maturity) must not pre-sign CETs
     /// here, because the outcome message binds the vault id and the
     /// attestation would complete CETs for an event the oracle set
@@ -267,6 +310,21 @@ impl OracleSet {
     pub fn validate_for_terms(&self, terms: &VaultTerms) -> Result<(), &'static str> {
         self.validate()?;
         terms.validate()?;
+        // The announced class must be the terms' class, in both
+        // directions (slice B10). The vault id alone nearly carries
+        // this -- a 1.5x vault id has the 0x15 tag byte a 2x id lacks
+        // -- but only nearly: a set can name the right vault id while
+        // announcing the other class's grid descriptor, and then
+        // `oracle_set_id` would pin both parties to an announcement
+        // stating a grid the CETs do not follow, while the Python
+        // side judged every outcome step against the announced
+        // class only. Checked before the vault id so a class
+        // mismatch is named as one, not masked as a foreign vault.
+        if self.leverage_class != terms.leverage_class {
+            return Err("oracle set announces a different leverage class than \
+                        the terms; its grid descriptor states a grid these \
+                        CETs do not follow");
+        }
         if self.vault_id != terms.vault_id {
             return Err("oracle set announces a different vault_id than the terms");
         }
@@ -301,11 +359,35 @@ impl OracleSet {
         )
     }
 
+    /// The grid descriptor dict of `threshold_dlc.py` `GRIDS`, in
+    /// Python sort_keys order. 2x is the legacy WP2 dict byte for
+    /// byte, so existing announcements and set ids are unchanged.
+    /// 1.5x names the class instead of inventing a `step_bps` (its
+    /// step is 500/9 bps, not a whole number): `range_min_bps` 3333
+    /// is the rounded step-0 label, NOT the floor -- the exact grid
+    /// is the class formula in `crate::cet` (P0/3 floor), and no
+    /// price is ever derived back from this descriptor. The dict
+    /// sits inside the signed announcement and the set id, so the
+    /// class cannot be swapped after signing.
+    fn grid_json(&self) -> String {
+        match self.leverage_class {
+            LeverageClass::TwoX => format!(
+                "{{\"range_max_bps\":{},\"range_min_bps\":{},\"step_bps\":{},\"steps\":{}}}",
+                RANGE_MAX_BPS, RANGE_MIN_BPS, CET_STEP_BPS, CET_COUNT
+            ),
+            LeverageClass::OnePointFiveX => format!(
+                "{{\"leverage_class\":\"1.5x\",\"range_max_bps\":{},\
+                 \"range_min_bps\":3333,\"steps\":{}}}",
+                RANGE_MAX_BPS, CET_COUNT
+            ),
+        }
+    }
+
     fn announcement_json(&self, ann: &TierAnnouncement) -> String {
         // Keys in Python sort_keys order; grid subkeys likewise.
         format!(
             "{{\"announced_at\":{},\"currency\":\"{}\",\"event_id\":{},\
-             \"grid\":{{\"range_max_bps\":{},\"range_min_bps\":{},\"step_bps\":{},\"steps\":{}}},\
+             \"grid\":{},\
              \"kind\":\"sfd_threshold_oracle_announcement\",\"maturity\":{},\
              \"nonce_pubkey\":\"{}\",\"oracle_pubkey\":\"{}\",\"participants\":{},\
              \"threshold\":{},\"tier\":\"{}\",\"vault_id\":\"{}\",\"version\":2}}",
@@ -316,10 +398,7 @@ impl OracleSet {
                 Currency::Brl => "BRL",
             },
             json_string(&self.event_id),
-            RANGE_MAX_BPS,
-            RANGE_MIN_BPS,
-            CET_STEP_BPS,
-            CET_COUNT,
+            self.grid_json(),
             self.maturity,
             hex(&ann.nonce_pubkey),
             hex(&ann.oracle_pubkey),
@@ -458,7 +537,7 @@ fn json_string(value: &str) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::terms::tests::satusd_prototype;
+    use crate::terms::tests::{satusd_1_5x_prototype, satusd_prototype};
 
     fn key(hex_str: &str) -> [u8; 33] {
         let mut out = [0u8; 33];
@@ -656,5 +735,175 @@ pub(crate) mod tests {
             json_string("a\"b\\c\n\u{e9}\u{1f600}"),
             "\"a\\\"b\\\\c\\n\\u00e9\\ud83d\\ude00\""
         );
+    }
+
+    /// The 1.5x counterpart of `vector_set`: the SATUSD 1.5x
+    /// prototype vault, tier keys/nonces the even-y pubkeys of
+    /// secrets 11/12 (normal) and 13/14 (stress) -- fresh nonces,
+    /// never the 2x vector's, since one nonce attesting two vaults
+    /// leaks the tier key.
+    pub(crate) fn vector_set_1_5x() -> OracleSet {
+        OracleSet::new_with_leverage_class(
+            "sfd-phase2-vector-1-5x".to_string(),
+            key32("960995050891cd8529fb5656959292fc963a1c949357b39850a5e067e96cdde9"),
+            Currency::Usd,
+            1_700_604_800,
+            1_700_000_000,
+            TierAnnouncement {
+                tier: OracleTier::Normal,
+                oracle_pubkey: key(
+                    "02774ae7f858a9411e5ef4246b70c65aac5649980be5c17891bbec17895da008cb",
+                ),
+                nonce_pubkey: key(
+                    "02d01115d548e7561b15c38f004d734633687cf4419620095bc5b0f47070afe85a",
+                ),
+            },
+            TierAnnouncement {
+                tier: OracleTier::Stress,
+                oracle_pubkey: key(
+                    "02f28773c2d975288bc7d1d205c3748651b075fbc6610e58cddeeddf8f19405aa8",
+                ),
+                nonce_pubkey: key(
+                    "02499fdf9e895e719cfd64e67f07d38e3226aa7b63678949e6e49b241a60e823e4",
+                ),
+            },
+            LeverageClass::OnePointFiveX,
+        )
+        .expect("1.5x vector oracle set is valid")
+    }
+
+    #[test]
+    fn one_point_five_x_set_id_and_points_match_the_python_vector() {
+        // Cross-language vector (slice B10), computed by running the
+        // worktree's prototype/oracle/threshold_dlc.py over exactly
+        // this set: verify_oracle_set accepted it, and the id and
+        // outcome points below are its output. The grid descriptor
+        // is the approved 1.5x dict -- class named, no step_bps,
+        // range_min_bps the rounded 3,333 label -- inside the
+        // version-2 announcement, every other field the 2x shape.
+        let set = vector_set_1_5x();
+        let terms = satusd_1_5x_prototype();
+        assert_eq!(set.leverage_class, LeverageClass::OnePointFiveX);
+        assert_eq!(
+            set.canonical_json()
+                .matches(
+                    "\"grid\":{\"leverage_class\":\"1.5x\",\"range_max_bps\":20000,\
+                     \"range_min_bps\":3333,\"steps\":301}"
+                )
+                .count(),
+            2,
+            "both tiers carry the 1.5x descriptor: {}",
+            set.canonical_json()
+        );
+        assert!(!set.canonical_json().contains("step_bps"));
+        assert_eq!(
+            set.oracle_set_id_hex(),
+            "11c621c5349f16ad473293a7a65f3fac58ee29d2f5a4bf159591aca02f675c9b"
+        );
+        set.validate_for_terms(&terms)
+            .expect("1.5x set binds to 1.5x terms");
+
+        // Both tier grids derive, 301 points each, disjoint, and the
+        // floor/peg/cap points are the Python outcome_adaptor_point
+        // values for the class rows (0: 333,333/0, 120:
+        // 111,111/222,222, 300: 55,556/277,777) -- so the message
+        // the points encrypt names the 1.5x label and payouts on
+        // both sides of the language boundary, not just the JSON.
+        let normal = set
+            .adaptor_grid(&terms, OracleTier::Normal)
+            .expect("normal 1.5x grid");
+        let stress = set
+            .adaptor_grid(&terms, OracleTier::Stress)
+            .expect("stress 1.5x grid");
+        assert_eq!(normal.len(), CET_COUNT);
+        assert_eq!(stress.len(), CET_COUNT);
+        for (step, point) in [
+            (
+                0,
+                "0205e2f902df583b28367ee498a03581335e2bc08b5220bde4cc4c2efd0e519b91",
+            ),
+            (
+                120,
+                "027107599a62e75265772f3a463e8d920611f7c745f19d9cf3b574e897ad5f228e",
+            ),
+            (
+                300,
+                "02a6ca5dd0299e3028fb1149ff2c4f99eb792ce19133a6291acdd55e7cde6fe69c",
+            ),
+        ] {
+            assert_eq!(hex(&normal[step]), point, "normal step {step}");
+        }
+        for (step, point) in [
+            (
+                0,
+                "028e0934fe2dac513b375c995d2804faa765ed946f8f251ddc3c9c41eed88c61c3",
+            ),
+            (
+                120,
+                "020b9f00147688bd81fa89011a89bdabce18792c4f70841b94f83ef676479d37ae",
+            ),
+            (
+                300,
+                "0369b1e0cd4952fe15199e6906916a408f8c810710204bbb2e3beb154946a87bd0",
+            ),
+        ] {
+            assert_eq!(hex(&stress[step]), point, "stress step {step}");
+        }
+        set.verify_grids_disjoint(&terms)
+            .expect("1.5x tier grids are disjoint");
+
+        // The 2x side is byte-unchanged: legacy descriptor, the same
+        // pinned set id the Python recomputation also produced.
+        let two_x = vector_set();
+        assert_eq!(two_x.leverage_class, LeverageClass::TwoX);
+        assert!(two_x.canonical_json().contains(
+            "\"grid\":{\"range_max_bps\":20000,\"range_min_bps\":5000,\
+             \"step_bps\":50,\"steps\":301}"
+        ));
+        assert_eq!(
+            two_x.oracle_set_id_hex(),
+            "11fa9ac6583e6bf8dae5650bac388b73053eee08011215c2a121f1ebddb1b094"
+        );
+    }
+
+    #[test]
+    fn class_mismatch_between_set_and_terms_refuses_in_both_directions() {
+        let terms_1_5x = satusd_1_5x_prototype();
+        let terms_2x = satusd_prototype();
+        // A 2x set naming the 1.5x vault id exactly: right vault,
+        // currency, and maturity, wrong announced grid. Refused by
+        // class, and every grid consumer inherits it.
+        let mut two_x_set = vector_set();
+        two_x_set.vault_id = terms_1_5x.vault_id;
+        let err = two_x_set.validate_for_terms(&terms_1_5x).unwrap_err();
+        assert!(err.contains("leverage class"), "{err}");
+        assert!(two_x_set
+            .adaptor_grid(&terms_1_5x, OracleTier::Normal)
+            .is_err());
+        assert!(two_x_set.verify_grids_disjoint(&terms_1_5x).is_err());
+        // The mirror: a 1.5x set naming the 2x vault.
+        let mut one_5_set = vector_set_1_5x();
+        one_5_set.vault_id = terms_2x.vault_id;
+        let err = one_5_set.validate_for_terms(&terms_2x).unwrap_err();
+        assert!(err.contains("leverage class"), "{err}");
+        assert!(one_5_set
+            .adaptor_grid(&terms_2x, OracleTier::Stress)
+            .is_err());
+        // Crossed as built, too -- and named as a class mismatch,
+        // not masked as a foreign vault id.
+        assert!(vector_set_1_5x()
+            .validate_for_terms(&terms_2x)
+            .unwrap_err()
+            .contains("leverage class"));
+        assert!(vector_set()
+            .validate_for_terms(&terms_1_5x)
+            .unwrap_err()
+            .contains("leverage class"));
+        // The class is inside the hashed announcement: editing the
+        // field alone moves the set id, so a pinned id cannot be
+        // re-read as the other class.
+        let mut edited = vector_set_1_5x();
+        edited.leverage_class = LeverageClass::TwoX;
+        assert_ne!(edited.oracle_set_id(), vector_set_1_5x().oracle_set_id());
     }
 }

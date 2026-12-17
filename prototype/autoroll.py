@@ -75,7 +75,7 @@
 #   alternate name, because a silent rename would hide the
 #   collision).
 # - CET out of range: a due vault whose presented price is
-#   outside the CET range [0.5x, 2.0x] of P0 is due but
+#   outside the vault's class CET range is due but
 #   unsettleable -- no CET exists for that round. The step
 #   records blocked_out_of_range, the flag stays due, and the
 #   round is not burned; a later in-range round can still
@@ -705,13 +705,16 @@ class AutoRollKeeper:
             return refuse(ACTION_ROLL_REFUSED, (collision,),
                           "successor id collision; still flagged "
                           "due, round not burned")
+        cls = state.get("leverage_class", "2x")
         if price is not None and lifecycle.cet_for_price(
                 state["p0_cents"], state["mint_cents"],
-                state["total_sats"], price) is None:
+                state["total_sats"], price, cls) is None:
             return refuse(
                 ACTION_BLOCKED_OUT_OF_RANGE,
                 (f"attested price {price} cents is outside the "
-                 f"CET range [0.5x, 2.0x] of P0 "
+                 f"CET range "
+                 f"{lifecycle.cet_range_label(cls)} "
+                 f"of P0 "
                  f"{state['p0_cents']}; due but unsettleable, "
                  "no CET exists for this round",),
                 "due but blocked out of CET range; still "
@@ -1155,13 +1158,16 @@ class AutoRollKeeper:
             return refuse(ACTION_ROLL_REFUSED, (collision,),
                           "successor id collision; still flagged "
                           "due, round not burned")
+        cls = state.get("leverage_class", "2x")
         if price is not None and lifecycle.cet_for_price(
                 state["p0_cents"], state["mint_cents"],
-                state["total_sats"], price) is None:
+                state["total_sats"], price, cls) is None:
             return refuse(
                 ACTION_BLOCKED_OUT_OF_RANGE,
                 (f"attested price {price} cents is outside the "
-                 f"CET range [0.5x, 2.0x] of P0 "
+                 f"CET range "
+                 f"{lifecycle.cet_range_label(cls)} "
+                 f"of P0 "
                  f"{state['p0_cents']}; due but unsettleable, "
                  "no CET exists for this round",),
                 "due but blocked out of CET range; still "

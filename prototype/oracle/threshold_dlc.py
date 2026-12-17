@@ -105,6 +105,51 @@ GRID_STEP_BPS = 50
 RANGE_MIN_BPS = 5_000
 RANGE_MAX_BPS = 20_000
 
+# Leverage classes (DECISIONS.md section 21). The 2x descriptor
+# is the legacy WP2 dict, byte for byte, so existing signed
+# announcements verify unchanged. 1.5x keeps 301 steps over
+# [P0/3, 2.0x] -- price_i = round_half_up(P0*(60+i)/180) in
+# lifecycle.py -- whose 1/180-of-P0 step is not a whole number
+# of bps, so its descriptor names the class instead of inventing
+# a step_bps, and the outcome price_bps label is
+# round_half_up((60+i)*500/9). The grid dict is inside the
+# signed announcement, so the class cannot be swapped after
+# signing, and _outcome_message judges the step against
+# the announced class only.
+LEVERAGE_CLASSES = ("2x", "1.5x")
+GRIDS = {
+    "2x": {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
+           "range_min_bps": RANGE_MIN_BPS,
+           "range_max_bps": RANGE_MAX_BPS},
+    "1.5x": {"steps": GRID_STEPS, "leverage_class": "1.5x",
+             "range_min_bps": 3_333,
+             "range_max_bps": RANGE_MAX_BPS},
+}
+
+
+def price_bps_for_step(step, leverage_class="2x"):
+    """Outcome price_bps for one step of one class (mirror of
+    lifecycle.cet_price_bps; the oracle package stays free of
+    the prototype root)."""
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise ValueError(
+            f"unknown leverage class {leverage_class!r}")
+    if leverage_class == "2x":
+        return RANGE_MIN_BPS + GRID_STEP_BPS * step
+    return (2 * (60 + step) * 500 + 9) // 18
+
+
+def announcement_leverage_class(ann):
+    """The class an announcement's grid descriptor names, or
+    None when the descriptor is neither class's exact dict."""
+    grid = ann.get("grid") if isinstance(ann, dict) else None
+    for cls, descriptor in GRIDS.items():
+        if grid == descriptor and all(
+                type(grid[key]) is type(value)
+                for key, value in descriptor.items()):
+            return cls
+    return None
+
 TIER_THRESHOLDS = {"normal": 5, "stress": 6}
 PARTICIPANTS = 7
 
@@ -225,13 +270,16 @@ class TierEvent:
 
     def __init__(self, tier, *, event_id, vault_id_hex, currency,
                  maturity, threshold=None, participants=PARTICIPANTS,
-                 now=None, key_shares=None):
+                 now=None, key_shares=None, leverage_class="2x"):
         if tier not in TIER_THRESHOLDS:
             raise ThresholdDlcError(f"unknown tier {tier!r}")
         threshold = TIER_THRESHOLDS[tier] if threshold is None \
             else threshold
         if currency not in ("USD", "EUR", "BRL"):
             raise ThresholdDlcError(f"unknown currency {currency!r}")
+        if leverage_class not in LEVERAGE_CLASSES:
+            raise ThresholdDlcError(
+                f"unknown leverage class {leverage_class!r}")
         if not isinstance(event_id, str) or not event_id:
             raise ThresholdDlcError("event_id must be non-empty")
         announced_at = int(time.time()) if now is None else now
@@ -277,9 +325,7 @@ class TierEvent:
                 key_shares[1].group_pubkey),
             "nonce_pubkey": _even_compressed(
                 nonce_shares[1].group_pubkey),
-            "grid": {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
-                     "range_min_bps": RANGE_MIN_BPS,
-                     "range_max_bps": RANGE_MAX_BPS},
+            "grid": dict(GRIDS[leverage_class]),
         }
 
     def verification_shares(self):
@@ -291,14 +337,15 @@ class TierEvent:
 
 
 def make_oracle_set(*, event_id, vault_id_hex, currency, maturity,
-                    now=None):
+                    now=None, leverage_class="2x"):
     """Both tiers for one vault settlement event: distinct keys,
     distinct event nonces, same vault/event/maturity. Returns
     {"normal": TierEvent, "stress": TierEvent}."""
     events = {
         tier: TierEvent(tier, event_id=event_id,
                         vault_id_hex=vault_id_hex, currency=currency,
-                        maturity=maturity, now=now)
+                        maturity=maturity, now=now,
+                        leverage_class=leverage_class)
         for tier in ("normal", "stress")
     }
     failures = verify_oracle_set(
@@ -376,11 +423,10 @@ def verify_announcement(ann):
         failures.append("nonce_pubkey is not an even-y compressed point")
     if oracle_point is not None and oracle_point == nonce_point:
         failures.append("event nonce equals tier key")
-    if ann.get("grid") != {"steps": GRID_STEPS,
-                           "step_bps": GRID_STEP_BPS,
-                           "range_min_bps": RANGE_MIN_BPS,
-                           "range_max_bps": RANGE_MAX_BPS}:
-        failures.append("grid descriptor is not the WP2 grid")
+    if announcement_leverage_class(ann) is None:
+        failures.append(
+            "grid descriptor is neither the WP2 2x grid nor "
+            "the 1.5x grid")
     return failures
 
 
@@ -403,7 +449,8 @@ def verify_oracle_set(announcements):
                 f"{ann.get('tier')!r}")
     normal, stress = announcements["normal"], announcements["stress"]
     if all(isinstance(a, dict) for a in (normal, stress)):
-        for field in ("event_id", "vault_id", "currency", "maturity"):
+        for field in ("event_id", "vault_id", "currency", "maturity",
+                      "grid"):
             if normal.get(field) != stress.get(field):
                 failures.append(
                     f"tiers disagree on {field}: "
@@ -685,7 +732,12 @@ def _outcome_message(announcement, step, user_sats, hp_sats):
             f"step {step} outside the {GRID_STEPS}-step grid")
     if user_sats < 0 or hp_sats < 0:
         raise ThresholdDlcError("payout satoshis cannot be negative")
-    price_bps = RANGE_MIN_BPS + GRID_STEP_BPS * step
+    cls = announcement_leverage_class(announcement)
+    if cls is None:
+        raise ThresholdDlcError(
+            "announcement grid is neither class's; no outcome "
+            "message exists for it")
+    price_bps = price_bps_for_step(step, cls)
     return cet_message(bytes.fromhex(announcement["vault_id"]), step,
                        price_bps, user_sats, hp_sats)
 

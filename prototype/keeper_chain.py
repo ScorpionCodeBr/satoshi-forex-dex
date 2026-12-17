@@ -166,9 +166,11 @@ def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
     builder spends). Conservation is asserted, never trusted."""
     cet_fee_sats = _require_int("cet_fee_sats", cet_fee_sats, 1)
     roll_fee_sats = _require_int("roll_fee_sats", roll_fee_sats, 1)
+    cls = state.get("leverage_class", "2x")
     cet = lifecycle.cet_for_price(state["p0_cents"],
                                   state["mint_cents"],
-                                  state["total_sats"], price_cents)
+                                  state["total_sats"], price_cents,
+                                  cls)
     if cet is None:
         return None
     new_collateral = lifecycle.collateral_sats(cet["price_cents"],
@@ -180,8 +182,12 @@ def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
         "user_sats": cet["user_sats"], "hp_sats": cet["hp_sats"],
         "cet_fee_sats": cet_fee_sats,
         "roll_fee_sats": roll_fee_sats,
+        "leverage_class": cls,
         "new_collateral_sats_per_side": new_collateral,
-        "new_total_sats": 2 * new_collateral,
+        # Successor keeps the class: 2C_new total at 2x,
+        # 3C_new at 1.5x. user_excess stays against C_new.
+        "new_total_sats": lifecycle.total_collateral_sats(
+            new_collateral, cls),
         "user_excess_sats": cet["user_sats"] - new_collateral,
         "top_up_outlay_sats": 0, "withdrawal_sats": 0,
         "settlement_only_reason": None,
@@ -331,6 +337,7 @@ class ChainKeeper:
                 "would race the CET it is the fallback for")
         registration = {
             "vault_id": vault_id, "currency": state["currency"],
+            "leverage_class": state.get("leverage_class", "2x"),
             "funding_txid": funding_txid,
             "funding_vout": _require_int("funding_vout", funding_vout),
             "p0_cents": state["p0_cents"],
@@ -624,14 +631,20 @@ class ChainKeeper:
             return {"action": "waiting_for_refund_locktime",
                     "refund_locktime": registration["refund_locktime"]}
         refund = self._actions.refund(copy.deepcopy(registration))
+        # A refund returns each side's own lock minus its fee
+        # share: C and C at 2x, C and 2C at 1.5x.
         each = registration["collateral_sats_per_side"] \
+            - registration["refund_fee_each_sats"]
+        hp_share = lifecycle.hp_collateral_sats(
+            registration["collateral_sats_per_side"],
+            registration.get("leverage_class", "2x")) \
             - registration["refund_fee_each_sats"]
         if not isinstance(refund, dict) \
                 or not _TXID.match(str(refund.get("txid", ""))) \
-                or refund.get("outputs_sats") != [each, each]:
+                or refund.get("outputs_sats") != [each, hp_share]:
             raise KeeperChainError(
                 f"chain refund {refund!r} does not match the "
-                f"planned shares {[each, each]}")
+                f"planned shares {[each, hp_share]}")
         if vault_id in self._keeper.watched():
             self._keeper.unwatch(vault_id)
         del self._registrations[vault_id]
@@ -639,9 +652,11 @@ class ChainKeeper:
         entry = self._append({
             "kind": "refunded", "vault_id": vault_id, "now": now,
             "refund": refund, "each_sats": each,
+            "hp_share_sats": hp_share,
             "ledger_sync": "none: the emulated engine has no "
                            "refund transition; its vault record "
                            "stays open and this journal is the "
                            "terminal record"})
         return {"action": "refunded", "refund": refund,
-                "each_sats": each, "entry": entry}
+                "each_sats": each, "hp_share_sats": hp_share,
+                "entry": entry}

@@ -4,6 +4,10 @@
 //! validates them under real consensus rules on a throwaway
 //! regtest node. Test keys only (secrets 1/2 parties, 3/4 oracle
 //! and nonce, parity-normalized to even-y). Never mainnet.
+//! 2x only (slice B10): the fixed prototype terms go through
+//! `VaultTerms::new`, so `each_sats` and the step-40/160 triggers
+//! below keep their 2x meaning; no 1.5x regtest rehearsal is wired
+//! here yet, and none is faked by relabelling these vaults.
 //!
 //! Usage:
 //!   regtest_cet address <usd|eur|brl>

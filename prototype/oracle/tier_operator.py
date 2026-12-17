@@ -973,10 +973,16 @@ class TierOperator:
                 "signed_announcement", "attestation"}:
             raise TierOperatorError("saved event shape invalid")
         terms = saved["terms"]
-        if not isinstance(terms, dict) or set(terms) != {
-                "tier", "key_epoch", "oracle_pubkey", "event_id",
-                "vault_id", "currency", "maturity",
-                "announced_at"} \
+        # Legacy terms carry no leverage_class (2x); a 1.5x event
+        # names its class, and nothing else may ride along.
+        if not isinstance(terms, dict) or set(terms) not in (
+                {"tier", "key_epoch", "oracle_pubkey", "event_id",
+                 "vault_id", "currency", "maturity",
+                 "announced_at"},
+                {"tier", "key_epoch", "oracle_pubkey", "event_id",
+                 "vault_id", "currency", "maturity",
+                 "announced_at", "leverage_class"}) \
+                or terms.get("leverage_class", "2x") not in td.GRIDS \
                 or terms["tier"] != self.tier \
                 or terms["key_epoch"] != self.key_epoch \
                 or self._key_share is None \
@@ -1544,7 +1550,8 @@ class TierOperator:
     # -- event lifecycle ---------------------------------------------
 
     def begin_event(self, *, event_id, vault_id_hex, currency,
-                    maturity, announced_at, nonce_coeffs=None):
+                    maturity, announced_at, nonce_coeffs=None,
+                    leverage_class="2x"):
         """Start one settlement event: fresh event-nonce DKG.
 
         The terms are the agreement: every operator must begin
@@ -1583,6 +1590,9 @@ class TierOperator:
                 "under one event name")
         if currency not in ("USD", "EUR"):
             raise TierOperatorError(f"unknown currency {currency!r}")
+        if leverage_class not in td.GRIDS:
+            raise TierOperatorError(
+                f"unknown leverage class {leverage_class!r}")
         try:
             vault_id = bytes.fromhex(vault_id_hex) \
                 if isinstance(vault_id_hex, str) else b""
@@ -1606,6 +1616,11 @@ class TierOperator:
             "currency": currency, "maturity": maturity,
             "announced_at": announced_at,
         }
+        if leverage_class != "2x":
+            # Only a non-legacy class enters the terms (and so the
+            # nonce session id): 2x sessions stay byte-identical,
+            # and operators who disagree on class diverge visibly.
+            terms["leverage_class"] = leverage_class
         nonce_session = transport.session_id(
             self.roster, "event-nonce-dkg", _canonical(terms))
         # Construct the nonce DKG (asking the board factory
@@ -1719,10 +1734,8 @@ class TierOperator:
             "announced_at": terms["announced_at"],
             "oracle_pubkey": self.tier_pubkey,
             "nonce_pubkey": td._even_compressed(share.group_pubkey),
-            "grid": {"steps": td.GRID_STEPS,
-                     "step_bps": td.GRID_STEP_BPS,
-                     "range_min_bps": td.RANGE_MIN_BPS,
-                     "range_max_bps": td.RANGE_MAX_BPS},
+            "grid": dict(td.GRIDS[terms.get("leverage_class",
+                                            "2x")]),
         }
         failures = td.verify_announcement(announcement)
         if failures:

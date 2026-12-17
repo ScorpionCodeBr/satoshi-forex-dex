@@ -78,10 +78,13 @@ impl std::error::Error for AdaptorError {}
 ///
 /// `SHA-256(vault_id || step_be32 || price_bps_be32 || user_sats_be64
 /// || hp_sats_be64)`. The vault id already binds the parties, the
-/// currency, `P0`, the notional, and the creation time, so the message
-/// binds the whole CET: a signature for one CET verifies for no other
-/// step, price, payout, or vault — including the other currency's
-/// vault at the same step. Production replaces this with the BIP-341
+/// currency, the leverage class (the `0x15` tag byte at 1.5x), `P0`,
+/// the notional, and the creation time, and the step, bps label, and
+/// payouts are the class grid's own row, so the message binds the
+/// whole CET: a signature for one CET verifies for no other step,
+/// price, payout, or vault — including the other currency's vault,
+/// or the same numbers in the other class, at the same step.
+/// Production replaces this with the BIP-341
 /// sighash of the CET transaction (see the module docs).
 pub fn cet_message(terms: &VaultTerms, payout: &CetPayout) -> [u8; 32] {
     let mut hasher = Sha256::new();
