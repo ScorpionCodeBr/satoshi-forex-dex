@@ -26,7 +26,7 @@ dois denominadores diferentes.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **26/37 fatias fechadas = 70%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **28/37 fatias fechadas = 76%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -56,7 +56,7 @@ formas de rolagem passam num ensaio de consenso em regtest; e shares
 reais de DKG 5-de-7/6-de-7 completaram os dois CETs de tier em regtest
 (21/21, o consenso rejeitando o segredo cross-tier — um processo
 segurava os operadores, então independência não está provada), com a
-rodada de preço v2 agora assinada por essas shares no lado produtor. O
+rodada de preço v2 assinada por essas shares, consumida fail-closed pelo engine e assinada numa sessão por operador sobre transporte loopback (emulação; um processo ainda segura os operadores). O
 teto de mint é condicionado ao fundo no código (DECISIONS 24): promoção
 sem fundo de seguro financiado não destrava nada além do teto de
 bootstrap. Isso prova o caminho do protótipo
@@ -72,7 +72,7 @@ flowchart LR
     U["Usuário<br/>(chave própria)"] -->|"trava M/P0 BTC"| V["Cofre DLC Taproot bilateral<br/>301 CETs + reembolso com timelock<br/>PROVADO: regtest + Signet USD/EUR"]
     H["Provedor de hedge<br/>(chave própria)"] -->|"trava M/P0 BTC"| V
     O1["Oráculo único, TWAP<br/>PROVADO na Signet"] -->|"atestação"| V
-    O2["Oráculo de limiar 5-de-7 / 6-de-7<br/>PROVADO em regtest: shares completaram<br/>os dois CETs; um processo, sem independência"] -.->|"rodada v2 assinada: produtor pronto,<br/>engine/transporte abertos"| V
+    O2["Oráculo de limiar 5-de-7 / 6-de-7<br/>PROVADO em regtest: shares completaram<br/>os dois CETs; um processo, sem independência"] -.->|"rodada v2 assinada: produtor, engine e<br/>sessão de transporte prontos (emulação loopback)"| V
     V -->|"CET na faixa [0,5x, 2,0x]"| S["Liquidação em BTC<br/>usuário: valor de M, antes das taxas;<br/>provedor: o resto"]
     V -->|"oráculo silencioso"| R["Reembolso com timelock"]
     V -->|"7 dias ou ±30%"| RO["Rolagem para cofre sucessor<br/>formas provadas; rolagem pelo driver<br/>e na Signet ainda abertas"]
@@ -101,15 +101,19 @@ flowchart LR
 2. **Rolagens.** A cada 7 dias, ou antes a ±30%, o cofre deve rolar para um
    sucessor ao novo preço. As formas de rolagem e a aritmética exata de
    aporte/saque estão construídas e testadas; a rolagem em regtest pelo
-   driver, o keeper on-chain e a sobrevivência ao mercado de taxas (CPFP,
-   congestionamento) são fatias abertas da v1.0. Rolagem precisa de
+   driver e o keeper on-chain são fatias abertas da v1.0; a
+   sobrevivência ao mercado de taxas (construtor CPFP simples, teto
+   obrigatório, ensaio de congestionamento em regtest) está fechada,
+   sem driver de auto-bump ao vivo. Rolagem precisa de
    co-assinaturas; recusa ou timeout precisam cair para o reembolso, e
    provar esse caminho faz parte da régua.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
    um oráculo na Signet; shares FROST de limiar provadas em regtest num
-   processo, a rodada v2 assinada ainda não consumida pelo engine nem
-   levada pelo transporte. Sete operadores
+   processo, a rodada v2 assinada consumida pelo engine e assinada
+   sobre transporte loopback, vivacidade do oráculo sob
+   partição/perda/crash medida em emulação (DECISIONS 31). Sete
+   operadores
    independentes, rede real e câmbio intradiário comercial são limites
    pós-v1.0.
 4. **A camada de mercado é emulação.** Motor, AMM híbrido ligado ao oráculo
@@ -194,7 +198,12 @@ reporte onde você mora; isto não é consultoria tributária.
 ```bash
 python3 simulate.py                 # aritmética do paper, offline
 python3 scripts/check_docs_sync.py  # checagens de paridade docs/parâmetros
+python3 -m unittest discover -s tests  # checagens matemáticas independentes
 ```
+
+A suíte completa (Rust, protótipo, oráculo e o portão do binário
+WP5, que não pode pular em silêncio) está na seção 6 de
+`prototype/runbook.md`, naquela ordem.
 
 O `simulate.py` verifica a aritmética declarada a taxas ilustrativas. Não
 faz chamadas de rede, não toca fundos e não prova peg, liquidez nem
@@ -208,7 +217,7 @@ solvência.
 | [WHITEPAPER.md](WHITEPAPER.md) / [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) | Desenho completo, incluindo as seções das moedas posteriores |
 | [MANIFESTO.md](MANIFESTO.md) / [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) | Por que isto existe, linguagem simples |
 | [ROADMAP.md](ROADMAP.md) | Fases 0–5 e travas rígidas |
-| [DECISIONS.md](DECISIONS.md) | Registro de decisões, seções 1–23 |
+| [DECISIONS.md](DECISIONS.md) | Registro de decisões (seções numeradas; a contagem cresce, por isso nenhuma é fixada aqui) |
 | [ADVERSARIAL_AUDIT_2026-12-17.md](ADVERSARIAL_AUDIT_2026-12-17.md) | Catálogo público de erros da auditoria adversarial externa |
 | [ARCHITECTURE.md](ARCHITECTURE.md) · [RISKS.md](RISKS.md) · [SECURITY.md](SECURITY.md) | Arquitetura, riscos, reporte |
 | [PHASE1_PLAN.md](PHASE1_PLAN.md) / [PHASE1_PLAN.pt-BR.md](PHASE1_PLAN.pt-BR.md) | Registro do protótipo na Signet |

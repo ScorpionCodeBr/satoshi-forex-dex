@@ -26,7 +26,7 @@ a coincidence of two different denominators.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **26/37 slices closed = 70%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **28/37 slices closed = 76%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -52,8 +52,10 @@ Signet under one oracle round (both CETs confirmed in block 335268,
 consensus rehearsal; and actual DKG 5-of-7/6-of-7 threshold shares
 completed both tier CETs on regtest (21/21, consensus rejecting the
 cross-tier secret — one process held the operators, so independence is
-not proved), with the v2 price round now signed by those shares on the
-producer side. The mint cap is fund-gated in code (DECISIONS 24):
+not proved), with the v2 price round signed by those shares, consumed
+fail-closed by the engine, and signed in a per-operator session
+over loopback transport (emulation; one process still holds the
+operators). The mint cap is fund-gated in code (DECISIONS 24):
 promotion without a funded insurance fund unlocks nothing past the
 bootstrap cap.
 That proves the prototype path on test networks. It does **not** prove a
@@ -68,7 +70,7 @@ flowchart LR
     U["User<br/>(own key)"] -->|"locks M/P0 BTC"| V["Bilateral Taproot DLC vault<br/>301 CETs + timelocked refund<br/>PROVEN: regtest + Signet USD/EUR"]
     H["Hedge provider<br/>(own key)"] -->|"locks M/P0 BTC"| V
     O1["Single oracle, TWAP<br/>PROVEN on Signet"] -->|"attestation"| V
-    O2["Threshold oracle 5-of-7 / 6-of-7<br/>PROVEN on regtest: shares completed<br/>both tier CETs; one process, no independence"] -.->|"signed v2 round: producer built,<br/>engine/transport open"| V
+    O2["Threshold oracle 5-of-7 / 6-of-7<br/>PROVEN on regtest: shares completed<br/>both tier CETs; one process, no independence"] -.->|"signed v2 round: producer, engine and<br/>transport session built (loopback emulation)"| V
     V -->|"CET in range [0.5x, 2.0x]"| S["Settlement in BTC<br/>user: M worth, before fees;<br/>provider: the rest"]
     V -->|"oracle silent"| R["Timelocked refund"]
     V -->|"7 days or ±30%"| RO["Roll into a successor vault<br/>shapes proven; driver-level<br/>and Signet roll still open"]
@@ -96,14 +98,16 @@ flowchart LR
 2. **Rolls.** Every 7 days, or early at ±30%, the vault is meant to roll
    into a successor at the new price. Roll shapes and exact top-up /
    withdrawal arithmetic are built and tested; the driver-level regtest
-   roll, the on-chain keeper and fee-market survival (CPFP, congestion) are
-   open v1.0 slices. A roll needs co-signatures; refusal or timeout must
+   roll and the on-chain keeper are open v1.0 slices; fee-market
+   survival (plain CPFP builder, mandatory cap, regtest congestion
+   rehearsal) is closed, with no live auto-bump driver. A roll needs co-signatures; refusal or timeout must
    fall back to refund, and proving that path is part of the ruler.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
    Signet; threshold FROST shares proven on regtest in one process, the
-   signed v2 round not yet consumed by the engine or carried over
-   transport. Seven independent operators, a
+   signed v2 round consumed by the engine and signed over loopback
+   transport, oracle liveness under partition/drop/crash measured in
+   emulation (DECISIONS 31). Seven independent operators, a
    real network and commercial intraday FX are post-v1.0 limits.
 4. **Market layer is emulation.** The engine, oracle-bound hybrid AMM
    (0.05% swap fee in the model), router, insurance, cap ladder and
@@ -186,7 +190,12 @@ not tax advice.
 ```bash
 python3 simulate.py                 # whitepaper arithmetic, offline
 python3 scripts/check_docs_sync.py  # docs/params parity checks
+python3 -m unittest discover -s tests  # independent math checks
 ```
+
+The full suite (Rust, prototype, oracle, and the WP5 binary gate
+that must not skip silently) is `prototype/runbook.md` section 6,
+in that order.
 
 `simulate.py` verifies stated arithmetic on illustrative rates. It makes no
 network calls, touches no funds, and proves no peg, liquidity or solvency.
@@ -199,7 +208,7 @@ network calls, touches no funds, and proves no peg, liquidity or solvency.
 | [WHITEPAPER.md](WHITEPAPER.md) / [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) | Full design, including later-currency sections |
 | [MANIFESTO.md](MANIFESTO.md) / [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) | Why this exists, plain language |
 | [ROADMAP.md](ROADMAP.md) | Phases 0–5 and hard gates |
-| [DECISIONS.md](DECISIONS.md) | Decision record, sections 1–23 |
+| [DECISIONS.md](DECISIONS.md) | Decision record (numbered sections; count grows, so none is pinned here) |
 | [ADVERSARIAL_AUDIT_2026-12-17.md](ADVERSARIAL_AUDIT_2026-12-17.md) | Public error catalogue from the external adversarial audit |
 | [ARCHITECTURE.md](ARCHITECTURE.md) · [RISKS.md](RISKS.md) · [SECURITY.md](SECURITY.md) | Architecture, risks, reporting |
 | [PHASE1_PLAN.md](PHASE1_PLAN.md) / [PHASE1_PLAN.pt-BR.md](PHASE1_PLAN.pt-BR.md) | Signet prototype record |

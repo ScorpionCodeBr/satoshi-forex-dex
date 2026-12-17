@@ -390,16 +390,30 @@ file.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
-(cd prototype && cargo test --offline)                # 113 Rust #[test] fns counted in source (2026-12-17)
-python3 -m unittest discover -s prototype/tests       # 1017 tests counted from repo root (2026-12-17)
-python3 -m unittest discover -s prototype/oracle/tests # 445 tests counted from repo root (2026-12-17)
+(cd prototype && cargo test --offline)                # 113 Rust #[test] fns counted in source (2026-12-17); also builds target/debug/wp5_setup
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1018 tests counted from repo root (2026-12-17, binary gate included)
+python3 -m unittest discover -s prototype/oracle/tests # 461 tests counted from repo root (2026-12-17)
+python3 -m unittest discover -s tests                  # 93 independent simulate/whitepaper-math tests (2026-12-17, 14 named expected failures = isolated simulate.py defects, slice B9); omitted here until the 2026-12-17 correction pass
 ```
+
+Order matters. The 24 WP5 setup/complete round-trip tests need the
+Rust `wp5_setup` binary: in a fresh tree they used to skip quietly
+(24 of the skips in the 2026-12-17 hard-mode run were exactly
+these), and a binary left over from an older build was accepted on
+existence alone, so the suite could pass against Rust code no
+longer in the tree. Now a missing or stale (older than the Rust
+sources) binary skips with the reason named, and
+`SFD_REQUIRE_WP5_BIN=1` -- as written above -- turns either into a
+loud failure. Those 24 are slow (a full CET grid per setup) and
+need a roomy `TMPDIR`; a 512 MB tmpfs `/tmp` filled and failed
+them with `No space left on device` on 2026-12-17, which is an
+environment limit, not a pass.
 
 Counts above were measured 2026-12-17: audit and simulate were run
 (exit 0); Python counts are unittest discovery counts from the repo
 root; `prototype/tests` was run in full at the hard-mode integration
 that day (954 OK with 24 skipped), the touched threshold oracle
-suites targeted (20 OK), and no full re-run is claimed for the 445). Run the Python suites
+suites targeted (20 OK), and no full re-run is claimed for the 461; at hard-mode integration 6 the touched suites ran targeted: tier-operator round + tier operator + liveness 24 OK, root tests 93 OK with 14 expected failures, WP5 gate proven loud without a binary). Run the Python suites
 from the repo root, as written above: several oracle tests import
 `prototype.*`, so running discovery from inside `prototype/` is not
 the documented invocation (the cargo line is a subshell for exactly
