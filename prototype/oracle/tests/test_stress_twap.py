@@ -259,5 +259,124 @@ class AmmRateSelectionTest(unittest.TestCase):
                 select_amm_rate(samples)
 
 
+class ExactArithmeticRegressionTest(unittest.TestCase):
+    """Defects from scripts/verify_stress_twap_properties.py
+    (Phase 3 preparation): float dollars decided exact
+    half-cent TWAPs by noise, a generator series was consumed
+    twice, the amm_rate search was span-linear, malformed
+    series leaked foreign exceptions or unpacked dicts, and
+    selections could be forged into shapes no selector makes.
+    """
+
+    def test_half_cent_hour_twap_rounds_exactly(self):
+        # Flat $50,377.77 with one interior minute 30 cents
+        # higher: the hour TWAP is base + 1/2 cent exactly
+        # (weight 60/3600), so round() half-even gives base+1.
+        # Float dollars attested base.
+        base = 5_037_777
+        samples = [(60 * i, base) for i in range(61)]
+        samples[30] = (1800, base + 30)
+        sel = select_from_samples(samples, 3600, base)
+        self.assertEqual(sel.hour_twap_cents, base + 1)
+
+    def test_half_cent_quarter_and_amm_round_exactly(self):
+        base = 5_113_331
+        samples = [(60 * i, base) for i in range(61)]
+        samples[45] = (2700, base + 15)  # quarter weight 30/900
+        sel = select_from_samples(samples, 3600, base)
+        self.assertEqual(sel.quarter_hour_twap_cents, base + 1)
+        amm = [(60 * i, 5_037_777) for i in range(6)]
+        amm[0] = (0, 5_037_777 + 5)  # bound weight 30/300
+        self.assertEqual(select_amm_rate(amm).attested_price_cents,
+                         5_037_778)
+
+    def test_flat_huge_prices_keep_their_cent(self):
+        for price in (10 ** 18 + 1, 10 ** 400):
+            sel = select_from_samples(
+                [(60 * i, price) for i in range(61)], 3600, price)
+            self.assertEqual(sel.attested_price_cents, price)
+            self.assertEqual(
+                select_amm_rate([(60 * i, price) for i in range(6)])
+                .attested_price_cents, price)
+
+    def test_generator_series_is_materialized_once(self):
+        amm = [(60 * i, BASE + i * 777) for i in range(11)]
+        self.assertEqual(select_amm_rate(iter(amm)),
+                         select_amm_rate(amm))
+        self.assertEqual(select_amm_rate(s for s in amm),
+                         select_amm_rate(amm))
+
+    def test_sparse_amm_span_refuses_at_once(self):
+        import signal
+
+        def handler(signum, frame):
+            raise TimeoutError("span-linear search")
+
+        old = signal.signal(signal.SIGALRM, handler)
+        signal.setitimer(signal.ITIMER_REAL, 5)
+        try:
+            with self.assertRaises(ValueError):
+                select_amm_rate([(0, BASE), (10 ** 12, BASE)])
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+
+    def test_malformed_series_refuse_with_module_error(self):
+        class BadRepr:
+            def __repr__(self):
+                raise RuntimeError("hostile repr")
+
+        class IntSub(int):
+            pass
+
+        cases = [
+            123, True, "abcdef",
+            {(60 * i, BASE): 1 for i in range(6)},      # dict series
+            [{60 * i: 1, BASE: 2} for i in range(6)],   # dict pairs
+            [BadRepr()],
+            [(BadRepr(), BASE)],
+            [(IntSub(60 * i), BASE) for i in range(6)],
+            [(60 * i, IntSub(BASE)) for i in range(6)],
+            [(10 ** 5000, BASE), (0, BASE)],
+        ]
+        for samples in cases:
+            with self.assertRaises(ValueError, msg=type(samples)):
+                select_amm_rate(samples)
+        with self.assertRaisesRegex(ValueError, "strictly increasing"):
+            select_amm_rate([(10 ** 5000, BASE), (0, BASE)])
+        with self.assertRaises(ValueError):
+            stress_window_fires(IntSub(BASE), BASE)
+
+    def test_forged_selections_refuse(self):
+        forged = [
+            # stress with the normal window and no quarter TWAP
+            dict(attested_price_cents=1, window_seconds=3600,
+                 stress=True, breaker_active=False,
+                 hour_twap_cents=BASE, quarter_hour_twap_cents=None),
+            # normal hour attesting something other than its TWAP
+            dict(attested_price_cents=1, window_seconds=3600,
+                 stress=False, breaker_active=False,
+                 hour_twap_cents=BASE, quarter_hour_twap_cents=None),
+            dict(attested_price_cents=BASE, window_seconds=3600.0,
+                 stress=False, breaker_active=False,
+                 hour_twap_cents=BASE, quarter_hour_twap_cents=None),
+        ]
+        for kwargs in forged:
+            with self.assertRaises(ValueError, msg=kwargs):
+                stress_twap.StressTwapSelection(**kwargs)
+        for kwargs in (
+                dict(attested_price_cents=-5, window_seconds=3600,
+                     twap_start=10, twap_end=0),
+                dict(attested_price_cents=BASE, window_seconds=300,
+                     twap_start=3330, twap_end=3630)):  # off grid
+            with self.assertRaises(ValueError, msg=kwargs):
+                stress_twap.AmmRateSelection(**kwargs)
+
+    def test_huge_valid_selection_repr_is_bounded(self):
+        sel = select_attested_price(10 ** 5000, 10 ** 5000,
+                                    10 ** 5000, None, 10 ** 5000)
+        self.assertLessEqual(len(repr(sel)), 400)
+
+
 if __name__ == "__main__":
     unittest.main()

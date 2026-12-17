@@ -4,7 +4,6 @@
 # reverse, so the formats cannot be confused.
 
 import sys
-from dataclasses import replace
 import unittest
 from pathlib import Path
 
@@ -46,8 +45,15 @@ def selection(stress=False, breaker=False):
 
 def amm_selection(stress=False, breaker=False):
     # amm_rate attests the 5-minute TWAP (whitepaper section 5):
-    # same attested price as the hourly selection, 300s window.
-    return replace(selection(stress, breaker), window_seconds=300)
+    # same attested price as the hourly selection, produced by
+    # the real 300s selector over a flat grid window. (This
+    # fixture used to forge it by replacing the hourly
+    # selection's window with 300; selections are spec-shaped
+    # values now and refuse that.)
+    price = selection(stress, breaker).attested_price_cents
+    end = NOW - (NOW % 60)
+    return stress_twap.select_amm_rate(
+        [(end - 300 + 60 * i, price) for i in range(6)])
 
 
 def build(sel=None, tier="normal", **overrides):
