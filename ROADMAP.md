@@ -398,6 +398,48 @@
   caller assertions, the claim judges are advisory and gate
   nothing, and destination binding, keeper pay and the bound
   layer's partial enforcement are outside these modules.
+- Local preparation ahead of this phase, seventh part (2026-12-17,
+  `scripts/verify_router_properties.py`): exhaustive property
+  verification of the swap router (`prototype/router.py`, the
+  bound-AMM plus mint/redeem-backstop layer of whitepaper
+  sections 4.1/4.2/4.5 and the section 10 breaker pause) as
+  spec-level relations -- route choice (better net wins, tie
+  to the AMM, caller minimum inclusive, no candidate means no
+  route), backstop accounting identities with exact rational
+  bounds on the 0.10% fees, the collateral floor and the CET
+  range, monotonicity in redeem price, mint price, output
+  mint size, caller minimum and hook-mode stability payable,
+  exact one-step flips at the fundability, minimum, CET-range
+  and zero-collateral boundaries, every pre-check refusal
+  class, quote purity against a full state snapshot, and
+  execution applying exactly the quoted route atomically --
+  with no router formula reimplemented as its own oracle:
+  212,804 checks, 0 failures, over the exhaustive route-choice
+  grid, a redeem x mint price grid plus fine one-dimensional
+  sweeps in both directions, an output-mint-size sweep, the
+  stability-payable sweep and the malformed-input matrix;
+  5,127 refusals counted separately. Findings measured, not
+  asserted away: the backstop net is the output vault's fixed
+  mint size at every presented cross (prices move only the
+  leftover and fundability), and the leftover is not counted
+  in route choice (87,363 sats, 0.74% of the redeem proceeds,
+  at the base cross); raising the caller minimum can never
+  promote the worse route (the choice flips AMM to none, or
+  backstop to none, never between routes); quoting judges no
+  signature, tier or freshness -- five mutated round fields
+  price identically, and the booking judge at execution is
+  what refuses them; hook fundability flips exactly at a
+  payable equal to the plain leftover, one sat more refusing;
+  and the price reader treats every non-USD currency as EUR,
+  unreachable through the EUR/USD pool. No defect found.
+  Honest limits: grid property verification is not a formal
+  proof and not an independent audit; both audits and any
+  mainnet step remain future and owner-gated; the booking
+  rule, AMM swap math and CET split belong to their own
+  modules and are checked here only through the relations
+  the router's specification states about their outputs;
+  balances are ledger numbers in one process, with no rollup,
+  token, real funds or user wallet balances.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 
