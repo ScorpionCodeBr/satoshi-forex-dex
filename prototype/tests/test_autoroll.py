@@ -702,5 +702,129 @@ class UnwatchTest(unittest.TestCase):
             autoroll.AutoRollKeeper.from_dict(self.rechain(data))
 
 
+class StrictnessRegressionTest(unittest.TestCase):
+    """Defects found by scripts/verify_autoroll_properties.py
+    (Phase 3 preparation, tenth part)."""
+
+    def rechain(self, data):
+        prev = autoroll.GENESIS_PREV_HASH
+        for entry in data["journal"]:
+            entry["prev_hash"] = prev
+            entry["entry_hash"] = autoroll._entry_hash(entry)
+            prev = entry["entry_hash"]
+        return data
+
+    def test_malformed_context_refuses_on_every_path(self):
+        # Due pre-check paths (lapse/blocked/collision) used
+        # to journal malformed context verbatim instead of
+        # refusing atomically as the check path did.
+        setups = []
+        setups.append((make_keeper(), signed(twap_end=NOW - 60)))
+        keeper = make_keeper()
+        flagged_due(keeper)
+        setups.append((keeper, signed(twap_end=NOW - 120)))
+        keeper = make_keeper()
+        flagged_due(keeper)
+        setups.append((keeper,
+                       signed(40_000 * USD, twap_end=NOW - 120)))
+        keeper = make_keeper()
+        flagged_due(keeper)
+        keeper.engine.open_vault(
+            "vault-1#r1", currency="USD", mint_cents=MINT_CENTS,
+            user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+            oracle_set_id=ORACLE_SET_ID, tier_pubkeys=TIER_PUBKEYS)
+        setups.append((keeper,
+                       signed(63_000 * USD, twap_end=NOW - 120)))
+        for keeper, rnd in setups:
+            for kw in (dict(now=float(NOW)), dict(now="now"),
+                       dict(now=True), dict(now=-1),
+                       dict(stress_fired=1),
+                       dict(breaker_active=None)):
+                journal_before = keeper.journal
+                watched_before = keeper.watched()
+                booking_before = len(keeper.engine.booking_ledger)
+                with self.assertRaises(autoroll.AutoRollError,
+                                       msg=repr(kw)):
+                    step(keeper, "vault-1", copy.deepcopy(rnd),
+                         **kw)
+                self.assertEqual(keeper.journal, journal_before)
+                self.assertEqual(keeper.watched(), watched_before)
+                self.assertEqual(
+                    len(keeper.engine.booking_ledger),
+                    booking_before)
+
+    def test_float_version_and_type_flip_forgeries_refused(self):
+        keeper = make_keeper()
+        step(keeper, "vault-1", signed(twap_end=NOW - 60))
+        data = copy.deepcopy(keeper.to_dict())
+        data["version"] = 1.0
+        with self.assertRaises(autoroll.AutoRollError):
+            autoroll.AutoRollKeeper.from_dict(data)
+        # Equal-valued type flips, rechained, are forgeries:
+        # float seq, 0 for false, float p0, 0 for stress flag.
+        for index, field, value in (
+                (0, "seq", 0.0),
+                (0, "due_after", 0),
+                (0, "generation", False),
+                (0, "p0_cents", float(BASE)),
+                (1, "stress_fired", 0),
+                (1, "now", float(NOW)),
+                (1, "price_cents", float(BASE))):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][index][field] = value
+            with self.assertRaises(autoroll.AutoRollError,
+                                   msg=f"{index} {field}"):
+                autoroll.AutoRollKeeper.from_dict(
+                    self.rechain(data))
+
+    def test_rechained_precheck_context_forgery_refused(self):
+        # A due_lapsed entry consumes no booking, so its
+        # stored context must be shape-checked on load: float
+        # now and 0-for-false readings are forgeries.
+        keeper = make_keeper()
+        flagged_due(keeper)
+        lapsed = step(keeper, "vault-1", signed(twap_end=NOW - 120))
+        assert lapsed.action == "due_lapsed", lapsed
+        index = len(keeper.journal) - 1
+        for field, value in (("now", float(NOW)),
+                             ("stress_fired", 0),
+                             ("breaker_active", 0)):
+            data = copy.deepcopy(keeper.to_dict())
+            data["journal"][index][field] = value
+            with self.assertRaises(autoroll.AutoRollError,
+                                   msg=field):
+                autoroll.AutoRollKeeper.from_dict(
+                    self.rechain(data))
+
+    def test_roll_fn_garbage_outcome_raises_autoroll_error(self):
+        # A malformed RollOutcome used to leak AttributeError/
+        # TypeError/KeyError instead of AutoRollError.
+        for fn in (lambda *a, **k: None,
+                   lambda *a, **k: autoroll.RollOutcome(
+                       True, (), 0, 0, None),
+                   lambda *a, **k: autoroll.RollOutcome(
+                       "yes", (), 0, 0, {}),
+                   lambda *a, **k: autoroll.RollOutcome(
+                       False, "nope", 0, None, None)):
+            eng = engine.Engine()
+            eng.open_vault("vault-1", currency="USD",
+                           mint_cents=MINT_CENTS,
+                           user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+                           oracle_set_id=ORACLE_SET_ID,
+                           tier_pubkeys=TIER_PUBKEYS)
+            eng.mint("vault-1", signed(twap_end=NOW - 300),
+                     stress_fired=False, breaker_active=False,
+                     now=NOW)
+            keeper = autoroll.AutoRollKeeper(eng, roll_fn=fn)
+            keeper.watch("vault-1")
+            flagged_due(keeper)
+            journal_before = keeper.journal
+            with self.assertRaises(autoroll.AutoRollError):
+                step(keeper, "vault-1",
+                     signed(63_000 * USD, twap_end=NOW - 120))
+            self.assertEqual(keeper.journal, journal_before)
+            self.assertTrue(keeper.is_due("vault-1"))
+
+
 if __name__ == "__main__":
     unittest.main()

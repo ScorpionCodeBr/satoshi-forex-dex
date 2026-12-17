@@ -303,6 +303,22 @@ def _is_int(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _strict_equal(left, right):
+    """Type-sensitive equality: 1, 1.0 and True are three
+    different stored values, so a rechained journal entry
+    that only flips a field to an equal-valued type is a
+    forgery, not the writer's shape."""
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return set(left) == set(right) and all(
+            _strict_equal(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _strict_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def _readable_price(currency, rnd):
     if not isinstance(rnd, dict):
         return None
@@ -341,6 +357,36 @@ def _due_reason(p0_cents, price_cents, signed_at, maturity):
 
 def _successor_id(root_id, generation):
     return f"{root_id}#r{generation + 1}"
+
+
+def _validate_roll_outcome(result):
+    """A roll_fn must return a well-formed RollOutcome; a
+    malformed one is a caller error (AutoRollError, nothing
+    journaled here), never a leaked AttributeError/TypeError
+    from reading fields off garbage."""
+    if not isinstance(result, RollOutcome) \
+            or not isinstance(result.applied, bool) \
+            or not isinstance(result.failures, tuple) \
+            or not all(isinstance(f, str)
+                       for f in result.failures) \
+            or not _is_int(result.booking_seq) \
+            or result.booking_seq < 0:
+        raise AutoRollError(
+            "roll_fn did not return a well-formed RollOutcome")
+    if result.applied:
+        if not _is_int(result.engine_journal_seq) \
+                or result.engine_journal_seq < 0 \
+                or not isinstance(result.entry, dict) \
+                or not all(_is_int(result.entry.get(field))
+                           and result.entry[field] >= 0
+                           for field in _AMOUNT_FIELDS):
+            raise AutoRollError(
+                "roll_fn applied outcome lacks the engine "
+                "journal seq or roll amounts")
+    elif result.engine_journal_seq is not None \
+            or result.entry is not None:
+        raise AutoRollError(
+            "roll_fn refused outcome carries an engine entry")
 
 
 class AutoRollKeeper:
@@ -468,6 +514,18 @@ class AutoRollKeeper:
         errors (unwatched vault, watched vault no longer open
         in the engine, or a round the booking layer cannot
         record at all), booking and journaling nothing then."""
+        # Caller context is validated before every path, so a
+        # pre-check outcome (lapse, blocked, collision) can
+        # never journal a non-boolean reading or a non-integer
+        # now verbatim: malformed context refuses atomically
+        # exactly as the booking layer would refuse it.
+        if not isinstance(stress_fired, bool) \
+                or not isinstance(breaker_active, bool):
+            raise AutoRollError(
+                "stress_fired/breaker_active must be booleans "
+                "from the keeper's own reading")
+        if not _is_int(now) or now < 0:
+            raise AutoRollError("now is not a non-negative integer")
         lineage = self._watched.get(vault_id) \
             if isinstance(vault_id, str) else None
         if lineage is None:
@@ -693,6 +751,8 @@ class AutoRollKeeper:
                     booked.applied, booked.failures,
                     booked.booking_seq, booked.journal_seq,
                     booked.entry)
+            if self._roll_fn is not None:
+                _validate_roll_outcome(result)
         except engine.EngineError as exc:
             # Every engine pre-check is mirrored above, so this
             # is a caller/context error the booking layer
@@ -755,8 +815,8 @@ class AutoRollKeeper:
                 "version", "kind", "engine", "journal"}:
             raise AutoRollError(
                 "keeper state is not the exact writer shape")
-        if data["version"] != AUTOROLL_VERSION \
-                or isinstance(data["version"], bool) \
+        if not _is_int(data["version"]) \
+                or data["version"] != AUTOROLL_VERSION \
                 or data["kind"] != AUTOROLL_KIND:
             raise AutoRollError("keeper version/kind mismatch")
         if not isinstance(data["journal"], list):
@@ -790,8 +850,8 @@ class AutoRollKeeper:
             raise AutoRollError(
                 f"journal entry does not canonicalize: {exc}") \
                 from exc
-        if entry["seq"] != len(self._journal) \
-                or isinstance(entry["seq"], bool):
+        if not _is_int(entry["seq"]) \
+                or entry["seq"] != len(self._journal):
             raise AutoRollError("journal seq breaks the chain order")
         expected_prev = self._journal[-1]["entry_hash"] \
             if self._journal else GENESIS_PREV_HASH
@@ -806,9 +866,10 @@ class AutoRollKeeper:
             expected = self._replay_unwatch(entry, data, floor)
         else:
             expected = self._replay_step(entry, data, floor)
-        if {k: v for k, v in entry.items()
-                if k not in ("seq", "prev_hash", "entry_hash")} \
-                != expected:
+        if not _strict_equal(
+                {k: v for k, v in entry.items()
+                 if k not in ("seq", "prev_hash", "entry_hash")},
+                expected):
             raise AutoRollError(
                 "journal entry does not recompute from the "
                 "engine prefix, consumed entries and watch "
@@ -900,6 +961,15 @@ class AutoRollKeeper:
             raise AutoRollError(
                 "stored step names a vault that was not open "
                 "at step time")
+        # Stored caller context must be the writer's shape
+        # even on pre-check entries, which consume no booking
+        # entry to compare it against: a rechained float now
+        # or 0-for-false reading is a forgery.
+        if not isinstance(entry["stress_fired"], bool) \
+                or not isinstance(entry["breaker_active"], bool) \
+                or not _is_int(entry["now"]) or entry["now"] < 0:
+            raise AutoRollError(
+                "stored step context is not the writer's shape")
         rnd = entry["round"]
         if not isinstance(rnd, dict):
             raise AutoRollError("stored step round is not an object")
@@ -976,12 +1046,15 @@ class AutoRollKeeper:
         if booked["kind"] != "booking" \
                 or booked["vault_id"] != entry["vault_id"] \
                 or booked["purpose"] != purpose \
-                or booked["round"] != entry["round"] \
+                or not _strict_equal(booked["round"],
+                                     entry["round"]) \
                 or booked["round_hash"] != entry["round_hash"] \
-                or booked["stress_fired"] != entry["stress_fired"] \
-                or booked["breaker_active"] \
-                != entry["breaker_active"] \
-                or booked["booked_at"] != entry["now"]:
+                or not _strict_equal(booked["stress_fired"],
+                                     entry["stress_fired"]) \
+                or not _strict_equal(booked["breaker_active"],
+                                     entry["breaker_active"]) \
+                or not _strict_equal(booked["booked_at"],
+                                     entry["now"]):
             raise AutoRollError(
                 "stored step does not consume exactly the next "
                 "booking entry after its recorded length")
@@ -1022,7 +1095,8 @@ class AutoRollKeeper:
         consumed = self._consumed_engine_entry(
             entry, data, "roll_check")
         due = consumed["roll_due"]
-        if consumed["price_cents"] != context["price_cents"]:
+        if not _strict_equal(consumed["price_cents"],
+                             context["price_cents"]):
             raise AutoRollError(
                 "stored check price does not match the consumed "
                 "engine entry")
@@ -1123,7 +1197,7 @@ class AutoRollKeeper:
                        "nothing else changed, round not burned")
         consumed = self._consumed_engine_entry(entry, data, "roll")
         if consumed["successor_vault_id"] != successor_id \
-                or consumed["p1_cents"] != price:
+                or not _strict_equal(consumed["p1_cents"], price):
             raise AutoRollError(
                 "stored roll successor/price does not match the "
                 "consumed engine entry")
