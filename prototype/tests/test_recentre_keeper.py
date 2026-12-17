@@ -661,9 +661,11 @@ class BoundKeeperTest(unittest.TestCase):
 
     def test_breaker_refresh_at_one_hour_applies(self):
         # A centre booked during a breaker is trusted for
-        # the breaker's hour (3,600s): a flat stress
-        # refresh at exactly that age is breaker_stress,
-        # not a refused breaker_hold.
+        # the breaker's hour (3,600s); by centre age 3,600s
+        # the derived breaker itself has cleared, so a flat
+        # refresh applies as not_due paying 0, never a
+        # refused breaker_hold and never a manufactured
+        # breaker_stress bounty (audit P0-4).
         pool = bound_with_bucket()
         first = pool.recentre(
             round_at(NOW + 600, stress=True, breaker=True),
@@ -673,15 +675,17 @@ class BoundKeeperTest(unittest.TestCase):
         refreshed = pool.recentre(
             round_at(NOW + 600 + 3600, stress=True,
                      breaker=True),
-            stress_fired=True, breaker_active=True,
+            stress_fired=True, breaker_active=None,
             now=NOW + 600 + 3600, keeper_id="keeper-1")
         self.assertTrue(refreshed.applied, refreshed.failures)
         self.assertEqual(refreshed.entry["centre_age_seconds"],
                          3600)
+        self.assertEqual(refreshed.entry["breaker_active"],
+                         False)
         self.assertEqual(refreshed.entry["keeper_due_reason"],
-                         "breaker_stress")
+                         "not_due")
         self.assertEqual(
-            refreshed.entry["keeper_bounty_quote_cents"], 200)
+            refreshed.entry["keeper_bounty_quote_cents"], 0)
 
     def test_breaker_stress_with_keeper_pays_from_reserve(self):
         # No swap fees during the breaker itself: the
@@ -922,7 +926,7 @@ class BoundKeeperTest(unittest.TestCase):
             pool.recentre(round_at(NOW + 60),
                           stress_fired=False, breaker_active=1,
                           now=NOW + 60)
-        self.assertIn("must be booleans", str(ctx.exception))
+        self.assertIn("boolean or None", str(ctx.exception))
         self.assertNotIn("section 15", str(ctx.exception))
         self.assertEqual(pool.to_dict(), before)
         with self.assertRaises(bound_amm.BoundAmmError) as ctx:

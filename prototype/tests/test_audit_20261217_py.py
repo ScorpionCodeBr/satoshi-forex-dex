@@ -147,3 +147,76 @@ class TestTask06RecentringPrecedence(unittest.TestCase):
         self.assertEqual(self.judge(19, 10).reason,
                          "hard_deviation")
         self.assertEqual(self.judge(16, 10).reason, "trigger")
+
+
+import bound_amm  # noqa: E402
+import amm as _amm  # noqa: E402
+from test_bound_amm import (  # noqa: E402
+    opened as _bound_opened, signed as _bound_signed,
+    selection as _bound_selection, NOW as _BNOW)
+
+
+class TestTask07DerivedBreaker(unittest.TestCase):
+    """P1/P0-4: breaker_active is derived from signed
+    rounds in the ledger (>20% BTC/USD move within 1h
+    activates it for 3600 s), never a free assertion."""
+
+    def crash(self, tier="normal", twap_end=None):
+        return _bound_signed(
+            _bound_selection(stress=True, breaker=True),
+            tier=tier,
+            twap_end=_BNOW - 60 if twap_end is None else twap_end)
+
+    def test_lying_breaker_true_refused_in_calm(self):
+        pool = _bound_opened()
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.quote(_amm.BASE_TO_QUOTE, 1_000_000,
+                       breaker_active=True, now=_BNOW)
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.recentre(_bound_signed(twap_end=_BNOW - 60),
+                          stress_fired=False,
+                          breaker_active=True, now=_BNOW,
+                          keeper_id="k1")
+
+    def test_crash_round_derives_breaker_and_pauses(self):
+        pool = _bound_opened()
+        # Normal-tier crash round: derived breaker rejects
+        # it at booking (stress tier required), and the
+        # signed round stays in the ledger as evidence.
+        refused = pool.recentre(self.crash(), stress_fired=True,
+                                breaker_active=None, now=_BNOW)
+        self.assertFalse(refused.applied)
+        self.assertTrue(pool.derived_breaker_active(_BNOW + 60))
+        # Lying False now contradicts the ledger.
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.quote(_amm.BASE_TO_QUOTE, 1_000_000,
+                       breaker_active=False, now=_BNOW + 60)
+        # Derived breaker pauses trading on the calm centre.
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.swap(_amm.BASE_TO_QUOTE, 1_000_000,
+                      now=_BNOW + 60)
+        # Stress-tier re-centring reopens; bounty reason is
+        # breaker_stress only because the breaker is derived.
+        result = pool.recentre(self.crash(tier="stress"),
+                               stress_fired=True,
+                               breaker_active=None, now=_BNOW,
+                               keeper_id="k1")
+        self.assertTrue(result.applied, result.failures)
+        self.assertEqual(result.entry["breaker_active"], True)
+        self.assertEqual(result.entry["keeper_due_reason"],
+                         "breaker_stress")
+        pool.swap(_amm.BASE_TO_QUOTE, 1_000_000, now=_BNOW + 60)
+        # Breaker lasts 3600 s from the trigger, then clears.
+        self.assertFalse(pool.derived_breaker_active(
+            _BNOW + 3601))
+        loaded = bound_amm.BoundAmm.from_dict(pool.to_dict())
+        self.assertEqual(loaded.to_dict(), pool.to_dict())
+
+    def test_forged_crash_round_does_not_trigger(self):
+        pool = _bound_opened()
+        forged = self.crash()
+        forged["btc_usd_twap_cents"] = 1_000_000  # breaks sig
+        result = pool.recentre(forged, stress_fired=True,
+                               breaker_active=None, now=_BNOW)
+        self.assertFalse(result.applied)
+        self.assertFalse(pool.derived_breaker_active(_BNOW + 60))

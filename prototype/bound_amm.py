@@ -322,9 +322,20 @@
 # before its booking rejection is recorded; now is a
 # caller assertion fuzzed by the signed TWAP freshness
 # bound (~600s), so the interval boundary is fuzzy;
-# lying about breaker_active bypasses the breaker_hold
-# refusal and can manufacture a breaker_stress bounty
-# (the pre-existing section 14 hole, not closed here);
+# lying about breaker_active no longer bypasses
+# anything (2026-12-17 audit P0-4, closed below): the
+# breaker is DERIVED from signed rounds recorded in this
+# pool's booking ledger -- a BTC/USD TWAP move strictly
+# over 20% within one hour activates it for 3600 s
+# (booking.derived_breaker_active; signed rejections
+# count as evidence, forged rounds never do) -- and a
+# caller assertion that contradicts the derived state
+# refuses whole before booking or journaling. Omitting
+# breaker_active (None) simply uses the derived state.
+# A crash no signed round has yet recorded in this
+# ledger is invisible to this layer, and the engine's
+# own ledger still takes the keeper's context: those
+# are the honest limits of the derivation;
 # a 25-37.5 bp deviation at genesis terms can be
 # refused for up to 30 minutes, bounded by the hard
 # override; and griefing at about a 31-minute cadence
@@ -747,22 +758,74 @@ class BoundAmm:
                 "not a non-negative integer; refusing "
                 "before booking or journaling anything")
 
+    def derived_breaker_active(self, now, *,
+                               candidate_round=None,
+                               before_seq=None):
+        """Breaker state at now derived from signed rounds
+        in this pool's booking ledger (header, audit
+        P0-4). Reporting only."""
+        if type(now) is not int or now < 0:
+            raise BoundAmmError(
+                "now must be a non-negative integer")
+        return self._booking.derived_breaker_active(
+            now, vault_id=self._pool_id,
+            candidate_round=candidate_round,
+            before_seq=before_seq)
+
+    def _effective_breaker(self, breaker_active, now, *,
+                           candidate_round=None,
+                           before_seq=None):
+        """The derived breaker state, refusing a caller
+        assertion that contradicts it (audit P0-4).
+        breaker_active=None omits the assertion. now=None
+        is allowed only when no derived trigger could
+        still be active at or after the centre booking;
+        otherwise now is required to judge it."""
+        if breaker_active is not None \
+                and not isinstance(breaker_active, bool):
+            raise BoundAmmError(
+                "breaker_active must be a boolean or None "
+                "(derive it from the ledger)")
+        if now is None:
+            centre_at = self._centre_context[1] \
+                if self._centre_context else 0
+            triggers = booking.breaker_trigger_times(
+                self._booking.signed_observations(
+                    self._pool_id, before_seq=before_seq))
+            if any(t + booking.BREAKER_DURATION_SECONDS
+                   > centre_at for t in triggers):
+                raise BoundAmmError(
+                    "now is required: a derived circuit "
+                    "breaker trigger is recorded in the "
+                    "ledger and may still be active")
+            derived = False
+        else:
+            if type(now) is not int or now < 0:
+                raise BoundAmmError(
+                    "now must be a non-negative integer or None")
+            derived = self.derived_breaker_active(
+                now, candidate_round=candidate_round,
+                before_seq=before_seq)
+        if breaker_active is not None \
+                and breaker_active != derived:
+            raise BoundAmmError(
+                f"breaker_active={breaker_active} contradicts "
+                f"the breaker state derived from signed "
+                f"rounds in the booking ledger ({derived}); "
+                "the breaker is derived, not asserted "
+                "(audit P0-4) -- refusing whole before "
+                "booking or journaling anything")
+        return derived
+
     def _require_centre_trusted(self, action, breaker_active,
                                 now):
         """The section 10 breaker gate for quote/swap/
-        deposit (header). Caller context is validated even
-        when no breaker is claimed, so a malformed context
-        never silently reads as calm."""
-        if not isinstance(breaker_active, bool):
-            raise BoundAmmError(
-                "breaker_active must be a boolean")
-        if now is not None and (not isinstance(now, int)
-                                or isinstance(now, bool)
-                                or now < 0):
-            raise BoundAmmError(
-                "now must be a non-negative integer or None")
+        deposit (header), on the DERIVED breaker state.
+        Returns the effective flag to journal."""
+        breaker_active = self._effective_breaker(
+            breaker_active, now)
         if not breaker_active:
-            return
+            return breaker_active
         if now is None:
             raise BoundAmmError(
                 f"{action} during a breaker requires now, so "
@@ -770,7 +833,7 @@ class BoundAmm:
         centre_breaker, booked_at = self._centre_context
         if centre_breaker and 0 <= now - booked_at \
                 <= BREAKER_CENTRE_MAX_AGE_SECONDS:
-            return
+            return breaker_active
         raise BoundAmmError(
             f"{action} paused during the circuit breaker: "
             "the current centre was not booked at the stress "
@@ -778,7 +841,7 @@ class BoundAmm:
             "hour (DECISIONS.md section 10); a stress-tier "
             "amm_rate re-centring resumes it")
 
-    def centre_trusted(self, *, breaker_active, now=None):
+    def centre_trusted(self, *, breaker_active=None, now=None):
         """Whether quote/swap/deposit would pass the
         breaker gate under this context (header). Reporting
         only; malformed context raises like the gate."""
@@ -793,7 +856,7 @@ class BoundAmm:
         return True
 
     def recentre_due(self, oracle_rate_num, oracle_rate_den, *,
-                     now, breaker_active=False,
+                     now, breaker_active=None,
                      fees_accrued_cents=None,
                      keeper_cost_cents=None):
         """Whether a re-centring is due under the decided
@@ -843,6 +906,8 @@ class BoundAmm:
                 f"booking at {booked_at}: a negative centre "
                 "age is refused, not clamped")
         centre_num, centre_den = pool.oracle_rate
+        breaker_active = self._effective_breaker(
+            breaker_active, now)
         try:
             return recentre_policy.judge(
                 centre_num, centre_den,
@@ -1111,7 +1176,7 @@ class BoundAmm:
 
     # -- genesis / re-centring -----------------------------------------
 
-    def open(self, rnd, *, stress_fired, breaker_active, now,
+    def open(self, rnd, *, stress_fired, now, breaker_active=None,
              cl_base_cents, cl_quote_cents,
              cl_range_bps=amm.GENESIS_CL_RANGE_BPS,
              ss_base_cents, ss_quote_cents,
@@ -1168,6 +1233,8 @@ class BoundAmm:
                 raise BoundAmmError(
                     f"genesis terms refused before booking: {exc}"
                 ) from exc
+        breaker_active = self._effective_breaker(
+            breaker_active, now, candidate_round=rnd)
         result = self._book(rnd, stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
         if not result.booked:
@@ -1179,8 +1246,8 @@ class BoundAmm:
         return BoundAmmResult(True, (), result.seq, entry["seq"],
                               copy.deepcopy(entry))
 
-    def recentre(self, rnd, *, stress_fired, breaker_active, now,
-                 keeper_id=None):
+    def recentre(self, rnd, *, stress_fired, now,
+                 breaker_active=None, keeper_id=None):
         """Book an amm_rate round; re-centre the pool on the
         round's rate iff it books. A rejected booking leaves
         the pool completely unchanged and is recorded.
@@ -1241,6 +1308,8 @@ class BoundAmm:
                 raise BoundAmmError(
                     f"re-centring refused before booking: {exc}"
                 ) from exc
+            breaker_active = self._effective_breaker(
+                breaker_active, now, candidate_round=rnd)
             if type(now) is int \
                     and type(breaker_active) is bool:
                 # Partial cadence enforcement (section
@@ -1262,6 +1331,9 @@ class BoundAmm:
                 self._refuse_cadence_violation(
                     judgement, breaker_active,
                     now - self._centre_context[1])
+        if not isinstance(breaker_active, bool):
+            breaker_active = self._effective_breaker(
+                breaker_active, now, candidate_round=rnd)
         result = self._book(rnd, stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
         if not result.booked:
@@ -1277,15 +1349,15 @@ class BoundAmm:
     # -- swaps -----------------------------------------------------------
 
     def quote(self, direction, amount_in_cents, *,
-              min_amount_out_cents=0, breaker_active=False,
+              min_amount_out_cents=0, breaker_active=None,
               now=None):
         """Price a swap at the last booked centre, mutating
         nothing. During a breaker the section 10 gate
         applies exactly as for swap(), so a quote never
         prices a swap execution would pause."""
         pool = self._require_pool("quoting")
-        self._require_centre_trusted("quoting", breaker_active,
-                                     now)
+        breaker_active = self._require_centre_trusted(
+            "quoting", breaker_active, now)
         try:
             return pool.quote(
                 direction, amount_in_cents,
@@ -1297,7 +1369,7 @@ class BoundAmm:
             raise BoundAmmError(str(exc)) from exc
 
     def swap(self, direction, amount_in_cents, *,
-             min_amount_out_cents=0, breaker_active=False,
+             min_amount_out_cents=0, breaker_active=None,
              now=None):
         """Apply a swap atomically or refuse it whole, delegating
         to the pool unchanged. During a breaker the section
@@ -1308,8 +1380,8 @@ class BoundAmm:
         entry. Refusal is the mint/redeem backstop handoff;
         the backstop is not wired here (header)."""
         pool = self._require_pool("swapping")
-        self._require_centre_trusted("swapping", breaker_active,
-                                     now)
+        breaker_active = self._require_centre_trusted(
+            "swapping", breaker_active, now)
         try:
             priced = pool.swap(
                 direction, amount_in_cents,
@@ -1326,7 +1398,7 @@ class BoundAmm:
     # -- LP shares and fee claims ----------------------------------------
 
     def deposit(self, holder, base_cents, quote_cents, *,
-                breaker_active=False, now=None):
+                breaker_active=None, now=None):
         """Deposit base/quote cents into the pool, minting LP
         shares priced at the last booked centre (amm.py
         allocation and pricing rules, delegated unchanged).
@@ -1338,8 +1410,8 @@ class BoundAmm:
         BoundAmmError and mutates nothing -- no round is
         presented, so nothing books."""
         pool = self._require_pool("depositing into it")
-        self._require_centre_trusted("depositing",
-                                     breaker_active, now)
+        breaker_active = self._require_centre_trusted(
+            "depositing", breaker_active, now)
         try:
             minted = pool.deposit(holder, base_cents, quote_cents)
         except amm.AmmError as exc:
@@ -1887,11 +1959,30 @@ class BoundAmm:
         consumed.add(seq)
         return booking_entry
 
+    def _check_derived_breaker(self, booking_entry):
+        # Replay: the stored booking context must equal the
+        # breaker derived from signed rounds before it plus
+        # its own round (audit P0-4); a journal built on a
+        # lied-about breaker does not load. Legacy journals
+        # whose breaker was honestly recorded from a real
+        # crash round in the ledger still recompute.
+        derived = self._booking.derived_breaker_active(
+            booking_entry["booked_at"],
+            vault_id=self._pool_id,
+            candidate_round=booking_entry["round"],
+            before_seq=booking_entry["seq"])
+        if booking_entry["breaker_active"] != derived:
+            raise BoundAmmError(
+                "stored booking breaker_active does not "
+                "recompute from signed rounds in the ledger: "
+                "the breaker context was asserted, not derived")
+
     def _load_genesis(self, entry, booked, consumed):
         if self._pool is not None or self._journal:
             raise BoundAmmError(
                 "stored journal has a genesis that is not first")
         booking_entry = self._consume(entry, booked, consumed)
+        self._check_derived_breaker(booking_entry)
         terms = {name: entry[name] for name in (
             "cl_base_cents", "cl_quote_cents", "cl_range_bps",
             "ss_base_cents", "ss_quote_cents", "ss_amplification",
@@ -1916,6 +2007,7 @@ class BoundAmm:
             raise BoundAmmError(
                 "stored recentre before any genesis")
         booking_entry = self._consume(entry, booked, consumed)
+        self._check_derived_breaker(booking_entry)
         if "keeper_id" in entry:
             # Replay re-judges eligibility from the
             # journaled inputs and recomputes the bounty;
@@ -1956,6 +2048,22 @@ class BoundAmm:
     def _load_swap(self, entry):
         if self._pool is None:
             raise BoundAmmError("stored swap before any genesis")
+        if "breaker_active" in entry and entry["now"] is None:
+            # No recorded time: the live gate already judged
+            # it (a derived trigger would have required now),
+            # and later ledger rounds must not retroactively
+            # pause it. A breaker swap without now is forged.
+            if entry["breaker_active"] is not False:
+                raise BoundAmmError(
+                    "stored swap claims a breaker without now")
+            priced = self._pool.swap(
+                entry["direction"], entry["amount_in_cents"],
+                min_amount_out_cents=
+                entry["min_amount_out_cents"])
+            self._append_mirrored(
+                priced.entry,
+                {"breaker_active": False, "now": None})
+            return
         if "breaker_active" in entry:
             # Re-judge the section 10 gate from the recorded
             # context against the centre booking consumed so
@@ -1976,6 +2084,17 @@ class BoundAmm:
     def _load_deposit(self, entry):
         if self._pool is None:
             raise BoundAmmError("stored deposit before any genesis")
+        if "breaker_active" in entry and entry["now"] is None:
+            if entry["breaker_active"] is not False:
+                raise BoundAmmError(
+                    "stored deposit claims a breaker without now")
+            self._pool.deposit(entry["holder"],
+                               entry["base_cents"],
+                               entry["quote_cents"])
+            self._append_mirrored(
+                self._pool.journal[-1],
+                {"breaker_active": False, "now": None})
+            return
         if "breaker_active" in entry:
             self.deposit(entry["holder"], entry["base_cents"],
                          entry["quote_cents"],

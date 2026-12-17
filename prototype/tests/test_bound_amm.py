@@ -199,7 +199,7 @@ class BoundAmmTest(unittest.TestCase):
                             (hourly_selection(stress=True), True)):
             refused = pool.recentre(
                 signed(sel, twap_end=NOW - 60, **MOVED_TO_110),
-                stress_fired=stress, breaker_active=False, now=NOW)
+                stress_fired=stress, breaker_active=None, now=NOW)
             self.assertFalse(refused.applied, sel.window_seconds)
             self.assertTrue(any("5-minute" in f and "300" in f
                                 for f in refused.failures),
@@ -241,11 +241,12 @@ class BoundAmmTest(unittest.TestCase):
                         refused.failures)
         self.assertEqual(pool_snapshot(pool), snapshot)
         self.assertEqual(pool.oracle_rate, rate_before)
-        # The rejection burned nothing: the same round books once
-        # the breaker clears (stress window, normal tier).
-        retry = pool.recentre(normal, stress_fired=True,
-                              breaker_active=False, now=NOW)
-        self.assertTrue(retry.applied, retry.failures)
+        # The breaker is derived (audit P0-4): claiming it
+        # cleared while the signed crash round is in the
+        # ledger contradicts the ledger and refuses whole.
+        with self.assertRaises(bound_amm.BoundAmmError):
+            pool.recentre(normal, stress_fired=True,
+                          breaker_active=False, now=NOW)
         # During a breaker the stress tier re-centres.
         stress = signed(selection(stress=True, breaker=True),
                         tier="stress", twap_end=NOW - 60)
@@ -467,6 +468,12 @@ class BreakerPauseTest(unittest.TestCase):
 
     def test_pause_until_stress_recentre(self):
         pool = opened()
+        # Signed crash round (normal tier, rejected) puts
+        # the derived breaker in the ledger (audit P0-4).
+        refused = pool.recentre(
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=None, now=NOW)
+        self.assertFalse(refused.applied)
         snapshot = pool_snapshot(pool)
         self.assertFalse(pool.centre_trusted(
             breaker_active=True, now=NOW))
@@ -499,18 +506,20 @@ class BreakerPauseTest(unittest.TestCase):
     def test_breaker_centre_expires_after_the_hour(self):
         pool = opened()
         self.stress_recentre(pool)
+        # Derived breaker covers [trigger, trigger+3600);
+        # the stress centre is trusted inside it.
         edge = NOW + bound_amm.BREAKER_CENTRE_MAX_AGE_SECONDS
         self.assertTrue(pool.centre_trusted(
-            breaker_active=True, now=edge))
-        self.assertFalse(pool.centre_trusted(
-            breaker_active=True, now=edge + 1))
+            breaker_active=True, now=edge - 1))
+        # Claiming the breaker still on at/after its end
+        # contradicts the ledger.
         with self.assertRaises(bound_amm.BoundAmmError):
             pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
-                      breaker_active=True, now=edge + 1)
+                      breaker_active=True, now=edge)
         # Once the breaker clears, trading resumes on the
         # same centre with the mint backstop.
         pool.swap(amm.BASE_TO_QUOTE, 1_000_000,
-                  breaker_active=False, now=edge + 1)
+                  breaker_active=False, now=edge)
 
     def test_malformed_context_refuses(self):
         pool = opened()
@@ -526,8 +535,13 @@ class BreakerPauseTest(unittest.TestCase):
         minted = pool.deposit("bob", 1_000_000,
                               1_080_100).shares_minted
         pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
-        # Centre was booked calm, so swaps/deposits pause;
-        # exit and accrued fees do not.
+        # Centre was booked calm, so swaps/deposits pause
+        # under the derived breaker; exit and accrued fees
+        # do not.
+        refused = pool.recentre(
+            signed(selection(stress=True, breaker=True)),
+            stress_fired=True, breaker_active=None, now=NOW)
+        self.assertFalse(refused.applied)
         self.assertFalse(pool.centre_trusted(
             breaker_active=True, now=NOW))
         withdrawn = pool.withdraw("bob", minted // 2)

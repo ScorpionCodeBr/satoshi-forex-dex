@@ -68,8 +68,9 @@ replayed int label, so a non-writer shape loaded.
 
 Honest scope: balances are ledger numbers in one process; no
 rollup, token or real funds; booking is keeper policy, not an
-L1 lock; keeper identity and breaker context are caller
-assertions, recorded rather than authenticated; the
+L1 lock; keeper identity is a caller assertion; the breaker is derived
+from signed ledger rounds (a crash no signed round recorded yet is
+invisible here); the
 mint/redeem backstop is wired in router.py, not here.
 Signet/test design only: no mainnet, no token, no real
 funds.
@@ -636,7 +637,7 @@ def check_genesis_refusals(r):
     # Malformed keeper context refuses before booking.
     for kw in (dict(now=float(NOW)), dict(now=True),
                dict(now="now"), dict(now=None), dict(now=-1),
-               dict(breaker_active=1), dict(breaker_active=None),
+               dict(breaker_active=1),
                dict(stress_fired=1), dict(stress_fired=None)):
         fresh = bound()
         base_kw = dict(stress_fired=False, breaker_active=False,
@@ -658,9 +659,7 @@ def check_genesis_refusals(r):
             ("genesis_stale", stale, {}),
             ("genesis_wrong_set", wrong_set, {}),
             ("genesis_bad_signature", bad_sig, {}),
-            ("genesis_hourly_window", hourly, {}),
-            ("genesis_normal_in_breaker", GENESIS_ROUND,
-             dict(breaker_active=True))]:
+            ("genesis_hourly_window", hourly, {})]:
         fresh = bound()
         base_kw = dict(stress_fired=False, breaker_active=False,
                        now=NOW)
@@ -675,6 +674,13 @@ def check_genesis_refusals(r):
                             **TERMS)
         r.check(kind + "_then_opens", result.applied,
                 f"{kind}: {result.failures}")
+    # Audit P0-4: a breaker with no signed crash in the
+    # ledger cannot be asserted at genesis.
+    fresh = bound()
+    expect_raise(r, "genesis_asserted_breaker",
+                 lambda: fresh.open(GENESIS_ROUND, stress_fired=False,
+                                    breaker_active=True, now=NOW,
+                                    **TERMS), fresh)
     # A non-object round raises; an empty object is a recorded
     # booking refusal.
     fresh = bound()
@@ -823,11 +829,14 @@ def check_recentre_grid(r):
                               stress_fired=False,
                               breaker_active=False,
                               now=NOW + 3_600))
+    crash_pool = opened()
     expect_booking_refusal(
-        r, "recentre_normal_in_breaker", pool,
-        lambda: pool.recentre(MOVED_ROUND, stress_fired=False,
-                              breaker_active=True,
-                              now=NOW + 3_600))
+        r, "recentre_normal_in_breaker", crash_pool,
+        lambda: crash_pool.recentre(
+            signed(selection(stress=True, breaker=True),
+                   twap_end=NOW + 3_600, now=NOW + 3_600),
+            stress_fired=True, breaker_active=None,
+            now=NOW + 3_600))
     # Malformed keeper_id / context / negative age refuse
     # before booking; the round is not burned.
     for kind, kw in [
@@ -1007,6 +1016,11 @@ def check_breaker_gate(r):
     # atomically; withdraw and claims never pause.
     pool = opened(holder="genesis-lp")
     pool.swap("base_to_quote", 2_000_000)
+    refused = pool.recentre(
+        signed(selection(stress=True, breaker=True)),
+        stress_fired=True, breaker_active=None, now=NOW)
+    r.check("breaker_crash_evidence", not refused.applied,
+            f"{refused}")
     for kind, fn in [
             ("breaker_quote_paused", lambda: pool.quote(
                 "base_to_quote", 1_000, breaker_active=True,
@@ -1021,7 +1035,8 @@ def check_breaker_gate(r):
     r.check("breaker_calm_centre_untrusted",
             pool.centre_trusted(breaker_active=True, now=NOW)
             is False
-            and pool.centre_trusted(breaker_active=False)
+            and pool.centre_trusted(breaker_active=False,
+                                    now=NOW + 3_601)
             is True,
             "calm centre trust wrong")
     # Exit and earned fees are never trapped by the breaker:
@@ -1068,25 +1083,35 @@ def check_breaker_gate(r):
             f"{result.entry}")
     booked_at = NOW + 3_600
     for age in range(0, 2 * SPEC_BREAKER_CENTRE_MAX_AGE + 1):
-        trusted = pool.centre_trusted(
-            breaker_active=True, now=booked_at + age)
-        r.check("breaker_trust_window",
-                trusted == (age <= SPEC_BREAKER_CENTRE_MAX_AGE),
-                f"age={age}: trusted={trusted}")
+        if age < SPEC_BREAKER_CENTRE_MAX_AGE:
+            trusted = pool.centre_trusted(
+                breaker_active=True, now=booked_at + age)
+            r.check("breaker_trust_window", trusted is True,
+                    f"age={age}: trusted={trusted}")
+        else:
+            # Derived breaker has cleared; asserting it on
+            # contradicts the ledger.
+            try:
+                pool.centre_trusted(breaker_active=True,
+                                    now=booked_at + age)
+                r.check("breaker_trust_window", False,
+                        f"age={age}: no contradiction")
+            except bound_amm.BoundAmmError:
+                r.check("breaker_trust_window", True, "")
     # Trading resumes inside the window, pauses after it, and
     # the context is journaled.
     quoted = pool.quote("base_to_quote", 1_000,
                         breaker_active=True,
-                        now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE)
+                        now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE - 1)
     r.check("breaker_quote_resumed", quoted.net_out_cents > 0,
             f"{quoted}")
     swapped = pool.swap("base_to_quote", 1_000,
                         breaker_active=True,
-                        now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE)
+                        now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE - 1)
     r.check("breaker_swap_journaled_context",
             swapped.entry["breaker_active"] is True
             and swapped.entry["now"]
-            == booked_at + SPEC_BREAKER_CENTRE_MAX_AGE,
+            == booked_at + SPEC_BREAKER_CENTRE_MAX_AGE - 1,
             f"{swapped.entry}")
     expect_raise(
         r, "breaker_centre_expired",
@@ -1098,8 +1123,12 @@ def check_breaker_gate(r):
     # into a later one (age alone decides), and once the
     # breaker clears trading resumes on the same centre.
     r.check("breaker_clears_resumes",
-            pool.centre_trusted(breaker_active=False) is True
-            and pool.quote("base_to_quote", 1_000)
+            pool.centre_trusted(
+                breaker_active=False,
+                now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE) is True
+            and pool.quote(
+                "base_to_quote", 1_000,
+                now=booked_at + SPEC_BREAKER_CENTRE_MAX_AGE)
             .net_out_cents > 0,
             "calm trading did not resume")
     # breaker_hold: refreshing a fresh stress centre with a
@@ -1828,9 +1857,7 @@ def main():
           "proof and not an independent audit (Phase 3); "
           "balances are ledger numbers in one process, with "
           "no rollup, token or real funds; booking is keeper "
-          "policy, not an L1 lock; keeper identity and "
-          "breaker context are caller assertions, recorded "
-          "rather than authenticated.")
+          "policy, not an L1 lock; keeper identity is a caller assertion; breaker derived from signed ledger rounds, unrecorded crash invisible.")
     return 0
 
 
