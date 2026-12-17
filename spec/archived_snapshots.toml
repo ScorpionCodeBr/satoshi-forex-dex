@@ -9,3 +9,13 @@
 path = "ADVERSARIAL_REVIEW_2026-12-09.md"
 dated = "2026-12-09"
 reason = "review of design v0.1; several findings since fixed or superseded"
+
+[[snapshot]]
+path = "docs/decisions-pending-history-2026-12-16.md"
+dated = "2026-12-16"
+reason = "former long DECISIONS_PENDING narrative; decisions in DECISIONS.md, short open list replaced it 2026-12-17"
+
+[[snapshot]]
+path = "docs/decisions-pending-history-2026-12-16.pt-BR.md"
+dated = "2026-12-16"
+reason = "Portuguese pair of the former long DECISIONS_PENDING narrative"
