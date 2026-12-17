@@ -33,7 +33,9 @@ pub use oracle_set::{
     tier_cet_locktime, OracleSet, OracleTier, TierAnnouncement, NORMAL_CET_DELAY_SECONDS,
     ORACLE_PARTICIPANTS,
 };
-pub use terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
+pub use terms::{
+    Currency, LeverageClass, VaultTerms, MONEY_CAP_SATS, RANGE_MAX_BPS, RANGE_MIN_BPS,
+};
 pub use tx::{
     aggregate_internal_key, aggregate_oracle_set_signatures, aggregate_vault_signatures,
     begin_oracle_set_signing, begin_vault_signing, cet_effective_fee_sats, cet_sighash, cet_tx,

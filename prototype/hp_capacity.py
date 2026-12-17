@@ -47,10 +47,10 @@
 # the price used on every check so a wrong price is auditable.
 #
 # Classes: "2x" (HP lock 100% of notional) and "1.5x" (200%) are
-# accounted separately, as section 21 decided. Accounting a 1.5x
-# offer does not wire the 1.5x vault: the lifecycle CET grid,
-# engine journal and L1 terms still assume equal sides, which
-# stays a named remaining bit of B10.
+# accounted separately, as section 21 decided, and both are wired
+# end to end (lifecycle CET grid, engine journal, L1 terms;
+# DECISIONS.md B10 1.5x section). Capacity in one class never
+# funds a mint in the other.
 
 import hashlib
 import json

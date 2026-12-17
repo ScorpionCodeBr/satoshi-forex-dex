@@ -163,6 +163,28 @@
 # no live PTAX/spot feed (inputs are caller-supplied), no
 # Signet SATBRL vault, and this ledger is still dry-run only.
 #
+# Leverage classes (DECISIONS.md section 21, B10): C =
+# floor(mint * 1e8 / P0) is always the USER side (the legacy
+# collateral_sats_per_side field keeps that meaning). "2x" is the
+# original equal-sides vault (HP locks C, total 2C, floor 0.5x
+# P0) and its grid, vault id and journal values are unchanged
+# bit for bit, double bps rounding included. "1.5x" locks the HP
+# at 200% of notional (HP 2C, total 3C) so the floor drops to
+# P0/3 (-66.7%): MORE cushion than 2x, never less. Its 301 CETs
+# are price_i = round_half_up(P0*(60+i)/180), i=0..300 (P0/3,
+# the peg at i=120, 2*P0 at i=300), with price_bps =
+# round_half_up((60+i)*500/9); the exact rational step is used
+# for the price, never the rounded bps. Below-floor for 1.5x is
+# p1 strictly below the step-0 CET price itself, not below the
+# rational P0/3, so cent rounding can never make a price both
+# gap-settleable and CET-settleable (2x keeps its legacy
+# 2*p1 < P0 rule). The 1.5x vault id inserts byte 0x15 after
+# the currency tag; the 2x hash preimage is the legacy one. A
+# mint record may carry leverage_class (absent = legacy 2x);
+# replay re-derives total, vault id, CET and roll top-ups
+# against the recorded class, and a roll successor keeps the
+# class. Fees stay on C (notional) in both classes.
+#
 # Signet only. No mainnet, no token, no real funds.
 
 import copy
@@ -189,6 +211,11 @@ MINT_FEE_BPS = 10    # 0.10%, whitepaper section 4.1 / simulate.py
 REDEEM_FEE_BPS = 10  # 0.10%, taken on the BTC leg (simulate.py)
 CROSS_TOLERANCE_BPS = 50  # 0.5%, whitepaper section 5 / WP6 pass bar
 CURRENCIES = {"USD": 0x55, "EUR": 0x45, "BRL": 0x42}  # tags, terms.rs
+# DECISIONS.md section 21 classes: HP lock as a multiple of the
+# user side C (2x: HP = C; 1.5x: HP = 2C, 200% of notional).
+LEVERAGE_CLASSES = ("2x", "1.5x")
+HP_LOCK_MULTIPLE = {"2x": 1, "1.5x": 2}
+_LEVERAGE_CLASS_TAG = {"1.5x": 0x15}  # 2x: no byte (legacy id)
 KNOWN_KINDS = {"pin-oracle", "mint", "settle", "roll"}
 _CHAIN_FIELDS = {"seq", "prev_hash", "entry_hash"}
 # Exact field shape per kind, as the writers below emit them.
@@ -202,7 +229,7 @@ _RECORD_FIELDS = {
               "mint_cents", "collateral_sats_per_side", "total_sats",
               "user_pubkey", "hp_pubkey", "created_at", "maturity",
               "rolled_from", "funding_txid"},
-             {"mint_fee_bps", "mint_fee_sats"}),
+             {"mint_fee_bps", "mint_fee_sats", "leverage_class"}),
     "settle": ({"kind", "mode", "vault_id", "currency",
                 "settlement"}, set()),
     "roll": ({"kind", "mode", "vault_id", "currency", "settlement",
@@ -312,26 +339,138 @@ def settle_sats(total_sats, mint_cents, p1_cents):
     return user, total_sats - user
 
 
-def cet_payout(p0_cents, mint_cents, total_sats, step):
+def require_leverage_class(leverage_class):
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise LifecycleError(
+            f"unknown leverage class {leverage_class!r} "
+            f"(one of {LEVERAGE_CLASSES})")
+    return leverage_class
+
+
+def _round_half_up(numerator, denominator):
+    return (2 * numerator + denominator) // (2 * denominator)
+
+
+def hp_collateral_sats(collateral_sats_per_side,
+                       leverage_class="2x"):
+    """The HP side for user side C: C at 2x, 2C at 1.5x."""
+    _require_int("collateral per side", collateral_sats_per_side, 0)
+    return (HP_LOCK_MULTIPLE[require_leverage_class(leverage_class)]
+            * collateral_sats_per_side)
+
+
+def total_collateral_sats(collateral_sats_per_side,
+                          leverage_class="2x"):
+    """Vault total for user side C: 2C at 2x, 3C at 1.5x."""
+    return (collateral_sats_per_side
+            + hp_collateral_sats(collateral_sats_per_side,
+                                 leverage_class))
+
+
+def cet_price_bps(step, leverage_class="2x"):
+    """The step's price_bps label (the DLC outcome message field).
+
+    2x is the legacy 5000 + 50*step. 1.5x steps are 1/180 of P0
+    apart, which is not a whole number of bps, so the label is
+    round_half_up((60+step)*500/9) -- a label only: the CET
+    price itself always comes from the exact rational step."""
+    _require_int("CET step", step)
+    if not 0 <= step < CET_COUNT:
+        raise LifecycleError(f"CET step {step} outside 0..{CET_COUNT - 1}")
+    if require_leverage_class(leverage_class) == "2x":
+        return RANGE_MIN_BPS + step * CET_STEP_BPS
+    return _round_half_up((60 + step) * 500, 9)
+
+
+def cet_step_price_cents(p0_cents, step, leverage_class="2x"):
+    _require_int("entry price", p0_cents, 1)
+    price_bps = cet_price_bps(step, leverage_class)
+    if leverage_class == "2x":
+        return (p0_cents * price_bps + 5_000) // 10_000
+    return _round_half_up(p0_cents * (60 + step), 180)
+
+
+def cet_floor_price_cents(p0_cents, leverage_class="2x"):
+    """Step-0 CET price: 0.5x P0 at 2x, P0/3 at 1.5x."""
+    return cet_step_price_cents(p0_cents, 0, leverage_class)
+
+
+def cet_cap_price_cents(p0_cents, leverage_class="2x"):
+    """Step-300 CET price (2.0x P0 in both classes, legacy
+    rounding kept for 2x)."""
+    return cet_step_price_cents(p0_cents, CET_COUNT - 1,
+                                leverage_class)
+
+
+def below_cet_floor(p0_cents, p1_cents, leverage_class="2x"):
+    """True iff no CET can pay the peg at p1 (the gap path).
+
+    2x keeps the legacy rule 2*p1 < P0 exactly. 1.5x compares
+    against the step-0 CET price itself: P0/3 rounded to cents
+    can sit a cent above the rational third, and judging the
+    gap against the rational would leave that cent both
+    CET-settleable and gap-settleable (or neither)."""
+    _require_int("entry price", p0_cents, 1)
+    _require_int("settlement price", p1_cents)
+    if require_leverage_class(leverage_class) == "2x":
+        return 2 * p1_cents < p0_cents
+    return p1_cents < cet_floor_price_cents(p0_cents, "1.5x")
+
+
+def cet_range_label(leverage_class="2x"):
+    """Human CET range; the 2x text is the legacy string, so
+    journaled 2x refusal messages recompute unchanged."""
+    return ("[0.5x, 2.0x]"
+            if require_leverage_class(leverage_class) == "2x"
+            else "[P0/3, 2.0x]")
+
+
+def cet_floor_label(leverage_class="2x"):
+    return ("0.5x P0"
+            if require_leverage_class(leverage_class) == "2x"
+            else "P0/3 (the 1.5x step-0 price)")
+
+
+def cet_payout(p0_cents, mint_cents, total_sats, step,
+               leverage_class="2x"):
     _require_int("entry price", p0_cents, 1)
     _require_int("mint", mint_cents, 1)
     _require_int("vault total", total_sats, 0)
     _require_int("CET step", step)
     if not 0 <= step < CET_COUNT:
         raise LifecycleError(f"CET step {step} outside 0..{CET_COUNT - 1}")
-    price_bps = RANGE_MIN_BPS + step * CET_STEP_BPS
-    price_cents = (p0_cents * price_bps + 5_000) // 10_000
+    require_leverage_class(leverage_class)
+    if leverage_class == "2x":
+        # Legacy path, literal: existing 2x journals and grids
+        # must not move by a satoshi or a cent.
+        price_bps = RANGE_MIN_BPS + step * CET_STEP_BPS
+        price_cents = (p0_cents * price_bps + 5_000) // 10_000
+    else:
+        price_bps = cet_price_bps(step, leverage_class)
+        price_cents = _round_half_up(p0_cents * (60 + step), 180)
     user, hp = settle_sats(total_sats, mint_cents, price_cents)
     return {"step": step, "price_bps": price_bps,
             "price_cents": price_cents, "user_sats": user, "hp_sats": hp}
 
 
-def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents):
-    """Nearest CET, or None outside [0.5x, 2.0x] of P0 (cet.rs)."""
+def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
+                  leverage_class="2x"):
+    """Nearest CET, or None outside the class grid of P0 (cet.rs):
+    [0.5x, 2.0x] at 2x, [step-0 price, 2*P0] at 1.5x."""
     _require_int("entry price", p0_cents, 1)
     _require_int("mint", mint_cents, 1)
     _require_int("vault total", total_sats, 0)
     _require_int("settlement price", p1_cents)
+    require_leverage_class(leverage_class)
+    if leverage_class == "1.5x":
+        if p1_cents < cet_floor_price_cents(p0_cents, "1.5x") \
+                or p1_cents > 2 * p0_cents:
+            return None
+        step = min(CET_COUNT - 1,
+                   max(0, _round_half_up(p1_cents * 180, p0_cents)
+                       - 60))
+        return cet_payout(p0_cents, mint_cents, total_sats, step,
+                          "1.5x")
     floor = (p0_cents * RANGE_MIN_BPS + 5_000) // 10_000
     cap_bps = RANGE_MIN_BPS + (CET_COUNT - 1) * CET_STEP_BPS
     cap = (p0_cents * cap_bps + 5_000) // 10_000
@@ -401,8 +540,11 @@ def _check_party_keys(user_pubkey, hp_pubkey):
 
 
 def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
-                 created_at):
-    """sha256(user || hp || tag || P0 || mint || created_at), terms.rs."""
+                 created_at, leverage_class="2x"):
+    """sha256(user || hp || tag [|| 0x15] || P0 || mint ||
+    created_at), terms.rs. The class byte exists only for 1.5x,
+    so every 2x vault id is the legacy hash; the same terms in
+    the two classes are two different vaults."""
     if not isinstance(currency, str) \
             or currency not in CURRENCIES:
         raise LifecycleError(
@@ -411,10 +553,13 @@ def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
     _require_int("mint", mint_cents, 1, 2 ** 64 - 1)
     _require_int("created_at", created_at, 0, 2 ** 64 - 1)
     _check_party_keys(user_pubkey, hp_pubkey)
+    require_leverage_class(leverage_class)
     h = hashlib.sha256()
     h.update(bytes(user_pubkey))
     h.update(bytes(hp_pubkey))
     h.update(bytes([CURRENCIES[currency]]))
+    if leverage_class in _LEVERAGE_CLASS_TAG:
+        h.update(bytes([_LEVERAGE_CLASS_TAG[leverage_class]]))
     for value in (p0_cents, mint_cents, created_at):
         h.update(value.to_bytes(8, "big"))
     return h.hexdigest()
@@ -739,7 +884,9 @@ class Ledger:
         terms imply. Recompute them: currency known, P0/mint/
         created_at plain ints in u64 range, party keys real and
         distinct, vault_id the terms hash, collateral
-        floor(mint*1e8/P0) and nonzero, total exactly 2x, maturity
+        floor(mint*1e8/P0) and nonzero, total exactly the
+        recorded class's (2C or 3C; absent class = legacy 2x),
+        maturity
         created_at + 7 days, and -- on entries that carry them --
         the mint fee fields. A duplicate mint for one vault id
         (replay would silently overwrite the first) and a
@@ -786,17 +933,21 @@ class Ledger:
                 ints_ok = all(type(v) is int and 0 <= v < 2 ** 64
                               for v in (p0, mint_cents, created))
                 coll = collateral_sats(p0, mint_cents) if ints_ok else 0
+                cls = entry.get("leverage_class", "2x")
                 ok = (
                     ints_ok and coll > 0
+                    and cls in LEVERAGE_CLASSES
                     and entry.get("currency") in CURRENCIES
                     and vid == vault_id_hex(user, hp, entry["currency"],
-                                            p0, mint_cents, created)
+                                            p0, mint_cents, created,
+                                            cls)
                     and entry.get("user_pubkey") == user.hex()
                     and entry.get("hp_pubkey") == hp.hex()
                     and _strict_int_eq(
                         entry.get("collateral_sats_per_side"), coll)
-                    and _strict_int_eq(entry.get("total_sats"),
-                                       2 * coll)
+                    and _strict_int_eq(
+                        entry.get("total_sats"),
+                        total_collateral_sats(coll, cls))
                     and _strict_int_eq(
                         entry.get("maturity"),
                         created + MATURITY_SECONDS)
@@ -879,10 +1030,12 @@ class Ledger:
                 s = entry["settlement"]
                 p1 = s["attested_price_cents"]
                 signed_at = s["oracle_signed_at"]
+                cls = mint.get("leverage_class", "2x")
                 cet = cet_for_price(mint["p0_cents"],
                                     mint["mint_cents"],
-                                    mint["total_sats"], p1) \
-                    if type(p1) is int else None
+                                    mint["total_sats"], p1, cls) \
+                    if type(p1) is int \
+                    and cls in LEVERAGE_CLASSES else None
                 exact_user, exact_hp = settle_sats(
                     mint["total_sats"], mint["mint_cents"], p1) \
                     if cet is not None else (None, None)
@@ -933,6 +1086,7 @@ class Ledger:
                     and s.get("settlement_txid") is None)
                 if ok and kind == "roll":
                     new_coll = collateral_sats(p1, mint["mint_cents"])
+                    new_hp = hp_collateral_sats(new_coll, cls)
                     successor = mints.get(entry.get("new_vault_id"))
                     ok = (
                         new_coll > 0
@@ -948,10 +1102,10 @@ class Ledger:
                             new_coll)
                         and _strict_int_eq(
                             entry.get("hp_top_up_sats"),
-                            max(0, new_coll - cet["hp_sats"]))
+                            max(0, new_hp - cet["hp_sats"]))
                         and _strict_int_eq(
                             entry.get("hp_excess_sats"),
-                            max(0, cet["hp_sats"] - new_coll))
+                            max(0, cet["hp_sats"] - new_hp))
                         and _strict_int_eq(
                             entry.get("user_top_up_sats"),
                             max(0, new_coll - cet["user_sats"]))
@@ -961,6 +1115,8 @@ class Ledger:
                         and successor is not None
                         and mint_index[entry["new_vault_id"]] > i
                         and successor.get("rolled_from") == vid
+                        and successor.get("leverage_class", "2x")
+                        == cls
                         and successor.get("currency")
                         == mint.get("currency")
                         and _strict_int_eq(
@@ -1058,6 +1214,8 @@ class Ledger:
                 vaults[entry["vault_id"]] = {
                     "vault_id": entry["vault_id"],
                     "currency": entry.get("currency"),
+                    "leverage_class":
+                        entry.get("leverage_class", "2x"),
                     "p0_cents": entry.get("p0_cents"),
                     "mint_cents": entry.get("mint_cents"),
                     "collateral_sats_per_side":
@@ -1104,7 +1262,8 @@ def _require_now(now):
 
 def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
          created_at, rolled_from=None, attestation=None,
-         oracle_pubkey=None, now=None, p0_source=None):
+         oracle_pubkey=None, now=None, p0_source=None,
+         leverage_class="2x"):
     """Record a new vault (dry-run).
 
     With `attestation` + `oracle_pubkey`, the round must pass
@@ -1116,6 +1275,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     """
     _require_ledger(ledger)
     _require_now(now)
+    require_leverage_class(leverage_class)
     _require_int("entry price", p0_cents, 1, 2 ** 64 - 1)
     _require_int("mint", mint_cents, 1, 2 ** 64 - 1)
     _require_int("created_at", created_at, 0, 2 ** 64 - 1)
@@ -1162,7 +1322,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     elif p0_source is None:
         p0_source = "operator-asserted-fixture"
     vid = vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents,
-                       mint_cents, created_at)
+                       mint_cents, created_at, leverage_class)
     if p0_source == "oracle-attestation (roll)":
         # The successor shape only re-derives against an
         # earlier roll entry naming this vault at this P0,
@@ -1196,7 +1356,8 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
                           if str(p0_source).startswith(
                               "oracle-attestation") else None),
         "mint_cents": mint_cents, "collateral_sats_per_side": coll,
-        "total_sats": 2 * coll,
+        "leverage_class": leverage_class,
+        "total_sats": total_collateral_sats(coll, leverage_class),
         # 0.10% of the mint value in sats at P0 (= 10 bps of the
         # user collateral); recorded, not deducted from collateral.
         "mint_fee_bps": MINT_FEE_BPS,
@@ -1272,12 +1433,14 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
     if failures:
         raise LifecycleError("oracle round refused: " + "; ".join(failures))
     p1 = _attested_price_cents(vault["currency"], rnd, purpose)
+    cls = vault.get("leverage_class", "2x")
     cet = cet_for_price(vault["p0_cents"], vault["mint_cents"],
-                        vault["total_sats"], p1)
+                        vault["total_sats"], p1, cls)
     if cet is None:
         raise LifecycleError(
             f"attested price {p1} cents is outside the CET range "
-            f"[0.5x, 2.0x] of P0 {vault['p0_cents']}; no CET exists")
+            f"{cet_range_label(cls)} of P0 {vault['p0_cents']}; "
+            "no CET exists")
     exact_user, exact_hp = settle_sats(vault["total_sats"],
                                        vault["mint_cents"], p1)
     return {
@@ -1344,7 +1507,9 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
     """Close at the attested price and reopen at that price.
 
     The HP top-up is computed and recorded before any signing (WP4):
-    the new vault needs floor(mint * 1e8 / P1) sats per side, the HP
+    the new vault needs floor(mint * 1e8 / P1) sats on the user
+    side (the HP side is that at 2x, twice it at 1.5x, and the
+    successor keeps the class), the HP
     keeps its CET share of the old vault, so it tops up the
     difference (or withdraws the excess when the price rose). The
     user's CET share funds the new user side the same way; both
@@ -1377,10 +1542,12 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
         raise LifecycleError(
             "successor created_at predates the attestation; a "
             "vault cannot be created at a price attested later")
+    cls = vault.get("leverage_class", "2x")
+    new_hp = hp_collateral_sats(new_coll, cls)
     new_id = vault_id_hex(bytes.fromhex(vault["user_pubkey"]),
                           bytes.fromhex(vault["hp_pubkey"]),
                           vault["currency"], p1, vault["mint_cents"],
-                          created)
+                          created, cls)
     if new_id in ledger.vaults():
         raise LifecycleError(f"roll target vault {new_id} already exists")
     entry = ledger.append({
@@ -1388,8 +1555,8 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
         "currency": vault["currency"], "settlement": settlement,
         "new_vault_id": new_id, "new_p0_cents": p1,
         "new_collateral_sats_per_side": new_coll,
-        "hp_top_up_sats": max(0, new_coll - settlement["hp_sats"]),
-        "hp_excess_sats": max(0, settlement["hp_sats"] - new_coll),
+        "hp_top_up_sats": max(0, new_hp - settlement["hp_sats"]),
+        "hp_excess_sats": max(0, settlement["hp_sats"] - new_hp),
         "user_top_up_sats": max(0, new_coll - settlement["user_sats"]),
         "user_excess_sats": max(0, settlement["user_sats"] - new_coll),
     })
@@ -1398,7 +1565,8 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
          user_pubkey=bytes.fromhex(vault["user_pubkey"]),
          hp_pubkey=bytes.fromhex(vault["hp_pubkey"]),
          created_at=created, rolled_from=vault_id,
-         p0_source="oracle-attestation (roll)")
+         p0_source="oracle-attestation (roll)",
+         leverage_class=cls)
     return entry
 
 

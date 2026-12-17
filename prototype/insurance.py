@@ -161,7 +161,7 @@
 #   timestamp for the once-per-7-days ceiling.
 # - gap_settle accrues to now first, then delegates to
 #   engine.gap_settle (attested price strictly below the
-#   CET floor 0.5x P0); iff it applies, the whole
+#   class CET floor); iff it applies, the whole
 #   collateral is already credited to the user side by
 #   the engine (HP 0, supply burned, no redeem fee), the
 #   stability payable is recorded unpaid whole (never
@@ -469,8 +469,8 @@
 # non-boolean stress/breaker readings, a malformed
 # keeper_id on roll/claim, a malformed hp_id on
 # redeem/claim, a round that is not
-# strict JSON, a settlement price outside the CET range
-# [0.5x, 2.0x] of P0 on redeem/roll (at or above the
+# strict JSON, a settlement price outside the class
+# CET grid of P0 on redeem/roll (at or above the
 # floor on gap_settle), and for roll a successor id that is
 # not fresh, a stray successor pin, a roll that is not due
 # or a reopening collateral of zero all raise (InsuranceError
@@ -808,6 +808,14 @@ _HP_IDENTITY_FIELDS = {
 # registry's real state is cross-checked by economics_wiring.py
 # replay, which owns the registry; this journal alone authenticates
 # arithmetic, not capacity, and says so.
+# Classes (section 21): settlement/gap pre-checks read the
+# engine state's pinned class, a funding accrual in the other
+# class refuses, and every charge base is C, the user side /
+# notional (funding, stability, roll fee, M8 mint base; M8
+# redeem is burned face at TWAP, the mining surcharge is a
+# transaction shape) -- nothing assumes equal sides. The gap
+# obligation already reads the engine entry's total_sats, so a
+# 1.5x vault's 3C is what the holder is credited against.
 _FUNDING_ACCRUAL_FIELDS = _ACCRUAL_FIELDS | {
     "leverage_class", "reserved_cents", "capacity_cents",
     "utilisation_bps"}
@@ -2140,6 +2148,14 @@ class InsuranceKeeper:
                 "funding accrual needs a class and positive "
                 "reserved/capacity cents; no capacity is a paused "
                 "mint, never a 0% rate")
+        engine_state = self._engine.vault(vault_id)
+        if engine_state is None or engine_state.get(
+                "leverage_class", "2x") != leverage_class:
+            raise InsuranceError(
+                f"funding class {leverage_class!r} is not the "
+                "vault's pinned engine class; utilisation is per "
+                "currency and class (DECISIONS.md 21), so the "
+                "other class's capacity prices nothing here")
         self._require_now(now)
         if now < state["checkpoint"]:
             raise InsuranceError("funding accrual does not run backwards")
@@ -2988,14 +3004,15 @@ class InsuranceKeeper:
                 f"refusing to {action} before accruing, so "
                 "keeper state is unchanged")
         engine_state = self._engine.vault(vault_id)
+        cls = engine_state.get("leverage_class", "2x")
         price = self._readable_price(state["currency"], rnd)
         if price is not None and lifecycle.cet_for_price(
                 engine_state["p0_cents"],
                 engine_state["mint_cents"],
-                engine_state["total_sats"], price) is None:
+                engine_state["total_sats"], price, cls) is None:
             raise InsuranceError(
                 f"attested price {price} cents is outside the "
-                f"CET range [0.5x, 2.0x] of P0 "
+                f"CET range {lifecycle.cet_range_label(cls)} of P0 "
                 f"{engine_state['p0_cents']}; refusing to "
                 f"{action} before accruing or booking, so "
                 "keeper state is unchanged and the round is "
@@ -3024,12 +3041,15 @@ class InsuranceKeeper:
                 "before accruing, so keeper state is "
                 "unchanged")
         engine_state = self._engine.vault(vault_id)
+        cls = engine_state.get("leverage_class", "2x")
         price = self._readable_price(state["currency"], rnd)
         if price is not None and price > 0 \
-                and 2 * price >= engine_state["p0_cents"]:
+                and not lifecycle.below_cet_floor(
+                    engine_state["p0_cents"], price, cls):
             raise InsuranceError(
                 f"attested price {price} cents is at or "
-                f"above the CET floor [0.5x P0 "
+                f"above the CET floor "
+                f"[{lifecycle.cet_floor_label(cls)} "
                 f"{engine_state['p0_cents']}]; refusing to "
                 "gap-settle before accruing or booking, so "
                 "keeper state is unchanged and the round "

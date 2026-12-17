@@ -36,14 +36,14 @@
 //! 2C) in the worst case, and the user row is exact whenever the HP
 //! share covers the fee. This was chosen over an explicit
 //! `fee_reserve` funded at opening: a reserve changes the funding
-//! output away from `2C`, rippling through terms, funding PSBT
-//! shares, refund and roll splits and every receiving gate, and
-//! leaves the reserve-minus-fee remainder to allocate at every other
+//! output away from the class total (`2C` at 2x, `3C` at 1.5x),
+//! rippling through terms, funding PSBT shares, refund and roll
+//! splits and every receiving gate, and leaves the reserve-minus-fee remainder to allocate at every other
 //! step, all to save the user at most one agreed CET fee in the one
 //! state where the HP has already lost its whole collateral. The
-//! shortfall rule keeps `2C` exact, conserves satoshis exactly at
-//! every step, and makes every grid CET relayable when the agreed
-//! fee is positive. With `fee_sats = 0` a two-output CET still
+//! shortfall rule keeps the class total exact, conserves satoshis
+//! exactly at every step, and makes every grid CET relayable
+//! when the agreed fee is positive. With `fee_sats = 0` a two-output CET still
 //! reproduces the section 3.3 rows exactly (and, carrying no fee,
 //! still refuses completion). SOL-07's TRUC v3 + Pay-to-Anchor +
 //! CPFP package was measured on this machine's Core 32.1.0 regtest
@@ -297,7 +297,8 @@ fn terms_party_keys(terms: &VaultTerms) -> Result<(PublicKey, PublicKey), TxErro
 }
 
 /// This vault's funding output, derived from the terms alone: the
-/// MuSig2 aggregate of the terms' party keys, `2 * C` sats. Every
+/// MuSig2 aggregate of the terms' party keys, the class total
+/// (`2C` at 2x, `3C` at 1.5x) in satoshis. Every
 /// builder, signer, and verifier compares against this instead of
 /// trusting a caller-supplied key or output.
 fn expected_funding_txout(terms: &VaultTerms) -> Result<TxOut, TxError> {
@@ -318,7 +319,9 @@ fn expected_funding_txout(terms: &VaultTerms) -> Result<TxOut, TxError> {
 fn check_funding_txout_is_vaults(terms: &VaultTerms, funding: &TxOut) -> Result<(), TxError> {
     if *funding != expected_funding_txout(terms)? {
         return Err(TxError::InvalidTransaction(
-            "funding output is not this vault's Taproot output for 2 * C sats".to_string(),
+            "funding output is not this vault's Taproot output for its \
+             class total (2C at 2x, 3C at 1.5x)"
+                .to_string(),
         ));
     }
     Ok(())
@@ -351,11 +354,11 @@ fn check_signers_match_terms(
     Ok((user_pk, hp_pk))
 }
 
-/// The funding output: the whole vault total (`2 * C` sats) locked
+/// The funding output: the whole vault total (`2C`/`3C` sats) locked
 /// to the Taproot output key of the vault's aggregate internal key.
 /// The internal key must be the aggregate of the terms' party keys:
 /// it is the one output both wallets pay into, and a foreign (or
-/// single-party) internal key would lock `2 * C` to somebody else
+/// single-party) internal key would lock the total to somebody else
 /// while every amount still looked right.
 pub fn funding_txout(terms: &VaultTerms, internal: &XOnlyPublicKey) -> Result<TxOut, TxError> {
     let (user_pk, hp_pk) = terms_party_keys(terms)?;
@@ -402,7 +405,8 @@ fn dust_threshold_sats(script: &ScriptBuf) -> Option<u64> {
 /// collateral plus its own explicit fee share, and whatever is left
 /// is its change. Returns the change in satoshis. A side that is
 /// short is refused even if the other side overfunds — the vault is
-/// `C + C`, and one party silently covering the other's collateral
+/// the user's `C` plus the HP's class side (`C` at 2x, `2C` at
+/// 1.5x), and one party silently covering the other's collateral
 /// would change who is hedged. Dust change is refused rather than
 /// built: a change output below the relay dust threshold makes the
 /// whole funding transaction non-relayable, and folding it into the
@@ -476,10 +480,12 @@ fn side_change_sats(
 /// faucet coins exist, so WP5 starts at signing, not at construction).
 ///
 /// Shape: the user's inputs first, then the HP's; output 0 is the
-/// funding output (`2 * C` sats to the vault's Taproot key — the
+/// funding output (the class total to the vault's Taproot key — the
 /// outpoint every CET spends, so its index is fixed), then each
 /// side's change output when that side has change. Each side covers
-/// exactly its own collateral plus its own explicit fee share; who
+/// exactly its own collateral plus its own explicit fee share -- the
+/// user's `C` and the HP's `hp_collateral_sats()` (`2C` at 1.5x, so
+/// an HP offering the 2x share is refused as short, by amount); who
 /// pays the funding fee is the caller's stated choice, never a
 /// default buried here. Inputs carry final sequence (no RBF): a
 /// replacement funding transaction would have a different txid and
@@ -540,7 +546,7 @@ pub fn funding_psbt(
     let hp_change = side_change_sats(
         "hp",
         hp_inputs,
-        terms.collateral_sats,
+        terms.hp_collateral_sats(),
         hp_fee_sats,
         hp_change_script,
         &funding.script_pubkey,
@@ -1137,8 +1143,8 @@ pub fn cet_effective_fee_sats(payout: &CetPayout, agreed_fee_sats: u64) -> u64 {
 /// split under the fee rule in `cet_effective_fee_sats` --
 /// `user_sats` to the user and `hp_sats - agreed fee` to the HP when
 /// the HP output is not dust, otherwise a single output of
-/// `2C - effective fee` to the user (the floor CET included: the
-/// user receives `2C - agreed fee`, never a zero-fee, zero-output
+/// `total - effective fee` to the user (the floor CET included: the
+/// user receives `total - agreed fee`, never a zero-fee, zero-output
 /// transaction that cannot relay). Outputs plus the effective fee
 /// equal the funding value exactly. A fee (or vault) that would
 /// leave the user's own output below dust is refused rather than
@@ -1439,7 +1445,7 @@ pub struct PresignedCet {
 /// (audit C1/P0-1): from the HP share where that share covers fee
 /// plus dust, otherwise a single-output CET to the user whose fee
 /// is `max(agreed fee, HP share)` -- at the floor the user pays
-/// the agreed fee and receives `2C - agreed fee`. The effective
+/// the agreed fee and receives `total - agreed fee`. The effective
 /// fee is recorded per CET in `PresignedCet::fee_sats`.
 #[allow(clippy::too_many_arguments)]
 pub fn presign_all_cets(
@@ -1587,7 +1593,7 @@ fn check_oracle_announcement_keys(
 /// oracle outcome point under the announced keys, each transaction
 /// must equal the rebuilt CET spending the agreed funding
 /// outpoint, the funding output must be this vault's Taproot
-/// output for exactly `2 * C` sats, and every adaptor signature
+/// output for exactly the class total, and every adaptor signature
 /// must verify against the tweaked aggregate key. Any mismatch is
 /// refused by step; nothing is partially accepted.
 #[allow(clippy::too_many_arguments)]
@@ -1642,7 +1648,9 @@ fn verify_presigned_cets_with_locktime(
     let expected_funding = funding_txout(terms, &internal)?;
     if *funding_output != expected_funding {
         return Err(TxError::InvalidTransaction(
-            "funding output is not this vault's Taproot output for 2 * C sats".to_string(),
+            "funding output is not this vault's Taproot output for its \
+             class total (2C at 2x, 3C at 1.5x)"
+                .to_string(),
         ));
     }
     let tweaked_pk = PublicKey::from_slice(&tweaked_aggregate_pubkey(&user_pk, &hp_pk)?)
@@ -1932,7 +1940,7 @@ pub const P2TR_DUST_SATS: u64 = 330;
 /// `terms`), carry the effective fee for the agreed fee, be
 /// encrypted under that step's oracle outcome point from the
 /// announced keys, and equal the rebuilt CET spending the agreed
-/// funding outpoint and this vault's `2 * C` funding output.
+/// funding outpoint and this vault's class-total funding output.
 /// Until 2026-12-13 this function took no terms at all and checked
 /// only internal consistency, so a CET pre-signed at ten times the
 /// agreed fee — or another vault's CET between the same parties —
@@ -1947,7 +1955,7 @@ pub const P2TR_DUST_SATS: u64 = 330;
 /// fee itself is zero) or a payout below the P2TR dust threshold
 /// is refused rather than handed back as "broadcast-ready". The
 /// floor CET completes like any other step: one output of
-/// `2C - agreed fee` to the user (audit C1/P0-1). This function
+/// `total - agreed fee` to the user (audit C1/P0-1). This function
 /// broadcasts nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn complete_cet(
@@ -2229,8 +2237,9 @@ fn verify_completed_cet_with_locktime(
 }
 
 /// Build the DLC refund transaction: spends the funding output and
-/// returns each side's collateral `C`, minus that side's explicit fee
-/// share, once `refund_locktime` passes.
+/// returns each side's own collateral (the user's `C`, the HP's `C`
+/// at 2x or `2C` at 1.5x), minus that side's explicit fee share,
+/// once `refund_locktime` passes.
 ///
 /// This is the liveness leg of the DLC (dlcspecs: funding / CET /
 /// refund are the three transaction types). The CETs can only be
@@ -2268,8 +2277,10 @@ fn verify_completed_cet_with_locktime(
 ///
 /// Fee shares are explicit per side, as in `funding_psbt`: each side
 /// pays its own, a share that would push its output below the P2TR
-/// dust threshold is refused rather than built non-relayable, and
-/// with both shares zero each side recovers exactly `C`.
+/// dust threshold is refused rather than built non-relayable -- the
+/// threshold is judged against each side's own collateral, so at
+/// 1.5x the HP may carry a fee share the user's `C` could not -- and
+/// with both shares zero each side recovers exactly what it locked.
 pub fn refund_tx(
     terms: &VaultTerms,
     funding_outpoint: OutPoint,
@@ -2319,15 +2330,18 @@ pub fn refund_tx(
     let input_value = funding_txout.value.to_sat();
     if input_value != terms.total_sats() {
         return Err(TxError::InvalidTransaction(format!(
-            "refund input {input_value} != vault total {} (2 * C)",
+            "refund input {input_value} != vault total {} (2C at 2x, 3C at 1.5x)",
             terms.total_sats()
         )));
     }
-    for (side, fee) in [("user", user_fee_sats), ("HP", hp_fee_sats)] {
-        if fee >= terms.collateral_sats || terms.collateral_sats - fee < P2TR_DUST_SATS {
+    for (side, collateral, fee) in [
+        ("user", terms.collateral_sats, user_fee_sats),
+        ("HP", terms.hp_collateral_sats(), hp_fee_sats),
+    ] {
+        if fee >= collateral || collateral - fee < P2TR_DUST_SATS {
             return Err(TxError::InvalidTransaction(format!(
-                "{side} fee share {fee} leaves a refund output below                  the P2TR dust threshold {P2TR_DUST_SATS} (collateral {})",
-                terms.collateral_sats
+                "{side} fee share {fee} leaves a refund output below \
+                 the P2TR dust threshold {P2TR_DUST_SATS} (collateral {collateral})"
             )));
         }
     }
@@ -2348,7 +2362,7 @@ pub fn refund_tx(
                 script_pubkey: payout_script_pubkey(&terms.user_pubkey)?,
             },
             TxOut {
-                value: Amount::from_sat(terms.collateral_sats - hp_fee_sats),
+                value: Amount::from_sat(terms.hp_collateral_sats() - hp_fee_sats),
                 script_pubkey: payout_script_pubkey(&terms.hp_pubkey)?,
             },
         ],
@@ -2412,10 +2426,10 @@ pub fn sign_refund_tx(
 /// fixed (a refusing counterparty plus a silent oracle locks both
 /// collaterals). This re-derives everything from public inputs: the
 /// funding output must be this vault's own Taproot output for
-/// exactly `2 * C` sats (not merely any output of that value), the
+/// exactly the class total (not merely any output of that value), the
 /// transaction must equal the rebuilt refund for the agreed
 /// locktime and per-side fee shares — same outpoint, sequence
-/// `0xFFFFFFFE`, outputs `C - fee` to each party's payout script,
+/// `0xFFFFFFFE`, outputs each side's own collateral minus its fee,
 /// empty witness — and the signature must verify against the
 /// tweaked aggregate key over the rebuilt transaction's BIP-341
 /// sighash. A refund signed for a different locktime, fee split,
@@ -2439,7 +2453,9 @@ pub fn verify_signed_refund(
     let internal = aggregate_internal_key(&user_pk, &hp_pk)?;
     if *funding_output != funding_txout(terms, &internal)? {
         return Err(TxError::InvalidTransaction(
-            "funding output is not this vault's Taproot output for 2 * C sats".to_string(),
+            "funding output is not this vault's Taproot output for its \
+             class total (2C at 2x, 3C at 1.5x)"
+                .to_string(),
         ));
     }
     let expected = refund_tx(
@@ -2475,7 +2491,7 @@ pub fn verify_signed_refund(
 /// exactly when the refund is the only exit. This runs
 /// `verify_signed_refund` first (no secrets: rebuilt refund for the
 /// agreed locktime/fee shares/outpoint, funding output is this
-/// vault's `2 * C` Taproot output, signature under the tweaked
+/// vault's class-total Taproot output, signature under the tweaked
 /// aggregate key) and only then attaches the 64-byte key-path
 /// witness. A zero total fee is refused rather than handed back as
 /// "broadcast-ready": it would not relay, mirroring `complete_cet`'s
@@ -2534,7 +2550,7 @@ pub fn complete_signed_refund(
 /// locktime and fee shares; the received transaction with its
 /// witness stripped must equal it exactly (locktime, the
 /// locktime-enabling sequence, both payout scripts and amounts),
-/// the funding output must be this vault's `2 * C` Taproot output,
+/// the funding output must be this vault's class-total Taproot output,
 /// a zero total fee is refused as non-relaying (mirroring
 /// `complete_signed_refund`), and the witness must be exactly one
 /// 64-byte `SIGHASH_DEFAULT` signature verifying over the BIP-341
@@ -2797,10 +2813,11 @@ pub fn verify_completed_refund_pair(
 }
 
 /// The reopened vault's terms for a roll: same parties, currency,
-/// and mint, entry price the settled CET's grid price. Derived, not
-/// caller-supplied — a reopened vault naming other parties, another
-/// mint, or a price the oracle never attested would silently change
-/// who is hedged and for how much.
+/// leverage class, and mint, entry price the settled CET's grid
+/// price. Derived, not caller-supplied — a reopened vault naming
+/// other parties, another class or mint, or a price the oracle
+/// never attested would silently change who is hedged and for how
+/// much.
 /// The reopened vault's terms, re-derived from the settled terms
 /// and the attested grid row — with the successor's creation time
 /// bound to the roll that prices it. `created_at` is not committed
@@ -2825,6 +2842,17 @@ pub fn verify_completed_refund_pair(
 /// maturity still passes here — the ledger's signed-at gate is
 /// the authoritative check for that gap, as with the out-of-band
 /// agreement of `created_at` itself.
+///
+/// The successor keeps the settled vault's leverage class, derived
+/// here like everything else: a roll is not a class change, and a
+/// 1.5x vault silently reopening at 2x would hand the HP back half
+/// its cushion capital inside a transaction both parties signed as
+/// a roll. (Changing class is a fresh mint on fresh terms, outside
+/// this builder.) The +-30% trigger reads the row's `price_bps`
+/// label, which is exact at the trigger steps of both classes
+/// (2x steps 40/160, 1.5x steps 66/174 -- 126/180 and 234/180 are
+/// exactly 0.7 and 1.3), so no rounded 1.5x label can move a step
+/// across the trigger.
 fn reopened_terms(
     terms: &VaultTerms,
     payout: &CetPayout,
@@ -2850,13 +2878,14 @@ fn reopened_terms(
             payout.step, payout.price_bps, terms.maturity
         )));
     }
-    let reopened = VaultTerms::new(
+    let reopened = VaultTerms::new_with_leverage_class(
         terms.user_pubkey,
         terms.hp_pubkey,
         terms.currency,
         payout.price_cents,
         terms.mint_cents,
         created_at,
+        terms.leverage_class,
     )
     .map_err(|e| TxError::InvalidTransaction(format!("reopened terms invalid: {e}")))?;
     if reopened.vault_id == terms.vault_id {
@@ -2888,7 +2917,7 @@ fn reopened_terms(
 /// script (the script `sign_roll_tx` can spend), the CET outpoints
 /// must be vouts 0 and 1 of one transaction, and no input may be
 /// offered twice. This is the top-up shape (price fell, HP tops
-/// up); a roll where the HP share already covers the new side
+/// up); a roll where the HP share already covers the new HP side
 /// needs a withdrawal/change shape and is refused here rather than
 /// built wrong. Returns the transaction, the reopened terms, and
 /// the three prevouts in input order (user payout, HP payout,
@@ -3955,7 +3984,7 @@ pub struct VaultSigningSession {
 /// `VaultSigningSession`). Returns the session and the public
 /// nonces to send to the counterparty. The secret must be the
 /// terms' key for the claimed role, the funding output must be
-/// this vault's own `2 * C` Taproot output, the oracle
+/// this vault's own class-total Taproot output, the oracle
 /// announcement keys must pass the same parity guard as
 /// pre-signing, and the refund parameters must build a valid
 /// refund -- all checked before any nonce is generated, so a
@@ -6096,7 +6125,7 @@ pub fn verify_pubnonce_pair_fresh(
 /// The binding neither pair gate could see: a setup's CET grid and
 /// refund spend `setup.funding_outpoint`, and the funding gates
 /// prove output 0 of the funding transaction is this vault's
-/// `2 * C` output — but nothing compared the two. The setup pair
+/// class-total output — but nothing compared the two. The setup pair
 /// gate accepts any distinct outpoints (it cannot prove they
 /// exist), and the funding pair gate never sees the setups, so a
 /// SATUSD grid pre-signed against the SATEUR funding output (and
@@ -6263,7 +6292,7 @@ pub fn verify_final_funding_setup_pair_fresh(
 
 /// Pre-broadcast gate for the WP6 roll pair and the reopened
 /// vaults' pre-signed exits together. A roll is the reopened
-/// vault's funding transaction: output 0 is the new `2 * C`
+/// vault's funding transaction: output 0 is the new class total
 /// aggregate output, so the funding invariant — never fund the
 /// 2-of-2 without its exits already pre-signed against that
 /// exact outpoint — applies again at the roll. Neither existing
@@ -6366,7 +6395,9 @@ pub fn verify_signed_roll_setup_pair_fresh(
 mod tests {
     use super::*;
     use crate::cet::cet_payout;
-    use crate::terms::tests::{satbrl_prototype, sateur_prototype, satusd_prototype};
+    use crate::terms::tests::{
+        satbrl_prototype, sateur_prototype, satusd_1_5x_prototype, satusd_prototype,
+    };
     use bitcoin::consensus::encode::serialize;
     use bitcoin::hashes::sha256d;
     use bitcoin::Txid;
@@ -13329,5 +13360,442 @@ mod tests {
         // A refund inside the stress window is refused at setup.
         assert!(check_tier_refund_window(&terms, (terms.maturity + 60) as u32).is_err());
         assert!(check_tier_refund_window(&terms, (terms.maturity + 86_400) as u32).is_ok());
+    }
+
+    #[test]
+    fn one_point_five_x_funding_refund_and_cet_values_read_from_built_txs() {
+        // Slice B10, USD 1.5x prototype: C = 111,111, HP 222,222,
+        // total 333,333. Every amount below is read back from a built
+        // transaction, not from the terms that asked for it.
+        let terms = satusd_1_5x_prototype();
+        let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
+            .expect("aggregate works");
+        let user_in = wallet_input(0x11, 0, 111_111 + 10_500);
+        let hp_in = wallet_input(0x22, 1, 222_222 + 20_500);
+        let psbt = funding_psbt(
+            &terms,
+            &internal,
+            std::slice::from_ref(&user_in),
+            std::slice::from_ref(&hp_in),
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect("1.5x funding PSBT builds");
+        let tx = &psbt.unsigned_tx;
+        assert_eq!(tx.output[0].value.to_sat(), 333_333);
+        assert_eq!(tx.output[1].value.to_sat(), 10_000, "user change");
+        assert_eq!(tx.output[2].value.to_sat(), 20_000, "HP change");
+        assert_eq!(psbt.fee().expect("fee computes").to_sat(), 1_000);
+        verify_funding_psbt(
+            &psbt,
+            &terms,
+            &internal,
+            std::slice::from_ref(&user_in),
+            std::slice::from_ref(&hp_in),
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .expect("secret-free funding gate accepts the 1.5x PSBT");
+        // The HP offering its 2x share (C + fee + change) is short by
+        // exactly C and refused, never topped up out of the user's
+        // change or built as a 2C vault under 1.5x terms.
+        let hp_2x_share = wallet_input(0x22, 1, 111_111 + 20_500);
+        let err = funding_psbt(
+            &terms,
+            &internal,
+            std::slice::from_ref(&user_in),
+            std::slice::from_ref(&hp_2x_share),
+            &change_script(0x33),
+            &change_script(0x44),
+            500,
+            500,
+        )
+        .unwrap_err();
+        assert!(format!("{err:?}").contains("222222"), "{err:?}");
+
+        // Refund: each side recovers what it locked, minus its own
+        // fee share -- and the HP share is judged against 2C, so a
+        // share larger than the user's whole C still builds.
+        let funding = funding_for(&terms);
+        assert_eq!(funding.value.to_sat(), 333_333);
+        let refund = refund_tx(
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_700_691_200,
+            154,
+            308,
+        )
+        .expect("1.5x refund builds");
+        assert_eq!(refund.output[0].value.to_sat(), 111_111 - 154);
+        assert_eq!(refund.output[1].value.to_sat(), 222_222 - 308);
+        assert_eq!(
+            refund.output.iter().map(|o| o.value.to_sat()).sum::<u64>() + 154 + 308,
+            333_333
+        );
+        let hp_carries = refund_tx(
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_700_691_200,
+            0,
+            150_000,
+        )
+        .expect("HP fee share above C builds against 2C");
+        assert_eq!(hp_carries.output[1].value.to_sat(), 72_222);
+        // A 2C funding output under 1.5x terms is not this vault.
+        let mut two_c = funding.clone();
+        two_c.value = Amount::from_sat(222_222);
+        assert!(refund_tx(&terms, funding_outpoint(), &two_c, 1_700_691_200, 0, 0).is_err());
+
+        // Floor CET (step 0, P0/3): single output, whole total minus
+        // the agreed fee. Peg CET (step 120): user C exact, HP 2C
+        // minus the fee. A price the 2x grid has no CET for (step 20,
+        // 4,000,000 cents) is an ordinary two-output CET here.
+        let floor = cet_payout(&terms, 0).expect("floor row");
+        let floor_tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &floor,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("floor CET builds");
+        assert_eq!(floor_tx.output.len(), 1);
+        assert_eq!(floor_tx.output[0].value.to_sat(), 333_133);
+        let peg = cet_payout(&terms, 120).expect("peg row");
+        let peg_tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &peg,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("peg CET builds");
+        assert_eq!(peg_tx.output[0].value.to_sat(), 111_111);
+        assert_eq!(peg_tx.output[1].value.to_sat(), 222_022);
+        let cushion = cet_payout(&terms, 20).expect("step 20 row");
+        assert_eq!(cushion.price_cents, 4_000_000);
+        let cushion_tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &cushion,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("cushion CET builds");
+        assert_eq!(cushion_tx.output[0].value.to_sat(), 250_000);
+        assert_eq!(cushion_tx.output[1].value.to_sat(), 83_333 - 200);
+    }
+
+    #[test]
+    fn one_point_five_x_roll_keeps_the_class_in_both_shapes() {
+        // Top-up shape at the -30% trigger (step 66, 6,300,000
+        // cents): user 158,730, HP 174,603 - 200 CET fee, successor
+        // C = 158,730 in the SAME class, total 476,190, so the exact
+        // top-up is 476,190 + 200 roll fee - 158,730 - 174,403 =
+        // 143,257 (the pure 142,857 top-up plus both fees). A 2x
+        // successor would total 317,460 and need no top-up at all --
+        // the silent class change this pins against.
+        let terms = satusd_1_5x_prototype();
+        let created = terms.created_at + 604_800;
+        let topup = wp6_roll_topup(&terms, 143_257);
+        let (tx, reopened, prevouts) = roll_tx(&terms, 66, cet_txid(), 200, &topup, created, 200)
+            .expect("1.5x top-up roll builds");
+        assert_eq!(prevouts[0].value.to_sat(), 158_730);
+        assert_eq!(prevouts[1].value.to_sat(), 174_403);
+        assert_eq!(prevouts[2].value.to_sat(), 143_257);
+        assert_eq!(
+            reopened.leverage_class,
+            crate::terms::LeverageClass::OnePointFiveX
+        );
+        assert_eq!(reopened.collateral_sats, 158_730);
+        assert_eq!(reopened.hp_collateral_sats(), 317_460);
+        assert_eq!(tx.output.len(), 1);
+        assert_eq!(tx.output[0].value.to_sat(), 476_190);
+        assert_eq!(tx.output[0], expected_funding_txout(&reopened).unwrap());
+        let (signed, _) = sign_roll_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            66,
+            cet_txid(),
+            200,
+            &topup,
+            created,
+            200,
+        )
+        .expect("1.5x roll signs");
+        let verified =
+            verify_signed_roll(&signed, &terms, 66, cet_txid(), 200, &topup, created, 200)
+                .expect("secret-free roll gate accepts");
+        assert_eq!(verified, reopened);
+        // One satoshi short is refused, as at 2x.
+        assert!(roll_tx(
+            &terms,
+            66,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 143_256),
+            created,
+            200,
+        )
+        .is_err());
+        // The trigger boundary is exact in this class: step 66
+        // (7,000 bps) may roll early, step 67 (7,056 bps, inside the
+        // band) may not roll before maturity.
+        assert!(roll_tx(
+            &terms,
+            66,
+            cet_txid(),
+            200,
+            &topup,
+            terms.created_at + 1,
+            200,
+        )
+        .is_ok());
+        assert!(roll_tx(
+            &terms,
+            67,
+            cet_txid(),
+            200,
+            &wp6_roll_topup(&terms, 1_000),
+            terms.created_at + 1,
+            200,
+        )
+        .is_err());
+
+        // Withdrawal shape at +30% (step 174, 11,700,000 cents):
+        // user 85,470, HP 247,863 - 200, successor C = 85,470, total
+        // 256,410, withdrawal 85,470 + 247,663 - 256,410 - 200 =
+        // 76,523 to the HP script.
+        let (tx, reopened, prevouts) = roll_withdraw_tx(&terms, 174, cet_txid(), 200, created, 200)
+            .expect("1.5x withdrawal roll builds");
+        assert_eq!(prevouts[0].value.to_sat(), 85_470);
+        assert_eq!(prevouts[1].value.to_sat(), 247_663);
+        assert_eq!(
+            reopened.leverage_class,
+            crate::terms::LeverageClass::OnePointFiveX
+        );
+        assert_eq!(tx.output[0].value.to_sat(), 256_410);
+        assert_eq!(tx.output[1].value.to_sat(), 76_523);
+        assert_eq!(
+            tx.output[1].script_pubkey,
+            payout_script_pubkey(&terms.hp_pubkey).expect("hp script")
+        );
+        let (signed, _) = sign_roll_withdraw_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            174,
+            cet_txid(),
+            200,
+            created,
+            200,
+        )
+        .expect("1.5x withdrawal roll signs");
+        assert_eq!(
+            verify_signed_roll_withdraw(&signed, &terms, 174, cet_txid(), 200, created, 200)
+                .expect("secret-free withdrawal gate accepts"),
+            reopened
+        );
+    }
+
+    #[test]
+    fn one_point_five_x_grid_presigns_stores_and_completes_on_the_single_oracle_path() {
+        // The 301 count is what carries the class through every shape
+        // and encoding: the whole 1.5x grid pre-signs under per-step
+        // outcome points, passes the secret-free receiving gate,
+        // round-trips the kind-3 setup encoding at the same byte
+        // length as 2x, and the floor CET completes relayable. The
+        // same bytes under the 2x terms of the same numbers refuse --
+        // the class-tagged vault id is in the header.
+        let terms = satusd_1_5x_prototype();
+        let funding = funding_for(&terms);
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0xa1; 32],
+            [0xa2; 32],
+        )
+        .expect("whole 1.5x grid pre-signs");
+        assert_eq!(presigned.len(), 301);
+        assert_eq!(presigned[120].tx.output[0].value.to_sat(), 111_111);
+        assert_eq!(presigned[120].tx.output[1].value.to_sat(), 222_022);
+        verify_presigned_cets(
+            &presigned,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .expect("secret-free grid gate accepts the 1.5x grid");
+        assert!(verify_presigned_cets(
+            &presigned,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &satusd_prototype(),
+            funding_outpoint(),
+            &funding_for(&satusd_prototype()),
+            200,
+        )
+        .is_err());
+
+        let (_, refund_sig) = sign_refund_tx(
+            &secret(1),
+            &secret(2),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            1_700_691_200,
+            154,
+            308,
+            [0xa3; 32],
+            [0xa4; 32],
+        )
+        .expect("1.5x refund co-signs");
+        let bytes = encode_presigned_setup(
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            200,
+            1_700_691_200,
+            154,
+            308,
+            &presigned,
+            &refund_sig,
+        )
+        .expect("1.5x setup encodes");
+        let loaded = decode_presigned_setup(&bytes, &terms).expect("1.5x setup decodes");
+        assert_eq!(loaded.presigned.len(), 301);
+        assert_eq!(loaded.refund.output[0].value.to_sat(), 111_111 - 154);
+        assert_eq!(loaded.refund.output[1].value.to_sat(), 222_222 - 308);
+        assert!(
+            decode_presigned_setup(&bytes, &satusd_prototype()).is_err(),
+            "1.5x setup bytes refuse under the 2x terms of the same numbers"
+        );
+
+        // Floor attestation completes the single-output CET for the
+        // whole 3C total minus the agreed fee, and that reveal
+        // completes no neighbouring step.
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[0].payout,
+        )
+        .expect("floor attestation secret exists");
+        let completed = complete_cet(
+            &presigned[0],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .expect("1.5x floor CET completes");
+        assert_eq!(completed.output.len(), 1);
+        assert_eq!(completed.output[0].value.to_sat(), 333_133);
+        assert!(complete_cet(
+            &presigned[1],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn one_point_five_x_oracle_set_presigns_both_tiers() {
+        // Slice B10, threshold path: the 1.5x announcement (class
+        // named in the grid descriptor, cross-language vector in
+        // oracle_set.rs) pre-signs both tier grids over the 3C
+        // funding output and passes the secret-free receiving gate.
+        // A set announcing the other class refuses before any nonce
+        // exists, in either direction.
+        let terms = satusd_1_5x_prototype();
+        let set = crate::oracle_set::tests::vector_set_1_5x();
+        let funding = funding_for(&terms);
+        assert!(presign_oracle_set_cets(
+            &secret(1),
+            &secret(2),
+            &crate::oracle_set::tests::vector_set(),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0xb1; 32],
+            [0xb2; 32],
+        )
+        .is_err());
+        let (normal, stress) = presign_oracle_set_cets(
+            &secret(1),
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0xb1; 32],
+            [0xb2; 32],
+        )
+        .expect("both 1.5x tier grids pre-sign");
+        assert_eq!(normal.len(), crate::cet::CET_COUNT);
+        assert_eq!(stress.len(), crate::cet::CET_COUNT);
+        for grid in [&normal, &stress] {
+            // Floor single output of 3C minus the fee; peg user C,
+            // HP 2C minus the fee -- read from the signed txs.
+            assert_eq!(grid[0].tx.output.len(), 1);
+            assert_eq!(grid[0].tx.output[0].value.to_sat(), 333_133);
+            assert_eq!(grid[120].tx.output[0].value.to_sat(), 111_111);
+            assert_eq!(grid[120].tx.output[1].value.to_sat(), 222_022);
+        }
+        assert_eq!(
+            normal[120].tx.lock_time.to_consensus_u32(),
+            stress[120].tx.lock_time.to_consensus_u32() + 3_600
+        );
+        assert_ne!(normal[120].adaptor_point, stress[120].adaptor_point);
+        verify_presigned_oracle_set_cets(
+            &normal,
+            &stress,
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .expect("receiving gate accepts both 1.5x grids with no secrets");
+        assert!(verify_presigned_oracle_set_cets(
+            &stress,
+            &normal,
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .is_err());
     }
 }

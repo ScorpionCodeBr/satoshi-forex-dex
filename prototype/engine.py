@@ -28,7 +28,8 @@
 #   the 0.10% redeem fee comes off the user's leg, the supply is
 #   burned, and user/HP are credited in sats.
 # - gap_settle books purpose "settlement" when the attested
-#   price is strictly below the CET floor (p1 < 0.5x P0, so
+#   price is strictly below the class CET floor (0.5x P0 at
+#   2x, the P0/3 step-0 price at 1.5x, so
 #   no CET on the grid can pay the peg): the vault closes,
 #   the whole collateral (both sides) is credited to the
 #   user side, the HP side gets 0, the supply is burned
@@ -71,8 +72,8 @@
 # raises and books nothing (a roll successor is minted-and-open
 # by continuation, but its own mint single-use is unconsumed, so
 # booking alone would happily issue its supply a second time),
-# a settlement price outside the CET range
-# [0.5x, 2.0x] of P0 raises and books nothing on redeem/roll
+# a settlement price outside the class CET grid
+# of P0 raises and books nothing on redeem/roll
 # (gap_settle is the below-floor path; at or above the floor
 # it likewise raises and books nothing, leaving redeem/roll
 # available), leaving the round
@@ -122,6 +123,22 @@
 # bypassing the engine, a forged payout, or a flipped outcome
 # fails to load even with both hash chains recomputed.
 #
+# Leverage classes (DECISIONS.md section 21, B10): open_vault
+# takes leverage_class="2x" (default) or "1.5x" and the journal
+# open always records it; a legacy journal whose open carries
+# no class loads as 2x and is rebuilt in its legacy shape, so
+# old hash chains still recompute. C (collateral_sats_per_side)
+# is the user side in both classes: 2x total 2C on the legacy
+# [0.5x, 2.0x] grid, 1.5x HP 2C / total 3C on the [P0/3, 2.0x]
+# grid (lifecycle.py owns the math). Mint total, redeem/roll
+# CET, the below-floor gap test and roll top-ups all read the
+# pinned class -- a roll successor keeps it, its HP leg topping
+# up against 2C_new at 1.5x and the user against C_new -- and
+# replay recomputes every amount from the class in the open, so
+# a journal tampered in class or total does not load. Fees stay
+# on C (notional). Terms still never change: re-opening one id
+# in the other class refuses.
+#
 # Honest limits. Emulation in one process: balances are ledger
 # numbers, no CET is completed, no transaction is built or
 # broadcast, and the booking rule remains policy for honest
@@ -162,7 +179,10 @@ _ENTRY_DOMAIN = b"sfd-engine-v1\n"
 
 _OPEN_FIELDS = {"seq", "prev_hash", "kind", "vault_id", "currency",
                 "mint_cents", "user_pubkey", "hp_pubkey",
-                "booking_pin_seq", "entry_hash"}
+                "leverage_class", "booking_pin_seq", "entry_hash"}
+# Pre-B10 opens carry no class: they are 2x by construction and
+# replay rebuilds them in exactly this shape (header).
+_OPEN_FIELDS_LEGACY = _OPEN_FIELDS - {"leverage_class"}
 _MINT_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                 "booking_seq", "round_hash", "p0_cents",
                 "collateral_sats_per_side", "total_sats",
@@ -229,6 +249,10 @@ def _canonical(obj):
 def _entry_hash(entry):
     body = {k: v for k, v in entry.items() if k != "entry_hash"}
     return hashlib.sha256(_ENTRY_DOMAIN + _canonical(body)).hexdigest()
+
+
+def _class_of(state):
+    return state.get("leverage_class", "2x")
 
 
 def _is_positive_int(value):
@@ -316,7 +340,7 @@ class Engine:
 
     def open_vault(self, vault_id, *, currency, mint_cents,
                    user_pubkey, hp_pubkey, oracle_set_id,
-                   tier_pubkeys):
+                   tier_pubkeys, leverage_class="2x"):
         """Pin terms + oracle set; returns the journal entry.
         Identical re-open is idempotent; different terms refuse."""
         if currency not in ENGINE_CURRENCIES:
@@ -327,12 +351,17 @@ class Engine:
                 or isinstance(mint_cents, bool) or mint_cents <= 0:
             raise EngineError("mint_cents is not a positive integer")
         try:
+            lifecycle.require_leverage_class(leverage_class)
+        except lifecycle.LifecycleError as exc:
+            raise EngineError(str(exc)) from exc
+        try:
             lifecycle._check_party_keys(user_pubkey, hp_pubkey)
         except (lifecycle.LifecycleError, TypeError) as exc:
             raise EngineError(str(exc)) from exc
         terms = {"currency": currency, "mint_cents": mint_cents,
                  "user_pubkey": user_pubkey.hex(),
-                 "hp_pubkey": hp_pubkey.hex()}
+                 "hp_pubkey": hp_pubkey.hex(),
+                 "leverage_class": leverage_class}
         existing = self._vaults.get(vault_id)
         if existing is not None:
             if all(existing[k] == v for k, v in terms.items()):
@@ -515,16 +544,17 @@ class Engine:
             raise EngineError(
                 "collateral rounds to 0 sats; mint too small")
         fee = lifecycle.fee_sats(coll, lifecycle.MINT_FEE_BPS)
+        total = lifecycle.total_collateral_sats(coll, _class_of(state))
         entry = self._append({
             "kind": "mint", "vault_id": vault_id,
             "booking_seq": booked.seq, "round_hash": booked.round_hash,
             "p0_cents": p0, "collateral_sats_per_side": coll,
-            "total_sats": 2 * coll, "mint_fee_sats": fee,
+            "total_sats": total, "mint_fee_sats": fee,
             "issued_cents": state["mint_cents"], "created_at": now,
             "maturity": now + lifecycle.MATURITY_SECONDS})
         state.update(status="open", p0_cents=p0,
                      collateral_sats_per_side=coll,
-                     total_sats=2 * coll, created_at=now,
+                     total_sats=total, created_at=now,
                      maturity=entry["maturity"])
         self._supply[state["currency"]] = \
             self.supply_cents(state["currency"]) + state["mint_cents"]
@@ -535,7 +565,8 @@ class Engine:
         p1 = _price_cents(state["currency"], rnd, "redeem")
         cet = lifecycle.cet_for_price(state["p0_cents"],
                                       state["mint_cents"],
-                                      state["total_sats"], p1)
+                                      state["total_sats"], p1,
+                                      _class_of(state))
         if cet is None:
             raise EngineError(
                 "settlement price outside the CET range; no CET "
@@ -562,11 +593,13 @@ class Engine:
                               rnd):
         p1 = _price_cents(state["currency"], rnd, "settlement")
         if not _is_positive_int(p1) \
-                or 2 * p1 >= state["p0_cents"]:
+                or not lifecycle.below_cet_floor(
+                    state["p0_cents"], p1, _class_of(state)):
             raise EngineError(
                 "gap settlement price is not strictly below "
-                "the CET floor [0.5x P0]; no gap exists for "
-                "this round")
+                f"the CET floor "
+                f"[{lifecycle.cet_floor_label(_class_of(state))}]; "
+                "no gap exists for this round")
         entry = self._append({
             "kind": "gap_settlement", "vault_id": vault_id,
             "booking_seq": booked.seq,
@@ -602,12 +635,17 @@ class Engine:
                 "P0 and the vault has not matured")
         cet = lifecycle.cet_for_price(state["p0_cents"],
                                       state["mint_cents"],
-                                      state["total_sats"], p1)
+                                      state["total_sats"], p1,
+                                      _class_of(state))
         if cet is None:
             raise EngineError(
                 "settlement price outside the CET range; no CET "
                 "exists for this round")
         new_coll = lifecycle.collateral_sats(p1, state["mint_cents"])
+        new_hp = lifecycle.hp_collateral_sats(new_coll,
+                                              _class_of(state))
+        new_total = lifecycle.total_collateral_sats(
+            new_coll, _class_of(state))
         if new_coll == 0:
             raise EngineError(
                 "new collateral rounds to 0 sats; mint too small "
@@ -620,11 +658,13 @@ class Engine:
             "cet_price_cents": cet["price_cents"],
             "user_sats": cet["user_sats"], "hp_sats": cet["hp_sats"],
             "new_collateral_sats_per_side": new_coll,
-            "new_total_sats": 2 * new_coll,
+            "new_total_sats": new_total,
             "user_top_up_sats": max(0, new_coll - cet["user_sats"]),
             "user_excess_sats": max(0, cet["user_sats"] - new_coll),
-            "hp_top_up_sats": max(0, new_coll - cet["hp_sats"]),
-            "hp_excess_sats": max(0, cet["hp_sats"] - new_coll),
+            # HP leg against its class side: C_new at 2x,
+            # 2C_new at 1.5x (header).
+            "hp_top_up_sats": max(0, new_hp - cet["hp_sats"]),
+            "hp_excess_sats": max(0, cet["hp_sats"] - new_hp),
             # Would-be legs only: charging them is the open
             # Phase 2 roll-fee decision, not taken here.
             "would_be_redeem_fee_sats": lifecycle.fee_sats(
@@ -643,10 +683,11 @@ class Engine:
             "mint_cents": state["mint_cents"],
             "user_pubkey": state["user_pubkey"],
             "hp_pubkey": state["hp_pubkey"],
+            "leverage_class": _class_of(state),
             "status": "open", "open_entry": entry,
             "rolled_from": vault_id,
             "p0_cents": p1, "collateral_sats_per_side": new_coll,
-            "total_sats": 2 * new_coll, "created_at": now,
+            "total_sats": new_total, "created_at": now,
             "maturity": entry["maturity"],
             "user_sats": 0, "hp_sats": 0}
         return entry
@@ -684,10 +725,12 @@ class Engine:
             return
         if lifecycle.cet_for_price(state["p0_cents"],
                                    state["mint_cents"],
-                                   state["total_sats"], price) is None:
+                                   state["total_sats"], price,
+                                   _class_of(state)) is None:
             raise EngineError(
                 f"attested price {price} cents is outside the CET "
-                f"range [0.5x, 2.0x] of P0 {state['p0_cents']}; "
+                f"range {lifecycle.cet_range_label(_class_of(state))} "
+                f"of P0 {state['p0_cents']}; "
                 "refusing before booking so the round is not burned")
 
     def _require_below_cet_floor(self, state, rnd):
@@ -701,10 +744,12 @@ class Engine:
         price = _presented_price(state, rnd, "settlement")
         if price is None:
             return
-        if price > 0 and 2 * price >= state["p0_cents"]:
+        if price > 0 and not lifecycle.below_cet_floor(
+                state["p0_cents"], price, _class_of(state)):
             raise EngineError(
                 f"attested price {price} cents is at or above "
-                f"the CET floor [0.5x P0 "
+                f"the CET floor "
+                f"[{lifecycle.cet_floor_label(_class_of(state))} "
                 f"{state['p0_cents']}]; refusing to gap-settle "
                 "before booking so the round is not burned -- "
                 "redeem/roll stay available in range")
@@ -812,6 +857,9 @@ class Engine:
         if not isinstance(raw, dict):
             raise EngineError("journal entry is not an object")
         fields = _FIELDS.get(raw.get("kind"))
+        if raw.get("kind") == "open" \
+                and set(raw) == _OPEN_FIELDS_LEGACY:
+            fields = _OPEN_FIELDS_LEGACY  # pre-B10 open: 2x
         if fields is None or set(raw) != fields:
             raise EngineError(
                 "journal entry kind/fields are not the writer's "
@@ -859,25 +907,31 @@ class Engine:
                 lifecycle.LifecycleError) as exc:
             raise EngineError(f"stored open keys malformed: {exc}") \
                 from exc
+        cls = entry.get("leverage_class", "2x")
         if entry["currency"] not in ENGINE_CURRENCIES \
+                or cls not in lifecycle.LEVERAGE_CLASSES \
                 or not isinstance(entry["mint_cents"], int) \
                 or isinstance(entry["mint_cents"], bool) \
                 or entry["mint_cents"] <= 0:
             raise EngineError("stored open terms malformed")
-        # Rebuild through the live writer shape, then let the
-        # caller's equality check judge every field.
-        rebuilt = self._append({
-            "kind": "open", "vault_id": vault_id,
-            "currency": entry["currency"],
-            "mint_cents": entry["mint_cents"],
-            "user_pubkey": entry["user_pubkey"],
-            "hp_pubkey": entry["hp_pubkey"],
-            "booking_pin_seq": entry["booking_pin_seq"]})
+        # Rebuild through the writer shape the entry carries --
+        # a legacy open stays classless, so its hash recomputes
+        # -- then let the caller's equality check judge it.
+        body = {"kind": "open", "vault_id": vault_id,
+                "currency": entry["currency"],
+                "mint_cents": entry["mint_cents"],
+                "user_pubkey": entry["user_pubkey"],
+                "hp_pubkey": entry["hp_pubkey"],
+                "booking_pin_seq": entry["booking_pin_seq"]}
+        if "leverage_class" in entry:
+            body["leverage_class"] = cls
+        rebuilt = self._append(body)
         self._vaults[vault_id] = {
             "currency": entry["currency"],
             "mint_cents": entry["mint_cents"],
             "user_pubkey": entry["user_pubkey"],
             "hp_pubkey": entry["hp_pubkey"],
+            "leverage_class": cls,
             "status": "unminted", "open_entry": rebuilt,
             "p0_cents": None, "collateral_sats_per_side": None,
             "total_sats": None, "created_at": None, "maturity": None,

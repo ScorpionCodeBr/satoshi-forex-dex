@@ -1,10 +1,26 @@
 //! Vault terms (WHITEPAPER.md section 3.3, PHASE1_PLAN.md WP2 step 1).
 //!
-//! One vault locks the same collateral `C` from the user and from the
-//! hedge provider (HP), so the vault total is `2 * C` satoshis. The
-//! user mints `M` notional (in cents of the vault currency) at entry
-//! price `P0` (in cents of that currency per BTC). At settlement price
-//! `P1` the user receives `M / P1` BTC and the HP keeps the rest.
+//! One vault locks collateral `C` from the user and a class multiple
+//! of `C` from the hedge provider (HP). The user mints `M` notional
+//! (in cents of the vault currency) at entry price `P0` (in cents of
+//! that currency per BTC), and `C = floor(M / P0 * 1e8)` satoshis is
+//! always the user's side, in both leverage classes
+//! (`LeverageClass`, DECISIONS.md section 21):
+//!
+//! * **2x** (the original class, and the `VaultTerms::new` default):
+//!   the HP locks `C`, the total is `2C`, and the CET grid floors at
+//!   `P0 / 2` (a 50% fall wipes out the HP side).
+//! * **1.5x**: the HP locks `2C` (200% of the notional), the total is
+//!   `3C`, and the grid floors at `P0 / 3` (a 66.7% fall). The 1.5x
+//!   class carries MORE cushion than 2x, not less; the class name is
+//!   not a collateral ratio to read backwards.
+//!
+//! At settlement price `P1` the user receives `M / P1` BTC and the HP
+//! keeps the rest of the class total. `collateral_sats` keeps its
+//! original name and value (`C`, the user's side) in both classes;
+//! `hp_collateral_sats()` and `total_sats()` apply the class
+//! multiple, and no caller may assume the HP side equals
+//! `collateral_sats` without checking the class.
 //!
 //! All amounts are integers: prices and notional in cents of the vault
 //! currency, collateral in satoshis. `C_sats = floor(M_cents / P0_cents
@@ -14,10 +30,10 @@
 //! EUR 100 SATEUR at the design rates of WHITEPAPER.md section 3.3
 //! (BTC/USD 90,000, EUR/USD 1.08, BTC/EUR 83,333.33):
 //!
-//! | Vault  | P0 (cents/BTC) | Mint (cents) | C (sats) | Total (sats) |
-//! |--------|----------------|--------------|----------|--------------|
-//! | SATUSD | 9,000,000      | 10,000       | 111,111  | 222,222      |
-//! | SATEUR | 8,333,333      | 10,000       | 120,000  | 240,000      |
+//! | Vault  | P0 (cents/BTC) | Mint (cents) | C (sats) | 2x total | 1.5x total |
+//! |--------|----------------|--------------|----------|----------|------------|
+//! | SATUSD | 9,000,000      | 10,000       | 111,111  | 222,222  | 333,333    |
+//! | SATEUR | 8,333,333      | 10,000       | 120,000  | 240,000  | 360,000    |
 //!
 //! Note on the SATEUR entry price: BTC/EUR 83,333.33 is the rounded
 //! display of the exact design rate 90,000 / 1.08 = 83,333.333... The
@@ -44,17 +60,66 @@ pub const REFUND_LOCKTIME_MAX_DELAY_SECONDS: u64 = MATURITY_SECONDS;
 /// Early-roll trigger: 3,000 bps = 30% (PHASE1_PLAN.md WP2/WP6).
 pub const ROLL_TRIGGER_BPS: u32 = 3_000;
 
-/// DLC range: 5,000 bps (0.5x) to 20,000 bps (2.0x) of `P0`.
+/// 2x DLC range: 5,000 bps (0.5x) to 20,000 bps (2.0x) of `P0`.
+/// These are the 2x grid's exact end labels only. The 1.5x grid runs
+/// from `P0 / 3` to `2 * P0` in steps of `500/9` bps, which no
+/// integer bps constant states exactly, so there is deliberately no
+/// 1.5x range-minimum constant to mistake for the floor (the rounded
+/// step-0 label is 3,333 bps; see `crate::cet`). The 2.0x cap is
+/// common to both classes.
 pub const RANGE_MIN_BPS: u32 = 5_000;
 pub const RANGE_MAX_BPS: u32 = 20_000;
 
 /// Satoshis per BTC.
 pub const SATS_PER_BTC: u64 = 100_000_000;
 
-/// Largest collateral one side may lock: half the 21M BTC money cap
-/// in satoshis, so the vault total `2 * C` can never exceed the cap
-/// (or overflow `u64` arithmetic downstream).
-pub const MAX_COLLATERAL_SATS: u64 = 21_000_000 * SATS_PER_BTC / 2;
+/// The 21M BTC money cap in satoshis: no vault total, in either
+/// class, may exceed it.
+pub const MONEY_CAP_SATS: u64 = 21_000_000 * SATS_PER_BTC;
+
+/// Largest user-side collateral `C` in the 2x class: half the money
+/// cap, so the vault total `2 * C` can never exceed the cap (or
+/// overflow `u64` arithmetic downstream). The 1.5x ceiling is a
+/// third of the cap (700,000,000,000,000 sats exactly, since the cap
+/// divides by 3); `collateral_for` applies the class ceiling, and
+/// this constant keeps its original 2x value for existing callers.
+pub const MAX_COLLATERAL_SATS: u64 = MONEY_CAP_SATS / 2;
+
+/// Which leverage class a vault belongs to (DECISIONS.md section
+/// 21). The user's side is `C = floor(M / P0 * 1e8)` in both; the
+/// class fixes the HP side, the total, and the CET grid floor. The
+/// cap (`2 * P0`) and the 301-CET count are the same in both, which
+/// is what preserves every transaction shape, encoding, and verifier
+/// in `crate::tx` across classes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LeverageClass {
+    /// HP locks `C`, total `2C`, grid `[P0 / 2, 2 * P0]` in 50-bps
+    /// steps. The original class: its vault id hash, grid prices,
+    /// bps labels, and price-to-step rounding are unchanged bit for
+    /// bit from before the 1.5x class existed.
+    #[default]
+    TwoX,
+    /// HP locks `2C` (200% of the notional), total `3C`, grid
+    /// `[P0 / 3, 2 * P0]` in `500/9`-bps steps: more cushion than
+    /// 2x (the HP side survives a 66.7% fall, not 50%), bought with
+    /// twice the HP capital and a coarser grid step.
+    OnePointFiveX,
+}
+
+impl LeverageClass {
+    /// The HP side as a multiple of the user's `C`: 1 (2x) or 2 (1.5x).
+    pub fn hp_multiple(self) -> u64 {
+        match self {
+            LeverageClass::TwoX => 1,
+            LeverageClass::OnePointFiveX => 2,
+        }
+    }
+
+    /// The vault total as a multiple of `C`: 2 (2x) or 3 (1.5x).
+    pub fn total_multiple(self) -> u64 {
+        1 + self.hp_multiple()
+    }
+}
 
 /// The currency a vault is denominated in. P0 and the mint are in cents
 /// of this currency; the collateral is always satoshis.
@@ -89,7 +154,11 @@ impl Currency {
 pub struct VaultTerms {
     /// `sha256(user_pubkey || hp_pubkey || currency || P0 || M ||
     /// created_at)`, each integer big-endian u64, pubkeys 33-byte
-    /// compressed.
+    /// compressed -- the legacy 2x hash, unchanged. A 1.5x vault
+    /// inserts one class tag byte (`0x15`) immediately after the
+    /// currency byte; without it, the same parties, price, mint, and
+    /// creation time in the two classes would name the same vault id
+    /// while locking different totals on different grids.
     pub vault_id: [u8; 32],
     /// User public key, 33-byte compressed secp256k1.
     pub user_pubkey: [u8; 33],
@@ -97,12 +166,20 @@ pub struct VaultTerms {
     pub hp_pubkey: [u8; 33],
     /// Vault currency (USD for SATUSD, EUR for SATEUR, BRL for SATBRL).
     pub currency: Currency,
+    /// Leverage class: fixes the HP side, the total, and the grid
+    /// floor (see `LeverageClass`). A defining field, bound in the
+    /// vault id for 1.5x by the `0x15` tag byte and for 2x by its
+    /// absence, so `validate` refuses a hand-edited class.
+    pub leverage_class: LeverageClass,
     /// Entry price, cents of the vault currency per BTC (e.g. SATUSD
     /// $90,000 = 9,000,000; SATEUR 83,333.33 EUR = 8,333,333).
     pub p0_cents: u64,
     /// Notional minted, cents of the vault currency (e.g. $100 = 10,000).
     pub mint_cents: u64,
-    /// Collateral per side, satoshis: `floor(M / P0 * 1e8)`.
+    /// The user's collateral `C`, satoshis: `floor(M / P0 * 1e8)`, the
+    /// same value in both classes. The HP side is
+    /// `hp_collateral_sats()` (`C` at 2x, `2C` at 1.5x) -- never read
+    /// this field as "per side" without the class.
     pub collateral_sats: u64,
     /// Unix creation time, seconds.
     pub created_at: u64,
@@ -111,25 +188,47 @@ pub struct VaultTerms {
 }
 
 impl VaultTerms {
-    /// Collateral per side for a notional at an entry price:
-    /// `floor(M / P0 * 1e8)`, refused when it exceeds
-    /// `MAX_COLLATERAL_SATS` instead of truncating into `u64` (a huge
-    /// mint at a 1-cent price previously wrapped to a plausible
-    /// collateral and every downstream amount followed the wrap).
-    fn collateral_for(p0_cents: u64, mint_cents: u64) -> Result<u64, &'static str> {
+    /// The user's collateral `C` for a notional at an entry price:
+    /// `floor(M / P0 * 1e8)`, refused when the class total would
+    /// exceed the 21M BTC money cap instead of truncating into `u64`
+    /// (a huge mint at a 1-cent price previously wrapped to a
+    /// plausible collateral and every downstream amount followed the
+    /// wrap). The 2x ceiling is `MAX_COLLATERAL_SATS`, unchanged; the
+    /// 1.5x ceiling is a third of the cap, so `3C` never exceeds it.
+    fn collateral_for(
+        p0_cents: u64,
+        mint_cents: u64,
+        leverage_class: LeverageClass,
+    ) -> Result<u64, &'static str> {
         let collateral = mint_cents as u128 * SATS_PER_BTC as u128 / p0_cents as u128;
-        if collateral > MAX_COLLATERAL_SATS as u128 {
-            return Err("collateral exceeds half the 21M BTC money cap; \
-                        the vault total could never exist on chain");
+        let ceiling = MONEY_CAP_SATS as u128 / leverage_class.total_multiple() as u128;
+        if collateral > ceiling {
+            return Err(match leverage_class {
+                LeverageClass::TwoX => {
+                    "collateral exceeds half the 21M BTC money cap; \
+                     the vault total could never exist on chain"
+                }
+                LeverageClass::OnePointFiveX => {
+                    "collateral exceeds a third of the 21M BTC money cap; \
+                     the 1.5x vault total 3C could never exist on chain"
+                }
+            });
         }
         Ok(collateral as u64)
     }
 
-    /// The vault id hash over the defining fields.
+    /// The vault id hash over the defining fields. 2x is the legacy
+    /// hash byte for byte (existing vectors, announcements, and
+    /// stored setups name vaults by it); 1.5x inserts the single
+    /// class tag byte `0x15` immediately after the currency byte, so
+    /// no 1.5x vault can collide with the 2x vault of the same
+    /// parties, price, mint, and creation time. No other class byte
+    /// exists: a future class needs its own tag, never a reuse.
     fn vault_id_for(
         user_pubkey: &[u8; 33],
         hp_pubkey: &[u8; 33],
         currency: Currency,
+        leverage_class: LeverageClass,
         p0_cents: u64,
         mint_cents: u64,
         created_at: u64,
@@ -138,6 +237,9 @@ impl VaultTerms {
         hasher.update(user_pubkey);
         hasher.update(hp_pubkey);
         hasher.update([currency.tag()]);
+        if leverage_class == LeverageClass::OnePointFiveX {
+            hasher.update([0x15]);
+        }
         hasher.update(p0_cents.to_be_bytes());
         hasher.update(mint_cents.to_be_bytes());
         hasher.update(created_at.to_be_bytes());
@@ -154,6 +256,11 @@ impl VaultTerms {
     /// party holding both shares, able to spend the vault alone.
     /// Collateral past half the money cap and a creation time whose
     /// maturity overflows are refused, never wrapped.
+    ///
+    /// This is the 2x constructor, signature and semantics unchanged:
+    /// every existing caller keeps building the vault it always built.
+    /// A 1.5x vault is an explicit choice through
+    /// `new_with_leverage_class`, never a default that drifted.
     pub fn new(
         user_pubkey: [u8; 33],
         hp_pubkey: [u8; 33],
@@ -161,6 +268,32 @@ impl VaultTerms {
         p0_cents: u64,
         mint_cents: u64,
         created_at: u64,
+    ) -> Result<Self, &'static str> {
+        Self::new_with_leverage_class(
+            user_pubkey,
+            hp_pubkey,
+            currency,
+            p0_cents,
+            mint_cents,
+            created_at,
+            LeverageClass::TwoX,
+        )
+    }
+
+    /// `new` in a stated leverage class. Every refusal of `new`
+    /// applies, with the class collateral ceiling (a third of the
+    /// money cap at 1.5x, so `3C` can exist on chain) and the class
+    /// bound in the vault id (the `0x15` tag byte at 1.5x; 2x here is
+    /// exactly `new`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_leverage_class(
+        user_pubkey: [u8; 33],
+        hp_pubkey: [u8; 33],
+        currency: Currency,
+        p0_cents: u64,
+        mint_cents: u64,
+        created_at: u64,
+        leverage_class: LeverageClass,
     ) -> Result<Self, &'static str> {
         if p0_cents == 0 {
             return Err("entry price must be non-zero");
@@ -178,7 +311,7 @@ impl VaultTerms {
         if PublicKey::from_slice(&hp_pubkey).is_err() {
             return Err("hp pubkey is not a compressed secp256k1 point");
         }
-        let collateral_sats = Self::collateral_for(p0_cents, mint_cents)?;
+        let collateral_sats = Self::collateral_for(p0_cents, mint_cents, leverage_class)?;
         let maturity = created_at
             .checked_add(MATURITY_SECONDS)
             .ok_or("creation time plus one week overflows; no such maturity")?;
@@ -187,6 +320,7 @@ impl VaultTerms {
                 &user_pubkey,
                 &hp_pubkey,
                 currency,
+                leverage_class,
                 p0_cents,
                 mint_cents,
                 created_at,
@@ -194,6 +328,7 @@ impl VaultTerms {
             user_pubkey,
             hp_pubkey,
             currency,
+            leverage_class,
             p0_cents,
             mint_cents,
             collateral_sats,
@@ -217,17 +352,23 @@ impl VaultTerms {
     /// first (through its chokepoints); pure payout math in
     /// `crate::cet` assumes validated terms.
     pub fn validate(&self) -> Result<(), &'static str> {
-        // Rebuilding through `new` re-checks the defining fields
-        // (non-zero price/notional, real distinct keys, collateral
-        // and maturity bounds) and re-derives the rest in one place,
-        // so the two paths can never drift apart.
-        let rebuilt = Self::new(
+        // Rebuilding through the constructor re-checks the defining
+        // fields (non-zero price/notional, real distinct keys, the
+        // class collateral ceiling and maturity bounds) and
+        // re-derives the rest in one place, so the two paths can
+        // never drift apart. The stated class is a defining field
+        // of the rebuild: `C` and the maturity are the same in both
+        // classes, so a hand-edited class is caught by the vault id
+        // (the `0x15` tag byte present or absent) -- or, past a third
+        // of the money cap, by the 1.5x ceiling before that.
+        let rebuilt = Self::new_with_leverage_class(
             self.user_pubkey,
             self.hp_pubkey,
             self.currency,
             self.p0_cents,
             self.mint_cents,
             self.created_at,
+            self.leverage_class,
         )?;
         if self.collateral_sats != rebuilt.collateral_sats {
             return Err("collateral_sats does not equal floor(mint / P0 * 1e8) \
@@ -238,16 +379,28 @@ impl VaultTerms {
         }
         if self.vault_id != rebuilt.vault_id {
             return Err("vault_id does not hash from the stated parties, \
-                        currency, entry price, notional, and creation time");
+                        currency, leverage class, entry price, notional, \
+                        and creation time");
         }
         Ok(())
     }
 
-    /// Total BTC locked in the vault, satoshis: `2 * C`. Saturating
-    /// so unvalidated hand-built terms cannot panic here; validated
-    /// terms never saturate (`MAX_COLLATERAL_SATS` bounds `C`).
+    /// The HP's collateral, satoshis: `C` at 2x, `2C` at 1.5x. This,
+    /// not `collateral_sats`, is the HP funding share and the HP
+    /// refund output before fees. Saturating for the same reason as
+    /// `total_sats`.
+    pub fn hp_collateral_sats(&self) -> u64 {
+        self.collateral_sats
+            .saturating_mul(self.leverage_class.hp_multiple())
+    }
+
+    /// Total BTC locked in the vault, satoshis: `2C` at 2x, `3C` at
+    /// 1.5x. Saturating so unvalidated hand-built terms cannot panic
+    /// here; validated terms never saturate (the class ceiling
+    /// bounds `C` so the total fits the money cap).
     pub fn total_sats(&self) -> u64 {
-        self.collateral_sats.saturating_mul(2)
+        self.collateral_sats
+            .saturating_mul(self.leverage_class.total_multiple())
     }
 
     /// The vault id as lowercase hex (for logs and the runbook).
@@ -297,6 +450,37 @@ pub(crate) mod tests {
             1_700_000_000,
         )
         .expect("prototype SATEUR terms are valid")
+    }
+
+    /// The SATUSD prototype numbers in the 1.5x class (slice B10):
+    /// same parties, price, mint, and creation time as
+    /// `satusd_prototype`, HP side `2C`, total `3C`, and a vault id
+    /// that must differ from the 2x vault's.
+    pub fn satusd_1_5x_prototype() -> VaultTerms {
+        VaultTerms::new_with_leverage_class(
+            USER_PK,
+            HP_PK,
+            Currency::Usd,
+            9_000_000,
+            10_000,
+            1_700_000_000,
+            LeverageClass::OnePointFiveX,
+        )
+        .expect("1.5x SATUSD terms are valid")
+    }
+
+    /// The SATEUR prototype numbers in the 1.5x class.
+    pub fn sateur_1_5x_prototype() -> VaultTerms {
+        VaultTerms::new_with_leverage_class(
+            USER_PK,
+            HP_PK,
+            Currency::Eur,
+            8_333_333,
+            10_000,
+            1_700_000_000,
+            LeverageClass::OnePointFiveX,
+        )
+        .expect("1.5x SATEUR terms are valid")
     }
 
     /// Prototype SATBRL vault: R$ 10,000 at the section 3.5 live
@@ -553,5 +737,143 @@ pub(crate) mod tests {
         // oracle EUR/USD 1.08 only by the cent-rounding of BTC/EUR.
         let cross = satusd_prototype().p0_cents as f64 / sateur_prototype().p0_cents as f64;
         assert!((cross - 1.08).abs() < 1e-6, "cross = {cross}");
+    }
+
+    #[test]
+    fn one_point_five_x_sides_total_and_vault_ids_are_pinned() {
+        // Shared B10 vectors (the Python front pins the same numbers):
+        // C is the user's floor(M / P0 * 1e8) in both classes, the HP
+        // locks 2C at 1.5x, the total is 3C.
+        let usd = satusd_1_5x_prototype();
+        assert_eq!(usd.leverage_class, LeverageClass::OnePointFiveX);
+        assert_eq!(usd.collateral_sats, 111_111);
+        assert_eq!(usd.hp_collateral_sats(), 222_222);
+        assert_eq!(usd.total_sats(), 333_333);
+        let eur = sateur_1_5x_prototype();
+        assert_eq!(eur.collateral_sats, 120_000);
+        assert_eq!(eur.hp_collateral_sats(), 240_000);
+        assert_eq!(eur.total_sats(), 360_000);
+        usd.validate().expect("honest 1.5x USD terms validate");
+        eur.validate().expect("honest 1.5x EUR terms validate");
+
+        // `new` is still 2x, and 2x through the class constructor is
+        // the same vault field for field.
+        let usd_2x = satusd_prototype();
+        assert_eq!(usd_2x.leverage_class, LeverageClass::TwoX);
+        assert_eq!(usd_2x.hp_collateral_sats(), usd_2x.collateral_sats);
+        assert_eq!(
+            VaultTerms::new_with_leverage_class(
+                USER_PK,
+                HP_PK,
+                Currency::Usd,
+                9_000_000,
+                10_000,
+                1_700_000_000,
+                LeverageClass::TwoX,
+            )
+            .expect("2x terms"),
+            usd_2x
+        );
+
+        // Vault ids, pinned against a hash computed outside this
+        // crate (Python hashlib over the stated preimages). The 2x
+        // literals are the legacy hash -- no class byte -- so a
+        // regression that tags 2x too, or moves the tag, fails here
+        // even though every internal round-trip would still agree.
+        // The 1.5x preimage is the legacy one with 0x15 immediately
+        // after the currency byte.
+        assert_eq!(
+            usd_2x.vault_id_hex(),
+            "7cf6424a526ddd91dde3df85f61046fcc2a19d59be3bbfd7c70c54444db327e1"
+        );
+        assert_eq!(
+            sateur_prototype().vault_id_hex(),
+            "94d2cacafe4033d4d985e020448f89e6ea9d1ed9abbebbd432cf51f2fe73c131"
+        );
+        assert_eq!(
+            usd.vault_id_hex(),
+            "960995050891cd8529fb5656959292fc963a1c949357b39850a5e067e96cdde9"
+        );
+        assert_eq!(
+            eur.vault_id_hex(),
+            "a10b33c27b9c3841aa3aa1acbc39ca721f351d00b79be107258786eabae1f73b"
+        );
+        // Same parties/price/mint/creation, other class: another
+        // vault, never a collision.
+        assert_ne!(usd.vault_id, usd_2x.vault_id);
+        assert_ne!(eur.vault_id, sateur_prototype().vault_id);
+    }
+
+    #[test]
+    fn validate_refuses_a_hand_edited_leverage_class() {
+        // C and the maturity are class-independent, so the vault id
+        // is the only thing standing between an edited class field
+        // and a builder locking 3C under a 2x announcement (or
+        // settling a 1.5x vault on the 2x grid). Both directions.
+        for (honest, other) in [
+            (satusd_prototype(), LeverageClass::OnePointFiveX),
+            (satusd_1_5x_prototype(), LeverageClass::TwoX),
+            (sateur_prototype(), LeverageClass::OnePointFiveX),
+            (sateur_1_5x_prototype(), LeverageClass::TwoX),
+        ] {
+            honest.validate().expect("honest terms validate");
+            let mut edited = honest.clone();
+            edited.leverage_class = other;
+            assert!(
+                edited.validate().unwrap_err().contains("vault_id"),
+                "edited class refused by the vault id"
+            );
+            // Editing the class AND the derived total's inputs does
+            // not help either: C still re-derives from mint and P0.
+            let mut edited_and_inflated = honest.clone();
+            edited_and_inflated.leverage_class = other;
+            edited_and_inflated.collateral_sats = honest.total_sats();
+            assert!(edited_and_inflated.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn one_point_five_x_collateral_ceiling_is_a_third_of_the_money_cap() {
+        // 21M BTC in satoshis divides by 3 exactly, so the largest
+        // 1.5x vault totals the whole money cap and one satoshi of C
+        // more is refused. At P0 = SATS_PER_BTC cents, C == mint.
+        let ceiling = MONEY_CAP_SATS / 3;
+        assert_eq!(ceiling, 700_000_000_000_000);
+        assert_eq!(ceiling * 3, MONEY_CAP_SATS);
+        let at_cap = VaultTerms::new_with_leverage_class(
+            USER_PK,
+            HP_PK,
+            Currency::Usd,
+            SATS_PER_BTC,
+            ceiling,
+            1,
+            LeverageClass::OnePointFiveX,
+        )
+        .expect("1.5x collateral at a third of the cap builds");
+        assert_eq!(at_cap.collateral_sats, ceiling);
+        assert_eq!(at_cap.hp_collateral_sats(), 2 * ceiling);
+        assert_eq!(at_cap.total_sats(), MONEY_CAP_SATS);
+        at_cap.validate().expect("at-cap 1.5x terms validate");
+        assert!(
+            VaultTerms::new_with_leverage_class(
+                USER_PK,
+                HP_PK,
+                Currency::Usd,
+                SATS_PER_BTC,
+                ceiling + 1,
+                1,
+                LeverageClass::OnePointFiveX,
+            )
+            .is_err(),
+            "1.5x collateral past a third of the cap refused"
+        );
+        // The same C is a legal 2x vault (the 2x ceiling did not
+        // move), and editing that vault's class to 1.5x is refused
+        // by the ceiling before the vault id is even compared.
+        let legal_2x = VaultTerms::new(USER_PK, HP_PK, Currency::Usd, SATS_PER_BTC, ceiling + 1, 1)
+            .expect("same C builds at 2x");
+        let mut edited = legal_2x.clone();
+        edited.leverage_class = LeverageClass::OnePointFiveX;
+        assert!(edited.validate().unwrap_err().contains("third"));
     }
 }

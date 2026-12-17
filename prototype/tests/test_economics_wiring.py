@@ -158,7 +158,9 @@ class TestMintAndM8(unittest.TestCase):
         self.assertEqual(entry["holder_pays_sats"], coll * 400 // 10_000)
         self.assertGreater(m.keeper.fund_sats("USD"), before)
 
-    def test_inside_band_no_m8_and_1_5x_refused(self):
+    def test_inside_band_no_m8_and_class_mismatch_refused(self):
+        # v1 is pinned 2x at open; restating 1.5x at mint refuses
+        # (1.5x itself is wired: test_leverage_class_1_5x.py).
         m = minted()
         self.assertEqual([e for e in m.keeper.journal
                           if e["kind"] == "divergence_fee"], [])

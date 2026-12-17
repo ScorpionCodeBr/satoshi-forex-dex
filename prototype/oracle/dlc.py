@@ -78,6 +78,51 @@ GRID_STEP_BPS = 50
 RANGE_MIN_BPS = 5_000
 RANGE_MAX_BPS = 20_000
 
+# Leverage classes (DECISIONS.md section 21). The 2x descriptor
+# is the legacy WP2 dict, byte for byte, so existing signed
+# announcements verify unchanged. 1.5x keeps 301 steps over
+# [P0/3, 2.0x] -- price_i = round_half_up(P0*(60+i)/180) in
+# lifecycle.py -- whose 1/180-of-P0 step is not a whole number
+# of bps, so its descriptor names the class instead of inventing
+# a step_bps, and the outcome price_bps label is
+# round_half_up((60+i)*500/9). The grid dict is inside the
+# signed announcement, so the class cannot be swapped after
+# signing, and attest/_outcome_message judge the step against
+# the announced class only.
+LEVERAGE_CLASSES = ("2x", "1.5x")
+GRIDS = {
+    "2x": {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
+           "range_min_bps": RANGE_MIN_BPS,
+           "range_max_bps": RANGE_MAX_BPS},
+    "1.5x": {"steps": GRID_STEPS, "leverage_class": "1.5x",
+             "range_min_bps": 3_333,
+             "range_max_bps": RANGE_MAX_BPS},
+}
+
+
+def price_bps_for_step(step, leverage_class="2x"):
+    """Outcome price_bps for one step of one class (mirror of
+    lifecycle.cet_price_bps; the oracle package stays free of
+    the prototype root)."""
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise ValueError(
+            f"unknown leverage class {leverage_class!r}")
+    if leverage_class == "2x":
+        return RANGE_MIN_BPS + GRID_STEP_BPS * step
+    return (2 * (60 + step) * 500 + 9) // 18
+
+
+def announcement_leverage_class(ann):
+    """The class an announcement's grid descriptor names, or
+    None when the descriptor is neither class's exact dict."""
+    grid = ann.get("grid") if isinstance(ann, dict) else None
+    for cls, descriptor in GRIDS.items():
+        if grid == descriptor and all(
+                type(grid[key]) is type(value)
+                for key, value in descriptor.items()):
+            return cls
+    return None
+
 
 class NonceReuseError(RuntimeError):
     """A second attestation under one announced nonce was attempted."""
@@ -102,15 +147,21 @@ def cet_message(vault_id, step, price_bps, user_sats, hp_sats):
 
 
 def vault_id(user_pubkey33, hp_pubkey33, currency, p0_cents,
-             mint_cents, created_at):
-    """Mirror of Rust VaultTerms::new's vault id hash."""
+             mint_cents, created_at, leverage_class="2x"):
+    """Mirror of Rust VaultTerms::new's vault id hash. 1.5x
+    inserts byte 0x15 after the currency tag; 2x is legacy."""
     tag = {"USD": 0x55, "EUR": 0x45, "BRL": 0x42}.get(currency)
     if tag is None:
         raise ValueError(f"unknown currency {currency!r}")
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise ValueError(
+            f"unknown leverage class {leverage_class!r}")
     hasher = hashlib.sha256()
     hasher.update(user_pubkey33)
     hasher.update(hp_pubkey33)
     hasher.update(bytes([tag]))
+    if leverage_class == "1.5x":
+        hasher.update(bytes([0x15]))
     hasher.update(int(p0_cents).to_bytes(8, "big"))
     hasher.update(int(mint_cents).to_bytes(8, "big"))
     hasher.update(int(created_at).to_bytes(8, "big"))
@@ -162,7 +213,8 @@ ANNOUNCEMENT_FIELDS = {
 
 
 def make_announcement(oracle_secret, nonce_secret, *, event_id,
-                      vault_id_hex, currency, maturity, now=None):
+                      vault_id_hex, currency, maturity, now=None,
+                      leverage_class="2x"):
     """Signed announcement for ONE vault settlement event.
 
     Published before funding: the parties derive every CET's
@@ -170,6 +222,9 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
     the whole grid. A fresh nonce per vault -- see module docs."""
     if currency not in ("USD", "EUR", "BRL"):
         raise ValueError(f"unknown currency {currency!r}")
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise ValueError(
+            f"unknown leverage class {leverage_class!r}")
     if not isinstance(event_id, str) or not event_id:
         raise ValueError("event_id must be a non-empty string")
     announced_at = int(time.time()) if now is None else now
@@ -205,12 +260,7 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
         "announced_at": announced_at,
         "oracle_pubkey": oracle_pk.hex(),
         "nonce_pubkey": nonce_pk.hex(),
-        "grid": {
-            "steps": GRID_STEPS,
-            "step_bps": GRID_STEP_BPS,
-            "range_min_bps": RANGE_MIN_BPS,
-            "range_max_bps": RANGE_MAX_BPS,
-        },
+        "grid": dict(GRIDS[leverage_class]),
     }
     msg_hash = hashlib.sha256(_canonical(ann)).digest()
     ann["signature"] = schnorr_sign(oracle_secret, msg_hash).hex()
@@ -298,10 +348,10 @@ def verify_announcement(ann, oracle_xonly=None):
             and announced_at >= maturity:
         failures.append("announced_at is not before maturity")
     grid = ann.get("grid", {})
-    if grid != {"steps": GRID_STEPS, "step_bps": GRID_STEP_BPS,
-                "range_min_bps": RANGE_MIN_BPS,
-                "range_max_bps": RANGE_MAX_BPS}:
-        failures.append(f"grid descriptor {grid!r} is not the WP2 grid")
+    if announcement_leverage_class(ann) is None:
+        failures.append(
+            f"grid descriptor {grid!r} is neither the WP2 2x "
+            "grid nor the 1.5x grid")
     if oracle_point is not None:
         sig_hex = ann.get("signature")
         try:
@@ -483,8 +533,9 @@ def _valid_registry_record(record):
             return False
     if not 0 <= record["step"] < GRID_STEPS:
         return False
-    if record["price_bps"] != RANGE_MIN_BPS \
-            + GRID_STEP_BPS * record["step"]:
+    if record["price_bps"] not in (
+            price_bps_for_step(record["step"], "2x"),
+            price_bps_for_step(record["step"], "1.5x")):
         return False
     if record["user_sats"] < 0 or record["hp_sats"] < 0:
         return False
@@ -532,6 +583,12 @@ def _recorded_attestation(ann, record):
             "(legacy burn: outcome and secret were not stored); "
             "nothing to re-release, the vault falls back to its "
             "refund timelock")
+    if record["price_bps"] != price_bps_for_step(
+            record["step"], announcement_leverage_class(ann)):
+        raise ValueError(
+            "used-nonce record's outcome is not on the "
+            "announced leverage class's grid; refusing to "
+            "re-release")
     message = bytes.fromhex(record["message"])
     if not verify_attestation(ann, message,
                               record["attestation_secret"]):
@@ -688,9 +745,10 @@ def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,
         raise ValueError("payout satoshis cannot be negative")
     if not 0 <= step < GRID_STEPS:
         raise ValueError(f"step {step} outside the {GRID_STEPS}-step grid")
-    if price_bps != RANGE_MIN_BPS + GRID_STEP_BPS * step:
+    cls = announcement_leverage_class(ann)
+    if price_bps != price_bps_for_step(step, cls):
         raise ValueError(f"price_bps {price_bps} does not match step "
-                         f"{step} on the WP2 grid")
+                         f"{step} on the announced {cls} grid")
     x, oracle_pk = _even_secret(oracle_secret)
     k, nonce_pk = _even_secret(nonce_secret)
     if oracle_pk.hex() != ann["oracle_pubkey"]:

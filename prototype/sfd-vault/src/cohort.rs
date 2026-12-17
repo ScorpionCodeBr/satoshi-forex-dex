@@ -42,7 +42,7 @@ use sha2::{Digest, Sha256};
 
 use crate::adaptor::outcome_challenge;
 use crate::cet::settle_sats;
-use crate::terms::{Currency, VaultTerms};
+use crate::terms::{Currency, LeverageClass, VaultTerms};
 
 /// Highest pinned bucket.
 pub const MAX_BUCKET: u32 = 5500;
@@ -62,9 +62,26 @@ pub fn bucket_representative_cents(bucket: u32) -> Option<u64> {
 }
 
 /// Every cohort CET for these terms, or a refusal: invalid terms,
-/// or a band reaching past the pinned table.
+/// a 1.5x vault (below), or a band reaching past the pinned table.
 pub fn vault_cet_plan(terms: &VaultTerms) -> Result<Vec<CohortCet>, &'static str> {
     terms.validate().map_err(|_| "vault terms do not validate")?;
+    // Fail closed on the 1.5x class (slices B10/A15). This plan's
+    // band is the A15 2x band, [0.5x, 2.0x] of entry, hard-coded in
+    // the range test below and in the Python cohort code it is
+    // byte-identical to. A 1.5x vault floors at P0/3: running it
+    // through here would pre-sign no CET for prices between P0/3 and
+    // 0.5x -- exactly the cushion the class was bought for -- and
+    // the attested bucket there would complete nothing, stranding
+    // the vault on its refund timelock while looking covered. The
+    // 1.5x cohort band ([P0/3, 2.0x], its bucket count, and its
+    // Python twin) is A15 wiring not yet done; until it exists, a
+    // 1.5x vault uses the per-vault 301-CET grid.
+    if terms.leverage_class != LeverageClass::TwoX {
+        return Err("cohort band is the A15 2x band [0.5x, 2.0x] of entry; \
+                    a 1.5x vault floors at P0/3 and has no cohort band yet \
+                    (A15 wiring), refusing rather than pre-signing a band \
+                    that leaves its cushion uncovered");
+    }
     let p0 = terms.p0_cents as u128;
     if REPRESENTATIVES[MAX_BUCKET as usize] as u128 <= 2 * p0 {
         return Err("vault band reaches past the pinned cohort table;                     refusing rather than extrapolating in floats");
@@ -1062,7 +1079,7 @@ static REPRESENTATIVES: [u64; 5501] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terms::tests::satusd_prototype;
+    use crate::terms::tests::{satusd_1_5x_prototype, satusd_prototype};
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -1139,5 +1156,19 @@ mod tests {
             let (a, b) = (REPRESENTATIVES[k] as u128, REPRESENTATIVES[k + 1] as u128);
             assert!((b * 200).abs_diff(a * 201) <= 400, "bucket {k}");
         }
+    }
+
+    #[test]
+    fn one_point_five_x_terms_are_refused_by_name_not_given_the_2x_band() {
+        // The A15 band starts at 0.5x of entry; a 1.5x vault floors
+        // at P0/3, so a plan here would leave every price between
+        // the two -- the class's whole extra cushion -- without a
+        // CET. Refused by name until A15 wires the 1.5x band.
+        let err = vault_cet_plan(&satusd_1_5x_prototype()).unwrap_err();
+        assert!(err.contains("A15") && err.contains("1.5x"), "{err}");
+        // The 2x plan is untouched by the gate.
+        assert!(!vault_cet_plan(&satusd_prototype())
+            .expect("2x plan")
+            .is_empty());
     }
 }

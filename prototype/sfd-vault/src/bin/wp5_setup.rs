@@ -9,6 +9,13 @@
 //! (`prototype/wp5.py`) owns prices, announcements, wallet signing,
 //! and broadcast. Signet only; never mainnet, never real funds.
 //!
+//! 2x only (slice B10): no mode takes a leverage class, and every
+//! terms value here goes through `VaultTerms::new`, the 2x default.
+//! The library supports 1.5x funding/CET/refund/roll, but a driver
+//! mode for it -- class argument, unequal fee shares, HP UTXO sized
+//! for `2C` -- is not wired, and nothing here silently builds a 1.5x
+//! vault from 2x arguments or the reverse.
+//!
 //! Usage:
 //!   wp5_setup keygen <secret-file>
 //!   wp5_setup pubkey <secret-file>

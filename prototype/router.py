@@ -687,15 +687,22 @@ class Router:
             return refuse(
                 "a presented round carries no readable positive "
                 "settlement price for its leg's currency")
+        # Input CET on the input vault's pinned class grid.
+        # The output side below funds only the user side C,
+        # which is the same in both classes (the HP lock is
+        # the HP's), so fundability needs no class term; the
+        # engine mints the output in its pinned class.
+        cls = in_state.get("leverage_class", "2x")
         cet = lifecycle.cet_for_price(
             in_state["p0_cents"], in_state["mint_cents"],
-            in_state["total_sats"], redeem_price)
+            in_state["total_sats"], redeem_price, cls)
         if cet is None:
             return refuse(
                 f"redeem price {redeem_price} cents is outside "
-                f"the input vault's CET range [0.5x, 2.0x] of "
-                f"P0 {in_state['p0_cents']}; no CET exists for "
-                "this round")
+                f"the input vault's CET range "
+                f"{lifecycle.cet_range_label(cls)} "
+                f"of P0 {in_state['p0_cents']}; no CET exists "
+                "for this round")
         redeem_fee = lifecycle.fee_sats(cet["user_sats"],
                                         lifecycle.REDEEM_FEE_BPS)
         user_net = cet["user_sats"] - redeem_fee
