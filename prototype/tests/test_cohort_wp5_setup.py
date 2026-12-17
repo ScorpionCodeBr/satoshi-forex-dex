@@ -114,7 +114,7 @@ class CohortWp5SetupTest(unittest.TestCase):
         # The pinned table's own numbers at the design rate, and
         # the independent Python plan behind them.
         self.assertEqual((len(plan), plan[0]["bucket"],
-                          plan[-1]["bucket"]), (278, 3072, 3349))
+                          plan[-1]["bucket"]), (5_501, 0, 5_500))
         self.assertEqual(record["oracle_mode"], "cohort")
         self.assertEqual(record["cohort_set_id"],
                          pin["cohort_set_id"])
@@ -137,7 +137,7 @@ class CohortWp5SetupTest(unittest.TestCase):
                           record["cet_count"],
                           record["bucket_min"],
                           record["bucket_max"]),
-                         (278, 556, 3072, 3349))
+                         (5_501, 11_002, 0, 5_500))
         self.assertEqual(record["status"],
                          "setup-built-not-broadcast")
         # No per-vault oracle material exists at all.
@@ -153,21 +153,21 @@ class CohortWp5SetupTest(unittest.TestCase):
             self.assertNotIn(leaked, oracle_material)
         # The parties' own blob is the opposite, on purpose: SFDC
         # header bound to this vault and this cohort, exact
-        # length for 278 CETs a tier.
+        # length for 5,501 CETs a tier, tails included.
         blob = Path(record["setup_file"]).read_bytes()
         self.assertEqual(blob[:4], b"SFDC")
-        self.assertEqual(len(blob), 74 + 64 + 2 * 278 * 69 + 64)
-        self.assertEqual(len(blob), 38_566)
+        self.assertEqual(len(blob), 74 + 64 + 2 * 5_501 * 69 + 64)
+        self.assertEqual(len(blob), 759_340)
         self.assertEqual(blob[6:38].hex(), record["vault_id"])
         self.assertEqual(blob[38:70].hex(), pin["cohort_set_id"])
-        self.assertEqual(int.from_bytes(blob[70:74], "big"), 278)
+        self.assertEqual(int.from_bytes(blob[70:74], "big"), 5_501)
         self.assertEqual(record["setup_sha256"],
                          hashlib.sha256(blob).hexdigest())
         status = wp5.status_summary(self.run_dir, currency="USD")
         self.assertEqual(status["vaults"]["USD"]["cohort_set_id"],
                          pin["cohort_set_id"])
         self.assertEqual(
-            status["vaults"]["USD"]["cet_count_per_tier"], 278)
+            status["vaults"]["USD"]["cet_count_per_tier"], 5_501)
 
     def test_reopening_reverifies_and_tampering_fails(self):
         verified = wp5.verify_cohort_setup(
@@ -178,7 +178,7 @@ class CohortWp5SetupTest(unittest.TestCase):
                           verified["cet_count"],
                           verified["total_sats"],
                           verified["setup_bytes"]),
-                         (278, 556, 222_222, 38_566))
+                         (5_501, 11_002, 222_222, 759_340))
         state_path = self.run_dir / "state.json"
         blob_path = Path(self.record["setup_file"])
         state0, blob0 = state_path.read_bytes(), blob_path.read_bytes()

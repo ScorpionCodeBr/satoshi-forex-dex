@@ -7,11 +7,14 @@
 //! settlement price fell into. This module is what a vault needs
 //! to pre-sign against that announcement without the oracle ever
 //! seeing the vault: the pinned representative table, the vault's
-//! own CET plan (buckets whose representative lies in the class
-//! band of entry -- `[0.5x, 2.0x]` at 2x, `[P0/3, 2.0x]` at 1.5x
-//! (slice B10 economics), 277-278 / 359-360 CETs on the prototype
-//! vaults against the per-vault 301, no CET outside the band and
-//! no tail CETs invented), the
+//! own CET plan (every bucket of the table since the cohort-tail
+//! council of 2026-12-17, `docs/cohort-tail-council.md`: the
+//! class band of entry -- `[0.5x, 2.0x]` at 2x, `[P0/3, 2.0x]` at
+//! 1.5x (slice B10 economics) -- at its representatives exactly as
+//! before, and both tails at the clamped split, because the
+//! band-only plan left an attested bucket outside the band
+//! completing nothing and the refund returning each side its own
+//! collateral, half the 2x vault riding on one bucket edge), the
 //! 32-byte bucket message byte-identical to Python, and the
 //! per-bucket adaptor point `T_k = R + e_k*P` under a tier's
 //! pinned key and cohort nonce. Cross-language vectors below pin
@@ -65,60 +68,55 @@ pub fn bucket_representative_cents(bucket: u32) -> Option<u64> {
     REPRESENTATIVES.get(bucket as usize).copied()
 }
 
+/// The split one cohort CET pays: [`settle_sats`] at the
+/// representative, which already clamps below the floor to the
+/// whole total, and the cap split above `2*P0` -- the same clamp
+/// the per-vault tail outcomes pay, so the two paths never settle
+/// one crash two ways. Continuous at both edges to within one
+/// grid step; the refund is no longer a settlement outcome, only
+/// the silent-oracle exit. Byte-identical rows to Python
+/// `cohort_attestation.clamped_settle_sats`.
+pub fn clamped_settle_sats(terms: &VaultTerms, representative_cents: u64) -> (u64, u64) {
+    if representative_cents as u128 > 2 * terms.p0_cents as u128 {
+        settle_sats(terms, (2 * terms.p0_cents as u128) as u64)
+    } else {
+        settle_sats(terms, representative_cents)
+    }
+}
+
 /// Every cohort CET for these terms, or a refusal: invalid terms
-/// or a band reaching past the pinned table.
+/// or a cap reaching past the pinned table.
 ///
-/// The band is the leverage class's own (slices A15/B10): a
-/// bucket is pre-signed iff its representative lies in
-/// `[P0/2, 2*P0]` at 2x or `[P0/3, 2*P0]` at 1.5x, judged on the
-/// exact integers (`2*rep >= P0` / `3*rep >= P0`, `rep <= 2*P0`)
-/// -- never on a rounded bps label, so the 1.5x floor is the
-/// class floor `P0/3` itself, not 3,333 bps of it. Payouts are
-/// `crate::cet::settle_sats` at the representative against the
-/// class total (`2C` / `3C`), so `user + hp == total` per CET by
-/// construction and the extra 1.5x cushion between `P0/3` and
-/// `P0/2` carries real CETs instead of stranding on the refund
-/// timelock. Semantics kept from the 2x design, not widened: the
-/// test is on the representative, no bucket outside the band is
-/// signed, and no clamped tail CET is invented -- an attested
-/// bucket whose representative sits outside the band completes
-/// nothing, exactly as a price outside the per-vault grid does.
-/// The count is a function of entry price and class (the grid is
-/// geometric, the band multiplicative), which is why the
-/// transaction layer in `crate::cohort_tx` is variable-length.
+/// All `MAX_BUCKET + 1` buckets of the table, in order (the
+/// cohort-tail council, `docs/cohort-tail-council.md`): the class
+/// band at its representatives exactly as the band-only plan
+/// signed it, the floor tail at the whole total to the user, the
+/// cap tail at the cap split. The attested bucket is clamped to
+/// the table oracle-side, so every price an oracle can name
+/// completes exactly one CET a tier and no edge moves more than
+/// one grid step -- the refund cliff (111,111 of 222,222 sats at
+/// the 2x prototype floor, 222,222 of 333,333 at 1.5x) and the
+/// bribe it offered are gone. The count no longer moves with
+/// entry price or class; the splits do, and the transaction layer
+/// in `crate::cohort_tx` stays variable-length because the table,
+/// not this function, owns the count. `user + hp == total` per
+/// CET by construction.
 pub fn vault_cet_plan(terms: &VaultTerms) -> Result<Vec<CohortCet>, &'static str> {
     terms.validate().map_err(|_| "vault terms do not validate")?;
     let p0 = terms.p0_cents as u128;
     if REPRESENTATIVES[MAX_BUCKET as usize] as u128 <= 2 * p0 {
-        return Err("vault band reaches past the pinned cohort table; \
-                    refusing rather than extrapolating in floats");
+        return Err("vault cap reaches past the pinned cohort table; \
+                    refusing rather than signing a cap the grid cannot name");
     }
-    // Floor divisor of the class: total_multiple is 2 at 2x and 3
-    // at 1.5x, and the floor is P0 over exactly that multiple
-    // (the price where the user row reaches the whole total).
-    let floor_multiple = terms.leverage_class.total_multiple() as u128;
-    let mut plan = Vec::new();
+    let mut plan = Vec::with_capacity(MAX_BUCKET as usize + 1);
     for (k, &rep) in REPRESENTATIVES.iter().enumerate() {
-        let rep128 = rep as u128;
-        if rep128 > 2 * p0 {
-            break;
-        }
-        // Representatives below a few hundred cents repeat (buckets
-        // narrower than one cent); a real entry band never lives
-        // there, and the 2x range test is the Python one exactly.
-        if floor_multiple * rep128 >= p0 {
-            let (user_sats, hp_sats) = settle_sats(terms, rep);
-            plan.push(CohortCet {
-                bucket: k as u32,
-                price_cents: rep,
-                user_sats,
-                hp_sats,
-            });
-        }
-    }
-    if plan.is_empty() {
-        return Err("cohort plan is empty; no bucket representative \
-                    lies in the class band of this entry price");
+        let (user_sats, hp_sats) = clamped_settle_sats(terms, rep);
+        plan.push(CohortCet {
+            bucket: k as u32,
+            price_cents: rep,
+            user_sats,
+            hp_sats,
+        });
     }
     Ok(plan)
 }
@@ -1144,25 +1142,36 @@ mod tests {
 
     #[test]
     fn plan_matches_python_and_conserves() {
+        // The whole table since the cohort-tail council; the band
+        // rows are the Python vectors they always were, now read
+        // at their bucket index, and the tails pay the clamp.
         let terms = satusd_prototype();
         let plan = vault_cet_plan(&terms).unwrap();
-        assert_eq!(plan.len(), 278);
+        assert_eq!(plan.len(), MAX_BUCKET as usize + 1);
         assert_eq!(
-            plan[0],
+            plan[3072],
             CohortCet { bucket: 3072, price_cents: 4_520_912, user_sats: 221_194, hp_sats: 1_028 }
         );
         assert_eq!(
-            *plan.last().unwrap(),
+            plan[3349],
             CohortCet { bucket: 3349, price_cents: 17_998_040, user_sats: 55_562, hp_sats: 166_660 }
         );
-        for cet in &plan {
-            assert_eq!(cet.user_sats + cet.hp_sats, terms.total_sats());
-            assert!(2 * cet.price_cents as u128 >= terms.p0_cents as u128);
-            assert!(cet.price_cents as u128 <= 2 * terms.p0_cents as u128);
+        // The refund cliff, gone: bucket 3071 completed nothing
+        // and the refund paid the user 111,111; -60% (3026) and
+        // the table floor pay the whole total, the cap tail the
+        // cap split, and no edge moves more than a grid step.
+        for k in [0usize, 3026, 3071] {
+            assert_eq!((plan[k].user_sats, plan[k].hp_sats), (222_222, 0), "bucket {k}");
         }
-        assert!(plan.windows(2).all(|w| w[1].bucket == w[0].bucket + 1
-            && w[1].price_cents > w[0].price_cents
-            && w[1].user_sats < w[0].user_sats));
+        for k in [3350usize, 3400, MAX_BUCKET as usize] {
+            assert_eq!((plan[k].user_sats, plan[k].hp_sats), (55_556, 166_666), "bucket {k}");
+        }
+        for (k, cet) in plan.iter().enumerate() {
+            assert_eq!(cet.bucket, k as u32);
+            assert_eq!(cet.user_sats + cet.hp_sats, terms.total_sats());
+        }
+        assert!(plan.windows(2).all(|w| w[1].user_sats <= w[0].user_sats
+            && w[0].user_sats - w[1].user_sats < terms.total_sats() / 100));
     }
 
     #[test]
@@ -1179,49 +1188,47 @@ mod tests {
 
     #[test]
     fn one_point_five_x_band_covers_the_cushion_and_conserves() {
-        // Regression for the named refusal this replaces: a 1.5x
-        // vault floors at P0/3, so the 2x band would have left
-        // every representative between P0/3 and P0/2 -- the whole
-        // extra cushion the class was bought for -- without a CET.
-        // Measured on the pinned table, 2026-12-17.
+        // The cushion rows the 2x band does not sign, at their
+        // indices in the whole-table plan, and the 1.5x tails:
+        // bucket 2989 completed nothing before the council and
+        // the refund paid 111,111 of 333,333; -70% is 2969.
         let terms = satusd_1_5x_prototype();
         let plan = vault_cet_plan(&terms).expect("1.5x cohort plan");
-        assert_eq!(plan.len(), 360);
+        assert_eq!(plan.len(), MAX_BUCKET as usize + 1);
         assert_eq!(
-            plan[0],
+            plan[2990],
             CohortCet { bucket: 2990, price_cents: 3_003_371, user_sats: 332_959, hp_sats: 374 }
         );
         assert_eq!(
-            *plan.last().unwrap(),
+            plan[3349],
             CohortCet { bucket: 3349, price_cents: 17_998_040, user_sats: 55_562, hp_sats: 277_771 }
         );
-        // The neighbours just outside are outside on the exact
-        // integers: 3*2,988,429 < 9,000,000 and 18,088,030 > 2*P0.
-        assert_eq!(bucket_representative_cents(2989), Some(2_988_429));
-        assert!(3 * 2_988_429u128 < terms.p0_cents as u128);
-        assert_eq!(bucket_representative_cents(3350), Some(18_088_030));
-        // 82 CETs live in the cushion the 2x band does not sign
-        // (360 - 278, same cap bucket), each conserving 3C.
+        for k in [0usize, 2969, 2989] {
+            assert_eq!((plan[k].user_sats, plan[k].hp_sats), (333_333, 0), "bucket {k}");
+        }
+        for k in [3350usize, MAX_BUCKET as usize] {
+            assert_eq!((plan[k].user_sats, plan[k].hp_sats), (55_556, 277_777), "bucket {k}");
+        }
+        // 82 cushion buckets between the two floors, each paying
+        // a real split at 1.5x where 2x already clamps.
         let two_x = vault_cet_plan(&satusd_prototype()).unwrap();
-        assert_eq!(plan.len() - two_x.len(), 82);
-        assert_eq!(plan[82].bucket, two_x[0].bucket);
+        assert_eq!(3072 - 2990, 82);
+        assert!(plan[2990..3072].iter().all(|c| c.hp_sats > 0));
+        assert!(two_x[2990..3072].iter().all(|c| c.hp_sats == 0));
         for cet in &plan {
             assert_eq!(cet.user_sats + cet.hp_sats, terms.total_sats());
             assert_eq!(terms.total_sats(), 333_333);
-            assert!(3 * cet.price_cents as u128 >= terms.p0_cents as u128);
-            assert!(cet.price_cents as u128 <= 2 * terms.p0_cents as u128);
         }
-        assert!(plan.windows(2).all(|w| w[1].bucket == w[0].bucket + 1
-            && w[1].price_cents > w[0].price_cents
-            && w[1].user_sats < w[0].user_sats));
+        assert!(plan.windows(2).all(|w| w[1].user_sats <= w[0].user_sats
+            && w[0].user_sats - w[1].user_sats < terms.total_sats() / 100));
     }
 
     #[test]
     fn plan_counts_by_class_and_currency_are_pinned() {
-        // Variable length is the point: the count moves with entry
-        // price and class, so nothing downstream may assume 301
-        // (or 278). BRL 1.5x is the SATBRL numbers in the 1.5x
-        // class, built here because terms.rs pins no such helper.
+        // One count for every class and currency since the tails:
+        // the table owns it, the splits move. Band edges stay
+        // pinned per vault, read at their indices, so a drifted
+        // table or clamp still refuses here first.
         let satbrl_1_5x = VaultTerms::new_with_leverage_class(
             USER_PK,
             HP_PK,
@@ -1233,30 +1240,36 @@ mod tests {
         )
         .unwrap();
         let cases = [
-            (satusd_prototype(), 278usize, 3072u32, 3349u32),
-            (satusd_1_5x_prototype(), 360, 2990, 3349),
-            (sateur_prototype(), 278, 3056, 3333),
-            (sateur_1_5x_prototype(), 359, 2975, 3333),
-            (satbrl_prototype(), 277, 3421, 3697),
-            (satbrl_1_5x, 359, 3339, 3697),
+            (satusd_prototype(), 3072u32, 3349u32),
+            (satusd_1_5x_prototype(), 2990, 3349),
+            (sateur_prototype(), 3056, 3333),
+            (sateur_1_5x_prototype(), 2975, 3333),
+            (satbrl_prototype(), 3421, 3697),
+            (satbrl_1_5x, 3339, 3697),
         ];
-        for (terms, n, first, last) in cases {
+        for (terms, first, last) in cases {
             let plan = vault_cet_plan(&terms).unwrap();
-            assert_eq!(plan.len(), n, "{:?} {:?}", terms.currency, terms.leverage_class);
-            assert_eq!(plan[0].bucket, first);
-            assert_eq!(plan.last().unwrap().bucket, last);
+            assert_eq!(plan.len(), MAX_BUCKET as usize + 1,
+                       "{:?} {:?}", terms.currency, terms.leverage_class);
+            // The band edges: the neighbour below the floor clamps
+            // to the whole total, the neighbour above the cap to
+            // the cap split the table top also pays.
+            assert_eq!(plan[first as usize - 1].user_sats, terms.total_sats());
+            assert!(plan[first as usize].hp_sats > 0);
+            assert_eq!(plan[last as usize + 1].user_sats,
+                       plan[MAX_BUCKET as usize].user_sats);
             assert!(plan
                 .iter()
                 .all(|c| c.user_sats + c.hp_sats == terms.total_sats()));
         }
-        // EUR 1.5x ends, for the Python twin to pin against.
+        // EUR 1.5x band edges, for the Python twin to pin against.
         let eur = vault_cet_plan(&sateur_1_5x_prototype()).unwrap();
         assert_eq!(
-            eur[0],
+            eur[2975],
             CohortCet { bucket: 2975, price_cents: 2_786_879, user_sats: 358_824, hp_sats: 1_176 }
         );
         assert_eq!(
-            *eur.last().unwrap(),
+            eur[3333],
             CohortCet { bucket: 3333, price_cents: 16_617_597, user_sats: 60_177, hp_sats: 299_823 }
         );
     }

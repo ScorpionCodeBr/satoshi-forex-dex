@@ -51,37 +51,41 @@ class Band1_5xTest(unittest.TestCase):
                 self.assertEqual(terms["total_sats"], total)
                 self.assertEqual(hp_c, 2 * user_c)      # HP 2C
                 self.assertEqual(total, 3 * user_c)     # total 3C
-                self.assertEqual(len(plan), count)
-                self.assertEqual(plan[0], first)
-                self.assertEqual(plan[-1], last)
+                # Whole table since the cohort-tail council; the
+                # band is still `count` rows at these exact edges.
+                self.assertEqual(len(plan), cohort.MAX_BUCKET + 1)
+                self.assertEqual(last["bucket"] - first["bucket"] + 1,
+                                 count)
+                self.assertEqual(plan[first["bucket"]], first)
+                self.assertEqual(plan[last["bucket"]], last)
                 for row in plan:
                     self.assertEqual(row["user_sats"] + row["hp_sats"],
                                      total)
-                    self.assertGreaterEqual(3 * row["price_cents"], p0)
-                    self.assertLessEqual(row["price_cents"], 2 * p0)
-                # No tail CET on either side, and none missing.
+                self.assertEqual(plan[first["bucket"] - 1]["user_sats"],
+                                 total)
+                # The band edges are the class edges, exactly.
                 self.assertLess(3 * cohort.bucket_representative_cents(
                     first["bucket"] - 1), p0)
                 self.assertGreater(cohort.bucket_representative_cents(
                     last["bucket"] + 1), 2 * p0)
 
     def test_2x_plan_unchanged_by_the_class_parameter(self):
-        # The legacy call and the explicit 2x call are one plan,
-        # and it is the published 278-row USD plan.
+        # The legacy call and the explicit 2x call are one plan;
+        # its band rows are the published 278-row USD band.
         legacy = cohort.vault_cet_plan(9_000_000, 10_000, 222_222)
         terms, plan = cohort.cohort_plan_for_terms(
             9_000_000, 10_000, "2x")
         self.assertEqual(legacy, plan)
-        self.assertEqual(len(plan), 278)
-        self.assertEqual(plan[0], {"bucket": 3072,
+        self.assertEqual(len(plan), cohort.MAX_BUCKET + 1)
+        self.assertEqual(plan[3072], {"bucket": 3072,
                                    "price_cents": 4_520_912,
                                    "user_sats": 221_194,
                                    "hp_sats": 1_028})
         self.assertEqual(terms["total_sats"], 222_222)
 
     def test_the_cushion_is_covered_and_pays(self):
-        # -60% and -66% buckets: inside the 1.5x plan, absent
-        # from the 2x plan -- exactly the rows the hard-coded 2x
+        # -60% and -66% buckets: real splits at 1.5x, the clamped
+        # whole total at 2x -- exactly the rows the hard-coded 2x
         # band used to drop without a word.
         _, plan15 = cohort.cohort_plan_for_terms(9_000_000, 10_000,
                                                  "1.5x")
@@ -94,7 +98,7 @@ class Band1_5xTest(unittest.TestCase):
             self.assertEqual(cohort.bucket_for_price(price), bucket)
             self.assertEqual(rows15[bucket]["user_sats"], user)
             self.assertEqual(rows15[bucket]["hp_sats"], hp)
-            self.assertNotIn(bucket, [r["bucket"] for r in plan2])
+            self.assertEqual(plan2[bucket]["user_sats"], 222_222)
         # At -60% the holder row is the whole peg claim at the
         # representative (round-half-up M/rep), unclamped: the
         # 3C total covers it, where 2C could not.
@@ -105,32 +109,28 @@ class Band1_5xTest(unittest.TestCase):
     def test_verifier_refuses_the_silent_failures(self):
         p0, mint = 9_000_000, 10_000
         _, plan = cohort.cohort_plan_for_terms(p0, mint, "1.5x")
-        # The pre-fix behaviour, as a regression: the 2x band
-        # over the 1.5x total, labelled 1.5x.
-        wrong_band = cohort.vault_cet_plan(p0, mint, 333_333, "2x")
-        failures = cohort.verify_vault_cet_plan(wrong_band, p0, mint,
+        # The pre-council behaviour, as a regression: the band
+        # alone, tails missing, labelled a plan.
+        band_only = [r for r in plan if 2990 <= r["bucket"] <= 3349]
+        failures = cohort.verify_vault_cet_plan(band_only, p0, mint,
                                                 "1.5x")
-        self.assertTrue(any("uncovered" in f for f in failures),
+        self.assertTrue(any("refund" in f for f in failures),
                         failures)
-        # The right band over a 2C total: cushion rows with money
+        # The right table over a 2C total: cushion rows with money
         # that was never locked.
         wrong_total = cohort.vault_cet_plan(p0, mint, 222_222, "1.5x")
         self.assertTrue(any("conserve" in f for f in
                             cohort.verify_vault_cet_plan(
                                 wrong_total, p0, mint, "1.5x")))
-        # A tail row below the floor, and a missing cap row.
-        tail = copy.deepcopy(plan)
-        k = plan[0]["bucket"] - 1
-        rep = cohort.bucket_representative_cents(k)
-        user, hp = cohort.settle_sats(333_333, mint, rep)
-        tail.insert(0, {"bucket": k, "price_cents": rep,
-                        "user_sats": user, "hp_sats": hp})
-        self.assertTrue(any("no tail CETs" in f for f in
+        # A missing table-top row, and a tail paying the refund.
+        self.assertTrue(cohort.verify_vault_cet_plan(
+            plan[:-1], p0, mint, "1.5x"))
+        refund_tail = copy.deepcopy(plan)
+        refund_tail[2969]["user_sats"] = 111_111
+        refund_tail[2969]["hp_sats"] = 222_222
+        self.assertTrue(any("clamped" in f for f in
                             cohort.verify_vault_cet_plan(
-                                tail, p0, mint, "1.5x")))
-        self.assertTrue(any("missing at the cap" in f for f in
-                            cohort.verify_vault_cet_plan(
-                                plan[:-1], p0, mint, "1.5x")))
+                                refund_tail, p0, mint, "1.5x")))
         # A satoshi moved between the sides.
         moved = copy.deepcopy(plan)
         moved[10]["user_sats"] += 1
