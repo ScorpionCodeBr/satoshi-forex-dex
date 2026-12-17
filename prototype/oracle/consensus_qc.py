@@ -29,6 +29,7 @@
 # still needs resharing / re-DKG before it can threshold-sign.
 # Test only. No mainnet keys, no real funds.
 
+import functools
 import json
 
 from . import transport
@@ -40,6 +41,17 @@ THRESHOLDS = {"normal": 5, "stress": 6}
 
 class ConsensusError(Exception):
     pass
+
+
+@functools.lru_cache(maxsize=4096)
+def _verify_sig(pubkey, digest, sig):
+    """Schnorr verification is a pure function of its bytes; a
+    bounded cache keeps dissemination (the same signed report or
+    vote arriving over many paths, liveness.py) from re-verifying
+    identical bytes. Every distinct triple is still verified by
+    bip340 itself the first time; the bound keeps hostile unique
+    signatures from growing memory without limit."""
+    return schnorr_verify(pubkey, digest, sig)
 
 
 def _canon(obj) -> bytes:
@@ -111,9 +123,20 @@ def _verify_report(roster, r, feed, sequence, tier):
     except (ValueError, TypeError):
         raise ConsensusError("bad signature encoding") from None
     d = _report_digest(roster, feed, sequence, tier, oid, r["price_cents"])
-    if not schnorr_verify(roster.pubkeys[oid], d, sig):
+    if not _verify_sig(roster.pubkeys[oid], d, sig):
         raise ConsensusError("report signature does not verify")
     return r
+
+
+def verify_report(roster, r, feed, sequence, tier):
+    """Public single-report check (shape, round binding, roster
+    membership, signature), for dissemination layers that must
+    judge reports one at a time as they arrive (liveness.py)
+    instead of handing a whole view to canonical_candidate."""
+    _check_roster(roster); _feed(feed); _int(sequence, "sequence")
+    if tier not in THRESHOLDS:
+        raise ConsensusError("bad tier")
+    return _verify_report(roster, r, feed, sequence, tier)
 
 
 def canonical_candidate(roster, reports, feed, sequence, tier):
@@ -203,24 +226,35 @@ def sign_vote(roster, secret, oid, qc):
             "sig": schnorr_sign(secret, d, b"\x00" * 32).hex()}
 
 
+def verify_vote(roster, v, digest):
+    """Public single-vote check (roster membership, digest binding,
+    signature), for dissemination layers that must reject a forged
+    ballot on arrival instead of letting it sit beside honest votes
+    and poison finalize's all-or-nothing check (liveness.py)."""
+    oid = v.get("operator_id") if isinstance(v, dict) else None
+    if isinstance(oid, bool) or not isinstance(oid, int) \
+            or oid not in roster.pubkeys \
+            or v.get("digest") != digest:
+        raise ConsensusError("vote for another digest / non-roster")
+    d = _tagged_hash("SFD-SOL10-VOTE", bytes.fromhex(digest))
+    try:
+        ok = _verify_sig(roster.pubkeys[oid], d,
+                         bytes.fromhex(v["sig"]))
+    except (ValueError, TypeError, KeyError):
+        ok = False
+    if not ok:
+        raise ConsensusError("vote signature does not verify")
+    return v
+
+
 def finalize(roster, qc, votes):
     """Bulletin finalization: >= threshold distinct valid roster
     votes on this exact digest. Returns the finalized record."""
     qc = verify_qc(roster, qc)
     seen = {}
     for v in votes:
-        oid = v.get("operator_id") if isinstance(v, dict) else None
-        if isinstance(oid, bool) or oid not in roster.pubkeys \
-                or v.get("digest") != qc["digest"]:
-            raise ConsensusError("vote for another digest / non-roster")
-        d = _tagged_hash("SFD-SOL10-VOTE", bytes.fromhex(qc["digest"]))
-        try:
-            ok = schnorr_verify(roster.pubkeys[oid], d, bytes.fromhex(v["sig"]))
-        except (ValueError, TypeError, KeyError):
-            ok = False
-        if not ok:
-            raise ConsensusError("vote signature does not verify")
-        seen[oid] = v
+        verify_vote(roster, v, qc["digest"])
+        seen[v["operator_id"]] = v
     need = THRESHOLDS[qc["tier"]]
     if len(seen) < need:
         raise ConsensusError(f"not finalized: {len(seen)} < {need} votes")
@@ -277,7 +311,7 @@ def apply_quorum_rotation(roster, epoch, oid, new_pub, approvals, new_key_sig):
         if isinstance(approver, bool) or approver not in roster.pubkeys:
             raise ConsensusError("approval from non-roster operator")
         try:
-            ok = schnorr_verify(roster.pubkeys[approver], d, bytes.fromhex(sig))
+            ok = _verify_sig(roster.pubkeys[approver], d, bytes.fromhex(sig))
         except (ValueError, TypeError):
             ok = False
         if not ok:
@@ -286,7 +320,7 @@ def apply_quorum_rotation(roster, epoch, oid, new_pub, approvals, new_key_sig):
     if len(valid) < 5:
         raise ConsensusError(f"rotation needs 5-of-7, have {len(valid)}")
     try:
-        pop = schnorr_verify(new_pub, d, bytes.fromhex(new_key_sig))
+        pop = _verify_sig(new_pub, d, bytes.fromhex(new_key_sig))
     except (ValueError, TypeError):
         pop = False
     if not pop:
