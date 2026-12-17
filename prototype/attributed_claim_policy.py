@@ -114,7 +114,7 @@ six months), or earlier on forced-claim harm, destination
 fraud, journal bloat or inactive balances; the threshold
 rule of thumb is 50-100x the measured transaction cost,
 dropping toward US$ 10 if cost settles at US$ 0.10.
-Signet/test design only: no mainnet, no token, no real
+Judgements are spec-shaped values: a forged or type-flipped construction refuses with the same error, and error messages render malformed values bounded and failure-proof (a hostile __repr__ or a huge int cannot leak a foreign exception), as verified by scripts/verify_policy_properties.py (Phase 3 preparation, twelfth part). Signet/test design only: no mainnet, no token, no real
 funds.
 """
 
@@ -137,7 +137,38 @@ class AttributedClaimPolicyError(Exception):
     """Malformed input to the attributed-claim judge."""
 
 
-@dataclass(frozen=True)
+def _show(value):
+    """Bounded, failure-proof rendering for error messages.
+
+    A malformed value must refuse with this module's error
+    type, never leak whatever its __repr__ raises (a hostile
+    object, or ValueError from the int-to-string digit limit
+    on a huge int), and never build an unbounded message
+    from a huge string or container.
+    """
+    if type(value) is int and value.bit_length() > 256:
+        return f"<int with {value.bit_length()} bits>"
+    if isinstance(value, (str, bytes, list, tuple, dict, set,
+                          frozenset)) and len(value) > 40:
+        return (f"<{type(value).__name__} of length "
+                f"{len(value)}>")
+    try:
+        text = repr(value)
+    except Exception:
+        return f"<unrepresentable {type(value).__name__}>"
+    if len(text) > 80:
+        return text[:77] + "..."
+    return text
+
+
+def _show_int(value):
+    """Bounded rendering of a validated strict int."""
+    if value.bit_length() > 256:
+        return f"<int with {value.bit_length()} bits>"
+    return str(value)
+
+
+@dataclass(frozen=True, repr=False)
 class AttributedClaimJudgement:
     """One cadence judgement: due or not, why, and the
     claimable (exact value floored to whole units of the
@@ -150,11 +181,71 @@ class AttributedClaimJudgement:
     threshold: int
     max_unclaimed_age_seconds: int
 
+    def __post_init__(self):
+        # A judgement is a spec-shaped value, not a bag of
+        # fields: a forged or type-flipped construction
+        # (due=1, an unknown reason, a float claimable equal
+        # to an int, a threshold no section 17 judge uses,
+        # a reason its own claimable contradicts) refuses
+        # with this module's error instead of travelling as
+        # if judged. Only the judges above construct these.
+        if type(self.due) is not bool:
+            raise AttributedClaimPolicyError(
+                f"due must be a strict bool, got {_show(self.due)}")
+        if type(self.reason) is not str or self.reason not in (
+                "threshold", "max_age", "zero", "not_due"):
+            raise AttributedClaimPolicyError(
+                f"unknown reason {_show(self.reason)}")
+        if self.due != (self.reason in ("threshold", "max_age")):
+            raise AttributedClaimPolicyError(
+                f"due={self.due} contradicts reason "
+                f"{_show(self.reason)}")
+        for name in ("claimable", "threshold",
+                     "max_unclaimed_age_seconds"):
+            if type(getattr(self, name)) is not int:
+                raise AttributedClaimPolicyError(
+                    f"{name} must be a strict int, got "
+                    f"{_show(getattr(self, name))}")
+        if self.claimable < 0:
+            raise AttributedClaimPolicyError(
+                f"claimable must be >= 0, got {_show(self.claimable)}")
+        if self.threshold not in (
+                SATS_CLAIM_THRESHOLD_SATS,
+                RECENTRE_KEEPER_CLAIM_THRESHOLD_QUOTE_CENTS):
+            raise AttributedClaimPolicyError(
+                f"threshold {_show(self.threshold)} is no "
+                "section 17 threshold")
+        if self.max_unclaimed_age_seconds <= 0:
+            raise AttributedClaimPolicyError(
+                "max_unclaimed_age_seconds must be positive, got "
+                f"{_show(self.max_unclaimed_age_seconds)}")
+        if self.reason == "zero" and self.claimable != 0:
+            raise AttributedClaimPolicyError(
+                "reason 'zero' with a nonzero claimable")
+        if self.reason == "threshold" \
+                and self.claimable < self.threshold:
+            raise AttributedClaimPolicyError(
+                "reason 'threshold' below its threshold")
+        if self.reason in ("max_age", "not_due") \
+                and self.claimable >= self.threshold:
+            raise AttributedClaimPolicyError(
+                f"reason {_show(self.reason)} at or above "
+                "its threshold")
+
+    def __repr__(self):
+        return (
+            f"AttributedClaimJudgement(due={self.due!r}, "
+            f"reason={self.reason!r}, "
+            f"claimable={_show_int(self.claimable)}, "
+            f"threshold={_show_int(self.threshold)}, "
+            "max_unclaimed_age_seconds="
+            f"{_show_int(self.max_unclaimed_age_seconds)})")
+
 
 def _strict_int(name, value):
     if type(value) is not int:
         raise AttributedClaimPolicyError(
-            f"{name} must be a strict int, got {value!r}")
+            f"{name} must be a strict int, got {_show(value)}")
     return value
 
 
@@ -165,7 +256,7 @@ def _check_age(unclaimed_age_seconds):
         if unclaimed_age_seconds < 0:
             raise AttributedClaimPolicyError(
                 "unclaimed_age_seconds must be >= 0, "
-                f"got {unclaimed_age_seconds}")
+                f"got {_show(unclaimed_age_seconds)}")
 
 
 def _judge(value, threshold, max_unclaimed_age_seconds,
@@ -209,13 +300,13 @@ def judge_sats_claim(claimable_sats, *,
     if claimable_sats < 0:
         raise AttributedClaimPolicyError(
             f"claimable_sats must be >= 0, "
-            f"got {claimable_sats}")
+            f"got {_show(claimable_sats)}")
     _strict_int("max_unclaimed_age_seconds",
                 max_unclaimed_age_seconds)
     if max_unclaimed_age_seconds <= 0:
         raise AttributedClaimPolicyError(
             "max_unclaimed_age_seconds must be positive, "
-            f"got {max_unclaimed_age_seconds}")
+            f"got {_show(max_unclaimed_age_seconds)}")
     _check_age(unclaimed_age_seconds)
     return _judge(Fraction(claimable_sats),
                   SATS_CLAIM_THRESHOLD_SATS,
@@ -242,14 +333,14 @@ def judge_recentre_keeper_claim(base_claimable_cents,
         _strict_int(name, value)
         if value < 0:
             raise AttributedClaimPolicyError(
-                f"{name} must be >= 0, got {value}")
+                f"{name} must be >= 0, got {_show(value)}")
     for name, value in (("centre_rate_num", centre_rate_num),
                         ("centre_rate_den",
                          centre_rate_den)):
         _strict_int(name, value)
         if value <= 0:
             raise AttributedClaimPolicyError(
-                f"{name} must be positive, got {value}")
+                f"{name} must be positive, got {_show(value)}")
     _check_age(unclaimed_age_seconds)
     value = (Fraction(base_claimable_cents * centre_rate_num,
                       centre_rate_den)

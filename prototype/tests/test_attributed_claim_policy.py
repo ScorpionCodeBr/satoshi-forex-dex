@@ -555,5 +555,57 @@ class BoundWiringTest(unittest.TestCase):
         self.assertEqual(loaded.to_dict(), pool.to_dict())
 
 
+class _BadRepr:
+    def __repr__(self):
+        raise RuntimeError("hostile repr")
+
+
+class AdversarialInputRegressionTest(unittest.TestCase):
+    """Phase 3 preparation, twelfth part
+    (scripts/verify_policy_properties.py): malformed values
+    must refuse with this module's error, never leak a
+    foreign exception from rendering the value, and a
+    judgement is a spec-shaped value."""
+
+    def test_hostile_repr_refuses_with_module_error(self):
+        with self.assertRaises(policy.AttributedClaimPolicyError):
+            policy.judge_sats_claim(_BadRepr())
+        with self.assertRaises(policy.AttributedClaimPolicyError):
+            policy.judge_recentre_keeper_claim(0, 0, _BadRepr(), 1)
+
+    def test_huge_negative_int_refuses_with_module_error(self):
+        # More than 4,300 digits: a bare repr in the message
+        # leaked ValueError from the int-to-string limit.
+        with self.assertRaises(policy.AttributedClaimPolicyError) \
+                as ctx:
+            policy.judge_sats_claim(-(10 ** 5000))
+        self.assertLessEqual(len(str(ctx.exception)), 200)
+
+    def test_huge_string_message_is_bounded(self):
+        with self.assertRaises(policy.AttributedClaimPolicyError) \
+                as ctx:
+            policy.judge_sats_claim("x" * 100_000)
+        self.assertLessEqual(len(str(ctx.exception)), 200)
+
+    def test_forged_judgement_refuses(self):
+        base = dict(due=True, reason="threshold",
+                    claimable=100_000, threshold=100_000,
+                    max_unclaimed_age_seconds=2_592_000)
+        for patch in (dict(due=1), dict(reason="bogus"),
+                      dict(due=False), dict(claimable=100_000.0),
+                      dict(threshold=9_999),
+                      dict(claimable=99_999)):
+            with self.subTest(patch=patch):
+                with self.assertRaises(
+                        policy.AttributedClaimPolicyError):
+                    policy.AttributedClaimJudgement(
+                        **{**base, **patch})
+
+    def test_huge_valid_claimable_repr_is_bounded(self):
+        judgement = policy.judge_sats_claim(10 ** 100_000)
+        self.assertTrue(judgement.due)
+        self.assertLessEqual(len(repr(judgement)), 200)
+
+
 if __name__ == "__main__":
     unittest.main()

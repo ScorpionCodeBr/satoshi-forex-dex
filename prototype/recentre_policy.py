@@ -101,7 +101,7 @@ is a seeded GBM simulation (simulate.py) with no jumps,
 no weekend gaps and no booking latency; real FX gaps are
 exactly what the hard override and the breaker rule exist
 for, and the reopening gates in section 11 retest this
-cadence against testnet data. Signet/test design only:
+cadence against testnet data. Judgements are spec-shaped values: a forged or type-flipped construction refuses with the same error, and error messages render malformed values bounded and failure-proof (a hostile __repr__ or a huge int cannot leak a foreign exception), as verified by scripts/verify_policy_properties.py (Phase 3 preparation, twelfth part). Signet/test design only:
 no mainnet, no token, no real funds.
 """
 
@@ -132,7 +132,38 @@ class RecentringPolicyError(Exception):
     """Malformed input to the re-centring policy judge."""
 
 
-@dataclass(frozen=True)
+def _show(value):
+    """Bounded, failure-proof rendering for error messages.
+
+    A malformed value must refuse with this module's error
+    type, never leak whatever its __repr__ raises (a hostile
+    object, or ValueError from the int-to-string digit limit
+    on a huge int), and never build an unbounded message
+    from a huge string or container.
+    """
+    if type(value) is int and value.bit_length() > 256:
+        return f"<int with {value.bit_length()} bits>"
+    if isinstance(value, (str, bytes, list, tuple, dict, set,
+                          frozenset)) and len(value) > 40:
+        return (f"<{type(value).__name__} of length "
+                f"{len(value)}>")
+    try:
+        text = repr(value)
+    except Exception:
+        return f"<unrepresentable {type(value).__name__}>"
+    if len(text) > 80:
+        return text[:77] + "..."
+    return text
+
+
+def _show_int(value):
+    """Bounded rendering of a validated strict int."""
+    if value.bit_length() > 256:
+        return f"<int with {value.bit_length()} bits>"
+    return str(value)
+
+
+@dataclass(frozen=True, repr=False)
 class RecentreJudgement:
     """One cadence judgement: due or not, why, and the
     exact deviation and thresholds it was judged against,
@@ -144,11 +175,85 @@ class RecentreJudgement:
     trigger_bps: Fraction
     hard_bps: Fraction
 
+    def __post_init__(self):
+        # Spec-shaped value, as in attributed_claim_policy:
+        # forged or type-flipped constructions refuse with
+        # this module's error, including a reason its own
+        # deviation/thresholds contradict (section 11
+        # precedence: the hard override is judged before the
+        # soft trigger and the max age, the breaker branch
+        # before both, so a breaker hold may sit above the
+        # hard override at a narrow half-width). Only
+        # judge() constructs these.
+        if type(self.due) is not bool:
+            raise RecentringPolicyError(
+                f"due must be a strict bool, got {_show(self.due)}")
+        if type(self.reason) is not str or self.reason not in (
+                "breaker_stress", "hard_deviation", "trigger",
+                "max_age", "breaker_hold", "min_interval",
+                "deferred_fees", "not_due"):
+            raise RecentringPolicyError(
+                f"unknown reason {_show(self.reason)}")
+        if self.due != (self.reason in (
+                "breaker_stress", "hard_deviation", "trigger",
+                "max_age")):
+            raise RecentringPolicyError(
+                f"due={self.due} contradicts reason "
+                f"{_show(self.reason)}")
+        for name in ("deviation_bps", "trigger_bps", "hard_bps"):
+            if type(getattr(self, name)) is not Fraction:
+                raise RecentringPolicyError(
+                    f"{name} must be a Fraction, got "
+                    f"{_show(getattr(self, name))}")
+        if self.deviation_bps < 0:
+            raise RecentringPolicyError(
+                "deviation_bps must be >= 0, got "
+                f"{_show(self.deviation_bps)}")
+        if not TRIGGER_FLOOR_BPS <= self.trigger_bps \
+                <= TRIGGER_CAP_BPS:
+            raise RecentringPolicyError(
+                f"trigger_bps {_show(self.trigger_bps)} outside "
+                "the section 11 clamp")
+        if not 0 < self.hard_bps <= HARD_CAP_BPS:
+            raise RecentringPolicyError(
+                f"hard_bps {_show(self.hard_bps)} outside the "
+                "section 11 cap")
+        dev, trig, hard = (self.deviation_bps, self.trigger_bps,
+                           self.hard_bps)
+        consistent = {
+            "breaker_stress": True,
+            "hard_deviation": dev >= hard,
+            "trigger": trig <= dev < hard,
+            "min_interval": trig <= dev < hard,
+            "deferred_fees": trig <= dev < hard,
+            "max_age": dev < hard,
+            "not_due": dev < trig and dev < hard,
+            "breaker_hold": dev < trig,
+        }[self.reason]
+        if not consistent:
+            raise RecentringPolicyError(
+                f"reason {_show(self.reason)} contradicts "
+                f"deviation {_show(dev)} against trigger "
+                f"{_show(trig)} / hard {_show(hard)}")
+
+    def __repr__(self):
+        def show_frac(value):
+            if max(value.numerator.bit_length(),
+                   value.denominator.bit_length()) > 256:
+                return "<Fraction with huge terms>"
+            return repr(value)
+        return (
+            f"RecentreJudgement(due={self.due!r}, "
+            f"reason={self.reason!r}, "
+            f"deviation_bps={show_frac(self.deviation_bps)}, "
+            f"trigger_bps={show_frac(self.trigger_bps)}, "
+            f"hard_bps={show_frac(self.hard_bps)})")
+
 
 def _strict_int(name, value):
     if type(value) is not int:
         raise RecentringPolicyError(
-            f"{name} must be a strict int, got {value!r}")
+            f"{name} must be a strict int, got {_show(value)}")
     return value
 
 
@@ -173,24 +278,24 @@ def judge(centre_num, centre_den, oracle_num, oracle_den,
         _strict_int(name, value)
         if value <= 0:
             raise RecentringPolicyError(
-                f"{name} must be positive, got {value}")
+                f"{name} must be positive, got {_show(value)}")
     _strict_int("half_width_bps", half_width_bps)
     if not 1 <= half_width_bps <= 9999:
         raise RecentringPolicyError(
             f"half_width_bps must be in 1..9999, "
-            f"got {half_width_bps}")
+            f"got {_show(half_width_bps)}")
     _strict_int("centre_age_seconds", centre_age_seconds)
     if centre_age_seconds < 0:
         raise RecentringPolicyError(
             f"centre_age_seconds must be >= 0, "
-            f"got {centre_age_seconds}")
+            f"got {_show(centre_age_seconds)}")
     for name, value in (
             ("breaker_active", breaker_active),
             ("centre_booked_during_breaker",
              centre_booked_during_breaker)):
         if type(value) is not bool:
             raise RecentringPolicyError(
-                f"{name} must be a strict bool, got {value!r}")
+                f"{name} must be a strict bool, got {_show(value)}")
     if (fees_accrued_cents is None) != (
             keeper_cost_cents is None):
         raise RecentringPolicyError(
@@ -203,7 +308,7 @@ def judge(centre_num, centre_den, oracle_num, oracle_den,
             _strict_int(name, value)
             if value < 0:
                 raise RecentringPolicyError(
-                    f"{name} must be >= 0, got {value}")
+                    f"{name} must be >= 0, got {_show(value)}")
 
     centre = Fraction(centre_num, centre_den)
     oracle = Fraction(oracle_num, oracle_den)

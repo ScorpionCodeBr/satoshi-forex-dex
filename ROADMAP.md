@@ -552,6 +552,51 @@
   real funds; booking is keeper policy, not an L1 lock; keeper
   identity and breaker context are caller assertions, recorded
   rather than authenticated.
+- Local preparation ahead of this phase, twelfth part
+  (2026-12-17, `scripts/verify_policy_properties.py`):
+  exhaustive property verification of the three policy-judge
+  modules (`prototype/recentre_policy.py`,
+  `prototype/insurance_claim_policy.py`,
+  `prototype/attributed_claim_policy.py`, DECISIONS.md
+  sections 11/15/16/17) on the angles the sixth part's
+  decision grid does not reach -- adversarial malformed input
+  at every parameter position (equal-valued type flips,
+  bool for int, hostile `__repr__`/`__eq__`, 100,000-character
+  strings, 5,000-digit ints) refusing whole with exactly the
+  module's error type and a bounded message, judgement
+  integrity (forged or type-flipped construction refusing,
+  frozen/hashable/asdict round trip), exact rational floor
+  intervals for the reported claimable and the
+  cross-multiplied deviation identity, every legal CL
+  half-width, exact one-step boundary flips, cross-judge
+  relations, purity/refusal atomicity and huge-but-valid
+  inputs -- with no judge formula reimplemented as its own
+  oracle: 14,365 checks, 0 failures; 568 refusals counted
+  separately. Findings measured, not asserted away: the
+  section 16 threshold is exactly twice the section 17
+  keeper threshold at the same shape; a narrow-pool breaker
+  hold can sit 9.25 bps above the hard override (breaker
+  branch precedes the hard check); the insurance judge's age
+  is positional where the attributed judge's is keyword-only;
+  a sub-cent claimable (1/1,000,000 of a quote cent) reports
+  0 yet is due by asserted age; and 10**100000 sats is judged
+  exactly with a bounded repr. Two defects found and fixed
+  with regression tests: error messages rendered malformed
+  values with a bare repr, leaking a hostile `__repr__`'s
+  exception and ValueError on ints past the 4,300-digit
+  string limit instead of the module's error (messages are
+  now bounded and failure-proof, longest measured 116
+  characters); and the judgement dataclasses accepted any
+  field values, so a forged judgement travelled as if judged
+  (construction now validates the spec shape, including a
+  reason its own claimable/deviation contradicts, and repr
+  is bounded). Honest limits: property verification is not a
+  formal proof and not an independent audit; both audits and
+  any mainnet step remain future and owner-gated; the
+  judges' inputs are caller assertions, the claim judges are
+  advisory and gate nothing, and destination binding, keeper
+  pay and the bound layer's partial enforcement are outside
+  these modules.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 

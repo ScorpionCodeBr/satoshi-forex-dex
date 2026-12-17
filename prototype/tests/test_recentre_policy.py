@@ -276,5 +276,50 @@ class TestJudgementShape(unittest.TestCase):
             j.due = False
 
 
+class _BadRepr:
+    def __repr__(self):
+        raise RuntimeError("hostile repr")
+
+
+class TestAdversarialInputRegression(unittest.TestCase):
+    """Phase 3 preparation, twelfth part
+    (scripts/verify_policy_properties.py)."""
+
+    def test_hostile_repr_refuses_with_module_error(self):
+        with self.assertRaises(RecentringPolicyError):
+            judge(_BadRepr(), 1, 1, 1, 50, 0)
+        with self.assertRaises(RecentringPolicyError):
+            judge(1, 1, 1, 1, 50, 0, breaker_active=_BadRepr())
+
+    def test_huge_int_refuses_with_module_error(self):
+        with self.assertRaises(RecentringPolicyError) as ctx:
+            judge(1, 1, 1, 1, 10 ** 5000, 0)
+        self.assertLessEqual(len(str(ctx.exception)), 200)
+
+    def test_forged_judgement_refuses(self):
+        from recentre_policy import RecentreJudgement
+        base = dict(due=True, reason="trigger",
+                    deviation_bps=Fraction(25),
+                    trigger_bps=Fraction(25),
+                    hard_bps=Fraction(75, 2))
+        for patch in (dict(due=1), dict(reason="bogus"),
+                      dict(due=False), dict(deviation_bps=25),
+                      dict(deviation_bps=Fraction(24)),
+                      dict(reason="hard_deviation"),
+                      dict(trigger_bps=Fraction(14))):
+            with self.subTest(patch=patch):
+                with self.assertRaises(RecentringPolicyError):
+                    RecentreJudgement(**{**base, **patch})
+
+    def test_narrow_breaker_hold_shape_is_genuine(self):
+        # Breaker branch precedes the hard check: a hold may
+        # sit above the hard override at a narrow half-width.
+        j = judge(10_000, 1, 10_010, 1, 1, 0,
+                  breaker_active=True,
+                  centre_booked_during_breaker=True)
+        self.assertEqual(j.reason, "breaker_hold")
+        self.assertGreater(j.deviation_bps, j.hard_bps)
+
+
 if __name__ == "__main__":
     unittest.main()

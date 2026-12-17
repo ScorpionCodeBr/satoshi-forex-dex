@@ -153,5 +153,41 @@ class InsuranceClaimPolicyTest(unittest.TestCase):
                     unclaimed_age_seconds=age)
 
 
+class _BadRepr:
+    def __repr__(self):
+        raise RuntimeError("hostile repr")
+
+
+class AdversarialInputRegressionTest(unittest.TestCase):
+    """Phase 3 preparation, twelfth part
+    (scripts/verify_policy_properties.py)."""
+
+    def test_hostile_repr_refuses_with_module_error(self):
+        with self.assertRaises(policy.InsuranceClaimPolicyError):
+            policy.judge(_BadRepr(), 0, 1, 1)
+
+    def test_huge_negative_int_refuses_with_module_error(self):
+        with self.assertRaises(policy.InsuranceClaimPolicyError) \
+                as ctx:
+            policy.judge(-(10 ** 5000), 0, 1, 1)
+        self.assertLessEqual(len(str(ctx.exception)), 200)
+
+    def test_forged_judgement_refuses(self):
+        base = dict(due=True, reason="threshold",
+                    claimable_value_quote_cents=10_000,
+                    threshold_quote_cents=10_000,
+                    max_unclaimed_age_seconds=2_592_000)
+        for patch in (dict(due=1), dict(reason="bogus"),
+                      dict(due=False),
+                      dict(claimable_value_quote_cents=10_000.0),
+                      dict(threshold_quote_cents=5_000),
+                      dict(claimable_value_quote_cents=9_999)):
+            with self.subTest(patch=patch):
+                with self.assertRaises(
+                        policy.InsuranceClaimPolicyError):
+                    policy.InsuranceClaimJudgement(
+                        **{**base, **patch})
+
+
 if __name__ == "__main__":
     unittest.main()
