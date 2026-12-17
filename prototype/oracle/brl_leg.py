@@ -87,10 +87,17 @@
 # choice, labelled as such where it is defined.
 #
 # Pure module: nothing journals, nothing signs, no network.
-# Not wired into the attestation round (attestation_v2.py
-# round shape unchanged) or the engine; that wiring, and a
-# Signet SATBRL vault, remain pending. Signet/test design
-# only. No mainnet, no token, no real funds.
+# Wired into the attestation round (oracle.build_round carries
+# the leg as the round's optional "brl_leg" field when PTAX and
+# live spot inputs are supplied, sign_round/verify_round cover
+# and judge it field by field, and a BRL halt halts the round
+# like a EUR halt; rounds without BRL inputs are byte-identical
+# to the Phase 1 shape). Not wired into attestation_v2.py
+# (v2 round shape unchanged), the engine (nothing consumes the
+# field for mint/redeem yet), or any live PTAX/spot feed; the
+# PTAX side choice above, that wiring, and a Signet SATBRL
+# vault remain pending. Signet/test design only. No mainnet,
+# no token, no real funds.
 
 import datetime
 import math

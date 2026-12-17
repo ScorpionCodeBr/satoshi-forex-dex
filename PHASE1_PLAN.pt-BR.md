@@ -3548,6 +3548,46 @@ escala (verificado no `simulate.py`); só os valores mudam.
   com uma seção medida da perna de oráculo SATBRL (liquidação
   R$ 511.200,00, mediana ao vivo R$ 512.000,00, divergência
   15,65 bps).
+- Perna SATBRL da Fase 2 ligada na rodada de atestação
+  (2026-12-17): o `oracle.build_round` aceita as entradas
+  opcionais `ptax_usd_brl_micro`, `ptax_date` e
+  `btc_brl_spot_prices`; fornecer qualquer uma delas constrói
+  a perna por `brl_leg.build_brl_leg` a partir dos centavos
+  atestados de BTC/USD da rodada e a carrega como o campo
+  aninhado `brl_leg` da rodada (centavos de liquidação,
+  centavos da mediana spot ao vivo, micro/data da PTAX,
+  divergência, venues mantidas/descartadas), de modo que o
+  `brl_leg.select_price_cents` consome o campo como escrito.
+  A `canonical_message` (chaves ordenadas, separadores
+  compactos) assina a perna campo a campo; o `verify_round`
+  aceita exatamente o conjunto de campos da Fase 1 ou esse
+  conjunto mais `brl_leg`, e julga a perna semanticamente:
+  formato exato dos subcampos, perna precificada a partir dos
+  centavos de BTC/USD desta rodada, centavos de liquidação
+  recalculando em inteiros exatos, data da PTAX fresca no
+  momento da assinatura, mediana ao vivo dentro do limiar
+  cruzado exato de 50 bps (não só o campo de bps arredondado),
+  pelo menos 3 venues spot distintas entre mantidas e
+  descartadas. As paradas espelham a perna EUR: PTAX velha ou
+  menos de 3 venues (pré-condição) não devolve rodada;
+  divergência acima de 50 bps devolve a rodada sem assinatura
+  com a parada nomeada `brl: ...`. Uma rodada sem entradas
+  BRL é byte-idêntica à mensagem canônica anterior à ligação
+  (fixada como literal nos testes). Limites honestos,
+  inalterados: as entradas vêm de quem chama -- nenhum feed
+  ao vivo de PTAX/spot está ligado; qual lado da PTAX
+  (compra/venda/ponto médio) o valor em micro vincula continua
+  indeciso; o motor ainda não consome o `brl_leg` para
+  mint/redeem e o formato da rodada v2 (`attestation_v2.py`)
+  está inalterado; um cofre SATBRL na Signet continua
+  pendente. 13 novos testes
+  (`prototype/oracle/tests/test_brl_round_wiring.py`: literais
+  calculados à mão, paradas por divergência/PTAX
+  velha/venues de menos, adulteração de cada subcampo BRL,
+  formatos malformados da perna falhando limpo, identidade de
+  bytes sem BRL) passam, a suíte do oráculo passa a partir da
+  raiz do repo (347 testes), a suíte do protótipo passa (747
+  testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

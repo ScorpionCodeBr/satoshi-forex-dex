@@ -2707,8 +2707,9 @@ if __name__ == "__main__":
     # ROADMAP.md Phase 2): PTAX fixes the amount owed, a live
     # quote moves the money. Measured through the pure module
     # prototype/oracle/brl_leg.py at the section 3.5 design
-    # rates; asserts are hand-computed literals. Not wired
-    # into the attestation round or the engine yet.
+    # rates; asserts are hand-computed literals. Wired into
+    # the attestation round (oracle.build_round's optional
+    # brl_leg field); the engine does not consume it yet.
     # ================================================================
     print("\n== SATBRL oracle leg: PTAX settlement fix vs live "
           "spot (section 3.5) ==")
@@ -2776,5 +2777,6 @@ if __name__ == "__main__":
     assert brl_stale_leg is None
     assert len(brl_stale_halts) == 1
     print("  PTAX fixes the amount owed; a live quote moves "
-          "the money. Wiring into the attestation round/engine "
-          "and a Signet SATBRL vault remain pending.")
+          "the money. Wired into the attestation round as the "
+          "optional brl_leg field; engine consumption, a live "
+          "feed and a Signet SATBRL vault remain pending.")

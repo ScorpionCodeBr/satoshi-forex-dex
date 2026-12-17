@@ -28,6 +28,21 @@
 # are not independent of the ECB leg, so counting them would fake
 # source diversity.
 #
+# Phase 2 SATBRL leg (WHITEPAPER.md section 3.5, brl_leg.py): when
+# the caller supplies PTAX and live BTC/BRL spot inputs, build_round
+# carries the brl_leg.build_brl_leg result as the round's optional
+# "brl_leg" field -- PTAX-derived settlement/roll cents kept apart
+# from the live spot median mint/redeem executes at -- and a BRL
+# halt (stale PTAX, fewer than 3 spot venues, derived-vs-live
+# divergence over the 0.5% cross threshold) halts the round exactly
+# as a EUR halt does: precondition halts return no round, a built
+# leg failing the cross check returns the round unsigned with the
+# halt recorded. Without BRL inputs the round and its canonical
+# message are byte-identical to the Phase 1 shape. The leg is
+# caller-fed: no live PTAX/spot feed is wired here, which PTAX side
+# (buy/sell/midpoint) the micro value binds to stays undecided, and
+# the engine does not consume the field yet.
+#
 # Signet only. No mainnet, no token, no real funds. The oracle never
 # holds funds; it only attests prices. One operator key in Phase 1,
 # replaced by 5-of-7 FROST in Phase 2; the attestation format is
@@ -36,6 +51,7 @@
 import datetime
 import hashlib
 import json
+import math
 import re
 import statistics
 import time
@@ -74,6 +90,18 @@ ROUND_FIELDS = {
     "eur_usd_micro", "btc_eur_derived_cents",
     "ecb_reference_date", "cross_divergence_bps", "sources",
     "discarded", "signature",
+}
+# The only other writer shape: the same round carrying the
+# optional Phase 2 SATBRL leg (brl_leg.py). A round with any
+# other field set is not a writer artifact, BRL or not.
+ROUND_FIELDS_BRL = ROUND_FIELDS | {"brl_leg"}
+# Exact writer shape of the nested leg, as build_brl_leg emits
+# it; the verifier judges every subfield, not just the
+# signature over them.
+BRL_LEG_FIELDS = {
+    "kind", "btc_usd_cents", "ptax_usd_brl_micro", "ptax_date",
+    "settlement_btc_brl_cents", "mint_redeem_btc_brl_cents",
+    "cross_divergence_bps", "sources", "discarded",
 }
 LEG_SOURCES = {
     "btc_usd_spot": BTC_SOURCES,
@@ -419,14 +447,39 @@ def ecb_reference_failure(ecb_date, at_epoch):
     return None
 
 
+def _brl_leg_module():
+    # Lazy: brl_leg imports this module's constants and
+    # median_discard, so a top-level import here would be
+    # circular. The leg is only needed when BRL inputs are
+    # supplied or a presented round carries one.
+    import brl_leg
+    return brl_leg
+
+
 def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
-                btc_eur_spot_prices, eur_usd_prices, ecb_date, now=None):
+                btc_eur_spot_prices, eur_usd_prices, ecb_date, now=None,
+                ptax_usd_brl_micro=None, ptax_date=None,
+                btc_brl_spot_prices=None):
     """Build one unsigned oracle round; returns (round, halt_reasons).
 
     A non-empty halt_reasons means: do not sign, do not settle on
     this round; record it. Prices are integers in the round:
     BTC/USD and BTC/EUR in cents, EUR/USD in micro-units (1.08 =
     1_080_000), divergence in bps rounded to 2 decimals.
+
+    The SATBRL inputs are optional and all-or-nothing in effect:
+    supplying any of ptax_usd_brl_micro (PTAX USD/BRL in
+    micro-units, 5.68 = 5_680_000), ptax_date and
+    btc_brl_spot_prices (live BTC/BRL venue prices in BRL) asks
+    for the BRL leg, built by brl_leg.build_brl_leg off this
+    round's attested BTC/USD TWAP cents and carried as the
+    round's "brl_leg" field. A BRL precondition halt (missing
+    or stale PTAX leg, fewer than 3 spot venues, malformed
+    inputs) returns no round, like a missing ECB leg; a built
+    leg failing the discard or 0.5% cross-divergence check
+    returns the round with the halt recorded, like the EUR
+    cross halt. Supplying none of the three leaves the round
+    byte-identical to the Phase 1 shape.
     """
     now = int(time.time()) if now is None else int(now)
     halts = []
@@ -496,14 +549,33 @@ def build_round(*, btc_usd_twap, twap_start, twap_end, btc_usd_spot_prices,
             "eur_usd": eur_disc,
         },
     }
+    if ptax_usd_brl_micro is not None or ptax_date is not None \
+            or btc_brl_spot_prices is not None:
+        leg, brl_halts = _brl_leg_module().build_brl_leg(
+            btc_usd_cents=btc_usd_cents,
+            ptax_usd_brl_micro=ptax_usd_brl_micro,
+            ptax_date=ptax_date,
+            btc_brl_spot_prices=btc_brl_spot_prices,
+            now=now)
+        halts.extend(f"brl: {halt}" for halt in brl_halts)
+        if leg is None:
+            # Precondition halt: no leg, no round -- the EUR
+            # missing-anchor shape. The halt reasons, BRL and
+            # any EUR cross halt alike, are the record.
+            return None, halts
+        rnd["brl_leg"] = leg
     return rnd, halts
 
 
 def canonical_message(rnd):
     unsigned = {k: v for k, v in rnd.items() if k != "signature"}
-    # allow_nan=False: a NaN divergence or price must refuse to
-    # sign, not serialize as the non-JSON constant the strict
-    # loaders refuse on the way back in.
+    # Sorted keys, compact separators: the encoding is
+    # deterministic and unambiguous for nested values too, so a
+    # present "brl_leg" is signed field for field exactly as
+    # written, and an absent one leaves the Phase 1 bytes
+    # unchanged. allow_nan=False: a NaN divergence or price
+    # must refuse to sign, not serialize as the non-JSON
+    # constant the strict loaders refuse on the way back in.
     return json.dumps(unsigned, sort_keys=True, separators=(",", ":"),
                       allow_nan=False).encode()
 
@@ -513,6 +585,140 @@ def sign_round(rnd, oracle_secret):
     msg_hash = hashlib.sha256(canonical_message(signed)).digest()
     signed["signature"] = schnorr_sign(oracle_secret, msg_hash).hex()
     return signed
+
+
+def _is_positive_int(value):
+    return isinstance(value, int) and not isinstance(value, bool) \
+        and value > 0
+
+
+def _brl_leg_failures(rnd):
+    """Judge a presented round's "brl_leg" field by field.
+
+    The signature already covers the leg as written; this is
+    the semantic half, mirroring what verify_round does for
+    the EUR leg: exact writer shape, the leg priced off this
+    round's attested BTC/USD cents (a leg derived from some
+    other BTC price settles a different vault), the PTAX
+    settlement cents recomputing exactly in integers, the
+    PTAX date fresh at signing time, the live spot median
+    within the exact 0.5% cross threshold of the fix (the
+    rounded bps field alone would pass one centavo past it),
+    and at least 3 distinct spot venues across kept and
+    discarded with none in both. Malformed shapes fail as
+    named strings, never as exceptions.
+    """
+    leg = rnd.get("brl_leg")
+    if not isinstance(leg, dict):
+        return [f"brl_leg is not an object ({type(leg).__name__})"]
+    failures = []
+    if set(leg) != BRL_LEG_FIELDS:
+        failures.append(
+            f"brl_leg fields {sorted(leg)} are not the writer's "
+            f"{sorted(BRL_LEG_FIELDS)}")
+    if leg.get("kind") != "sfd_brl_leg":
+        failures.append(
+            f"brl_leg kind {leg.get('kind')!r} is not sfd_brl_leg")
+    brl = _brl_leg_module()
+    leg_btc_cents = leg.get("btc_usd_cents")
+    if not _is_positive_int(leg_btc_cents):
+        failures.append(
+            "brl_leg btc_usd_cents is not a positive integer")
+    elif leg_btc_cents != rnd.get("btc_usd_twap_cents"):
+        failures.append(
+            "brl_leg btc_usd_cents does not match the round's "
+            "btc_usd_twap_cents (leg priced off another BTC/USD)")
+    ptax_micro = leg.get("ptax_usd_brl_micro")
+    if not _is_positive_int(ptax_micro):
+        failures.append(
+            "brl_leg ptax_usd_brl_micro is not a positive integer")
+    settlement_cents = leg.get("settlement_btc_brl_cents")
+    if not _is_positive_int(settlement_cents):
+        failures.append(
+            "brl_leg settlement_btc_brl_cents is not a positive "
+            "integer")
+    live_cents = leg.get("mint_redeem_btc_brl_cents")
+    if not _is_positive_int(live_cents):
+        failures.append(
+            "brl_leg mint_redeem_btc_brl_cents is not a positive "
+            "integer")
+    if _is_positive_int(leg_btc_cents) \
+            and _is_positive_int(ptax_micro) \
+            and _is_positive_int(settlement_cents) \
+            and settlement_cents != brl.derived_btc_brl_cents(
+                leg_btc_cents, ptax_micro):
+        failures.append(
+            "brl_leg settlement_btc_brl_cents does not recompute "
+            "from btc_usd_cents x ptax_usd_brl_micro")
+    signed_at = rnd.get("signed_at")
+    if isinstance(signed_at, int) and not isinstance(signed_at, bool):
+        ptax_failure = brl.ptax_reference_failure(
+            leg.get("ptax_date"), signed_at)
+        if ptax_failure:
+            failures.append(f"brl_leg {ptax_failure}")
+    elif not isinstance(leg.get("ptax_date"), str):
+        failures.append(
+            f"brl_leg ptax_date {leg.get('ptax_date')!r} is not "
+            "a date string")
+    divergence = leg.get("cross_divergence_bps")
+    if isinstance(divergence, bool) \
+            or not isinstance(divergence, (int, float)) \
+            or not math.isfinite(divergence) \
+            or not 0 <= divergence <= CROSS_TOL_BPS:
+        failures.append(
+            f"brl_leg cross divergence {divergence!r} bps outside "
+            f"[0, {CROSS_TOL_BPS}] halt threshold")
+    elif _is_positive_int(settlement_cents) \
+            and _is_positive_int(live_cents):
+        expected = round(
+            abs(live_cents - settlement_cents)
+            / settlement_cents * 10_000, 2)
+        if divergence != expected:
+            failures.append(
+                "brl_leg cross_divergence_bps does not recompute "
+                "from the settlement and live spot cents")
+        if brl.cross_divergence_exceeds(settlement_cents, live_cents):
+            failures.append(
+                "brl_leg live spot median diverges from the "
+                f"PTAX-derived fix by over {CROSS_TOL_BPS} bps "
+                "(exact integer comparison)")
+    books = {}
+    for label in ("sources", "discarded"):
+        book = leg.get(label)
+        names = book.get("btc_brl_spot") \
+            if isinstance(book, dict) else None
+        if not isinstance(book, dict) \
+                or set(book) != {"btc_brl_spot"} \
+                or not isinstance(names, list) \
+                or not all(isinstance(n, str) and n for n in names):
+            failures.append(
+                f"brl_leg {label} is not exactly a btc_brl_spot "
+                "list of venue names")
+            names = None
+        books[label] = names
+    kept, dropped = books["sources"], books["discarded"]
+    if kept is not None and dropped is not None:
+        for label, names in (("sources", kept),
+                             ("discarded", dropped)):
+            if len(names) != len(set(names)):
+                failures.append(
+                    f"brl_leg btc_brl_spot {label} lists a venue "
+                    "twice")
+        overlap = set(kept) & set(dropped)
+        if overlap:
+            failures.append(
+                "brl_leg btc_brl_spot venues both kept and "
+                f"discarded: {sorted(overlap)}")
+        if not kept:
+            failures.append(
+                "brl_leg btc_brl_spot sources empty (median "
+                "discard fallback is a halt, not a price)")
+        if len(set(kept) | set(dropped)) < brl.MIN_BTC_BRL_SOURCES:
+            failures.append(
+                "brl_leg btc_brl_spot below minimum "
+                f"({len(set(kept) | set(dropped))} distinct "
+                f"venues, need {brl.MIN_BTC_BRL_SOURCES})")
+    return failures
 
 
 def verify_round(rnd, oracle_pubkey32, now=None):
@@ -532,16 +738,20 @@ def verify_round(rnd, oracle_pubkey32, now=None):
     the writer's fields -- extra fields, invented discarded
     venues, a venue both kept and discarded, and a stale or
     undated ECB reference all verified clean before, signature
-    notwithstanding, because nothing judged them.
+    notwithstanding, because nothing judged them. A round
+    carrying the optional "brl_leg" (Phase 2 SATBRL) is judged
+    the same way field by field (_brl_leg_failures); a round
+    without one verifies exactly as the Phase 1 shape always
+    has.
     """
     failures = []
     now = int(time.time()) if now is None else int(now)
     if not isinstance(rnd, dict):
         return [f"round is not an object ({type(rnd).__name__})"]
-    if set(rnd) != ROUND_FIELDS:
+    if set(rnd) not in (ROUND_FIELDS, ROUND_FIELDS_BRL):
         failures.append(
             f"round fields {sorted(rnd)} are not the writer's "
-            f"{sorted(ROUND_FIELDS)}")
+            f"{sorted(ROUND_FIELDS)} (or that set plus 'brl_leg')")
     if rnd.get("version") != ATTESTATION_VERSION \
             or isinstance(rnd.get("version"), bool):
         failures.append(f"version {rnd.get('version')!r} is not 1")
@@ -652,6 +862,8 @@ def verify_round(rnd, oracle_pubkey32, now=None):
         failures.append("eur_usd_micro outside sanity range [0.5, 2.0]")
     elif rnd.get("btc_eur_derived_cents") != derived_btc_eur_cents(btc_cents, eur_micro):
         failures.append("btc_eur_derived_cents does not recompute from the legs")
+    if "brl_leg" in rnd:
+        failures.extend(_brl_leg_failures(rnd))
     return failures
 
 

@@ -3180,6 +3180,41 @@ sats). The payout math is scale-invariant (verified in
   (747 tests), and `simulate.py` exits 0 with a measured
   SATBRL oracle-leg section (settlement R$ 511,200.00, live
   median R$ 512,000.00, divergence 15.65 bps).
+- Phase 2 SATBRL leg wired into the attestation round
+  (2026-12-17): `oracle.build_round` accepts optional
+  `ptax_usd_brl_micro`, `ptax_date` and `btc_brl_spot_prices`
+  inputs; supplying any of them builds the leg through
+  `brl_leg.build_brl_leg` off the round's attested BTC/USD
+  TWAP cents and carries it as the round's nested `brl_leg`
+  field (settlement cents, live spot median cents, PTAX
+  micro/date, divergence, kept/discarded venues), so
+  `brl_leg.select_price_cents` consumes the field as written.
+  `canonical_message` (sorted keys, compact separators) signs
+  the leg field for field; `verify_round` accepts exactly the
+  Phase 1 field set or that set plus `brl_leg`, and judges the
+  leg semantically: exact subfield shape, leg priced off this
+  round's BTC/USD cents, settlement cents recomputing in
+  exact integers, PTAX date fresh at signing time, live median
+  within the exact 50 bps cross threshold (not just the
+  rounded bps field), at least 3 distinct spot venues across
+  kept and discarded. Halts mirror the EUR leg: stale PTAX or
+  fewer than 3 venues (precondition) returns no round;
+  divergence over 50 bps returns the round unsigned with the
+  halt named `brl: ...`. A round without BRL inputs is
+  byte-identical to the pre-wiring canonical message (pinned
+  as a literal in the tests). Honest limits, unchanged: the
+  inputs are caller-supplied -- no live PTAX/spot feed is
+  wired; which PTAX side (buy/sell/midpoint) the micro value
+  binds to is still undecided; the engine does not consume
+  `brl_leg` for mint/redeem yet and the v2 round shape
+  (`attestation_v2.py`) is unchanged; a Signet SATBRL vault
+  remains pending. 13 new tests
+  (`prototype/oracle/tests/test_brl_round_wiring.py`:
+  hand-computed literals, divergence/stale/too-few-venues
+  halts, tamper of every BRL subfield, malformed leg shapes
+  failing cleanly, no-BRL byte identity) pass, the oracle
+  suite passes from the repo root (347 tests), the prototype
+  suite passes (747 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

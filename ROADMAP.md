@@ -64,10 +64,20 @@
   the derived fix and live spot. The oracle diversity review is
   recorded in the module header (PTAX dealer poll vs exchange
   venues, why PTAX alone cannot execute mint/redeem, residual
-  lag/weekend/single-fix risks). Still pending, honestly:
-  wiring into the attestation round and engine, which PTAX side
-  (buy/sell/midpoint) the leg binds to, a live PTAX/spot feed,
-  and the Signet SATBRL vault.
+  lag/weekend/single-fix risks). Wiring into the attestation
+  round done 2026-12-17: `oracle.build_round` takes optional
+  PTAX (micro rate + date) and live BTC/BRL spot inputs and
+  carries the leg as the round's `brl_leg` field, signed and
+  verified field by field (`sign_round`/`verify_round`); a BRL
+  halt (stale PTAX, fewer than 3 spot venues, divergence over
+  50 bps) halts the round like a EUR halt, and a round without
+  BRL inputs is byte-identical to the Phase 1 shape (13 new
+  tests, `prototype/oracle/tests/test_brl_round_wiring.py`).
+  Still pending, honestly: which PTAX side (buy/sell/midpoint)
+  the leg binds to, a live PTAX/spot feed (inputs are
+  caller-supplied), engine mint/redeem consumption of the
+  field (nothing reads it yet; the v2 round shape is also
+  unchanged), and the Signet SATBRL vault.
 - AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
   `simulate.py`): no design dominates — CL cheapest in-range but
   hard-caps, high-A stableswap drains at near-peg prices; hybrid
