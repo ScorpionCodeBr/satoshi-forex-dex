@@ -1,0 +1,115 @@
+# SFD Phase 2 candidate economics: kinked HP funding curve (audit
+# 2026-12-17, P0-2 / M1) and divergence-based anti-TWAP-arbitrage
+# mint/redeem fee (audit G1 / M8).
+#
+# STATUS: proposal code only. ENABLED_BY_DEFAULT is False and nothing
+# in insurance.py / engine.py imports this module: the live economics
+# remain the decided stability fee of 1-8% APY (default 3%, split
+# floor-20% insurance fund / remainder hedge provider) and the flat
+# 0.10% mint/redeem fees (WHITEPAPER.md sections 7-8, DECISIONS.md
+# sections 2 and 5). Adopting either curve is a council/integrator
+# decision recorded in DECISIONS.md, not a side effect of this file.
+# Evidence: scripts/abm_stress_sim.py (TASK-16) and
+# docs/council-2026-12-17-audit-economics.md.
+#
+# Both functions are pure, integer-bps in / integer-bps out, and
+# piecewise linear between declared knots, so a rollup implementation
+# can reproduce them exactly with no floating point.
+
+ENABLED_BY_DEFAULT = False
+
+# Decided live parameters, restated for comparison only (the source of
+# truth stays insurance.py: STABILITY_MIN_BPS / MAX / DEFAULT and
+# STABILITY_FUND_PERCENT).
+LIVE_STABILITY_MIN_BPS = 100    # 1% APY
+LIVE_STABILITY_MAX_BPS = 800    # 8% APY
+LIVE_STABILITY_DEFAULT_BPS = 300  # 3% APY
+LIVE_FUND_PERCENT = 20          # floor 20% of stability to the fund
+
+# Audit M1 as proposed: 3% base up to 80% HP-liquidity utilisation,
+# 30% at 95%, 50% at 100%. Knots are (utilisation_bps, rate_bps).
+AUDIT_M1_KNOTS = ((0, 300), (8_000, 300), (9_500, 3_000), (10_000, 5_000))
+
+# Council-modified candidate (see the council record): same kink, but
+# capped at 12% APY; above the cap the adjustment variable is mint
+# quantity (pause), not a holder fee nobody will pay.
+COUNCIL_CAPPED_KNOTS = ((0, 300), (8_000, 300), (10_000, 1_200))
+
+
+def _validate_knots(knots):
+    if not knots:
+        raise ValueError("knots must be non-empty")
+    prev_u = -1
+    prev_r = None
+    for u, r in knots:
+        if not isinstance(u, int) or not isinstance(r, int):
+            raise ValueError("knots must be (int, int) bps pairs")
+        if u <= prev_u:
+            raise ValueError("knot utilisation must strictly increase")
+        if r < 0:
+            raise ValueError("knot rate must be non-negative")
+        if prev_r is not None and r < prev_r:
+            raise ValueError("knot rate must be non-decreasing")
+        prev_u, prev_r = u, r
+    if knots[0][0] != 0:
+        raise ValueError("first knot must be at utilisation 0")
+
+
+def kinked_funding_rate_bps(utilisation_bps, knots=AUDIT_M1_KNOTS):
+    """Stability/funding rate (bps APY, charged on notional) for a
+    given HP-liquidity utilisation (bps of capacity demanded).
+
+    Utilisation above 100% returns the last knot's rate: excess demand
+    is a mint-pause condition, not an unbounded fee. Linear
+    interpolation floors toward the lower knot, matching the floor
+    discipline used elsewhere in the prototype.
+    """
+    _validate_knots(knots)
+    if not isinstance(utilisation_bps, int):
+        raise ValueError("utilisation_bps must be int")
+    if utilisation_bps <= 0:
+        return knots[0][1]
+    if utilisation_bps >= knots[-1][0]:
+        return knots[-1][1]
+    for (u0, r0), (u1, r1) in zip(knots, knots[1:]):
+        if u0 <= utilisation_bps <= u1:
+            return r0 + (r1 - r0) * (utilisation_bps - u0) // (u1 - u0)
+    raise AssertionError("unreachable: knots cover [0, last]")
+
+
+def funding_split_bps(rate_bps, fund_percent=LIVE_FUND_PERCENT):
+    """Split a funding rate into (hp_bps, fund_bps) with the decided
+    floor-percent-to-fund discipline: fund gets
+    floor(rate * fund_percent / 100), HP keeps the remainder, so
+    hp + fund == rate exactly."""
+    if not isinstance(rate_bps, int) or rate_bps < 0:
+        raise ValueError("rate_bps must be a non-negative int")
+    if not isinstance(fund_percent, int) or not 0 <= fund_percent <= 100:
+        raise ValueError("fund_percent must be an int in [0, 100]")
+    fund = rate_bps * fund_percent // 100
+    return rate_bps - fund, fund
+
+
+def dynamic_divergence_fee_bps(divergence_bps, threshold_bps=100,
+                               slope_percent=100, cap_bps=2_000):
+    """Anti-TWAP-arbitrage fee (bps) on mint/redeem, audit M8.
+
+    divergence_bps is the signed oracle-vs-spot divergence in bps,
+    e.g. (1 - spot/TWAP) * 10_000 on the mint side in a crash. The fee
+    is zero inside the threshold band (normal oracle lag is not taxed)
+    and claws back slope_percent of the excess divergence beyond it,
+    capped at cap_bps. Symmetric in sign: a stale TWAP in a rally is
+    the mirror arbitrage on the redeem side.
+    """
+    for name, value in (("divergence_bps", divergence_bps),
+                        ("threshold_bps", threshold_bps),
+                        ("slope_percent", slope_percent),
+                        ("cap_bps", cap_bps)):
+        if not isinstance(value, int):
+            raise ValueError(f"{name} must be int")
+    if threshold_bps < 0 or slope_percent < 0 or cap_bps < 0:
+        raise ValueError("threshold/slope/cap must be non-negative")
+    excess = abs(divergence_bps) - threshold_bps
+    if excess <= 0:
+        return 0
+    return min(cap_bps, excess * slope_percent // 100)
