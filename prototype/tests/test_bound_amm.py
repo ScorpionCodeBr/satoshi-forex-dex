@@ -81,15 +81,23 @@ def signed(sel=None, tier="normal", **overrides):
     return oracle.sign_round(rnd, TIER_SECRETS[tier])
 
 
+# EUR/USD median 1.1001 against the 1.0801 genesis centre:
+# about +185 bps, past the hard threshold at any test
+# half-width, so partial cadence enforcement (DECISIONS.md
+# section 15) never refuses these rounds before the
+# booking judge sees them.
+MOVED_TO_110 = dict(
+    btc_eur_spot_prices={"coinbase": 81_820.0,
+                         "kraken": 81_800.0,
+                         "bitstamp": 81_810.0},
+    eur_usd_prices={"ecb": 1.1055, "kraken": 1.1000,
+                    "bitstamp": 1.1001})
+
+
 def signed_at_eur_usd_110():
     # A distinct calm round whose EUR/USD median is 1.1001, so
     # the derived cross (and therefore the pool rate) moves.
-    return signed(
-        twap_end=NOW - 60,
-        btc_eur_spot_prices={"coinbase": 81_820.0, "kraken": 81_800.0,
-                             "bitstamp": 81_810.0},
-        eur_usd_prices={"ecb": 1.1055, "kraken": 1.1000,
-                        "bitstamp": 1.1001})
+    return signed(twap_end=NOW - 60, **MOVED_TO_110)
 
 
 def bound(base="EUR", quote="USD"):
@@ -190,7 +198,7 @@ class BoundAmmTest(unittest.TestCase):
         for sel, stress in ((hourly_selection(), False),
                             (hourly_selection(stress=True), True)):
             refused = pool.recentre(
-                signed(sel, twap_end=NOW - 60),
+                signed(sel, twap_end=NOW - 60, **MOVED_TO_110),
                 stress_fired=stress, breaker_active=False, now=NOW)
             self.assertFalse(refused.applied, sel.window_seconds)
             self.assertTrue(any("5-minute" in f and "300" in f
@@ -220,7 +228,11 @@ class BoundAmmTest(unittest.TestCase):
         pool = opened()
         snapshot = pool_snapshot(pool)
         rate_before = pool.oracle_rate
-        normal = signed(selection(stress=True, breaker=True))
+        # Hard-deviation median, so the retry after the
+        # breaker clears is not refused by partial cadence
+        # enforcement (section 15) inside the interval.
+        normal = signed(selection(stress=True, breaker=True),
+                        **MOVED_TO_110)
         refused = pool.recentre(normal, stress_fired=True,
                                 breaker_active=True, now=NOW)
         self.assertFalse(refused.applied)
@@ -251,9 +263,13 @@ class BoundAmmTest(unittest.TestCase):
         pool.open(genesis_round, stress_fired=False,
                   breaker_active=False, now=NOW, **TERMS)
         snapshot = pool_snapshot(pool)
-        # The genesis round cannot centre the pool a second time.
+        # The genesis round cannot centre the pool a second
+        # time. Presented past the 30-minute minimum
+        # interval, so partial cadence enforcement (section
+        # 15) does not refuse it before the booking judge
+        # records the replay (and staleness) rejection.
         replay = pool.recentre(genesis_round, stress_fired=False,
-                               breaker_active=False, now=NOW)
+                               breaker_active=False, now=NOW + 1800)
         self.assertFalse(replay.applied)
         self.assertTrue(any("already booked" in f
                             for f in replay.failures))
@@ -307,11 +323,11 @@ class BoundAmmTest(unittest.TestCase):
     def test_rejected_attempts_mutate_nothing(self):
         pool = opened()
         snapshot = pool_snapshot(pool)
-        bad_sig = signed(twap_end=NOW - 60)
+        bad_sig = signed(twap_end=NOW - 60, **MOVED_TO_110)
         first = bad_sig["signature"][0]
         bad_sig["signature"] = ("0" if first != "0" else "1") \
             + bad_sig["signature"][1:]
-        stale = signed(twap_end=NOW - 3600)
+        stale = signed(twap_end=NOW - 3600, **MOVED_TO_110)
         for rnd, fragment in ((bad_sig, "signature"),
                               (stale, "freshness")):
             refused = pool.recentre(rnd, stress_fired=False,
@@ -363,8 +379,11 @@ class BoundAmmTest(unittest.TestCase):
     def exercised(self):
         pool = opened()
         pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
-        # A recorded rejection rides along in the ledger.
-        pool.recentre(signed(oracle_set_id="cd" * 32),
+        # A recorded rejection rides along in the ledger
+        # (hard-deviation median: section 15 does not
+        # refuse it before the booking judge).
+        pool.recentre(signed(oracle_set_id="cd" * 32,
+                             **MOVED_TO_110),
                       stress_fired=False, breaker_active=False,
                       now=NOW)
         pool.recentre(signed_at_eur_usd_110(), stress_fired=False,

@@ -154,13 +154,16 @@
 #   (DECISIONS.md section 11) is exposed as the advisory
 #   pool_recentre_due accessor, delegating to the bound
 #   pool's recentre_due unchanged: it journals nothing
-#   here or there and gates neither recentre_pool nor
-#   anything else, because cadence enforcement was not
-#   decided; who pays the keeper is decided (section
-#   14) and recentre_pool's bound layer judges payout
-#   eligibility from journaled inputs, the due gate
-#   binding the bounty only, never the re-centring
-#   (bound_amm.py header). The swap's input vault must
+#   here or there and gates nothing itself. Who pays
+#   the keeper is decided (section 14) and
+#   recentre_pool's bound layer judges payout
+#   eligibility from journaled inputs; partial cadence
+#   enforcement (section 15) is likewise the bound
+#   layer's: a breaker_hold or inside-the-interval
+#   below-hard re-centring refuses there pre-booking,
+#   raising ComposedError here and journaling nothing
+#   in either journal (bound_amm.py header). The swap's
+#   input vault must
 #   be tracked
 #   open by the insurance keeper (minted
 #   through here) even when the AMM wins, because quoting
@@ -2622,7 +2625,12 @@ class ComposedKeeper:
         by bypassing this keeper fails load. Eligibility
         is judged in the bound layer from journaled
         inputs; a malformed keeper_id refuses whole
-        before booking or journaling."""
+        before booking or journaling, as does a
+        re-centring partial cadence enforcement refuses
+        (DECISIONS.md section 15: breaker_hold, or
+        inside the 30-minute interval below the hard
+        threshold) -- ComposedError, round unburned,
+        nothing journaled here or in the bound slice."""
         bound = self._require_router(
             "re-centring the pool").bound_amm
         self._require_keeper_id(keeper_id)

@@ -26,7 +26,12 @@ The decided policy, exactly as recorded:
   booking waits instead of paying the keeper twice for
   one move. The max-age deadline is never inside the
   minimum interval (24 h > 30 min), so the interval only
-  ever delays a soft trigger.
+  ever delays a soft trigger in this judge; section 15
+  partially enforces the interval in the bound layer
+  (refusing ordinary re-centrings inside it below the
+  hard threshold), which is where the interval also
+  covers not_due churn the judge alone would only
+  leave unpaid.
 - Fees-vs-cost guard: a soft-trigger re-centring is
   deferred while the fees accrued since the last booking
   are below the estimated keeper cost. The guard never
@@ -58,14 +63,13 @@ guard figures come as a pair (both or neither) of strict
 ints >= 0 -- half a guard is a caller bug, not a policy.
 
 Honest limits. This is a pure policy judge, wired into
-bound_amm.py two ways. Advisory: BoundAmm.recentre_due()
+bound_amm.py three ways. Advisory: BoundAmm.recentre_due()
 (mirrored as ComposedKeeper.pool_recentre_due())
 derives the centre, half-width, centre age and
 booked-during-breaker flag from the pool and asks this
 judge, so a keeper can ask the pool whether a
 re-centring is due; it journals nothing and gates
-nothing, because refusing an early re-centring was
-not decided. Binding for payout only: who pays the
+nothing. Binding for payout: who pays the
 keeper is decided (DECISIONS.md section 14 -- the LP,
 through a pre-funded bucket carved from the LP slice
 of swap fees), and BoundAmm.recentre() judges due
@@ -75,8 +79,18 @@ context, half-width, fees since the centre booking
 valued at the new rate against the genesis bounty cap
 as keeper cost) to decide the bounty, journaling the
 keeper_id, reason and judging inputs for replay
-re-judging. The due gate never gates the re-centring
-itself: a non-due re-centring applies and pays 0. In
+re-judging. Binding partially for the re-centring
+itself: cadence enforcement is decided (section 15,
+option B -- partial, anti-abuse), and the bound layer
+refuses pre-booking iff the reason is breaker_hold
+under a claimed breaker, or no breaker is claimed,
+the centre age is inside the 30-minute minimum
+interval and the deviation is below the hard
+threshold; the enforcement predicate lives in
+bound_amm.py, this judge still only answers due-or-not
+and why. Everything else applies: a non-due
+re-centring at or past the interval applies and pays
+0 (LP self-service). In
 the advisory path the current oracle rate, now, the
 breaker flag and the fee/cost figures remain caller
 assertions, unauthenticated here, exactly as the

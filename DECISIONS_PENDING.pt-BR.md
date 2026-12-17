@@ -596,14 +596,27 @@ soft, hard override em min(50, 75% da meia-largura) bps
 e, durante breakers, só booking stress-tier;
 implementada como o juiz puro
 `prototype/recentre_policy.py`, com a medição GBM
-reproduzida em `simulate.py`, agora ligada ao caminho
+reproduzida em `simulate.py`, ligada ao caminho
 do keeper como julgamento consultivo —
 `BoundAmm.recentre_due()`, espelhado como
 `ComposedKeeper.pool_recentre_due()`, deriva o centro,
 a meia-largura, a idade do centro e o flag de booking
-durante breaker da própria pool; não registra nada em
-livro-razão e não barra o `recentre()`, porque a
-imposição da cadência não foi decidida).
+durante breaker da própria pool e não registra nada em
+livro-razão). A imposição da cadência agora também
+está decidida e implementada (DECISIONS.md seção 15,
+conselho interno 2026-12-16, opção B parcial
+antiabuso 3-0, escopo 2-1: `BoundAmm.recentre()`
+recusa antes do booking, com o round não queimado e
+nada registrado, uma recentragem `breaker_hold` ou
+uma ordinária dentro do intervalo mínimo de 30 minutos
+abaixo do limiar hard min(50 bps, 75% da
+meia-largura); razões devidas pagam pela seção 14, e
+`not_due` / `deferred_fees` no intervalo ou depois
+dele aplicam pagando 0, preservando o autosserviço do
+LP; o replay rejulga entradas no formato atual,
+entradas legadas isentas; imposição total e nenhuma
+imposição foram ambas rejeitadas, reabertura na
+revisão gate-2 da seção 8).
 Quem paga aquele keeper agora também está decidido
 (DECISIONS.md seção 14, conselho interno 2026-12-16,
 unânime: o LP paga, por um bucket pré-financiado
@@ -618,9 +631,10 @@ está inalterada, o recorte fica dentro da fatia do LP
 e a linha do tempo do seguro não é tocada.
 Implementado em `amm.py`/`bound_amm.py`/`composed.py`
 com a medição em `simulate.py`). O que resta desse
-item é a própria imposição da cadência, autenticar a
-identidade do keeper e autorizar a cadência do claim
-do keeper. A escada
+item é autenticar a identidade do keeper e autorizar
+a cadência do claim do keeper; a própria imposição da
+cadência está decidida e implementada (seção 15
+acima). A escada
 de teto de oferta por moeda da Fase 4 (ROADMAP.md Fases
 3-4) agora também está desenhada e implementada
 localmente (`prototype/cap_ladder.py`) e ligada de

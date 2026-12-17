@@ -557,14 +557,26 @@ fees-vs-cost guard on the soft trigger only, a hard
 override at min(50, 75% of half-width) bps, and
 stress-tier-only booking during breakers; implemented
 as the pure judge `prototype/recentre_policy.py` with
-the GBM measurement reproduced in `simulate.py`, now
-wired into the keeper path as an advisory judgement --
+the GBM measurement reproduced in `simulate.py`, wired
+into the keeper path as an advisory judgement --
 `BoundAmm.recentre_due()`, mirrored as
 `ComposedKeeper.pool_recentre_due()`, derives the
 centre, half-width, centre age and
-booked-during-breaker flag from the pool itself; it
-journals nothing and does not gate `recentre()`,
-because cadence enforcement was not decided). Who pays
+booked-during-breaker flag from the pool itself and
+journals nothing). Cadence enforcement is now decided
+and implemented too (DECISIONS.md section 15, internal
+council 2026-12-16, option B partial anti-abuse 3-0,
+scope 2-1: `BoundAmm.recentre()` refuses pre-booking,
+round unburned and nothing journaled, a `breaker_hold`
+re-centring or an ordinary one inside the 30-minute
+minimum interval below the hard threshold
+min(50 bps, 75% of half-width); due reasons pay per
+section 14, and `not_due` / `deferred_fees` at or past
+the interval apply paying 0, preserving LP
+self-service; replay re-judges current-shape entries,
+legacy entries exempt; full enforcement and no
+enforcement both rejected, reopening at the section 8
+gate-2 review). Who pays
 that keeper is now decided too (DECISIONS.md section
 14, internal council 2026-12-16, unanimous: the LP
 pays, through a pre-funded bucket carved at accrual
@@ -578,9 +590,10 @@ is unchanged, the carve sits inside the LP slice, and
 the insurance timeline is untouched. Implemented in
 `amm.py`/`bound_amm.py`/`composed.py` with the
 measurement in `simulate.py`). What remains of that
-item is cadence enforcement itself, authenticating
-the keeper identity, and authorizing the keeper
-claim's cadence. The Phase 4 per-currency supply-cap
+item is authenticating the keeper identity and
+authorizing the keeper claim's cadence; cadence
+enforcement itself is decided and implemented
+(section 15 above). The Phase 4 per-currency supply-cap
 ladder (ROADMAP.md Phases 3-4) is now likewise designed
 and implemented locally (`prototype/cap_ladder.py`) and
 wired opt-in into the composed mint path (2026-12-16:

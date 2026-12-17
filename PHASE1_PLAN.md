@@ -2636,6 +2636,73 @@ sats). The payout math is scale-invariant (verified in
   paying and every not-due reason paying 0) pass, the
   full prototype suite passes (658 tests), and
   `simulate.py` exits 0.
+- Phase 2 re-centring cadence enforcement decided and
+  implemented (2026-12-16, while WP6 on-chain rolls
+  wait for the 2026-12-22 maturity): the council
+  decided (DECISIONS.md section 15, option B partial
+  anti-abuse 3-0 over full enforcement and none, scope
+  2-1 with the risk seat dissenting) that
+  `BoundAmm.recentre()` refuses whole pre-booking --
+  `BoundAmmError`, round unburned, nothing journaled
+  -- iff a breaker is claimed and the judge reason is
+  `breaker_hold` (centre already booked during this
+  breaker, under 1 hour old, below the soft trigger:
+  a refresh would only extend the section 10 unpause
+  window), or no breaker is claimed, the centre age
+  is inside the 30-minute minimum interval and the
+  deviation is below the hard threshold min(50 bps,
+  75% of half-width), 37.5 bps at genesis. Everything
+  else books as before: due reasons pay per section
+  14, hard deviation inside the interval and
+  `breaker_stress` apply, `not_due` / `deferred_fees`
+  at or past 1,800s apply paying 0, preserving LP
+  self-service (full enforcement would block it where
+  section 14 names it the fallback: US$ 10k TVL, fees
+  about US$ 350/yr, bucket about US$ 14/yr, the US$ 2
+  guard about 2.1 days of fees against the 24 h
+  maximum centre age and a 1.56% of TVL/yr LVR bound;
+  no enforcement lets unpaid churn reset the
+  centre-age/fees-snapshot clocks, burn single-use
+  rounds, take centre-timing optionality and extend
+  the breaker unpause window in sub-hour steps).
+  Implemented in `bound_amm.py` only (unbound
+  `amm.HybridAmm.recentre` and the router untouched,
+  genesis `open()` untouched): `_judge_recentre`
+  judges from (rate, breaker_active, now) so the live
+  pre-judge, apply-judge and replay re-judge share one
+  path, the pre-judge running only on a readable rate
+  with strict-int `now` / strict-bool `breaker_active`
+  so malformed-input error precedence is preserved,
+  replay re-judging both conditions for current-shape
+  entries (forged/rechained non-compliant entries fail
+  load, legacy entries exempt, no new journal fields).
+  Honest limits: refused attempts leave no audit
+  evidence, a forged-rate round can raise the cadence
+  error before its booking rejection is recorded,
+  `now` fuzz from TWAP freshness (about 600s) makes
+  the interval boundary fuzzy, lying about
+  `breaker_active` bypasses the hold refusal and can
+  manufacture a `breaker_stress` bounty (pre-existing
+  section 14 hole), a 25-37.5 bp deviation can wait up
+  to 30 minutes, and about-31-minute griefing remains
+  self-funded; reopening at the section 8 gate-2
+  review (US$ 250k TVL / six months) with measured
+  keeper cost, LVR, centre error and churn evidence.
+  Remaining: WP6 on-chain rolls at the 2026-12-22
+  maturity, insurance-claim trigger, keeper identity
+  authentication and keeper-claim cadence
+  authorization. 5 new tests and 4 rewritten
+  (recentre_keeper, hand-computed boundary literals:
+  refusal at 1,799s with the same round booking and
+  paying the 200 cap at 1,800s, `not_due` refused at
+  60s and applying paying 0 at 1,800s, `deferred_fees`
+  applying paying 0 at 1,800s, `breaker_hold` refused
+  with drift-to-trigger `breaker_stress` paying and a
+  flat refresh at exactly 3,600s applying, forged
+  inside-interval/`breaker_hold` entries failing load,
+  legacy inside-interval journal loading, composed
+  refusal journaling nothing) pass, the full prototype
+  suite passes (663 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

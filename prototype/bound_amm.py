@@ -64,10 +64,15 @@
 # - Pre-checks run BEFORE booking so a round is never burned
 #   by an attempt this layer cannot apply: opening an open
 #   pool, re-centring/swapping an unopened one, genesis terms
-#   the pool constructor refuses, or a re-centring the pool is
-#   too small to apply raise BoundAmmError and book nothing.
-#   Everything the booking rule itself judges is left to the
-#   booking, so those refusals ARE recorded.
+#   the pool constructor refuses, a re-centring the pool is
+#   too small to apply, or a re-centring partial cadence
+#   enforcement refuses (section 15, below) raise
+#   BoundAmmError and book nothing. Everything the booking
+#   rule itself judges is left to the booking, so those
+#   refusals ARE recorded -- with one ordering limit: the
+#   cadence pre-judge reads the presented round's rate, so a
+#   forged-rate round inside the interval raises the cadence
+#   error before its booking rejection would be recorded.
 # - Swaps delegate to the pool unchanged (atomic refusal is
 #   still the mint/redeem backstop handoff). The backstop is
 #   wired in router.py, not in this layer.
@@ -215,8 +220,8 @@
 # journaled with the keeper_id, due reason and judging
 # inputs, and re-judged on replay so a forged reason,
 # judging input or payout fails load even rechained.
-# The due gate is for payout only, never for the
-# re-centring itself. Fee balances are
+# The due gate is for payout, and -- partially, section
+# 15 below -- for the re-centring itself. Fee balances are
 # allocated as claims across deposit/withdraw; the LP
 # slice is paid out on claim_lp_fees and the insurance
 # slice on claim_insurance_fees (in kind; composed.py
@@ -256,24 +261,60 @@
 # fees-vs-cost guard on the soft trigger only, hard
 # override at min(50, 75% of half-width) bps, stress-tier
 # booking only during breakers) and implemented as the
-# pure judge in recentre_policy.py, now wired into this
-# module as an advisory judgement: recentre_due() derives
+# pure judge in recentre_policy.py, wired into this
+# module three ways. Advisory: recentre_due() derives
 # the centre rate, the CL half-width, the centre age and
 # the booked-during-breaker flag from the pool itself, so
 # a keeper can ask the pool whether a re-centring is due
-# without re-asserting facts the pool already records.
-# The wiring is advisory only: recentre_due() journals
-# nothing and recentre() does not gate on it, because
-# cadence enforcement -- refusing an early re-centring --
-# was not decided; between re-centrings swaps still trade
-# at the last booked centre however old it gets. The
-# current oracle rate, now, the breaker flag and the
-# optional fees/cost pair in recentre_due() remain
-# caller assertions. Payout eligibility is the one
-# place the judge binds: recentre() itself judges due
-# from journaled inputs (above) to decide the section
-# 14 bounty, and only the bounty -- a non-due
-# re-centring still applies and pays 0. Keeper
+# without re-asserting facts the pool already records;
+# it journals nothing. The current oracle rate, now, the
+# breaker flag and the optional fees/cost pair in
+# recentre_due() remain caller assertions. Payout:
+# recentre() itself judges due from journaled inputs
+# (above) to decide the section 14 bounty. Partial
+# cadence enforcement (section 15, council 2026-12-16,
+# option B over full enforcement and none): recentre()
+# refuses whole, pre-booking -- BoundAmmError, round
+# unburned, nothing journaled -- iff a breaker is
+# claimed and the reason is breaker_hold (centre already
+# booked during this breaker, under an hour old, below
+# the soft trigger: a refresh would only extend the
+# section 10 unpause window), or no breaker is claimed,
+# the centre age is inside the 30-minute minimum
+# interval and the deviation is below the hard
+# threshold min(50 bps, 75% of half-width). Everything
+# else books as before: due reasons pay per section 14,
+# hard deviation inside the interval and breaker_stress
+# apply, and not_due / deferred_fees at or past the
+# interval apply paying 0 -- LP self-service, the
+# small-pool fallback section 14 names, is preserved.
+# Genesis open() is untouched; the first re-centring is
+# judged against the genesis booking context with no
+# special case. Replay re-judges both conditions for
+# current-shape entries, so a forged or rechained
+# non-compliant entry fails load; legacy pre-section-14
+# entries are exempt and load keeper None as before. No
+# new journal fields: centre_age_seconds, the breaker
+# flags, the fees/cost pair, the old/new rates and the
+# genesis half-width already recompute both conditions.
+# Honest limits of the partial rule: a refused attempt
+# leaves no audit evidence (raise, journal nothing --
+# the malformed keeper_id / negative-age precedent; a
+# composed replay still requires pool_recentre to
+# consume a booking); pre-judging on the readable rate
+# means a forged-rate round can raise the cadence error
+# before its booking rejection is recorded; now is a
+# caller assertion fuzzed by the signed TWAP freshness
+# bound (~600s), so the interval boundary is fuzzy;
+# lying about breaker_active bypasses the breaker_hold
+# refusal and can manufacture a breaker_stress bounty
+# (the pre-existing section 14 hole, not closed here);
+# a 25-37.5 bp deviation at genesis terms can be
+# refused for up to 30 minutes, bounded by the hard
+# override; and griefing at about a 31-minute cadence
+# remains, self-funded, with the centre staying fresh.
+# Between re-centrings swaps still trade at the last
+# booked centre however old it gets. Keeper
 # identity is a caller assertion, not authenticated,
 # the same open item as the roll keeper; at launch or
 # near-zero fees the bucket is empty, a due re-centring
@@ -723,10 +764,11 @@ class BoundAmm:
         cadence (DECISIONS.md section 11), judged by
         recentre_policy.judge. Advisory only: this is the
         keeper-facing judgement so a keeper can ask the
-        pool, and it neither gates recentre() -- cadence
-        enforcement, refusing an early re-centring, was
-        not decided -- nor journals anything, so asking
-        mutates nothing. The pool derives its own inputs:
+        pool, and it journals nothing, so asking mutates
+        nothing. Partial cadence enforcement (section
+        15) is judged inside recentre() itself, from the
+        presented round's rate, not through this
+        accessor. The pool derives its own inputs:
         the centre rate from the last booked round, the
         half-width from the pool's CL range, the centre
         age as now minus the centre booking's booked_at,
@@ -1037,9 +1079,17 @@ class BoundAmm:
         journaled on the entry, so replay re-judges and
         recomputes the payout: a forged reason, judging
         input or payout fails load even rechained. The
-        due gate is for payout only, never for the
-        re-centring itself: a non-due re-centring still
-        applies, pays 0 and preserves the bucket. A
+        due gate is for payout; partial cadence
+        enforcement (DECISIONS.md section 15) is the one
+        place it also gates the re-centring itself: a
+        breaker_hold re-centring, or an ordinary one
+        inside the 30-minute minimum interval below the
+        hard deviation threshold, refuses whole before
+        booking -- BoundAmmError, the round unburned,
+        nothing journaled -- while everything else
+        books as before, a non-due re-centring at or
+        past the interval applying and paying 0 (LP
+        self-service). A
         malformed keeper_id, or now earlier than the
         centre booking (a negative centre age, refused
         rather than clamped, as in recentre_due),
@@ -1070,6 +1120,27 @@ class BoundAmm:
                 raise BoundAmmError(
                     f"re-centring refused before booking: {exc}"
                 ) from exc
+            if type(now) is int \
+                    and type(breaker_active) is bool:
+                # Partial cadence enforcement (section
+                # 15), pre-judged from the readable rate
+                # so a refused attempt burns no round
+                # and journals nothing. Malformed now /
+                # breaker_active skip the pre-judge and
+                # fall through to the booking path,
+                # preserving today's error precedence
+                # (the booking judge records or raises
+                # exactly as before). The pre-judge and
+                # the apply-judge in _apply_recentre are
+                # the same _judge_recentre over the same
+                # pool state -- booking mutates only the
+                # ledger, and booked_at is now -- so the
+                # two judgements cannot differ.
+                judgement, _judging = self._judge_recentre(
+                    rate, breaker_active, now)
+                self._refuse_cadence_violation(
+                    judgement, breaker_active,
+                    now - self._centre_context[1])
         result = self._book(rnd, stress_fired=stress_fired,
                             breaker_active=breaker_active, now=now)
         if not result.booked:
@@ -1317,40 +1388,46 @@ class BoundAmm:
         return [fees[self._base_currency],
                 fees[self._quote_currency]]
 
-    def _judge_recentre(self, rate, centre_context):
-        """Section 11 due judgement for section 14
-        payout eligibility, from journaled inputs only.
-        Returns (reason, judging fields to journal).
+    def _judge_recentre(self, rate, breaker_active, now):
+        """Section 11 due judgement, from journaled
+        inputs only. Returns (judgement, judging fields
+        to journal). One path serves the live pre-judge
+        in recentre() (rate readable from the presented
+        round, breaker_active and now the caller's
+        claimed context), the apply-judge in
+        _apply_recentre (rate from the booked round,
+        context from the booking entry, whose booked_at
+        is the live now) and the replay re-judge in
+        _load_recentre, so the three cannot drift.
         Every judge input is derived here, none is a
         caller-supplied price: the old centre and
         half-width from the pool, the new rate from the
-        booked round, the centre age as the new
-        booking's booked_at minus the centre booking's,
-        the breaker flag and booked-during-breaker flag
-        from the two bookings' recorded context, and
-        the fees guard pair -- fees accrued since the
-        centre booking are the pool's cumulative swap
-        fees minus the snapshot taken at that booking
-        (journaled swaps only; recentre dust is not a
-        swap fee and never counts), valued in quote
-        cents at the newly booked rate with the base
-        leg floored, against the keeper cost taken as
-        the genesis bounty cap in quote cents (the most
-        this re-centring can pay; a soft trigger whose
-        fees since booking do not cover the cap is
-        deferred_fees and pays 0, while hard, max-age
-        and breaker reasons ignore the guard exactly as
-        the judge defines). What is not judged: cadence
-        enforcement -- the re-centring applies whatever
-        the reason -- and keeper identity, a caller
-        assertion."""
+        round, the centre age as now minus the centre
+        booking's booked_at, the booked-during-breaker
+        flag from the centre booking's recorded
+        context, and the fees guard pair -- fees
+        accrued since the centre booking are the pool's
+        cumulative swap fees minus the snapshot taken
+        at that booking (journaled swaps only; recentre
+        dust is not a swap fee and never counts),
+        valued in quote cents at the new rate with the
+        base leg floored, against the keeper cost taken
+        as the genesis bounty cap in quote cents (the
+        most this re-centring can pay; a soft trigger
+        whose fees since booking do not cover the cap
+        is deferred_fees and pays 0, while hard,
+        max-age and breaker reasons ignore the guard
+        exactly as the judge defines). The judgement
+        gates the section 14 payout and, partially,
+        the re-centring itself (section 15,
+        _refuse_cadence_violation). Keeper identity is
+        not judged: a caller assertion."""
         centre_booked_during_breaker, centre_booked_at = \
             self._centre_context
-        breaker_active, booked_at = centre_context
-        centre_age_seconds = booked_at - centre_booked_at
+        centre_age_seconds = now - centre_booked_at
         if centre_age_seconds < 0:
             raise BoundAmmError(
-                f"booking at {booked_at} is earlier than "
+                f"booking at {now} is earlier than "
                 f"the centre booking at {centre_booked_at}: "
                 "a negative centre age is refused, not "
                 "clamped")
@@ -1373,7 +1450,7 @@ class BoundAmm:
                 keeper_cost_cents=keeper_cost_quote_cents)
         except recentre_policy.RecentringPolicyError as exc:
             raise BoundAmmError(str(exc)) from exc
-        return judgement.reason, {
+        return judgement, {
             "centre_age_seconds": centre_age_seconds,
             "centre_booked_during_breaker":
                 centre_booked_during_breaker,
@@ -1382,6 +1459,66 @@ class BoundAmm:
                 fees_accrued_quote_cents,
             "keeper_cost_quote_cents":
                 keeper_cost_quote_cents}
+
+    @staticmethod
+    def _refuse_cadence_violation(judgement, breaker_active,
+                                  centre_age_seconds):
+        """Partial cadence enforcement (DECISIONS.md
+        section 15, council option B): raise
+        BoundAmmError iff (1) a breaker is claimed and
+        the judge reason is breaker_hold -- the centre
+        was already booked during this breaker, is
+        under an hour old and has not drifted to the
+        soft trigger, so a refresh would only extend
+        the section 10 one-hour unpause window; or
+        (2) no breaker is claimed, the centre age is
+        inside the 30-minute minimum interval between
+        ordinary re-centrings (section 11) and the
+        deviation is below the hard threshold
+        min(50 bps, 75% of the half-width) -- covering
+        min_interval and not_due inside the interval
+        (deferred_fees cannot arise there: the judge
+        answers min_interval first). Everything else
+        is allowed: due reasons, hard deviation inside
+        the interval, breaker_stress, and not_due /
+        deferred_fees at or past the interval (LP
+        self-service, paying 0). The caller decides
+        where the refusal lands: live recentre()
+        pre-judges before booking, so the round is
+        unburned and nothing is journaled; replay
+        refuses the load. No new journal fields: the
+        journaled centre_age_seconds, breaker flags,
+        fees/cost pair and old/new rates plus the
+        genesis half-width recompute both conditions."""
+        if breaker_active \
+                and judgement.reason == "breaker_hold":
+            raise BoundAmmError(
+                "re-centring refused by partial cadence "
+                "enforcement (DECISIONS.md section 15): "
+                "breaker_hold -- the centre was already "
+                "booked during this breaker, is "
+                f"{centre_age_seconds}s old (under the "
+                "one-hour section 10 window) and has not "
+                "drifted to the soft trigger; refusing "
+                "before booking or journaling anything, "
+                "so the round is not burned")
+        if not breaker_active \
+                and centre_age_seconds \
+                < recentre_policy.MIN_INTERVAL_SECONDS \
+                and judgement.deviation_bps \
+                < judgement.hard_bps:
+            raise BoundAmmError(
+                "re-centring refused by partial cadence "
+                "enforcement (DECISIONS.md section 15): "
+                f"centre age {centre_age_seconds}s is "
+                "inside the 30-minute minimum interval "
+                "between ordinary re-centrings and the "
+                f"deviation {judgement.deviation_bps} "
+                f"bps is below the hard threshold "
+                f"{judgement.hard_bps} bps "
+                f"(judge reason {judgement.reason}); "
+                "refusing before booking or journaling "
+                "anything, so the round is not burned")
 
     def _apply_recentre(self, booking_seq, round_hash, rnd,
                         centre_context, keeper_id=None,
@@ -1399,11 +1536,16 @@ class BoundAmm:
         else:
             # Judged before the pool mutates, from the
             # old centre and its booking snapshot.
-            reason, judging = self._judge_recentre(
-                rate, centre_context)
+            # Enforcement is not re-checked here: live
+            # recentre() pre-judged before booking and
+            # _load_recentre checks before applying, so
+            # this shared apply path stays the one place
+            # a booked round becomes a centre.
+            judgement, judging = self._judge_recentre(
+                rate, centre_context[0], centre_context[1])
             pool_entry = self._pool.recentre(
                 *rate, keeper_id=keeper_id,
-                keeper_due_reason=reason)
+                keeper_due_reason=judgement.reason)
         self._centre_context = centre_context
         self._centre_swap_fees = self._swap_fees_snapshot()
         body = {k: v for k, v in pool_entry.items()
@@ -1642,7 +1784,24 @@ class BoundAmm:
             # journaled inputs and recomputes the bounty;
             # a forged reason, judging input or payout
             # fails the entry comparison even rechained.
+            # Partial cadence enforcement (section 15)
+            # is re-judged on the same inputs: a forged
+            # or rechained current-shape entry a live
+            # recentre() would have refused fails load.
+            # Legacy pre-section-14 entries below are
+            # exempt -- they predate the judgement
+            # itself and load keeper None as before.
             self._check_keeper_id(entry["keeper_id"])
+            rate = _rate_from_round(
+                self._base_currency, self._quote_currency,
+                booking_entry["round"])
+            judgement, _judging = self._judge_recentre(
+                rate, booking_entry["breaker_active"],
+                booking_entry["booked_at"])
+            self._refuse_cadence_violation(
+                judgement, booking_entry["breaker_active"],
+                booking_entry["booked_at"]
+                - self._centre_context[1])
             self._apply_recentre(
                 entry["booking_seq"], entry["round_hash"],
                 booking_entry["round"],

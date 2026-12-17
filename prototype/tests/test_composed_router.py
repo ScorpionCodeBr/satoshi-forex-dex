@@ -550,9 +550,13 @@ class ComposedRouterTest(unittest.TestCase):
             signed(amm=True), stress_fired=False, breaker_active=False,
             now=NOW, **TERMS)
         self.assertTrue(opened.applied, opened.failures)
+        # Past the 30-minute minimum interval: a flat
+        # re-centring inside it is refused by partial
+        # cadence enforcement (DECISIONS.md section 15).
         recentred = keeper.recentre_pool(
-            signed(amm=True, twap_end=NOW - 120), stress_fired=False,
-            breaker_active=False, now=NOW)
+            signed(amm=True, twap_end=NOW + 1740, now=NOW + 1800),
+            stress_fired=False, breaker_active=False,
+            now=NOW + 1800)
         self.assertTrue(recentred.applied, recentred.failures)
         self.assertEqual(
             [e["kind"] for e in keeper.journal],

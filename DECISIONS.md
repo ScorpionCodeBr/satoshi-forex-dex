@@ -935,9 +935,11 @@ only: no token, no deployment, no real funds.
 Decided 2026-12-16 by the internal council (three votes;
 dissents recorded below). This closes the cadence half of
 the item section 10 left open -- how often `recentre()`
-is called. Who pays the keeper remains open: no funding
-source is invented here, and the decided 80/20/0 fee
-split (section 8) is unchanged.
+is called. Who pays the keeper was left open here -- no
+funding source is invented in this section, and the
+decided 80/20/0 fee split (section 8) is unchanged; it
+was decided later the same day in section 14, and
+cadence enforcement in section 15.
 
 **Decision.**
 
@@ -1016,11 +1018,14 @@ testnet data -- measured booking latency for
 `amm_rate` rounds, realised LVR against keeper cost,
 and centre error during breakers -- at the mandatory
 US$ 250k TVL / six-month review (section 8 gate 2),
-together with the still-open keeper-pay specification
-(section 8 gate 3): whoever pays for re-centring is
+together with the keeper-pay specification (section 8
+gate 3, decided in section 14) and partial cadence
+enforcement (section 15, whose reopening gate is the
+same review): whoever pays for re-centring is
 paying to reopen the pool during breakers (section 10),
-and the fees guard's cost estimate needs that answer to
-be more than a caller assertion.
+and the fees guard's cost estimate needs a measured
+keeper cost to be more than the cap proxy section 14
+adopted.
 
 **Implemented with the decision.**
 `prototype/recentre_policy.py`, a pure judge (exact
@@ -1033,12 +1038,13 @@ the keeper path as an advisory judgement
 the centre, half-width, centre age and
 booked-during-breaker flag itself, and the caller
 supplies only the current oracle rate, `now`, the
-breaker flag and the optional fees/cost pair. The
-wiring enforces nothing -- `recentre()` does not
-consult the judge, because refusing an early
+breaker flag and the optional fees/cost pair. At this
+decision the wiring enforced nothing -- `recentre()`
+did not consult the judge, because refusing an early
 re-centring was not decided, and judgements are not
-journaled -- so no pool re-centres because of this
-module; enforcement and keeper pay remain open.
+journaled. Keeper pay was decided in section 14 and
+partial cadence enforcement in section 15, both
+2026-12-16; the advisory accessor remains as above.
 Emulation only: no token, no deployment, no real funds.
 
 ## 12. In-kind insurance balance: counts zero, never converted
@@ -1361,7 +1367,8 @@ unanimous). This closes the open item named in
 sections 8, 10 and 11 and in DECISIONS_PENDING.md
 ("who pays that keeper is likewise still open"). It
 does not decide who triggers the insurance claim in
-production, cadence enforcement, or identity
+production, cadence enforcement (decided later the
+same day, section 15), or identity
 authentication; those remain open below. Reversible
 by a later council with measurement; genesis terms
 make the parameters per-pool.
@@ -1415,9 +1422,12 @@ currency: keeper allocation == bucket + claimable +
 paid, and the overall fee-balance identity holds
 including dust, insurance, protocol and LP net.
 
-**Due gate.** Eligibility gates the payout only,
-never the re-centring itself: a non-due re-centring
-still applies, pays 0 and preserves the bucket.
+**Due gate.** Eligibility gates the payout; at this
+decision it never gated the re-centring itself, so a
+non-due re-centring still applied, paid 0 and
+preserved the bucket. Section 15 later added partial
+enforcement: two anti-abuse cases now refuse
+pre-booking, everything else still applies as here.
 Eligibility is judged in `bound_amm` at re-centring
 time from journaled inputs -- the old centre, the
 booked round rate, centre age from the booking
@@ -1514,10 +1524,11 @@ US$ 10k TVL no fee formula pays. Who triggers the
 insurance claim in production remains open, a separate
 item. Claim authorization and cadence for the keeper
 claim are unspecified beyond the named-bucket whole
-claim. Cadence enforcement remains undecided: the due
-judgement binds only the payout, and a non-due
-re-centring still applies. The fees guard is judged
-against the cap, not a measured keeper cost, because
+claim. Cadence enforcement was undecided at this
+decision -- the due judgement bound only the payout --
+and was decided partially in section 15. The fees
+guard is judged against the cap, not a measured
+keeper cost, because
 no measured cost exists yet; the reopening gates above
 are where a measured cost enters.
 
@@ -1531,8 +1542,9 @@ claim mirror), `composed.py` (keeper on
 `pool_recentre`, terms on `pool_open`,
 `pool_claim_recentre_keeper_fees` by slice, bypass
 fails replay; router not exposed),
-`recentre_policy.py` (header: the payout gate is the
-judge's one binding use), the measurement in
+`recentre_policy.py` (header: the payout gate was
+then the judge's one binding use; section 15 added
+partial enforcement as the second), the measurement in
 `simulate.py` with literal asserts, and hand-computed
 tests in `prototype/tests/test_recentre_keeper.py`
 (carve 39/40 cents on the two 2,000,000-cent swaps,
@@ -1547,3 +1559,177 @@ failing load). Existing claim suites pin the carve to
 literals keep testing claim mechanics; the default
 carve is covered by the new suite. Emulation only: no
 token, no deployment, no real funds.
+
+## 15. Re-centring cadence enforcement: partial,
+anti-abuse only
+
+Decided 2026-12-16 by the internal council (risk, LP
+economics, implementation seats) under the owner's
+delegation of this minor decision to the council. The
+question section 11 left open and section 14 repeated:
+does `BoundAmm.recentre()` refuse a re-centring the
+section 11 judge calls not due, or only refuse its
+bounty? Three options: A, full enforcement (refuse
+every non-due reason); B, partial enforcement (refuse
+only the anti-abuse cases below); C, none (the section
+14 status quo). **B carried 3-0.** The scope of B
+carried 2-1, dissent recorded below. Reversible by a
+later council with measurement, at the reopening gate
+below.
+
+**Decision.** `BoundAmm.recentre()` refuses whole,
+pre-booking -- `BoundAmmError` raised, the presented
+round unburned, nothing journaled in any journal --
+iff either:
+
+1. a breaker is claimed and the judge reason is
+   `breaker_hold`: the centre was already booked
+   during this breaker, is under 1 hour old and has
+   not drifted to the soft trigger; or
+2. no breaker is claimed, the centre age is inside
+   the 30-minute minimum interval (under 1,800s) and
+   the deviation is below the hard threshold
+   min(50 bps, 75% of the CL half-width) -- 37.5 bps
+   at the genesis 50 bp half-width. This covers judge
+   reasons `min_interval` and `not_due` inside the
+   interval (`deferred_fees` cannot arise there: the
+   judge answers `min_interval` first); section 11's
+   interval is between ordinary re-centrings, not
+   only between paid ones.
+
+Everything else books exactly as before section 15:
+due reasons (`trigger`, `hard_deviation`, `max_age`,
+`breaker_stress`) apply and pay per section 14; hard
+deviation inside the interval and `breaker_stress`
+inside the hold window apply; `not_due` and
+`deferred_fees` at or past 1,800s apply paying 0 --
+LP self-service / voluntary re-centring, the
+small-pool fallback section 14 names, is preserved.
+Genesis `open()` is untouched; the first re-centring
+is judged against the genesis booking context with no
+special case. The unbound `amm.HybridAmm.recentre`
+and the router are untouched: enforcement lives only
+in the bound layer, where the booked centre, its age
+and the breaker context are recorded facts. Replay
+re-judges both conditions for current-shape entries,
+so a forged or rechained non-compliant entry fails
+load; legacy pre-section-14 entries are exempt and
+load keeper None as before. No new journal fields:
+`centre_age_seconds`, the breaker flags, the
+fees/cost pair, the old/new rates and the genesis
+half-width already recompute both conditions.
+
+**Why not A (full enforcement).** A non-due
+re-centring already pays 0 (the section 14 gate), the
+centre moves only to a signed 5-minute TWAP rate,
+and the rounding dust stays in LP outstanding, so
+the unpaid act itself extracts nothing from the
+pool. The fees guard is judged against the genesis
+bounty cap as a proxy, not a measured keeper cost,
+so `deferred_fees` is not evidence a re-centring is
+wasteful. A would block LP self-service exactly
+where section 14 names it as the fallback: at
+US$ 10k TVL, swap fees are about US$ 350/yr and the
+keeper bucket about US$ 14/yr, while the US$ 2 guard
+is about 2.1 days of fees -- longer than the 24 h
+maximum centre age -- so full enforcement leaves a
+small pool sitting on a stale centre against an LVR
+bound of 1.56% of TVL/yr. And `now` /
+`breaker_active` are caller assertions, so A would
+bind only honest keepers.
+
+**Why not C (no enforcement).** Unpaid churn is not
+free. Each applied re-centring resets the centre-age
+and fees-snapshot clocks, sniping an honest keeper's
+due-ness, deferring the max-age deadline and
+stranding the bucket; it burns single-use signed
+rounds; it gives the caller centre-timing
+optionality against order flow; and `breaker_hold`
+refreshes extend the section 10 one-hour unpause
+window indefinitely in sub-hour steps, keeping swaps
+open through a breaker on centres the cadence never
+called due. B targets exactly those abuses and
+nothing else.
+
+**Dissent on scope (risk seat, outvoted 2-1).**
+Refuse only the `min_interval` reason, not `not_due`
+inside the window. The LP-economics and
+implementation seats answered that section 11's
+30 minutes is an interval between ordinary
+re-centrings, and the judge expresses it only as a
+soft-trigger delay because it answers "due?", not
+"allowed?" -- a flat re-centring at minute 5 resets
+the same clocks as a soft-trigger one at minute 5,
+so exempting it would leave the churn C was rejected
+for, at zero deviation.
+
+**Risks and honest limits.** A refused attempt
+leaves no audit evidence: it raises and journals
+nothing, the malformed `keeper_id` / negative-age
+precedent; a composed replay still requires
+`pool_recentre` to consume a booking, so refusal
+cannot be forged into history either. Pre-judging on
+the readable rate means a forged-rate round inside
+the interval raises the cadence error before its
+booking rejection would be recorded. `now` is a
+caller assertion fuzzed by the signed TWAP freshness
+bound (about 600s), so the interval boundary is
+fuzzy by that much. Lying about `breaker_active`
+bypasses the `breaker_hold` refusal and can
+manufacture a `breaker_stress` bounty -- the
+pre-existing section 14 hole, not closed here. A
+25-37.5 bp deviation at genesis terms can be refused
+for up to 30 minutes, bounded by the hard override.
+Griefing at about a 31-minute cadence remains,
+self-funded, with the centre staying fresh. Keeper
+identity authentication and authorizing the keeper
+claim's cadence remain open, as in section 14.
+
+**Reopening gate.** The section 8 gate-2 review
+(US$ 250k TVL / six months), with measured booking
+latency, centre error in breakers, realised LVR
+against keeper cost, and non-due frequency,
+round-burning and bounty sniping. Move to A only if
+a measured keeper cost replaces the cap proxy AND LP
+self-service is no longer the small-pool fallback
+(or voluntary re-centrings show measurable MEV/LVR
+extraction); relax toward C, or to judge-reason-only
+scope, if honest refusals cost more than the
+clock-flipping and unpause-extension prevented.
+
+**Implemented with the decision.** `bound_amm.py`:
+`_judge_recentre` refactored to judge from (rate,
+breaker_active, now) so the live pre-judge, the
+apply-judge and the replay re-judge share one path;
+`recentre()` pre-judges only on a readable rate with
+strict-int `now` and strict-bool `breaker_active`,
+falling through to today's booking path otherwise so
+malformed-input error precedence is preserved;
+`_refuse_cadence_violation` is the section 15
+predicate; `_load_recentre` re-judges it for
+current-shape entries only. Header and docstrings in
+`bound_amm.py`, `recentre_policy.py` (the judge stays
+pure; enforcement is the bound layer's) and
+`composed.py` updated from advisory/not-decided to
+the three wirings: advisory `recentre_due`, section
+14 payout, section 15 partial enforcement. Tests in
+`prototype/tests/test_recentre_keeper.py`: the
+deliberate `min_interval` / `breaker_hold`-applies
+tests rewritten to refusal semantics (round unburned,
+retry at exactly 1,800s books and pays; drift to the
+soft trigger inside the hold window is
+`breaker_stress` and pays; flat refresh at exactly
+3,600s applies), `not_due` refused inside the
+interval and applying paying 0 at 1,800s,
+`deferred_fees` applying paying 0 at 1,800s, hard
+deviation inside the interval applying (existing),
+forged rechained `not_due`-inside-interval and
+`breaker_hold` entries failing load, a legacy
+inside-interval journal still loading, malformed
+context / unreadable rate falling through to the
+booking path, and the composed path refusing while
+journaling nothing. Incidental fixtures elsewhere
+that presented flat rounds inside the interval now
+present hard-deviation rounds or wait out the
+interval, listed in the slice report. Emulation
+only: no token, no deployment, no real funds.

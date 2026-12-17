@@ -12,6 +12,19 @@
 # it). Legacy genesis/recentre journals load with
 # carve 0 / keeper None / payout 0.
 #
+# Also partial cadence enforcement (DECISIONS.md
+# section 15, option B): BoundAmm.recentre refuses
+# pre-booking -- round unburned, nothing journaled --
+# a breaker_hold re-centring, or an ordinary one inside
+# the 30-minute minimum interval (1,800s, section 11)
+# below the hard threshold min(50 bps, 75% of the
+# half-width) -- 37.5 bps at the bound pool's 50 bp
+# half-width. Everything else books: due reasons pay,
+# not_due / deferred_fees at or past 1,800s apply
+# paying 0. Boundary literals below are the section 11
+# numbers themselves (1,799 / 1,800s, 3,600s breaker
+# hour), never the judge's formulas restated.
+#
 # Expected values are hand-computed literals, never the
 # implementation's formulas restated. Pool-level pool:
 # rate 1, CL and stableswap each 10,000,000/10,000,000
@@ -596,7 +609,7 @@ class BoundKeeperTest(unittest.TestCase):
         self.assertEqual(
             result.entry["keeper_bounty_quote_cents"], 200)
 
-    def test_breaker_stress_pays_then_breaker_hold_pays_zero(self):
+    def test_breaker_stress_pays_then_breaker_hold_refused(self):
         pool = bound_with_bucket()
         # Stress re-centring during a breaker, no keeper
         # named: due, pays 0, bucket preserved as reserve.
@@ -612,24 +625,63 @@ class BoundKeeperTest(unittest.TestCase):
         self.assertEqual(pool.recentre_keeper_bucket,
                          {"EUR": 0, "USD": 215})
         # Centre booked during this breaker, 600s old, no
-        # drift: routine re-centring is held, pays 0, but
-        # still applies.
-        second = pool.recentre(
-            round_at(NOW + 1200, stress=True, breaker=True),
+        # drift: breaker_hold. Partial enforcement
+        # (section 15) refuses it pre-booking -- it would
+        # only extend the section 10 one-hour unpause
+        # window -- so nothing books or journals.
+        before = pool.to_dict()
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            pool.recentre(
+                round_at(NOW + 1200, stress=True, breaker=True),
+                stress_fired=True, breaker_active=True,
+                now=NOW + 1200, keeper_id="keeper-1")
+        self.assertIn("section 15", str(ctx.exception))
+        self.assertIn("breaker_hold", str(ctx.exception))
+        self.assertEqual(pool.to_dict(), before)
+        # Drift to the soft trigger inside the hold window
+        # (about +26 bps against the 25 bp trigger) is
+        # breaker_stress again: applies and pays the cap.
+        drifted = pool.recentre(
+            round_at(NOW + 1200, median=1.0830, stress=True,
+                     breaker=True),
             stress_fired=True, breaker_active=True,
             now=NOW + 1200, keeper_id="keeper-1")
-        self.assertTrue(second.applied, second.failures)
-        self.assertEqual(second.entry["keeper_due_reason"],
-                         "breaker_hold")
+        self.assertTrue(drifted.applied, drifted.failures)
+        self.assertEqual(drifted.entry["keeper_due_reason"],
+                         "breaker_stress")
         self.assertTrue(
-            second.entry["centre_booked_during_breaker"])
+            drifted.entry["centre_booked_during_breaker"])
         self.assertEqual(
-            second.entry["keeper_bounty_quote_cents"], 0)
+            drifted.entry["keeper_bounty_quote_cents"], 200)
         self.assertEqual(pool.recentre_keeper_bucket,
-                         {"EUR": 0, "USD": 215})
+                         {"EUR": 0, "USD": 15})
         loaded = bound_amm.BoundAmm.from_dict(
             copy.deepcopy(pool.to_dict()))
         self.assertEqual(loaded.to_dict(), pool.to_dict())
+
+    def test_breaker_refresh_at_one_hour_applies(self):
+        # A centre booked during a breaker is trusted for
+        # the breaker's hour (3,600s): a flat stress
+        # refresh at exactly that age is breaker_stress,
+        # not a refused breaker_hold.
+        pool = bound_with_bucket()
+        first = pool.recentre(
+            round_at(NOW + 600, stress=True, breaker=True),
+            stress_fired=True, breaker_active=True,
+            now=NOW + 600)
+        self.assertTrue(first.applied, first.failures)
+        refreshed = pool.recentre(
+            round_at(NOW + 600 + 3600, stress=True,
+                     breaker=True),
+            stress_fired=True, breaker_active=True,
+            now=NOW + 600 + 3600, keeper_id="keeper-1")
+        self.assertTrue(refreshed.applied, refreshed.failures)
+        self.assertEqual(refreshed.entry["centre_age_seconds"],
+                         3600)
+        self.assertEqual(refreshed.entry["keeper_due_reason"],
+                         "breaker_stress")
+        self.assertEqual(
+            refreshed.entry["keeper_bounty_quote_cents"], 200)
 
     def test_breaker_stress_with_keeper_pays_from_reserve(self):
         # No swap fees during the breaker itself: the
@@ -647,28 +699,63 @@ class BoundKeeperTest(unittest.TestCase):
         self.assertEqual(pool.recentre_keeper_bucket,
                          {"EUR": 0, "USD": 15})
 
-    def test_min_interval_and_not_due_pay_zero_apply(self):
+    def test_min_interval_refused_round_unburned_retry_pays(self):
+        # Soft trigger (about +26 bps, below the 37.5 bp
+        # hard threshold) at centre age 1,799s: inside
+        # the 30-minute minimum interval, refused
+        # pre-booking (section 15), round unburned.
         pool = bound_with_bucket()
-        result = pool.recentre(
-            round_at(NOW + 1799, median=1.0830),
-            stress_fired=False, breaker_active=False,
-            now=NOW + 1799, keeper_id="keeper-1")
+        rnd = round_at(NOW + 1799, median=1.0830)
+        before = pool.to_dict()
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            pool.recentre(rnd, stress_fired=False,
+                          breaker_active=False, now=NOW + 1799,
+                          keeper_id="keeper-1")
+        self.assertIn("section 15", str(ctx.exception))
+        self.assertIn("min_interval", str(ctx.exception))
+        self.assertEqual(pool.to_dict(), before)
+        # The same round one second later, at exactly the
+        # 1,800s interval, books: trigger, pays the cap.
+        result = pool.recentre(rnd, stress_fired=False,
+                               breaker_active=False,
+                               now=NOW + 1800,
+                               keeper_id="keeper-1")
         self.assertTrue(result.applied, result.failures)
+        self.assertEqual(result.entry["centre_age_seconds"],
+                         1800)
         self.assertEqual(result.entry["keeper_due_reason"],
-                         "min_interval")
+                         "trigger")
         self.assertEqual(
-            result.entry["keeper_bounty_quote_cents"], 0)
+            result.entry["keeper_bounty_quote_cents"], 200)
         self.assertEqual(pool.recentre_keeper_bucket,
-                         {"EUR": 0, "USD": 215})
+                         {"EUR": 0, "USD": 15})
 
+    def test_not_due_inside_interval_refused_after_applies_zero(self):
+        # Flat rate (deviation under 1 bp) inside the
+        # interval is refused even though it is not_due,
+        # not min_interval: the section 11 interval is
+        # between ordinary re-centrings (section 15).
         pool = bound_with_bucket()
+        before = pool.to_dict()
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            pool.recentre(round_at(NOW + 60),
+                          stress_fired=False,
+                          breaker_active=False, now=NOW + 60,
+                          keeper_id="keeper-1")
+        self.assertIn("section 15", str(ctx.exception))
+        self.assertIn("not_due", str(ctx.exception))
+        self.assertEqual(pool.to_dict(), before)
+        # At exactly 1,800s the same flat re-centring
+        # applies paying 0: LP self-service preserved.
         journal_len = len(pool.journal)
         result = pool.recentre(
-            round_at(NOW + HOUR), stress_fired=False,
-            breaker_active=False, now=NOW + HOUR,
+            round_at(NOW + 1800), stress_fired=False,
+            breaker_active=False, now=NOW + 1800,
             keeper_id="keeper-1")
         self.assertTrue(result.applied, result.failures)
         self.assertEqual(len(pool.journal), journal_len + 1)
+        self.assertEqual(result.entry["centre_age_seconds"],
+                         1800)
         self.assertEqual(result.entry["keeper_due_reason"],
                          "not_due")
         self.assertEqual(
@@ -677,13 +764,17 @@ class BoundKeeperTest(unittest.TestCase):
                          {"EUR": 0, "USD": 215})
 
     def test_deferred_fees_and_zero_bucket_due_pay_zero(self):
-        # Soft trigger with no fees since booking: the
-        # guard defers payout (fees 0 < cap 200).
+        # Soft trigger with no fees since booking, at
+        # exactly the 1,800s interval boundary: the
+        # guard defers payout (fees 0 < cap 200) and
+        # partial enforcement (section 15) does not
+        # refuse it -- deferred_fees past the interval
+        # applies paying 0.
         pool = opened_bound()
         result = pool.recentre(
-            round_at(NOW + HOUR, median=1.0830),
+            round_at(NOW + 1800, median=1.0830),
             stress_fired=False, breaker_active=False,
-            now=NOW + HOUR, keeper_id="keeper-1")
+            now=NOW + 1800, keeper_id="keeper-1")
         self.assertTrue(result.applied, result.failures)
         self.assertEqual(result.entry["keeper_due_reason"],
                          "deferred_fees")
@@ -775,13 +866,116 @@ class BoundKeeperTest(unittest.TestCase):
                                    msg=field):
                 bound_amm.BoundAmm.from_dict(data)
 
+    def test_forged_cadence_violating_entry_fails_load(self):
+        # A current-shape entry a live recentre() would
+        # have refused (section 15), constructed by
+        # booking and applying directly -- the forged /
+        # rechained journal replay must reject: flat
+        # rate at centre age 60s, inside the interval.
+        pool = bound_with_bucket()
+        rnd = round_at(NOW + 60)
+        booked = pool._book(rnd, stress_fired=False,
+                            breaker_active=False, now=NOW + 60)
+        self.assertTrue(booked.booked, booked.failures)
+        pool._apply_recentre(
+            booked.seq, booked.round_hash, rnd,
+            pool._booking_context(booked.seq),
+            keeper_id="keeper-1")
+        self.assertEqual(pool.journal[-1]["keeper_due_reason"],
+                         "not_due")
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            bound_amm.BoundAmm.from_dict(
+                copy.deepcopy(pool.to_dict()))
+        self.assertIn("section 15", str(ctx.exception))
+        # Same for a forged breaker_hold entry: centre
+        # booked during a breaker, flat refresh 600s
+        # later inside the breaker's hour.
+        pool = bound_with_bucket()
+        first = pool.recentre(
+            round_at(NOW + 600, stress=True, breaker=True),
+            stress_fired=True, breaker_active=True,
+            now=NOW + 600)
+        self.assertTrue(first.applied, first.failures)
+        rnd = round_at(NOW + 1200, stress=True, breaker=True)
+        booked = pool._book(rnd, stress_fired=True,
+                            breaker_active=True, now=NOW + 1200)
+        self.assertTrue(booked.booked, booked.failures)
+        pool._apply_recentre(
+            booked.seq, booked.round_hash, rnd,
+            pool._booking_context(booked.seq),
+            keeper_id="keeper-1")
+        self.assertEqual(pool.journal[-1]["keeper_due_reason"],
+                         "breaker_hold")
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            bound_amm.BoundAmm.from_dict(
+                copy.deepcopy(pool.to_dict()))
+        self.assertIn("breaker_hold", str(ctx.exception))
+
+    def test_malformed_context_and_unreadable_rate_fall_through(self):
+        # The section 15 pre-judge runs only on a readable
+        # rate with strict-int now and strict-bool
+        # breaker_active; anything else keeps today's
+        # booking-path error precedence.
+        pool = bound_with_bucket()
+        before = pool.to_dict()
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            pool.recentre(round_at(NOW + 60),
+                          stress_fired=False, breaker_active=1,
+                          now=NOW + 60)
+        self.assertIn("must be booleans", str(ctx.exception))
+        self.assertNotIn("section 15", str(ctx.exception))
+        self.assertEqual(pool.to_dict(), before)
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            pool.recentre(round_at(NOW + 60),
+                          stress_fired=False,
+                          breaker_active=False, now=True)
+        self.assertIn("non-negative integer",
+                      str(ctx.exception))
+        self.assertNotIn("section 15", str(ctx.exception))
+        self.assertEqual(pool.to_dict(), before)
+        # An unreadable round is left to the booking
+        # judge, which records the rejection even inside
+        # the interval.
+        refused = pool.recentre({}, stress_fired=False,
+                                breaker_active=False,
+                                now=NOW + 60)
+        self.assertFalse(refused.applied)
+        self.assertTrue(refused.failures)
+        # A readable but forged-signature flat round
+        # inside the interval raises the cadence error
+        # before its booking rejection is recorded: the
+        # documented section 15 ordering limit.
+        pool = bound_with_bucket()
+        before = pool.to_dict()
+        forged = round_at(NOW + 60)
+        first = forged["signature"][0]
+        forged["signature"] = ("0" if first != "0" else "1") \
+            + forged["signature"][1:]
+        with self.assertRaises(bound_amm.BoundAmmError) as ctx:
+            pool.recentre(forged, stress_fired=False,
+                          breaker_active=False, now=NOW + 60)
+        self.assertIn("section 15", str(ctx.exception))
+        self.assertEqual(pool.to_dict(), before)
+
     def test_legacy_bound_journal_loads_unchanged(self):
+        # A pre-section-14 journal whose flat re-centring
+        # sits inside the interval (centre age 60s):
+        # legacy entries predate the judgement and are
+        # exempt from section 15 replay enforcement,
+        # loading keeper None / payout 0 as before.
+        # Constructed in the legacy shape directly, as a
+        # live recentre() now refuses this transition.
         pool = opened_bound(
             recentre_keeper_carve_percent=0,
             recentre_keeper_bounty_cap_quote_cents=0)
         pool.swap(amm.BASE_TO_QUOTE, 10_000_000)
-        pool.recentre(round_at(NOW + HOUR), stress_fired=False,
-                      breaker_active=False, now=NOW + HOUR)
+        rnd = round_at(NOW + 60)
+        booked = pool._book(rnd, stress_fired=False,
+                            breaker_active=False, now=NOW + 60)
+        self.assertTrue(booked.booked, booked.failures)
+        pool._apply_recentre(
+            booked.seq, booked.round_hash, rnd,
+            pool._booking_context(booked.seq), legacy=True)
         data = copy.deepcopy(pool.to_dict())
         strip_keeper_fields(data["journal"])
         strip_keeper_fields(data["amm"]["journal"])
@@ -905,6 +1099,34 @@ class ComposedKeeperTest(unittest.TestCase):
                     stress_fired=False, breaker_active=False,
                     now=NOW + HOUR, keeper_id=bad)
             self.assertEqual(keeper.to_dict(), before, bad)
+
+    def test_cadence_refusal_journals_nothing(self):
+        # Partial enforcement (section 15) at the
+        # composed path: a flat re-centring 60s after
+        # genesis raises ComposedError, journals nothing
+        # in either journal and burns no round; past the
+        # 1,800s interval it applies paying 0.
+        keeper = make_keeper()
+        before = keeper.to_dict()
+        with self.assertRaises(composed.ComposedError) as ctx:
+            keeper.recentre_pool(
+                round_at(NOW + 60), stress_fired=False,
+                breaker_active=False, now=NOW + 60,
+                keeper_id="keeper-1")
+        self.assertIn("section 15", str(ctx.exception))
+        self.assertEqual(keeper.to_dict(), before)
+        result = keeper.recentre_pool(
+            round_at(NOW + 1800), stress_fired=False,
+            breaker_active=False, now=NOW + 1800,
+            keeper_id="keeper-1")
+        self.assertTrue(result.applied, result.failures)
+        self.assertEqual(result.entry["keeper_due_reason"],
+                         "not_due")
+        self.assertEqual(
+            result.entry["keeper_bounty_quote_cents"], 0)
+        loaded = composed.ComposedKeeper.from_dict(
+            copy.deepcopy(keeper.to_dict()))
+        self.assertEqual(loaded.to_dict(), keeper.to_dict())
 
     def test_forged_keeper_fails_composed_replay(self):
         keeper = self.keeper_with_bounty()

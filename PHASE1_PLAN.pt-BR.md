@@ -2936,6 +2936,84 @@ escala (verificado no `simulate.py`); só os valores mudam.
   devido pagando e todo motivo não devido pagando 0)
   passam, a suíte completa do protótipo passa (658
   testes) e o `simulate.py` sai com 0.
+- Imposição da cadência de recentragem da Fase 2
+  decidida e implementada (2026-12-16, enquanto as
+  rolagens on-chain do WP6 esperam o vencimento de
+  2026-12-22): o conselho decidiu (DECISIONS.md seção
+  15, opção B parcial antiabuso 3-0 sobre imposição
+  total e nenhuma imposição, escopo 2-1 com dissenso
+  do assento de risco) que `BoundAmm.recentre()`
+  recusa por inteiro antes do booking --
+  `BoundAmmError`, round não queimado, nada registrado
+  -- se e somente se um breaker é alegado e o motivo
+  do juiz é `breaker_hold` (centro já registrado
+  durante este breaker, com menos de 1 hora e abaixo
+  do gatilho soft: um refresh só estenderia a janela
+  de despausa da seção 10), ou nenhum breaker é
+  alegado, a idade do centro está dentro do intervalo
+  mínimo de 30 minutos e o desvio está abaixo do
+  limiar hard min(50 bps, 75% da meia-largura),
+  37,5 bps no gênesis. Todo o resto registra como
+  antes: razões devidas pagam pela seção 14, desvio
+  hard dentro do intervalo e `breaker_stress` aplicam,
+  `not_due` / `deferred_fees` em 1.800s ou depois
+  aplicam pagando 0, preservando o autosserviço do LP
+  (a imposição total o bloquearia onde a seção 14 o
+  nomeia como fallback: TVL de US$ 10k, fees de cerca
+  de US$ 350/ano, bucket de cerca de US$ 14/ano, a
+  guarda de US$ 2 em cerca de 2,1 dias de fees contra
+  a idade máxima do centro de 24 h e um limite de LVR
+  de 1,56% do TVL/ano; nenhuma imposição deixa churn
+  não pago resetar os relógios de idade do centro e
+  do snapshot de fees, queimar rounds de uso único,
+  tomar opcionalidade de timing do centro e estender
+  a janela de despausa do breaker em passos de menos
+  de uma hora). Implementado só no `bound_amm.py`
+  (`amm.HybridAmm.recentre` não vinculado e o roteador
+  intocados, `open()` de gênesis intocado):
+  `_judge_recentre` julga a partir de (taxa,
+  breaker_active, now) para o pré-julgamento ao vivo,
+  o julgamento na aplicação e o rejulgamento no
+  replay compartilharem um caminho, o pré-julgamento
+  rodando só com taxa legível e `now` int estrito /
+  `breaker_active` bool estrito para preservar a
+  precedência de erros de entrada malformada, o replay
+  rejulgando as duas condições para entradas no
+  formato atual (entradas forjadas/com hashes
+  recalculados fora da regra falham ao carregar,
+  entradas legadas isentas, nenhum campo novo de
+  journal). Limites honestos: tentativas recusadas não
+  deixam evidência de auditoria, um round com taxa
+  forjada pode levantar o erro de cadência antes de
+  sua rejeição de booking ser registrada, o fuzz de
+  `now` pelo frescor do TWAP (cerca de 600s) torna a
+  fronteira do intervalo difusa, mentir sobre
+  `breaker_active` contorna a recusa de hold e pode
+  fabricar um bounty `breaker_stress` (buraco
+  preexistente da seção 14), um desvio de 25-37,5 bps
+  pode esperar até 30 minutos, e griefing de cerca de
+  31 minutos continua autofinanciado; reabertura na
+  revisão gate-2 da seção 8 (TVL de US$ 250k / seis
+  meses) com custo do keeper medido, LVR, erro do
+  centro e evidência de churn. Restante: rolagens
+  on-chain do WP6 no vencimento de 2026-12-22, gatilho
+  do claim do seguro, autenticação da identidade do
+  keeper e autorização da cadência do claim do
+  keeper. 5 novos testes e 4 reescritos
+  (recentre_keeper, literais de fronteira calculados
+  à mão: recusa em 1.799s com o mesmo round
+  registrando e pagando o teto de 200 em 1.800s,
+  `not_due` recusado em 60s e aplicando pagando 0 em
+  1.800s, `deferred_fees` aplicando pagando 0 em
+  1.800s, `breaker_hold` recusado com
+  `breaker_stress` por deriva até o gatilho pagando e
+  refresh flat em exatamente 3.600s aplicando,
+  entradas forjadas dentro do intervalo/`breaker_hold`
+  falhando ao carregar, journal legado dentro do
+  intervalo carregando, recusa composta não
+  registrando nada) passam, a suíte completa do
+  protótipo passa (663 testes) e o `simulate.py` sai
+  com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

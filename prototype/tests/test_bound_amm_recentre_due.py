@@ -5,9 +5,11 @@
 # derives the centre rate, CL half-width, centre age and
 # booked-during-breaker flag itself; the caller supplies
 # only the current oracle rate, now, the breaker flag and
-# the optional fees/cost pair. The judgement is advisory:
-# it journals nothing, mutates nothing and does not gate
-# recentre() (cadence enforcement was not decided).
+# the optional fees/cost pair. The judgement accessor is
+# advisory: it journals nothing and mutates nothing.
+# Partial cadence enforcement (DECISIONS.md section 15)
+# lives inside recentre() itself and is tested in
+# test_recentre_keeper.py.
 #
 # Expected values are hand-computed, not derived from
 # the judge's formulas. The genesis round below books
@@ -297,10 +299,14 @@ class RecentreDueTest(unittest.TestCase):
         self.assertEqual(pool.cl_reserves,
                          {"EUR": EUR_CENTS, "USD": USD_CENTS})
 
-    def test_judgement_does_not_gate_recentre(self):
-        # Advisory only: a not-due judgement does not stop
-        # recentre() booking a fresh round (enforcement
-        # was not decided).
+    def test_hard_deviation_applies_inside_interval(self):
+        # The advisory judgement itself gates nothing, and
+        # partial cadence enforcement (DECISIONS.md
+        # section 15) refuses only below-hard ordinary
+        # re-centrings inside the interval: this round is
+        # about +185 bps, past the 37.5 bp hard threshold
+        # at the 50 bp genesis half-width, so it books at
+        # centre age 0 even though a flat rate is not due.
         pool = opened()
         self.assertFalse(self.judge(pool, FLAT, age=60).due)
         moved = signed(
