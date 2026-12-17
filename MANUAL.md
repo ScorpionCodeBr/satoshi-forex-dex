@@ -35,13 +35,17 @@ What exists in this tree, precisely:
   BRL** (DECISIONS.md section 23). For a face amount `M` at BTC price
   `P0`, a user and a hedge provider (HP) each lock `M / P0` BTC in a
   Taproot 2-of-2 DLC (discreet log contract). Before funding, the two
-  parties pre-sign a grid of contract execution transactions (CETs)
-  covering BTC prices from 0.5x to 2.0x of `P0`, plus a timelocked
-  refund. An oracle attestation for one price step makes exactly the
-  matching CET completable. Inside the grid, settlement pays the user
-  `M` worth of BTC at the attested price, before fees and up to grid
-  and satoshi rounding; the HP takes the rest, which is a 2x long BTC
-  exposure.
+  parties pre-sign **303 contract execution transactions (CETs)**: a
+  301-step grid covering BTC prices from 0.5x to 2.0x of `P0`, two
+  tail outcomes outside it (step 301 below the floor, step 302 above
+  the cap; section 6.4), plus a timelocked refund for oracle silence.
+  An oracle attestation for one outcome makes exactly the matching CET
+  completable. Inside the grid, settlement pays the user `M` worth of
+  BTC at the attested price, before fees and up to grid and satoshi
+  rounding; the HP takes the rest, which is a 2x long BTC exposure.
+  The 1.5x class has the HP lock twice the user's side and reaches
+  [P0/3, 2.0x]. A second, cohort form attests one public price bucket
+  per currency and day instead of naming a vault (section 6.5).
 - **No transferable token is issued against these vaults.** A
   secondary holder would not hold the vault key and could not co-sign
   weekly rolls or an L1 exit, so v1.0 deliberately does not pretend
@@ -53,7 +57,11 @@ What exists in this tree, precisely:
   confirmed in block 335268 on 2026-12-15. The transaction set,
   refund and roll shapes pass a local regtest consensus rehearsal.
   Threshold oracle shares have completed CETs on regtest, with one
-  process holding the operators — independence is not proved.
+  process holding the operators — independence is not proved. The
+  Signet run predates the tail CETs: both per-vault tails are
+  regtest-confirmed on the single-oracle path, threshold tails are
+  library-tested only, and cohort tails exist in emulation with no
+  cohort tail spend in regtest yet (sections 6.4–6.5, 9).
 - **An emulated engine and market.** Mint/redeem/roll accounting, the
   oracle-bound AMM, the router, insurance, the cap ladder and
   bilateral forwards run as ledger numbers in one process. They test
@@ -92,7 +100,7 @@ can never look like a jump in progress. As recorded in
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** | **35/37 slices closed = 95% (94.6%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** | **35/37 slices closed = 94.6%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** | **40.8%** | Everything [ROADMAP.md](ROADMAP.md) promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic are in [README.md](README.md); a partial deliverable counts 0.5. |
 
 Do not inflate either number, and do not quote one without the other.
@@ -101,7 +109,11 @@ disagree; this manual copies the count, it does not recount it.
 
 Open v1.0 work is exactly the two closing gates: C7 hidden
 rigorous clients, and the C8 final adversarial pass with closing
-council. A15 (cohort buckets, emulation), this manual's slice C4
+council. The C8 pass found a reproduced critical defect — no
+out-of-band settlement existed on L1 — and the tails it demanded
+were built the same day; neither gate closes yet, and their exact
+remainders are in [GATES_C7_C8.md](GATES_C7_C8.md). Do not round
+94.6% up, and do not relabel those remainders post-v1.0 limits. A15 (cohort buckets, emulation), this manual's slice C4
 and the C6 from-zero acceptance closed on 2026-12-17. The WP6 Signet roll
 maturing **2026-12-22** is a **dated observation, not a result**:
 nobody may claim it early, and if it fails the ruler says which slice
@@ -168,7 +180,7 @@ oracle tests import `prototype.*`, so discovering tests from inside
 ### 4.2 Track A — the ten-minute check
 
 About ten minutes on an ordinary machine, machine-dependent and not
-a guarantee. No network, no node, no Rust:
+a promise. No network, no node, no Rust:
 
 ```bash
 python3 simulate.py
@@ -339,10 +351,11 @@ built, however good the design text sounds.
                                                      |
                                                      v
                                      +----------------------------------+
-                                     | pre-signing: whole CET grid +    |
-                                     | timelocked refund held BEFORE    |
-                                     | any funding is broadcast         |
-                                     | PROVEN: regtest + Signet USD/EUR |
+                                     | pre-signing: 303 CETs (grid +    |
+                                     | tails 301/302) + refund, held    |
+                                     | BEFORE any funding is broadcast  |
+                                     | PROVEN: regtest; Signet pre-tail |
+                                     | cohort: 5,501 buckets, EMULATION |
                                      +----------------------------------+
                                                      |
                                                      v
@@ -352,20 +365,23 @@ built, however good the design text sounds.
                                      | PROVEN: regtest + Signet USD/EUR |
                                      +----------------------------------+
                                                      |
-                        attestation for one step     |     oracle silent /
-                        (or halt: no signature)      |     price outside grid
+                        attestation: grid step,      |     oracle silent
+                        tail 301/302, or bucket      |     (refund only)
                                    |                 |              |
                                    v                 v              v
                                      +----------------------------------+
-                                     | CET settles in BTC, or the       |
-                                     | timelocked refund returns each   |
-                                     | side minus its fee share         |
-                                     | PROVEN: regtest; CETs on Signet  |
+                                     | CET settles in BTC (tail =       |
+                                     | capped split, not a peg), or the |
+                                     | refund returns each side, silence|
+                                     | PROVEN: tails regtest 1-oracle;  |
+                                     | cohort tails EMULATION only      |
                                      +----------------------------------+
                                                      |
                                                      v
                                      +----------------------------------+
-                                     | roll: 7 days, or early at +-30%, |
+                                     | roll: 7 days, or early at +-30%  |
+                                     | (threshold/cohort: cooperative   |
+                                     | only; tail roll refused),        |
                                      | into a successor vault; HP       |
                                      | top-up or withdrawal, exact sats |
                                      | shapes PROVEN on regtest;        |
@@ -455,10 +471,137 @@ emitting the transaction.
   vault — each side bears its own 100-sat share of that fee. Silence
   from the oracle costs time and fees, not the collateral.
 - **The floor:** at 0.5x the HP share is zero and the user takes the
-  whole vault minus the agreed fee. Below 0.5x there is no CET and not
-  enough BTC to pay face. [README.md](README.md) works the −60% gap
-  row in full: face is short before any insurance fund, and the fund
-  in the model is finite. Never quote section 6.1 without this row.
+  whole vault minus the agreed fee. Below 0.5x there is not enough BTC
+  in the vault to pay face; since 2026-12-17 a tail CET (step 301,
+  section 6.4) pays the user that whole vault instead of leaving the
+  refund as the only exit — still less than face, before any insurance
+  fund, and the fund in the model is finite with no L1 carrier yet.
+  Never quote section 6.1 without this row.
+
+### 6.4 The tails: steps 301 and 302, and the cliff they closed
+
+This section exists because of a critical defect, and the history is
+kept so the correction stays auditable. Until 2026-12-17 no tail CET
+existed in any path. On the README's example — US$ 10,000 face, `P0`
+US$ 90,000, 11,111,111 sats a side at 2x — the floor CET paid 100% of
+face at −50.0%, and at **−50.1% there was no CET at all**: the only L1
+exit was the timelocked refund, each side's own collateral, **49.9%
+of face** to the user. About 50 points rode on a 0.1% print, a direct
+bribe incentive at the floor; at −60% the refund paid US$ 4,000 (40%)
+while an earlier README printed the intended clamped model, US$ 8,000;
+at +100.1% the refund handed the user BTC worth 200.1% of face. The
+C8 adversarial pass reproduced all of it from the code
+([GATES_C7_C8.md](GATES_C7_C8.md)).
+
+What was then built (DECISIONS 37): two more announced outcomes, so
+**303 CETs a tier** in the single-oracle and both threshold-tier
+paths. No new cryptography and no mechanism Bitcoin does not have
+today — the per-vault event is an enumerated-outcome DLC, and tails
+are two more outcomes under the same announced nonce.
+
+- **Step 301**, price strictly below the floor: the whole vault to the
+  user, HP zero, one output, the mining fee off the user because the
+  HP share is zero.
+- **Step 302**, price strictly above the cap: exactly the cap split,
+  the fee off the HP share as usual.
+- The boundary prices themselves still settle steps 0/300; one cent
+  outside settles the tail. The tail `price_bps` values are sentinels
+  (unbounded below/above), never prices and never roll triggers.
+  Pre-tail announcements and encodings fail closed, never silently
+  upgraded. Conservation, user + HP = total, holds for all 303
+  outcomes in both classes.
+
+The same example after, before fund and fees: at −50.1% tail 301 pays
+22,222,222 sats = **99.80% of face** (was 49.90% by refund); at −60%
+the same 22,222,222 sats = **US$ 8,000 = 80%** (was 40%); at +100.1%
+tail 302 pays 5,555,556 / 16,666,666 (100.05% to the user, was
+200.10%); at 1.5x and −70%, 33,333,333 sats = 90.00% (was 30.00%).
+Continuous at both boundaries, and the refund is again what it was
+meant to be: the exit for oracle silence only.
+
+Evidence, with its boundary: **regtest-confirmed on the single-oracle
+2x USD path, 19/19 checks** (`prototype/regtest/rehearse_tail_cets.py`)
+— on the US$ 100 prototype vault, 301 confirmed as one 222,022-sat
+output after the 200-sat fee, 302 as 55,556 / 166,466, and consensus
+itself refused the floor/cap secret on the tail, so a step-0 reveal
+does not complete 301. **Threshold-tier tails are library-tested
+only**, not yet rehearsed on chain. A tail is a capped split, not a
+peg: below the floor the vault is worth less than face, the insurance
+obligation is real and the fund still has no L1 carrier, and above
+the cap the user gains past face (125% at +150%) while the HP's gain
+is capped — an HP prices that in funding. Named wiring gaps stay
+open: WP5 driver completion is not wired to tails, the router
+backstop still refuses out-of-band quotes, and one redeem-fee line
+differs between lifecycle and engine on 301 (DECISIONS 37).
+
+### 6.5 The cohort, for real: 5,501 buckets, in emulation
+
+The per-vault form has a privacy cost: the oracle announcement names
+a vault. The cohort form (DECISIONS 33, 36, 38) removes the name. One
+announcement per (currency, daily maturity at 00:00 UTC), with no
+vault id — the verifier refuses the field — and the tiers attest one
+public fact: which global 50 bp geometric bucket the settlement price
+fell into. Every vault in the cohort pre-signs against that same
+announcement, so one reveal settles the cohort and a refusal censors
+everyone visibly or no one. Privacy, precisely: the tiers learn no
+vault id, entry, notional or party and cannot single one out; funding
+amounts and timing stay public, a one-vault cohort hides nothing from
+a chain observer, and that is **not anonymity**.
+
+Originally a cohort vault signed only its band — USD prototypes,
+US$ 100 at 90,000: 2x buckets 3072..3349, 1.5x 2990..3349 — so one
+bucket under the floor completed nothing and the refund paid 111,111
+of 222,222 sats where the floor bucket paid 221,194: the same cliff,
+half the 2x vault riding on one bucket edge. The council decision
+(DECISIONS 38, `docs/cohort-tail-council.md`, criteria fixed before
+counting) was **full enumeration: every cohort vault signs all 5,501
+buckets a tier (0..5500)** — the band at its representatives exactly
+as before, below the floor the whole total to the user, above the cap
+the cap split (55,556/166,666 sats on the 2x prototype, 55,556/277,777
+at 1.5x). Same clamp as section 6.4, so one crash never settles two
+ways; one nonce, one reveal; identical counts and byte sizes for every
+vault of every class and entry, which helps privacy too.
+
+The measured price is real and stated, not hidden: about 38.5
+CPU-seconds of pre-signing a vault in release, 759,340 bytes stored,
+about 1.08 MB a party on the wire; a provider with 10,000 cohort
+vaults signs about 53 CPU-hours a week and stores 7.6 GB. Debug setups
+cost about 293 CPU-seconds each, so cohort suites belong in release.
+A cheap phone was not measured — no physical hardware exists in this
+project, so phone time is an unmeasured limit. Exactly one CET ever
+confirms, so network fees do not differ by shape; each party pays its
+own CPU, storage and wire.
+
+What is emulation and what is chain, exactly. Cohort band and 1.5x
+cushion CETs **were spent in regtest** from threshold shares (26/26
+checks, DECISIONS 36), outputs checked against a plan re-derived
+without importing the code under test. The whole-table tails are
+implemented in Python and Rust **in emulation**: the cliff regression
+failed on the old code and passes now (every bucket settles and
+conserves, clamps exact, no one-bucket jump reaches 1% of the total,
+band-only plans refuse by name), and a transaction-layer test completes
+a below-floor and a cap-tail bucket from the reveal alone. **No cohort
+tail CET was spent in regtest** — that spend is a named open C8 item,
+so no cohort tail number in this manual is chain evidence. The cohort
+operator is in memory in one process, WP5 cohort complete and roll
+refuse by name, and the driver stays 2x only (DECISIONS 36).
+
+### 6.6 Rolls, per path — who can force what
+
+A roll needs co-signatures, and what happens on refusal depends on
+the path. This is the table to quote, not a slogan about exits:
+
+| Path | Early ±30% roll | If the other side refuses |
+|---|---|---|
+| Single oracle | Built; driver and keeper rolls closed on regtest | The attested CET can be settled alone; refusal is not fee-free in v1.0 (DECISIONS 35) |
+| Threshold tiers | **Cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | Nothing can be locked in early; refusal plus a further fall settles at maturity, at the tail clamp instead of the refund |
+| Cohort | **Cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same: the clamp at maturity, in emulation evidence for the tails (section 6.5) |
+| Any tail (301/302, tail bucket) | **Refused by name everywhere** | The actual price is unknown, only the boundary, so no successor can be priced from it: settle the tail, reopen on fresh terms |
+
+Unilateral early events on the threshold and cohort paths are a named
+open design item, not a built exit. The WP6 Signet roll maturing
+2026-12-22 is a dated observation on the single-oracle path, and the
+Signet vaults it concerns predate the tails.
 
 ## 7. Map of the tree
 
@@ -557,6 +700,9 @@ any parameter you want to argue with.
 | Regtest rehearsals | Real consensus rules accept the correct transactions and reject the wrong-step, early and cross-tier ones, on a local chain | Live fees, peers, mempool behaviour at scale, liquidity, a peg. Free coins, movable clock, test oracle where stated |
 | Signet WP5, block 335268 | USD and EUR vaults funded and settled on a public test network under **one** oracle round, payouts checked against the arithmetic | Threshold operation, independent operators, a roll (due 2026-12-22, an observation), real capital, a peg |
 | Threshold CETs on regtest | Actual DKG 5-of-7 / 6-of-7 shares can complete both tier CETs; consensus rejects the cross-tier secret | That seven independent operators exist, a real network, or a commercial feed. One process held the operators |
+| Per-vault tail rehearsal (19/19) | Steps 301/302 confirm under real consensus on the single-oracle 2x USD path; consensus refuses the floor/cap secret on the tail | Threshold-tier tails on chain (library-tested only), a real gap, live fees, or that the fund pays — it has no L1 carrier |
+| Cohort band/cushion regtest (26/26) | Threshold shares spent cohort band and 1.5x cushion CETs; outputs checked against an independently re-derived plan | Any cohort tail spend, operator independence, or a live cohort. Whole-table tails are emulation and regression evidence only |
+| Cohort whole-table emulation | All 5,501 buckets a tier settle and conserve; clamps exact; no one-bucket jump reaches 1% of the total; band-only plans refuse by name | Chain acceptance of a tail bucket, phone cost (unmeasured — no physical hardware), liquidity or a peg |
 | Stress ABM and who-pays ledger | Consequences of **declared scenarios**: haircuts quantified, small-vault fee breakevens, conservation per path | Measurements. Daily steps, constant funding, no HP hedging or capital cost where the document says so |
 | Oracle liveness harness | Fail-closed behaviour under the stated fault bound, in emulation | Full Byzantine liveness, real sockets, clock skew, denial of service |
 
@@ -567,7 +713,13 @@ capital showing up, and seven independent operators existing are not.
 ## 10. Honest post-v1.0 limits
 
 Summarised here; the authority, with triggers, is the limits section
-of [V1_RULER.md](V1_RULER.md). These are limits, never gates dressed
+of [V1_RULER.md](V1_RULER.md). Open C7/C8 gate remainders — no cohort
+tail spend in regtest, threshold tails not rehearsed on chain, no
+unilateral early settlement on the threshold or cohort paths, no L1
+carrier for the fund, the undecided deductible — are **not** in this
+list: they are open gate items in [GATES_C7_C8.md](GATES_C7_C8.md),
+and calling them post-v1.0 limits to close a percentage would be a
+false 100%. These are limits, never gates dressed
 as progress and never "waiting" items that make the percentage look
 blocked rather than bounded:
 
@@ -637,7 +789,7 @@ alters any printed number, say so explicitly and explain why.
 
 Ground rules that do not bend: no real funds, ever, at this stage, and
 never ask others to send any; no promises that SFD is live, audited,
-trustless or guaranteed to hold a peg; no financial, legal or tax
+trustless or certain to hold a peg; no financial, legal or tax
 advice; no private keys, nonce secrets, wallet files or personal data
 in issues, logs or commits. Security-sensitive reports follow
 [SECURITY.md](SECURITY.md).
