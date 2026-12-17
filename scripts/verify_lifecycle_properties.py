@@ -11,7 +11,8 @@ owner-gated.
 
 The subject is prototype/lifecycle.py, the Phase 1 WP4 core:
 the integer vault math (collateral, exact settlement, the
-301-step CET grid, fees, the +-30%/7-day roll trigger), party
+301-step CET grid plus the enumerated tails 301/302, fees,
+the +-30%/7-day roll trigger), party
 and oracle key validation, the hash-chained JSONL ledger, and
 the mint/settle/roll/cross-check transitions with replay
 re-derivation of every mint, close and pin record (whitepaper
@@ -23,7 +24,14 @@ The oracle is the specification, not the implementation:
 collateral and fees are judged by exact rational floor
 intervals (Fraction), the exact split by the round-half-up
 interval clamped to the vault total, CET prices by the
-0.5%-step grid relation over [0.5x, 2.0x] of P0, the roll
+0.5%-step grid relation over [0.5x, 2.0x] of P0, the tails
+by their stated splits (301 strictly below the step-0 price:
+the whole vault, HP 0, bps sentinel 0; 302 strictly above
+the step-300 price: exactly the observed cap row, bps
+sentinel 4294967295; cet_for_price stays grid-only None
+outside, outcome_for_price never None for a positive price,
+all 303 outcomes conserve and the user share never rises
+with price across 301, the grid, 302), the roll
 trigger by the exact fractions 7/10 and 13/10 plus maturity,
 key validity by the secp256k1 curve equation (Legendre
 symbol) and fixed generator vectors, and ledger records by
@@ -86,12 +94,19 @@ from bip340 import pubkey_from_secret  # noqa: E402
 # Specification literals, by hand from the whitepaper and the
 # lifecycle header: 7-day maturity, early roll at +-30% of P0
 # (sections 3.2/9), CET grid 301 steps of 0.5% over [0.5x,
-# 2.0x] of P0, mint/redeem fees 0.10% (section 4.1), cross
+# 2.0x] of P0 plus tails 301/302 (303 announced outcomes;
+# tail price_bps are the sentinels 0 and u32 max, never
+# prices), mint/redeem fees 0.10% (section 4.1), cross
 # tolerance 0.5% (section 5).
 SPEC_MATURITY_SECONDS = 7 * 24 * 3_600
 SPEC_TRIGGER_LOW = Fraction(7, 10)
 SPEC_TRIGGER_HIGH = Fraction(13, 10)
 SPEC_CET_STEPS = 301
+SPEC_TAIL_BELOW_FLOOR = 301
+SPEC_TAIL_ABOVE_CAP = 302
+SPEC_OUTCOMES = 303
+SPEC_TAIL_BELOW_BPS = 0
+SPEC_TAIL_ABOVE_BPS = 4_294_967_295      # u32 max sentinel
 SPEC_CET_STEP = Fraction(5, 1_000)       # 0.5% of P0 per step
 SPEC_CET_LOW = Fraction(1, 2)
 SPEC_FEE = Fraction(10, 10_000)          # 0.10%
@@ -272,6 +287,18 @@ def check_constants(r):
             and Fraction(lifecycle.RANGE_MIN_BPS, 10_000)
             == SPEC_CET_LOW,
             "CET grid constants drifted")
+    r.check("constants_cet_tails",
+            lifecycle.TAIL_BELOW_FLOOR_STEP
+            == SPEC_TAIL_BELOW_FLOOR
+            and lifecycle.TAIL_ABOVE_CAP_STEP
+            == SPEC_TAIL_ABOVE_CAP
+            and lifecycle.OUTCOME_COUNT == SPEC_OUTCOMES
+            and lifecycle.CET_COUNT + 2 == SPEC_OUTCOMES
+            and lifecycle.TAIL_BELOW_PRICE_BPS
+            == SPEC_TAIL_BELOW_BPS
+            and lifecycle.TAIL_ABOVE_PRICE_BPS
+            == SPEC_TAIL_ABOVE_BPS,
+            "tail outcome constants drifted")
     r.check("constants_fees_and_trigger",
             lifecycle.MINT_FEE_BPS == 10
             and lifecycle.REDEEM_FEE_BPS == 10
@@ -457,11 +484,82 @@ def check_cet_grid(r):
                 and low["hp_sats"] <= mid["hp_sats"]
                 <= high["hp_sats"],
                 f"p0={p0}")
-    # Step outside the grid refuses.
-    for bad_step in (-1, 301, 10_000):
+        # The tails, against the OBSERVED boundary rows. 301
+        # is the whole vault stated directly -- at an odd P0
+        # the rounded step-0 row can leave the HP a few sats,
+        # and the tail must never pay the user less than that
+        # row; 302 is the cap row sat for sat. Their
+        # price_cents is the boundary they continue, their
+        # price_bps a sentinel, never a price.
+        below = lifecycle.cet_payout(p0, mint_cents, total,
+                                     SPEC_TAIL_BELOW_FLOOR)
+        above = lifecycle.cet_payout(p0, mint_cents, total,
+                                     SPEC_TAIL_ABOVE_CAP)
+        where = f"p0={p0} mint={mint_cents}"
+        r.check("cet_tail_301_whole_vault",
+                below["step"] == SPEC_TAIL_BELOW_FLOOR
+                and below["user_sats"] == total
+                and below["hp_sats"] == 0
+                and below["user_sats"] >= low["user_sats"]
+                and below["price_bps"] == SPEC_TAIL_BELOW_BPS
+                and below["price_cents"] == low["price_cents"],
+                f"{where}: {below} vs step0 {low}")
+        r.check("cet_tail_302_cap_row_exact",
+                above["step"] == SPEC_TAIL_ABOVE_CAP
+                and above["user_sats"] == high["user_sats"]
+                and above["hp_sats"] == high["hp_sats"]
+                and above["price_bps"] == SPEC_TAIL_ABOVE_BPS
+                and above["price_cents"] == high["price_cents"],
+                f"{where}: {above} vs step300 {high}")
+        # All 303 announced outcomes: every one conserves the
+        # total, steps are exactly 0..302, no grid bps
+        # collides with a sentinel, and in PRICE order (301,
+        # grid, 302) the user share never rises -- no cliff
+        # back toward a refund at either edge.
+        rows = [lifecycle.cet_payout(p0, mint_cents, total,
+                                     step)
+                for step in range(SPEC_OUTCOMES)]
+        r.check("cet_303_outcomes_conserve",
+                len(rows) == SPEC_OUTCOMES
+                and [x["step"] for x in rows]
+                == list(range(SPEC_OUTCOMES))
+                and all(x["user_sats"] + x["hp_sats"] == total
+                        and 0 <= x["user_sats"] <= total
+                        and 0 <= x["hp_sats"] <= total
+                        for x in rows)
+                and all(x["price_bps"] not in
+                        (SPEC_TAIL_BELOW_BPS, SPEC_TAIL_ABOVE_BPS)
+                        for x in rows[:SPEC_CET_STEPS]),
+                where)
+        price_order = [rows[SPEC_TAIL_BELOW_FLOOR]] \
+            + rows[:SPEC_CET_STEPS] \
+            + [rows[SPEC_TAIL_ABOVE_CAP]]
+        r.check("cet_303_user_antitone_in_price",
+                all(a["user_sats"] >= b["user_sats"]
+                    and a["hp_sats"] <= b["hp_sats"]
+                    for a, b in zip(price_order,
+                                    price_order[1:])),
+                where)
+    # Step outside the 303 announced outcomes refuses; 301
+    # and 302 themselves are valid (checked per combo above).
+    for bad_step in (-1, 303, 10_000):
         expect_raise(r, "cet_step_out_of_range",
                      lambda s=bad_step: lifecycle.cet_payout(
                          P0_USD, MINT_CENTS, 222_222, s))
+        expect_raise(r, "cet_step_out_of_range",
+                     lambda s=bad_step: lifecycle.cet_price_bps(s))
+    r.check("cet_tail_steps_valid",
+            lifecycle.cet_price_bps(SPEC_TAIL_BELOW_FLOOR)
+            == SPEC_TAIL_BELOW_BPS
+            and lifecycle.cet_price_bps(SPEC_TAIL_ABOVE_CAP)
+            == SPEC_TAIL_ABOVE_BPS
+            and lifecycle.is_tail_step(SPEC_TAIL_BELOW_FLOOR)
+            and lifecycle.is_tail_step(SPEC_TAIL_ABOVE_CAP)
+            and not lifecycle.is_tail_step(0)
+            and not lifecycle.is_tail_step(SPEC_CET_STEPS - 1)
+            and not lifecycle.is_tail_step(303)
+            and not lifecycle.is_tail_step(True),
+            "tail step classification drifted")
 
 
 def check_cet_for_price(r):
@@ -469,7 +567,11 @@ def check_cet_for_price(r):
     total = 2 * lifecycle.collateral_sats(p0, mint_cents)
     floor_price = p0 // 2          # 0.5x exactly at this P0
     cap_price = 2 * p0             # 2.0x exactly
-    # Range edges are inclusive; one cent outside is no CET.
+    # Grid edges are inclusive; one cent outside cet_for_price
+    # is None -- GRID-only truth, kept on purpose (the roll
+    # guard and the gap path key on it). The announced outcome
+    # for that cent is a tail, checked just below: no positive
+    # price is left with only the refund.
     for p1, exists in [(floor_price - 1, False),
                        (floor_price, True),
                        (cap_price, True),
@@ -493,6 +595,112 @@ def check_cet_for_price(r):
             r.check("cet_range_edges_odd_p0",
                     (cet is not None) == exists,
                     f"p0={odd_p0} p1={p1}")
+    # outcome_for_price: the tails meet the grid cent for
+    # cent -- floor-1 is 301 (whole vault), the boundary
+    # cents are steps 0/300, cap+1 is 302 (the observed cap
+    # row) -- even and odd P0 and a tiny one, so no cent is
+    # unclaimed and none claimed twice. Far prices land on
+    # the same two outcomes, never None, never scaled.
+    for tp0, tmint in [(P0_USD, MINT_CENTS), (9_000_001, 9_999),
+                       (8_333_333, 10_000), (1_000_003, 10_000),
+                       (101, 10_000), (3, 10_000)]:
+        ttotal = 2 * lifecycle.collateral_sats(tp0, tmint)
+        tfloor = (tp0 + 1) // 2   # round-half-up(0.5 * p0)
+        tcap = 2 * tp0
+        cap_row = lifecycle.cet_payout(tp0, tmint, ttotal,
+                                       SPEC_CET_STEPS - 1)
+        # At a tiny P0 several grid steps round to the floor
+        # cent and nearest-in-bps picks one above 0 (measured:
+        # step 1 at P0=101, 33 at P0=3) -- pre-existing cent
+        # rounding, so there the floor cent is pinned as GRID,
+        # not as step 0; at any realistic P0 it is step 0.
+        floor_step = 0 if tp0 > 10_000 else None
+        cases = [(1, SPEC_TAIL_BELOW_FLOOR),
+                 (tfloor - 1, SPEC_TAIL_BELOW_FLOOR),
+                 (tfloor, floor_step),
+                 (tcap, SPEC_CET_STEPS - 1),
+                 (tcap + 1, SPEC_TAIL_ABOVE_CAP),
+                 (10 * tp0, SPEC_TAIL_ABOVE_CAP),
+                 (1_000 * tp0, SPEC_TAIL_ABOVE_CAP)]
+        for p1, step in cases:
+            if p1 < 1:
+                continue
+            out = lifecycle.outcome_for_price(tp0, tmint,
+                                              ttotal, p1)
+            where = f"p0={tp0} mint={tmint} p1={p1}"
+            r.check("outcome_boundary_cents",
+                    out is not None
+                    and (out["step"] == step if step is not None
+                         else 0 <= out["step"] < SPEC_CET_STEPS
+                         and out["price_cents"] == tfloor)
+                    and out["user_sats"] + out["hp_sats"]
+                    == ttotal,
+                    f"{where}: {out}")
+            if step == SPEC_TAIL_BELOW_FLOOR:
+                r.check("outcome_301_whole_vault",
+                        out["user_sats"] == ttotal
+                        and out["hp_sats"] == 0
+                        and out["price_bps"]
+                        == SPEC_TAIL_BELOW_BPS
+                        and out["price_cents"] == tfloor,
+                        f"{where}: {out}")
+            if step == SPEC_TAIL_ABOVE_CAP:
+                r.check("outcome_302_cap_split",
+                        out["user_sats"] == cap_row["user_sats"]
+                        and out["hp_sats"] == cap_row["hp_sats"]
+                        and out["price_bps"]
+                        == SPEC_TAIL_ABOVE_BPS
+                        and out["price_cents"] == tcap,
+                        f"{where}: {out} vs {cap_row}")
+    # A non-positive price is not a price: it raises, rather
+    # than settling the whole vault on garbage.
+    for bad in (0, -1, -9_000_000):
+        expect_raise(r, "outcome_nonpositive_price",
+                     lambda b=bad: lifecycle.outcome_for_price(
+                         p0, mint_cents, total, b))
+    # Dense outcome sweep from 1 cent to 3x P0: never None,
+    # classification exactly by the boundary cents, the grid
+    # part identical to cet_for_price, each tail one single
+    # split at every price, conservation throughout.
+    cap_row = lifecycle.cet_payout(p0, mint_cents, total,
+                                   SPEC_CET_STEPS - 1)
+    tail_splits = set()
+    for p1 in list(range(1, 3 * p0 + 1, 9_973)) \
+            + [floor_price - 1, floor_price, cap_price,
+               cap_price + 1, 3 * p0]:
+        out = lifecycle.outcome_for_price(p0, mint_cents, total,
+                                          p1)
+        where = f"p1={p1}"
+        if not r.check("outcome_never_none_dense",
+                       out is not None
+                       and out["user_sats"] + out["hp_sats"]
+                       == total, where):
+            continue
+        if p1 < floor_price:
+            r.check("outcome_dense_below_is_301",
+                    out["step"] == SPEC_TAIL_BELOW_FLOOR
+                    and out["user_sats"] == total
+                    and out["hp_sats"] == 0, where)
+            tail_splits.add((out["step"], out["user_sats"],
+                             out["hp_sats"]))
+        elif p1 > cap_price:
+            r.check("outcome_dense_above_is_302",
+                    out["step"] == SPEC_TAIL_ABOVE_CAP
+                    and out["user_sats"] == cap_row["user_sats"]
+                    and out["hp_sats"] == cap_row["hp_sats"],
+                    where)
+            tail_splits.add((out["step"], out["user_sats"],
+                             out["hp_sats"]))
+        else:
+            r.check("outcome_dense_inside_is_grid",
+                    out == lifecycle.cet_for_price(
+                        p0, mint_cents, total, p1), where)
+    r.check("outcome_dense_tails_are_two_splits",
+            tail_splits == {(SPEC_TAIL_BELOW_FLOOR, total, 0),
+                            (SPEC_TAIL_ABOVE_CAP,
+                             cap_row["user_sats"],
+                             cap_row["hp_sats"])},
+            f"{tail_splits}")
     # Sweep the whole range: step monotone in price, chosen
     # CET price within half a step (plus cent rounding) of the
     # attested price, payout conserves the total.
@@ -925,8 +1133,76 @@ def check_settle_transitions(r):
                          attestation=signed(dollars),
                          oracle_pubkey=PUBKEY, now=NOW),
                      ledger, path)
-    # Refusals: unknown vault, out of CET range both sides,
-    # forged round, stale round, wrong signer, unpinned.
+    # Tail settlements on the ledger: below the floor settles
+    # 301 (the whole vault), above the cap 302 (exactly the
+    # at-cap split observed in the grid above) -- neither is a
+    # refusal any more, and both re-derive on replay. The
+    # ledger settle records the 0.10% redeem fee line on a
+    # tail too (gross CET split unchanged); the engine's
+    # below-floor gap exit, which charges no fee, is the other
+    # ledger's path and is verified there.
+    cap_user = None
+    for dollars, step in ((44_999.0, SPEC_TAIL_BELOW_FLOOR),
+                          (180_001.0, SPEC_TAIL_ABOVE_CAP),
+                          (30_000.0, SPEC_TAIL_BELOW_FLOOR),
+                          (900_000.0, SPEC_TAIL_ABOVE_CAP)):
+        ledger, path = fresh_ledger()
+        vault = mint_usd(ledger)
+        total = vault["total_sats"]
+        if cap_user is None:
+            cap_user = lifecycle.cet_payout(
+                P0_USD, MINT_CENTS, total,
+                SPEC_CET_STEPS - 1)["user_sats"]
+        entry = lifecycle.settle(
+            ledger, vault_id=vault["vault_id"],
+            attestation=signed(dollars), oracle_pubkey=PUBKEY,
+            now=NOW)
+        s = entry["settlement"]
+        where = f"dollars={dollars}"
+        expected_user = total if step == SPEC_TAIL_BELOW_FLOOR \
+            else cap_user
+        r.check("settle_tail_outcome",
+                s["cet_step"] == step
+                and s["attested_price_cents"] == int(dollars * 100)
+                and s["user_sats"] == expected_user
+                and s["user_sats"] + s["hp_sats"] == total
+                and s["cet_price_cents"]
+                == (P0_USD // 2 if step == SPEC_TAIL_BELOW_FLOOR
+                    else 2 * P0_USD)
+                and floor_interval_ok(s["redeem_fee_sats"],
+                                      s["user_sats"] * SPEC_FEE)
+                and s["user_net_sats"]
+                == s["user_sats"] - s["redeem_fee_sats"]
+                and s["grid_deviation_sats"]
+                == s["user_sats"] - s["exact_user_sats"],
+                f"{where}: {s}")
+        if step == SPEC_TAIL_ABOVE_CAP:
+            # Independently of the observed cap row: the tail
+            # user share is the round-half-up peg claim at the
+            # CAP price, never at the attested price.
+            r.check("settle_tail_302_claim_at_cap",
+                    round_half_up_ok(
+                        s["user_sats"],
+                        Fraction(MINT_CENTS * SPEC_SATS_PER_BTC,
+                                 2 * P0_USD), total),
+                    where)
+        state = lifecycle.Ledger(path).vaults()[vault["vault_id"]]
+        status = lifecycle.Ledger(path).status()
+        r.check("settle_tail_replay_clean",
+                state["status"] == "settled"
+                and state["settlement"] == s
+                and status["close_record_mismatch_vaults"] == [],
+                where)
+        expect_raise(r, "settle_tail_double_close",
+                     lambda lg=ledger, v=vault, d=dollars:
+                     lifecycle.settle(
+                         lg, vault_id=v["vault_id"],
+                         attestation=signed(d),
+                         oracle_pubkey=PUBKEY, now=NOW),
+                     ledger, path)
+    # Refusals: unknown vault, forged round, stale round,
+    # wrong signer, unpinned. (Out of grid is NOT here: the
+    # tails above settle it.)
     ledger, path = fresh_ledger()
     vault = mint_usd(ledger)
     vid = vault["vault_id"]
@@ -935,10 +1211,6 @@ def check_settle_transitions(r):
     cases = [
         ("unknown_vault", dict(vault_id="0" * 64,
                                attestation=signed(99_000.0))),
-        ("below_cet_range", dict(vault_id=vid,
-                                 attestation=signed(44_999.0))),
-        ("above_cet_range", dict(vault_id=vid,
-                                 attestation=signed(180_001.0))),
         ("forged_round", dict(vault_id=vid, attestation=forged)),
         ("stale_round", dict(vault_id=vid,
                              attestation=signed(99_000.0),
@@ -1068,6 +1340,28 @@ def check_roll_transitions(r):
         now=NOW)
     r.check("roll_not_due_settle_still_open",
             settled["kind"] == "settle", "settle refused")
+    # A roll from either tail refuses atomically -- 301/302
+    # settle the vault but carry no real reopening price --
+    # and the same vault then settles the tail, so the refusal
+    # burned nothing.
+    for dollars, step in ((44_999.0, SPEC_TAIL_BELOW_FLOOR),
+                          (180_001.0, SPEC_TAIL_ABOVE_CAP)):
+        ledger, path = fresh_ledger()
+        vault = mint_usd(ledger)
+        expect_raise(r, "roll_from_tail_refused",
+                     lambda lg=ledger, v=vault, d=dollars:
+                     lifecycle.roll(
+                         lg, vault_id=v["vault_id"],
+                         attestation=signed(d),
+                         oracle_pubkey=PUBKEY, now=NOW),
+                     ledger, path)
+        settled = lifecycle.settle(
+            ledger, vault_id=vault["vault_id"],
+            attestation=signed(dollars), oracle_pubkey=PUBKEY,
+            now=NOW)
+        r.check("roll_from_tail_then_settles_tail",
+                settled["settlement"]["cet_step"] == step,
+                f"dollars={dollars}")
     # Successor backdated before the attestation refuses.
     ledger, path = fresh_ledger()
     vault = mint_usd(ledger)

@@ -523,11 +523,16 @@ class TestKeepersAndDlc(unittest.TestCase):
         self.assertEqual((plan["step"], plan["new_total_sats"],
                           plan["user_sats"], plan["hp_sats"]),
                          (66, 3 * 158_730, 158_730, 174_603))
-        self.assertIsNotNone(keeper_chain.plan_roll(
-            state, 3_600_000, cet_fee_sats=200, roll_fee_sats=200))
-        self.assertIsNone(keeper_chain.plan_roll(
+        # -60% is a rollable 1.5x grid step; at 2x it is tail
+        # 301, settlement-only (pre-tail: no plan at all).
+        in_grid = keeper_chain.plan_roll(
+            state, 3_600_000, cet_fee_sats=200, roll_fee_sats=200)
+        self.assertEqual(in_grid["step"], 12)
+        tail = keeper_chain.plan_roll(
             {**state, "leverage_class": "2x", "total_sats": 222_222},
-            3_600_000, cet_fee_sats=200, roll_fee_sats=200))
+            3_600_000, cet_fee_sats=200, roll_fee_sats=200)
+        self.assertEqual((tail["step"], tail["shape"]),
+                         (301, "settlement_only"))
 
     def test_dlc_announcement_and_attest_1_5x(self):
         oracle_secret = (3).to_bytes(32, "big")

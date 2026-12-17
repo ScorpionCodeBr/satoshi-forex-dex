@@ -83,7 +83,12 @@ impl std::error::Error for AdaptorError {}
 /// payouts are the class grid's own row, so the message binds the
 /// whole CET: a signature for one CET verifies for no other step,
 /// price, payout, or vault — including the other currency's vault,
-/// or the same numbers in the other class, at the same step.
+/// or the same numbers in the other class, at the same step. The
+/// tails (steps 301/302) are why the step and the label are both
+/// in the message and `price_cents` is not: a tail row repeats the
+/// boundary payouts and boundary price, and only its step and
+/// sentinel label (0 / `u32::MAX`) make its outcome message --
+/// and so its adaptor point -- distinct from the floor/cap.
 /// Production replaces this with the BIP-341
 /// sighash of the CET transaction (see the module docs).
 pub fn cet_message(terms: &VaultTerms, payout: &CetPayout) -> [u8; 32] {

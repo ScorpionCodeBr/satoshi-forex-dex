@@ -36,15 +36,23 @@ vaults); exact rational floor bounds (collateral is the
 floor of mint_cents * 1e8 / price, each 0.10% fee is the
 floor of one-thousandth of its base -- judged as
 fee <= base/1000 < fee+1, never by re-running the fee
-formula); CET relations (step 0..300, CET price within
+formula); CET relations (grid step 0..300, CET price within
 rounding of P0 x (0.5 + 0.005 x step), user share within
 half a satoshi of the exact peg claim at the CET price
 unless clamped at the total, nearest-CET distance within
-half a grid step); monotonicity between paired cases
-(collateral in price and mint size, CET step/user/HP in
-settlement price, gap recovery in price); exact one-cent
-flips at the CET floor and cap (including odd P0, where gap
-and redeem partition the prices with no overlap or hole),
+half a grid step); the enumerated tails (a redeem strictly
+above the cap settles tail 302 at exactly the observed cap
+split, the same sats at every price above the cap, never a
+refund and never a price-scaled claim; strictly below the
+floor redeem still refuses before booking, because
+gap_settle -- tail 301, the whole vault, no redeem fee --
+is that exit; a roll from either tail refuses, a tail
+carrying no real reopening price); monotonicity between
+paired cases (collateral in price and mint size, CET
+step/user/HP in settlement price, gap recovery in price);
+exact one-cent flips at the CET floor and cap (including
+odd P0, where gap and redeem partition the prices with no
+overlap or hole, cap+1 cent landing on 302),
 the +-30% roll triggers, maturity, and the zero-collateral
 mint boundary; refusal atomicity (a pre-check refusal books
 and journals nothing and does not burn the round, a booking
@@ -101,11 +109,16 @@ from bip340 import pubkey_from_secret  # noqa: E402
 # DECISIONS.md and the engine header: 0.10% mint/redeem fees
 # (section 4.1), 1 bp protocol roll fee charged elsewhere
 # (DECISIONS.md section 5), CET range [0.5x, 2.0x] of P0 on
-# 301 steps of 0.5% (section 3.2), +-30% early-roll trigger,
-# 7-day maturity, 1e8 sats per BTC, currencies USD/EUR/BRL.
+# 301 grid steps of 0.5% (section 3.2) plus the enumerated
+# tails 301 (strictly below the step-0 price, whole vault)
+# and 302 (strictly above the step-300 price, cap split),
+# +-30% early-roll trigger, 7-day maturity, 1e8 sats per BTC,
+# currencies USD/EUR/BRL.
 SPEC_FEE = Fraction(1, 1000)
 SPEC_ROLL_FEE = Fraction(1, 10_000)
 SPEC_CET_STEPS = 301
+SPEC_TAIL_BELOW_FLOOR = 301
+SPEC_TAIL_ABOVE_CAP = 302
 SPEC_MATURITY_SECONDS = 604_800
 SPEC_SATS_PER_BTC = 100_000_000
 SPEC_CURRENCIES = {"USD", "EUR", "BRL"}
@@ -669,6 +682,86 @@ def redeem_case(r, p1, mint_cents=MINT, p0=P0, currency="USD"):
     return entry
 
 
+def tail_redeem_case(r, p1, cap_entry, p0=P0, mint_cents=MINT,
+                     round_trip=False):
+    """A redeem strictly above the cap settles tail 302.
+
+    The split is pinned two independent ways, neither of them
+    a re-run of a lifecycle formula: sat for sat against the
+    OBSERVED at-cap redeem of the same vault terms
+    (cap_entry, step 300), and as the round-half-up interval
+    of the exact peg claim at the cap price 2*P0 -- the cap,
+    never the attested price, so a price-scaled or refund
+    split above the cap fails here. Signed round, fresh
+    engine: a mutated round cannot settle (the booking
+    judge would refuse its signature), so the dense
+    above-cap grid pays full signed cycles."""
+    eng = minted(mint_cents=mint_cents,
+                 rnd=calm(p0) if p0 != P0 else MINT_ROUND)
+    state = eng.vault("vault-1")
+    fees_before = eng.fees_sats
+    result = eng.redeem("vault-1", calm(p1, offset=60),
+                        stress_fired=False, breaker_active=False,
+                        now=NOW)
+    entry = result.entry
+    where = f"p0={p0} p1={p1} mint={mint_cents}"
+    if not r.check("redeem_above_cap_settles_tail_302",
+                   result.applied and entry is not None
+                   and entry["cet_step"] == SPEC_TAIL_ABOVE_CAP
+                   and entry["p1_cents"] == p1
+                   and p1 > 2 * p0
+                   and entry["cet_price_cents"] == 2 * p0,
+                   f"{where}: applied={result.applied} "
+                   f"failures={result.failures} entry={entry}"):
+        return eng, entry
+    r.check("redeem_tail_302_cap_split_exact",
+            cap_entry["cet_step"] == SPEC_CET_STEPS - 1
+            and entry["user_sats"] == cap_entry["user_sats"]
+            and entry["hp_sats"] == cap_entry["hp_sats"]
+            and entry["redeem_fee_sats"]
+            == cap_entry["redeem_fee_sats"]
+            and entry["user_net_sats"]
+            == cap_entry["user_net_sats"]
+            and entry["cet_price_cents"]
+            == cap_entry["cet_price_cents"],
+            f"{where}: tail={entry} cap={cap_entry}")
+    r.check("redeem_tail_302_conservation",
+            entry["user_sats"] + entry["hp_sats"]
+            == state["total_sats"]
+            and 0 < entry["user_sats"] < state["total_sats"]
+            and 0 < entry["hp_sats"] < state["total_sats"],
+            where)
+    exact_at_cap = Fraction(mint_cents * SPEC_SATS_PER_BTC,
+                            2 * p0)
+    r.check("redeem_tail_302_claim_at_cap_round_half_up",
+            entry["user_sats"] - Fraction(1, 2) <= exact_at_cap
+            < entry["user_sats"] + Fraction(1, 2),
+            f"{where}: user={entry['user_sats']} "
+            f"exact_at_cap={exact_at_cap}")
+    floor_bounds(r, "redeem_tail_302_fee_is_spec_floor",
+                 entry["redeem_fee_sats"],
+                 Fraction(entry["user_sats"]) * SPEC_FEE, where)
+    r.check("redeem_tail_302_accounting",
+            entry["user_net_sats"]
+            == entry["user_sats"] - entry["redeem_fee_sats"]
+            and entry["burned_cents"] == mint_cents
+            and eng.supply_cents("USD") == 0
+            and eng.fees_sats - fees_before
+            == entry["redeem_fee_sats"]
+            and eng.vault("vault-1")["status"] == "settled"
+            and eng.vault("vault-1")["user_sats"]
+            == entry["user_net_sats"]
+            and eng.vault("vault-1")["hp_sats"]
+            == entry["hp_sats"],
+            where)
+    if round_trip:
+        # Replay must recompute step 302, not just carry it.
+        loaded = engine.Engine.from_dict(
+            copy.deepcopy(eng.to_dict()))
+        r.check("redeem_tail_302_journal_round_trip",
+                loaded.to_dict() == eng.to_dict(), where)
+    return eng, entry
+
 def check_redeem_sweep(r, reduced):
     step_bps = 500 if reduced else 125
     entries = []
@@ -696,62 +789,110 @@ def check_redeem_sweep(r, reduced):
         redeem_case(r, P0 * bps // 10_000, mint_cents=1_000_000)
         redeem_case(r, P0 * bps // 10_000, currency="EUR")
     # Exact boundary flips at the floor and cap, even and odd
-    # P0: one cent outside raises before booking (round and
-    # settlement single-use unburned, proved by the follow-up
-    # transition on the same engine); on the boundary applies.
+    # P0. Below the floor: one cent outside raises before
+    # booking (round and settlement single-use unburned,
+    # proved by the gap settlement -- tail 301 -- on the same
+    # engine). On the boundary: steps 0 and 300. Above the
+    # cap there is no refusal any more: cap+1 cent settles
+    # tail 302 at exactly the cap split and consumes the
+    # vault, so the old "above cap refused, single-use intact"
+    # property is replaced by its tail opposite, not dropped.
+    cap_entry_p0 = None
     for p0 in (P0, P0 + 1, 1_000_003):
-        floor = -(-p0 // 2)  # ceil(p0/2): first in-range cent
+        floor = -(-p0 // 2)  # ceil(p0/2): first grid cent
         cap = 2 * p0
         eng = minted(rnd=calm(p0))
+        total_sats = eng.vault("vault-1")["total_sats"]
         expect_raise(
             r, "redeem_below_floor_refused",
             lambda e=eng, f=floor: e.redeem(
                 "vault-1", calm(f - 1, offset=60),
                 stress_fired=False, breaker_active=False, now=NOW),
             eng=eng, full=True)
-        # The same below-floor round gap-settles: not burned.
+        # The same below-floor round gap-settles: not burned,
+        # and the split is tail 301's -- the whole vault, HP 0,
+        # no redeem fee line -- even where the rounded step-0
+        # row would leave the HP a few sats (odd P0).
         gap = eng.gap_settle("vault-1", calm(floor - 1, offset=60),
                              stress_fired=False,
                              breaker_active=False, now=NOW)
         r.check("redeem_below_floor_round_not_burned",
                 gap.applied and gap.entry["p1_cents"] == floor - 1,
                 f"p0={p0}")
+        r.check("gap_split_is_tail_301",
+                gap.entry["user_sats"] == total_sats
+                and gap.entry["hp_sats"] == 0
+                and "redeem_fee_sats" not in gap.entry,
+                f"p0={p0} entry={gap.entry}")
         entry = redeem_case(r, floor, p0=p0)
         r.check("redeem_at_floor_step_zero",
                 entry["cet_step"] == 0, f"p0={p0} entry={entry}")
-        entry = redeem_case(r, cap, p0=p0)
+        cap_entry = redeem_case(r, cap, p0=p0)
         r.check("redeem_at_cap_last_step",
-                entry["cet_step"] == SPEC_CET_STEPS - 1,
+                cap_entry["cet_step"] == SPEC_CET_STEPS - 1,
                 f"p0={p0}")
-        eng = minted(rnd=calm(p0))
-        expect_raise(
-            r, "redeem_above_cap_refused",
-            lambda e=eng, c=cap: e.redeem(
-                "vault-1", calm(c + 1, offset=60),
-                stress_fired=False, breaker_active=False, now=NOW),
-            eng=eng, full=True)
-        follow = eng.redeem("vault-1", calm(p0, offset=120),
-                            stress_fired=False,
-                            breaker_active=False, now=NOW)
-        r.check("redeem_above_cap_single_use_intact",
-                follow.applied, f"p0={p0}")
-    # Dense pre-check grids outside the range (mutated copies,
-    # refused before booking; flips pinned signed above).
+        if p0 == P0:
+            cap_entry_p0 = cap_entry
+        eng, _tail = tail_redeem_case(r, cap + 1, cap_entry,
+                                      p0=p0, round_trip=True)
+        # 302 closed the vault: no second settlement, in range
+        # or in the tail, and the refusal books nothing.
+        for price in (p0, cap + 1):
+            expect_raise(
+                r, "redeem_after_tail_302_refused",
+                lambda e=eng, x=price: e.redeem(
+                    "vault-1", calm(x, offset=120),
+                    stress_fired=False, breaker_active=False,
+                    now=NOW),
+                eng=eng, full=True)
+    # Dense below-floor pre-check grid (mutated copies, refused
+    # before booking; the flip is pinned signed above). There
+    # is no matching mutated grid above the cap: those prices
+    # are settleable, so a mutated round would reach the
+    # booking judge and fail its signature, proving nothing
+    # about the tail.
     eng = minted()
     snap = snapshot(eng)
     step = 6_973 if reduced else 997
-    for price in list(range(1, P0 // 2, step)) + \
-            list(range(2 * P0 + 1, 3 * P0, step)):
+    for price in range(1, P0 // 2, step):
         mutated = dict(BASE_ROUND, btc_usd_twap_cents=price)
         expect_raise_dense(
-            r, "redeem_out_of_range_dense",
+            r, "redeem_below_floor_dense",
             lambda m=mutated: eng.redeem(
                 "vault-1", m, stress_fired=False,
                 breaker_active=False, now=NOW),
             eng)
-    r.check("redeem_out_of_range_dense_state_intact",
+    r.check("redeem_below_floor_dense_state_intact",
             snapshot(eng) == snap, "")
-
+    # Dense above-cap grid, signed, a fresh engine per price
+    # (see tail_redeem_case): the boundary cents, an arithmetic
+    # sweep to 10x P0, and 100x P0. Every price must settle
+    # 302 with the IDENTICAL cap split -- the tail is one
+    # presigned outcome, so any price dependence above the cap
+    # (a scaled claim, a refund at some threshold) fails.
+    dense_step = 3_600_000 if reduced else 600_000
+    tail_prices = [2 * P0 + 2, 2 * P0 + 3, 2 * P0 + 100] \
+        + list(range(2 * P0 + dense_step, 10 * P0 + 1,
+                     dense_step)) \
+        + [100 * P0]
+    splits = set()
+    for price in tail_prices:
+        _eng, entry = tail_redeem_case(r, price, cap_entry_p0)
+        if entry is not None:
+            splits.add((entry["cet_step"], entry["user_sats"],
+                        entry["hp_sats"],
+                        entry["redeem_fee_sats"],
+                        entry["cet_price_cents"]))
+    r.check("redeem_tail_302_dense_one_split",
+            splits == {(SPEC_TAIL_ABOVE_CAP,
+                        cap_entry_p0["user_sats"],
+                        cap_entry_p0["hp_sats"],
+                        cap_entry_p0["redeem_fee_sats"],
+                        2 * P0)},
+            f"{len(tail_prices)} prices, splits={splits}")
+    r.measure_max("measured_tail_302_dense_prices",
+                  len(tail_prices),
+                  "signed above-cap redeems, cap+2 to 100x P0")
 
 def check_gap_sweep(r, reduced):
     ratios = [Fraction(1, 100), Fraction(1, 10), Fraction(1, 4),
@@ -1105,8 +1246,10 @@ def check_roll(r, reduced):
             eng)
     r.check("roll_not_due_dense_state_intact",
             snapshot(eng, ("vault-1", "vault-2")) == snap, "")
-    # Successor id matrix and out-of-range roll refuse before
-    # booking, creating no successor and no pin.
+    # Successor id matrix and out-of-grid roll refuse before
+    # booking, creating no successor and no pin: both prices
+    # below are settleable tails (301/302), and a roll from a
+    # tail is refused all the same -- no real reopening price.
     eng = minted()
     opened(eng=eng, vault_id="vault-9")
     for successor in ("vault-1", "vault-9", "", None, 7, True):
@@ -1336,12 +1479,15 @@ def check_booking_gates(r, reduced):
 
 def check_malformed_rounds(r, reduced):
     # Classification of malformed presented rounds: a readable
-    # out-of-range price refuses before booking (raise, round
-    # unburned); an unreadable price is left to the booking
+    # price the transition cannot pay refuses before booking
+    # (raise, round unburned -- below the floor for redeem,
+    # whose above-cap tail 302 does pay; either tail for a
+    # roll); an unreadable price is left to the booking
     # judge (recorded refusal). Either way balances, supply
     # and journal never change. Measured asymmetry: a
     # negative/zero price raises pre-booking on redeem/roll
-    # (outside the CET range) but is a recorded refusal on
+    # (below the CET floor; not a tail price) but is a
+    # recorded refusal on
     # mint/gap_settle/roll_check.
     mutations = {
         "negative": lambda rnd: rnd.update(

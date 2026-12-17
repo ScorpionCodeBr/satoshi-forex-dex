@@ -1,12 +1,15 @@
 //! Phase 2 threshold-oracle set: two CET grids per vault
 //! (PHASE1_PLAN.md WP7 Phase 2 notes, `prototype/oracle/threshold_dlc.py`).
 //!
-//! Phase 1 pre-signs one 301-CET grid under one oracle key and one
+//! Phase 1 pre-signs one 303-CET set (301 grid steps plus the two
+//! enumerated tails, `crate::cet`) under one oracle key and one
 //! announced event nonce. Phase 2 has two threshold tiers -- normal
 //! 5-of-7 and stress 6-of-7 (whitepaper section 5 breaker rule) --
 //! and each tier threshold-shares its own oracle key AND its own
 //! fresh event nonce, so each tier derives its own disjoint
-//! 301-point adaptor grid for the same vault. This module is the
+//! 303-point adaptor grid for the same vault, tails included in
+//! both tiers (a tail only one tier could attest would re-open
+//! the refund cliff under the other tier's threshold). This module is the
 //! Rust half of that wiring: the pinned announcement pair, its
 //! commitment (`oracle_set_id`, byte-identical to the Python
 //! `threshold_dlc.oracle_set_id` so the v2 price round and the vault
@@ -38,8 +41,8 @@
 //! unless the intermediate output itself carries a stress clawback
 //! path, which the proposal does not specify. A correct clawback
 //! is a real redesign: pre-signing it adaptor-style needs one
-//! transaction per (normal step, stress step) pair -- 301 x 301 =
-//! 90,601 adaptor signatures per vault, because the intermediate
+//! transaction per (normal step, stress step) pair -- 303 x 303 =
+//! 91,809 adaptor signatures per vault, because the intermediate
 //! outpoint depends on the normal step and the split on the stress
 //! step -- or an interactive threshold signature over the clawback
 //! at settlement time plus a watchtower that posts it inside the
@@ -70,7 +73,7 @@ use secp256k1::PublicKey;
 use sha2::{Digest, Sha256};
 
 use crate::adaptor::oracle_outcome_adaptor_point;
-use crate::cet::{all_cets, CET_COUNT, CET_STEP_BPS};
+use crate::cet::{all_cets, CET_COUNT, CET_STEP_BPS, GRID_COUNT, TAIL_COUNT};
 use crate::terms::{Currency, LeverageClass, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 
 /// Oracle operators in the Phase 2 set (whitepaper sections 5/9).
@@ -360,11 +363,17 @@ impl OracleSet {
     }
 
     /// The grid descriptor dict of `threshold_dlc.py` `GRIDS`, in
-    /// Python sort_keys order. 2x is the legacy WP2 dict byte for
-    /// byte, so existing announcements and set ids are unchanged.
-    /// 1.5x names the class instead of inventing a `step_bps` (its
-    /// step is 500/9 bps, not a whole number): `range_min_bps` 3333
-    /// is the rounded step-0 label, NOT the floor -- the exact grid
+    /// Python sort_keys order. `steps` is the 301-step price grid
+    /// and `tail_outcomes` the two enumerated tails beyond it
+    /// (steps 301/302, `crate::cet`): the announcement commits to
+    /// the tails explicitly, so a pre-tail announcement -- the
+    /// same dict without `tail_outcomes` -- hashes to a different
+    /// set id and is a different event that does NOT commit the
+    /// tails; nothing here reads one as the other (fail closed,
+    /// never a silent upgrade of a signed announcement). 1.5x
+    /// names the class instead of inventing a `step_bps` (its step
+    /// is 500/9 bps, not a whole number): `range_min_bps` 3333 is
+    /// the rounded step-0 label, NOT the floor -- the exact grid
     /// is the class formula in `crate::cet` (P0/3 floor), and no
     /// price is ever derived back from this descriptor. The dict
     /// sits inside the signed announcement and the set id, so the
@@ -372,13 +381,13 @@ impl OracleSet {
     fn grid_json(&self) -> String {
         match self.leverage_class {
             LeverageClass::TwoX => format!(
-                "{{\"range_max_bps\":{},\"range_min_bps\":{},\"step_bps\":{},\"steps\":{}}}",
-                RANGE_MAX_BPS, RANGE_MIN_BPS, CET_STEP_BPS, CET_COUNT
+                "{{\"range_max_bps\":{},\"range_min_bps\":{},\"step_bps\":{},\"steps\":{},\"tail_outcomes\":{}}}",
+                RANGE_MAX_BPS, RANGE_MIN_BPS, CET_STEP_BPS, GRID_COUNT, TAIL_COUNT
             ),
             LeverageClass::OnePointFiveX => format!(
                 "{{\"leverage_class\":\"1.5x\",\"range_max_bps\":{},\
-                 \"range_min_bps\":3333,\"steps\":{}}}",
-                RANGE_MAX_BPS, CET_COUNT
+                 \"range_min_bps\":3333,\"steps\":{},\"tail_outcomes\":{}}}",
+                RANGE_MAX_BPS, GRID_COUNT, TAIL_COUNT
             ),
         }
     }
@@ -422,7 +431,8 @@ impl OracleSet {
         hex(&self.oracle_set_id())
     }
 
-    /// One tier's full CET adaptor grid: the 301 outcome points
+    /// One tier's full CET adaptor grid: the 303 outcome points
+    /// (grid plus both tails)
     /// `T_m = R + e_m*P` under that tier's key and event nonce, in
     /// step order, for this vault's payout rows.
     pub fn adaptor_grid(
@@ -590,10 +600,27 @@ pub(crate) mod tests {
 
     #[test]
     fn oracle_set_id_matches_the_python_pinned_vector() {
+        // Re-pinned when the tails landed: the descriptor gained
+        // "tail_outcomes":2 (steps stays 301), so this id is the
+        // SHA-256 of the tailed canonical JSON -- computed from
+        // this code and cross-checked against the Python front's
+        // identical descriptor, never carried over from the
+        // pre-tail vector (a different event, see grid_json).
         let set = vector_set();
         assert_eq!(
+            set.canonical_json()
+                .matches(
+                    "\"grid\":{\"range_max_bps\":20000,\"range_min_bps\":5000,\
+                     \"step_bps\":50,\"steps\":301,\"tail_outcomes\":2}"
+                )
+                .count(),
+            2,
+            "both tiers commit the tails: {}",
+            set.canonical_json()
+        );
+        assert_eq!(
             set.oracle_set_id_hex(),
-            "11fa9ac6583e6bf8dae5650bac388b73053eee08011215c2a121f1ebddb1b094"
+            "54c696a460c58890c7e0c935f819609a777e217942a33d523baf987f023e5672"
         );
         // The set binds to the prototype SATUSD terms it names.
         set.validate_for_terms(&satusd_prototype())
@@ -638,6 +665,16 @@ pub(crate) mod tests {
         );
         set.verify_grids_disjoint(&terms)
             .expect("tier grids are disjoint");
+        // The tails are in both tiers, each point distinct from its
+        // boundary row and from the other tier's tail (the
+        // disjointness check above covers the whole 303 + 303).
+        for grid in [&normal, &stress] {
+            assert_ne!(grid[301], grid[0]);
+            assert_ne!(grid[302], grid[300]);
+            assert_ne!(grid[301], grid[302]);
+        }
+        assert_ne!(normal[301], stress[301]);
+        assert_ne!(normal[302], stress[302]);
     }
 
     #[test]
@@ -776,11 +813,16 @@ pub(crate) mod tests {
     fn one_point_five_x_set_id_and_points_match_the_python_vector() {
         // Cross-language vector (slice B10), computed by running the
         // worktree's prototype/oracle/threshold_dlc.py over exactly
-        // this set: verify_oracle_set accepted it, and the id and
-        // outcome points below are its output. The grid descriptor
-        // is the approved 1.5x dict -- class named, no step_bps,
-        // range_min_bps the rounded 3,333 label -- inside the
-        // version-2 announcement, every other field the 2x shape.
+        // this set: verify_oracle_set accepted it, and the outcome
+        // points below are its output (grid rows unchanged by the
+        // tails). The set id was re-pinned when the descriptor
+        // gained "tail_outcomes":2, computed from the tailed
+        // canonical JSON and cross-checked against the Python
+        // front's identical descriptor. The grid descriptor is the
+        // approved 1.5x dict -- class named, no step_bps,
+        // range_min_bps the rounded 3,333 label, steps 301 plus
+        // tail_outcomes 2 -- inside the version-2 announcement,
+        // every other field the 2x shape.
         let set = vector_set_1_5x();
         let terms = satusd_1_5x_prototype();
         assert_eq!(set.leverage_class, LeverageClass::OnePointFiveX);
@@ -788,7 +830,7 @@ pub(crate) mod tests {
             set.canonical_json()
                 .matches(
                     "\"grid\":{\"leverage_class\":\"1.5x\",\"range_max_bps\":20000,\
-                     \"range_min_bps\":3333,\"steps\":301}"
+                     \"range_min_bps\":3333,\"steps\":301,\"tail_outcomes\":2}"
                 )
                 .count(),
             2,
@@ -798,12 +840,12 @@ pub(crate) mod tests {
         assert!(!set.canonical_json().contains("step_bps"));
         assert_eq!(
             set.oracle_set_id_hex(),
-            "11c621c5349f16ad473293a7a65f3fac58ee29d2f5a4bf159591aca02f675c9b"
+            "2b3e82b8d20fb8b66bf7d7c4afc41cedda5c315dddd04c2e28c363624668cfd4"
         );
         set.validate_for_terms(&terms)
             .expect("1.5x set binds to 1.5x terms");
 
-        // Both tier grids derive, 301 points each, disjoint, and the
+        // Both tier grids derive, 303 points each (tails included), disjoint, and the
         // floor/peg/cap points are the Python outcome_adaptor_point
         // values for the class rows (0: 333,333/0, 120:
         // 111,111/222,222, 300: 55,556/277,777) -- so the message
@@ -852,17 +894,17 @@ pub(crate) mod tests {
         set.verify_grids_disjoint(&terms)
             .expect("1.5x tier grids are disjoint");
 
-        // The 2x side is byte-unchanged: legacy descriptor, the same
-        // pinned set id the Python recomputation also produced.
+        // The 2x side carries the same tail commitment: steps 301,
+        // tail_outcomes 2, and the re-pinned set id above.
         let two_x = vector_set();
         assert_eq!(two_x.leverage_class, LeverageClass::TwoX);
         assert!(two_x.canonical_json().contains(
             "\"grid\":{\"range_max_bps\":20000,\"range_min_bps\":5000,\
-             \"step_bps\":50,\"steps\":301}"
+             \"step_bps\":50,\"steps\":301,\"tail_outcomes\":2}"
         ));
         assert_eq!(
             two_x.oracle_set_id_hex(),
-            "11fa9ac6583e6bf8dae5650bac388b73053eee08011215c2a121f1ebddb1b094"
+            "54c696a460c58890c7e0c935f819609a777e217942a33d523baf987f023e5672"
         );
     }
 

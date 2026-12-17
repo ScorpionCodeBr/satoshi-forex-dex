@@ -75,8 +75,9 @@
 #   alternate name, because a silent rename would hide the
 #   collision).
 # - CET out of range: a due vault whose presented price is
-#   outside the vault's class CET range is due but
-#   unsettleable -- no CET exists for that round. The step
+#   outside the vault's class CET grid cannot ROLL -- a tail
+#   outcome (301/302) settles it, but carries no real price to
+#   reopen at. The step
 #   records blocked_out_of_range, the flag stays due, and the
 #   round is not burned; a later in-range round can still
 #   roll. (Beyond +-50%/+100% the trigger is met by
@@ -241,6 +242,27 @@ _AMOUNT_FIELDS = ("user_sats", "hp_sats",
                   "new_collateral_sats_per_side", "new_total_sats",
                   "user_top_up_sats", "user_excess_sats",
                   "hp_top_up_sats", "hp_excess_sats")
+
+
+def _blocked_out_of_range_failure(price, cls, p0_cents,
+                                  legacy=False):
+    """The journaled blocked-roll failure string.
+
+    The legacy spelling ("due but unsettleable, no CET exists")
+    was true only before the tail outcomes; new steps journal
+    the tail truth. Replay passes legacy=True only when the
+    stored entry carries exactly the legacy string for its own
+    price/class/P0, so a pre-tail journal still re-derives
+    byte for byte and no other stored text is ever accepted.
+    """
+    head = (f"attested price {price} cents is outside the "
+            f"CET range {lifecycle.cet_range_label(cls)} "
+            f"of P0 {p0_cents}; ")
+    if legacy:
+        return head + "due but unsettleable, no CET exists for this round"
+    return head + ("due but unrollable -- a tail outcome "
+                   "(301/302) settles it, but carries no real "
+                   "reopening price")
 
 
 class AutoRollError(Exception):
@@ -711,12 +733,8 @@ class AutoRollKeeper:
                 state["total_sats"], price, cls) is None:
             return refuse(
                 ACTION_BLOCKED_OUT_OF_RANGE,
-                (f"attested price {price} cents is outside the "
-                 f"CET range "
-                 f"{lifecycle.cet_range_label(cls)} "
-                 f"of P0 "
-                 f"{state['p0_cents']}; due but unsettleable, "
-                 "no CET exists for this round",),
+                (_blocked_out_of_range_failure(
+                    price, cls, state["p0_cents"]),),
                 "due but blocked out of CET range; still "
                 "flagged due, round not burned")
         if price is not None and signed_at is not None:
@@ -1164,12 +1182,12 @@ class AutoRollKeeper:
                 state["total_sats"], price, cls) is None:
             return refuse(
                 ACTION_BLOCKED_OUT_OF_RANGE,
-                (f"attested price {price} cents is outside the "
-                 f"CET range "
-                 f"{lifecycle.cet_range_label(cls)} "
-                 f"of P0 "
-                 f"{state['p0_cents']}; due but unsettleable, "
-                 "no CET exists for this round",),
+                (_blocked_out_of_range_failure(
+                    price, cls, state["p0_cents"],
+                    legacy=entry.get("failures") == [
+                        _blocked_out_of_range_failure(
+                            price, cls, state["p0_cents"],
+                            legacy=True)]),),
                 "due but blocked out of CET range; still "
                 "flagged due, round not burned")
         if price is not None and signed_at is not None:

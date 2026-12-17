@@ -203,6 +203,31 @@ import oracle  # noqa: E402
 
 SATS_PER_BTC = 100_000_000
 CET_COUNT = 301
+# Enumerated tail outcomes, steps 301/302 (shared spec with the
+# Rust crate). The grid alone left every price outside the band
+# with NO CET on L1, only the refund (each side's own
+# collateral): at 2x the user fell from the whole vault at
+# -50.0% to half of it at -50.1%, a ~50-point cliff, mirrored
+# above the cap (a refund at +100.1% hands the user ~200% of
+# face). The DLC event here is enumerated-outcome -- the
+# outcome message binds (vault_id, step, price_bps, user_sats,
+# hp_sats) and the oracle reveals the secret for exactly one
+# outcome -- so the fix is two more announced outcomes, not a
+# new mechanism: 301 = price strictly below the step-0 price
+# (whole vault to the user, HP 0), 302 = price strictly above
+# the step-300 price (exactly the cap split). Their price_bps
+# are sentinels, never prices: 0 (unbounded below) and
+# 4294967295 (u32 max, unbounded above). Their price_cents is
+# the boundary price they continue (step 0 / step 300), so a
+# journaled tail names the edge it crossed, not an invented
+# price. CET_COUNT stays the GRID count (301); OUTCOME_COUNT
+# is the announced outcome count (303).
+TAIL_BELOW_FLOOR_STEP = 301
+TAIL_ABOVE_CAP_STEP = 302
+TAIL_OUTCOMES = 2
+OUTCOME_COUNT = CET_COUNT + TAIL_OUTCOMES
+TAIL_BELOW_PRICE_BPS = 0
+TAIL_ABOVE_PRICE_BPS = 4_294_967_295  # u32 max sentinel
 CET_STEP_BPS = 50
 RANGE_MIN_BPS = 5_000
 MATURITY_SECONDS = 604_800
@@ -373,17 +398,43 @@ def cet_price_bps(step, leverage_class="2x"):
     2x is the legacy 5000 + 50*step. 1.5x steps are 1/180 of P0
     apart, which is not a whole number of bps, so the label is
     round_half_up((60+step)*500/9) -- a label only: the CET
-    price itself always comes from the exact rational step."""
+    price itself always comes from the exact rational step.
+    Tails carry the class-independent sentinels 0 (301,
+    unbounded below) and 4294967295 (302, u32 max, unbounded
+    above): neither is a price, and no grid step can collide
+    with either."""
     _require_int("CET step", step)
-    if not 0 <= step < CET_COUNT:
-        raise LifecycleError(f"CET step {step} outside 0..{CET_COUNT - 1}")
-    if require_leverage_class(leverage_class) == "2x":
+    if not 0 <= step < OUTCOME_COUNT:
+        raise LifecycleError(
+            f"CET step {step} outside 0..{OUTCOME_COUNT - 1}")
+    require_leverage_class(leverage_class)
+    if step == TAIL_BELOW_FLOOR_STEP:
+        return TAIL_BELOW_PRICE_BPS
+    if step == TAIL_ABOVE_CAP_STEP:
+        return TAIL_ABOVE_PRICE_BPS
+    if leverage_class == "2x":
         return RANGE_MIN_BPS + step * CET_STEP_BPS
     return _round_half_up((60 + step) * 500, 9)
 
 
+def is_tail_step(step):
+    """True iff step is an enumerated tail outcome (301/302)."""
+    return type(step) is int and step in (TAIL_BELOW_FLOOR_STEP,
+                                          TAIL_ABOVE_CAP_STEP)
+
+
 def cet_step_price_cents(p0_cents, step, leverage_class="2x"):
+    """A grid step's exact price; a tail's BOUNDARY price (301:
+    the step-0 price, 302: the step-300 price) -- a tail has no
+    price of its own, and deriving one from its sentinel bps
+    would invent 0 or an astronomical cent figure."""
     _require_int("entry price", p0_cents, 1)
+    if is_tail_step(step):
+        require_leverage_class(leverage_class)
+        return cet_step_price_cents(
+            p0_cents,
+            0 if step == TAIL_BELOW_FLOOR_STEP else CET_COUNT - 1,
+            leverage_class)
     price_bps = cet_price_bps(step, leverage_class)
     if leverage_class == "2x":
         return (p0_cents * price_bps + 5_000) // 10_000
@@ -403,13 +454,21 @@ def cet_cap_price_cents(p0_cents, leverage_class="2x"):
 
 
 def below_cet_floor(p0_cents, p1_cents, leverage_class="2x"):
-    """True iff no CET can pay the peg at p1 (the gap path).
+    """True iff no GRID CET can pay the peg at p1 (the gap
+    path, now backed on L1 by tail outcome 301).
 
     2x keeps the legacy rule 2*p1 < P0 exactly. 1.5x compares
     against the step-0 CET price itself: P0/3 rounded to cents
     can sit a cent above the rational third, and judging the
     gap against the rational would leave that cent both
-    CET-settleable and gap-settleable (or neither)."""
+    CET-settleable and gap-settleable (or neither). The two
+    2x spellings cannot differ by a cent, odd P0 included:
+    cet_for_price's floor is (P0*5000+5000)//10000 =
+    floor((P0+1)/2), and for integer p1, p1 < floor((P0+1)/2)
+    iff 2*p1 < P0 (P0 = 2k+1: floor k+1, p1 <= k both ways).
+    The cap is exactly 2*P0 in both classes, so
+    outcome_for_price's tails meet the grid with no cent
+    unclaimed and none claimed twice."""
     _require_int("entry price", p0_cents, 1)
     _require_int("settlement price", p1_cents)
     if require_leverage_class(leverage_class) == "2x":
@@ -437,9 +496,32 @@ def cet_payout(p0_cents, mint_cents, total_sats, step,
     _require_int("mint", mint_cents, 1)
     _require_int("vault total", total_sats, 0)
     _require_int("CET step", step)
-    if not 0 <= step < CET_COUNT:
-        raise LifecycleError(f"CET step {step} outside 0..{CET_COUNT - 1}")
+    if not 0 <= step < OUTCOME_COUNT:
+        raise LifecycleError(
+            f"CET step {step} outside 0..{OUTCOME_COUNT - 1}")
     require_leverage_class(leverage_class)
+    if is_tail_step(step):
+        # 301: the whole vault, HP 0 -- the floor split stated
+        # directly, not settle_sats at the boundary cent: when
+        # the rounded step-0 cent sits above the rational floor
+        # (odd P0 at 2x, a rounded-up third at 1.5x) the step-0
+        # row can leave the HP a few sats, and a price strictly
+        # below that cent must never pay the user LESS than the
+        # exact clamped split (the whole vault). 302: exactly
+        # the cap row's split, sat for sat. price_cents is the
+        # boundary (cet_step_price_cents), price_bps the
+        # sentinel. Conservation holds by construction.
+        if step == TAIL_BELOW_FLOOR_STEP:
+            user, hp = total_sats, 0
+        else:
+            cap = cet_payout(p0_cents, mint_cents, total_sats,
+                             CET_COUNT - 1, leverage_class)
+            user, hp = cap["user_sats"], cap["hp_sats"]
+        return {"step": step,
+                "price_bps": cet_price_bps(step, leverage_class),
+                "price_cents": cet_step_price_cents(
+                    p0_cents, step, leverage_class),
+                "user_sats": user, "hp_sats": hp}
     if leverage_class == "2x":
         # Legacy path, literal: existing 2x journals and grids
         # must not move by a satoshi or a cent.
@@ -455,8 +537,16 @@ def cet_payout(p0_cents, mint_cents, total_sats, step,
 
 def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
                   leverage_class="2x"):
-    """Nearest CET, or None outside the class grid of P0 (cet.rs):
-    [0.5x, 2.0x] at 2x, [step-0 price, 2*P0] at 1.5x."""
+    """Nearest GRID CET, or None outside the class grid of P0
+    (cet.rs): [0.5x, 2.0x] at 2x, [step-0 price, 2*P0] at 1.5x.
+
+    Grid-only on purpose, tails notwithstanding: the engine's
+    roll guard, the auto-roll keeper's blocked-out-of-range
+    step and the insurance gap path all key on "no grid CET"
+    meaning exactly that -- a roll needs a real reopening price
+    a tail does not carry, and the gap obligation is derived
+    from being below the floor. Callers that settle (a CET to
+    broadcast, a redeem) use outcome_for_price instead."""
     _require_int("entry price", p0_cents, 1)
     _require_int("mint", mint_cents, 1)
     _require_int("vault total", total_sats, 0)
@@ -479,6 +569,35 @@ def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
     bps = (p1_cents * 10_000 + p0_cents // 2) // p0_cents
     step = ((bps - RANGE_MIN_BPS) + CET_STEP_BPS // 2) // CET_STEP_BPS
     return cet_payout(p0_cents, mint_cents, total_sats, step)
+
+
+def outcome_for_price(p0_cents, mint_cents, total_sats, p1_cents,
+                      leverage_class="2x"):
+    """The announced outcome a valid price settles at: the
+    nearest grid CET inside the band, tail 301 strictly below
+    the step-0 price, tail 302 strictly above the step-300
+    price. Never None for a positive integer price -- that is
+    the point: no attested price is left with only the refund.
+
+    The band is cet_for_price's own, cent for cent (this calls
+    it first), so boundary prices map to steps 0/300, floor-1
+    cent to 301 and cap+1 to 302 in both classes; see
+    below_cet_floor for why the legacy 2*p1 < P0 spelling and
+    the rounded floor cent agree on every integer cent, odd
+    P0 included. A non-positive price is not a price and
+    raises, rather than settling the whole vault on garbage.
+    """
+    _require_int("settlement price", p1_cents, 1)
+    cet = cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
+                        leverage_class)
+    if cet is not None:
+        return cet
+    step = (TAIL_BELOW_FLOOR_STEP
+            if p1_cents < cet_floor_price_cents(p0_cents,
+                                                leverage_class)
+            else TAIL_ABOVE_CAP_STEP)
+    return cet_payout(p0_cents, mint_cents, total_sats, step,
+                      leverage_class)
 
 
 def roll_due(p0_cents, p1_cents, signed_at, maturity):
@@ -1031,10 +1150,18 @@ class Ledger:
                 p1 = s["attested_price_cents"]
                 signed_at = s["oracle_signed_at"]
                 cls = mint.get("leverage_class", "2x")
-                cet = cet_for_price(mint["p0_cents"],
-                                    mint["mint_cents"],
-                                    mint["total_sats"], p1, cls) \
-                    if type(p1) is int \
+                # A settle re-derives through the tails (a
+                # journaled 301/302 must recompute); a roll
+                # stays grid-only, so a hand-appended roll from
+                # a tail -- no real reopening price -- is a
+                # mismatch, never a successor. Pre-tail
+                # journals carry only grid closes, which both
+                # paths recompute identically.
+                cet = (cet_for_price if kind == "roll"
+                       else outcome_for_price)(
+                           mint["p0_cents"], mint["mint_cents"],
+                           mint["total_sats"], p1, cls) \
+                    if type(p1) is int and p1 > 0 \
                     and cls in LEVERAGE_CLASSES else None
                 exact_user, exact_hp = settle_sats(
                     mint["total_sats"], mint["mint_cents"], p1) \
@@ -1434,13 +1561,25 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
         raise LifecycleError("oracle round refused: " + "; ".join(failures))
     p1 = _attested_price_cents(vault["currency"], rnd, purpose)
     cls = vault.get("leverage_class", "2x")
-    cet = cet_for_price(vault["p0_cents"], vault["mint_cents"],
-                        vault["total_sats"], p1, cls)
-    if cet is None:
-        raise LifecycleError(
-            f"attested price {p1} cents is outside the CET range "
-            f"{cet_range_label(cls)} of P0 {vault['p0_cents']}; "
-            "no CET exists")
+    if purpose == "roll":
+        # Rolls stay grid-only: a tail outcome carries no real
+        # price to reopen at (its price_cents is the boundary,
+        # its bps a sentinel), so rolling from one would reopen
+        # the successor at an invented P0. Settle the tail
+        # instead; a fresh vault can mint at a real price.
+        cet = cet_for_price(vault["p0_cents"], vault["mint_cents"],
+                            vault["total_sats"], p1, cls)
+        if cet is None:
+            raise LifecycleError(
+                f"attested price {p1} cents is outside the CET "
+                f"grid {cet_range_label(cls)} of P0 "
+                f"{vault['p0_cents']}; a roll from a tail outcome "
+                "is refused (the tail carries no real reopening "
+                "price) -- settle the tail CET instead")
+    else:
+        cet = outcome_for_price(vault["p0_cents"],
+                                vault["mint_cents"],
+                                vault["total_sats"], p1, cls)
     exact_user, exact_hp = settle_sats(vault["total_sats"],
                                        vault["mint_cents"], p1)
     return {

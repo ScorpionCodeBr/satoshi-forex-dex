@@ -1,10 +1,12 @@
 //! CET payout grid (WHITEPAPER.md section 3.3, PHASE1_PLAN.md WP2 step 3
 //! — math only).
 //!
-//! 301 CETs in each leverage class (slice B10,
-//! `crate::terms::LeverageClass`) -- the same count on purpose, so
-//! every transaction shape, encoding, and verifier in `crate::tx`
-//! carries both classes unchanged. Step `i` runs 0..=300 in both:
+//! 303 pre-signed CETs in each leverage class: a 301-step price
+//! grid (slice B10, `crate::terms::LeverageClass`) plus two
+//! enumerated tail outcomes (steps 301/302, below) -- the same
+//! counts on purpose, so every transaction shape, encoding, and
+//! verifier in `crate::tx` carries both classes unchanged. Grid
+//! step `i` runs 0..=300 in both:
 //!
 //! * **2x**: 0.5% steps across `[0.5x, 2.0x]` of `P0`, step `i` at
 //!   `P0 * (5000 + 50*i) / 10000`, `price_bps = 5000 + 50*i`, the peg
@@ -32,6 +34,35 @@
 //! to the sub-satoshi floor in `C` itself (exact on both prototype
 //! vaults).
 //!
+//! Tails. The grid alone left a cliff at both ends: one cent
+//! outside the band no CET existed, so the only exit was the
+//! refund (each side's own collateral) -- at 2x the user went from
+//! the whole total at -50% to half of it at -50.1%, a windfall to
+//! the HP exactly when the hedge mattered most, and mirrored
+//! above the cap. The oracle event here is an enumerated-outcome
+//! DLC (one outcome message and adaptor point per row, one secret
+//! revealed), so the fix is two more announced outcomes, no new
+//! cryptography and no digit decomposition: step 301, "price
+//! strictly below the step-0 price", paying the floor split (the
+//! whole total to the user, HP 0), and step 302, "price strictly
+//! above the step-300 price", paying the cap split. Their
+//! `price_bps` are sentinels, not prices (0 = unbounded below,
+//! `u32::MAX` = unbounded above), and their `price_cents` carry
+//! the boundary price only -- the attestation says which side of
+//! the boundary the price fell on, never what it was, which is
+//! why a roll from a tail is refused by name in `crate::tx` (a
+//! successor cannot be priced at a boundary the market already
+//! crossed). Honest economics: the tails remove the cliff and
+//! the refund windfall, they do not create collateral -- below
+//! the floor the whole total is still worth less than the mint,
+//! and above the cap the user keeps the cap split, more BTC than
+//! `M / P` at the actual price, so the HP's gain is capped at the
+//! cap. The tail transactions are byte-identical to the floor/cap
+//! CETs (same outputs); what differs is the outcome message
+//! (step and sentinel label) and therefore the adaptor point, and
+//! the per-step MuSig2 nonce seeds in `crate::tx` keep their
+//! signatures' nonces distinct.
+//!
 //! This module is pure payout math over the terms' fields and
 //! assumes `VaultTerms::validate` has passed: every builder, signer,
 //! and verifier in `crate::tx` / `crate::adaptor` validates first, so
@@ -54,9 +85,33 @@
 
 use crate::terms::{LeverageClass, VaultTerms, RANGE_MIN_BPS};
 
-/// Number of CETs, the same in both classes: `(20000 - 5000) / 50 + 1`
-/// at 2x, steps `60..=360` over 180 at 1.5x.
-pub const CET_COUNT: usize = 301;
+/// Number of price-grid steps, the same in both classes:
+/// `(20000 - 5000) / 50 + 1` at 2x, steps `60..=360` over 180 at
+/// 1.5x. Grid steps are `0..=300`; the announcement descriptor's
+/// `steps` field is this count (see `crate::oracle_set`).
+pub const GRID_COUNT: usize = 301;
+/// Enumerated tail outcomes beyond the grid: below the floor and
+/// above the cap (the descriptor's `tail_outcomes`).
+pub const TAIL_COUNT: usize = 2;
+/// Pre-signed CETs per vault (and per oracle tier): the grid plus
+/// both tails, 303. Every presign/verify/session/encoding length
+/// derives from this, so a pre-tail 301-record encoding fails
+/// closed by length instead of being read as a tailed one.
+pub const CET_COUNT: usize = GRID_COUNT + TAIL_COUNT;
+/// Tail step: price strictly below the step-0 (floor) price.
+/// Pays the floor split; `price_bps` 0 is the unbounded-below
+/// sentinel, not a price.
+pub const TAIL_BELOW_FLOOR_STEP: u32 = 301;
+/// Tail step: price strictly above the step-300 (cap) price.
+/// Pays the cap split; `price_bps` `u32::MAX` is the
+/// unbounded-above sentinel, not a price.
+pub const TAIL_ABOVE_CAP_STEP: u32 = 302;
+
+/// Whether `step` is one of the two tail outcomes (301/302), whose
+/// rows name a boundary, never an attested price.
+pub fn is_tail_step(step: u32) -> bool {
+    step == TAIL_BELOW_FLOOR_STEP || step == TAIL_ABOVE_CAP_STEP
+}
 /// 2x grid step: 50 bps = 0.5%. The 1.5x step is `500/9` bps and has
 /// no integer constant (see the module docs); anything that writes
 /// this constant into a grid descriptor describes the 2x grid only.
@@ -73,14 +128,21 @@ fn round_half_up(n: u128, d: u128) -> u128 {
 /// The payout split of one CET, in satoshis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CetPayout {
-    /// Grid step index, 0 (floor: 0.5x at 2x, `P0 / 3` at 1.5x) to
-    /// 300 (cap, 2.0x in both).
+    /// Outcome step index: grid 0 (floor: 0.5x at 2x, `P0 / 3` at
+    /// 1.5x) to 300 (cap, 2.0x in both), then the tails 301
+    /// (below the floor) and 302 (above the cap).
     pub step: u32,
     /// Price at this step, in bps of `P0`: exact at 2x
     /// (5000..=20000), the rounded integer label at 1.5x
-    /// (3333..=20000, exact at the peg and the cap).
+    /// (3333..=20000, exact at the peg and the cap). On the tails
+    /// a sentinel, NOT a price: 0 at step 301 (unbounded below),
+    /// `u32::MAX` at step 302 (unbounded above) -- never derive a
+    /// price, a trigger, or successor terms from it.
     pub price_bps: u32,
-    /// Settlement price at this step, cents of the vault currency per BTC.
+    /// Settlement price at this step, cents of the vault currency
+    /// per BTC. On the tails the boundary price (step 0's at 301,
+    /// step 300's at 302), NOT an attested price: the actual price
+    /// is strictly beyond it and unknown to the CET.
     pub price_cents: u64,
     /// User's share, satoshis.
     pub user_sats: u64,
@@ -105,9 +167,34 @@ pub fn settle_sats(terms: &VaultTerms, p1_cents: u64) -> (u64, u64) {
     (user, (total as u64) - user)
 }
 
-/// The payout of CET `step` (0..=300). Returns `None` outside the grid.
+/// The payout of CET `step`: grid 0..=300, then the tails 301
+/// (below the floor: the whole total to the user, HP 0 -- the
+/// floor split, stated explicitly rather than re-settled, so no
+/// boundary rounding can leave the HP a satoshi the floor row
+/// does not have) and 302 (above the cap: exactly the cap split).
+/// Returns `None` at 303 and beyond.
 pub fn cet_payout(terms: &VaultTerms, step: u32) -> Option<CetPayout> {
-    if step as usize >= CET_COUNT {
+    if step == TAIL_BELOW_FLOOR_STEP {
+        let floor = cet_payout(terms, 0)?;
+        return Some(CetPayout {
+            step,
+            price_bps: 0,                   // sentinel: unbounded below, not a price
+            price_cents: floor.price_cents, // the boundary, not the price
+            user_sats: terms.total_sats(),
+            hp_sats: 0,
+        });
+    }
+    if step == TAIL_ABOVE_CAP_STEP {
+        let cap = cet_payout(terms, GRID_COUNT as u32 - 1)?;
+        return Some(CetPayout {
+            step,
+            price_bps: u32::MAX, // sentinel: unbounded above, not a price
+            price_cents: cap.price_cents, // the boundary, not the price
+            user_sats: cap.user_sats,
+            hp_sats: cap.hp_sats,
+        });
+    }
+    if step as usize >= GRID_COUNT {
         return None;
     }
     let (price_bps, price_cents) = match terms.leverage_class {
@@ -143,31 +230,40 @@ pub fn cet_payout(terms: &VaultTerms, step: u32) -> Option<CetPayout> {
     })
 }
 
-/// All 301 CET payouts, in grid order.
+/// All 303 CET payouts, in step order: the 301 grid rows, then
+/// the below-floor and above-cap tails. Position is the step, so
+/// every presign/verify/session/encoding consumer carries the
+/// tails by construction.
 pub fn all_cets(terms: &VaultTerms) -> Vec<CetPayout> {
     (0..CET_COUNT as u32)
         .filter_map(|step| cet_payout(terms, step))
         .collect()
 }
 
-/// The CET that settles a price: the nearest grid step, or `None` when
-/// the price is outside the class range of `P0` (`[0.5x, 2.0x]` at
-/// 2x, `[P0 / 3, 2 * P0]` at 1.5x; no CET exists outside the range,
-/// and an attestation there is rejected).
+/// The CET that settles a price: the nearest grid step inside the
+/// class range of `P0` (`[0.5x, 2.0x]` at 2x, `[P0 / 3, 2 * P0]`
+/// at 1.5x), the below-floor tail (301) strictly below it and the
+/// above-cap tail (302) strictly above it. Always `Some`: every
+/// price now has an announced outcome, which is the point of the
+/// tails. (The `Option` stays so callers keep one shape with
+/// `cet_payout`; it is never `None` for valid terms.)
 pub fn cet_for_price(terms: &VaultTerms, p1_cents: u64) -> Option<CetPayout> {
-    // Reject prices strictly outside the grid's own end prices: the
-    // floor CET sits at exactly the class floor and the cap CET at
-    // exactly 2.0x, so a price one cent below the floor (or above the
-    // cap) has no CET even though it rounds to the boundary step.
-    // The ends come from the grid itself, so the 1.5x floor is the
-    // rounded step-0 price (2,777,778 cents on SATEUR, not a bps
-    // label converted back).
+    // The boundary prices themselves are grid outcomes (steps
+    // 0/300); one cent beyond either is the tail, even though it
+    // would round to the boundary step -- the oracle attests the
+    // strict comparison, so the map must make it too. The ends
+    // come from the grid itself, so the 1.5x floor is the rounded
+    // step-0 price (2,777,778 cents on SATEUR, not a bps label
+    // converted back).
     let floor = cet_payout(terms, 0).expect("step 0 exists").price_cents;
-    let cap = cet_payout(terms, CET_COUNT as u32 - 1)
-        .expect("last step exists")
+    let cap = cet_payout(terms, GRID_COUNT as u32 - 1)
+        .expect("last grid step exists")
         .price_cents;
-    if p1_cents < floor || p1_cents > cap {
-        return None;
+    if p1_cents < floor {
+        return cet_payout(terms, TAIL_BELOW_FLOOR_STEP);
+    }
+    if p1_cents > cap {
+        return cet_payout(terms, TAIL_ABOVE_CAP_STEP);
     }
     let step = match terms.leverage_class {
         LeverageClass::TwoX => {
@@ -189,7 +285,7 @@ pub fn cet_for_price(terms: &VaultTerms, p1_cents: u64) -> Option<CetPayout> {
             // refused anything outside them).
             let nearest =
                 round_half_up(p1_cents as u128 * 180, terms.p0_cents as u128) as i128 - 60;
-            nearest.clamp(0, CET_COUNT as i128 - 1) as u32
+            nearest.clamp(0, GRID_COUNT as i128 - 1) as u32
         }
     };
     cet_payout(terms, step)
@@ -368,13 +464,24 @@ mod tests {
     }
 
     #[test]
-    fn all_301_cets_conserve_and_monotone_for_both_vaults() {
+    fn all_303_cets_conserve_and_the_grid_is_monotone_for_both_vaults() {
         for terms in [satusd_prototype(), sateur_prototype()] {
             let cets = all_cets(&terms);
             assert_eq!(cets.len(), CET_COUNT);
-            let mut prev_user = u64::MAX;
+            assert_eq!(CET_COUNT, 303);
+            // Conservation on every row, tails included.
             for c in &cets {
-                assert_eq!(c.user_sats + c.hp_sats, terms.total_sats());
+                assert_eq!(
+                    c.user_sats + c.hp_sats,
+                    terms.total_sats(),
+                    "step {}",
+                    c.step
+                );
+            }
+            // Monotonicity is a grid property: the tails repeat the
+            // boundary splits out of price order by design.
+            let mut prev_user = u64::MAX;
+            for c in &cets[..GRID_COUNT] {
                 // Higher price -> user gets less (M / P falls).
                 assert!(c.user_sats <= prev_user, "step {}", c.step);
                 prev_user = c.user_sats;
@@ -402,19 +509,158 @@ mod tests {
     }
 
     #[test]
-    fn no_cet_exists_outside_the_range() {
-        for terms in [satusd_prototype(), sateur_prototype()] {
-            assert!(cet_payout(&terms, 301).is_none());
+    fn no_cet_exists_beyond_the_tails() {
+        for terms in [
+            satusd_prototype(),
+            sateur_prototype(),
+            satusd_1_5x_prototype(),
+            sateur_1_5x_prototype(),
+        ] {
+            assert!(cet_payout(&terms, 303).is_none());
             assert!(cet_payout(&terms, u32::MAX).is_none());
-            let floor = cet_payout(&terms, 0).expect("step 0 exists").price_cents;
-            let cap = cet_payout(&terms, 300)
-                .expect("step 300 exists")
-                .price_cents;
-            assert!(cet_for_price(&terms, floor - 1).is_none());
-            assert!(cet_for_price(&terms, cap + 1).is_none());
-            assert!(cet_for_price(&terms, floor).is_some());
-            assert!(cet_for_price(&terms, cap).is_some());
+            assert!(is_tail_step(301) && is_tail_step(302));
+            assert!(!is_tail_step(0) && !is_tail_step(300) && !is_tail_step(303));
+            // Every price has an outcome now, the extremes included
+            // (0 settles the below-floor tail without dividing by it).
+            assert_eq!(cet_for_price(&terms, 0).expect("tail").step, 301);
+            assert_eq!(cet_for_price(&terms, u64::MAX).expect("tail").step, 302);
         }
+    }
+
+    #[test]
+    fn tail_boundaries_are_strict_in_both_classes_and_currencies() {
+        // Floor-1 cent -> 301, floor -> 0, cap -> 300, cap+1 -> 302,
+        // the ends read from each grid itself (the EUR ends are the
+        // rounded grid prices, not labels converted back). The tail
+        // rows carry the sentinels, the boundary price, and exactly
+        // the boundary splits.
+        for terms in [
+            satusd_prototype(),
+            sateur_prototype(),
+            satusd_1_5x_prototype(),
+            sateur_1_5x_prototype(),
+        ] {
+            let floor = cet_payout(&terms, 0).expect("step 0");
+            let cap = cet_payout(&terms, 300).expect("step 300");
+            let step = |p: u64| cet_for_price(&terms, p).expect("always an outcome").step;
+            assert_eq!(step(floor.price_cents - 1), TAIL_BELOW_FLOOR_STEP);
+            assert_eq!(step(floor.price_cents), 0);
+            assert_eq!(step(cap.price_cents), 300);
+            assert_eq!(step(cap.price_cents + 1), TAIL_ABOVE_CAP_STEP);
+
+            let below = cet_payout(&terms, TAIL_BELOW_FLOOR_STEP).expect("tail 301");
+            assert_eq!(below.price_bps, 0, "unbounded-below sentinel");
+            assert_eq!(below.price_cents, floor.price_cents, "boundary only");
+            assert_eq!(
+                (below.user_sats, below.hp_sats),
+                (terms.total_sats(), 0),
+                "the floor split"
+            );
+            assert_eq!(
+                (below.user_sats, below.hp_sats),
+                (floor.user_sats, floor.hp_sats)
+            );
+            let above = cet_payout(&terms, TAIL_ABOVE_CAP_STEP).expect("tail 302");
+            assert_eq!(above.price_bps, u32::MAX, "unbounded-above sentinel");
+            assert_eq!(above.price_cents, cap.price_cents, "boundary only");
+            assert_eq!(
+                (above.user_sats, above.hp_sats),
+                (cap.user_sats, cap.hp_sats),
+                "exactly the cap split"
+            );
+            // Position is the step in the full set.
+            let cets = all_cets(&terms);
+            assert_eq!(cets[301], below);
+            assert_eq!(cets[302], above);
+            for (i, c) in cets.iter().enumerate() {
+                assert_eq!(c.step, i as u32);
+                assert_eq!(c.user_sats + c.hp_sats, terms.total_sats(), "step {i}");
+            }
+        }
+        // Pinned EUR tail rows (2x floor 4,166,667 / cap 16,666,666;
+        // 1.5x total 360,000, cap 60,000 / 300,000).
+        let eur = sateur_prototype();
+        let t = cet_payout(&eur, 301).expect("tail");
+        assert_eq!(
+            (t.price_bps, t.price_cents, t.user_sats, t.hp_sats),
+            (0, 4_166_667, 240_000, 0)
+        );
+        let t = cet_payout(&eur, 302).expect("tail");
+        assert_eq!(
+            (t.price_bps, t.price_cents, t.user_sats, t.hp_sats),
+            (u32::MAX, 16_666_666, 60_000, 180_000)
+        );
+        let eur = sateur_1_5x_prototype();
+        let t = cet_payout(&eur, 301).expect("tail");
+        assert_eq!(
+            (t.price_cents, t.user_sats, t.hp_sats),
+            (2_777_778, 360_000, 0)
+        );
+        let t = cet_payout(&eur, 302).expect("tail");
+        assert_eq!(
+            (t.price_cents, t.user_sats, t.hp_sats),
+            (16_666_666, 60_000, 300_000)
+        );
+    }
+
+    #[test]
+    fn tails_remove_the_refund_cliff_with_the_prototype_numbers() {
+        // USD prototype: P0 9,000,000 cents, mint 10,000, C 111,111.
+        // Before the tails a price one cent outside the band had no
+        // CET, so settlement fell to the refund -- each side's own
+        // collateral -- however far the price had moved.
+        let usd = satusd_prototype(); // 2x, total 222,222
+                                      // -50.1% (4,491,000): step 301 pays the user the whole
+                                      // 222,222, not the 111,111 refund. The old cliff was
+                                      // 111,111 sats -- half the vault -- between -50.0% and one
+                                      // cent below it; now the boundary is continuous in payout.
+        let tail = cet_for_price(&usd, 4_491_000).expect("tail outcome");
+        assert_eq!((tail.step, tail.user_sats, tail.hp_sats), (301, 222_222, 0));
+        assert_eq!(
+            usd.collateral_sats, 111_111,
+            "what the refund would have paid"
+        );
+        assert_eq!(
+            cet_for_price(&usd, 4_500_000).expect("floor").user_sats,
+            222_222
+        );
+        assert_eq!(
+            cet_for_price(&usd, 4_499_999).expect("tail").user_sats,
+            222_222
+        );
+        // +100.1% (18,009,000): step 302 pays the cap split
+        // 55,556 / 166,666, not the 111,111 / 111,111 refund that
+        // handed the user back 55,555 sats the cap had moved.
+        let tail = cet_for_price(&usd, 18_009_000).expect("tail outcome");
+        assert_eq!(
+            (tail.step, tail.user_sats, tail.hp_sats),
+            (302, 55_556, 166_666)
+        );
+        assert_eq!(
+            cet_for_price(&usd, 18_000_001).expect("tail").user_sats,
+            55_556
+        );
+        // Far beyond the band the same rows settle: -90% and +900%
+        // are the same announced outcomes, not a refund. Honest
+        // limit, in numbers: at -90% the whole 222,222 sats are
+        // worth 1,999 cents (floored) of the 10,000-cent mint -- the tail
+        // removes the cliff, it does not create collateral.
+        assert_eq!(cet_for_price(&usd, 900_000).expect("tail").step, 301);
+        assert_eq!(cet_for_price(&usd, 90_000_000).expect("tail").step, 302);
+        assert_eq!(222_222u128 * 900_000 / 100_000_000, 1_999);
+
+        let usd = satusd_1_5x_prototype(); // 1.5x, total 333,333, HP 222,222
+                                           // -70% (2,700,000, below the P0/3 floor): 301, user the
+                                           // whole 333,333 against the 111,111 refund.
+        let tail = cet_for_price(&usd, 2_700_000).expect("tail outcome");
+        assert_eq!((tail.step, tail.user_sats, tail.hp_sats), (301, 333_333, 0));
+        // Above the cap: 302, the 1.5x cap split 55,556 / 277,777.
+        let tail = cet_for_price(&usd, 18_009_000).expect("tail outcome");
+        assert_eq!(
+            (tail.step, tail.user_sats, tail.hp_sats),
+            (302, 55_556, 277_777)
+        );
+        assert_eq!(usd.hp_collateral_sats(), 222_222, "the HP refund side");
     }
 
     #[test]
@@ -495,7 +741,7 @@ mod tests {
     }
 
     #[test]
-    fn all_301_cets_conserve_and_monotone_in_both_classes() {
+    fn all_303_cets_conserve_and_the_grid_is_monotone_in_both_classes() {
         for terms in [
             satusd_prototype(),
             sateur_prototype(),
@@ -504,9 +750,6 @@ mod tests {
         ] {
             let cets = all_cets(&terms);
             assert_eq!(cets.len(), CET_COUNT, "{:?}", terms.leverage_class);
-            let mut prev_user = u64::MAX;
-            let mut prev_price = 0u64;
-            let mut prev_bps = 0u32;
             for c in &cets {
                 assert_eq!(
                     c.user_sats + c.hp_sats,
@@ -514,6 +757,14 @@ mod tests {
                     "step {}",
                     c.step
                 );
+            }
+            // Monotone prices, labels and payouts, and the price
+            // round trip, are grid properties: the tails repeat the
+            // boundary rows under sentinel labels by design.
+            let mut prev_user = u64::MAX;
+            let mut prev_price = 0u64;
+            let mut prev_bps = 0u32;
+            for c in &cets[..GRID_COUNT] {
                 assert!(c.user_sats <= prev_user, "step {}", c.step);
                 // Prices and labels strictly rise: no two steps share
                 // a label, so an outcome message naming step and
@@ -559,17 +810,24 @@ mod tests {
     #[test]
     fn one_point_five_x_price_boundaries_and_grid_error() {
         let usd = satusd_1_5x_prototype();
-        // One cent below the P0/3 floor has no CET; the floor itself
-        // and the 2*P0 cap do; one cent above the cap does not.
-        assert!(cet_for_price(&usd, 2_999_999).is_none());
+        // One cent below the P0/3 floor is the below-floor tail, the
+        // floor itself and the 2*P0 cap are grid steps, one cent
+        // above the cap is the above-cap tail.
+        assert_eq!(cet_for_price(&usd, 2_999_999).expect("tail").step, 301);
         assert_eq!(cet_for_price(&usd, 3_000_000).expect("floor").step, 0);
         assert_eq!(cet_for_price(&usd, 18_000_000).expect("cap").step, 300);
-        assert!(cet_for_price(&usd, 18_000_001).is_none());
-        // A price between the 1.5x floor and the old 2x floor -- dead
-        // at 2x -- now settles: 4,000,000 cents is step 20 exactly,
-        // and the 2x floor price itself (4,500,000) is step 30, deep
-        // inside the grid instead of its edge.
-        assert!(cet_for_price(&satusd_prototype(), 4_000_000).is_none());
+        assert_eq!(cet_for_price(&usd, 18_000_001).expect("tail").step, 302);
+        // A price between the 1.5x floor and the old 2x floor -- the
+        // below-floor tail at 2x -- settles on the 1.5x grid itself:
+        // 4,000,000 cents is step 20 exactly, and the 2x floor price
+        // itself (4,500,000) is step 30, deep inside the grid
+        // instead of its edge.
+        assert_eq!(
+            cet_for_price(&satusd_prototype(), 4_000_000)
+                .expect("2x tail")
+                .step,
+            301
+        );
         assert_eq!(cet_for_price(&usd, 4_000_000).expect("in range").step, 20);
         assert_eq!(cet_for_price(&usd, 4_500_000).expect("in range").step, 30);
         // Ties round up, once, on the exact fraction: the midpoint
@@ -578,10 +836,10 @@ mod tests {
         assert_eq!(cet_for_price(&usd, 3_025_000).expect("in range").step, 1);
         // EUR ends come from the grid's own rounded prices.
         let eur = sateur_1_5x_prototype();
-        assert!(cet_for_price(&eur, 2_777_777).is_none());
+        assert_eq!(cet_for_price(&eur, 2_777_777).expect("tail").step, 301);
         assert_eq!(cet_for_price(&eur, 2_777_778).expect("floor").step, 0);
         assert_eq!(cet_for_price(&eur, 16_666_666).expect("cap").step, 300);
-        assert!(cet_for_price(&eur, 16_666_667).is_none());
+        assert_eq!(cet_for_price(&eur, 16_666_667).expect("tail").step, 302);
 
         // Grid error, honestly larger than 2x: half a step is P0/360,
         // i.e. about 0.28% of P0 -- 0.28% at the peg and 0.83% of the

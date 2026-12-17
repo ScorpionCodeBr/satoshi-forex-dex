@@ -443,9 +443,13 @@ class AttestationTest(unittest.TestCase):
                 dlc.attest(ann, secret(3), secret(4), step=120,
                            price_bps=11_001, user_sats=101_010,
                            hp_sats=121_212, registry_path=registry)
-            with self.assertRaises(ValueError):  # step outside grid
+            with self.assertRaises(ValueError):  # tail, wrong sentinel
                 dlc.attest(ann, secret(3), secret(4), step=301,
                            price_bps=20_050, user_sats=55_000,
+                           hp_sats=167_222, registry_path=registry)
+            with self.assertRaises(ValueError):  # step outside outcomes
+                dlc.attest(ann, secret(3), secret(4), step=303,
+                           price_bps=0, user_sats=55_000,
                            hp_sats=167_222, registry_path=registry)
             # Refusals happen before the burn: the nonce is still
             # usable for the real attestation.

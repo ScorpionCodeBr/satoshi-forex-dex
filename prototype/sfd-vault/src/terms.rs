@@ -88,7 +88,8 @@ pub const MAX_COLLATERAL_SATS: u64 = MONEY_CAP_SATS / 2;
 /// Which leverage class a vault belongs to (DECISIONS.md section
 /// 21). The user's side is `C = floor(M / P0 * 1e8)` in both; the
 /// class fixes the HP side, the total, and the CET grid floor. The
-/// cap (`2 * P0`) and the 301-CET count are the same in both, which
+/// cap (`2 * P0`) and the CET count (301 grid steps plus the two
+/// tails, `crate::cet`) are the same in both, which
 /// is what preserves every transaction shape, encoding, and verifier
 /// in `crate::tx` across classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

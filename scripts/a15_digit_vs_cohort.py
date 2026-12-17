@@ -28,9 +28,12 @@ def dyadic_cover(lo, hi):
 
 
 def digit_absolute_cets(p0_units):
-    """CETs per tier to reproduce the 301-step vault when the
+    """CETs per tier to reproduce the 301-step GRID when the
     oracle digit-decomposes the absolute price in whole units:
-    each step's nearest-step interval needs its own prefix cover."""
+    each step's nearest-step interval needs its own prefix cover.
+    The two tails (301/302) are not counted here -- as digit
+    intervals they would only add prefix covers, so this is a
+    floor for the digit design, stated as such."""
     total, worst = 0, 0
     for i in range(301):
         centre = p0_units * (5000 + 50 * i) / 10000
@@ -45,12 +48,16 @@ def digit_absolute_cets(p0_units):
 
 
 def main():
-    print("Assumptions: 301-step [0.5x, 2.0x] vault as decided; "
+    print("Assumptions: 301-step [0.5x, 2.0x] grid + tails 301/302 "
+          "(303 per-vault outcomes) as decided; digit counts are "
+          "grid-only floors (tails would add covers), cohort "
+          "buckets still have NO tails; "
           "two tiers (5-of-7, 6-of-7);\nentry prices USD 90,000 / "
           "BRL 500,000 as declared examples, not market data.\n")
 
     print("CETs per tier, per vault:")
-    print("  current per-vault event            301")
+    print("  current per-vault event            303  "
+          "(301 grid + tails 301/302)")
     for label, p0, bits in (("digit, absolute USD dollars", 90_000, 18),
                             ("digit, absolute BRL reais", 500_000, 20),
                             ("digit, absolute USD cents", 9_000_000, 25)):

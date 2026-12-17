@@ -3009,10 +3009,18 @@ class InsuranceKeeper:
         if price is not None and lifecycle.cet_for_price(
                 engine_state["p0_cents"],
                 engine_state["mint_cents"],
-                engine_state["total_sats"], price, cls) is None:
+                engine_state["total_sats"], price, cls) is None \
+                and not (action == "redeem" and price >
+                         lifecycle.cet_cap_price_cents(
+                             engine_state["p0_cents"], cls)):
+            # Redeem above the cap passes: tail 302 pays exactly
+            # the cap split in the engine, fee and stability
+            # settlement as usual. Below the floor gap_settle is
+            # the exit; a roll from either tail has no real
+            # reopening price and stays refused.
             raise InsuranceError(
                 f"attested price {price} cents is outside the "
-                f"CET range {lifecycle.cet_range_label(cls)} of P0 "
+                f"CET grid {lifecycle.cet_range_label(cls)} of P0 "
                 f"{engine_state['p0_cents']}; refusing to "
                 f"{action} before accruing or booking, so "
                 "keeper state is unchanged and the round is "

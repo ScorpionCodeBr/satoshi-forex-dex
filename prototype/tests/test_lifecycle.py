@@ -153,13 +153,27 @@ class LifecycleTest(unittest.TestCase):
             self.ledger.vaults()[vault["vault_id"]]["status"], "open")
         self.assertEqual(len(self.ledger.entries), 2)  # pin + mint
 
-    def test_price_outside_cet_range_refused(self):
+    def test_price_outside_grid_settles_tail_never_rolls(self):
         vault = self.mint_usd()
-        # BTC/USD 30,000 is below the 0.5x floor of P0 90,000: no CET.
-        with self.assertRaises(lifecycle.LifecycleError):
-            lifecycle.settle(self.ledger, vault_id=vault["vault_id"],
-                             attestation=signed_round(30_000.0),
-                             oracle_pubkey=PUBKEY, now=NOW)
+        # BTC/USD 30,000 is below the 0.5x floor of P0 90,000.
+        # Pre-tail this refused ("no CET exists", refund cliff);
+        # now a roll from the tail refuses by name (no real
+        # reopening price) and the settle pays tail 301, the
+        # whole vault, and re-derives on replay.
+        with self.assertRaisesRegex(lifecycle.LifecycleError,
+                                    "roll from a tail"):
+            lifecycle.roll(self.ledger, vault_id=vault["vault_id"],
+                           attestation=signed_round(30_000.0),
+                           oracle_pubkey=PUBKEY, now=NOW)
+        entry = lifecycle.settle(
+            self.ledger, vault_id=vault["vault_id"],
+            attestation=signed_round(30_000.0),
+            oracle_pubkey=PUBKEY, now=NOW)
+        settlement = entry["settlement"]
+        self.assertEqual(settlement["cet_step"], 301)
+        self.assertEqual(settlement["user_sats"], vault["total_sats"])
+        self.assertEqual(settlement["hp_sats"], 0)
+        self.assertEqual(self.ledger.close_record_mismatches(), [])
 
     def test_ledger_replay_and_tamper_detection(self):
         self.ledger.pin_oracle(PUBKEY)

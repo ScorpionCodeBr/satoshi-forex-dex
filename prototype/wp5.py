@@ -1314,10 +1314,23 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
                                      record["mint_cents"], total,
                                      p1_cents)
     if payout is None:
+        # Tails 301/302 exist in the announced outcomes
+        # (lifecycle.outcome_for_price); this WP5 completion
+        # path is NOT wired to them yet, on purpose: it burns
+        # the oracle nonce in dlc.attest BEFORE the Rust
+        # `complete` step cross-checks the payouts, 301 is the
+        # zero-HP-share relay-fee question step 0 already
+        # refuses below, and the fee cross-check here assumes
+        # hp_sats - CET_FEE_SATS. Wire it only with the Rust
+        # complete step proven on 301/302 and the burn ordered
+        # after that proof -- never by swapping in
+        # outcome_for_price alone.
         raise Wp5Error(
             f"settlement price {p1_cents} cents is outside the "
-            f"[0.5x, 2.0x] grid of P0 {record['p0_cents']}; the "
-            "refund path is the exit")
+            f"[0.5x, 2.0x] grid of P0 {record['p0_cents']}; a "
+            "tail CET (301/302) exists but WP5 completion is "
+            "not wired to it yet (nonce-burn ordering and the "
+            "floor relay fee); nothing was attested")
     if payout["step"] == 0:
         raise Wp5Error(
             "settlement lands on the grid floor (HP share 0, "

@@ -160,9 +160,21 @@ class PlanTest(unittest.TestCase):
         self.assertIn("single-output",
                       floor["settlement_only_reason"])
 
-    def test_out_of_grid_and_sub_dust(self):
-        self.assertIsNone(self.plan(4_000_000))
-        self.assertIsNone(self.plan(19_000_000))
+    def test_out_of_grid_tails_and_sub_dust(self):
+        # Pre-tail both were None (blocked, refund cliff behind
+        # them); now each plans its tail CET, settlement-only.
+        below = self.plan(4_000_000)
+        self.assertEqual(
+            (below["step"], below["shape"],
+             below["user_output_sats"], below["hp_output_sats"]),
+            (301, "settlement_only", 222_022, 0))
+        above = self.plan(19_000_000)
+        self.assertEqual(
+            (above["step"], above["shape"], above["user_sats"],
+             above["hp_sats"], above["hp_output_sats"]),
+            (302, "settlement_only", 55_556, 166_666, 166_466))
+        self.assertIn("tail outcome", above["settlement_only_reason"])
+        self.assertIsNone(self.plan(0))
         small = self.plan(9_000_000, cet_fee=100, roll_fee=100)
         self.assertEqual(small["shape"], "settlement_only")
         self.assertIn("dust", small["settlement_only_reason"])
@@ -296,13 +308,35 @@ class ChainKeeperTest(unittest.TestCase):
         self.assertEqual(result["cet"]["outputs_sats"], [222_022])
         self.assertEqual([c[0] for c in actions.calls], ["cet"])
 
-    def test_out_of_range_blocks_and_broadcasts_nothing(self):
+    def test_out_of_range_tail_settles_never_rolls_or_refunds(self):
+        # Below the floor: tail 301 settles alone even when
+        # co-signed, and the ledger books the gap settlement.
         chain, actions = make()
         flagged(chain, price=6_300_000)
-        result = began(chain, price=4_000_000)
-        self.assertEqual(result["action"], "blocked_out_of_range")
-        self.assertEqual(actions.calls, [])
-        self.assertTrue(chain.keeper.is_due("vault-1"))
+        pending = began(chain, price=4_000_000)
+        self.assertEqual(pending["plan"]["step"], 301)
+        result = chain.resolve("vault-1", "signed", now=NOW + 180)
+        self.assertEqual((result["action"], result["cause"],
+                          result["ledger_sync"]),
+                         ("settled_without_roll", "settlement_only",
+                          "exact"))
+        self.assertEqual(result["cet"]["outputs_sats"], [222_022])
+        self.assertEqual([c[0] for c in actions.calls], ["cet"])
+        self.assertEqual(chain.keeper.engine.vault("vault-1")["status"],
+                         "gap_settled")
+        # Above the cap: tail 302, exactly the cap split, booked
+        # as a redeem.
+        chain, actions = make()
+        flagged(chain, price=6_300_000)
+        pending = began(chain, price=19_000_000)
+        self.assertEqual(pending["plan"]["step"], 302)
+        result = chain.resolve("vault-1", "signed", now=NOW + 180)
+        self.assertEqual(result["cet"]["outputs_sats"],
+                         [55_556, 166_466])
+        self.assertEqual(result["ledger_sync"], "exact")
+        self.assertEqual([c[0] for c in actions.calls], ["cet"])
+        self.assertEqual(chain.keeper.engine.vault("vault-1")["status"],
+                         "settled")
 
     def test_chain_mismatch_is_never_recorded_as_success(self):
         actions = FakeActions()

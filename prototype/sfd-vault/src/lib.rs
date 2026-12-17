@@ -26,8 +26,8 @@ pub use adaptor::{
     AdaptorError,
 };
 pub use cet::{
-    all_cets, cet_for_price, cet_payout, roll_top_up_sats, settle_sats, CetPayout, CET_COUNT,
-    CET_STEP_BPS,
+    all_cets, cet_for_price, cet_payout, is_tail_step, roll_top_up_sats, settle_sats, CetPayout,
+    CET_COUNT, CET_STEP_BPS, GRID_COUNT, TAIL_ABOVE_CAP_STEP, TAIL_BELOW_FLOOR_STEP, TAIL_COUNT,
 };
 pub use cohort_tx::{
     aggregate_cohort_signatures, begin_cohort_signing, complete_cohort_cet,

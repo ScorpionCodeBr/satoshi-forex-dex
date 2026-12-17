@@ -49,12 +49,17 @@ class OracleSetShapeTest(unittest.TestCase):
                             td.verify_oracle_set(other_vault)))
 
     def test_per_tier_grids_distinct(self):
-        payouts = [(100_000, 50_000)] * td.GRID_STEPS
+        payouts = [(100_000, 50_000)] * td.OUTCOME_COUNT
         grids = {t: td.adaptor_grid(ann, payouts)
                  for t, ann in self.anns.items()}
         for grid in grids.values():
-            self.assertEqual(len(grid), 301)
-            self.assertEqual(len(set(grid)), 301)
+            self.assertEqual(len(grid), 303)
+            self.assertEqual(len(set(grid)), 303)
+        # The pre-tail 301-row table refuses under a tail
+        # announcement: its tails would never be pre-signed.
+        with self.assertRaises(td.ThresholdDlcError):
+            td.adaptor_grid(self.anns["normal"],
+                            payouts[:td.GRID_STEPS])
         self.assertTrue(set(grids["normal"]).isdisjoint(grids["stress"]))
         with self.assertRaises(td.ThresholdDlcError):
             td.adaptor_grid(self.anns["normal"], payouts[:-1])
@@ -206,7 +211,8 @@ class ThresholdAttestationTest(unittest.TestCase):
                 "nonce_pubkey": nonce_pubkey,
                 "grid": {"steps": 301, "step_bps": 50,
                          "range_min_bps": 5000,
-                         "range_max_bps": 20000},
+                         "range_max_bps": 20000,
+                         "tail_outcomes": 2},
             }
 
         anns = {
@@ -224,10 +230,14 @@ class ThresholdAttestationTest(unittest.TestCase):
                 "ce92bddedcac4f9bc"),
         }
         self.assertEqual(td.verify_oracle_set(anns), [])
+        # Tail descriptor: the set id moved from the pre-tail
+        # 11fa9ac6... (a pre-tail announcement is a different
+        # event and fails closed); the step-100 points below
+        # did NOT move -- grid outcome messages are unchanged.
         self.assertEqual(
             td.oracle_set_id(anns),
-            "11fa9ac6583e6bf8dae5650bac388b73053eee08011215c2a121"
-            "f1ebddb1b094")
+            "54c696a460c58890c7e0c935f819609a777e217942a33d523baf"
+            "987f023e5672")
         # Step 100 is par on the prototype SATUSD vault.
         self.assertEqual(
             td.outcome_adaptor_point(
@@ -241,6 +251,33 @@ class ThresholdAttestationTest(unittest.TestCase):
                 hp_sats=111_111),
             "0285e694baae2ef561d37b8fea125944c586739801e8254d308"
             "c7b4d9fa7dab33c")
+        # Tail points, same vault (total 222,222): 301 = whole
+        # vault / 0 under sentinel bps 0, 302 = the cap split
+        # 55,556 / 166,666 under 4294967295. Cross-language pins.
+        self.assertEqual(
+            td.outcome_adaptor_point(
+                anns["normal"], step=301, user_sats=222_222,
+                hp_sats=0),
+            "02b13ebbc966c0ec27c92a6ea375841486b03b688cc9deaa41e"
+            "cddc060cccddc9a")
+        self.assertEqual(
+            td.outcome_adaptor_point(
+                anns["normal"], step=302, user_sats=55_556,
+                hp_sats=166_666),
+            "03ba3d31ccc97739a7c2c3c9ace6d838a64d104fae4a78736dc"
+            "5cf9a690312e58c")
+        self.assertEqual(
+            td.outcome_adaptor_point(
+                anns["stress"], step=301, user_sats=222_222,
+                hp_sats=0),
+            "02cddfa566491dd2cbf570eef14c39c39c5d32a3bc6cc45251e"
+            "b638932a82d770d")
+        self.assertEqual(
+            td.outcome_adaptor_point(
+                anns["stress"], step=302, user_sats=55_556,
+                hp_sats=166_666),
+            "02d073c966e7a3c42e94425fd952428122f337e26c5430896eb"
+            "7bb2bcc9e7cbf8e")
 
 
 class SignedAnnouncementTest(unittest.TestCase):
