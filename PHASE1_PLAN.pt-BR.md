@@ -3494,6 +3494,86 @@ escala (verificado no `simulate.py`); só os valores mudam.
   três achados medidos fixados como evidência de regressão)
   passam, a suíte completa do protótipo passa (747 testes) e
   o `simulate.py` sai com 0.
+- Verificação por propriedades dos forwards da Fase 3
+  preparada localmente (2026-12-17, quarta parte, enquanto as
+  rolagens on-chain do WP6 esperam o vencimento de
+  2026-12-22): o novo `scripts/verify_forwards_properties.py`
+  confere a matemática dos forwards em
+  `prototype/forwards.py` (colateral exigido, liquidação em
+  dinheiro limitada, gatilho de rolagem de +-30%, validação
+  dos termos de abertura, composição do financiamento do
+  sucessor na rolagem) como invariantes no nível da
+  especificação da seção 4.4 do whitepaper e do desenho
+  documentado do módulo, em aritmética racional exata --
+  nenhuma fórmula dos forwards é reimplementada como oráculo
+  de si mesma; onde uma fórmula da especificação é o oráculo
+  (colateral com teto a 2x do hedger / 1x do HP sobre o valor
+  travado, floor do pnl) ela é afirmada como limites
+  racionais exatos. Propriedades: colateral cobrindo o pior
+  caso limitado de cada lado com <1 sat de excesso de teto,
+  assimetria 2-para-1 até os tetos, total de 3x o valor
+  travado até <2 sats, mínimos dust de 1 sat, monotonicidade
+  em nocional/strike/preço de início, limites de divisão e
+  de duplicação, conservação da liquidação (prêmio fora do
+  split), payouts nunca negativos com exatamente o colateral
+  exigido dentro e muito fora do range [0,5x, 2,0x] (sem
+  margin calls), pnl limitado pelo colateral exigido do
+  outro lado, limites/comportamento do clamp e flags de cap
+  por perna e direção, floor e sinal do pnl, valor garantido
+  da seção 4.4 exato em termos de USD e dentro do range,
+  monotonicidade em spot e preço do BTC, repasse exato do
+  colateral excedente, limites de divisão da liquidação,
+  fronteiras do gatilho exatas em +-30% (inclusivas),
+  composição do motivo de vencimento, identidade de
+  financiamento do sucessor na rolagem e a matriz de recusa
+  dos termos de abertura. Grade: nocionais de 1 a 10^12
+  centavos, strikes de 500.000 a 2.000.000 micro incluindo
+  valores ímpares, preços de início do BTC de 3 a 10^12
+  centavos, spot de liquidação de 1 micro a 10x o strike e
+  preço do BTC de 1 centavo a 10x o de início; recusas
+  contadas à parte, nunca como passes de propriedade.
+  Medido: 277.027 verificações, 0 falhas; todo arredondamento
+  de teto/floor abaixo de 1 sat; payout mínimo 0, atingido
+  no canto spot-dobra/BTC-cai-pela-metade; dividir um
+  nocional custa no máximo 2 sats no total (1 por lado) de
+  colateral extra de teto. Achados medidos, não afirmados
+  para longe: a garantia com cap é assimétrica -- quando o
+  spot cai a zero o hedger mantém só ~metade do valor
+  travado (razão medida até 0,50000025), enquanto a 10x o
+  strike seu total é 9x o travado, então o cap limita a
+  perda do HP mas não o ganho extraordinário do hedger e só
+  o lado de baixo quebra a garantia contra o hedger; o floor
+  do pnl favorece o HP em até <1 sat em toda liquidação, e
+  num forward dust de 1 centavo (cada lado postando o mínimo
+  de 1 sat, colateral total de 40.000x o valor travado em
+  sats) um movimento adverso de 1 micro arredonda um pnl
+  exato de -5x10^-11 sats para -1 sat, metade do colateral
+  total mudando de mãos; rolar a spot 2,00 com o BTC caindo
+  pela metade exige um top-up do hedger de 853.333.334 sats
+  no exemplo de EUR 100.000 a 1,08, 3,56x sua postagem
+  original de 240.000.000 (top-up do HP até 1x a original),
+  então uma rolagem num movimento combinado de FX+BTC é uma
+  demanda grande de liquidez mesmo que o forward antigo
+  nunca sofra margin call; a matemática pura pressupõe
+  entradas validadas -- preço de início zero levanta
+  ZeroDivisionError em vez de ForwardError, nocional
+  negativo devolve colateral exigido negativo e preço de
+  liquidação do BTC zero é silenciosamente clampado ao
+  limite de 0,5x (a validação vive no open_forward e nos
+  rounds registrados). Limites honestos: verificação por
+  propriedades sobre uma grade não é prova formal nem
+  auditoria independente -- as auditorias da Fase 3, a
+  verificação formal propriamente dita e qualquer passo em
+  mainnet continuam futuros e dependentes de decisão do
+  dono; forwards lançam na Fase 4, depois que o spot estiver
+  provado, e as camadas de journal/booking/aplicação da
+  rolagem são cobertas pelo `test_forwards.py`, não
+  reverificadas aqui. Restante: rolagens on-chain do WP6 no
+  vencimento de 2026-12-22. 11 novos testes
+  (`test_forwards_properties.py`: grade reduzida, vetores
+  calculados à mão da seção 4.4 e do desenho documentado, e
+  os achados medidos fixados como evidência de regressão)
+  passam e o `simulate.py` sai com 0.
 - Perna de oráculo SATBRL da Fase 2 prototipada localmente
   (2026-12-17, enquanto as rolagens on-chain do WP6 aguardam
   o vencimento de 2026-12-22): o novo módulo puro

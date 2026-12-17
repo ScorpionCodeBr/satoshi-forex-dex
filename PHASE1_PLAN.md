@@ -3135,6 +3135,78 @@ sats). The payout math is scale-invariant (verified in
   three measured findings pinned as regression evidence)
   pass, the full prototype suite passes (747 tests), and
   `simulate.py` exits 0.
+- Phase 3 forwards property verification prepared locally
+  (2026-12-17, fourth part, while WP6 on-chain rolls wait for
+  the 2026-12-22 maturity): new
+  `scripts/verify_forwards_properties.py` checks the forwards
+  math in `prototype/forwards.py` (required collateral,
+  bounded cash settlement, +-30% roll trigger, open-terms
+  validation, roll successor funding composition) as
+  spec-level invariants from whitepaper section 4.4 and the
+  module's documented design, in exact rational arithmetic --
+  no forwards formula is reimplemented as its own oracle;
+  where a spec formula is the oracle (ceiling collateral at
+  hedger 2x / HP 1x the locked amount, floor pnl) it is
+  asserted as exact-rational bounds. Properties: collateral
+  covering each side's bounded worst case by <1 sat of
+  ceiling, 2-to-1 asymmetry up to the ceilings, total 3x the
+  locked amount up to <2 sats, dust 1-sat minimums,
+  monotonicity in notional/strike/inception price, splitting
+  and doubling bounds, settlement conservation (premium
+  outside the split), payouts never negative at exactly
+  required collateral inside and far outside the [0.5x, 2.0x]
+  range (no margin calls), pnl bounded by the other side's
+  required collateral, clamp bounds/behaviour and cap flags
+  per leg and direction, pnl floor and sign, the section 4.4
+  guaranteed amount exact in USD terms and inside the range,
+  monotonicity in spot and BTC price, excess-collateral
+  pass-through, settlement splitting bounds, trigger
+  boundaries exact at +-30% (inclusive), due-reason
+  composition, roll successor funding identity, and the
+  open-terms refusal matrix. Grid: notionals 1 to 10^12
+  cents, strikes 500,000-2,000,000 micro including odd
+  values, inception BTC prices 3 to 10^12 cents, settlement
+  spot from 1 micro to 10x strike and BTC price from 1 cent
+  to 10x inception; refusals counted separately, never as
+  property passes. Measured: 277,027 checks, 0 failures;
+  every ceiling/floor rounding under 1 sat; minimum payout
+  0, attained at the spot-doubles/BTC-halves corner;
+  splitting a notional costs at most 2 sats total (1 per
+  side) of extra ceiling collateral. Findings measured, not
+  asserted away: the capped guarantee is asymmetric -- as
+  spot falls to zero the hedger keeps only ~half the locked
+  amount (measured ratio down to 0.50000025), while at 10x
+  the strike its total is 9x locked, so the cap bounds the
+  HP's loss but not the hedger's windfall and only the
+  downside breaks the guarantee against the hedger; the pnl
+  floor favours the HP by up to <1 sat on every settlement,
+  and on a 1-cent dust forward (each side posting the 1-sat
+  minimum, total collateral 40,000x the locked amount in
+  sats) a 1-micro adverse move floors an exact pnl of
+  -5x10^-11 sats to -1 sat, half the total collateral
+  changing hands; rolling at spot 2.00 with BTC halved
+  demands a hedger top-up of 853,333,334 sats on the
+  EUR 100,000 at 1.08 example, 3.56x its original
+  240,000,000 posting (HP top-up up to 1x its original), so
+  a roll through a combined FX+BTC move is a large liquidity
+  demand even though the old forward never margin-calls; the
+  pure math assumes validated inputs -- zero inception price
+  raises ZeroDivisionError rather than ForwardError, a
+  negative notional returns negative required collateral,
+  and a zero settlement BTC price is silently clamped to
+  the 0.5x bound (validation lives in open_forward and the
+  booked rounds). Honest limits: property verification over
+  a grid is not a formal proof and not an independent audit
+  -- the Phase 3 audits, formal verification proper and any
+  mainnet step remain future and owner-gated; forwards
+  launch in Phase 4, after spot is proven, and the journal/
+  booking/roll application layers are covered by
+  `test_forwards.py`, not re-verified here. Remaining: WP6
+  on-chain rolls at the 2026-12-22 maturity. 11 new tests
+  (`test_forwards_properties.py`: reduced grid, hand-computed
+  vectors from section 4.4 and the documented design, and
+  the measured findings pinned as regression evidence) pass
+  and `simulate.py` exits 0.
 - Phase 2 SATBRL oracle leg prototyped locally (2026-12-17,
   while WP6 on-chain rolls wait for the 2026-12-22 maturity):
   new pure module `prototype/oracle/brl_leg.py` implements the

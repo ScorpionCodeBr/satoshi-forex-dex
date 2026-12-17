@@ -270,6 +270,44 @@
   future and owner-gated; a successful `draw_in_kind` needs a
   journaled gap obligation and is not exercised here (credit
   conservation and refusal atomicity are).
+- Local preparation ahead of this phase, fourth part (2026-12-17,
+  `scripts/verify_forwards_properties.py`): exhaustive property
+  verification of the forwards math (`prototype/forwards.py`:
+  required collateral, bounded cash settlement, +-30% roll
+  trigger, open-terms validation) as spec-level invariants from
+  whitepaper section 4.4 and the module's documented design, in
+  exact rational arithmetic, with no forwards formula
+  reimplemented as its own oracle -- 277,027 checks, 0 failures,
+  over notionals from 1 cent to 10^12 cents, strikes across the
+  [0.5, 2.0] attestation sanity range including odd micro
+  values, inception BTC prices from 3 cents to 10^12 cents, and
+  settlement spot/BTC legs inside, on and far beyond the
+  [0.5x, 2.0x] DLC range; refusals counted separately. Measured
+  worst cases: every ceiling/floor rounding under 1 sat, payouts
+  never negative at exactly required collateral (the
+  no-margin-call claim; the zero bound is attained at the
+  spot-doubles/BTC-halves corner), conservation exact, the
+  section 4.4 guaranteed amount exact inside the range,
+  splitting a notional costs at most 1 sat per side of extra
+  ceiling collateral. Findings measured, not asserted away: the
+  capped guarantee is asymmetric -- as spot falls to zero the
+  hedger keeps only ~half the locked amount, while at 10x the
+  strike its total is 9x locked (the cap bounds the HP's loss,
+  not the hedger's windfall); the pnl floor systematically
+  favours the HP by up to <1 sat per settlement, which on a
+  1-cent dust forward is half the total collateral changing
+  hands on a 1-micro move (dust collateral is also up to
+  40,000x the locked amount in sats at the 1-sat minimums);
+  rolling through a combined move (spot 2.00, BTC halved)
+  demands a hedger top-up of 853,333,334 sats, 3.56x its
+  original posting on the EUR 100,000 example; and the pure
+  math assumes validated inputs (zero inception price raises
+  ZeroDivisionError, negative notional returns negative
+  collateral, zero settlement BTC price is silently clamped).
+  Honest limits: grid property verification is not a formal
+  proof and not an independent audit; both audits and any
+  mainnet step remain future and owner-gated; forwards launch
+  in Phase 4, after spot is proven.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 
