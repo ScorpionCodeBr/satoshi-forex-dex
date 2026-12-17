@@ -10,9 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent
                        / "scripts"))
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "oracle"))
+
 import hp_capacity as hc  # noqa: E402
 import mining_fee_pass_through as pt  # noqa: E402
-from oracle.bip340 import pubkey_from_secret  # noqa: E402
+from bip340 import pubkey_from_secret  # noqa: E402
 
 SECRET = (7).to_bytes(32, "big")
 SECRET2 = (11).to_bytes(32, "big")

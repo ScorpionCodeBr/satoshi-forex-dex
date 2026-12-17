@@ -6602,10 +6602,10 @@ second-operator runbook repetition. Current counts, measured
 2026-12-17 in this tree (historical counts above are dated records
 of their day, not current totals): `scripts/audit_currency_math.py`
 167 checks, 0 failures (run, exit 0); `simulate.py` exit 0 (run);
-Python test discovery from the repo root counts 1018 tests in
+Python test discovery from the repo root counts 1038 tests in
 `prototype/tests` and 461 tests in `prototype/oracle/tests`
 (`prototype/tests` run in full 2026-12-17 at the hard-mode
-integration 3: 984 ran, OK, 24 skipped; the 33 tests added since (A12 fee market 21 + B8 who-pays 12) run OK at hard-mode integration 5, no full re-run of all 1018 claimed here; integration 6 added the WP5 binary gate test and ran the touched oracle suites targeted, 24 OK; the oracle count is discovery,
+integration 3: 984 ran, OK, 24 skipped; the 33 tests added since (A12 fee market 21 + B8 who-pays 12) run OK at hard-mode integration 5, no full re-run of all claimed here; integration 6 added the WP5 binary gate test and ran the touched oracle suites targeted, 24 OK; integration 7 added the 20 B10 capacity/pass-through tests (1018 + 20 = 1038; an import defect that made the new module fail only in full discovery was found and fixed there) and ran root 93 OK plus B10/funding/insurance-claim/who-pays targeted, 54 OK; the oracle count is discovery,
 with the touched threshold suites run targeted, 20 OK, and no full
 oracle re-run claimed here); the Rust crate carries 113 `#[test]`
 functions (counted in source; `cargo test --offline -- --list` did

@@ -26,7 +26,7 @@ dois denominadores diferentes.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **28/37 fatias fechadas = 76%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **29/37 fatias fechadas = 78%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -43,8 +43,11 @@ Decidido, e portanto sem "esperando o dono" em lugar nenhum:
   rígido de 12%, a cunhagem pausa em vez de a taxa subir sem limite), classe
   de cofre 1.5x, nenhuma tranche subordinada em BTC, taxa de divergência,
   forwards com teto, fatia do oráculo desde a gênese. Muito disso está
-  codificado **desligado** e ainda não ligado — é a fatia aberta B10,
-  declarada abertamente.
+  codificado **desligado** e ainda não ligado — é a fatia parcial B10,
+  declarada abertamente: o registro de capacidade HP bonded e o
+  repasse com teto das taxas de mineração em cofres pequenos (seção
+  32) estão construídos; faltam ligação ao journal, spot assinado e
+  1.5x.
 - Alvo e reserva de rollup, atraso do oráculo, parâmetros da pool, taxa de
   rolagem e ponto médio da PTAX: DECISIONS.md seções 1–20, indexadas em
   `spec/params.json`.

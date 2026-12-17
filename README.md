@@ -26,7 +26,7 @@ a coincidence of two different denominators.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **28/37 slices closed = 76%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **29/37 slices closed = 78%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -42,7 +42,10 @@ Decided, and therefore not "waiting on the owner" anywhere:
   cap, mint pauses instead of the fee rising without bound), a 1.5x vault
   class, no BTC-denominated subordinated tranche, a divergence fee, capped
   forwards, oracle fee slice from genesis. Much of this is coded **disabled**
-  and not yet wired in — that is open slice B10, stated plainly.
+  and not yet wired in — that is partial slice B10, stated plainly:
+  the bonded HP capacity registry and the capped small-vault
+  mining-fee pass-through (section 32) are built, journal wiring,
+  signed spot and 1.5x remain.
 - Rollup target and fallback, oracle lag, pool parameters, roll fee and
   PTAX midpoint: DECISIONS.md sections 1–20, indexed in `spec/params.json`.
 

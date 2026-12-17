@@ -58,9 +58,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import funding_curve  # noqa: E402
-from oracle.bip340 import schnorr_sign, schnorr_verify  # noqa: E402
+# Direct bip340 import, never oracle.bip340: the suite imports
+# oracle/oracle.py as top-level `oracle`, so the package path
+# fails in full discovery (found at hard integration 7).
+from bip340 import schnorr_sign, schnorr_verify  # noqa: E402
 
 # HP lock as percent of notional, per class (DECISIONS.md 21).
 CLASS_LOCK_PERCENT = {"2x": 100, "1.5x": 200}

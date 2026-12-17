@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.5.0 (2026-12-17).**
+**Current design version: 0.6.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,37 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.6.0 — 2026-12-17
+
+Minor bump per the rule above: one closed slice and one decided
+economics design inside a slice that stays partial. State at this
+version: 29/37 v1.0 slices closed (78%, 78.4%; A 12/15, B 12/13,
+C 5/9) beside 40.8% of the full Phases 0-5 vision (`V1_RULER.md`),
+unchanged: B9 is correctness inside the already-closed Phase-0
+simulation deliverable, and the B10 registry/pass-through are
+emulation and a council decision inside an already-partial
+deliverable, still unwired from the engine journal.
+
+- **B9 closed.** All 14 `simulate.py` defects isolated by the
+  independent, non-circular validation are fixed (keeper carve on
+  the swap stack only, cadence counts from the printed run, each
+  currency's own fall, range widths, exact scenario prices,
+  largest-remainder aggregate exactness); the 14 expected failures
+  are now passing regressions at full strength and the document
+  numbers they moved are updated EN/PT-BR. Root suite 93 OK.
+- **B10 sub-slice, still partial (DECISIONS 32).** Bonded HP
+  capacity registry (BIP340-signed commitments, bond UTXO checked
+  at registration and reservation, utilisation per currency/class,
+  post-reservation capped kink, pause beyond capacity) and capped
+  mining-fee pass-through decided with measured numbers; hard
+  minimum and longer cycle rejected. A bond UTXO is proof of funds
+  at check time, not a slashable lock. Remaining exactly:
+  engine/insurance journal wiring, signed v2 spot plus M8, 1.5x
+  across L1/journal, wiring regressions. Integration found and
+  fixed an import defect that made the new test module fail only in
+  full discovery; counts are 1038 prototype tests (1018 + 20),
+  docs-sync green.
 
 ## 0.5.0 — 2026-12-17
 

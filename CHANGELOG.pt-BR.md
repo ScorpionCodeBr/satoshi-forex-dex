@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.5.0 (2026-12-17).**
+**Versão atual do desenho: 0.6.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,38 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.6.0 — 2026-12-17
+
+Bump minor pela regra acima: uma fatia fechada e um desenho
+econômico decidido dentro de uma fatia que segue parcial. Estado
+nesta versão: 29/37 fatias da v1.0 fechadas (78%, 78,4%; A 12/15,
+B 12/13, C 5/9) ao lado de 40,8% da visão completa das Fases 0-5
+(`V1_RULER.pt-BR.md`), sem mudança: a B9 é correção dentro da
+entrega já fechada de simulação da Fase 0, e o registro/repasse da
+B10 são emulação e decisão do conselho dentro de entrega já
+parcial, ainda sem ligação ao journal do engine.
+
+- **B9 fechada.** Os 14 defeitos de `simulate.py` isolados pela
+  validação independente e não circular estão corrigidos (retirada
+  do keeper só na pilha de swaps, contagens de cadência da execução
+  impressa, queda própria de cada moeda, larguras de faixa, preços
+  exatos de cenário, exatidão agregada do maior resto); as 14 falhas
+  esperadas agora são regressões que passam em força total e os
+  números dos documentos que elas moveram estão atualizados
+  EN/PT-BR. Suíte da raiz 93 OK.
+- **Subfatia da B10, ainda parcial (DECISIONS 32).** Registro de
+  capacidade HP bonded (compromissos assinados em BIP340, UTXO do
+  bond checado no registro e na reserva, utilização por
+  moeda/classe, curva com teto pós-reserva, pausa além da
+  capacidade) e repasse de taxas de mineração com teto decidido com
+  números medidos; mínimo duro e ciclo mais longo rejeitados. Um
+  UTXO de bond é prova de fundos no momento da checagem, não trava
+  com slash. Restante exato: ligação ao journal do engine/seguro,
+  spot assinado v2 mais M8, 1.5x em L1/journal, regressões da
+  ligação. A integração achou e corrigiu um defeito de import que
+  fazia o módulo de teste novo falhar só na descoberta completa;
+  contagens: 1038 testes do protótipo (1018 + 20), docs-sync verde.
 
 ## 0.5.0 — 2026-12-17
 
