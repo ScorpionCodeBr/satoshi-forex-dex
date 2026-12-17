@@ -191,6 +191,81 @@ def hybrid_net(dx, A, range_bps, tvl=1_000_000.0, cl_share=0.5):
     return gross * (1 - AMM_FEE)
 
 
+# ----------------------------------------------------------------
+# Stale-centre attacker profit and the re-centring cadence run,
+# lifted to module level 2026-12-17 (audit P7, slice 3) so
+# tests/test_simulate_independent.py can check them against
+# closed forms and hand-counted regimes. Previously both were
+# nested inside __main__ (expected_profit twice: the reserve-
+# split sweep carried a private copy, rs_expected, now the same
+# function). Bodies unchanged, script output byte-identical;
+# the only changes are that expected_profit takes the
+# {size: net USD out} mapping it used to close over, and
+# recentre_run imports math/random itself instead of reading
+# the __main__ globals.
+#
+# The quadrature grid is ABSOLUTE normal quantiles: every
+# stale-centre event is counted in the attacker's favor at
+# that magnitude. Only the sell leg is priced, so reading the
+# opposite direction (centre below the true rate, attacker
+# buys) as the same magnitude is a symmetry assumption of the
+# upper bound, not a signed sell-only expectation -- a
+# sell-only reading would be roughly half these numbers and
+# would understate a pool that can be arbitraged both ways.
+from statistics import NormalDist as _NormalDist
+_STALE_CENTRE_Z = [abs(_NormalDist().inv_cdf((i + 0.5) / 200))
+                   for i in range(200)]
+
+
+def expected_profit(nets, sigma_bps):
+    total = 0.0
+    for z in _STALE_CENTRE_Z:
+        true = ORACLE * (1 - z * sigma_bps / 10_000)
+        total += max([0.0] + [net - dx * true
+                               for dx, net in nets.items()])
+    return total / len(_STALE_CENTRE_Z)
+
+
+def recentre_run(vol, trigger_bps, max_age_hours,
+                 hard_bps=None, min_interval_minutes=0):
+    import math
+    import random
+    rng = random.Random(20261216)
+    steps = 30 * 24 * 12          # 30 days of 5 minutes
+    step_sd = vol * math.sqrt(5 / (365 * 24 * 60))
+    log_price = 0.0
+    log_centre = 0.0
+    age_steps = 0
+    since_steps = steps           # interval starts open
+    recentres = 0
+    deviation_sum = 0.0
+    over_25 = 0
+    for _ in range(steps):
+        log_price += rng.gauss(0.0, step_sd)
+        age_steps += 1
+        since_steps += 1
+        deviation = abs(math.exp(log_price - log_centre)
+                        - 1.0) * 10000.0
+        due = False
+        if hard_bps is not None and deviation >= hard_bps:
+            due = True
+        elif (deviation >= trigger_bps
+              or age_steps * 5 >= max_age_hours * 60) \
+                and since_steps * 5 >= min_interval_minutes:
+            due = True
+        if due:
+            log_centre = log_price
+            age_steps = 0
+            since_steps = 0
+            recentres += 1
+            deviation = 0.0
+        deviation_sum += deviation
+        if deviation > 25.0:
+            over_25 += 1
+    return (recentres / 30.0, deviation_sum / steps,
+            over_25 / steps * 100.0)
+
+
 if __name__ == "__main__":
     _independent_checks()
     print("== SFD rates (illustrative, not live quotes) ==")
@@ -581,23 +656,11 @@ if __name__ == "__main__":
     print("\n-- Expected toxic profit per stale-centre event, $ --")
     print("Centre error ~ Normal(0, sigma), deterministic")
     print("200-point quantile quadrature; attacker optimal size.")
-    from statistics import NormalDist
-    _nd = NormalDist()
-    _z = [abs(_nd.inv_cdf((i + 0.5) / 200)) for i in range(200)]
-
-    def expected_profit(name, sigma_bps):
-        total = 0.0
-        for z in _z:
-            true = ORACLE * (1 - z * sigma_bps / 10_000)
-            total += max([0.0] + [net - dx * true
-                                   for dx, net in nets[name].items()])
-        return total / len(_z)
-
     exp_profit = {}
     for sigma in [5.0, 10.0, 25.0, 50.0]:
         row = []
         for name, _, _ in designs:
-            e = expected_profit(name, sigma)
+            e = expected_profit(nets[name], sigma)
             exp_profit[(name, sigma)] = e
             row.append(e)
         print(f"sigma {sigma:4.0f}bp | "
@@ -623,7 +686,7 @@ if __name__ == "__main__":
         opps = 8760 / lag_h
         row = []
         for name, _, _ in designs:
-            annual = expected_profit(name, sigma) * opps / 10_000
+            annual = expected_profit(nets[name], sigma) * opps / 10_000
             row.append(annual)  # $/yr on $1M -> % of TVL
         print(f"{label} (sigma {sigma:.1f}bp) | "
               + " | ".join(f"{n} {a:.2f}%"
@@ -719,18 +782,8 @@ if __name__ == "__main__":
         # exploited against a freshly re-centred pool).
         rs_nets = {dx: hybrid_net(dx, 25, 50, cl_share=rs_share)
                    for dx in attack_sizes}
-
-        def rs_expected(rs_sigma_bps, rs_nets=rs_nets):
-            rs_total = 0.0
-            for rs_z in _z:
-                rs_true = ORACLE * (1 - rs_z * rs_sigma_bps / 10_000)
-                rs_total += max([0.0] + [net - dx * rs_true
-                                         for dx, net
-                                         in rs_nets.items()])
-            return rs_total / len(_z)
-
-        rs_exp10 = rs_expected(10.0)
-        rs_exp15 = rs_expected(rs_sigma_15m)
+        rs_exp10 = expected_profit(rs_nets, 10.0)
+        rs_exp15 = expected_profit(rs_nets, rs_sigma_15m)
         rs_lvr = rs_exp15 * (8760 / 0.25) / 10_000  # % of TVL/yr
         rs_net400 = hybrid_net(400_000.0, 25, 50, cl_share=rs_share)
         rs_tail_cost = (1 - rs_net400 / (400_000.0 * ORACLE)) * 10_000
@@ -1997,45 +2050,6 @@ if __name__ == "__main__":
     # that is what the hard override and breaker rule are
     # for, and section 11 retests against testnet data.
     # ================================================================
-    import random
-
-    def recentre_run(vol, trigger_bps, max_age_hours,
-                     hard_bps=None, min_interval_minutes=0):
-        rng = random.Random(20261216)
-        steps = 30 * 24 * 12          # 30 days of 5 minutes
-        step_sd = vol * math.sqrt(5 / (365 * 24 * 60))
-        log_price = 0.0
-        log_centre = 0.0
-        age_steps = 0
-        since_steps = steps           # interval starts open
-        recentres = 0
-        deviation_sum = 0.0
-        over_25 = 0
-        for _ in range(steps):
-            log_price += rng.gauss(0.0, step_sd)
-            age_steps += 1
-            since_steps += 1
-            deviation = abs(math.exp(log_price - log_centre)
-                            - 1.0) * 10000.0
-            due = False
-            if hard_bps is not None and deviation >= hard_bps:
-                due = True
-            elif (deviation >= trigger_bps
-                  or age_steps * 5 >= max_age_hours * 60) \
-                    and since_steps * 5 >= min_interval_minutes:
-                due = True
-            if due:
-                log_centre = log_price
-                age_steps = 0
-                since_steps = 0
-                recentres += 1
-                deviation = 0.0
-            deviation_sum += deviation
-            if deviation > 25.0:
-                over_25 += 1
-        return (recentres / 30.0, deviation_sum / steps,
-                over_25 / steps * 100.0)
-
     print("\n== AMM re-centring cadence (DECISIONS.md section 11) ==")
     print("  GBM, no jumps, 5-min steps, 30 days, seed 20261216; "
           "deviation sampled after judging")
