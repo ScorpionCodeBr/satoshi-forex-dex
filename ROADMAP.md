@@ -360,6 +360,44 @@
   mainnet step remain future and owner-gated; draw/depeg/
   post-mortem facts and USD-equivalent supply are caller
   assertions.
+- Local preparation ahead of this phase, sixth part (2026-12-17,
+  `scripts/verify_cadence_properties.py`): exhaustive property
+  verification of the three pure cadence judges
+  (`prototype/recentre_policy.py`,
+  `prototype/insurance_claim_policy.py`,
+  `prototype/attributed_claim_policy.py`) as spec-level
+  relations from DECISIONS.md sections 11, 15, 16 and 17 --
+  monotonicity of due-ness in deviation, age, fees and
+  claimable amounts, exact one-step flips at every boundary,
+  reason precedence, zero never due, direction/scale
+  invariance -- with no judge formula reimplemented as its
+  own oracle: 523,381 checks, 0 failures, over every legal
+  CL half-width, a deviation x centre-age x breaker grid at
+  named half-widths, the fees-guard grid, and amount x rate x
+  age grids for both claim shapes; 187 malformed-input
+  refusals counted separately. Findings measured, not
+  asserted away: at the narrowest half-widths the hard
+  override sits below the floored soft trigger (19 widths,
+  worst gap 14.25 bps, hard override at 0.75 bps), so a
+  small drift is a hard override in normal operation yet a
+  breaker hold inside a breaker, whose refresh keys on the
+  soft trigger; at wide half-widths trigger and hard
+  coincide (9,901 widths) and the soft reason never fires;
+  the fees guard can defer a soft trigger for at most
+  84,600 s, bounded by the max-age deadline; the roughly
+  600 s age fuzz of section 15 moves each age boundary's
+  step without softening it; a sub-cent claimable value
+  (1/1,000,000 of a quote cent measured) reports a floored
+  claimable of 0 yet is not "zero" and is due by asserted
+  age; and the sats judge accepts any positive caller
+  maximum age (1 s measured), so the cadence is exactly as
+  strong as the caller's parameter. No defect found. Honest
+  limits: grid property verification is not a formal proof
+  and not an independent audit; both audits and any mainnet
+  step remain future and owner-gated; the judges' inputs are
+  caller assertions, the claim judges are advisory and gate
+  nothing, and destination binding, keeper pay and the bound
+  layer's partial enforcement are outside these modules.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 
