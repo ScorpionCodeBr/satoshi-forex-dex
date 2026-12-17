@@ -108,7 +108,7 @@ pub fn oracle_adaptor_point(oracle_sk: &SecretKey) -> [u8; 33] {
 /// order, where `R` is the oracle's announced nonce point for this
 /// settlement event, `P` the oracle key, and `m` the outcome message
 /// (`cet_message`, which binds vault, step, price and payouts).
-fn outcome_challenge(
+pub(crate) fn outcome_challenge(
     oracle_pk: &PublicKey,
     oracle_nonce_pk: &PublicKey,
     message: &[u8; 32],

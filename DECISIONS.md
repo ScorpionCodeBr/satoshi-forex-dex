@@ -3519,3 +3519,56 @@ argument must come from the authenticated round in the wired
 motor. B10 stays partial: journaled accrual wiring, the signed v2
 spot field plus M8, and the 1.5x class across fronts remain,
 exactly as listed in the record.
+
+## 33. Vault-id leak (C6/M4): cohort buckets, not digit decomposition; daily schedule; threshold and Rust grid wired (A15)
+
+Decided 2026-12-17 (hard mode, slice A15), measured in
+`scripts/a15_digit_vs_cohort.py`, built in
+`prototype/oracle/cohort_attestation.py` (15 tests),
+`prototype/oracle/threshold_cohort.py` (7 tests) and
+`prototype/sfd-vault/src/cohort.rs` (3 tests), full record in
+`docs/a15-vault-agnostic-attestation-2026-12-17.md` (EN/PT-BR).
+Prototype only: no real funds, no mainnet, no live oracle.
+
+**Decision.** The audit's M4 remedy is rejected in its literal form
+and adopted in its purpose. Digit decomposition of the absolute
+price costs 2,932 CETs per tier in whole dollars (3,373 in reais,
+4,349 in cents) against 301 today, because every constant-payout
+step interval needs a dyadic prefix cover; its advantage, serving
+arbitrary third-party payout curves, is generality a fixed grid
+never uses. Decomposing a bucket index keeps the CET count but pays
+13 nonce DKGs and 13 one-shot burns per tier for the identical
+settlement. Built instead: one announcement per (currency,
+maturity) cohort with no vault id (the verifier refuses the field),
+attesting which global 50 bp geometric bucket the settlement price
+fell into; about 278 CETs per tier per vault, 2 nonce DKGs per
+cohort at any size (200 per-vault at 100 vaults), attested price
+within about 0.25% of true everywhere (arithmetic grid: 0.5% floor,
+0.125% cap), no CET outside [0.5x, 2.0x] exactly as today. One
+reveal settles the cohort; refusal censors everyone visibly or no
+one. Both threshold tiers are wired over the bucket message
+(5-of-7/6-of-7, FROST-signed announcements, per-share verification,
+one burn per signer, below threshold nothing aggregates or burns),
+and the Rust grid pins the representative table (buckets 0..=5500)
+with cross-language message/point/plan vectors.
+
+**Schedule.** One cohort per currency per UTC day, maturity 00:00
+UTC, announced at least 8 days ahead, rolling 14-day agenda, event
+id derived from (currency, maturity). Daily because the vault cycle
+is weekly (section 32): a vault funded any day keeps a 7-day cycle,
+where a weekly cohort would stretch or shrink vaults by calendar
+accident; cost 2 nonce DKGs per currency per day at any vault count.
+Standardized maturity is the price of the privacy.
+
+**Limits, not claims.** A15 stays partial; exact remaining:
+variable-length cohort pre-signing in the Rust transaction layer
+(301-step shapes, encodings and verifiers), a regtest cohort CET
+spend from threshold shares, driver cohort choice pinning
+`cohort_set_id`, per-operator transport of the cohort event.
+Privacy precisely: the tiers learn no vault id, entry, notional or
+party and cannot single one out; funding amounts and timing stay
+public, a one-vault cohort hides nothing from a chain observer, and
+the bucket is a public price fact -- not anonymity. Digit
+decomposition reopens only if the oracle must serve curves other
+than the fixed grid, or clamped tail settlement is decided (its own
+decision -- no tail CETs were invented here).

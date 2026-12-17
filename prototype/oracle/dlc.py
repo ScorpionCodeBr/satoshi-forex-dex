@@ -65,8 +65,12 @@ import stat
 import tempfile
 import time
 
-import bip340
-from bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
+try:  # package import (prototype.oracle.dlc) or flat script import
+    from . import bip340
+    from .bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
+except ImportError:
+    import bip340
+    from bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
 
 ANNOUNCEMENT_VERSION = 1
 GRID_STEPS = 301          # 0.5% steps over [0.5x, 2.0x] P0 (WP2)
