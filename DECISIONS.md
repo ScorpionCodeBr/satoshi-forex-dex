@@ -3572,3 +3572,77 @@ the bucket is a public price fact -- not anonymity. Digit
 decomposition reopens only if the oracle must serve curves other
 than the fixed grid, or clamped tail settlement is decided (its own
 decision -- no tail CETs were invented here).
+
+## 34. Economics wiring: journaled funding, capped pass-through, signed spot, M8 (B10)
+
+Decided and built 2026-12-17 (hard mode, slice B10), full record in
+`docs/b10-journal-wiring-signed-spot-m8-2026-12-17.md` (EN/PT-BR),
+15 tests. Emulation in one process, offline: no real funds, no
+mainnet, no token, no transaction built or broadcast.
+
+**Decision.** Funding accrues in the insurance journal's own
+`funding_accrual` shape at the capped kink on registry utilisation,
+so the governance 800 bp forgery bound is never widened (985 bp
+still refuses on the governance path, tested). Mint reserves bonded
+capacity first, priced off the round being booked and filtered to
+the vault's own HP key; no capacity is a paused mint. Replay
+rebuilds the registry from signed commitments and requires every
+journaled reserved/capacity pair to equal registry state at that
+point, so forged capacity that insurance arithmetic alone would
+accept fails the load. If every offer expired or was revoked under
+a grandfathered vault, effective capacity is the reserved cents:
+100% utilisation, the 12% cap, never a free vault and never a
+blocked exit. At a roll the holder settles the funding payable in
+full (floor-20% fund, remainder HP claimable); at redeem the keeper
+settles it from proceeds; in a gap it stays unpaid per section 19.
+CET/roll mining surcharges are journal entries crediting the HP
+bucket, cap read from the signed commitment behind the reservation
+and re-checked on replay, conservation asserted per transaction,
+no surcharge in a gap settlement. The v2 round can sign the median
+spot pair it already computed (both or neither, same tier
+signature; spotless legacy rounds still validate, the wired motor
+refuses them); mint pauses beyond 10% signed divergence before
+booking; M8 reads spot from the booked round, 100 bp free band,
+100% slope, 2,000 bp cap, proceeds to the fund. Numbers run, not
+asserted, are in the record (e.g. 9,523 bp utilisation, 985 bp
+funding, 20,989 sats a week on 11,111,111 sats; a roll at 100
+sat/vB against a 20 cap bills the holder 7,320 sats, the HP bears
+29,280 above the cap, miners receive 36,600).
+
+**Limits.** The actual mining fee rate is a keeper chain
+observation: the cap bounds what a lying rate can bill the holder,
+it does not authenticate the rate. Holder payments are ledger
+lines; nobody is proven to have paid, and refusal is the section 25
+shrink case, not enforced here. Spot signing authenticates what
+the oracle set attested, not venue truth. USD/EUR 2x only. B10
+stays partial on one bit: the 1.5x class across L1 terms/CET grid
+and the engine journal, plus its wiring regressions.
+
+## 35. Co-sign refusal settles the CET, and is not fee-free in v1.0 (A13)
+
+Decided 2026-12-17 (hard mode, slice A13), rehearsed in regtest,
+record in `prototype/regtest/KEEPER.md` (EN/PT-BR). Test oracle,
+caller-supplied co-sign status, regtest coins; no mainnet, no real
+funds.
+
+**Decision.** A co-sign refusal or timeout is never answered with
+the pre-signed refund. At -30% the attested CET pays the user
+158,730 sats and the refund would pay 111,011, so refunding a
+refusal would pay the refusing party 47,719 sats for refusing and
+unwind the vault at par. The table: attested and co-signed in
+time, roll; attested and refused, silent past the deadline, or
+signed too late, the CET settles alone (section 25); no attestation
+at all, the timelocked refund, the only exit a 2-of-2 then has;
+attested outside the grid, blocked, nothing broadcast. The co-sign
+deadline is the earliest of the 240-second timeout, the signed
+round's booking freshness minus a margin, and the refund locktime
+minus a one-hour safety margin, so a CET never races the refund.
+
+HP-refusal settlement is **not fee-free in v1.0**, the question
+section 25 left to this slice: a timeout proves nothing about who
+was silent, and an unsigned refusal and a manufactured timeout are
+indistinguishable, so waiving the 0.10% redeem fee on either would
+pay whoever learns to fake one. **Reopening trigger:** a signed
+refusal over an authenticated co-sign transport, where refusal is
+attributable evidence rather than an absence. Protocol fees remain
+ledger numbers; no CET output collects one on chain.

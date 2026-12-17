@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.6.0 (2026-12-17).**
+**Versão atual do desenho: 0.7.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,45 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.7.0 — 2026-12-17
+
+Bump minor: uma fatia fechada e dois desenhos decididos dentro de
+fatias que seguem parciais. Estado: 30/37 fatias da v1.0 fechadas
+(81%, 81,1%; A 13/15, B 12/13, C 5/9) ao lado de 40,8% da visão
+completa das Fases 0-5 (`V1_RULER.pt-BR.md`), sem mudança: o roll
+do keeper em regtest é evidência dentro da entrega já parcial de
+auto-roll da Fase 2 (cujo critério é a testnet de limiar/rollup),
+os baldes de coorte ficam dentro da entrega de limiar já parcial,
+e a ligação da B10 é emulação em um processo, faltando a 1.5x.
+
+- **A13 fechada (regtest, DECISIONS 35).** O keeper de auto-roll
+  conduz rolls coassinados de top-up e saque confirmados em regtest
+  (34 checagens); recusa/timeout de coassinatura liquida a CET
+  atestada sozinha — corrigindo "recusa → refund", que pagaria
+  47.719 sats a quem recusa a -30% — e o refund pré-assinado só
+  roda sob silêncio do oráculo. Liquidação por recusa do HP não é
+  isenta de taxa na v1.0; gatilho de reabertura: recusa assinada
+  sobre transporte de coassinatura autenticado. Oráculo de teste,
+  status de coassinatura fornecido por quem chama, passos exatos
+  da grade; limites em `prototype/regtest/KEEPER.pt-BR.md`.
+- **A15 parcial (DECISIONS 33).** Decomposição em dígitos literal
+  rejeitada com números (2.932+ CETs/tier); baldes de coorte sem
+  vault-id construídos (~278 CETs/tier, 2 DKGs de nonce por
+  coorte), os dois tiers de limiar e a grade Rust ligados. Restam:
+  pré-assinatura de coorte de comprimento variável na camada de
+  transações, gasto de coorte em regtest, escolha de coorte pelo
+  driver, transporte por operador.
+- **B10 parcial, 3 de 4 (DECISIONS 34).** Acúmulo de funding no
+  journal sem alargar o limite de governança de 800 pb, replay
+  checado contra o registro, repasse de mineração com teto, par de
+  spot assinado, pausa de mint a 10%, M8 para o fundo. Resta
+  sozinha: a classe 1.5x na L1 e no journal do engine.
+- Contagens remedidas por descoberta na integração: 1066 testes do
+  protótipo (1038 + 13 + 15), 483 do oráculo (461 + 22), 116
+  `#[test]` Rust no código-fonte, 93 da raiz. Só execuções
+  direcionadas (28 + 22 OK) mais docs-sync; nenhuma reexecução
+  completa da suíte pesada nem do regtest é afirmada.
 
 ## 0.6.0 — 2026-12-17
 

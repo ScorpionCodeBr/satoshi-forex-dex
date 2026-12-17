@@ -9,7 +9,7 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
 
 ## Two rulers, always side by side
 
-- **v1.0 (this file): 29/37 slices closed = 78% (78.4%).** Scope: the Tier-1 bilateral,
+- **v1.0 (this file): 30/37 slices closed = 81% (81.1%).** Scope: the Tier-1 bilateral,
   non-fungible design decided in DECISIONS 23, for USD/EUR/BRL — design, motor
   and simulations reachable with only us and code: offline, regtest, Signet and
   labelled emulation. Emulation counts, and says it is emulation.
@@ -41,7 +41,15 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
   not a new roadmap bullet, and the bonded capacity registry plus the
   capped mining-fee pass-through are emulation and a council decision
   inside the already-partial economics deliverable, still unwired from
-  the engine journal. Redefining v1.0
+  the engine journal; nor closing A13 or the A15/B10 sub-slices:
+  the keeper's regtest roll (test oracle, caller-supplied co-sign
+  status, exact grid steps) is evidence inside the already-partial
+  (0.5) Phase-2 auto-roll deliverable, whose criterion is auto-roll
+  on the threshold/rollup testnet, not a regtest rehearsal, cohort
+  buckets stay inside the already-partial threshold deliverable
+  (transaction layer, driver and transport still missing), and the
+  B10 wiring is one-process emulation inside the already-partial
+  economics deliverable, 1.5x still missing. Redefining v1.0
   must never look like a jump in progress: both numbers are reported
   together, every time.
 
@@ -52,7 +60,7 @@ a separate endless queue. Calendar is neither waited for nor faked: the WP6
 on-chain roll maturing 2026-12-22 is a dated post-slice observation with a
 pre-registered reopening trigger if it fails.
 
-## A — L1 / DLC / oracle (12/15)
+## A — L1 / DLC / oracle (13/15)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -63,14 +71,14 @@ pre-registered reopening trigger if it fails.
 | A5 | Chain view + broadcast safety / preflight | closed | chainview, preflight, property verifiers |
 | A6 | Single-oracle rounds + DLC attestation (TWAP, cross halt, nonce registry) | closed | oracle/dlc/bip340, live round records |
 | A7 | Threshold crypto per operator (DKG, FROST, transport, bulletin board, QC safety) | closed (loopback/emulation) | frost/threshold/transport/consensus modules + tests |
-| A8 | WP6 roll end-to-end driven by the driver itself | partial | shapes proven via Rust example; missing driver-level regtest roll (top-up + withdrawal). Signet roll 2026-12-22 = dated observation |
+| A8 | WP6 roll end-to-end driven by the driver itself | partial (stopped) | shapes proven via Rust example; missing driver-level regtest roll (top-up + withdrawal). The specific working copy for this front is stopped awaiting the author's renewed confirmation for that copy; no other slice waits on it. Signet roll 2026-12-22 = dated observation |
 | A9 | Threshold shares complete a real CET | closed (regtest) | actual DKG 5-of-7/6-of-7 shares completed both tier CETs, 21/21, consensus rejected the cross-tier secret; one process held the operators, independence not proved |
 | A10 | Signed v2 price round | closed (emulation) | producer, consumer and transport session all in tree: v2 round signed by actual FROST tier shares (7/7 + 13/13), engine mints/redeems/roll-checks fail-closed (4/4 + 7/7), and a per-operator FROST signing session in `tier_operator` over transport (5/5 new tests; session binds tier/epoch/pubkey/pinned set/round hash/signer set/attempt, attempt durable before any envelope leaves, identifiable abort, fail-closed refusals; loopback round consumed by the real engine, stress tier redeems). Limits: one test process holds the operator objects, loopback is labelled emulation, unsigned round is caller-supplied (no independent price verification per operator), signing-session liveness under fault not proven (A14 covers dissemination) |
 | A11 | SATBRL vault settled | closed (regtest) | funded, settled and rolled in both shapes (top-up −30%, withdrawal +30%), 23/23, synthetic labelled PTAX-midpoint fixes through the real `brl_leg`, consensus rejected the wrong-step attestation (`prototype/regtest/SATBRL.md`). Limits: test oracle, not a threshold set or signed round; synthetic fixes landing exactly on grid steps; one miner-paid funding output; mocktime; nothing about Signet, live feeds or a real peg |
 | A12 | Fee-market survival | closed | plain v2 CPFP bump builder (`prototype/fee_market.py`, 21/21), who-pays per line, mandatory fee cap with refusal past it, a planned roll priced as the CPFP child itself (standalone CET bump refused then), refund-deadline assessment; regtest congestion rehearsal with real mempool/RBF/miner selection at emulated scale (DECISIONS 29). Limits: no live auto-bump driver — unsigned transaction, caller-observed state/market/clock; not wired into Rust/CLI; integer sat/vB; exact-input funding with no change and a top-up roll have no unilateral bump path |
-| A13 | Auto-roll keeper on-chain | partial | keeper closed over emulated engine only; missing keeper → regtest roll, co-sign refusal/timeout → refund |
+| A13 | Auto-roll keeper on-chain | closed (regtest) | `keeper_chain.py` carries the emulated keeper's due decision to a chain: co-signed top-up and withdrawal rolls confirmed in regtest (34 checks, amounts read back from the confirmed transactions), co-sign refusal/timeout settles the attested CET alone — corrected from the ruler's original "refusal → refund", which at −30% would pay the refusing party 47,719 sats (DECISIONS 25, 35) — pre-signed refund only when no attestation ever arrives, HP-refusal settlement not fee-free in v1.0 (`prototype/regtest/KEEPER.md`, 13 tests). Limits: test oracle, not a threshold set; caller-supplied co-sign status, not an interactive MuSig2 transport session; exact grid steps rehearsed (off-grid divergence recorded by name, chain authoritative, unit-tested only); engine has no refund transition; one keeper process, caller clock, no mempool watching or fee bumping, mocktime, regtest coins |
 | A14 | Oracle liveness under fault | closed (emulation) | leaderless signed-evidence flood (6+6 phases, DECISIONS 31) with partition/drop/delay/crash harness, 11/11: crash boundaries exhaustive (normal 21/21 two dead, 0/35 three; stress 7/7 one, 0/21 two), all 63 bipartitions, equivocation excluded, forged ballot rejected on arrival, outside the stated bound fail-closed and never two prices. Limits: one process, virtual clock, caller-chosen faults; crash/partition/drop/delay plus start-of-round equivocation, not full Byzantine liveness (late adaptive injection can cost a round, measured fail-closed); real sockets/skew/DoS/confidential channel are deployment limits |
-| A15 | Digit decomposition (vault-id leak, C6/M4) | open | reachable with us and code; build it or move it to limits by dated council decision — never silently |
+| A15 | Digit decomposition (vault-id leak, C6/M4) | partial | literal digit decomposition rejected with numbers, cohort buckets built instead (DECISIONS 33): one vault-id-free announcement per (currency, maturity) cohort, ~278 CETs/tier/vault, 2 nonce DKGs per cohort, both threshold tiers wired over the bucket message, daily schedule, Rust grid with cross-language vectors (22 oracle tests, 3 Rust). Exact remaining: variable-length cohort pre-signing in the Rust transaction layer (shapes/encodings/verifiers still assume the fixed 301-step grid), regtest cohort CET spend from threshold shares, driver cohort choice pinning `cohort_set_id`, per-operator transport of the cohort event. Privacy precisely: non-singling-out by the oracle, not anonymity — funding amounts/timing stay public |
 
 ## B — Engine / AMM / economics (12/13)
 
@@ -85,7 +93,7 @@ pre-registered reopening trigger if it fails.
 | B7 | Bilateral forwards, 2x collateral, band [0.5x, 2.0x] | closed (emulation) | forwards + tests |
 | B8 | Stress ABM with complete who-pays ledger | closed (emulation) | `scripts/who_pays_abm.py`, 12 tests, L1 mining fees from real transaction vsizes, whole-journey costs, churn fixed one-way (fund gets 60% of mint/redeem, not 50%), haircut quantified (5% fund covers a 2x gap only to −51.46%; −60% recovery 82.00%), conservation asserts per path (DECISIONS 30). Hard finding: a 10,000 vault at 20 sat/vB and 3% funding loses the HP 161 bp on a flat price; mining-fee breakeven notional 16,701. Limits: 2x class in the ledger only, daily steps, constant funding/supply, no HP hedging or capital cost, declared scenarios not measurements |
 | B9 | Independent validation of `simulate.py` (P7, non-circular proof) | closed | all 30 inline sections re-derived from published literals without importing `simulate`, and the 14 real defects it isolated are fixed: keeper carve priced on the swap stack only (bucket 1,000, 5% carve kept by recorded council reasoning), both re-centring counts from the printed cadence run (888 and 2,847 a year), each currency's own fall (SEK 4.52%, NOK 3.48%, MXN 6.0%), range superlatives as widths, exact scenario prices ending negative-zero and cent errors, largest-remainder exact in aggregate while splitting can still shift sats; all 14 expected failures converted to passing regressions at full strength, DECISIONS/WHITEPAPER/PHASE1_PLAN EN+PT-BR and ROADMAP numbers moved with them, root suite 93 OK re-run at integration 7. Limits: declared scenarios, not measurements; correctness of the simulation proves nothing about a real peg |
-| B10 | Wire the already-decided economics (DECISIONS 21–22) | partial | supply-shrink decided (25), funding default is the capped curve, bonded HP capacity registry built (`prototype/hp_capacity.py`: BIP340-signed commitments, bond UTXO checked at registration and reservation, one outpoint one live commitment, sequenced revocation, utilisation per currency/class, post-reservation capped kink, pause beyond capacity) and small-vault mining fees decided with numbers (DECISIONS 32: holder reimburses CET/roll fees capped at the signed rate, HP bears the spike above it; hard minimum and longer cycle rejected), 20 tests. Limits: a bond UTXO is proof of funds at check time, not a slashable lock; price argument must come from the authenticated round once wired. Exact remaining: engine/insurance journal wiring (journaled accrual and pass-through), signed spot field in the v2 round plus M8, 1.5x class across L1 terms/CET grid and engine journal, then wiring regressions |
+| B10 | Wire the already-decided economics (DECISIONS 21–22) | partial | 3 of 4 sub-items wired: bonded HP capacity registry (DECISIONS 32), then journaled funding accrual in its own journal shape without widening the 800 bp governance bound (registry-checked replay, weekly settlement at roll), capped CET/roll mining pass-through re-checked on replay, signed v2 spot pair with 10% mint pause and M8 to the fund (DECISIONS 34, 15 tests). Limits: fee rate is a keeper observation (cap bounds, not authenticates), holder payments are ledger lines, bond UTXO is proof of funds at check time not a slashable lock, spot signing is not venue truth, USD/EUR 2x only. Exact remaining, alone: 1.5x class across L1 terms/CET grid and engine journal, plus its wiring regressions |
 | B11 | SOL-04 class-B pause + CL widening (C4/G4/M3) | closed (emulation) | fail-closed weekend/30 h-staleness pause of swaps+deposits, wide genesis (CL >= 200 bps, A <= 10), sqrt-age staleness fee, withdrawals/claims never pause, 8/8; temporal CL widening rejected with numbers (DECISIONS 27). Limits: unbound emulation — no bound class-B pool, signed class-B round or fixing feed exists, so clock and fixing time are caller-asserted until oracle wiring derives them from the signed round; constants scenario-chosen, not calibrated on real fixing gaps |
 | B12 | SOL-03 corrected R factor | closed (decision) | global R rejected for Tier-1 bilateral with council numbers (no atomic carrier, cut pays the safe vault's HP, run manufactured, par broken), candidate pinned disabled by test, 5/5 (DECISIONS 28); reopening gate = DECISIONS 23 Tier-2 gates plus atomic ledger, in-transaction recipient and par-mint rule, all with numbers |
 | B13 | Fractional routing (M11) | closed (emulation) | denomination ladder + exact multi-vault subset router, 13/13, who-pays ledger, no buffer pool (DECISIONS 26, per 23); limits: exact only at the ladder unit, re-laddering at roll not wired, no dedicated fractional composed-hook test, pre-opened output vaults with matched HP |
@@ -111,7 +119,7 @@ rejected); what remains in B10 is wiring, not decision.
 | C6 | From-zero acceptance (clean clone, manual only) | open | acceptance still pending: integration suites exist; no clean-clone manual-only run yet |
 | C7 | Hidden rigorous clients (manual-only, rigorous technician, hurried user) with grades | open | no evidence in tree |
 | C8 | Final adversarial pass + closing council on this ruler | open | earlier audits/councils exist; post-fix pass missing |
-| C9 | Versioning + honest label | closed | design 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8), 0.5.0 (A10/A14, B9 validation, WP5 binary gate), then 0.6.0 (B9 closed, B10 registry + DECISIONS 32), changelog EN/PT-BR with versioning rule and honest label |
+| C9 | Versioning + honest label | closed | design 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8), 0.5.0 (A10/A14, B9 validation, WP5 binary gate), 0.6.0 (B9 closed, B10 registry + DECISIONS 32), then 0.7.0 (A13 closed, A15 cohort buckets + DECISIONS 33, B10 wiring + DECISIONS 34–35), changelog EN/PT-BR with versioning rule and honest label |
 
 ## Honest post-v1.0 limits (never gates, never "waiting")
 
@@ -136,9 +144,10 @@ Speed comes only from parallelism on disjoint fronts with one sequential
 integrator; tests, acceptance, adversarial and hidden clients are never cut.
 Exhaustive verification only when it blocks a slice, is a critical failure, or
 is exposed by the slice — no more serial "parts" as a whole round. Current
-bottlenecks: A8/A13/A15 (driver roll, keeper on-chain, digit
-decomposition), B10 (registry and pass-through built, journal
-wiring / signed spot / 1.5x still missing), C4/C6 (manual as
+bottlenecks: A8 (driver roll; its specific working copy stopped
+awaiting the author's renewed confirmation for that copy), A15
+(variable-length cohort pre-signing in the transaction layer, then
+regtest/driver/transport), B10 (1.5x class alone), C4/C6 (manual as
 product; from-zero acceptance pending), then the C7/C8 gates.
 
 Mandatory label at closing: **100% of the design/motor/simulations on this

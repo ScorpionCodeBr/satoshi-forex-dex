@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.6.0 (2026-12-17).**
+**Current design version: 0.7.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,44 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.7.0 — 2026-12-17
+
+Minor bump: one closed slice and two decided designs inside slices
+that stay partial. State: 30/37 v1.0 slices closed (81%, 81.1%;
+A 13/15, B 12/13, C 5/9) beside 40.8% of the full Phases 0-5
+vision (`V1_RULER.md`), unchanged: the keeper's regtest roll is
+evidence inside the already-partial Phase-2 auto-roll deliverable
+(whose criterion is the threshold/rollup testnet), cohort buckets
+stay inside the already-partial threshold deliverable, and the B10
+wiring is one-process emulation, 1.5x still missing.
+
+- **A13 closed (regtest, DECISIONS 35).** The auto-roll keeper
+  drives co-signed top-up and withdrawal rolls confirmed in regtest
+  (34 checks); co-sign refusal/timeout settles the attested CET
+  alone — correcting "refusal → refund", which would pay the
+  refusing party 47,719 sats at -30% — and the pre-signed refund
+  runs only under oracle silence. HP-refusal settlement is not
+  fee-free in v1.0; reopening trigger: a signed refusal over an
+  authenticated co-sign transport. Test oracle, caller-supplied
+  co-sign status, exact grid steps; limits in
+  `prototype/regtest/KEEPER.md`.
+- **A15 partial (DECISIONS 33).** Literal digit decomposition
+  rejected with numbers (2,932+ CETs/tier); vault-id-free cohort
+  buckets built (~278 CETs/tier, 2 nonce DKGs per cohort), both
+  threshold tiers and the Rust grid wired. Remaining:
+  variable-length cohort pre-signing in the transaction layer,
+  regtest cohort spend, driver cohort choice, per-operator
+  transport.
+- **B10 partial, 3 of 4 (DECISIONS 34).** Journaled funding
+  accrual without widening the 800 bp governance bound,
+  registry-checked replay, capped mining pass-through, signed spot
+  pair, 10% mint pause, M8 to the fund. Remaining alone: the 1.5x
+  class across L1 and the engine journal.
+- Counts re-measured by discovery at integration: 1066 prototype
+  tests (1038 + 13 + 15), 483 oracle (461 + 22), 116 Rust
+  `#[test]` in source, 93 root. Targeted runs only (28 + 22 OK)
+  plus docs-sync; no full heavy suite or regtest re-run claimed.
 
 ## 0.6.0 — 2026-12-17
 
