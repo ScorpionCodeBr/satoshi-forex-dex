@@ -212,12 +212,15 @@ class CapLadderTest(unittest.TestCase):
         before = len(self.ladder.journal)
         self.ladder.check_mint("USD", 0, 1)
         self.assertEqual(len(self.ladder.journal), before)
-        # After promotion the larger mint fits.
+        # After promotion the larger mint fits only with a fund
+        # that covers it (DECISIONS 24; dynamic tests own the
+        # gate itself). Fund = 2.5% of CAP1 unlocks the tier.
         self.ladder.advance("USD", GENESIS + PERIOD, fund_usd_cents=0, supply_usd_cents=0)
-        self.assertTrue(self.ladder.check_mint("USD", CAP0, CAP0))
-        self.assertTrue(self.ladder.check_mint("USD", 0, CAP1))
+        fund = CAP1 // 40
+        self.assertTrue(self.ladder.check_mint("USD", CAP0, CAP0, fund_usd_cents=fund))
+        self.assertTrue(self.ladder.check_mint("USD", 0, CAP1, fund_usd_cents=fund))
         self.assertFalse(
-            self.ladder.check_mint("USD", 0, CAP1 + 1))
+            self.ladder.check_mint("USD", 0, CAP1 + 1, fund_usd_cents=fund))
 
     def test_check_mint_malformed(self):
         for supply, mint in ((-1, 1), (True, 1), (0, 0), (0, -1),

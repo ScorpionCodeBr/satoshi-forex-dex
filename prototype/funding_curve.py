@@ -2,8 +2,9 @@
 # 2026-12-17, P0-2 / M1) and divergence-based anti-TWAP-arbitrage
 # mint/redeem fee (audit G1 / M8).
 #
-# STATUS: proposal code only. ENABLED_BY_DEFAULT is False and nothing
-# in insurance.py / engine.py imports this module: the live economics
+# STATUS: decided parameters (DECISIONS.md 21-22), NOT yet wired
+# into the motor. ENABLED_BY_DEFAULT is False and nothing in
+# insurance.py / engine.py imports this module: the live economics
 # remain the decided stability fee of 1-8% APY (default 3%, split
 # floor-20% insurance fund / remainder hedge provider) and the flat
 # 0.10% mint/redeem fees (WHITEPAPER.md sections 7-8, DECISIONS.md
@@ -55,7 +56,7 @@ def _validate_knots(knots):
         raise ValueError("first knot must be at utilisation 0")
 
 
-def kinked_funding_rate_bps(utilisation_bps, knots=AUDIT_M1_KNOTS):
+def kinked_funding_rate_bps(utilisation_bps, knots=None):
     """Stability/funding rate (bps APY, charged on notional) for a
     given HP-liquidity utilisation (bps of capacity demanded).
 
@@ -64,8 +65,11 @@ def kinked_funding_rate_bps(utilisation_bps, knots=AUDIT_M1_KNOTS):
     interpolation floors toward the lower knot, matching the floor
     discipline used elsewhere in the prototype.
     """
+    if knots is None:
+        knots = COUNCIL_CAPPED_KNOTS  # DECISIONS 21-22, 12% hard cap
     _validate_knots(knots)
-    if not isinstance(utilisation_bps, int):
+    if not isinstance(utilisation_bps, int) \
+            or isinstance(utilisation_bps, bool):
         raise ValueError("utilisation_bps must be int")
     if utilisation_bps <= 0:
         return knots[0][1]
@@ -113,3 +117,15 @@ def dynamic_divergence_fee_bps(divergence_bps, threshold_bps=100,
     if excess <= 0:
         return 0
     return min(cap_bps, excess * slope_percent // 100)
+
+
+def mint_paused_at_funding_cap(utilisation_bps):
+    """DECISIONS 21/25: above 100% authenticated utilisation the
+    adjustment variable is quantity, not price -- mint pauses and
+    supply shrinks by settlement, the fee never rises past 12%.
+    Utilisation must be derived from bonded capacity by the
+    caller; this predicate authenticates nothing."""
+    if not isinstance(utilisation_bps, int) \
+            or isinstance(utilisation_bps, bool):
+        raise ValueError("utilisation_bps must be int")
+    return utilisation_bps > 10_000

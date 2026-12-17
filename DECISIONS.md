@@ -2930,3 +2930,105 @@ actual target (a section 1 gate), partial-exit liquidity under
 stress, bond sizing against lot size, broker key-compromise and
 roll-signing limits, and independent review. Until a gate is met
 and recorded, no round re-presents this as an owner decision.
+
+## 24. Fund-conditioned mint cap wired, with the tier-0 bootstrap floor
+
+Decided 2026-12-17 (hard mode, slice B5) by internal council on
+the code as it stood. `dynamic_cap_usd_cents` existed and nothing
+called it; `check_mint` judged the tier alone.
+
+**The defect, in numbers.** Promotion is gated on the fund being
+2.5% of *current* supply, not of the new cap. A currency promoted
+at US$ 100,000 of supply with a US$ 2,500 fund could then mint
+straight to the US$ 1,000,000 tier cap: coverage 0.25%, a tenth
+of the gate it had just passed, with no rule broken. The raw
+SOL-03 cap `fund/2.5%` cannot simply bind instead: at genesis the
+fund is zero, and minting cannot fund its own gate (the 0.10%
+mint fee routes 0.05 per 100 minted to the fund against 2.5
+required, 50x short), while section 21 already prices sub-2.5%
+coverage with the 1.5x class -- a state a hard 2.5% mint cap
+would make unreachable by growth.
+
+**Decision.** The effective mint cap is
+`min(tier cap, max(tier-0 cap, fund/2.5%))`
+(`cap_ladder.effective_cap_usd_cents`, enforced in `check_mint`).
+Tier 0 is the bootstrap floor and needs no fund figure; growth
+past it is fund-gated cent for cent; above tier 0 a missing or
+malformed fund figure raises, never falls back to the tier alone.
+A fund that later shrinks blocks new mint above the shrunken cap
+and forces no burn (section 25). At the section 22 fund income
+of 1.86/yr per 100 supply -- ABM volumes, a declared scenario,
+not a promise -- the gate admits about 74 per 100 of supply
+growth a year, so it rations growth, it does not freeze it. Who
+pays: growth speed above US$ 100,000, in exchange for coverage
+that is true at every supply, not only on promotion day.
+
+**Integration bit, named.** The composed caller must pass the
+fund derived exactly as `advance_cap_tier` already derives it
+(insurance `fund_sats` at the attested round's BTC/USD TWAP),
+never a caller assertion, and journal it with the cap facts.
+Until that lands, composed mint above tier 0 refuses loudly
+(two composed cap-ladder tests encode the old unfunded-tier
+behaviour and must be redesigned around a funded fund, not
+weakened). B5 is not closed until that bit is in. Fund valued at
+TWAP, not spot, is inherited from the promotion gate and noted,
+not silently improved here.
+
+## 25. Supply shrink in Tier 1: settle, do not socialise; B10 prerequisites named
+
+Decided 2026-12-17 (hard mode, slice B10) by internal council,
+numbers from `scripts/council_supply_shrink.py`, which prices the
+options through the real lifecycle CET code (integer sats,
+nearest grid step, conservation asserted), emulation labelled.
+
+**Numbers, per US$ 100 notional, 2x.** At every price ratio from
+the 0.5x floor to 1.3x the user settles at 99.90 -- peg minus the
+decided 0.10% redeem fee. Continuity is the expensive side: the
+HP top-up to roll is 100.00 at 0.5x, 80.00 at 0.6x, 60.00 at the
+-30% trigger, 30.00 at 0.85x; a BTC reserve able to pay that
+top-up after the crash must idle pre-crash at 200.00 / 133.33 /
+85.71 / 35.29 respectively, for a trigger that is correlated
+across all vaults. The 60 and 85.71 reproduce the audit-economics
+council's algebra through the CET code independently.
+
+**Decision.** v1.0 has no continuity reserve and no socialised
+top-up: section 23 made it Tier-1 bilateral, so there is no pool
+to hold a reserve, and the insurance fund (5% target) is two
+orders of magnitude below a correlated top-up bill. Quantity
+adjusts, as section 21 decided for the funding cap: mint pauses
+above 100% authenticated utilisation
+(`funding_curve.mint_paused_at_funding_cap`), and a vault whose
+HP does not top up at a roll settles at its CET and its supply
+burns. Shrink costs the holder continuity and the 0.10 fee, not
+principal above the floor; below the floor the existing gap path
+and its stated haircut govern, unchanged. Adversary point
+recorded: the holder pays a redeem fee for an exit the HP chose.
+Whether HP-refusal settlement is fee-free must be decided where
+refusal becomes detectable (keeper co-sign timeout, slice A13),
+not asserted here; until then the existing fee applies and the
+docs must not call shrink free. Reopening gate: a Tier-2 pool
+(section 23 gates), where reserve drag can be priced against
+real churn.
+
+**Why the rest of B10 is not wired in this round -- prerequisites,
+not effort.** (1) Kinked funding needs utilisation derived from
+bonded HP capacity (section 21: never caller-asserted); no
+capacity registry exists, and a capacity argument passed per
+call is asserted utilisation in disguise. It also needs its own
+journaled accrual shape that replay recomputes from capacity:
+insurance caps the governance rate at 800 bps and replay enforces
+it, so widening the bound to 1,200 would weaken a forgery check.
+The curve's default knots are now the decided capped ones -- the
+default used to be the audit's rejected 30-50% segment, so the
+obvious call would have shipped the rejected fee. (2) The M8
+divergence fee needs an authenticated spot: the signed v2 round
+carries source *names*, the TWAP and derived crosses, but no spot
+price, so divergence today could only be caller-asserted, which
+section 21 forbids. That is a signed-round field change (oracle
+front, exact field sets), not an engine edit. Worst-of-spot-and-
+TWAP stays rejected (section 22); M8 is the fee to wire. (3) The
+1.5x class breaks the equal-sides assumption of the lifecycle
+CET grid, the engine journal and the L1 vault terms (HP lock 200%
+of notional, floor -66.7%); it is a cross-front slice, not an
+economics flag. B10 therefore stays partial, with the shrink rule
+decided and these three prerequisites as its named missing bits.

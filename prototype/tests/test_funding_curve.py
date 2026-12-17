@@ -19,17 +19,17 @@ class TestKinkedFundingRate(unittest.TestCase):
     def test_audit_m1_knots_exact(self):
         self.assertEqual(fc.kinked_funding_rate_bps(0), 300)
         self.assertEqual(fc.kinked_funding_rate_bps(8_000), 300)
-        self.assertEqual(fc.kinked_funding_rate_bps(9_500), 3_000)
-        self.assertEqual(fc.kinked_funding_rate_bps(10_000), 5_000)
+        self.assertEqual(fc.kinked_funding_rate_bps(9_500, fc.AUDIT_M1_KNOTS), 3_000)
+        self.assertEqual(fc.kinked_funding_rate_bps(10_000, fc.AUDIT_M1_KNOTS), 5_000)
 
     def test_audit_m1_interpolation(self):
         # Halfway 80% -> 95%: 300 + (3000-300)/2 = 1650.
-        self.assertEqual(fc.kinked_funding_rate_bps(8_750), 1_650)
+        self.assertEqual(fc.kinked_funding_rate_bps(8_750, fc.AUDIT_M1_KNOTS), 1_650)
         # Halfway 95% -> 100%: 3000 + (5000-3000)/2 = 4000.
-        self.assertEqual(fc.kinked_funding_rate_bps(9_750), 4_000)
+        self.assertEqual(fc.kinked_funding_rate_bps(9_750, fc.AUDIT_M1_KNOTS), 4_000)
 
     def test_above_full_utilisation_caps_not_unbounded(self):
-        self.assertEqual(fc.kinked_funding_rate_bps(12_000), 5_000)
+        self.assertEqual(fc.kinked_funding_rate_bps(12_000, fc.AUDIT_M1_KNOTS), 5_000)
         self.assertEqual(fc.kinked_funding_rate_bps(-500), 300)
 
     def test_monotone_non_decreasing(self):
@@ -43,6 +43,17 @@ class TestKinkedFundingRate(unittest.TestCase):
         self.assertEqual(fc.kinked_funding_rate_bps(9_000, k), 750)
         self.assertEqual(fc.kinked_funding_rate_bps(10_000, k), 1_200)
         self.assertEqual(fc.kinked_funding_rate_bps(15_000, k), 1_200)
+
+    def test_default_is_decided_capped_curve(self):
+        # Regression (DECISIONS 21-22/25): the default used to be
+        # the audit's rejected 30-50% segment, so a caller who
+        # wired the obvious call would ship the rejected fee.
+        self.assertEqual(fc.kinked_funding_rate_bps(10_000), 1_200)
+        self.assertEqual(fc.kinked_funding_rate_bps(99_999), 1_200)
+        self.assertFalse(fc.mint_paused_at_funding_cap(10_000))
+        self.assertTrue(fc.mint_paused_at_funding_cap(10_001))
+        with self.assertRaises(ValueError):
+            fc.kinked_funding_rate_bps(True)
 
     def test_invalid_knots_rejected(self):
         with self.assertRaises(ValueError):

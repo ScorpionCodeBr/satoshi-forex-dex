@@ -385,12 +385,16 @@ class CapLadder:
         return state["clean_since"] + CLEAN_PERIOD_SECONDS
 
     def check_mint(self, currency, current_supply_usd_cents,
-                   mint_usd_cents):
+                   mint_usd_cents, fund_usd_cents=None):
         """Pure check, journals nothing: True iff current
-        supply + mint fits under the currency's current cap.
-        Both amounts are USD-equivalent cents supplied by the
-        caller; no price conversion is invented here."""
-        cap = self.cap_usd_cents(currency)
+        supply + mint fits under the currency's effective cap
+        (effective_cap_usd_cents: tier, fund-gated past the
+        tier-0 bootstrap cap, DECISIONS.md section 24). All
+        amounts are USD-equivalent cents supplied by the
+        caller; no price conversion is invented here. Above
+        tier 0 the fund figure is required -- omitting it
+        raises instead of silently judging the tier alone."""
+        self.cap_usd_cents(currency)  # currency must exist
         if not _is_int(current_supply_usd_cents) \
                 or current_supply_usd_cents < 0:
             raise CapLadderError(
@@ -401,17 +405,60 @@ class CapLadder:
                 "mint_usd_cents is not a positive integer")
         if self._require_currency(currency)["scaling_paused"]:
             return False  # SOL-12.3: no mint while draw-paused
+        cap = self.effective_cap_usd_cents(currency,
+                                           fund_usd_cents)
         return current_supply_usd_cents + mint_usd_cents <= cap
 
     def dynamic_cap_usd_cents(self, currency, fund_usd_cents):
-        """SOL-03 conditioned cap min(tier, fund/2.5%). Not
-        applied inside check_mint: a zero fund at genesis
-        would forbid the first mint that funds it; promotion
-        is gated instead (divergence recorded)."""
+        """Raw SOL-03 conditioned cap min(tier, fund/2.5%).
+        Not the mint cap by itself: a zero fund at genesis
+        would forbid the first mint that funds it, and
+        DECISIONS.md section 21 already prices sub-2.5%
+        coverage with the 1.5x class. effective_cap_usd_cents
+        applies it with the tier-0 bootstrap floor."""
         if not _is_int(fund_usd_cents) or fund_usd_cents < 0:
             raise CapLadderError("fund_usd_cents malformed")
         return min(self.cap_usd_cents(currency),
                    fund_usd_cents * 10_000 // FUND_GATE_BPS)
+
+    def effective_cap_usd_cents(self, currency,
+                                fund_usd_cents=None):
+        """The cap check_mint enforces (DECISIONS.md 24):
+        min(tier cap, max(tier-0 cap, fund/2.5%)).
+
+        At tier 0 this is the tier cap whatever the fund is,
+        so genesis is never deadlocked and no fund figure is
+        needed. Above tier 0, growth past the bootstrap cap
+        is fund-gated: promotion alone unlocks nothing (a
+        promotion earned at 2.5% of US$ 100,000 used to let
+        supply jump to US$ 1,000,000 at 0.25% coverage), and
+        a missing or malformed fund figure raises -- fail
+        closed, never the tier alone. A fund that later
+        shrinks (BTC crash, draw) blocks new mint above the
+        shrunken cap; it forces no burn or settlement here
+        (supply shrink is DECISIONS.md section 25). The fund
+        figure is a caller-supplied USD-equivalent like the
+        supply figure: deriving it from the insurance ledger
+        and an attested round is the composed caller's job,
+        and until that caller passes it, composed mint above
+        tier 0 refuses loudly instead of bypassing the gate.
+        """
+        tier_cap = self.cap_usd_cents(currency)
+        if fund_usd_cents is not None and (
+                not _is_int(fund_usd_cents)
+                or fund_usd_cents < 0):
+            raise CapLadderError("fund_usd_cents malformed")
+        if self.tier(currency) == 0:
+            return tier_cap
+        if fund_usd_cents is None:
+            raise CapLadderError(
+                f"{currency} is above tier 0, so the mint cap "
+                "is fund-gated (DECISIONS.md section 24) and "
+                "fund_usd_cents is required; refusing rather "
+                "than judging the tier alone")
+        return min(tier_cap,
+                   max(CAP_TIERS_USD_CENTS[0],
+                       fund_usd_cents * 10_000 // FUND_GATE_BPS))
 
     # -- application (shared by live path and replay) ------------------
 

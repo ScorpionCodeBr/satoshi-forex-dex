@@ -159,9 +159,9 @@ def check_state_invariants(r, ladder, where):
         # in every state (paused included: the pause is on
         # scaling, and the cap still binds minting).
         r.check("state_mint_boundary",
-                ladder.check_mint(currency, 0, cap) == (not paused)
-                and not ladder.check_mint(currency, 0, cap + 1)
-                and not ladder.check_mint(currency, cap, 1),
+                ladder.check_mint(currency, 0, cap, fund_usd_cents=cap // 40) == (not paused)
+                and not ladder.check_mint(currency, 0, cap + 1, fund_usd_cents=cap // 40)
+                and not ladder.check_mint(currency, cap, 1, fund_usd_cents=cap // 40),
                 f"{where} {currency} cap={cap}")
 
 
@@ -578,7 +578,7 @@ def check_mint_grid(r, reduced):
         before = snapshot(ladder)
         for supply in supplies:
             for mint in mints:
-                got = ladder.check_mint("USD", supply, mint)
+                got = ladder.check_mint("USD", supply, mint, fund_usd_cents=cap // 40)  # full tier needs 2.5% fund (DECISIONS 24)
                 r.check("check_mint_never_above_cap",
                         got == (supply + mint <= cap),
                         f"tier={tier} supply={supply} mint={mint} "
