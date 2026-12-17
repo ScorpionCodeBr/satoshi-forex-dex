@@ -502,14 +502,15 @@ acumulado de shortfall do fundo por trás do
 pelo `composed.py` via `_report`: drawn + uncovered ==
 a soma de todos os shortfalls de `draw()` por moeda,
 sendo o total não coberto o valor registrado do
-haircut pro-rata sem alocação por holder calculada, e
-a estabilidade não paga o acumulado de payable menos
-pago nas liquidações de redeem -- um candidato a
-shortfall que não dispara saque nenhum e nunca é
-sacado automaticamente; nenhuma transição, claim,
-saque ou trava os usa, e nenhuma autorização,
-distribuição de haircut, cadência ou política é
-inventada ou implicada). Quanto do LP outstanding do
+haircut pro-rata (cuja alocação por holder agora está
+decidida e é calculada só como reporting, DECISIONS.md
+seção 18, abaixo), e a estabilidade não paga o
+acumulado de payable menos pago nas liquidações de
+redeem -- um candidato a shortfall que não dispara
+saque nenhum e nunca é sacado automaticamente; nenhuma
+transição, claim, saque ou trava os usa, e nenhuma
+autorização, cadência ou política é inventada ou
+implicada). Quanto do LP outstanding do
 pool é reivindicável por holders conhecidos agora
 também é público só como reporting (`lp_claimable_total`
 do `amm.py`, somado sobre todo holder conhecido,
@@ -634,6 +635,48 @@ a seção 13; o fluxo que nunca usou a pool é pago aos
 detentores da pool pela divisão da seção 8 como
 decidida, com sua objeção registrada -- a seção 13
 atribui, não re-decide).
+A alocação do haircut por holder agora também está
+decidida (DECISIONS.md seção 18, conselho interno
+2026-12-16, 3-0 na regra, desempate por hash sobre
+lexicográfico 2-1 com o dissenso da cadeira de
+implementação registrado: os sats não cobertos de um
+saque alocados por maior resto com soma exata sobre o
+snapshot de holders do momento do evento -- pisos
+`U * b_i // S`, o resíduo abaixo do número de holders
+um sat para cada maior resto exato, desempate por maior
+saldo e depois SHA256 crescente de
+`f"{draw_seq}\0{holder_id}"` -- de modo que as
+alocações somam exatamente U com cada holder a menos
+de 1 sat do exato, sem mínimo nem isenção para holders
+pequenos; o piso sozinho deixaria o resíduo sem
+alocação (500 sats sobre 100.000 holders tem piso 0
+alocado, e dividir escapa -- a 0,01 sat/centavo os
+1.000 sats exatos de um holder de 100.000 centavos
+viram piso 0 divididos em 10.000 x 10 centavos) e o
+teto superalocaria 200x nesse exemplo, regressivo na
+poeira. O snapshot é o saldo no evento de
+shortfall/saque somando exatamente o supply daquele
+saque, nunca reescalado -- um snapshot posterior vende
+a perda a compradores desinformados e recompensa sair
+primeiro -- e o valor é o descoberto explícito daquele
+saque, nunca acima do total não coberto acumulado da
+moeda, para haircuts passados nunca serem
+retro-atribuídos. Só reporting: nenhum saldo se move,
+nenhum lançamento no journal, nenhum débito (holders
+têm centavos, não sats; imposição, se um dia existir,
+via escala de resgate, nunca contada em dobro),
+calculado por `allocate_haircut_sats` /
+`haircut_allocation_sats` do `insurance.py`, espelhado
+pelo `composed.py`, medição no `simulate.py`. Limites
+honestos: o protótipo não pode impor nem comprometer
+por hash o snapshot do momento do evento, e um
+snapshot forjado redistribui o haircut inteiro -- por
+isso nunca debitar sobre ele; o carry-forward
+fracionário está adiado (precisa de estado no journal);
+reabertura na revisão gate-2 da seção 8 ou antes se
+débito/imposição for desenhado, existir registro
+autenticado ou o carry fracionário for necessário. Quem
+autoriza um `draw` / `draw_in_kind` continua aberto).
 A política de conversão/contagem em espécie agora está
 decidida (DECISIONS.md seção 12, conselho interno
 2026-12-16: centavos em espécie contam ZERO para

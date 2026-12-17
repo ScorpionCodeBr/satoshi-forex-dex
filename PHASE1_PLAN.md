@@ -2869,6 +2869,53 @@ sats). The payout math is scale-invariant (verified in
   judging journaling nothing, below-threshold claims
   still applying) pass, the full prototype suite passes
   (687 tests), and `simulate.py` exits 0.
+- Phase 2 per-holder haircut allocation decided and
+  implemented (2026-12-16, while WP6 on-chain rolls wait
+  for the 2026-12-22 maturity): the council decided
+  (DECISIONS.md section 18, 3-0 on the rule, tie-break
+  hash over lexicographic 2-1 with the implementation
+  seat's dissent recorded) that one draw's uncovered
+  sats are allocated pro-rata largest-remainder
+  exact-sum over the event-time holder snapshot: floors
+  `U * b_i // S`, the residual (under the holder count)
+  one sat each to the largest exact remainders, ties by
+  larger balance then ascending SHA256 of
+  `f"{draw_seq}\0{holder_id}"`, every holder within
+  < 1 sat of exact, no minimum/exemption for tiny
+  holders. Measured: U = 500 over 100,000 holders of
+  1,000 cents floors to 0 allocated and ceilings to
+  100,000 (200x), largest-remainder exactly 500; at
+  0.01 sat/cent a 100,000-cent holder's exact 1,000 sats
+  floors to 0 split 10,000 x 10 cents, so floor-only is
+  escaped by splitting. The snapshot sums exactly to
+  the supply as at that draw (never rescaled; a later
+  snapshot trades the loss to uninformed buyers and
+  rewards exiting first) and the amount is that one
+  draw's explicit uncovered sats, never above the
+  currency's cumulative uncovered total. Reporting
+  only -- no balance moves, no journal entry, no debit
+  (holders hold cents, not sats; enforcement if ever
+  via redemption scaling, never double-counted) --
+  implemented as `insurance.allocate_haircut_sats` /
+  `InsuranceKeeper.haircut_allocation_sats`, mirrored
+  by `composed.py` via `_report`, measurement in
+  `simulate.py`. Honest limits: the prototype cannot
+  enforce or hash-commit the event-time snapshot and a
+  forged snapshot redistributes the whole haircut, so
+  the figure is never debited on; fractional
+  carry-forward deferred (needs journaled state); who
+  authorizes `draw`/`draw_in_kind` remains open;
+  reopening at the section 8 gate-2 review (US$ 250k
+  TVL / six months) or earlier if debit/enforcement is
+  designed, an authenticated registry exists, or
+  fractional carry is needed. Remaining: WP6 on-chain
+  rolls at the 2026-12-22 maturity. 12 new tests
+  (hand-literal base vector and tie-breaks, hash winner
+  flipping with `draw_seq`, insertion-order
+  independence, exact-sum/within-1-sat invariants,
+  validation-refusal matrix, journal unchanged,
+  composed mirror) pass, the full prototype suite
+  passes (699 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

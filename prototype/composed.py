@@ -2126,9 +2126,27 @@ class ComposedKeeper:
     def uncovered_sats(self, currency):
         """Cumulative uncovered part of draw() shortfalls
         for the currency, the recorded pro-rata haircut
-        amount (insurance.py). Reporting only."""
+        amount (insurance.py). Reporting only; the
+        per-holder allocation of one draw's amount is
+        haircut_allocation_sats below (section 18)."""
         return self._report(
             self._insurance.uncovered_sats, currency)
+
+    def haircut_allocation_sats(self, currency, uncovered_sats,
+                                holder_balances_cents,
+                                supply_at_draw_cents, draw_seq):
+        """Per-holder pro-rata allocation of one draw's
+        uncovered sats (insurance.py, DECISIONS.md
+        section 18): largest-remainder exact-sum over
+        the event-time holder snapshot. Reporting only:
+        mutates and journals nothing, debits nobody. A
+        malformed snapshot, an amount over the currency's
+        cumulative uncovered total, or an unknown
+        currency raises ComposedError."""
+        return self._report(
+            self._insurance.haircut_allocation_sats, currency,
+            uncovered_sats, holder_balances_cents,
+            supply_at_draw_cents, draw_seq)
 
     def stability_unpaid_sats(self, currency):
         """Cumulative stability unpaid at redeem

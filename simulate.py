@@ -2533,3 +2533,92 @@ if __name__ == "__main__":
           "at 100,000 sats / 5,000 quote cents or 30 days "
           "(365-day unallocated-LP reminder); no "
           "enforcement gate.")
+
+    # ================================================================
+    # Per-holder haircut allocation (DECISIONS.md section 18,
+    # council 2026-12-16, 3-0; tie-break hash over
+    # lexicographic 2-1). One draw's uncovered sats allocated
+    # pro-rata over the event-time holder snapshot,
+    # reporting only. Measured: floor leaves a residual of
+    # up to holder_count - 1 sats unallocated and splitting
+    # escapes it; ceiling over-allocates by up to
+    # holder_count - 1, regressive on dust; largest-remainder
+    # sums exactly with every holder within < 1 sat of exact.
+    # All figures are exact from those inputs; the asserts
+    # are hand-computed literals.
+    # ================================================================
+    print("\n== Per-holder haircut allocation "
+          "(DECISIONS.md section 18) ==")
+    # 100,000 holders of 1,000 cents, supply 100,000,000,
+    # uncovered 500 sats: exact share 0.005 sats each.
+    hc_holders = 100_000
+    hc_balance = 1_000
+    hc_supply = hc_holders * hc_balance
+    hc_uncovered = 500
+    hc_floor_total = sum(
+        hc_uncovered * hc_balance // hc_supply
+        for _ in range(hc_holders))
+    hc_ceiling_total = sum(
+        -(-hc_uncovered * hc_balance // hc_supply)
+        for _ in range(hc_holders))
+    # Largest-remainder: floors are all 0, residual is the
+    # whole 500, so 500 holders get 1 sat and 99,500 get 0.
+    hc_residual = hc_uncovered - hc_floor_total
+    hc_lr_total = hc_floor_total + hc_residual
+    print(f"  U=500 sats over {hc_holders:,} holders of "
+          f"{hc_balance:,} cents (supply {hc_supply:,}): "
+          f"floor allocates {hc_floor_total}, ceiling "
+          f"allocates {hc_ceiling_total:,} "
+          f"({hc_ceiling_total // hc_uncovered}x), "
+          f"largest-remainder allocates {hc_lr_total} "
+          f"exactly (residual {hc_residual} < "
+          f"{hc_holders:,} holders)")
+    assert hc_supply == 100_000_000
+    assert (hc_floor_total, hc_ceiling_total,
+            hc_lr_total) == (0, 100_000, 500)
+    assert hc_ceiling_total // hc_uncovered == 200
+    # Base vector: U = 100,003, supply 100,000,000. Exact
+    # shares: whale 50,001.5, mid 30,000.9, small
+    # 20,000.499997, tiny 0.100003. Floors sum to 100,001;
+    # the 2 residual sats go to the largest remainders
+    # (mid, then whale just ahead of small).
+    hc_snapshot = {"whale": 50_000_000, "mid": 30_000_000,
+                   "small": 19_999_900, "tiny": 100}
+    hc_base_uncovered = 100_003
+    hc_floors = {h: hc_base_uncovered * b // hc_supply
+                 for h, b in hc_snapshot.items()}
+    hc_remainders = {h: hc_base_uncovered * b % hc_supply
+                     for h, b in hc_snapshot.items()}
+    hc_base_residual = hc_base_uncovered - sum(
+        hc_floors.values())
+    print(f"  base vector U=100,003: floors {hc_floors} "
+          f"sum {sum(hc_floors.values()):,}, residual "
+          f"{hc_base_residual} to largest remainders "
+          f"{hc_remainders} -> whale 50,002 / mid 30,001 / "
+          f"small 20,000 / tiny 0")
+    assert hc_floors == {"whale": 50_001, "mid": 30_000,
+                         "small": 20_000, "tiny": 0}
+    assert hc_remainders == {"whale": 50_000_000,
+                             "mid": 90_000_000,
+                             "small": 49_999_700,
+                             "tiny": 10_000_300}
+    assert hc_base_residual == 2
+    assert 50_002 + 30_001 + 20_000 + 0 == hc_base_uncovered
+    # Sybil floor escape at a haircut rate of 0.01 sat/cent
+    # (1 sat per 100 cents): one 100,000-cent holder's exact
+    # share is 1,000 sats; split into 10,000 holders of 10
+    # cents, each exact share is 0.1 sat and floors to 0.
+    hc_whole_exact = 100_000 // 100
+    hc_split_floor_total = 10_000 * (10 // 100)
+    print(f"  Sybil floor escape at 0.01 sat/cent: one "
+          f"100,000-cent holder exact {hc_whole_exact:,} "
+          f"sats; split 10,000 x 10 cents, each exact 0.1 "
+          f"sat, floor total {hc_split_floor_total} -- "
+          f"floor-only allocation is escaped by splitting, "
+          f"largest-remainder is not (exact sum)")
+    assert (hc_whole_exact, hc_split_floor_total) == (1_000, 0)
+    print("  Decided (section 18): largest-remainder "
+          "exact-sum over the event-time snapshot, ties by "
+          "larger balance then draw_seq-seeded hash, "
+          "reporting only -- no debit, no journal entry; "
+          "draw authorization still open.")

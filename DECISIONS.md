@@ -2193,3 +2193,172 @@ this is authorization/cadence policy, no new transition
 amounts still fail replay. DECISIONS_PENDING and
 PHASE1_PLAN EN+PT synced. Emulation only: no token, no
 deployment, no real funds.
+
+## 18. Per-holder haircut allocation: largest-remainder
+exact-sum over the event-time snapshot, reporting only
+
+Decided 2026-12-16 by the internal council (risk,
+economics, implementation seats) under the delegated
+technical decision method of the same day. The question
+the insurance headers left open: `draw()` records only
+the uncovered total -- how is one draw's uncovered
+(haircut) sats allocated per holder? **Carried 3-0** on
+the allocation rule, snapshot and reporting-only status;
+the tie-break seed carried **2-1** (implementation seat
+dissenting, recorded below). Reversible by a later
+council with measurement, at the reopening gate below.
+
+**Decision.**
+
+1. **Largest-remainder exact-sum allocation.** Each
+   holder's floor is `U * b_i // S` (U the draw's
+   uncovered sats, b_i the holder's snapshot balance in
+   cents, S the supply at the draw); the residual
+   `R = U - sum(floors)`, always `0 <= R < N`, goes one
+   sat each to the largest exact remainders
+   `U * b_i mod S` (common denominator, exact integers).
+   The allocations sum to exactly U and every holder is
+   within < 1 sat of the exact pro-rata share. No
+   minimum and no exemption for tiny holders: a cliff
+   would invite splitting to stay under it.
+2. **Tie-break:** remainder descending, then larger
+   snapshot balance, then ascending SHA256 hex of
+   `f"{draw_seq}\0{holder_id}"`. Deterministic and
+   insertion-order independent; the draw-seeded hash
+   means no holder class is systematically favored
+   across draws.
+3. **Snapshot at the shortfall/draw event** (event time,
+   not computation time), summing exactly to the supply
+   as at that draw -- caller-supplied, because supply may
+   have moved since, and never rescaled. A later snapshot
+   would trade the loss to uninformed buyers and reward
+   exiting first: if half the supply exits, the remainers
+   bear double the rate. Production must hash-commit the
+   snapshot at the draw; the prototype cannot enforce
+   that (honest limits).
+4. **Reporting only.** No balance moves, no journal
+   entry, no debit: holders hold cents, not sats, so
+   enforcement, if it ever exists, is redemption scaling,
+   never a debit on this figure and never double-counted
+   with it. A forged snapshot redistributes the whole
+   haircut, which is exactly why this figure must never
+   be debited on.
+5. **Validation refuses whole**, mutating and journaling
+   nothing: the snapshot a dict; keys non-empty,
+   non-whitespace strings recorded exactly as given
+   (None refused); values strict ints (bool refused)
+   > 0 (zero refused -- a zero-balance holder is not in
+   the snapshot); empty snapshot refused when U > 0; the
+   sum must equal the supply at draw exactly. The amount
+   is the one draw's explicit uncovered sats, validated
+   `0 <= amount <= cumulative uncovered_sats(currency)`:
+   allocating the cumulative total against one snapshot
+   would retro-assign past haircuts to that snapshot's
+   holders. `draw_seq` is a strict int >= 0. U = 0 with a
+   valid snapshot returns all zeros; U = 0, empty
+   snapshot and supply 0 returns {}.
+
+**Measurement.** Reproduced in `simulate.py` with
+hand-literal asserts. U = 500 sats over 100,000 holders
+of 1,000 cents each (supply 100,000,000, exact share
+0.005 sats each): floor allocates 0, ceiling allocates
+100,000 (200x), largest-remainder allocates exactly 500.
+Base vector U = 100,003 over whale 50,000,000 / mid
+30,000,000 / small 19,999,900 / tiny 100 cents: exact
+shares 50,001.5 / 30,000.9 / 20,000.499997 / 0.100003,
+floors sum to 100,001, the 2 residual sats go to mid
+and whale (remainders 90,000,000 and 50,000,000, small
+just behind at 49,999,700), giving 50,002 / 30,001 /
+20,000 / 0. Sybil floor escape at a haircut rate of
+0.01 sat/cent: one 100,000-cent holder's exact share is
+1,000 sats; split into 10,000 holders of 10 cents, each
+exact share is 0.1 sat and floors to 0 -- floor-only
+allocation is escaped entirely by splitting.
+
+**Votes.** 3-0 on the rule; tie-break 2-1.
+
+- **Risk.** The event-time snapshot and reporting-only
+  status are the security core: the loss belongs to who
+  held at the shortfall, not to whoever is slowest to
+  exit afterwards, and a figure computed from an
+  unverifiable snapshot must never move value. Exact-sum
+  removes both the unallocated-residual leak and the
+  ceiling's invented sats.
+- **Economics.** Largest-remainder is the only candidate
+  that is exact in aggregate and within < 1 sat per
+  holder, with no cliff to game and no dust exemption to
+  split into. The fractional carry-forward memo (banking
+  sub-sat remainders across draws) is **deferred**: it
+  needs journaled state, and is recorded as a reopening
+  item, not implemented.
+- **Implementation.** A pure function plus a keeper bound
+  check is the smallest correct mechanism: no journal
+  field, no replay change, exact integer remainders.
+  **Dissent on the tie-break seed:** lexicographic holder
+  id would be more auditable -- anyone can verify the
+  order by eye, no hash recomputation -- and the
+  systematic-favoritism cost is bounded at < 1 sat per
+  tied holder per draw. The majority held that a fixed
+  order favors the same ids at every draw forever, while
+  the seeded hash rotates the residual sat and stays
+  fully deterministic and recomputable.
+
+**Rejected.**
+
+- **Floor plus unallocated residual.** Leaves up to
+  N - 1 sats unallocated -- the whole haircut on the
+  measured example (500 sats over 100,000 holders floors
+  to 0 allocated) -- and splitting escapes it entirely
+  (the Sybil example above). The shortfall would be
+  recorded but assigned to nobody.
+- **Ceiling.** Over-allocates by up to N - 1 sats --
+  200x the haircut on the measured example -- inventing
+  sats nobody lost, regressive on dust holders whose
+  exact share is a fraction of a sat.
+- **Computation-time snapshot.** Trades the loss to
+  uninformed buyers and creates a bank-run incentive to
+  exit before the snapshot; remainers bear a multiple of
+  the event-time rate.
+- **Tiny-holder minimum/exemption.** A cliff: splitting
+  under it escapes, and holders just above it bear more
+  than pro-rata.
+
+**Risks and honest limits.** The prototype cannot
+enforce the event-time snapshot or its hash commitment:
+the snapshot is a caller assertion, and a forged one
+redistributes the whole allocation -- hence reporting
+only, never a debit. Holder balances are not modelled
+in the keeper; only the uncovered total is recorded.
+Who authorizes a `draw` / `draw_in_kind` and what event
+proves a shortfall remain open governance questions;
+this section allocates a recorded draw's uncovered
+amount, it does not authorize the draw.
+
+**Reopening gate.** The section 8 gate-2 review
+(US$ 250k TVL / six months), or earlier if a
+debit/enforcement mechanism is designed, an
+authenticated holder registry exists, or fractional
+carry-forward is needed.
+
+**Implemented with the decision.**
+`prototype/insurance.py` (`allocate_haircut_sats`, the
+pure largest-remainder allocation with the validation
+above, and `InsuranceKeeper.haircut_allocation_sats`
+bounding the amount by the currency's cumulative
+uncovered total; header honest-limits and
+`uncovered_sats` docstring updated -- allocation now
+computed reporting-only, draw authorization still open),
+`prototype/composed.py` (mirror via `_report`,
+`ComposedError` on bad input), the measurement in
+`simulate.py` with hand-literal asserts, and
+hand-computed tests (`prototype/tests/
+test_haircut_allocation.py`: base-vector and tie-break
+literals, hash winner flipping with `draw_seq`,
+insertion-order independence, exact-sum / within-1-sat
+Fraction invariants, U = 0 and empty cases, the full
+validation-refusal matrix, snapshot unmutated, journal
+unchanged, composed mirror). Journal shapes are
+unchanged -- this is reporting, no new transition -- so
+legacy journals load exactly as before. DECISIONS_PENDING
+and PHASE1_PLAN EN+PT synced. Emulation only: no token,
+no deployment, no real funds.

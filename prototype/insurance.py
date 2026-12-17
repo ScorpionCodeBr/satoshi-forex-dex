@@ -407,8 +407,15 @@
 #   candidate, never automatically drawn), so the fund's
 #   shortfall history is externally auditable the same
 #   way; no transition, claim, draw or gate uses them,
-#   and no authorization, haircut distribution, cadence
-#   or policy is invented or implied.
+#   and no authorization, cadence or policy is invented
+#   or implied. The per-holder pro-rata allocation of
+#   one draw's uncovered amount is decided (DECISIONS.md
+#   section 18) and computed reporting-only by
+#   haircut_allocation_sats / allocate_haircut_sats
+#   below: largest-remainder exact-sum over the
+#   event-time holder snapshot, ties by larger balance
+#   then a draw_seq-seeded hash, mutating and journaling
+#   nothing and debiting nobody.
 #
 # Pre-checks run BEFORE accruing or booking, mirroring
 # engine.py/autoroll.py, so a caller error leaves keeper
@@ -456,9 +463,14 @@
 # input; HP liquidity is not modelled), who authorizes a
 # draw and what event proves a shortfall are open governance
 # questions (draw() records the act, it invents no
-# authorization), and holder balances are not modelled, so
-# the per-holder pro-rata haircut allocation is not computed
-# -- only the uncovered total. The in-kind ledger can be
+# authorization), and holder balances are not modelled
+# here, so the per-holder pro-rata haircut allocation
+# (section 18) is computed reporting-only from a
+# caller-supplied event-time snapshot the prototype cannot
+# verify or hash-commit -- a forged snapshot would
+# redistribute the whole haircut, so the figure is never
+# debited on; only the uncovered total is recorded. The
+# in-kind ledger can be
 #   credited and drawn in the same currency only: by
 #   section 12 there is no conversion to sats and it
 #   counts zero toward coverage/target, so in-kind cents
@@ -751,6 +763,123 @@ def stability_fee_sats(collateral_sats_per_side, rate_bps,
     """Floor stability fee for one accrual interval (header)."""
     return (collateral_sats_per_side * rate_bps * elapsed_seconds
             // (10_000 * SECONDS_PER_YEAR))
+
+
+def allocate_haircut_sats(uncovered_sats, holder_balances_cents,
+                          supply_at_draw_cents, draw_seq):
+    """Per-holder pro-rata allocation of one draw's uncovered
+    (haircut) sats (DECISIONS.md section 18). Reporting only:
+    no balance moves, nothing is journaled, nobody is debited
+    -- holders hold cents, not sats, so any future enforcement
+    would be redemption scaling, never a debit on this figure
+    (and never double-counted with it).
+
+    Largest-remainder exact-sum allocation: each holder's
+    floor is uncovered * balance // supply, and the residual
+    (0 <= residual < holder count) goes one sat each to the
+    largest exact remainders (uncovered * balance mod supply,
+    common denominator), so the allocations sum to exactly
+    uncovered_sats and every holder is within < 1 sat of the
+    exact pro-rata share. Floor alone would leave the residual
+    unallocated (500 sats over 100,000 holders floors to 0
+    allocated, and splitting escapes it); ceiling would
+    over-allocate by up to holder_count - 1 (200x on that
+    example), regressive on dust. No minimum and no exemption
+    for tiny holders (a cliff would invite splitting).
+
+    Ties break by larger snapshot balance, then by ascending
+    SHA256 hex of f"{draw_seq}\\0{holder_id}" -- deterministic
+    and insertion-order independent, so no holder class is
+    systematically favored across draws.
+
+    holder_balances_cents is the snapshot of balances at the
+    shortfall/draw event (event time, not computation time:
+    a later snapshot would trade the loss to uninformed buyers
+    and reward exiting first), and supply_at_draw_cents is the
+    supply as at that draw, caller-supplied because supply may
+    have moved since; the snapshot must sum to it exactly and
+    is never rescaled. Production must hash-commit the
+    snapshot at the draw; this prototype cannot enforce that,
+    and a forged snapshot redistributes the whole haircut --
+    which is exactly why this figure must never be debited on.
+    uncovered_sats is this one draw's uncovered amount, never
+    the cumulative total (allocating cumulative against one
+    snapshot would retro-assign past haircuts to today's
+    holders); the keeper method enforces that bound.
+
+    Malformed input refuses whole, mutating nothing: amounts
+    and draw_seq strict ints (bool refused), uncovered >= 0,
+    supply >= 0, draw_seq >= 0; the snapshot a dict whose keys
+    are non-empty, non-whitespace strings recorded exactly as
+    given (None refused) and whose values are strict ints
+    > 0 (zero refused -- a zero-balance holder is not in the
+    snapshot); an empty snapshot refused when uncovered > 0.
+    Uncovered 0 with a valid snapshot returns all zeros;
+    uncovered 0, empty snapshot and supply 0 returns {}.
+    Returns a fresh dict sorted by holder id; the caller's
+    snapshot is never mutated."""
+    if not _is_int(uncovered_sats) or uncovered_sats < 0:
+        raise InsuranceError(
+            "uncovered_sats is not a non-negative integer; "
+            "refusing the haircut allocation whole")
+    if not _is_int(supply_at_draw_cents) \
+            or supply_at_draw_cents < 0:
+        raise InsuranceError(
+            "supply_at_draw_cents is not a non-negative "
+            "integer; refusing the haircut allocation whole")
+    if not _is_int(draw_seq) or draw_seq < 0:
+        raise InsuranceError(
+            "draw_seq is not a non-negative integer; "
+            "refusing the haircut allocation whole")
+    if not isinstance(holder_balances_cents, dict):
+        raise InsuranceError(
+            "holder_balances_cents is not a dict snapshot; "
+            "refusing the haircut allocation whole")
+    for holder_id, balance in holder_balances_cents.items():
+        if not isinstance(holder_id, str) \
+                or not holder_id.strip():
+            raise InsuranceError(
+                f"holder id {holder_id!r} is not a non-empty, "
+                "non-whitespace string; refusing the haircut "
+                "allocation whole")
+        if not _is_int(balance) or balance <= 0:
+            raise InsuranceError(
+                f"snapshot balance for {holder_id!r} is not "
+                "a positive integer; refusing the haircut "
+                "allocation whole")
+    if not holder_balances_cents and uncovered_sats > 0:
+        raise InsuranceError(
+            "empty holder snapshot with uncovered sats > 0; "
+            "refusing the haircut allocation whole")
+    if sum(holder_balances_cents.values()) \
+            != supply_at_draw_cents:
+        raise InsuranceError(
+            "holder snapshot does not sum to "
+            "supply_at_draw_cents exactly; refusing the "
+            "haircut allocation whole, never rescaling")
+    if uncovered_sats == 0:
+        return {holder_id: 0 for holder_id
+                in sorted(holder_balances_cents)}
+    supply = supply_at_draw_cents
+    allocation = {}
+    remainders = {}
+    for holder_id, balance in holder_balances_cents.items():
+        exact_numerator = uncovered_sats * balance
+        allocation[holder_id] = exact_numerator // supply
+        remainders[holder_id] = exact_numerator % supply
+    residual = uncovered_sats - sum(allocation.values())
+    ranked = sorted(
+        holder_balances_cents,
+        key=lambda holder_id: (
+            -remainders[holder_id],
+            -holder_balances_cents[holder_id],
+            hashlib.sha256(
+                f"{draw_seq}\0{holder_id}".encode()
+            ).hexdigest()))
+    for holder_id in ranked[:residual]:
+        allocation[holder_id] += 1
+    return {holder_id: allocation[holder_id]
+            for holder_id in sorted(allocation)}
 
 
 class InsuranceKeeper:
@@ -1138,13 +1267,45 @@ class InsuranceKeeper:
         recorded pro-rata haircut amount for that
         currency's holders. Reporting only: drawn_sats +
         uncovered_sats == the sum of all draw()
-        shortfalls for the currency (header), and only
-        the total is recorded -- the per-holder pro-rata
-        allocation is not computed. No transition, claim,
-        draw or gate uses this accessor, and no haircut
-        distribution, authorization, cadence or policy is
-        invented or implied."""
+        shortfalls for the currency (header); only the
+        total is recorded here -- the per-holder pro-rata
+        allocation of one draw's uncovered amount is
+        haircut_allocation_sats below (section 18),
+        reporting only. No transition, claim, draw or
+        gate uses this accessor, and no authorization,
+        cadence or policy is invented or implied."""
         return self._require_currency(currency)["uncovered_sats"]
+
+    def haircut_allocation_sats(self, currency, uncovered_sats,
+                                holder_balances_cents,
+                                supply_at_draw_cents, draw_seq):
+        """Per-holder pro-rata allocation of one draw's
+        uncovered sats for the currency (DECISIONS.md
+        section 18; allocate_haircut_sats above for the
+        rule, snapshot and validation). Reporting only:
+        mutates and journals nothing, debits nobody.
+        uncovered_sats is that one draw's explicit amount
+        and must not exceed this currency's cumulative
+        uncovered total -- allocating the cumulative
+        figure against one snapshot would retro-assign
+        past haircuts to the snapshot's holders. An
+        unknown currency, a malformed or over-cumulative
+        amount, or a malformed snapshot refuses whole."""
+        balances = self._require_currency(currency)
+        if not _is_int(uncovered_sats) or uncovered_sats < 0:
+            raise InsuranceError(
+                "uncovered_sats is not a non-negative "
+                "integer; refusing the haircut allocation "
+                "whole")
+        if uncovered_sats > balances["uncovered_sats"]:
+            raise InsuranceError(
+                f"uncovered_sats {uncovered_sats} exceeds "
+                f"the {currency} cumulative uncovered total "
+                f"{balances['uncovered_sats']}; refusing the "
+                "haircut allocation whole")
+        return allocate_haircut_sats(
+            uncovered_sats, holder_balances_cents,
+            supply_at_draw_cents, draw_seq)
 
     def stability_unpaid_sats(self, currency):
         """Cumulative stability unpaid at redeem

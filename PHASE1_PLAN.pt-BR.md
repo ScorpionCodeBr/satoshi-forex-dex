@@ -3198,6 +3198,56 @@ escala (verificado no `simulate.py`); só os valores mudam.
   nada, claims abaixo do limiar ainda aplicando) passam,
   a suíte completa do protótipo passa (687 testes) e o
   `simulate.py` sai com 0.
+- Fase 2 alocação do haircut por holder decidida e
+  implementada (2026-12-16, enquanto as rolagens
+  on-chain do WP6 aguardam o vencimento de 2026-12-22):
+  o conselho decidiu (DECISIONS.md seção 18, 3-0 na
+  regra, desempate por hash sobre lexicográfico 2-1 com
+  o dissenso da cadeira de implementação registrado)
+  que os sats não cobertos de um saque são alocados
+  pro-rata por maior resto com soma exata sobre o
+  snapshot de holders do momento do evento: pisos
+  `U * b_i // S`, o resíduo (abaixo do número de
+  holders) um sat para cada maior resto exato, desempate
+  por maior saldo e depois SHA256 crescente de
+  `f"{draw_seq}\0{holder_id}"`, cada holder a menos de
+  1 sat do exato, sem mínimo/isenção para holders
+  pequenos. Medido: U = 500 sobre 100.000 holders de
+  1.000 centavos tem piso 0 alocado e teto 100.000
+  (200x), maior resto exatamente 500; a 0,01 sat/centavo
+  os 1.000 sats exatos de um holder de 100.000 centavos
+  viram piso 0 divididos em 10.000 x 10 centavos, então
+  só o piso é escapado dividindo. O snapshot soma
+  exatamente o supply daquele saque (nunca reescalado;
+  um snapshot posterior vende a perda a compradores
+  desinformados e recompensa sair primeiro) e o valor é
+  o descoberto explícito daquele saque, nunca acima do
+  total não coberto acumulado da moeda. Só reporting --
+  nenhum saldo se move, nenhum lançamento no journal,
+  nenhum débito (holders têm centavos, não sats;
+  imposição, se um dia existir, via escala de resgate,
+  nunca contada em dobro) -- implementado como
+  `insurance.allocate_haircut_sats` /
+  `InsuranceKeeper.haircut_allocation_sats`, espelhado
+  pelo `composed.py` via `_report`, medição no
+  `simulate.py`. Limites honestos: o protótipo não pode
+  impor nem comprometer por hash o snapshot do momento
+  do evento e um snapshot forjado redistribui o haircut
+  inteiro, então o valor nunca é debitado; carry-forward
+  fracionário adiado (precisa de estado no journal);
+  quem autoriza `draw`/`draw_in_kind` continua em
+  aberto; reabertura na revisão gate-2 da seção 8 (TVL
+  de US$ 250k / seis meses) ou antes se débito/imposição
+  for desenhado, existir registro autenticado ou o carry
+  fracionário for necessário. Restante: rolagens
+  on-chain do WP6 no vencimento de 2026-12-22. 12 novos
+  testes (vetor-base e desempates em literais à mão,
+  vencedor do hash virando com `draw_seq`,
+  independência da ordem de inserção, invariantes de
+  soma exata/menos de 1 sat, matriz de recusas de
+  validação, journal inalterado, espelho composto)
+  passam, a suíte completa do protótipo passa (699
+  testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

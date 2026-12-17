@@ -470,13 +470,14 @@ reporting only (`insurance.py` `drawn_sats`,
 by `composed.py` via `_report`: drawn + uncovered ==
 the sum of all `draw()` shortfalls per currency, the
 uncovered total being the recorded pro-rata haircut
-amount with no per-holder allocation computed, and
-stability unpaid the cumulative payable-minus-paid at
-redeem settlements -- a shortfall candidate that
-triggers no draw and is never drawn automatically; no
-transition, claim, draw or gate uses them, and no
-authorization, haircut distribution, cadence or policy
-is invented or implied). How much of the pool's LP
+amount (its per-holder allocation is now decided and
+computed reporting-only, DECISIONS.md section 18,
+below), and stability unpaid the cumulative
+payable-minus-paid at redeem settlements -- a shortfall
+candidate that triggers no draw and is never drawn
+automatically; no transition, claim, draw or gate uses
+them, and no authorization, cadence or policy is
+invented or implied). How much of the pool's LP
 outstanding is claimable by known holders is now
 likewise public as reporting only (`amm.py`
 `lp_claimable_total`, summed over every known holder
@@ -591,6 +592,45 @@ transaction cost. Attribution itself remains section
 holders under the section 8 split as decided, with its
 recorded objection -- section 13 attributes it, it
 does not re-decide it).
+The per-holder haircut allocation is now likewise
+decided (DECISIONS.md section 18, internal council
+2026-12-16, 3-0 on the rule, tie-break hash over
+lexicographic 2-1 with the implementation seat's
+dissent recorded: one draw's uncovered sats allocated
+largest-remainder exact-sum over the event-time holder
+snapshot -- floors `U * b_i // S`, the residual under
+the holder count one sat each to the largest exact
+remainders, ties by larger balance then ascending
+SHA256 of `f"{draw_seq}\0{holder_id}"` -- so the
+allocations sum to exactly U with every holder within
+< 1 sat of exact, no minimum or exemption for tiny
+holders; floor alone would leave the residual
+unallocated (500 sats over 100,000 holders floors to 0
+allocated, and splitting escapes it -- at 0.01 sat/cent
+a 100,000-cent holder's exact 1,000 sats floors to 0
+split 10,000 x 10 cents) and ceiling would
+over-allocate 200x on that example, regressive on dust.
+The snapshot is balances at the shortfall/draw event
+summing exactly to the supply as at that draw, never
+rescaled -- a later snapshot trades the loss to
+uninformed buyers and rewards exiting first -- and the
+amount is that one draw's explicit uncovered sats,
+never above the currency's cumulative uncovered total,
+so past haircuts are never retro-assigned. Reporting
+only: no balance moves, no journal entry, no debit
+(holders hold cents, not sats; enforcement if ever via
+redemption scaling, never double-counted), computed by
+`insurance.py` `allocate_haircut_sats` /
+`haircut_allocation_sats`, mirrored by `composed.py`,
+measurement in `simulate.py`. Honest limits: the
+prototype cannot enforce or hash-commit the event-time
+snapshot, and a forged snapshot redistributes the whole
+haircut -- hence never debit on it; fractional
+carry-forward is deferred (needs journaled state);
+reopening at the section 8 gate-2 review or earlier if
+debit/enforcement is designed, an authenticated
+registry exists, or fractional carry is needed. Who
+authorizes a `draw` / `draw_in_kind` remains open).
 The in-kind conversion/counting policy is now decided
 (DECISIONS.md section 12, internal council 2026-12-16:
 in-kind cents count ZERO toward coverage and the
