@@ -527,9 +527,9 @@ class Router:
                 breaker_active=breaker_active, now=now)
             amm_refusal = None
         except (bound_amm.BoundAmmError, amm.AmmError) as exc:
-            # BoundAmm.quote delegates to the pool, whose
-            # refusal is AmmError; an unopened pool refuses as
-            # BoundAmmError. Both are the backstop handoff.
+            # A bound-pool quote refusal (BoundAmmError; the
+            # AmmError arm is belt-and-braces) is the
+            # backstop handoff.
             amm_quote, amm_refusal = None, str(exc)
         backstop, backstop_refusal, stability = \
             self._backstop_quote(

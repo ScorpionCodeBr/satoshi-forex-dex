@@ -503,6 +503,55 @@
   booking rule is policy for honest keepers, not an L1 lock;
   fees accrue with no recipient split and top-ups are
   ledger numbers nobody is proven to have paid.
+- Local preparation ahead of this phase, ninth part (2026-12-17,
+  `scripts/verify_bound_amm_properties.py`): exhaustive property
+  verification of the bound AMM (`prototype/bound_amm.py`, the
+  layer binding the hybrid pool's oracle centre to booked
+  `amm_rate` attestation rounds, whitepaper sections 4.5/5 and
+  DECISIONS.md sections 8/10/11/14/15/16/17) as spec-level
+  relations -- the centre rate as the exact rational of the
+  round's settlement prices (reciprocal for the inverse pair),
+  per-currency conservation across swaps, deposits,
+  withdrawals, claims and re-centring conversions, fee
+  decomposition into the decided split's outstanding slices
+  plus keeper bucket/claimable plus re-centring dust, exact
+  rational floor bounds on the 5 bp swap fee and the
+  fees-accrued valuation, monotonicity of quote output,
+  deposit shares and centre trust, exact boundary flips (the
+  one-hour breaker centre age, the 30-minute minimum interval,
+  the 24-hour maximum centre age, the 30-day claim age),
+  refusal atomicity and classification (pre-check refusals
+  book and journal nothing and burn no round; booking
+  refusals are recorded and change nothing), and journal
+  replay with rechained single-field forgeries -- with no
+  bound-AMM formula reimplemented as its own oracle: 9,800
+  checks, 0 failures, over genesis pair x scale x holder x
+  keeper-term grids, a deviation x age re-centring grid,
+  cadence and breaker boundary sweeps, quote amount sweeps in
+  both directions, malformed-input matrices, a 120-step
+  deterministic mixed sequence with invariants after every
+  step, and 148 rechained journal forgeries; 478 refusals
+  counted separately. Findings measured, not asserted away: a
+  one-sided CL genesis applies; a spaces-only LP holder is a
+  valid distinct identity (keeper_id validation is stricter);
+  the largest keeper bounty on the grid is worth about 83.7
+  quote cents against the 200 cap, bounded by the accrued
+  bucket; the unattributed LP slice after claims is 1 quote
+  cent of accumulator rounding; and inside the minimum
+  interval at a 60 bp half-width the hard-override flip sits
+  at EUR/USD 1.0851 against the 1.0801 centre. Four defects
+  found and fixed with regression tests: `quote()` and
+  `lp_shares()` leaked the pool's `AmmError` where every other
+  bound-layer refusal is `BoundAmmError`, `from_dict` accepted
+  `version=1.0`, and a float inside the stored pool label
+  equalled the replayed int label so a non-writer shape
+  loaded. Honest limits: grid property verification is not a
+  formal proof and not an independent audit; both audits and
+  any mainnet step remain future and owner-gated; balances are
+  ledger numbers in one process, with no rollup, token or
+  real funds; booking is keeper policy, not an L1 lock; keeper
+  identity and breaker context are caller assertions, recorded
+  rather than authenticated.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 

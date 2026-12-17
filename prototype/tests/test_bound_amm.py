@@ -571,6 +571,45 @@ class BreakerPauseTest(unittest.TestCase):
         with self.assertRaises(bound_amm.BoundAmmError):
             bound_amm.BoundAmm.from_dict(forged)
 
+    def test_quote_and_lp_shares_refuse_as_bound_amm_error(self):
+        # Regression (Phase 3 preparation, ninth part):
+        # quote() and lp_shares() delegated without wrapping,
+        # leaking amm.AmmError where every other bound-layer
+        # refusal is BoundAmmError.
+        pool = opened()
+        snapshot = pool_snapshot(pool)
+        for call in (
+                lambda: pool.quote("sideways", 1_000),
+                lambda: pool.quote(amm.BASE_TO_QUOTE, 0),
+                lambda: pool.quote(amm.BASE_TO_QUOTE, 1_000,
+                                   min_amount_out_cents=-1),
+                lambda: pool.lp_shares(None),
+                lambda: pool.lp_shares(["alice"]),
+                lambda: pool.lp_shares(5)):
+            with self.assertRaises(bound_amm.BoundAmmError):
+                call()
+        self.assertEqual(pool_snapshot(pool), snapshot)
+        self.assertEqual(pool.lp_shares("nobody"), 0)
+
+    def test_from_dict_refuses_float_version_and_float_amm_label(self):
+        # Regression (ninth part): version=1.0 loaded (1.0 == 1)
+        # and a float inside the stored pool label equalled the
+        # replayed int label; neither is a writer shape.
+        pool = opened()
+        pool.swap(amm.BASE_TO_QUOTE, 1_000_000)
+        data = copy.deepcopy(pool.to_dict())
+        data["version"] = 1.0
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(data)
+        data = copy.deepcopy(pool.to_dict())
+        data["amm"]["journal"][0]["genesis_shares"] = float(
+            data["amm"]["journal"][0]["genesis_shares"])
+        with self.assertRaises(bound_amm.BoundAmmError):
+            bound_amm.BoundAmm.from_dict(data)
+        loaded = bound_amm.BoundAmm.from_dict(
+            copy.deepcopy(pool.to_dict()))
+        self.assertEqual(loaded.to_dict(), pool.to_dict())
+
 
 if __name__ == "__main__":
     unittest.main()

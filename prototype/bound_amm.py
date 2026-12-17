@@ -582,6 +582,22 @@ class ClaimRecentreKeeperFeesResult:
     entry: dict
 
 
+def _strict_equal(a, b):
+    """Equality with exact types: 1.0 is not 1 and True is
+    not 1, so a stored label no writer produced (a float
+    where the pool writes an int) never equals the replayed
+    state by numeric coincidence."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return set(a) == set(b) and all(
+            _strict_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(
+            _strict_equal(x, y) for x, y in zip(a, b))
+    return a == b
+
+
 def _canonical(obj):
     return json.dumps(obj, sort_keys=True, separators=(",", ":"),
                       allow_nan=False).encode()
@@ -897,9 +913,15 @@ class BoundAmm:
         return self._require_pool("reading LP shares").lp_holders
 
     def lp_shares(self, holder):
-        """Shares held by holder (0 when unknown)."""
-        return self._require_pool(
-            "reading LP shares").lp_shares(holder)
+        """Shares held by holder (0 when unknown). A
+        malformed holder raises BoundAmmError, like every
+        other refusal in this layer (never the pool's
+        AmmError)."""
+        pool = self._require_pool("reading LP shares")
+        try:
+            return pool.lp_shares(holder)
+        except amm.AmmError as exc:
+            raise BoundAmmError(str(exc)) from exc
 
     @property
     def fee_claim_balances(self):
@@ -1264,9 +1286,15 @@ class BoundAmm:
         pool = self._require_pool("quoting")
         self._require_centre_trusted("quoting", breaker_active,
                                      now)
-        return pool.quote(
-            direction, amount_in_cents,
-            min_amount_out_cents=min_amount_out_cents)
+        try:
+            return pool.quote(
+                direction, amount_in_cents,
+                min_amount_out_cents=min_amount_out_cents)
+        except amm.AmmError as exc:
+            # Every refusal in this layer is BoundAmmError
+            # (the swap/deposit pattern); the pool's
+            # AmmError never leaks to bound-layer callers.
+            raise BoundAmmError(str(exc)) from exc
 
     def swap(self, direction, amount_in_cents, *,
              min_amount_out_cents=0, breaker_active=False,
@@ -1720,8 +1748,8 @@ class BoundAmm:
                 "quote_currency", "booking", "journal", "amm"}:
             raise BoundAmmError(
                 "bound AMM state is not the exact writer shape")
-        if data["version"] != BOUND_AMM_VERSION \
-                or isinstance(data["version"], bool) \
+        if type(data["version"]) is not int \
+                or data["version"] != BOUND_AMM_VERSION \
                 or data["kind"] != BOUND_AMM_KIND:
             raise BoundAmmError("bound AMM version/kind mismatch")
         if (data["base_currency"], data["quote_currency"]) \
@@ -1761,7 +1789,7 @@ class BoundAmm:
                 "not load")
         replayed = bound._pool.to_dict() \
             if bound._pool is not None else None
-        if data["amm"] != replayed:
+        if not _strict_equal(data["amm"], replayed):
             raise BoundAmmError(
                 "stored pool state does not equal the pool "
                 "replayed from the journal: the label was forged "
