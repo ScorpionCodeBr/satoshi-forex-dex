@@ -3494,6 +3494,60 @@ escala (verificado no `simulate.py`); só os valores mudam.
   três achados medidos fixados como evidência de regressão)
   passam, a suíte completa do protótipo passa (747 testes) e
   o `simulate.py` sai com 0.
+- Perna de oráculo SATBRL da Fase 2 prototipada localmente
+  (2026-12-17, enquanto as rolagens on-chain do WP6 aguardam
+  o vencimento de 2026-12-22): o novo módulo puro
+  `prototype/oracle/brl_leg.py` implementa o desenho de feed
+  de preços da seção 3.5 do whitepaper -- a PTAX fixa o valor
+  devido, uma cotação ao vivo move o dinheiro. O preço de
+  liquidação/rolagem é o BTC/BRL derivado da PTAX (centavos
+  atestados de BTC/USD x micro de USD/BRL da PTAX, centavos
+  exatos em inteiros, metade para o par, sem float no caminho
+  derivado; R$ 511.200,00 nas taxas de desenho BTC/USD 90.000
+  x USD/BRL 5,68); mint/redeem entre fixações executa na
+  mediana spot ao vivo de BTC/BRL (mínimo de 3 venues
+  distintas, descarte mediano de 1% reusando
+  `oracle.median_discard`). A perna de referência PTAX é
+  obrigatória, com checagem de frescor espelhando
+  `ecb_reference_failure` (limite de 7 dias rotulado como
+  escolha de desenho, sem calendário de feriados brasileiros
+  codificado), e divergência derivado-vs-ao-vivo acima do
+  limiar cruzado de 0,5% da seção 5 para a perna inteira,
+  comparada em inteiros exatos: mediana ao vivo de
+  R$ 513.756,00 (fixação +0,5% exatos, 50,00 bps) fica de pé,
+  R$ 513.756,01 para. Entradas malformadas (bool, não
+  positivas, perna PTAX ausente, venues de menos, fixação
+  velha) param com motivos nomeados, espelhando
+  `build_round`; nada registra em livro, nada assina, sem
+  rede. A revisão de diversidade do oráculo está registrada
+  no cabeçalho do módulo: a consulta aparada a dealers da
+  PTAX (Res. BCB 45/2020) é independente dos livros de ordens
+  das exchanges, agregadores que republicam a PTAX ou um
+  print de venue não contam como fontes extras, a PTAX
+  sozinha não pode executar mint/redeem (média diária da
+  manhã publicada por volta das 13:05 de Brasília, ninguém
+  transaciona nela, a fixação do fim de semana é a de
+  sexta), e os riscos residuais são o atraso de publicação,
+  o vão de fim de semana/feriado, a superfície de um único
+  publicador da fixação e a escolha ainda aberta do lado da
+  PTAX (compra/venda/ponto médio), que o módulo recebe como
+  entrada de quem chama e não decide. Limites honestos: as
+  tolerâncias emprestadas das pernas BTC/EUR são inferência
+  para spreads de venues BTC/BRL (não medidos, nenhum feed
+  ao vivo ligado); o módulo conta nomes distintos de venues e
+  não pode verificar independência de operadores; a ligação
+  na rodada de atestação (formato v2 inalterado) e no motor,
+  um feed ao vivo de PTAX/spot e um cofre SATBRL na Signet
+  continuam pendentes. 18 novos testes
+  (`prototype/oracle/tests/test_brl_leg.py`: literais
+  calculados à mão da seção 3.5, fronteira de divergência dos
+  dois lados, PTAX velha/futura/ausente, outlier descartado,
+  seleção por finalidade) passam, a suíte do oráculo passa a
+  partir da raiz do repo (334 testes), a suíte completa do
+  protótipo passa (747 testes) e o `simulate.py` sai com 0,
+  com uma seção medida da perna de oráculo SATBRL (liquidação
+  R$ 511.200,00, mediana ao vivo R$ 512.000,00, divergência
+  15,65 bps).
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

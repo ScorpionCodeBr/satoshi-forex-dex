@@ -2701,3 +2701,80 @@ if __name__ == "__main__":
           "escrow destination, single-use, uncovered final; "
           "stability_unpaid not drawable; in-kind residual "
           "only, partial, single-shot.")
+
+    # ================================================================
+    # SATBRL oracle leg prototype (WHITEPAPER.md section 3.5,
+    # ROADMAP.md Phase 2): PTAX fixes the amount owed, a live
+    # quote moves the money. Measured through the pure module
+    # prototype/oracle/brl_leg.py at the section 3.5 design
+    # rates; asserts are hand-computed literals. Not wired
+    # into the attestation round or the engine yet.
+    # ================================================================
+    print("\n== SATBRL oracle leg: PTAX settlement fix vs live "
+          "spot (section 3.5) ==")
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent
+                           / "prototype" / "oracle"))
+    import brl_leg
+    # 2026-12-08 16:00 UTC; BTC/USD US$ 90,000 = 9,000,000
+    # cents, PTAX USD/BRL 5.68 = 5,680,000 micro.
+    brl_now = 1_796_745_600
+    brl_leg_clean, brl_halts = brl_leg.build_brl_leg(
+        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        ptax_date="2026-12-08",
+        btc_brl_spot_prices={"venue_a": 511_900.0,
+                             "venue_b": 512_000.0,
+                             "venue_c": 512_100.0},
+        now=brl_now)
+    print(f"  PTAX-derived settlement BTC/BRL: "
+          f"R$ {brl_leg_clean['settlement_btc_brl_cents'] / 100:,.2f} "
+          f"(90,000 x 5.68); live spot median (mint/redeem): "
+          f"R$ {brl_leg_clean['mint_redeem_btc_brl_cents'] / 100:,.2f}; "
+          f"cross divergence "
+          f"{brl_leg_clean['cross_divergence_bps']:.2f} bps")
+    assert brl_halts == []
+    assert brl_leg_clean["settlement_btc_brl_cents"] == 51_120_000
+    assert brl_leg_clean["mint_redeem_btc_brl_cents"] == 51_200_000
+    assert brl_leg_clean["cross_divergence_bps"] == 15.65
+    assert brl_leg.select_price_cents(
+        brl_leg_clean, "settlement") == 51_120_000
+    assert brl_leg.select_price_cents(
+        brl_leg_clean, "mint") == 51_200_000
+    # Boundary: live median R$ 513,756 is exactly +0.5% over
+    # the fix (50.00 bps, no halt); one centavo more halts.
+    _, brl_edge_halts = brl_leg.build_brl_leg(
+        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        ptax_date="2026-12-08",
+        btc_brl_spot_prices={"venue_a": 513_700.0,
+                             "venue_b": 513_756.0,
+                             "venue_c": 513_800.0},
+        now=brl_now)
+    _, brl_over_halts = brl_leg.build_brl_leg(
+        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        ptax_date="2026-12-08",
+        btc_brl_spot_prices={"venue_a": 513_700.0,
+                             "venue_b": 513_756.01,
+                             "venue_c": 513_800.0},
+        now=brl_now)
+    print(f"  live median R$ 513,756.00 = fix +0.5% exactly: "
+          f"halts {brl_edge_halts}; R$ 513,756.01: "
+          f"{len(brl_over_halts)} halt (cross divergence)")
+    assert brl_edge_halts == []
+    assert len(brl_over_halts) == 1
+    assert "cross divergence" in brl_over_halts[0]
+    # A PTAX fix 8 days old is stale, not a settlement anchor.
+    brl_stale_leg, brl_stale_halts = brl_leg.build_brl_leg(
+        btc_usd_cents=9_000_000, ptax_usd_brl_micro=5_680_000,
+        ptax_date="2026-11-30",
+        btc_brl_spot_prices={"venue_a": 511_200.0,
+                             "venue_b": 511_200.0,
+                             "venue_c": 511_200.0},
+        now=brl_now)
+    print(f"  PTAX dated 2026-11-30 at 2026-12-08: leg "
+          f"{brl_stale_leg}, halts {brl_stale_halts}")
+    assert brl_stale_leg is None
+    assert len(brl_stale_halts) == 1
+    print("  PTAX fixes the amount owed; a live quote moves "
+          "the money. Wiring into the attestation round/engine "
+          "and a Signet SATBRL vault remain pending.")

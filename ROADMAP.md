@@ -53,7 +53,21 @@
   (WHITEPAPER.md §3.5, verified in `simulate.py`): PTAX settlement
   fix per BCB Resolution 45/2020, vault math at BTC/BRL 511,200,
   cost proof at USD/BRL 5.68 (bank R$ 53,676 vs AMM R$ 56,771.60).
-  Prototype and oracle diversity review still pending.
+  Oracle leg prototype done 2026-12-17
+  (`prototype/oracle/brl_leg.py`, 18 offline tests, measured in
+  `simulate.py`): PTAX-derived settlement/roll price (attested
+  BTC/USD x PTAX USD/BRL, exact integer centavos -- R$ 511,200
+  at the design rates) kept apart from the live BTC/BRL spot
+  median that mint/redeem executes at, minimum 3 spot venues
+  with the 1% median discard, PTAX reference leg required with
+  a freshness bound, and the 0.5% cross-divergence halt between
+  the derived fix and live spot. The oracle diversity review is
+  recorded in the module header (PTAX dealer poll vs exchange
+  venues, why PTAX alone cannot execute mint/redeem, residual
+  lag/weekend/single-fix risks). Still pending, honestly:
+  wiring into the attestation round and engine, which PTAX side
+  (buy/sell/midpoint) the leg binds to, a live PTAX/spot feed,
+  and the Signet SATBRL vault.
 - AMM shoot-out simulation complete (Dec 2026, WHITEPAPER §4.5,
   `simulate.py`): no design dominates — CL cheapest in-range but
   hard-caps, high-A stableswap drains at near-peg prices; hybrid

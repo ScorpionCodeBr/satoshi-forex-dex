@@ -3135,6 +3135,51 @@ sats). The payout math is scale-invariant (verified in
   three measured findings pinned as regression evidence)
   pass, the full prototype suite passes (747 tests), and
   `simulate.py` exits 0.
+- Phase 2 SATBRL oracle leg prototyped locally (2026-12-17,
+  while WP6 on-chain rolls wait for the 2026-12-22 maturity):
+  new pure module `prototype/oracle/brl_leg.py` implements the
+  whitepaper section 3.5 price-feed design -- PTAX fixes the
+  amount owed, a live quote moves the money. Settlement/roll
+  price is the PTAX-derived BTC/BRL (attested BTC/USD cents x
+  PTAX USD/BRL micro, exact integer centavos, half-to-even, no
+  float in the derived path; R$ 511,200.00 at the design rates
+  BTC/USD 90,000 x USD/BRL 5.68); mint/redeem between fixings
+  executes at the live BTC/BRL spot median (minimum 3 distinct
+  venues, 1% median discard reusing `oracle.median_discard`).
+  The PTAX reference leg is required with a freshness check
+  mirroring `ecb_reference_failure` (7-day bound labelled a
+  design choice, no Brazilian holiday calendar encoded), and
+  derived-vs-live divergence over the section 5 0.5% cross
+  threshold halts the leg whole, compared in exact integers:
+  live median R$ 513,756.00 (fix +0.5% exactly, 50.00 bps)
+  stands, R$ 513,756.01 halts. Malformed inputs (bool,
+  non-positive, missing PTAX leg, too few venues, stale fix)
+  halt with named reasons, mirroring `build_round`; nothing
+  journals, nothing signs, no network. The oracle diversity
+  review is recorded in the module header: PTAX's trimmed
+  dealer poll (Res. BCB 45/2020) is independent of exchange
+  order books, aggregators republishing PTAX or a venue print
+  do not count as extra sources, PTAX alone cannot execute
+  mint/redeem (daily morning average published about 13:05
+  Brasilia time, nobody transacts at it, weekend fix is
+  Friday's), and the residual risks are publication lag,
+  weekend/holiday gap, the single-fix publisher surface, and
+  the still-open choice of PTAX buy/sell/midpoint side, which
+  the module takes as a caller input and does not decide.
+  Honest limits: tolerances borrowed from the BTC/EUR legs are
+  inference for BTC/BRL venue spreads (unmeasured, no live
+  feed wired); the module counts distinct venue names and
+  cannot verify operator independence; wiring into the
+  attestation round (v2 shape unchanged) and engine, a live
+  PTAX/spot feed, and a Signet SATBRL vault remain pending.
+  18 new tests (`prototype/oracle/tests/test_brl_leg.py`:
+  hand-computed literals from section 3.5, divergence boundary
+  both sides, stale/future/missing PTAX, discard outlier,
+  purpose selection) pass, the oracle suite passes from the
+  repo root (334 tests), the full prototype suite passes
+  (747 tests), and `simulate.py` exits 0 with a measured
+  SATBRL oracle-leg section (settlement R$ 511,200.00, live
+  median R$ 512,000.00, divergence 15.65 bps).
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through
