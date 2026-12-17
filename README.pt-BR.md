@@ -13,7 +13,8 @@ Inglês: [README.md](README.md) ·
 Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) ·
 Desenho completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) ·
 Régua fechada da v1.0: [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md) ·
-Versão do desenho **0.3.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
+Manual (comece aqui): [MANUAL.pt-BR.md](MANUAL.pt-BR.md) ·
+Versão do desenho **0.7.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
 desenho, motor e simulações na régua fechada, NÃO um produto:
 adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
 mainnet só com decisão expressa nova do dono.
