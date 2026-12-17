@@ -18,8 +18,11 @@
 # The interface the booking front consumes is the signed round
 # dict itself (attestation_v2.ROUND_V2_FIELDS, signature proven
 # by which pinned key verifies) plus tier_pubkeys(events) for the
-# pin. Nothing here books, mints, settles or completes a CET:
-# booking.py's ledger and the engine remain the consumers, and
+# pin (pin_terms(events) returns set id + keys from one
+# verification). Nothing here books, mints, settles or completes
+# a CET: booking.py's ledger and the engine are the consumers
+# (engine consumption proved end to end in
+# prototype/tests/test_engine_threshold_round.py), and
 # the CET step a settlement round implies is still chosen by the
 # keeper from the attested price, not signed into the round.
 #
@@ -80,6 +83,19 @@ def tier_pubkeys(events):
     attestation_v2.validate_round_v2 and the booking ledger pin."""
     return {tier: bytes.fromhex(ann["oracle_pubkey"])[1:]
             for tier, ann in _announcements(events).items()}
+
+
+def pin_terms(events):
+    """(oracle_set_id, tier_pubkeys) from one verified oracle set.
+
+    The exact pair engine.Engine.open_vault / booking.pin_vault
+    pin, derived in one call so a consumer can never pin a set id
+    from one set beside tier keys from another: both come from
+    the same _announcements() verification."""
+    anns = _announcements(events)
+    return (td.oracle_set_id(anns),
+            {tier: bytes.fromhex(ann["oracle_pubkey"])[1:]
+             for tier, ann in anns.items()})
 
 
 def sign_round_v2(events, tier, signer_ids, unsigned_round):
