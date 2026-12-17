@@ -3062,6 +3062,79 @@ sats). The payout math is scale-invariant (verified in
   and the two measured counterexamples pinned as regression
   evidence) pass, the full prototype suite passes (735
   tests), and `simulate.py` exits 0.
+- Phase 3 insurance property verification prepared locally
+  (2026-12-17, third part, while WP6 on-chain rolls wait for
+  the 2026-12-22 maturity): new
+  `scripts/verify_insurance_properties.py` checks the
+  insurance math in `prototype/insurance.py` (protocol roll
+  fee, stability fee, gap-settlement obligation, per-holder
+  haircut allocation, in-kind credit) as spec-level
+  invariants from whitepaper sections 7/8 and DECISIONS.md
+  sections 5, 12, 18, 19, in exact rational arithmetic -- no
+  insurance formula is reimplemented as its own oracle; where
+  a spec formula is the oracle (1 bp roll fee floored, the
+  stability accrual floor, owed ceiling / deductible floor)
+  it is asserted as exact-rational bounds. Properties: roll
+  fee free inside the 7-day interval and floor(1 bp) outside
+  it, dust floor at 10,000 sats, monotonicity and splitting
+  bounds for both fees, stability APY at the 1%/3%/8% points
+  and the whitepaper section 7 worked example, gap owed
+  covering the burned face with under 1 sat of ceiling
+  overpay, deductible never above 50 bps of owed, shortfall
+  conservation and monotonicity in collateral, burned face
+  and attested price, exact zero-shortfall threshold, haircut
+  exact-sum with every holder within < 1 sat of the exact
+  pro-rata share, residual 0 <= R < holder count,
+  largest-remainder ordering, balance monotonicity,
+  determinism and insertion-order independence, scale
+  invariance, splitting bounds, in-kind credit conservation,
+  per-currency segregation, no sats balance moving, counted
+  zero, and refusal atomicity throughout. Grid: collateral 0
+  to the whole BTC supply, stability rates 0-10,000 bps
+  (across and beyond the decided 100-800 band; the pure
+  function does not validate the band, `accrue` does), burned
+  faces 1 to 10^12 cents, attested prices 1 to 10^15
+  cents/BTC, holder snapshots of 1 to 100,000 holders
+  (equal, whale/dust and deterministic pseudo-random);
+  refusals counted separately, never as property passes.
+  Measured: 240,372 checks, 0 failures; worst haircut
+  deviation from the exact share 0.99999 sat; residual up to
+  50/51 of holders rounded up; splitting a holder into up to
+  10,000 dust holders gains at most 1 sat (exact-sum removes
+  the floor-only escape section 18 rejected). Findings
+  measured, not asserted away: a lineage charged at t=0 and
+  then weekly is charged 53 times inside the first 365-day
+  window (53 bps of a constant collateral in year one,
+  settling to the long-run 365/7 = 52.14 charges/year;
+  DECISIONS.md section 5 states a 52 bps/year ceiling);
+  hourly stability accrual floors to zero on small vaults
+  (100,000 sats of collateral at the 3% default collects 0
+  over a year of hourly accrual vs 3,000 sats accrued
+  annually, and even at 1 BTC hourly accrual loses 4,080
+  sats/year to flooring; the 1-sat hourly threshold at 3% is
+  ~292,000 sats of collateral, so accrual cadence is a
+  flooring decision); at exactly p1 = 0.4975 x P0, where the
+  exact arithmetic cancels (collateral covers owed net of
+  the 50 bp deductible), the collateral floor, owed ceiling
+  and deductible floor leave a 2-sat shortfall on a
+  100,000,000-cent mint at P0 9,000,000 -- a dust-sized but
+  real obligation where the exact math says none. Honest
+  limits: property verification over a grid is not a formal
+  proof and not an independent audit -- the Phase 3 audits,
+  formal verification proper and any mainnet step remain
+  future and owner-gated; a successful `draw_in_kind` is not
+  exercised here because it needs a journaled gap-settlement
+  obligation (the signed-round fixture of
+  `test_gap_draw_authorization.py`), so in-kind coverage is
+  credit conservation/segregation/counted-zero plus draw and
+  draw_in_kind refusal atomicity on malformed or unknown
+  references. Remaining: WP6 on-chain rolls at the 2026-12-22
+  maturity. 12 new tests (`test_insurance_properties.py`:
+  reduced grid, hand-computed vectors from whitepaper
+  section 7 and DECISIONS.md sections 5, 18, 19, and the
+  three measured findings pinned as regression evidence)
+  pass, the full prototype suite passes (747 tests), and
+  `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

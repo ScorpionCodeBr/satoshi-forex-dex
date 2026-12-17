@@ -3412,6 +3412,88 @@ escala (verificado no `simulate.py`); só os valores mudam.
   seções 8-9, e os dois contraexemplos medidos fixados como
   evidência de regressão) passam, a suíte completa do
   protótipo passa (735 testes) e o `simulate.py` sai com 0.
+- Verificação por propriedades do seguro da Fase 3 preparada
+  localmente (2026-12-17, terceira parte, enquanto as
+  rolagens on-chain do WP6 esperam o vencimento de
+  2026-12-22): o novo `scripts/verify_insurance_properties.py`
+  confere a matemática do seguro em `prototype/insurance.py`
+  (taxa de rolagem do protocolo, taxa de estabilidade,
+  obrigação de liquidação por gap, alocação de haircut por
+  holder, crédito in-kind) como invariantes no nível da
+  especificação das seções 7/8 do whitepaper e das seções 5,
+  12, 18, 19 do DECISIONS.md, em aritmética racional exata --
+  nenhuma fórmula do seguro é reimplementada como oráculo de
+  si mesma; onde uma fórmula da especificação é o oráculo
+  (taxa de rolagem de 1 bp com floor, floor do accrual de
+  estabilidade, teto do devido / floor da franquia) ela é
+  afirmada como limites racionais exatos. Propriedades: taxa
+  de rolagem gratuita dentro do intervalo de 7 dias e
+  floor(1 bp) fora dele, piso dust em 10.000 sats,
+  monotonicidade e limites de divisão das duas taxas, APY de
+  estabilidade nos pontos de 1%/3%/8% e o exemplo trabalhado
+  da seção 7 do whitepaper, devido do gap cobrindo o valor de
+  face queimado com menos de 1 sat de excesso de teto,
+  franquia nunca acima de 50 bps do devido, conservação e
+  monotonicidade do shortfall em colateral, valor queimado e
+  preço atestado, limiar exato de shortfall zero, haircut
+  com soma exata e cada holder a menos de 1 sat da fração
+  pro-rata exata, residual 0 <= R < número de holders,
+  ordenação por maior resto, monotonicidade por saldo,
+  determinismo e independência da ordem de inserção,
+  invariância de escala, limites de divisão, conservação do
+  crédito in-kind, segregação por moeda, nenhum saldo em
+  sats se movendo, contagem zero e atomicidade de recusa em
+  tudo. Grade: colateral de 0 a toda a oferta de BTC, taxas
+  de estabilidade de 0 a 10.000 bps (atravessando e além da
+  faixa decidida de 100-800; a função pura não valida a
+  faixa, quem valida é o `accrue`), valores queimados de 1 a
+  10^12 centavos, preços atestados de 1 a 10^15 centavos/BTC,
+  snapshots de holders de 1 a 100.000 holders (iguais,
+  baleia/dust e pseudoaleatórios determinísticos); recusas
+  contadas à parte, nunca como passes de propriedade.
+  Medido: 240.372 verificações, 0 falhas; pior desvio do
+  haircut em relação à fração exata de 0,99999 sat; residual
+  de até 50/51 dos holders arredondados para cima; dividir
+  um holder em até 10.000 holders dust ganha no máximo 1 sat
+  (a soma exata remove o escape só-com-floor que a seção 18
+  rejeitou). Achados medidos, não afirmados para longe: uma
+  linhagem cobrada em t=0 e depois semanalmente é cobrada 53
+  vezes dentro da primeira janela de 365 dias (53 bps de um
+  colateral constante no primeiro ano, assentando no longo
+  prazo de 365/7 = 52,14 cobranças/ano; a seção 5 do
+  DECISIONS.md declara um teto de 52 bps/ano); o accrual
+  horário de estabilidade arredonda para zero em cofres
+  pequenos (100.000 sats de colateral ao padrão de 3% coleta
+  0 em um ano de accrual horário contra 3.000 sats com
+  accrual anual, e mesmo com 1 BTC o accrual horário perde
+  4.080 sats/ano para o arredondamento; o limiar de 1 sat
+  horário a 3% é de ~292.000 sats de colateral, então a
+  cadência de accrual é uma decisão de arredondamento); em
+  exatamente p1 = 0,4975 x P0, onde a aritmética exata se
+  cancela (o colateral cobre o devido líquido da franquia de
+  50 bps), o floor do colateral, o teto do devido e o floor
+  da franquia deixam um shortfall de 2 sats num mint de
+  100.000.000 de centavos a P0 9.000.000 -- uma obrigação de
+  tamanho dust, mas real, onde a matemática exata diz
+  nenhuma. Limites honestos: verificação por propriedades
+  sobre uma grade não é prova formal nem auditoria
+  independente -- as auditorias da Fase 3, a verificação
+  formal propriamente dita e qualquer passo em mainnet
+  continuam futuros e dependentes de decisão do dono; um
+  `draw_in_kind` bem-sucedido não é exercitado aqui porque
+  precisa de uma obrigação de liquidação por gap registrada
+  no journal (a fixture de rounds assinados do
+  `test_gap_draw_authorization.py`), então a cobertura
+  in-kind é conservação/segregação/contagem-zero do crédito
+  mais a atomicidade de recusa de draw e draw_in_kind em
+  referências malformadas ou desconhecidas. Restante:
+  rolagens on-chain do WP6 no vencimento de 2026-12-22. 12
+  novos testes (`test_insurance_properties.py`: grade
+  reduzida, vetores calculados à mão da seção 7 do
+  whitepaper e das seções 5, 18, 19 do DECISIONS.md, e os
+  três achados medidos fixados como evidência de regressão)
+  passam, a suíte completa do protótipo passa (747 testes) e
+  o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

@@ -108,6 +108,41 @@
   verification is not a formal proof and not an independent
   audit; both audits and any mainnet step remain future and
   owner-gated.
+- Local preparation ahead of this phase, third part (2026-12-17,
+  `scripts/verify_insurance_properties.py`): exhaustive property
+  verification of the insurance math (`prototype/insurance.py`:
+  protocol roll fee, stability fee, gap-settlement obligation,
+  per-holder haircut allocation, in-kind credit) as spec-level
+  invariants from whitepaper sections 7/8 and DECISIONS.md
+  sections 5, 12, 18, 19, in exact rational arithmetic, with no
+  insurance formula reimplemented as its own oracle -- 240,372
+  checks, 0 failures, over collateral from 0 to the whole BTC
+  supply, stability rates across and beyond the 1-8% band,
+  burned faces and attested prices over many orders of magnitude,
+  and holder snapshots from 1 to 100,000 holders; refusals
+  counted separately. Measured worst cases: every floor/ceiling
+  rounding under 1 sat (haircut allocation within 0.99999 sat of
+  the exact pro-rata share), deductible never above 50 bps of
+  owed, haircut exact-sum with residual under the holder count
+  (up to 50/51 of holders rounded up), splitting a holder gains
+  at most 1 sat, in-kind credits conserve exactly, stay
+  segregated per currency, move no sats and count zero.
+  Findings measured, not asserted away: a lineage charged weekly
+  is charged 53 times inside the first 365-day window (53 bps of
+  a constant collateral in year one, settling to the long-run
+  365/7 = 52.14 charges/year; DECISIONS.md section 5 states a
+  52 bps/year ceiling); hourly stability accrual floors to zero
+  on small vaults (100,000 sats of collateral at 3% collects 0
+  over a year of hourly accrual vs 3,000 sats accrued annually;
+  even at 1 BTC hourly accrual loses 4,080 sats/year to
+  flooring); and at exactly p1 = 0.4975 x P0, where the exact
+  arithmetic cancels, the three floorings leave a 2-sat gap
+  shortfall on a 100,000,000-cent mint. Honest limits: grid
+  property verification is not a formal proof and not an
+  independent audit; both audits and any mainnet step remain
+  future and owner-gated; a successful `draw_in_kind` needs a
+  journaled gap obligation and is not exercised here (credit
+  conservation and refusal atomicity are).
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 
