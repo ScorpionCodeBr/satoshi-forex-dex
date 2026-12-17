@@ -347,6 +347,7 @@
 import copy
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_FLOOR, localcontext
 from fractions import Fraction
@@ -358,6 +359,33 @@ _ENTRY_DOMAIN = b"sfd-amm-v1\n"
 
 SWAP_FEE_BPS = 5  # 0.05%, whitepaper section 4.2
 SS_GENESIS_MAX_IMBALANCE_BPS = 100  # G6 cross-leg guard
+
+# Class-B (daily-fixing only) terms, DECISIONS.md section
+# 27 (SOL-04/C4/G4/M3, decided by measurement): the pool
+# pauses swaps/deposits in the weekend window and whenever
+# its centre fixing is over 30 h old (so Monday stays
+# paused until a fresh fixing recentres it, and holidays
+# pause by themselves); weekdays the trader pays a
+# staleness fee growing with sqrt(centre age); and the
+# pool is born wide (CL >= 200 bps, A <= 10) instead of
+# widening live LP terms for the weekend. Withdrawals and
+# claims never pause: they price nothing.
+CLASS_B_MAX_CENTRE_AGE_SECONDS = 30 * 3600
+CLASS_B_STALENESS_BPS_PER_SQRT_DAY = 50
+CLASS_B_MIN_CL_RANGE_BPS = 200
+CLASS_B_MAX_SS_AMPLIFICATION = 10
+
+def class_b_fee_bps(centre_age_seconds):
+    """SWAP_FEE_BPS + ceil(50 * sqrt(age / 1 day)), exact
+    integer arithmetic (DECISIONS.md section 27)."""
+    if not _is_int(centre_age_seconds) or centre_age_seconds < 0:
+        raise AmmError("centre_age_seconds is not a non-negative integer")
+    scaled = CLASS_B_STALENESS_BPS_PER_SQRT_DAY ** 2 \
+        * centre_age_seconds
+    root = math.isqrt(scaled // 86400)
+    while root * root * 86400 < scaled:
+        root += 1
+    return SWAP_FEE_BPS + root
 
 def weekend_window(now):
     """[Fri 21:30, Sun 22:30) UTC (TASK-10/M3)."""
@@ -618,11 +646,17 @@ _CLAIM_RECENTRE_KEEPER_FEES_FIELDS = {
     "fee_base_cents", "fee_quote_cents", "entry_hash"}
 _FIELDS = {"genesis": (_GENESIS_FIELDS, _LEGACY_GENESIS_FIELDS,
                        _GENESIS_FIELDS | {"daily_fixing_pair",
-                                          "weekend_surcharge_bps"}),
+                                          "weekend_surcharge_bps"},
+                       _GENESIS_FIELDS | {"daily_fixing_pair",
+                                          "weekend_surcharge_bps",
+                                          "feed_class",
+                                          "centre_fixing_at"}),
            "swap": (_SWAP_FIELDS, _SWAP_FIELDS | {"now", "fee_bps"}),
            "recentre": (_RECENTRE_FIELDS,
-                        _LEGACY_RECENTRE_FIELDS),
-           "deposit": (_DEPOSIT_FIELDS,),
+                        _LEGACY_RECENTRE_FIELDS,
+                        _RECENTRE_FIELDS | {"fixing_at"}),
+           "deposit": (_DEPOSIT_FIELDS,
+                       _DEPOSIT_FIELDS | {"now"}),
            "withdraw": (_WITHDRAW_FIELDS,),
            "claim_lp_fees": (_CLAIM_LP_FEES_FIELDS,),
            "claim_insurance_fees":
@@ -711,7 +745,8 @@ class HybridAmm:
                  recentre_keeper_bounty_cap_quote_cents=
                  GENESIS_RECENTRE_KEEPER_BOUNTY_CAP_QUOTE_CENTS,
                  daily_fixing_pair=False,
-                 weekend_surcharge_bps=0):
+                 weekend_surcharge_bps=0,
+                 feed_class=None, centre_fixing_at=None):
         # Keeper carve terms (DECISIONS.md section 14):
         # both None is the legacy genesis -- no terms
         # journaled, carve 0 forever for that pool, the
@@ -793,6 +828,31 @@ class HybridAmm:
             raise AmmError("stableswap genesis reserves are over "
                            "100 bps from oracle balance; cross-leg "
                            "arbitrage genesis refused (G6)")
+        # Feed class (section 27): "A" has a live leg and
+        # never carries fixing terms; "B" is daily-fixing
+        # only, born wide, no weekend surcharge (it pauses
+        # instead), and names the genesis fixing time.
+        # None is the legacy/unclassified pool, unchanged.
+        if feed_class not in (None, "A", "B"):
+            raise AmmError('feed_class is not None, "A" or "B"')
+        if feed_class == "B":
+            if weekend_surcharge_bps or not _is_int(centre_fixing_at) \
+                    or centre_fixing_at < 0 \
+                    or cl_range_bps < CLASS_B_MIN_CL_RANGE_BPS \
+                    or ss_amplification > CLASS_B_MAX_SS_AMPLIFICATION:
+                raise AmmError(
+                    "class-B pool requires centre_fixing_at, "
+                    "cl_range_bps >= 200, ss_amplification <= 10 "
+                    "and no weekend surcharge (it pauses; "
+                    "DECISIONS.md section 27)")
+            daily_fixing_pair = True
+        elif centre_fixing_at is not None or (feed_class == "A"
+                and (daily_fixing_pair or weekend_surcharge_bps)):
+            raise AmmError(
+                "fixing terms belong to a class-B pool only; "
+                "a class-A pool has a live leg (section 27)")
+        self._feed_class = feed_class
+        self._centre_fixing_at = centre_fixing_at
         self._daily_fixing_pair = daily_fixing_pair
         self._weekend_surcharge_bps = weekend_surcharge_bps
         self._base_currency = base_currency
@@ -869,9 +929,12 @@ class HybridAmm:
                     self._keeper_carve_percent,
                 "recentre_keeper_bounty_cap_quote_cents":
                     self._keeper_bounty_cap_quote_cents})
-        if daily_fixing_pair or weekend_surcharge_bps:
+        if daily_fixing_pair or weekend_surcharge_bps or feed_class:
             genesis.update(daily_fixing_pair=daily_fixing_pair,
                            weekend_surcharge_bps=weekend_surcharge_bps)
+            if feed_class:
+                genesis.update(feed_class=feed_class,
+                               centre_fixing_at=centre_fixing_at)
         self._append(genesis)
 
     # -- accessors ---------------------------------------------------
@@ -1157,6 +1220,42 @@ class HybridAmm:
     def journal(self):
         return copy.deepcopy(self._journal)
 
+    @property
+    def feed_class(self):
+        return self._feed_class
+
+    @property
+    def centre_fixing_at(self):
+        return self._centre_fixing_at
+
+    def _require_fixing_fresh(self, action, now):
+        """Class-B pause (section 27), fail-closed. Returns
+        the centre age in seconds; other pools return None.
+        A missing/backwards now, the weekend window, or a
+        fixing over 30 h old refuses whole -- Monday and
+        holidays stay paused until a fresh fixing
+        recentres the pool. Withdrawals/claims never call
+        this: they price nothing."""
+        if self._feed_class != "B":
+            return None
+        if not _is_int(now) or now < self._centre_fixing_at:
+            raise AmmError(
+                f"class-B {action} requires now at or after "
+                "the centre fixing; refusing fail-closed")
+        if weekend_window(now):
+            raise AmmError(
+                f"class-B {action} paused in the weekend "
+                "window [Fri 21:30, Sun 22:30) UTC: no "
+                "fixing exists to quote from (section 27); "
+                "withdrawals and claims stay open")
+        age = now - self._centre_fixing_at
+        if age > CLASS_B_MAX_CENTRE_AGE_SECONDS:
+            raise AmmError(
+                f"class-B {action} paused: centre fixing is "
+                f"{age} s old, over the 30 h cap; a fresh "
+                "fixing re-centring resumes it (section 27)")
+        return age
+
     # -- quoting -------------------------------------------------------
 
     def quote(self, direction, amount_in_cents, *,
@@ -1177,6 +1276,7 @@ class HybridAmm:
                 or min_amount_out_cents < 0:
             raise AmmError(
                 "min_amount_out_cents is not a non-negative integer")
+        age = self._require_fixing_fresh("swap", now)
         cl_in, cl_out = self._cl_quote(direction, amount_in_cents)
         ss_in = amount_in_cents - cl_in
         ss_out = self._ss_quote(direction, ss_in) if ss_in else 0
@@ -1188,6 +1288,8 @@ class HybridAmm:
                     "zero; refusing the dust swap whole")
         gross = cl_out + ss_out
         fee_bps = SWAP_FEE_BPS
+        if age is not None:
+            fee_bps = class_b_fee_bps(age)
         if self._weekend_surcharge_bps:
             if not _is_int(now) or now < 0:
                 raise AmmError("weekend-surcharge pool requires now")
@@ -1430,7 +1532,7 @@ class HybridAmm:
             "ss_quote_cents": self._ss[1],
             "fee_base_cents": self._fees[0],
             "fee_quote_cents": self._fees[1]}
-        if self._weekend_surcharge_bps:
+        if self._weekend_surcharge_bps or self._feed_class == "B":
             body.update(now=priced.now, fee_bps=priced.fee_bps)
         return self._append(body)
 
@@ -1462,7 +1564,7 @@ class HybridAmm:
                 + "; refusing whole before mutating or "
                 "journaling anything")
 
-    def deposit(self, holder, base_cents, quote_cents):
+    def deposit(self, holder, base_cents, quote_cents, *, now=None):
         """Deposit base/quote cents; mint and return LP shares
         (module header for the allocation and pricing rules).
         Any refusal mutates nothing."""
@@ -1473,6 +1575,10 @@ class HybridAmm:
                 raise AmmError(f"{name} is not a non-negative integer")
         if base_cents == 0 and quote_cents == 0:
             raise AmmError("deposit is zero on both sides")
+        # Class B: shares priced at a stale fixing are a
+        # synthetic swap at that price, so deposits pause
+        # with swaps (section 27, the section 10 rule).
+        self._require_fixing_fresh("deposit", now)
         cl_value = self._value_scaled(*self._cl)
         ss_value = self._value_scaled(*self._ss)
         pool_value = cl_value + ss_value
@@ -1519,7 +1625,7 @@ class HybridAmm:
         self._lp_shares[holder] = \
             self._lp_shares.get(holder, 0) + minted
         self._total_shares += minted
-        self._append({
+        body = {
             "kind": "deposit", "holder": holder,
             "base_cents": base_cents, "quote_cents": quote_cents,
             "cl_base_deposit_cents": cl_alloc[0],
@@ -1534,7 +1640,10 @@ class HybridAmm:
             "ss_base_cents": self._ss[0],
             "ss_quote_cents": self._ss[1],
             "fee_base_cents": self._fees[0],
-            "fee_quote_cents": self._fees[1]})
+            "fee_quote_cents": self._fees[1]}
+        if self._feed_class == "B":
+            body["now"] = now
+        self._append(body)
         return minted
 
     def withdraw(self, holder, shares):
@@ -1725,7 +1834,8 @@ class HybridAmm:
                 "(numerator/denominator, quote cents per base cent)")
 
     def recentre(self, new_rate_num, new_rate_den, *,
-                 keeper_id=None, keeper_due_reason=None):
+                 keeper_id=None, keeper_due_reason=None,
+                 fixing_at=None):
         """Re-centre the CL range (and stableswap peg) on a new
         oracle rate, rebalancing CL reserves to the new centre
         at preserved value. Returns the journal entry. The
@@ -1758,7 +1868,8 @@ class HybridAmm:
             self._apply_recentre(new_rate_num, new_rate_den,
                                  keeper_id=keeper_id,
                                  keeper_due_reason=
-                                 keeper_due_reason))
+                                 keeper_due_reason,
+                                 fixing_at=fixing_at))
 
     @staticmethod
     def _check_keeper_due_reason(reason):
@@ -1847,7 +1958,18 @@ class HybridAmm:
     def _apply_recentre(self, new_rate_num, new_rate_den, *,
                         keeper_id=None,
                         keeper_due_reason=None,
-                        legacy=False):
+                        legacy=False, fixing_at=None):
+        # Class B: only a strictly newer fixing recentres,
+        # so replaying an old fixing can never reopen a
+        # paused pool; other pools carry no fixing time.
+        if self._feed_class == "B":
+            if not _is_int(fixing_at) \
+                    or fixing_at <= self._centre_fixing_at:
+                raise AmmError(
+                    "class-B re-centring requires fixing_at "
+                    "strictly newer than the centre fixing")
+        elif fixing_at is not None:
+            raise AmmError("fixing_at belongs to a class-B pool only")
         old = (self._rate_num, self._rate_den, self._cl[0],
                self._cl[1])
         with localcontext() as ctx:
@@ -1884,6 +2006,8 @@ class HybridAmm:
             bounty = self._keeper_bounty(new_rate_num,
                                          new_rate_den)
         self._cl = [new_base, new_quote]
+        if self._feed_class == "B":
+            self._centre_fixing_at = fixing_at
         self._fees[1] += dust
         self._rate_num, self._rate_den = new_rate_num, new_rate_den
         if bounty != [0, 0]:
@@ -1913,6 +2037,8 @@ class HybridAmm:
                     self._keeper_bucket[0],
                 "keeper_bucket_quote_cents":
                     self._keeper_bucket[1]})
+        if self._feed_class == "B":
+            entry["fixing_at"] = fixing_at
         return self._append(entry)
 
     def _append(self, body):
@@ -1972,7 +2098,9 @@ class HybridAmm:
                     "recentre_keeper_bounty_cap_quote_cents"),
                 daily_fixing_pair=genesis.get("daily_fixing_pair", False),
                 weekend_surcharge_bps=genesis.get(
-                    "weekend_surcharge_bps", 0))
+                    "weekend_surcharge_bps", 0),
+                feed_class=genesis.get("feed_class"),
+                centre_fixing_at=genesis.get("centre_fixing_at"))
         except AmmError as exc:
             raise AmmError(f"stored genesis does not load: {exc}") \
                 from exc
@@ -2016,7 +2144,8 @@ class HybridAmm:
                 self._apply_swap(priced, entry["min_amount_out_cents"])
             elif entry["kind"] == "deposit":
                 self.deposit(entry["holder"], entry["base_cents"],
-                             entry["quote_cents"])
+                             entry["quote_cents"],
+                             now=entry.get("now"))
             elif entry["kind"] == "withdraw":
                 self.withdraw(entry["holder"], entry["shares"])
             elif entry["kind"] == "claim_lp_fees":
@@ -2046,7 +2175,8 @@ class HybridAmm:
                         entry["new_rate_den"],
                         keeper_id=entry["keeper_id"],
                         keeper_due_reason=
-                        entry["keeper_due_reason"])
+                        entry["keeper_due_reason"],
+                        fixing_at=entry.get("fixing_at"))
                 else:
                     # Legacy entry: keeper None, payout 0,
                     # bucket preserved (section 14).

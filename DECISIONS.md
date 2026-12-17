@@ -3096,3 +3096,66 @@ when the router has them, but no dedicated fractional composed
 test exists yet. Network fees are a caller estimate in emulation,
 charged in the ledger, not deducted from collateral. Reopening
 gate for a buffer pool: the Tier-2 gates of section 23.
+
+## 27. Class-B pause, staleness fee and wide genesis (SOL-04, C4/G4/M3)
+
+Decided 2026-12-17 (hard mode, slice B11), implemented in
+`prototype/amm.py` (8/8 tests, `prototype/tests/test_class_b_pause.py`),
+measurement reproducible in `scripts/class_b_weekend_study.py`,
+emulation labelled. Classification: class A has a live leg (EUR/USD:
+live spot median anchored by a daily reference, cross halt at 50 bps);
+class B is daily-fixing only. No bound class-B pool can open today --
+`bound_amm` prices EUR/USD only -- so this is the listing mechanism a
+class-B pair must be born under, not a live pool.
+
+**Numbers** (4,000,000-cent pool, 50/50 genesis, one informed trader
+against a stale fixing, scenario deltas, no empirical vol claim). At a
+5% true move the free option leaks 66,386c (1.660% of pool) at the
+plain 5 bp fee, 58,525c (1.463%) with the maximum +50 bp weekend
+surcharge, and 51,444c (1.286%) if the CL band is also widened
+50 -> 200 bps for the weekend: temporal widening (M3 as written) cuts
+the tail leak by only about an eighth, changes live LP terms mid-life,
+and still quotes a price nobody knows. It is rejected. A surcharge
+alone deters moves under ~0.5% and nothing above. Stableswap-only A10
+(SOL-04 as written) leaks least of the open shapes (18,505c, 0.463%)
+but charges an honest 100,000c trade ~49 bps of slippage against
+9.9 bps for the wide hybrid; with the weekend paused and no real
+volume data, that trade is not decided here -- reopening trigger:
+measured class-B volume versus gap frequency.
+
+**Mechanism.** A class-B pool (1) is born wide or refused: CL range
+>= 200 bps, A <= 10, no weekend surcharge, genesis fixing time named;
+(2) pauses swaps and deposits -- deposits are shares priced at the
+stale fixing, a synthetic swap -- in the weekend window
+[Fri 21:30, Sun 22:30) UTC and whenever the centre fixing is over
+30 h old, so Monday stays paused until a fresh fixing recentres it
+and holidays pause by age alone; a missing or backwards clock refuses
+fail-closed; (3) recentres only on a strictly newer fixing, so
+replaying an old fixing never reopens it; (4) weekdays charges
+5 + ceil(50 * sqrt(centre age / 1 day)) bps (30 bps at 6 h, 55 at
+24 h, 61 at the 30 h cap). Withdrawals and claims never pause: they
+price nothing, and LP exit is never trapped. Journal/replay carry the
+class, fixing times, clock and fee; legacy and class-A pools are
+unchanged. SOL-04's KKT routing is not adopted here: the cross-leg
+genesis that made sequential routing arbitrageable is already refused
+(G6), and B11's findings were C4/G4/M3.
+
+**Who pays.** The trader pays the staleness fee, split 80% LP / 20%
+insurance / 0% protocol as every swap fee; the LP bears the residual
+weekday adverse selection beyond the fee (measured above, never
+subsidised by the fund, which covers the holder's peg); the user bears
+the pause -- 49 h a week (29.2%) plus the wait for the next fixing --
+and wider slippage, in exchange for never being quoted a stale fixing
+as if it were a live rate. The pool earns 0 while paused. No network
+fee arises in emulation; a real recentring keeper is paid as section
+14 already decides.
+
+**Limits, named at closing.** Unbound emulation with a caller-supplied
+clock: no signed class-B round, bound pool, or fixing feed exists yet,
+so the fixing time is an assertion until a class-B pair is wired
+through the oracle, and that wiring must derive it from the signed
+round, never the caller. The 50 bps/sqrt-day and 30 h constants are
+scenario-chosen, not calibrated on real fixing gaps. Vault
+mint/redeem and DLC settlement are untouched by this pause. "24/7 with
+the same rate at 3 a.m. on Sunday" remains false for class B and must
+never be claimed for it.
