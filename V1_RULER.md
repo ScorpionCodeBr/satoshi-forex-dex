@@ -9,7 +9,7 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
 
 ## Two rulers, always side by side
 
-- **v1.0 (this file): 30/37 slices closed = 81% (81.1%).** Scope: the Tier-1 bilateral,
+- **v1.0 (this file): 31/37 slices closed = 84% (83.8%).** Scope: the Tier-1 bilateral,
   non-fungible design decided in DECISIONS 23, for USD/EUR/BRL — design, motor
   and simulations reachable with only us and code: offline, regtest, Signet and
   labelled emulation. Emulation counts, and says it is emulation.
@@ -49,7 +49,10 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
   buckets stay inside the already-partial threshold deliverable
   (transaction layer, driver and transport still missing), and the
   B10 wiring is one-process emulation inside the already-partial
-  economics deliverable, 1.5x still missing. Redefining v1.0
+  economics deliverable, 1.5x still missing; nor closing A8:
+  the driver-level regtest roll is evidence inside the already-
+  partial Phase-1 manual-roll deliverable, whose on-chain
+  criterion is the dated 2026-12-22 Signet roll. Redefining v1.0
   must never look like a jump in progress: both numbers are reported
   together, every time.
 
@@ -60,7 +63,7 @@ a separate endless queue. Calendar is neither waited for nor faked: the WP6
 on-chain roll maturing 2026-12-22 is a dated post-slice observation with a
 pre-registered reopening trigger if it fails.
 
-## A — L1 / DLC / oracle (13/15)
+## A — L1 / DLC / oracle (14/15)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -71,7 +74,7 @@ pre-registered reopening trigger if it fails.
 | A5 | Chain view + broadcast safety / preflight | closed | chainview, preflight, property verifiers |
 | A6 | Single-oracle rounds + DLC attestation (TWAP, cross halt, nonce registry) | closed | oracle/dlc/bip340, live round records |
 | A7 | Threshold crypto per operator (DKG, FROST, transport, bulletin board, QC safety) | closed (loopback/emulation) | frost/threshold/transport/consensus modules + tests |
-| A8 | WP6 roll end-to-end driven by the driver itself | partial (stopped) | shapes proven via Rust example; missing driver-level regtest roll (top-up + withdrawal). The specific working copy for this front is stopped awaiting the author's renewed confirmation for that copy; no other slice waits on it. Signet roll 2026-12-22 = dated observation |
+| A8 | WP6 roll end-to-end driven by the driver itself | closed (regtest) | the driver's own functions in runbook order against a throwaway regtest node (`prototype/regtest/rehearse_driver_roll.py`, 33 checks): setup, real Core wallet PSBT signing, funding/CET confirmation through bound chain reads (`regtest_chain.py` keeps chainview's complete-set/prevout/header/sequence/unspent rules over one local node, `corroborated=False` by name, 7 tests), exact top-up 95,738 sats derived and funded by the driver at −30% into the reopened 317,460-sat vault, withdrawal 50,782 sats at +30% into 170,940, fees and who-pays exact from bound prevouts, reopened grid settled at par and reopened refund confirmed after its locktime (`prototype/regtest/DRIVER_ROLL.md`). Limits: one local node, not the Signet quorum; test oracle, synthetic exact steps; both keys/wallets in one rehearsal, no interactive MuSig2 session; fixed 200/300-sat fees in an empty mempool (roll ~1.3–1.4 sat/vB, A12 bump not wired into the driver); no second-cycle driver command (reopened CET/refund are labelled consensus checks). Signet roll 2026-12-22 = dated observation, failure reopens A8 |
 | A9 | Threshold shares complete a real CET | closed (regtest) | actual DKG 5-of-7/6-of-7 shares completed both tier CETs, 21/21, consensus rejected the cross-tier secret; one process held the operators, independence not proved |
 | A10 | Signed v2 price round | closed (emulation) | producer, consumer and transport session all in tree: v2 round signed by actual FROST tier shares (7/7 + 13/13), engine mints/redeems/roll-checks fail-closed (4/4 + 7/7), and a per-operator FROST signing session in `tier_operator` over transport (5/5 new tests; session binds tier/epoch/pubkey/pinned set/round hash/signer set/attempt, attempt durable before any envelope leaves, identifiable abort, fail-closed refusals; loopback round consumed by the real engine, stress tier redeems). Limits: one test process holds the operator objects, loopback is labelled emulation, unsigned round is caller-supplied (no independent price verification per operator), signing-session liveness under fault not proven (A14 covers dissemination) |
 | A11 | SATBRL vault settled | closed (regtest) | funded, settled and rolled in both shapes (top-up −30%, withdrawal +30%), 23/23, synthetic labelled PTAX-midpoint fixes through the real `brl_leg`, consensus rejected the wrong-step attestation (`prototype/regtest/SATBRL.md`). Limits: test oracle, not a threshold set or signed round; synthetic fixes landing exactly on grid steps; one miner-paid funding output; mocktime; nothing about Signet, live feeds or a real peg |
@@ -144,9 +147,7 @@ Speed comes only from parallelism on disjoint fronts with one sequential
 integrator; tests, acceptance, adversarial and hidden clients are never cut.
 Exhaustive verification only when it blocks a slice, is a critical failure, or
 is exposed by the slice — no more serial "parts" as a whole round. Current
-bottlenecks: A8 (driver roll; its specific working copy stopped
-awaiting the author's renewed confirmation for that copy), A15
-(variable-length cohort pre-signing in the transaction layer, then
+bottlenecks: A15 (variable-length cohort pre-signing in the transaction layer, then
 regtest/driver/transport), B10 (1.5x class alone), C4/C6 (manual as
 product; from-zero acceptance pending), then the C7/C8 gates.
 

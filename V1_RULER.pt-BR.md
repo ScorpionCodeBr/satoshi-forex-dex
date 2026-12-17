@@ -10,7 +10,7 @@ engine/economia, docs/portões.
 
 ## Duas réguas, sempre lado a lado
 
-- **v1.0 (este arquivo): 30/37 fatias fechadas = 81% (81,1%).** Escopo: o desenho
+- **v1.0 (este arquivo): 31/37 fatias fechadas = 84% (83,8%).** Escopo: o desenho
   Tier-1 bilateral, não fungível, decidido na DECISIONS 23, para USD/EUR/BRL —
   desenho, motor e simulações alcançáveis só com nós e código: offline,
   regtest, Signet e emulação rotulada. Emulação conta, e diz que é emulação.
@@ -52,7 +52,10 @@ engine/economia, docs/portões.
   entrega de limiar já parcial (faltam camada de transações,
   driver e transporte); e a ligação da B10 é emulação em um
   processo dentro da entrega de economia já parcial, faltando a
-  1.5x. Redefinir
+  1.5x; nem fechar a A8: o roll do driver em regtest é evidência
+  dentro da entrega já parcial de roll manual da Fase 1, cujo
+  critério on-chain é o roll datado em Signet de 2026-12-22.
+  Redefinir
   a v1.0 nunca pode parecer um salto de progresso: os dois números são
   reportados juntos, toda vez.
 
@@ -63,7 +66,7 @@ não como uma fila separada infinita. O calendário não se espera nem se finge:
 o roll on-chain do WP6, com vencimento em 2026-12-22, é uma observação datada
 pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 
-## A — L1 / DLC / oráculo (13/15)
+## A — L1 / DLC / oráculo (14/15)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -74,7 +77,7 @@ pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 | A5 | Visão da cadeia + segurança de broadcast / preflight | fechada | chainview, preflight, verificadores de propriedades |
 | A6 | Rodadas de oráculo único + atestação DLC (TWAP, halt cruzado, registro de nonces) | fechada | oracle/dlc/bip340, registros de rodadas ao vivo |
 | A7 | Criptografia de limiar por operador (DKG, FROST, transporte, bulletin board, segurança de QC) | fechada (loopback/emulação) | módulos frost/threshold/transport/consensus + testes |
-| A8 | Roll do WP6 de ponta a ponta conduzido pelo próprio driver | parcial (parada) | formatos provados via exemplo Rust; falta roll em regtest no nível do driver (top-up + saque). A cópia de trabalho específica desta frente está parada aguardando a confirmação renovada do autor para aquela cópia; nenhuma outra fatia espera por ela. Roll em Signet em 2026-12-22 = observação datada |
+| A8 | Roll do WP6 de ponta a ponta conduzido pelo próprio driver | fechada (regtest) | as próprias funções do driver na ordem do runbook contra um nó regtest descartável (`prototype/regtest/rehearse_driver_roll.py`, 33 checagens): setup, assinatura de PSBT em carteiras Core reais, confirmação de financiamento/CET por leituras de cadeia vinculadas (`regtest_chain.py` mantém as regras do chainview de conjuntos completos/prevouts/cabeçalho/sequências/não gasto sobre um único nó local, `corroborated=False` pelo nome, 7 testes), top-up exato de 95.738 sats derivado e financiado pelo driver a −30% no cofre reaberto de 317.460 sats, saque de 50.782 sats a +30% em 170.940, taxas e quem-paga exatos a partir de prevouts vinculados, grade do cofre reaberto liquidada no par e refund do reaberto confirmado depois do locktime (`prototype/regtest/DRIVER_ROLL.pt-BR.md`). Limites: um único nó local, não o quórum da Signet; oráculo de teste, passos sintéticos exatos; as duas chaves/carteiras em um ensaio, sem sessão MuSig2 interativa; taxas fixas de 200/300 sats em mempool vazia (roll ~1,3–1,4 sat/vB, bump da A12 não ligado ao driver); sem comando de segundo ciclo no driver (CET/refund do reaberto são checagens de consenso rotuladas). Roll em Signet em 2026-12-22 = observação datada, falha reabre a A8 |
 | A9 | Shares de limiar completam uma CET real | fechada (regtest) | shares reais de DKG 5-of-7/6-of-7 completaram os dois CETs de tier, 21/21, o consenso rejeitou o segredo cross-tier; um processo segurava os operadores, independência não provada |
 | A10 | Rodada de preço v2 assinada | fechada (emulação) | produtor, consumidor e sessão sobre transporte na árvore: rodada v2 assinada por shares FROST reais dos tiers (7/7 + 13/13), engine emite/resgata/confere roll fail-closed (4/4 + 7/7), e sessão de assinatura FROST por operador no `tier_operator` sobre transporte (5/5 testes novos; sessão vincula tier/época/pubkey/conjunto fixado/hash da rodada/assinantes/tentativa, tentativa durável antes de qualquer envelope sair, aborto identificável, recusas fail-closed; rodada em loopback consumida pelo engine real, tier de estresse resgata). Limites: um processo de teste segura os objetos dos operadores, loopback é emulação rotulada, rodada não assinada é fornecida pelo chamador (sem verificação independente de preço por operador), vivacidade da sessão de assinatura sob falha não provada (a A14 cobre a disseminação) |
 | A11 | Cofre SATBRL liquidado | fechada (regtest) | financiado, liquidado e rolado nos dois formatos (top-up −30%, saque +30%), 23/23, fixings sintéticos rotulados pelo ponto médio da PTAX através da `brl_leg` real, o consenso rejeitou a atestação de passo errado (`prototype/regtest/SATBRL.pt-BR.md`). Limites: oráculo de teste, não conjunto de limiar nem rodada assinada; fixings sintéticos exatamente nos passos da grade; um único output de financiamento pago pelo minerador; mocktime; nada sobre Signet, feeds ao vivo ou peg real |
@@ -148,9 +151,7 @@ A velocidade vem só do paralelismo em frentes disjuntas com um integrador
 sequencial; testes, aceitação, adversarial e clientes ocultos nunca são
 cortados. Verificação exaustiva só quando ela bloqueia uma fatia, é uma falha
 crítica ou é exposta pela fatia — fim das "partes" em série como rodada
-inteira. Gargalos atuais: A8 (roll do driver; a cópia de trabalho
-específica parada aguardando a confirmação renovada do autor para
-aquela cópia), A15 (pré-assinatura de coorte de comprimento
+inteira. Gargalos atuais: A15 (pré-assinatura de coorte de comprimento
 variável na camada de transações, depois regtest/driver/
 transporte), B10 (só a classe 1.5x), C4/C6 (manual como produto;
 aceitação do zero pendente), depois os portões C7/C8.
