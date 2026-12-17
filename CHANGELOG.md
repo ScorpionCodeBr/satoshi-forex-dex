@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.8.0 (2026-12-17).**
+**Current design version: 0.9.0 (2026-12-17).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,52 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.9.0 — 2026-12-17
+
+Minor bump: three closed slices. State: 35/37 v1.0 slices closed
+(95%, 94.6%; A 15/15, B 13/13, C 7/9) beside 40.8% of the full
+Phases 0-5 vision (`V1_RULER.md`), unchanged: cohort buckets closed
+in emulation (logical operators in one physical process, no
+independent operators, live network or commercial feed) stay inside
+the already-partial threshold deliverable, and the manual plus its
+from-zero acceptance are v1.0 gates, not roadmap deliverables. Open
+exactly: C7 hidden rigorous clients and C8 final adversarial pass
+with closing council. This is not 100% and not a product.
+
+- **A15 closed (emulation, DECISIONS 36).** Variable-length cohort
+  pre-signing in Rust (real two-party MuSig2 exchange, secret-free
+  gates, own `SFDC` v1 encoding; the 301-step per-vault path
+  untouched), regtest cohort CET spends from real threshold shares
+  (26/26 checks, including the 1.5x cushion bucket outside the 2x
+  band), driver cohort choice pinning `cohort_set_id` in a
+  hash-chained journal and WP5 setup consuming the pin,
+  per-operator leaderless transport with dealerless Joint-Feldman
+  DKG, and the 1.5x cohort band [P0/3, 2.0x] with identical Rust and
+  Python vectors. Limits named in the ruler: emulation, in-memory
+  cohort operator, WP5 cohort complete/roll refuse by name, driver
+  2x only, no live oracle, liquidity or peg proved. Privacy
+  precisely: non-singling-out by the oracle, not anonymity.
+- **C6 closed, and C4 with it.** The manual was executed from zero
+  in a clean clone against `4b92ccc`, manual only
+  (`ACCEPTANCE_C6.md`): the documented suite failed its own WP5
+  gate because `cargo test` does not leave `wp5_setup` — explicit
+  build line fixed in both manuals and runbooks, WP5 module 38/38,
+  0 skipped — the dry-run ledger became a labelled, verified
+  replay, stale status was fixed, and 8 docs-sync regressions
+  failed before and pass after. Not executed, named there: track D
+  Signet repetition (faucet plus calendar), sibling rehearsals,
+  cold cache, the clone step itself.
+- Integration checks run on the merged tree: full
+  `cargo test --offline` 137 lib + 1 bin passed, targeted Python
+  oracle cohort 33 OK, prototype cohort 19 OK, WP5 38 OK with the
+  binary gate, root 93 OK, docs-sync re-run clean after
+  re-measuring counts (1115 prototype/tests, 501 oracle, Rust 138).
+  No full heavy Python suite as one block and no regtest rehearsal
+  re-run are claimed at integration; the fronts' regtest evidence
+  (A15 26/26, C6 track C 49/49) stands as recorded. The WP6 Signet
+  roll maturing 2026-12-22 remains a dated observation, not a
+  result.
 
 ## 0.8.0 — 2026-12-17
 

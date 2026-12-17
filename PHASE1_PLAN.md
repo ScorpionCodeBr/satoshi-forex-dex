@@ -6602,12 +6602,18 @@ second-operator runbook repetition. Current counts, measured
 2026-12-17 in this tree (historical counts above are dated records
 of their day, not current totals): `scripts/audit_currency_math.py`
 167 checks, 0 failures (run, exit 0); `simulate.py` exit 0 (run);
-Python test discovery from the repo root counts 1096 tests in
-`prototype/tests` and 483 tests in `prototype/oracle/tests`
+Python test discovery from the repo root counts 1115 tests in
+`prototype/tests` and 501 tests in `prototype/oracle/tests`
 (`prototype/tests` run in full 2026-12-17 at the hard-mode
 integration 3: 984 ran, OK, 24 skipped; the 33 tests added since (A12 fee market 21 + B8 who-pays 12) run OK at hard-mode integration 5, no full re-run of all claimed here; integration 6 added the WP5 binary gate test and ran the touched oracle suites targeted, 24 OK; integration 7 added the 20 B10 capacity/pass-through tests (1018 + 20 = 1038; an import defect that made the new module fail only in full discovery was found and fixed there) and ran root 93 OK plus B10/funding/insurance-claim/who-pays targeted, 54 OK; integration 8 added A13 keeper-chain 13 + B10 wiring 15 (1038 + 28 = 1066, re-measured by discovery, both suites run targeted 28 OK) and the A15 cohort oracle tests (461 + 22 = 483, run targeted 22 OK; Rust 113 + 3 = 116 counted in source), no full heavy suite or regtest re-run claimed here; the B10 1.5x front then added 23 tests (1066 + 23 = 1089), run targeted with the economics wiring 38 OK, the touched engine/lifecycle/keeper/insurance/router/WP5 suites 248 OK (25 skipped) and oracle DLC 11 OK, no full Python re-run claimed; integration 9 then merged A8 (7 regtest-chain tests, 1089 + 7 = 1096, re-measured by discovery), B10 and the C4 manual, and ran targeted at integration: regtest-chain + 1.5x + economics wiring 45 OK, engine/lifecycle/keeper-chain/insurance/router/autoroll 190 OK, docs-sync re-run after the count fix, no full heavy Python or regtest re-run claimed; the oracle count is discovery,
 with the touched threshold suites run targeted, 20 OK, and no full
-oracle re-run claimed here); the Rust crate carries 131 `#[test]`
-functions (116 + 15 B10 1.5x; full `cargo test --offline` run
-2026-12-17 on that front: 130 lib + 1 bin passed, 0 failed). Nothing in this plan upgrades a
+oracle re-run claimed here; integration 10 then merged A15
+(1096 + 19 = 1115 prototype, 483 + 18 = 501 oracle, re-measured by
+discovery) with C6/C4 and ran targeted: oracle cohort 33 OK,
+prototype cohort 19 OK, WP5 38 OK with the binary gate, root 93 OK,
+docs-sync after the count fix; no full heavy Python suite or regtest
+rehearsal re-run claimed); the Rust crate carries 138 `#[test]`
+functions (131 + 7 A15 cohort; full `cargo test --offline` run
+2026-12-17 on the merged integration tree: 137 lib + 1 bin passed,
+0 failed). Nothing in this plan upgrades a
 target to a result.

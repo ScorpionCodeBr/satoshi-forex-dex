@@ -92,18 +92,17 @@ can never look like a jump in progress. As recorded in
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** | **32/37 slices closed = 86% (86.5%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** | **35/37 slices closed = 95% (94.6%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** | **40.8%** | Everything [ROADMAP.md](ROADMAP.md) promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic are in [README.md](README.md); a partial deliverable counts 0.5. |
 
 Do not inflate either number, and do not quote one without the other.
 The ruler file, not this manual, is the authority if the two ever
 disagree; this manual copies the count, it does not recount it.
 
-Open v1.0 work is exactly: A15 variable-length cohort pre-signing
-(then regtest/driver/transport and the 1.5x cohort band), this
-manual's own slice C4 (only C6 remains for it), the C6 from-zero
-acceptance, C7 hidden rigorous clients, and the C8 final
-adversarial pass with closing council. The WP6 Signet roll
+Open v1.0 work is exactly the two closing gates: C7 hidden
+rigorous clients, and the C8 final adversarial pass with closing
+council. A15 (cohort buckets, emulation), this manual's slice C4
+and the C6 from-zero acceptance closed on 2026-12-17. The WP6 Signet roll
 maturing **2026-12-22** is a **dated observation, not a result**:
 nobody may claim it early, and if it fails the ruler says which slice
 reopens.
@@ -600,7 +599,7 @@ And the mandatory label, whenever v1.0 closes: **100% of the
 design/motor/simulations on the closed ruler, NOT a product —
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the author's new express decision.** A false 100% is
-prohibited. Today the count is 32/37, with the full vision at 40.8%.
+prohibited. Today the count is 35/37, with the full vision at 40.8%.
 
 ## 11. Reporting a defect, or contributing
 
@@ -613,7 +612,7 @@ translation drift. A short, checked correction beats a long,
 unverified proposal.
 
 For a defect — including "this manual told me to do X and X failed",
-which is a first-class defect while C6 is open — include:
+which stays a first-class defect after C6 — include:
 
 - the track (A, B, C or D), the exact command, the directory you ran
   it from, the exit code, and the output, trimmed to the failure;

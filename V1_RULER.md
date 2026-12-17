@@ -9,7 +9,7 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
 
 ## Two rulers, always side by side
 
-- **v1.0 (this file): 32/37 slices closed = 86% (86.5%).** Scope: the Tier-1 bilateral,
+- **v1.0 (this file): 35/37 slices closed = 95% (94.6%).** Scope: the Tier-1 bilateral,
   non-fungible design decided in DECISIONS 23, for USD/EUR/BRL — design, motor
   and simulations reachable with only us and code: offline, regtest, Signet and
   labelled emulation. Emulation counts, and says it is emulation.
@@ -55,7 +55,12 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
   criterion is the dated 2026-12-22 Signet roll, and the 1.5x class
   is library terms/grid plus one-process journal emulation inside
   that same already-partial economics deliverable, with no live HP
-  capital, driver mode or regtest spend. Redefining v1.0
+  capital, driver mode or regtest spend; nor closing A15/C4/C6:
+  cohort buckets closed in emulation (logical operators in one
+  physical process, no independent operators, live network or
+  commercial feed) stay inside the already-partial (0.5) threshold
+  deliverable, and the manual plus its from-zero acceptance are
+  v1.0 gates, not roadmap deliverables. Redefining v1.0
   must never look like a jump in progress: both numbers are reported
   together, every time.
 
@@ -66,7 +71,7 @@ a separate endless queue. Calendar is neither waited for nor faked: the WP6
 on-chain roll maturing 2026-12-22 is a dated post-slice observation with a
 pre-registered reopening trigger if it fails.
 
-## A — L1 / DLC / oracle (14/15)
+## A — L1 / DLC / oracle (15/15)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -113,7 +118,7 @@ DECISIONS 30 (B8). B8's small-vault mining-fee finding is decided with numbers i
 DECISIONS 32 (capped pass-through; hard minimum and longer cycle
 rejected); that wiring is now closed in B10 (emulation, limits above).
 
-## C — Docs / acceptance / gates (5/9)
+## C — Docs / acceptance / gates (7/9)
 
 | # | Slice | State | Evidence / exact missing bit |
 |---|---|---|---|
@@ -122,10 +127,10 @@ rejected); that wiring is now closed in B10 (emulation, limits above).
 | C3 | Showcase README | closed | EN/PT-BR showcase, proven/emulation/limit flow diagram, reproducible Phase 0–5 weights = 40.8%, overclaims removed, docs-sync 106/106 |
 | C4 | Manual/runbook as product | closed | bilingual manual as product (`MANUAL.md`/`.pt-BR.md`: exact prerequisites per track, from-zero tracks, text flow diagram marked proven/emulation/limit, real regtest numeric example with who pays each fee, common errors, what each proof does and does not prove, honest limits) and the operator runbook now bilingual in full parity, every documented command/path checked against the tree and locked by docs-sync (section parity, PT counts, subcommands and .py paths exist); real doc defects fixed (mixed working roots, CET comment under `confirm-refund` with the broadcast line missing, stale count narrative and DECISIONS range, regtest README still saying Signet was blocked, README design version 0.3.0 vs 0.7.0). C6 then executed it from zero (2026-12-17, `ACCEPTANCE_C6.md`), defects fixed and regression-locked, so C4 closes with C6; totals are the integrator's |
 | C5 | `DECISIONS_PENDING` as a short open list with triggers | closed | short open list with triggers EN/PT-BR, long narrative archived dated, docs-sync 106/106 |
-| C6 | From-zero acceptance (clean clone, manual only) | closed | executed 2026-12-17 against `4b92ccc`, recorded in `ACCEPTANCE_C6.md`/`.pt-BR.md`: track A 93 tests + docs-sync, track B cargo 130+1 clean build, prototype 1,096 (documented run FAILED its own WP5 gate: `cargo test` does not leave `wp5_setup`; explicit build line fixed in both manuals/runbooks, WP5 module 38/38 0 skipped), oracle 483, track C regtest 49/49, dry-run ledger not runnable as written (placeholders/stale round/cross-check pair/undue roll) fixed as labelled replay runbook 4.1 and verified; stale diagram/script status fixed; 8 docs-sync regressions failed before, 114/114 after. Not executed, named: track D Signet repetition (faucet+calendar), sibling rehearsals, cold cache, clone step. Full 1,096 as one block is the integrator run |
+| C6 | From-zero acceptance (clean clone, manual only) | closed | executed 2026-12-17 against `4b92ccc`, recorded in `ACCEPTANCE_C6.md`/`.pt-BR.md`: track A 93 tests + docs-sync, track B cargo 130+1 clean build, prototype 1,096 (documented run FAILED its own WP5 gate: `cargo test` does not leave `wp5_setup`; explicit build line fixed in both manuals/runbooks, WP5 module 38/38 0 skipped), oracle 483, track C regtest 49/49, dry-run ledger not runnable as written (placeholders/stale round/cross-check pair/undue roll) fixed as labelled replay runbook 4.1 and verified; stale diagram/script status fixed; 8 docs-sync regressions failed before, 114/114 after. Not executed, named: track D Signet repetition (faucet+calendar), sibling rehearsals, cold cache, clone step. Integration (2026-12-17) did NOT re-run the full heavy Python suite as one block: it re-measured counts after the A15 merge (1,115 prototype, 501 oracle, Rust 138) and ran targeted cohort/WP5/root suites plus docs-sync, declared in CHANGELOG 0.9.0 |
 | C7 | Hidden rigorous clients (manual-only, rigorous technician, hurried user) with grades | open | no evidence in tree |
 | C8 | Final adversarial pass + closing council on this ruler | open | earlier audits/councils exist; post-fix pass missing |
-| C9 | Versioning + honest label | closed | design 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8), 0.5.0 (A10/A14, B9 validation, WP5 binary gate), 0.6.0 (B9 closed, B10 registry + DECISIONS 32), then 0.7.0 (A13 closed, A15 cohort buckets + DECISIONS 33, B10 wiring + DECISIONS 34–35), then 0.8.0 (A8 driver regtest roll closed, B10 1.5x closed in emulation, C4 manual partial), changelog EN/PT-BR with versioning rule and honest label |
+| C9 | Versioning + honest label | closed | design 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8), 0.5.0 (A10/A14, B9 validation, WP5 binary gate), 0.6.0 (B9 closed, B10 registry + DECISIONS 32), then 0.7.0 (A13 closed, A15 cohort buckets + DECISIONS 33, B10 wiring + DECISIONS 34–35), then 0.8.0 (A8 driver regtest roll closed, B10 1.5x closed in emulation, C4 manual partial), then 0.9.0 (A15 cohort closed in emulation + DECISIONS 36, C6 from-zero acceptance and C4 with it; C7/C8 gates still open), changelog EN/PT-BR with versioning rule and honest label |
 
 ## Honest post-v1.0 limits (never gates, never "waiting")
 

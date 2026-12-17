@@ -98,18 +98,18 @@ escopo da v1.0 nunca pareça um salto de progresso. Como registrado em
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** | **32/37 fatias fechadas = 86% (86,5%)** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** | **35/37 fatias fechadas = 95% (94,6%)** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** | **40,8%** | Tudo o que o [ROADMAP.md](ROADMAP.md) promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e aritmética estão no [README.pt-BR.md](README.pt-BR.md); entrega parcial conta 0,5. |
 
 Não infle nenhum dos dois números, e não cite um sem o outro. O
 arquivo da régua, não este manual, é a autoridade se um dia os dois
 discordarem; este manual copia a contagem, não a reconta.
 
-O trabalho aberto da v1.0 é exatamente: A15 pré-assinatura de coorte
-de tamanho variável (depois regtest/driver/transporte e a banda de
-coorte 1,5x), a fatia C4 deste próprio manual (resta só a C6 para
-ela), a aceitação do zero C6, os clientes rigorosos ocultos C7 e a
-passagem adversarial final C8 com conselhão de fechamento. O roll WP6 na Signet que vence em **2026-12-22** é
+O trabalho aberto da v1.0 é exatamente os dois portões de
+fechamento: os clientes rigorosos ocultos C7 e a passagem
+adversarial final C8 com conselhão de fechamento. A A15 (baldes de
+coorte, emulação), a fatia C4 deste manual e a aceitação do zero C6
+fecharam em 2026-12-17. O roll WP6 na Signet que vence em **2026-12-22** é
 uma **observação datada, não um resultado**: ninguém pode reivindicá-lo
 antes da hora, e se ele falhar a régua diz qual fatia reabre.
 
@@ -620,7 +620,7 @@ E o rótulo obrigatório, quando a v1.0 fechar: **100% do
 desenho/motor/simulações na régua fechada, NÃO um produto — adoção zero,
 sem liquidez viva, estabilidade/peg reais não provados, mainnet só numa
 nova decisão expressa do autor.** Um 100% falso é proibido. Hoje a
-contagem é 32/37, com a visão completa em 40,8%.
+contagem é 35/37, com a visão completa em 40,8%.
 
 ## 11. Reportar um defeito, ou contribuir
 
@@ -633,7 +633,7 @@ deriva de tradução. Uma correção curta e conferida vale mais que uma
 proposta longa e não verificada.
 
 Para um defeito — incluindo "este manual me mandou fazer X e X falhou",
-que é um defeito de primeira classe enquanto a C6 estiver aberta —
+que segue um defeito de primeira classe depois da C6 —
 inclua:
 
 - a trilha (A, B, C ou D), o comando exato, o diretório de onde você

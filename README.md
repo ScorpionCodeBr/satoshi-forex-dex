@@ -14,7 +14,7 @@ Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
 Manual (start here): [MANUAL.md](MANUAL.md) ·
-Design version **0.8.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
+Design version **0.9.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.
@@ -27,7 +27,7 @@ a coincidence of two different denominators.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **32/37 slices closed = 86% (86.5%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **35/37 slices closed = 95% (94.6%)** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:

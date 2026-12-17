@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.8.0 (2026-12-17).**
+**Versão atual do desenho: 0.9.0 (2026-12-17).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,55 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.9.0 — 2026-12-17
+
+Bump minor: três fatias fechadas. Estado: 35/37 fatias da v1.0
+fechadas (95%, 94,6%; A 15/15, B 13/13, C 7/9) ao lado de 40,8% da
+visão completa das Fases 0-5 (`V1_RULER.pt-BR.md`), sem mudança: os
+baldes de coorte fechados em emulação (operadores lógicos em um
+processo físico, sem operadores independentes, rede viva ou feed
+comercial) ficam dentro da entrega de limiar já parcial, e o manual
+mais a aceitação do zero dele são portões da v1.0, não entregas do
+roadmap. Abertas exatamente: C7 clientes rigorosos ocultos e C8
+passagem adversarial final com conselhão de fechamento. Isto não é
+100% nem um produto.
+
+- **A15 fechada (emulação, DECISIONS 36).** Pré-assinatura de coorte
+  de tamanho variável em Rust (troca MuSig2 real entre duas partes,
+  portões sem segredos, codificação própria `SFDC` v1; o caminho de
+  301 passos por cofre intocado), gastos de CET de coorte em regtest
+  a partir de shares de limiar reais (26/26 checagens, incluindo o
+  balde de folga 1.5x fora da banda 2x), escolha de coorte do driver
+  fixando `cohort_set_id` em journal encadeado por hash e o setup
+  WP5 consumindo a fixação, transporte sem líder por operador com
+  DKG Joint-Feldman sem dealer, e a banda de coorte 1.5x
+  [P0/3, 2,0x] com vetores idênticos em Rust e Python. Limites
+  nomeados na régua: emulação, operador de coorte em memória,
+  complete/roll de coorte no WP5 recusam pelo nome, driver só 2x,
+  sem oráculo vivo, liquidez ou peg provados. Privacidade com
+  precisão: não-individualização pelo oráculo, não anonimato.
+- **C6 fechada, e a C4 com ela.** O manual foi executado do zero em
+  clone limpo contra `4b92ccc`, só o manual
+  (`ACCEPTANCE_C6.pt-BR.md`): a suíte documentada falhou no próprio
+  portão WP5 porque `cargo test` não deixa `wp5_setup` — linha
+  explícita de build corrigida nos dois manuais e runbooks, módulo
+  WP5 38/38, 0 pulados — o ledger de ensaio virou um replay
+  rotulado e verificado, o status velho foi corrigido, e 8
+  regressões de docs-sync falharam antes e passam depois. Não
+  executado, nomeado ali: repetição da trilha D Signet (faucet mais
+  calendário), ensaios irmãos, cache frio, o próprio passo do clone.
+- Checagens de integração na árvore mesclada: `cargo test --offline`
+  completo com 137 de biblioteca + 1 de binário aprovados, Python
+  direcionado com coorte do oráculo 33 OK, coorte do protótipo 19
+  OK, WP5 38 OK com o portão do binário, raiz 93 OK, docs-sync
+  reexecutado limpo após remediar as contagens (1115 de
+  prototype/tests, 501 do oráculo, Rust 138). Não se afirma na
+  integração reexecução da suíte Python pesada completa como bloco
+  único nem de ensaio em regtest; a evidência em regtest das frentes
+  (A15 26/26, trilha C da C6 49/49) vale como registrada. O roll WP6
+  na Signet que vence em 2026-12-22 segue uma observação datada,
+  não um resultado.
 
 ## 0.8.0 — 2026-12-17
 

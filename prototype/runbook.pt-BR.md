@@ -444,10 +444,10 @@ arquivo.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 verificações, 0 falhas (2026-12-17)
-(cd prototype && cargo test --offline)                # 131 funções #[test] em Rust contadas no código-fonte (2026-12-17); NÃO deixa target/debug/wp5_setup (C6)
+(cd prototype && cargo test --offline)                # 138 funções #[test] em Rust contadas no código-fonte (2026-12-17); NÃO deixa target/debug/wp5_setup (C6)
 (cd prototype && cargo build --offline --bin wp5_setup)  # exigido pelo portão abaixo
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1096 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
-python3 -m unittest discover -s prototype/oracle/tests # 483 testes contados a partir da raiz do repositório (2026-12-17)
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1115 testes contados a partir da raiz do repositório (2026-12-17, portão do binário incluído)
+python3 -m unittest discover -s prototype/oracle/tests # 501 testes contados a partir da raiz do repositório (2026-12-17)
 python3 -m unittest discover -s tests                  # 93 testes independentes de simulate/matemática do whitepaper (2026-12-17; os 14 defeitos isolados do simulate.py estão corrigidos e suas regressões passam em força total, fatia B9 fechada); omitido aqui até a passagem de correção de 2026-12-17
 ```
 
@@ -497,7 +497,7 @@ manual é a fatia C6 de `V1_RULER.md` e não é reivindicada aqui.
   80/20/0, reservas 50/50 — DECISIONS.md §§8–9). O SATBRL desde então foi liquidado e rolado em regtest
   com um oráculo de teste (`regtest/SATBRL.md`, fatia A11 da régua); isso é
   um ensaio, não um feed vivo nem uma paridade.
-- Decidido desde que este runbook foi rascunhado (DECISIONS.md §§1–35 nesta
+- Decidido desde que este runbook foi rascunhado (DECISIONS.md §§1–36 nesta
   edição; o arquivo em si é a autoridade, não esta lista;
   `spec/params.json`): alvo de rollup Citrea (§1), BULL2 por moeda e classe,
   negociabilidade controlada pelo pool omnibus (§2 conforme alterado pelo §21), atraso do oráculo (§3), taxa de rolagem do protocolo de 1 bp com

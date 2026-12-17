@@ -5,7 +5,7 @@
 Só perguntas genuinamente indecididas moram aqui, cada uma com quem
 decide e o que a dispara. Todo o resto tem casa e não se repete:
 
-- **Decidido:** seções 1-30 de `DECISIONS.md`. Isso inclui os
+- **Decidido:** seções 1-36 de `DECISIONS.md`. Isso inclui os
   parâmetros da pool, a divisão de reservas, a pausa no circuit
   breaker, claims, alocação de haircut e regras de saque (seções 5,
   8-19), a economia da auditoria (21-22) e **a SOL-09 (seção 23):
@@ -29,14 +29,15 @@ tomada — nunca adotada nem rejeitada em silêncio.
 
 | # | Decisão | Gatilho / evidência exigida | Fatia |
 |---|---|---|---|
-| 1 | Decomposição em dígitos (vazamento do id do cofre, C6/M4): construir, ou mover para os limites honestos | Decisão datada de conselho num sentido ou no outro — nunca descartada em silêncio | A15 |
-| 2 | Bond de keeper/operador: nenhum parâmetro de bond existe (`spec/params.json` o registra indecidido, não inventado) | Conselho antes de fechar o desenho do registro de capacidade com bond do hedge provider; nenhum número de bond pode ser inventado primeiro no código | B10 |
-| 3 | Escolha de transporte do oráculo para vivacidade sob falha, registrada como decisão (segurança/fail-closed já está provada) | Conselho sobre os resultados do harness de partição/perda: limite de vivacidade declarado cumprido, ou fail-closed | A14 |
-| 4 | Taxas de mineração em cofres pequenos (DECISIONS 30): nocional mínimo do cofre, repasse da taxa de mineração ao detentor ou ciclo de roll mais longo com a exposição a gap precificada — a 20 sat/vB / 3% de funding o HP perde 161 pb num cofre de 10.000 com preço parado, equilíbrio em 16.701 | Conselho com os números da B8 antes de ligar a economia decidida; batching/omnibus segue condicionado à seção 23 | B10 |
+| 1 | Bond de keeper/operador: nenhum parâmetro de bond existe (`spec/params.json` o registra indecidido, não inventado) | O registro de capacidade com bond foi construído sem bond de keeper (seção 32); conselho antes de qualquer bond de keeper/operador ser reivindicado, e nenhum número de bond pode ser inventado primeiro no código | B10 |
 
 Churn, tempo-até-o-fundo-alvo e o haircut quantificado (seção 30) e
 a sobrevivência ao mercado de taxas (seção 29) saíram desta lista
-em 2026-12-17, decididos com números.
+em 2026-12-17, decididos com números; o mesmo vale para a escolha
+de transporte do oráculo (seção 31), as taxas de mineração em
+cofres pequenos (seção 32) e o vazamento do id do cofre (baldes de
+coorte, seções 33 e 36 — decomposição em dígitos rejeitada com
+números, A15 fechada em emulação).
 
 ## Reaberturas condicionais — decididas, com gatilho declarado
 

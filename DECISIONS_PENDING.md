@@ -5,7 +5,7 @@
 Only genuinely undecided questions live here, each with who decides
 and what triggers it. Everything else has a home and is not repeated:
 
-- **Decided:** `DECISIONS.md` sections 1-30. That includes the pool
+- **Decided:** `DECISIONS.md` sections 1-36. That includes the pool
   parameters, reserve split, breaker pause, claims, haircut
   allocation and draw rules (sections 5, 8-19), the audit economics
   (21-22), and **SOL-09 (section 23): Tier-1 bilateral,
@@ -29,14 +29,14 @@ when made — never adopted or rejected in silence.
 
 | # | Decision | Trigger / evidence required | Slice |
 |---|---|---|---|
-| 1 | Digit decomposition (vault-id leak, C6/M4): build it, or move it to the honest limits | Dated council decision either way — never silently dropped | A15 |
-| 2 | Keeper/operator bond: no bond parameter exists (`spec/params.json` records it undecided, not invented) | Council before the bonded hedge-provider capacity registry design closes; no bond number may be invented in code first | B10 |
-| 3 | Oracle transport choice for liveness under fault, recorded as a decision (safety/fail-closed is already proven) | Council on the partition/drop harness results: stated liveness bound met, or fail-closed | A14 |
-| 4 | Small-vault mining fees (DECISIONS 30): minimum vault notional, mining-fee pass-through to the holder, or a longer roll cycle with its gap exposure priced — at 20 sat/vB / 3% funding the HP loses 161 bp on a 10,000 vault at a flat price, breakeven 16,701 | Council with the B8 numbers before the decided economics are wired; batching/omnibus stays gated by section 23 | B10 |
+| 1 | Keeper/operator bond: no bond parameter exists (`spec/params.json` records it undecided, not invented) | The bonded capacity registry was built without a keeper bond (section 32); council before any keeper/operator bond is claimed, and no bond number may be invented in code first | B10 |
 
 Churn, time-to-target-fund and the quantified haircut (section 30)
 and fee-market survival (section 29) left this list on 2026-12-17,
-decided with numbers.
+decided with numbers; so did the oracle transport choice
+(section 31), small-vault mining fees (section 32) and the
+vault-id leak (cohort buckets, sections 33 and 36 — digit
+decomposition rejected with numbers, A15 closed in emulation).
 
 ## Conditional reopenings — decided, with a stated trigger
 

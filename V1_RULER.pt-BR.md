@@ -10,7 +10,7 @@ engine/economia, docs/portões.
 
 ## Duas réguas, sempre lado a lado
 
-- **v1.0 (este arquivo): 32/37 fatias fechadas = 86% (86,5%).** Escopo: o desenho
+- **v1.0 (este arquivo): 35/37 fatias fechadas = 95% (94,6%).** Escopo: o desenho
   Tier-1 bilateral, não fungível, decidido na DECISIONS 23, para USD/EUR/BRL —
   desenho, motor e simulações alcançáveis só com nós e código: offline,
   regtest, Signet e emulação rotulada. Emulação conta, e diz que é emulação.
@@ -57,7 +57,12 @@ engine/economia, docs/portões.
   cujo critério on-chain é o roll datado em Signet de 2026-12-22,
   e a classe 1.5x é termos/grade de biblioteca mais emulação de
   journal em um processo dentro dessa mesma entrega de economia já
-  parcial, sem capital HP vivo, modo de driver ou gasto em regtest.
+  parcial, sem capital HP vivo, modo de driver ou gasto em regtest;
+  nem fechar A15/C4/C6: os baldes de coorte fechados em emulação
+  (operadores lógicos em um processo físico, sem operadores
+  independentes, rede viva ou feed comercial) ficam dentro da
+  entrega de limiar já parcial (0,5), e o manual mais a aceitação
+  do zero dele são portões da v1.0, não entregas do roadmap.
   Redefinir
   a v1.0 nunca pode parecer um salto de progresso: os dois números são
   reportados juntos, toda vez.
@@ -69,7 +74,7 @@ não como uma fila separada infinita. O calendário não se espera nem se finge:
 o roll on-chain do WP6, com vencimento em 2026-12-22, é uma observação datada
 pós-fatia, com gatilho de reabertura pré-registrado se ele falhar.
 
-## A — L1 / DLC / oráculo (14/15)
+## A — L1 / DLC / oráculo (15/15)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -116,7 +121,7 @@ DECISIONS 30 (B8). O achado das taxas de mineração em cofres pequenos da B8 es
 decidido com números na DECISIONS 32 (repasse com teto; mínimo duro
 e ciclo mais longo rejeitados); essa ligação agora está fechada na B10 (emulação, limites acima).
 
-## C — Docs / aceitação / portões (5/9)
+## C — Docs / aceitação / portões (7/9)
 
 | # | Fatia | Estado | Evidência / exatamente o que falta |
 |---|---|---|---|
@@ -125,10 +130,10 @@ e ciclo mais longo rejeitados); essa ligação agora está fechada na B10 (emula
 | C3 | README de vitrine | fechada | vitrine EN/PT-BR, diagrama provado/emulação/limite, pesos reproduzíveis das Fases 0–5 = 40,8%, exageros removidos, docs-sync 106/106 |
 | C4 | Manual/runbook como produto | fechada | manual bilíngue como produto (`MANUAL.md`/`.pt-BR.md`: pré-requisitos exatos por trilha, trilhas do zero, diagrama de fluxo em texto marcado provado/emulação/limite, exemplo numérico real de regtest com quem paga cada taxa, erros comuns, o que cada prova prova e não prova, limites honestos) e runbook do operador agora bilíngue em paridade completa, todo comando/caminho documentado conferido contra a árvore e travado pelo docs-sync (paridade de seções, contagens PT, subcomandos e caminhos .py existem); defeitos reais de doc corrigidos (raízes de trabalho misturadas, comentário de CET sob `confirm-refund` com a linha de broadcast faltando, narrativa de contagens e faixa de DECISIONS obsoletas, README de regtest ainda dizendo que a Signet estava bloqueada, versão do desenho no README 0.3.0 vs 0.7.0). A C6 então executou do zero (2026-12-17, `ACCEPTANCE_C6.pt-BR.md`), defeitos corrigidos e travados por regressão, então a C4 fecha com a C6; os totais são do integrador |
 | C5 | `DECISIONS_PENDING` como lista curta aberta com gatilhos | fechada | lista curta aberta com gatilhos EN/PT-BR, narrativa longa arquivada com data, docs-sync 106/106 |
-| C6 | Aceitação do zero (clone limpo, só o manual) | fechada | executada em 2026-12-17 contra `4b92ccc`, registrada em `ACCEPTANCE_C6.md`/`.pt-BR.md`: trilha A 93 testes + docs-sync, trilha B cargo 130+1 em build limpa, protótipo 1.096 (a execução documentada FALHOU no próprio portão WP5: `cargo test` não deixa `wp5_setup`; linha explícita de build corrigida nos dois manuais/runbooks, módulo WP5 38/38 0 pulados), oráculo 483, trilha C regtest 49/49, ledger de ensaio não executável como escrito (placeholders/rodada velha/par do cross-check/roll não vencido) corrigido como replay rotulado na seção 4.1 do runbook e verificado; status velho de diagrama/script corrigido; 8 regressões de docs-sync falharam antes, 114/114 depois. Não executado, nomeado: repetição da trilha D Signet (faucet+calendário), ensaios irmãos, cache frio, passo do clone. Os 1.096 como bloco único são a execução do integrador |
+| C6 | Aceitação do zero (clone limpo, só o manual) | fechada | executada em 2026-12-17 contra `4b92ccc`, registrada em `ACCEPTANCE_C6.md`/`.pt-BR.md`: trilha A 93 testes + docs-sync, trilha B cargo 130+1 em build limpa, protótipo 1.096 (a execução documentada FALHOU no próprio portão WP5: `cargo test` não deixa `wp5_setup`; linha explícita de build corrigida nos dois manuais/runbooks, módulo WP5 38/38 0 pulados), oráculo 483, trilha C regtest 49/49, ledger de ensaio não executável como escrito (placeholders/rodada velha/par do cross-check/roll não vencido) corrigido como replay rotulado na seção 4.1 do runbook e verificado; status velho de diagrama/script corrigido; 8 regressões de docs-sync falharam antes, 114/114 depois. Não executado, nomeado: repetição da trilha D Signet (faucet+calendário), ensaios irmãos, cache frio, passo do clone. A integração (2026-12-17) NÃO reexecutou a suíte Python pesada completa como bloco único: remediu as contagens após o merge da A15 (1.115 do protótipo, 501 do oráculo, Rust 138) e rodou suítes direcionadas de coorte/WP5/raiz mais o docs-sync, declarado no CHANGELOG 0.9.0 |
 | C7 | Clientes ocultos rigorosos (só o manual, técnico rigoroso, usuário apressado) com notas | aberta | sem evidência na árvore |
 | C8 | Passada adversarial final + conselhão de fechamento sobre esta régua | aberta | auditorias/conselhos anteriores existem; falta a passada pós-correções |
-| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8) 0.5.0 (A10/A14, validação da B9, portão do binário WP5) 0.6.0 (B9 fechada, registro da B10 + DECISIONS 32) e depois 0.7.0 (A13 fechada, baldes de coorte da A15 + DECISIONS 33, ligação da B10 + DECISIONS 34–35) e depois 0.8.0 (A8 roll do driver em regtest fechada, B10 1.5x fechada em emulação, manual da C4 parcial), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
+| C9 | Versionamento + rótulo honesto | fechada | desenho 0.2.0, 0.3.0 (B11/B12), 0.4.0 (A11/A12/B8) 0.5.0 (A10/A14, validação da B9, portão do binário WP5) 0.6.0 (B9 fechada, registro da B10 + DECISIONS 32) e depois 0.7.0 (A13 fechada, baldes de coorte da A15 + DECISIONS 33, ligação da B10 + DECISIONS 34–35) e depois 0.8.0 (A8 roll do driver em regtest fechada, B10 1.5x fechada em emulação, manual da C4 parcial), e depois 0.9.0 (A15 coorte fechada em emulação + DECISIONS 36, aceitação do zero C6 e a C4 com ela; portões C7/C8 ainda abertos), changelog EN/PT-BR com regra de versionamento e rótulo honesto |
 
 ## Limites honestos pós-v1.0 (nunca travas, nunca "esperando")
 
