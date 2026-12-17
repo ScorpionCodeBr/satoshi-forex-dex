@@ -265,3 +265,26 @@ class TestTask08CapLadder(unittest.TestCase):
         self.assertTrue(lad.check_mint("USD", 0, 1))
         self.assertEqual(lad.dynamic_cap_usd_cents("USD", 1000),
                          40000)
+
+
+class TestTask09RouterHolder(unittest.TestCase):
+    def test_leftover_in_objective(self):
+        import router
+        # AMM nets more token, backstop token+leftover worth more
+        self.assertEqual(router.Router._choose(1000, 900, 0, 1100)[0],
+                         router.ROUTE_BACKSTOP)
+        # minimum still on token delivered
+        self.assertEqual(router.Router._choose(1000, 900, 950, 1100)[0],
+                         router.ROUTE_AMM)
+        self.assertIsNone(router._price_cents("JPY", {}))
+
+    def test_holder_whitespace(self):
+        import amm
+        self.assertFalse(amm.validate_id(" "))
+        self.assertFalse(amm.validate_id(" a"))
+        with self.assertRaises(amm.AmmError):
+            amm.HybridAmm("EUR", "USD", oracle_rate_num=108,
+                          oracle_rate_den=100, cl_base_cents=925926,
+                          cl_quote_cents=1000000, ss_base_cents=925926,
+                          ss_quote_cents=1000000,
+                          genesis_lp_holder=" ")

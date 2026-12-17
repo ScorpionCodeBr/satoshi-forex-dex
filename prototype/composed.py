@@ -3457,6 +3457,7 @@ class ComposedKeeper:
                    redeem_round, mint_round, now,
                    rate_bps=insurance.STABILITY_DEFAULT_BPS,
                    min_amount_out_cents=0, breaker_active=False,
+                   stress_fired=False,
                    current_supply_usd_cents=None,
                    mint_usd_cents=None):
         """Price both swap routes through the router, with
@@ -3483,7 +3484,8 @@ class ComposedKeeper:
                 mint_round=mint_round,
                 min_amount_out_cents=min_amount_out_cents,
                 now=now, rate_bps=rate_bps,
-                breaker_active=breaker_active)
+                breaker_active=breaker_active,
+                stress_fired=stress_fired)
         except router.RouterError as exc:
             raise ComposedError(str(exc)) from exc
 

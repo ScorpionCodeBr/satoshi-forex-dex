@@ -147,7 +147,7 @@ class RouterTest(unittest.TestCase):
         snapshot = copy.deepcopy(r.to_dict())
         quoted = r.quote(amm.BASE_TO_QUOTE, AMOUNT, **{
             k: v for k, v in swap_kwargs().items()
-            if k not in ("stress_fired", "breaker_active", "now")})
+            if k not in ("stress_fired", "breaker_active")})
         self.assertIsNone(quoted.amm_refusal)
         self.assertIsNone(quoted.backstop_refusal)
         # AMM 0.05% beats mint/redeem 0.20% at the same cross
@@ -242,7 +242,7 @@ class RouterTest(unittest.TestCase):
             output_vault_id="out-vault",
             redeem_round=signed_at_eur_usd_110(NOW - 60),
             mint_round=signed_at_eur_usd_110(NOW - 120),
-            min_amount_out_cents=1_082_000)
+            min_amount_out_cents=1_082_000, now=NOW)
         self.assertLess(quoted.amm.net_out_cents, 1_082_000)
         self.assertEqual(quoted.chosen_route,
                          router.ROUTE_BACKSTOP)
@@ -279,39 +279,18 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(r.engine.supply_cents("USD"), 0)
 
     def test_mint_pause_rejection_atomic_then_retry_books(self):
+        # P6: quote validation refuses before booking; nothing
+        # recorded or burned, retry books.
         r = make_router(terms=SMALL_TERMS)
         snapshot = copy.deepcopy(r.to_dict())
         kwargs = swap_kwargs(
             redeem_round=signed(tier="stress", twap_end=NOW - 60),
             mint_round=signed(twap_end=NOW - 120),
             breaker_active=True)
-        result = r.swap(amm.BASE_TO_QUOTE, AMOUNT, **kwargs)
-        self.assertFalse(result.applied)
-        self.assertEqual(result.route, router.ROUTE_BACKSTOP)
-        self.assertTrue(any("paused" in f for f in result.failures),
-                        result.failures)
-        self.assertIsNone(result.journal_seq)
-        # Nothing applied anywhere; exactly one recorded
-        # rejection (the mint leg) was added to the engine
-        # booking ledger, and the redeem was never presented.
-        after = r.to_dict()
-        self.assertEqual(after["bound_amm"], snapshot["bound_amm"])
-        self.assertEqual(after["journal"], snapshot["journal"])
-        self.assertEqual(after["engine"]["journal"],
-                         snapshot["engine"]["journal"])
-        added = after["engine"]["booking"]["entries"][
-            len(snapshot["engine"]["booking"]["entries"]):]
-        self.assertEqual(len(added), 1)
-        self.assertEqual(added[0]["purpose"], "mint")
-        self.assertEqual(added[0]["outcome"], "rejected")
-        self.assertEqual(result.booking_seq, added[0]["seq"])
-        self.assertEqual(r.engine.vault("in-vault")["status"],
-                         "open")
-        self.assertEqual(r.engine.vault("out-vault")["status"],
-                         "unminted")
-        self.assertEqual(r.engine.supply_cents("EUR"), AMOUNT)
-        # The rejection burned neither round: the same rounds
-        # execute once the breaker clears.
+        with self.assertRaises(router.RouterError) as ctx:
+            r.swap(amm.BASE_TO_QUOTE, AMOUNT, **kwargs)
+        self.assertIn("paused", str(ctx.exception))
+        self.assertEqual(r.to_dict(), snapshot)
         retry = r.swap(amm.BASE_TO_QUOTE, AMOUNT,
                        **swap_kwargs(
                            redeem_round=kwargs["redeem_round"],
@@ -321,21 +300,12 @@ class RouterTest(unittest.TestCase):
 
     def test_redeem_tier_rejection_atomic_mint_never_presented(self):
         r = make_router(terms=SMALL_TERMS)
-        engine_journal_before = copy.deepcopy(r.engine.journal)
-        result = r.swap(amm.BASE_TO_QUOTE, AMOUNT,
-                        **swap_kwargs(breaker_active=True))
-        self.assertFalse(result.applied)
-        self.assertTrue(any("6-of-7" in f for f in result.failures),
-                        result.failures)
-        self.assertEqual(r.engine.journal, engine_journal_before)
-        added = [e for e in r.engine.booking_ledger.entries
-                 if e["kind"] == "booking"
-                 and e["outcome"] == "rejected"]
-        self.assertEqual(len(added), 1)
-        self.assertEqual(added[0]["purpose"], "settlement")
-        self.assertEqual(r.engine.vault("out-vault")["status"],
-                         "unminted")
-        self.assertEqual(r.journal, [])
+        snapshot = copy.deepcopy(r.to_dict())
+        with self.assertRaises(router.RouterError) as ctx:
+            r.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                   **swap_kwargs(breaker_active=True))
+        self.assertIn("6-of-7", str(ctx.exception))
+        self.assertEqual(r.to_dict(), snapshot)
 
     def test_no_route_meets_minimum_raises_books_nothing(self):
         r = make_router()
@@ -401,13 +371,12 @@ class RouterTest(unittest.TestCase):
         self.assertEqual(len(loaded.journal), 2)
         # A recorded rejection with no routed swap round-trips.
         r = make_router(terms=SMALL_TERMS)
-        refused = r.swap(
-            amm.BASE_TO_QUOTE, AMOUNT,
-            **swap_kwargs(
-                redeem_round=signed(tier="stress",
-                                    twap_end=NOW - 60),
-                breaker_active=True))
-        assert not refused.applied
+        with self.assertRaises(router.RouterError):
+            r.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                   **swap_kwargs(
+                       redeem_round=signed(tier="stress",
+                                           twap_end=NOW - 60),
+                       breaker_active=True))
         loaded = router.Router.from_dict(copy.deepcopy(r.to_dict()))
         self.assertEqual(loaded.to_dict(), r.to_dict())
         self.assertEqual(loaded.journal, [])
@@ -464,25 +433,29 @@ class RouterTest(unittest.TestCase):
         stress_round = lambda offset: signed(
             selection(stress=True, breaker=True), tier="stress",
             twap_end=NOW - offset)
+        refused = r.bound_amm.recentre(
+            signed(amm_selection(stress=True, breaker=True),
+                   twap_end=NOW - 30),
+            stress_fired=True, breaker_active=None, now=NOW)
+        self.assertFalse(refused.applied)
         quoted = r.quote(
             amm.BASE_TO_QUOTE, AMOUNT,
             input_vault_id="in-vault",
             output_vault_id="out-vault",
             redeem_round=stress_round(60),
             mint_round=stress_round(120),
-            now=NOW, breaker_active=True)
+            now=NOW, breaker_active=True, stress_fired=True)
         self.assertIsNone(quoted.amm)
         self.assertIn("paused during the circuit breaker",
                       quoted.amm_refusal)
-        self.assertEqual(quoted.chosen_route,
-                         router.ROUTE_BACKSTOP)
-        result = r.swap(
-            amm.BASE_TO_QUOTE, AMOUNT,
-            **swap_kwargs(redeem_round=stress_round(60),
-                          mint_round=stress_round(120),
-                          stress_fired=True, breaker_active=True))
-        self.assertFalse(result.applied)
-        self.assertEqual(result.rejected_leg, "mint")
+        self.assertIsNone(quoted.chosen_route)
+        self.assertIn("paused", quoted.backstop_refusal)
+        with self.assertRaises(router.RouterError):
+            r.swap(amm.BASE_TO_QUOTE, AMOUNT,
+                   **swap_kwargs(redeem_round=stress_round(60),
+                                 mint_round=stress_round(120),
+                                 stress_fired=True,
+                                 breaker_active=True))
         # A stress-tier re-centring booked during the
         # breaker resumes the pool route.
         recentred = r.bound_amm.recentre(

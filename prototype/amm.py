@@ -621,6 +621,13 @@ _FIELDS = {"genesis": (_GENESIS_FIELDS, _LEGACY_GENESIS_FIELDS),
                (_CLAIM_RECENTRE_KEEPER_FEES_FIELDS,)}
 
 
+def validate_id(value):
+    """SOL-12.4 single id rule: non-empty, no surrounding
+    whitespace (whitespace-only refused)."""
+    return isinstance(value, str) and bool(value.strip()) \
+        and value == value.strip()
+
+
 class AmmError(Exception):
     """Caller error, a swap the pools cannot fill (the
     mint/redeem backstop handoff), or unloadable AMM state.
@@ -754,7 +761,8 @@ class HybridAmm:
             raise AmmError("ss_amplification is not a positive integer")
         if genesis_lp_holder is not None and (
                 not isinstance(genesis_lp_holder, str)
-                or not genesis_lp_holder):
+                or not genesis_lp_holder.strip()
+                or genesis_lp_holder != genesis_lp_holder.strip()):
             raise AmmError(
                 "genesis_lp_holder is not None or a non-empty string")
         self._base_currency = base_currency
@@ -1387,7 +1395,7 @@ class HybridAmm:
 
     @staticmethod
     def _check_holder(holder):
-        if not isinstance(holder, str) or not holder:
+        if not validate_id(holder):
             raise AmmError("holder is not a non-empty string")
 
     @staticmethod

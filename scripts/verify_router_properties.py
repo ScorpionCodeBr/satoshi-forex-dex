@@ -250,7 +250,7 @@ def priced_round(base, currency, price_cents):
 # ----------------------------------------------------------------
 
 def choice_relations(r, name, amm_net, backstop_net, minimum,
-                     chosen, net, where):
+                     chosen, net, where, backstop_effective=None):
     """Spec route choice (header): better net wins, tie to the
     AMM, below the caller's minimum is not a candidate, no
     candidate means no route and no net."""
@@ -266,9 +266,12 @@ def choice_relations(r, name, amm_net, backstop_net, minimum,
         r.check(f"{name}_choice_net_is_chosen_route",
                 candidates.get(chosen) == net and net >= minimum,
                 where)
+        values = dict(candidates)
+        if router.ROUTE_BACKSTOP in values and backstop_effective is not None:
+            values[router.ROUTE_BACKSTOP] = backstop_effective
         r.check(f"{name}_choice_net_is_best_candidate",
-                net == max(candidates.values()), where)
-        if amm_net is not None and amm_net == backstop_net \
+                values[chosen] == max(values.values()), where)
+        if amm_net is not None and amm_net == values.get(router.ROUTE_BACKSTOP) \
                 and amm_net >= minimum:
             r.check(f"{name}_choice_tie_to_amm",
                     chosen == router.ROUTE_AMM, where)
@@ -290,12 +293,15 @@ def quote_call(r, rt, direction, amount, redeem_price, mint_price,
     if mint_round is None:
         mint_round = priced_round(MINT_ROUND, out_currency,
                                   mint_price)
-    quoted = rt.quote(direction, amount, input_vault_id=in_vault,
+    # Price grids mutate signed fields: math surface only,
+    # validation judged separately in execution/breaker checks.
+    quoted = rt._quote(direction, amount, input_vault_id=in_vault,
                       output_vault_id=out_vault,
                       redeem_round=redeem_round,
                       mint_round=mint_round,
                       min_amount_out_cents=minimum, now=now,
-                      rate_bps=rate_bps, breaker_active=breaker)
+                      rate_bps=rate_bps, breaker_active=breaker,
+                      validate_rounds=False)
     where = (f"dir={direction} amount={amount} "
              f"redeem_price={redeem_price} mint_price={mint_price} "
              f"min={minimum} out_mint={out_mint} breaker={breaker}")
@@ -315,7 +321,8 @@ def quote_call(r, rt, direction, amount, redeem_price, mint_price,
         r, "quote",
         quoted.amm.net_out_cents if quoted.amm else None,
         quoted.backstop.net_out_cents if quoted.backstop else None,
-        minimum, quoted.chosen_route, quoted.net_out_cents, where)
+        minimum, quoted.chosen_route, quoted.net_out_cents, where,
+        quoted.backstop.effective_value_cents if quoted.backstop else None)
     backstop = quoted.backstop
     if backstop is not None:
         in_state = rt.engine.vault(in_vault)
@@ -505,7 +512,7 @@ def check_price_cents_grid(r, reduced):
     r.check("measured_price_cents_unknown_currency_reads_eur",
             router._price_cents(
                 "BRL", {"btc_eur_derived_cents": 123,
-                        "btc_usd_twap_cents": 456}) == 123)
+                        "btc_usd_twap_cents": 456}) is None)
     r.measure_max("measured_price_cents_fallback_currencies", 1,
                   "non-USD currency reads btc_eur_derived_cents; "
                   "unreachable via the EUR/USD pool")
@@ -727,7 +734,8 @@ def check_quote_price_grids(r, reduced):
     r.check("quote_tie_takes_amm",
             tie.backstop is not None
             and tie.backstop.net_out_cents == amm_net
-            and tie.chosen_route == router.ROUTE_AMM,
+            and tie.chosen_route == (router.ROUTE_BACKSTOP
+                if tie.backstop.leftover_value_cents else router.ROUTE_AMM),
             f"amm={amm_net} tie={tie.chosen_route}")
     bigger_router = make_router(out_mint=amm_net + 1)
     bigger = quote_call(r, bigger_router, amm.BASE_TO_QUOTE,
@@ -1085,6 +1093,9 @@ def check_breaker_quote(r, reduced):
     # pause refusal and the backstop is chosen on its own
     # verdict, never silently replaced by the paused pool.
     rt = make_router()
+    rt.bound_amm.recentre(
+        signed(amm_selection(stress=True, breaker=True), twap_end=NOW-30),
+        stress_fired=True, breaker_active=None, now=NOW)
     p0 = rt.engine.vault("in-vault")["p0_cents"]
     step = 10_000 if reduced else 2_500
     for minimum in range(0, 1_200_001, step):
@@ -1165,14 +1176,17 @@ def check_execution_spot(r, reduced):
     paused = make_router(terms=SMALL_TERMS)
     redeem_round = signed(tier="stress", twap_end=NOW - 60)
     mint_round = signed(twap_end=NOW - 120)
-    rejected = paused.swap(
-        amm.BASE_TO_QUOTE, AMOUNT, input_vault_id="in-vault",
-        output_vault_id="out-vault", redeem_round=redeem_round,
-        mint_round=mint_round, stress_fired=False,
-        breaker_active=True, now=NOW)
+    try:
+        paused.swap(
+            amm.BASE_TO_QUOTE, AMOUNT, input_vault_id="in-vault",
+            output_vault_id="out-vault", redeem_round=redeem_round,
+            mint_round=mint_round, stress_fired=False,
+            breaker_active=True, now=NOW)
+        rejected = False
+    except router.RouterError:
+        rejected = True
     r.check("execution_rejected_mint_atomic",
-            not rejected.applied
-            and rejected.rejected_leg == "mint"
+            rejected
             and paused.journal == []
             and paused.engine.vault("in-vault")["status"] == "open"
             and paused.engine.vault("out-vault")["status"]

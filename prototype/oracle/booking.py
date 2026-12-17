@@ -418,6 +418,23 @@ class BookingLedger:
             observations.append(candidate)
         return derived_breaker_active(observations, now)
 
+    def preview(self, rnd, *, vault_id, purpose, stress_fired,
+                breaker_active, now):
+        """Booking failures without recording (audit P6 quote
+        validation: signature, tier, freshness, set, replay)."""
+        pin = self._pins.get(vault_id) if isinstance(vault_id, str) else None
+        if pin is None:
+            return (f"vault {vault_id!r} is not pinned",)
+        try:
+            rnd = _normalize_round(rnd)
+        except Exception as exc:
+            return (str(exc),)
+        return self._evaluate(rnd, vault_id=vault_id, pin=pin,
+                              purpose=purpose,
+                              stress_fired=stress_fired,
+                              breaker_active=breaker_active,
+                              now=now)[0]
+
     def _evaluate(self, rnd, *, vault_id, pin, purpose, stress_fired,
                   breaker_active, now):
         """All booking failures for one attempt against the state
