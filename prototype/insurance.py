@@ -130,7 +130,9 @@
 #   the remainder HP-claimable (credited to hp_id's bucket
 #   when redeem() is given one, below); unpaid = payable -
 #   paid is
-#   recorded as a shortfall (a candidate for draw/haircut),
+#   recorded as stability_unpaid -- never itself a
+#   drawable obligation (DECISIONS.md section 19: it is
+#   circular, 20% of it is due to the fund itself),
 #   and user_net_after_stability = user_net - paid is
 #   reported in the journal entry.
 # - roll accrues the old vault to now, then delegates to
@@ -142,6 +144,22 @@
 #   successor accrues on its new collateral from its
 #   created_at and inherits the lineage's last-charged
 #   timestamp for the once-per-7-days ceiling.
+# - gap_settle accrues to now first, then delegates to
+#   engine.gap_settle (attested price strictly below the
+#   CET floor 0.5x P0); iff it applies, the whole
+#   collateral is already credited to the user side by
+#   the engine (HP 0, supply burned, no redeem fee), the
+#   stability payable is recorded unpaid whole (never
+#   collected from the gap proceeds, which would deepen
+#   the holder shortfall past the derived formula), and
+#   the derived peg obligation is journaled:
+#   owed = ceil(burned * 10^8 / p1), deductible =
+#   floor(50 bps of owed) holder first loss, shortfall =
+#   max(0, owed - total collateral - deductible). A
+#   positive shortfall is a single-use obligation
+#   referenced by the gap_settlement journal seq; a zero
+#   shortfall creates none. This journaled event -- and
+#   nothing else -- authorizes a draw (section 19).
 # - credit_in_kind(currency, amount_cents) credits an
 #   in-kind insurance payout (cents of that currency, e.g.
 #   the pool's claim_insurance_fees payout) to that
@@ -164,38 +182,49 @@
 #   and in_kind_counted_cents, which is always 0.
 #   Zero, negative, non-integer (bool included) amounts
 #   and unknown currencies refuse whole, mutating and
-#   journaling nothing. Like draw(), it records the act
-#   and invents no authorization or source proof: a
-#   standalone credit is the caller's assertion, while the
+#   journaling nothing. It records the act and invents
+#   no source proof: a standalone credit is the caller's
+#   assertion, while the
 #   composed path ties every credit to the pool payout it
 #   came from in the same journal slice (composed.py), so
 #   a credit that does not equal its payout fails composed
 #   replay even with every hash recomputed.
-# - draw(currency, shortfall_sats) pays covered =
-#   min(that currency's fund balance, shortfall) from that
-#   currency's fund only; uncovered is recorded (the
-#   pro-rata haircut amount) and the per-currency draw count
-#   is recorded and exposed, because Phase 4 pauses scaling
-#   for a currency after any draw. A non-positive shortfall
-#   raises.
-# - draw_in_kind(currency, amount_cents) is draw()'s
-#   in-kind mirror: it debits exactly amount_cents from
-#   that currency's in-kind balance, paying a shortfall
-#   denominated in the same currency's cents -- same
-#   units, so no price and no conversion policy is
-#   invented, and no sats balance, coverage or the 5%
-#   target moves. Unlike draw() it never pays partially:
-#   an amount exceeding the in-kind balance refuses whole
-#   (there is no uncovered/haircut recording in kind, and
-#   inventing one is policy), as do zero, negative,
-#   non-integer (bool included) amounts and unknown
-#   currencies, mutating and journaling nothing.
-#   in_kind_drawn_cents (cumulative drawn) rises by
-#   exactly the amount, so credited == balance + drawn
-#   per currency. Like draw(), it records the act and
-#   invents no authorization or shortfall proof: who may
-#   draw in kind and what event proves the shortfall are
-#   the same open governance questions as for draw().
+# - draw(obligation_ref) pays covered = min(that
+#   currency's fund balance, the obligation's derived
+#   shortfall) from that currency's fund only, into that
+#   currency's holder-settlement escrow -- never to the
+#   caller, a hedge provider or a keeper (section 19:
+#   the event authorizes, not a person; the trigger is
+#   permissionless and unpaid, and the caller supplies
+#   ONLY the reference -- currency, amount and
+#   destination are derived from the journal, never
+#   asserted). Uncovered is recorded (the pro-rata
+#   haircut amount, allocated reporting-only per
+#   section 18) and is final: single-use, no second draw
+#   when the fund recomposes. The per-currency draw count
+#   is recorded and exposed, because Phase 4 pauses
+#   scaling for a currency after any draw. A malformed
+#   (bool included), unknown, future or reused reference
+#   refuses whole, mutating and journaling nothing. The
+#   old caller-asserted draw(currency, amount) API is
+#   gone; its journal shape loads only as exact legacy
+#   history before the monotone cutover (first gap
+#   settlement or current-shape draw).
+# - draw_in_kind(obligation_ref) pays in kind only after
+#   the same obligation's sats draw, only on its
+#   uncovered residual translated to cents at the
+#   obligation's attested p1 (floor(uncovered * p1 /
+#   10^8)): partial payment min(in-kind balance,
+#   obligation cents) into the currency's
+#   holder-settlement in-kind escrow, uncovered cents
+#   recorded, single-shot (section 19). No sat is
+#   credited and nothing converts, so section 12 stands;
+#   no sats balance, coverage or the 5% target moves.
+#   in_kind_drawn_cents rises by exactly the amount paid,
+#   so credited == balance + drawn per currency. Before
+#   the sats draw, on reuse, or on a malformed/unknown/
+#   future reference it refuses whole. Legacy shape and
+#   cutover as draw() above.
 # - claim_unallocated_insurance(currency) moves exactly
 #   the outstanding insurance slice of the unallocated
 #   half into that currency's fund: claimable =
@@ -403,12 +432,13 @@
 #   they expose the cumulative covered and uncovered
 #   parts of draw() shortfalls (drawn + uncovered == the
 #   sum of all draw() shortfalls) and the cumulative
-#   stability unpaid at redeem settlements (a shortfall
-#   candidate, never automatically drawn), so the fund's
+#   stability unpaid at redeem/gap settlements (never a
+#   drawable obligation, section 19), so the fund's
 #   shortfall history is externally auditable the same
-#   way; no transition, claim, draw or gate uses them,
-#   and no authorization, cadence or policy is invented
-#   or implied. The per-holder pro-rata allocation of
+#   way; no transition, claim, draw or gate uses them.
+#   The holder-settlement escrow accessors and
+#   obligation(s) likewise expose the section 19 derived
+#   state reporting-only. The per-holder pro-rata allocation of
 #   one draw's uncovered amount is decided (DECISIONS.md
 #   section 18) and computed reporting-only by
 #   haircut_allocation_sats / allocate_haircut_sats
@@ -425,16 +455,18 @@
 # keeper_id on roll/claim, a malformed hp_id on
 # redeem/claim, a round that is not
 # strict JSON, a settlement price outside the CET range
-# [0.5x, 2.0x] of P0, and for roll a successor id that is
+# [0.5x, 2.0x] of P0 on redeem/roll (at or above the
+# floor on gap_settle), and for roll a successor id that is
 # not fresh, a stray successor pin, a roll that is not due
 # or a reopening collateral of zero all raise (InsuranceError
 # here, EngineError propagated from the engine) with nothing
 # accrued, booked or journaled. What the booking rule itself
 # judges -- tier, breaker, pause, replay, single-use -- is
-# left to the booking: a booking rejection on redeem/roll
-# leaves the accrual checkpoint standing (time did pass and
-# the payable did grow) but routes, settles and carries
-# nothing; a rejected mint routes nothing.
+# left to the booking: a booking rejection on
+# redeem/roll/gap_settle leaves the accrual checkpoint
+# standing (time did pass and the payable did grow) but
+# routes, settles, carries and obligates nothing; a
+# rejected mint routes nothing.
 #
 # The journal is self-contained evidence like the engine's:
 # every fee routing, accrual, settlement, carry, draw,
@@ -456,14 +488,24 @@
 # ledger numbers, not the separate DLC vault section 7
 # describes -- that custody is Phase 2 deployment, and
 # booking remains keeper policy, not an L1 lock. Stability
-# payable settles only at redeem and carries at roll; there
-# is no periodic collection, and an unpaid shortfall is
+# payable settles only at redeem, carries at roll and is
+# recorded unpaid whole at gap settlement; there is no
+# periodic collection, and an unpaid shortfall is
 # recorded, not collected from anyone. The stability-rate
 # algorithm is unspecified (rate is a recorded governance
-# input; HP liquidity is not modelled), who authorizes a
-# draw and what event proves a shortfall are open governance
-# questions (draw() records the act, it invents no
-# authorization), and holder balances are not modelled
+# input; HP liquidity is not modelled). Draw
+# authorization is decided (section 19: the journaled
+# gap event authorizes, permissionless unpaid trigger,
+# reference only, escrow destination), with honest
+# limits: a false oracle print below the floor fabricates
+# an obligation (residual threshold-oracle risk), the
+# escrow is a ledger, not per-holder payment (section 18
+# allocation stays reporting-only over an unverifiable
+# snapshot), BTC correlation makes simultaneous
+# obligations across currencies likely exactly when the
+# fund is needed, and obligations outside the gap
+# shortfall enum have no draw path by design. Holder
+# balances are not modelled
 # here, so the per-holder pro-rata haircut allocation
 # (section 18) is computed reporting-only from a
 # caller-supplied event-time snapshot the prototype cannot
@@ -544,9 +586,9 @@
 # accumulator is composed.py state (section 13).
 # In-kind conversion/counting is
 # decided (section 12: zero counted, no conversion);
-# who authorizes a draw_in_kind and what same-currency
-# obligation it pays remain the open governance
-# questions draw() already carries.
+# draw_in_kind authorization is section 19 (residual
+# after the sats draw, at the obligation's attested p1,
+# partial into escrow, single-shot).
 # Composition with the auto-roll keeper and the swap router
 # exists only through composed.py, which shares one engine
 # between them, routes every auto-roll through this keeper's
@@ -596,6 +638,10 @@ ROLL_FEE_BPS = 1                 # 0.01% of successor collateral
 ROLL_FEE_FUND_PERCENT = 50       # remainder: executing keeper
 ROLL_FEE_MIN_INTERVAL_SECONDS = 604_800  # at most 1 charge / 7d
 SECONDS_PER_YEAR = 365 * 86_400
+# DECISIONS.md section 19: holder first-loss deductible on
+# a gap-settlement peg shortfall, 50 bps of the sats owed
+# at the attested settlement price (floor-rounded).
+GAP_DEDUCTIBLE_BPS = 50
 
 _MINT_FEE_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                     "currency", "engine_journal_seq",
@@ -638,19 +684,57 @@ _ROLL_CARRY_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "keeper_id",
                       "keeper_claimable_for_balance_after",
                       "checkpoint_after", "entry_hash"}
+# Section 19 draw shapes. The current shape names only the
+# obligation reference (the gap_settlement journal seq);
+# currency, shortfall, covered and uncovered are derived
+# from the journal, and covered sats land in the currency's
+# holder-settlement escrow, never with the caller. The
+# legacy shape (caller-asserted shortfall, no reference)
+# loads only as exact pre-section-19 history, and only
+# before the monotone cutover (first gap settlement or
+# current-shape draw); the live asserted-amount API is gone.
 _DRAW_FIELDS = {"seq", "prev_hash", "kind", "currency",
-                "shortfall_sats", "covered_sats",
-                "uncovered_sats", "fund_balance_after",
-                "draws_after", "entry_hash"}
+                "obligation_ref", "shortfall_sats",
+                "covered_sats", "uncovered_sats",
+                "fund_balance_after",
+                "escrow_balance_after", "draws_after",
+                "entry_hash"}
+_LEGACY_DRAW_FIELDS = {"seq", "prev_hash", "kind", "currency",
+                       "shortfall_sats", "covered_sats",
+                       "uncovered_sats",
+                       "fund_balance_after", "draws_after",
+                       "entry_hash"}
+_GAP_SETTLEMENT_FIELDS = {
+    "seq", "prev_hash", "kind", "vault_id", "currency",
+    "engine_journal_seq", "booking_seq", "p0_cents",
+    "p1_cents", "burned_cents", "total_collateral_sats",
+    "user_sats", "hp_sats", "payable_before_sats",
+    "stability_unpaid_sats", "owed_sats",
+    "deductible_sats", "shortfall_sats", "obligation_ref",
+    "entry_hash"}
 _IN_KIND_CREDIT_FIELDS = {"seq", "prev_hash", "kind",
                           "currency", "amount_cents",
                           "in_kind_balance_after",
                           "in_kind_credited_after",
                           "entry_hash"}
+# Section 19 in-kind draw: only after the same obligation's
+# sats draw, only on its uncovered residual translated to
+# cents at the obligation's attested p1, partial payment
+# min(balance, obligation), single-shot, into the currency's
+# holder-settlement in-kind escrow. Legacy shape as _DRAW.
 _IN_KIND_DRAW_FIELDS = {"seq", "prev_hash", "kind",
-                        "currency", "amount_cents",
+                        "currency", "obligation_ref",
+                        "obligation_cents", "amount_cents",
+                        "uncovered_cents",
                         "in_kind_balance_after",
-                        "in_kind_drawn_after", "entry_hash"}
+                        "in_kind_drawn_after",
+                        "escrow_in_kind_balance_after",
+                        "entry_hash"}
+_LEGACY_IN_KIND_DRAW_FIELDS = {"seq", "prev_hash", "kind",
+                               "currency", "amount_cents",
+                               "in_kind_balance_after",
+                               "in_kind_drawn_after",
+                               "entry_hash"}
 _UNALLOCATED_INSURANCE_CLAIM_FIELDS = {
     "seq", "prev_hash", "kind", "currency", "amount_sats",
     "insurance_allocation_sats", "unallocated_balance_after",
@@ -695,14 +779,19 @@ _FIELD_SETS = {"mint_fee": _MINT_FEE_FIELDS,
                "unallocated_lp_claim":
                    _UNALLOCATED_LP_CLAIM_FIELDS,
                "keeper_fee_claim": _KEEPER_FEE_CLAIM_FIELDS,
-               "hp_fee_claim": _HP_FEE_CLAIM_FIELDS}
+               "hp_fee_claim": _HP_FEE_CLAIM_FIELDS,
+               "gap_settlement": _GAP_SETTLEMENT_FIELDS}
 _IDENTITY_FIELDS = {**_KEEPER_IDENTITY_FIELDS,
                     **_HP_IDENTITY_FIELDS}
 _FIELDS = {kind: (fields, fields - _IDENTITY_FIELDS[kind])
            if kind in _IDENTITY_FIELDS else (fields,)
            for kind, fields in _FIELD_SETS.items()}
+_FIELDS["draw"] = (_DRAW_FIELDS, _LEGACY_DRAW_FIELDS)
+_FIELDS["in_kind_draw"] = (_IN_KIND_DRAW_FIELDS,
+                           _LEGACY_IN_KIND_DRAW_FIELDS)
 # Keeper kind -> engine journal kind it must consume.
 _CONSUMES = {"mint_fee": "mint", "redeem": "redeem",
+             "gap_settlement": "gap_settlement",
              "roll_carry": "roll"}
 
 
@@ -763,6 +852,42 @@ def stability_fee_sats(collateral_sats_per_side, rate_bps,
     """Floor stability fee for one accrual interval (header)."""
     return (collateral_sats_per_side * rate_bps * elapsed_seconds
             // (10_000 * SECONDS_PER_YEAR))
+
+
+def gap_obligation_sats(burned_cents, p1_cents,
+                        total_collateral_sats):
+    """Derived peg-shortfall obligation of one journaled gap
+    settlement (DECISIONS.md section 19). Pure function of
+    journaled inputs so replay recomputes it exactly:
+
+    owed_sats = ceil(burned_cents * 10^8 / p1_cents) -- the
+    sats the burned face is worth at the attested p1,
+    ceiling so the holder is never short a fraction;
+    deductible_sats = floor(GAP_DEDUCTIBLE_BPS * owed_sats
+    / 10_000) -- the 50 bps holder first loss, floor so it
+    never exceeds 50 bps of what is owed;
+    shortfall_sats = max(0, owed - total_collateral -
+    deductible) -- what the whole collateral credited to
+    the user side still leaves unpaid after first loss.
+
+    Returns (owed_sats, deductible_sats, shortfall_sats).
+    Malformed inputs (non-strict-int, bool included,
+    non-positive burned/p1, negative collateral) raise
+    InsuranceError."""
+    if not _is_int(burned_cents) or burned_cents <= 0 \
+            or not _is_int(p1_cents) or p1_cents <= 0 \
+            or not _is_int(total_collateral_sats) \
+            or total_collateral_sats < 0:
+        raise InsuranceError(
+            "gap obligation inputs are not a positive burned "
+            "face, a positive attested price and a "
+            "non-negative collateral total")
+    owed = -(-burned_cents * lifecycle.SATS_PER_BTC
+             // p1_cents)
+    deductible = owed * GAP_DEDUCTIBLE_BPS // 10_000
+    shortfall = max(0, owed - total_collateral_sats
+                    - deductible)
+    return owed, deductible, shortfall
 
 
 def allocate_haircut_sats(uncovered_sats, holder_balances_cents,
@@ -915,7 +1040,9 @@ class InsuranceKeeper:
                        "in_kind_drawn_cents": 0,
                        "unallocated_credited_sats": 0,
                        "unallocated_insurance_claimed_sats": 0,
-                       "unallocated_lp_paid_sats": 0}
+                       "unallocated_lp_paid_sats": 0,
+                       "holder_settlement_escrow_sats": 0,
+                       "holder_settlement_escrow_cents": 0}
             for currency in lifecycle.CURRENCIES}
         # currency -> keeper_id (None = unattributed) ->
         # {credited, claimable, paid} roll-fee remainder
@@ -941,6 +1068,17 @@ class InsuranceKeeper:
                               "claimable_sats": 0,
                               "paid_sats": 0}}
             for currency in lifecycle.CURRENCIES}
+        # Section 19 obligations, derived by replay from
+        # journaled gap settlements: obligation_ref (the
+        # gap_settlement journal seq) -> derived terms and
+        # single-use draw / in-kind draw state. Never
+        # serialized; the journal is the evidence.
+        self._obligations = {}
+        # Monotone legacy cutover (section 19): once a gap
+        # settlement or a current-shape draw is journaled,
+        # a legacy caller-asserted draw/in_kind_draw entry
+        # no longer loads, even rechained.
+        self._draw_cutover = False
 
     @property
     def engine(self):
@@ -1256,8 +1394,7 @@ class InsuranceKeeper:
         drawn_sats + uncovered_sats == the sum of all
         draw() shortfalls for the currency (header). No
         transition, claim, draw or gate uses this
-        accessor, and no authorization or policy is
-        invented or implied."""
+        accessor."""
         return self._require_currency(currency)["drawn_sats"]
 
     def uncovered_sats(self, currency):
@@ -1275,6 +1412,50 @@ class InsuranceKeeper:
         gate uses this accessor, and no authorization,
         cadence or policy is invented or implied."""
         return self._require_currency(currency)["uncovered_sats"]
+
+    def holder_settlement_escrow_sats(self, currency):
+        """Covered sats draw() has paid into this currency's
+        holder-settlement escrow (DECISIONS.md section 19):
+        the destination is the escrow ledger, never the
+        caller, a hedge provider or a keeper. Reporting
+        only; per-holder allocation of a draw's uncovered
+        amount stays section 18 reporting."""
+        return self._require_currency(
+            currency)["holder_settlement_escrow_sats"]
+
+    def holder_settlement_escrow_cents(self, currency):
+        """In-kind cents draw_in_kind has paid into this
+        currency's holder-settlement escrow (section 19),
+        segregated from the sats escrow: no conversion
+        exists (section 12). Reporting only."""
+        return self._require_currency(
+            currency)["holder_settlement_escrow_cents"]
+
+    def obligation(self, obligation_ref):
+        """Copy of one derived section 19 obligation (its
+        journaled terms and single-use draw state), or
+        None when no gap settlement journaled that
+        reference. A malformed reference (bool included)
+        raises, like draw(). Reporting only."""
+        if not _is_int(obligation_ref) or obligation_ref < 0:
+            raise InsuranceError(
+                f"obligation_ref {obligation_ref!r} is not a "
+                "non-negative integer journal reference")
+        state = self._obligations.get(obligation_ref)
+        return copy.deepcopy(state) \
+            if state is not None else None
+
+    def obligations(self, currency=None):
+        """Copies of every derived section 19 obligation,
+        keyed by obligation_ref, optionally only one
+        currency's. Reporting only."""
+        if currency is not None:
+            self._require_currency(currency)
+        return {ref: copy.deepcopy(state)
+                for ref, state in sorted(
+                    self._obligations.items())
+                if currency is None
+                or state["currency"] == currency}
 
     def haircut_allocation_sats(self, currency, uncovered_sats,
                                 holder_balances_cents,
@@ -1523,6 +1704,40 @@ class InsuranceKeeper:
                                copy.deepcopy(entry),
                                copy.deepcopy(result.entry))
 
+    def gap_settle(self, vault_id, rnd, *, stress_fired,
+                   breaker_active, now,
+                   rate_bps=STABILITY_DEFAULT_BPS):
+        """Accrue to now, delegate to engine.gap_settle, and
+        iff it applies journal the derived section 19
+        obligation: the whole collateral is credited to the
+        user side by the engine (HP 0, no redeem fee), the
+        stability payable is recorded unpaid whole (never
+        collected from the gap proceeds, which would deepen
+        the holder shortfall past the derived formula, and
+        stability_unpaid is never itself a drawable
+        obligation -- section 19), and a positive shortfall
+        becomes a single-use obligation referenced by this
+        entry's journal seq. Pre-checks raise before
+        accruing; a booking rejection leaves the accrual
+        standing and creates no obligation."""
+        state = self._precheck_gap_settlement(
+            vault_id, rnd, stress_fired, breaker_active, now,
+            rate_bps)
+        self._apply_accrual(vault_id, now, rate_bps)
+        result = self._engine.gap_settle(
+            vault_id, rnd, stress_fired=stress_fired,
+            breaker_active=breaker_active, now=now)
+        if not result.applied:
+            return InsuranceResult(False, result.failures,
+                                   result.booking_seq, None, None,
+                                   None, None)
+        entry = self._apply_gap_settlement(result.entry,
+                                           state["currency"])
+        return InsuranceResult(True, (), result.booking_seq,
+                               result.journal_seq, entry["seq"],
+                               copy.deepcopy(entry),
+                               copy.deepcopy(result.entry))
+
     def roll(self, vault_id, successor_vault_id, rnd, *,
              stress_fired, breaker_active, now,
              rate_bps=STABILITY_DEFAULT_BPS, keeper_id=None):
@@ -1572,41 +1787,39 @@ class InsuranceKeeper:
         entry = self._apply_in_kind_credit(currency, amount_cents)
         return copy.deepcopy(entry)
 
-    def draw(self, currency, shortfall_sats):
-        """Pay a shortfall from this currency's fund only;
-        uncovered is the recorded pro-rata haircut amount
-        (header). Returns the journal entry."""
-        self._require_currency(currency)
-        if not _is_int(shortfall_sats) or shortfall_sats <= 0:
-            raise InsuranceError(
-                "shortfall_sats is not a positive integer")
-        entry = self._apply_draw(currency, shortfall_sats)
+    def draw(self, obligation_ref):
+        """Pay one derived obligation's shortfall from its
+        currency's fund only (DECISIONS.md section 19):
+        permissionless and unpaid -- the caller supplies
+        ONLY the obligation reference (the gap_settlement
+        journal seq); currency, shortfall and destination
+        are derived from the journal, never asserted, and
+        covered sats land in that currency's
+        holder-settlement escrow, never with the caller.
+        Single-use: a second draw on the same obligation
+        refuses whole, and the uncovered remainder is final
+        (no second draw when the fund recomposes). A
+        malformed (bool included), unknown or future
+        reference refuses whole, mutating and journaling
+        nothing. Returns the journal entry."""
+        entry = self._apply_draw(obligation_ref)
         return copy.deepcopy(entry)
 
-    def draw_in_kind(self, currency, amount_cents):
-        """Debit exactly amount_cents from this currency's
-        in-kind balance, paying a shortfall denominated in
-        the same currency's cents (header): same units, so
-        no price or conversion policy is invented, and no
-        sats balance, coverage or the 5% target moves.
-        Never pays partially: zero/negative/malformed
-        amounts, unknown currencies and amounts exceeding
-        the in-kind balance raise InsuranceError mutating
-        and journaling nothing. Like draw(), it records
-        the act and invents no authorization or shortfall
-        proof. Returns the journal entry."""
-        balances = self._require_currency(currency)
-        if not _is_int(amount_cents) or amount_cents <= 0:
-            raise InsuranceError(
-                "amount_cents is not a positive integer; "
-                "refusing the in-kind draw whole")
-        if amount_cents > balances["in_kind_cents"]:
-            raise InsuranceError(
-                f"amount_cents {amount_cents} exceeds the "
-                f"{currency} in-kind balance "
-                f"{balances['in_kind_cents']}; refusing the "
-                "in-kind draw whole, never paying partially")
-        entry = self._apply_in_kind_draw(currency, amount_cents)
+    def draw_in_kind(self, obligation_ref):
+        """Pay in kind on one obligation's uncovered
+        residual (DECISIONS.md section 19): only after the
+        same obligation's sats draw, only on the uncovered
+        sats translated to cents at the obligation's
+        attested p1 (floor), partial payment
+        min(in-kind balance, obligation cents) into the
+        currency's holder-settlement in-kind escrow,
+        uncovered cents recorded, single-shot. The caller
+        supplies only the reference; no sat is credited and
+        nothing converts (section 12). Before the sats
+        draw, on reuse, or on a malformed/unknown/future
+        reference it refuses whole, mutating and journaling
+        nothing. Returns the journal entry."""
+        entry = self._apply_in_kind_draw(obligation_ref)
         return copy.deepcopy(entry)
 
     def claim_unallocated_insurance(self, currency):
@@ -1889,6 +2102,71 @@ class InsuranceKeeper:
         state["payable_sats"] = 0
         return entry
 
+    def _apply_gap_settlement(self, engine_entry, currency):
+        vault_id = engine_entry["vault_id"]
+        state = self._vaults.get(vault_id)
+        if state is None or state["status"] != "open" \
+                or state["currency"] != currency:
+            raise InsuranceError(
+                f"vault {vault_id!r} is not an open tracked "
+                f"{currency} vault; its gap settlement cannot "
+                "journal here")
+        owed, deductible, shortfall = gap_obligation_sats(
+            engine_entry["burned_cents"],
+            engine_entry["p1_cents"],
+            engine_entry["total_sats"])
+        payable = state["payable_sats"]
+        balances = self._balances[currency]
+        balances["stability_unpaid_sats"] += payable
+        # The obligation reference is this entry's own
+        # journal seq, known before appending; a zero
+        # shortfall creates no obligation (nothing is owed
+        # past collateral + deductible) and journals None.
+        ref = len(self._journal) if shortfall > 0 else None
+        entry = self._append({
+            "kind": "gap_settlement", "vault_id": vault_id,
+            "currency": currency,
+            "engine_journal_seq": engine_entry["seq"],
+            "booking_seq": engine_entry["booking_seq"],
+            "p0_cents": engine_entry["p0_cents"],
+            "p1_cents": engine_entry["p1_cents"],
+            "burned_cents": engine_entry["burned_cents"],
+            "total_collateral_sats":
+                engine_entry["total_sats"],
+            "user_sats": engine_entry["user_sats"],
+            "hp_sats": engine_entry["hp_sats"],
+            "payable_before_sats": payable,
+            "stability_unpaid_sats": payable,
+            "owed_sats": owed,
+            "deductible_sats": deductible,
+            "shortfall_sats": shortfall,
+            "obligation_ref": ref})
+        if ref is not None:
+            self._obligations[ref] = {
+                "obligation_ref": ref, "currency": currency,
+                "vault_id": vault_id,
+                "engine_journal_seq": engine_entry["seq"],
+                "p0_cents": engine_entry["p0_cents"],
+                "p1_cents": engine_entry["p1_cents"],
+                "burned_cents": engine_entry["burned_cents"],
+                "total_collateral_sats":
+                    engine_entry["total_sats"],
+                "owed_sats": owed,
+                "deductible_sats": deductible,
+                "shortfall_sats": shortfall,
+                "drawn": False, "covered_sats": None,
+                "uncovered_sats": None,
+                "in_kind_drawn": False,
+                "in_kind_obligation_cents": None,
+                "in_kind_paid_cents": None,
+                "in_kind_uncovered_cents": None}
+        # Any gap settlement is the new regime: legacy
+        # caller-asserted draws stop loading from here.
+        self._draw_cutover = True
+        state["status"] = "gap_settled"
+        state["payable_sats"] = 0
+        return entry
+
     def _apply_roll_carry(self, engine_entry, currency,
                           keeper_id=None, *,
                           record_keeper_id=True):
@@ -1982,7 +2260,66 @@ class InsuranceKeeper:
             "in_kind_credited_after":
                 balances["in_kind_credited_cents"]})
 
-    def _apply_draw(self, currency, shortfall_sats):
+    def _require_obligation(self, obligation_ref):
+        # Strict reference validation shared by live path
+        # and replay: bool is not an int, and an unknown,
+        # negative or future reference (no gap settlement
+        # journaled it -- a future seq cannot name an
+        # obligation yet) refuses whole.
+        if not _is_int(obligation_ref) or obligation_ref < 0:
+            raise InsuranceError(
+                f"obligation_ref {obligation_ref!r} is not a "
+                "non-negative integer journal reference; "
+                "refusing the draw whole")
+        obligation = self._obligations.get(obligation_ref)
+        if obligation is None:
+            raise InsuranceError(
+                f"no journaled gap-settlement obligation "
+                f"carries reference {obligation_ref}; "
+                "refusing the draw whole -- the event "
+                "authorizes, never the caller (section 19)")
+        return obligation
+
+    def _apply_draw(self, obligation_ref):
+        obligation = self._require_obligation(obligation_ref)
+        if obligation["drawn"]:
+            raise InsuranceError(
+                f"obligation {obligation_ref} was already "
+                "drawn; a draw is single-use and its "
+                "uncovered remainder is final (section 19)")
+        currency = obligation["currency"]
+        shortfall = obligation["shortfall_sats"]
+        balances = self._balances[currency]
+        covered = min(balances["fund_sats"], shortfall)
+        uncovered = shortfall - covered
+        balances["fund_sats"] -= covered
+        balances["holder_settlement_escrow_sats"] += covered
+        balances["draws"] += 1
+        balances["drawn_sats"] += covered
+        balances["uncovered_sats"] += uncovered
+        obligation["drawn"] = True
+        obligation["covered_sats"] = covered
+        obligation["uncovered_sats"] = uncovered
+        self._draw_cutover = True
+        return self._append({
+            "kind": "draw", "currency": currency,
+            "obligation_ref": obligation_ref,
+            "shortfall_sats": shortfall,
+            "covered_sats": covered,
+            "uncovered_sats": uncovered,
+            "fund_balance_after": balances["fund_sats"],
+            "escrow_balance_after":
+                balances["holder_settlement_escrow_sats"],
+            "draws_after": balances["draws"]})
+
+    def _apply_legacy_draw(self, currency, shortfall_sats):
+        # Replay of exact pre-section-19 history only; the
+        # live asserted-amount API no longer exists, and
+        # after the cutover this shape fails even rechained.
+        if self._draw_cutover:
+            raise InsuranceError(
+                "legacy caller-asserted draw after the "
+                "section 19 cutover; refusing to load")
         balances = self._balances[currency]
         covered = min(balances["fund_sats"], shortfall_sats)
         uncovered = shortfall_sats - covered
@@ -1993,16 +2330,68 @@ class InsuranceKeeper:
         return self._append({
             "kind": "draw", "currency": currency,
             "shortfall_sats": shortfall_sats,
-            "covered_sats": covered, "uncovered_sats": uncovered,
+            "covered_sats": covered,
+            "uncovered_sats": uncovered,
             "fund_balance_after": balances["fund_sats"],
             "draws_after": balances["draws"]})
 
-    def _apply_in_kind_draw(self, currency, amount_cents):
+    def _apply_in_kind_draw(self, obligation_ref):
+        obligation = self._require_obligation(obligation_ref)
+        if not obligation["drawn"]:
+            raise InsuranceError(
+                f"obligation {obligation_ref} has not had "
+                "its sats draw yet; draw_in_kind pays only "
+                "the uncovered residual after it "
+                "(section 19)")
+        if obligation["in_kind_drawn"]:
+            raise InsuranceError(
+                f"obligation {obligation_ref} already had "
+                "its in-kind draw; it is single-shot and "
+                "its uncovered cents are final (section 19)")
+        currency = obligation["currency"]
+        # Residual translation at the obligation's own
+        # attested p1, floor: no caller/oracle price now,
+        # no sat credited, nothing converts (section 12).
+        obligation_cents = (obligation["uncovered_sats"]
+                            * obligation["p1_cents"]
+                            // lifecycle.SATS_PER_BTC)
+        balances = self._balances[currency]
+        amount = min(balances["in_kind_cents"],
+                     obligation_cents)
+        uncovered_cents = obligation_cents - amount
+        balances["in_kind_cents"] -= amount
+        balances["in_kind_drawn_cents"] += amount
+        balances["holder_settlement_escrow_cents"] += amount
+        obligation["in_kind_drawn"] = True
+        obligation["in_kind_obligation_cents"] = \
+            obligation_cents
+        obligation["in_kind_paid_cents"] = amount
+        obligation["in_kind_uncovered_cents"] = \
+            uncovered_cents
+        self._draw_cutover = True
+        return self._append({
+            "kind": "in_kind_draw", "currency": currency,
+            "obligation_ref": obligation_ref,
+            "obligation_cents": obligation_cents,
+            "amount_cents": amount,
+            "uncovered_cents": uncovered_cents,
+            "in_kind_balance_after":
+                balances["in_kind_cents"],
+            "in_kind_drawn_after":
+                balances["in_kind_drawn_cents"],
+            "escrow_in_kind_balance_after":
+                balances["holder_settlement_escrow_cents"]})
+
+    def _apply_legacy_in_kind_draw(self, currency,
+                                   amount_cents):
+        # Replay of exact pre-section-19 history only, as
+        # _apply_legacy_draw.
+        if self._draw_cutover:
+            raise InsuranceError(
+                "legacy caller-asserted in-kind draw after "
+                "the section 19 cutover; refusing to load")
         balances = self._balances[currency]
         if amount_cents > balances["in_kind_cents"]:
-            # Shared by live path and replay: a stored draw
-            # exceeding the balance at that point is one no
-            # live keeper produced, even rechained.
             raise InsuranceError(
                 f"in-kind draw of {amount_cents} exceeds the "
                 f"{currency} in-kind balance "
@@ -2012,7 +2401,8 @@ class InsuranceKeeper:
         return self._append({
             "kind": "in_kind_draw", "currency": currency,
             "amount_cents": amount_cents,
-            "in_kind_balance_after": balances["in_kind_cents"],
+            "in_kind_balance_after":
+                balances["in_kind_cents"],
             "in_kind_drawn_after":
                 balances["in_kind_drawn_cents"]})
 
@@ -2267,6 +2657,40 @@ class InsuranceKeeper:
                 "not burned")
         return state
 
+    def _precheck_gap_settlement(self, vault_id, rnd,
+                                 stress_fired,
+                                 breaker_active, now,
+                                 rate_bps):
+        """_precheck_settlement's mirror for gap_settle:
+        tracked-open vault, rate, context, checkpoint
+        order, and a readable price strictly below the CET
+        floor -- at or above it, redeem/roll are the paths
+        and nothing accrues, books or journals here."""
+        state = self._require_tracked_open(vault_id,
+                                           "gap-settle")
+        self._require_rate(rate_bps)
+        self._precheck_context(rnd, stress_fired,
+                               breaker_active, now)
+        if now < state["checkpoint"]:
+            raise InsuranceError(
+                f"now {now} is before the accrual checkpoint "
+                f"{state['checkpoint']} for vault "
+                f"{vault_id!r}; refusing to gap-settle "
+                "before accruing, so keeper state is "
+                "unchanged")
+        engine_state = self._engine.vault(vault_id)
+        price = self._readable_price(state["currency"], rnd)
+        if price is not None and price > 0 \
+                and 2 * price >= engine_state["p0_cents"]:
+            raise InsuranceError(
+                f"attested price {price} cents is at or "
+                f"above the CET floor [0.5x P0 "
+                f"{engine_state['p0_cents']}]; refusing to "
+                "gap-settle before accruing or booking, so "
+                "keeper state is unchanged and the round "
+                "is not burned")
+        return state
+
     def _precheck_roll(self, state, vault_id, successor_vault_id,
                        rnd):
         """engine.roll's pre-checks, mirrored before accruing
@@ -2374,7 +2798,8 @@ class InsuranceKeeper:
                 currency_of[entry["successor_vault_id"]] = \
                     currency_of.get(entry["vault_id"])
         required = {e["seq"] for e in engine_journal
-                    if e["kind"] in ("mint", "redeem", "roll")}
+                    if e["kind"] in ("mint", "redeem", "roll",
+                                     "gap_settlement")}
         consumed = set()
         last_consumed = -1
         for raw in data["journal"]:
@@ -2383,7 +2808,7 @@ class InsuranceKeeper:
                 last_consumed)
         if consumed != required:
             raise InsuranceError(
-                "applied engine mint/redeem/roll entries not "
+                "applied engine mint/redeem/roll/gap entries not "
                 f"consumed by the journal (seqs "
                 f"{sorted(required - consumed)}): a transition "
                 "made by bypassing the keeper does not load")
@@ -2430,13 +2855,21 @@ class InsuranceKeeper:
                 entry["currency"], entry["amount_cents"])
         elif kind == "in_kind_draw":
             self._require_currency(entry["currency"])
-            if not _is_int(entry["amount_cents"]) \
-                    or entry["amount_cents"] <= 0:
-                raise InsuranceError(
-                    "stored in-kind draw amount is not "
-                    "positive")
-            rebuilt = self._apply_in_kind_draw(
-                entry["currency"], entry["amount_cents"])
+            if "obligation_ref" in entry:
+                # Current shape: every amount recomputes
+                # from the obligation; a forged amount,
+                # currency or balance fails the equality
+                # check below even rechained.
+                rebuilt = self._apply_in_kind_draw(
+                    entry["obligation_ref"])
+            else:
+                if not _is_int(entry["amount_cents"]) \
+                        or entry["amount_cents"] <= 0:
+                    raise InsuranceError(
+                        "stored legacy in-kind draw amount "
+                        "is not positive")
+                rebuilt = self._apply_legacy_in_kind_draw(
+                    entry["currency"], entry["amount_cents"])
         elif kind == "unallocated_insurance_claim":
             self._require_currency(entry["currency"])
             rebuilt = self._apply_unallocated_insurance_claim(
@@ -2464,12 +2897,18 @@ class InsuranceKeeper:
                 record_hp_id="hp_id" in entry)
         elif kind == "draw":
             self._require_currency(entry["currency"])
-            if not _is_int(entry["shortfall_sats"]) \
-                    or entry["shortfall_sats"] <= 0:
-                raise InsuranceError(
-                    "stored draw shortfall is not positive")
-            rebuilt = self._apply_draw(entry["currency"],
-                                       entry["shortfall_sats"])
+            if "obligation_ref" in entry:
+                rebuilt = self._apply_draw(
+                    entry["obligation_ref"])
+            else:
+                if not _is_int(entry["shortfall_sats"]) \
+                        or entry["shortfall_sats"] <= 0:
+                    raise InsuranceError(
+                        "stored legacy draw shortfall is "
+                        "not positive")
+                rebuilt = self._apply_legacy_draw(
+                    entry["currency"],
+                    entry["shortfall_sats"])
         else:
             seq = entry["engine_journal_seq"]
             if not _is_int(seq) or seq <= last_consumed \
@@ -2501,6 +2940,9 @@ class InsuranceKeeper:
                 rebuilt = self._apply_redeem(
                     engine_entry, currency, entry.get("hp_id"),
                     record_hp_id="hp_id" in entry)
+            elif kind == "gap_settlement":
+                rebuilt = self._apply_gap_settlement(
+                    engine_entry, currency)
             else:
                 rebuilt = self._apply_roll_carry(
                     engine_entry, currency,

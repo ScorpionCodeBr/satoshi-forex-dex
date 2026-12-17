@@ -106,8 +106,9 @@ surface the binding rule does not close). Permissionless
 triggering can force timing (tax/accounting/dust/
 privacy-linkage) on a beneficiary; the claim credits the
 paid ledger and the actual transfer is owner-batched in
-production. Who authorizes a draw / draw_in_kind and
-what a nonzero protocol budget would pay stay open.
+production. Who authorizes a draw / draw_in_kind is
+decided in section 19 (the journaled gap event); what a
+nonzero protocol budget would pay stays open.
 Reopening at the section 8 gate-2 review (US$ 250k TVL /
 six months), or earlier on forced-claim harm, destination
 fraud, journal bloat or inactive balances; the threshold

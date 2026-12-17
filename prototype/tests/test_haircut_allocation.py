@@ -44,13 +44,54 @@ BASE_EXPECTED = {"mid": 30_001, "small": 20_000,
                  "tiny": 0, "whale": 50_002}
 
 
+def _rechain(journal, module):
+    prev = module.GENESIS_PREV_HASH
+    for seq, entry in enumerate(journal):
+        entry["seq"] = seq
+        entry["prev_hash"] = prev
+        entry["entry_hash"] = module._entry_hash(entry)
+        prev = entry["entry_hash"]
+
+
 def keeper_with_uncovered(amount=500):
-    """Fresh keeper whose USD fund is empty, so a draw's
-    whole shortfall is uncovered (as in test_insurance)."""
+    """Fresh keeper with a legacy (pre-section-19) draw
+    journal entry whose whole shortfall is uncovered:
+    the asserted-amount shape loads only as history now,
+    and the allocation bound is this test's subject."""
     keeper = insurance.InsuranceKeeper(engine.Engine())
-    entry = keeper.draw("USD", amount)
-    assert entry["uncovered_sats"] == amount, entry
-    return keeper
+    data = keeper.to_dict()
+    data["journal"].append({
+        "kind": "draw", "currency": "USD",
+        "shortfall_sats": amount, "covered_sats": 0,
+        "uncovered_sats": amount, "fund_balance_after": 0,
+        "draws_after": 1})
+    _rechain(data["journal"], insurance)
+    loaded = insurance.InsuranceKeeper.from_dict(data)
+    assert loaded.uncovered_sats("USD") == amount
+    return loaded
+
+
+def composed_with_uncovered(amount=500):
+    """Composed mirror of keeper_with_uncovered: legacy
+    draw entries in both journals, rechained."""
+    keeper = composed.ComposedKeeper(engine.Engine())
+    data = keeper.to_dict()
+    data["insurance"]["journal"].append({
+        "kind": "draw", "currency": "USD",
+        "shortfall_sats": amount, "covered_sats": 0,
+        "uncovered_sats": amount, "fund_balance_after": 0,
+        "draws_after": 1})
+    _rechain(data["insurance"]["journal"], insurance)
+    data["journal"].append({
+        "kind": "draw", "currency": "USD",
+        "shortfall_sats": amount, "covered_sats": 0,
+        "uncovered_sats": amount,
+        "insurance_len_before": 0, "insurance_len_after": 1,
+        "autoroll_len_before": 0, "autoroll_len_after": 0})
+    _rechain(data["journal"], composed)
+    loaded = composed.ComposedKeeper.from_dict(data)
+    assert loaded.uncovered_sats("USD") == amount
+    return loaded
 
 
 class AllocateHaircutSatsTest(unittest.TestCase):
@@ -237,8 +278,7 @@ class KeeperHaircutAllocationTest(unittest.TestCase):
 
 class ComposedHaircutAllocationTest(unittest.TestCase):
     def test_composed_mirror_and_error_conversion(self):
-        keeper = composed.ComposedKeeper(engine.Engine())
-        keeper.draw("USD", 500)
+        keeper = composed_with_uncovered(500)
         journal_len = len(keeper.journal)
         self.assertEqual(
             keeper.haircut_allocation_sats(

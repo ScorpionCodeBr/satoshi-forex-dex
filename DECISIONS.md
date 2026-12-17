@@ -2362,3 +2362,207 @@ unchanged -- this is reporting, no new transition -- so
 legacy journals load exactly as before. DECISIONS_PENDING
 and PHASE1_PLAN EN+PT synced. Emulation only: no token,
 no deployment, no real funds.
+
+## 19. Draw / draw_in_kind authorization and proof: the
+journaled gap event authorizes, reference-only trigger,
+escrow destination
+
+Decided 2026-12-16 by the internal council (risk,
+economics, implementation seats) under the delegated
+technical decision method of the same day. The question
+sections 16-18 left open: who authorizes a `draw` /
+`draw_in_kind`, and what event proves the shortfall it
+pays? Until now both recorded a caller-asserted amount
+and invented no authorization -- anyone could assert
+any shortfall and drain the fund on paper. **Carried
+2-1 on the two contested points** (implementation seat
+dissenting on `stability_unpaid` as a drawable origin
+and on a caller-asserted claim with executor ==
+registrar; economics seat dissenting on in-kind order),
+3-0 on the rest. Reversible by a later council with
+measurement, at the reopening gate below.
+
+**Decision.**
+
+1. **The event authorizes, not a person.** The trigger
+   is permissionless and unpaid, and the caller supplies
+   ONLY a reference to a journaled obligation (the
+   `gap_settlement` journal seq). Currency, amount and
+   destination are derived from the journal, never
+   asserted. Multisig/governance authorization, a
+   designated keeper, a bounty and a per-event cap are
+   rejected: each adds a person or a price where the
+   journaled event already fixes every term, and a cap
+   would strand a proved obligation above it.
+2. **The only drawable obligation in sats is the holder
+   peg shortfall of a journaled gap settlement.** A gap
+   settlement is an attested settlement strictly below
+   the CET floor (p1 < 0.5x P0, where no CET on the grid
+   can pay the peg): the vault closes, the whole
+   collateral is credited to the user side, the hedge
+   provider gets 0, supply is burned, no redeem fee is
+   charged, and the stability payable is recorded unpaid
+   whole (never collected from the gap proceeds, which
+   would deepen the holder shortfall past the formula).
+   The obligation is derived, never asserted:
+   `owed_sats = ceil(burned_cents * 10^8 / p1_cents)`,
+   `deductible_sats = floor(50 bps * owed_sats / 10,000)`
+   (holder first loss, absorbing CET-grid noise),
+   `shortfall_sats = max(0, owed - total_collateral -
+   deductible)`. A zero shortfall creates no obligation.
+   Consumption is single-use, derived from the journal;
+   refusals mutate and journal nothing; strict type
+   validation (bool is not an int); a forged or replayed
+   entry fails replay even rechained.
+3. **`stability_unpaid` is NOT a drawable obligation.**
+   It is circular (20% of it is due to the fund itself),
+   it would let the fund pay the hedge provider's income
+   (at the 8% ceiling on EUR 10M supply the HP share is
+   EUR 640,000/yr, draining a EUR 500,000 target fund in
+   under a year -- measurement below), and it is
+   fabricable through the rate/now inputs. It stays a
+   recorded total only.
+4. **Destination is the currency's holder-settlement
+   escrow** (sats escrow for `draw`, in-kind escrow for
+   `draw_in_kind`), never the caller, hedge provider or
+   keeper. Covered is `min(fund, shortfall)` from that
+   currency's fund only; uncovered is final -- no second
+   draw when the fund recomposes. Per-holder allocation
+   of the uncovered amount remains section 18
+   reporting-only.
+5. **`draw_in_kind` pays only the uncovered residual,
+   only after the same obligation's sats draw**, in
+   cents at the obligation's own attested p1:
+   `obligation_cents = floor(uncovered_sats * p1 /
+   10^8)`, partial payment `min(in-kind balance,
+   obligation_cents)`, uncovered cents recorded,
+   single-shot. No sat is credited and nothing converts,
+   so section 12 (in-kind counts zero, no conversion)
+   is not violated.
+6. **Legacy cutover is monotone.** Pre-section-19
+   `draw`/`in_kind_draw` entries (caller-asserted amount,
+   no reference) load only as exact history, and only
+   before the first gap settlement or current-shape
+   draw; after that cutover the legacy shape fails
+   replay even rechained. The live asserted-amount API
+   `draw(currency, amount)` / `draw_in_kind(currency,
+   amount)` is gone.
+
+**Measurement.** Reproduced in `simulate.py` with
+hand-literal asserts. Council vector: mint 1,000,000
+cents, P0 10,000,000, total collateral 20,000,000 sats,
+p1 4,000,000 (0.4x P0): owed 25,000,000, deductible
+125,000, shortfall 4,875,000; a fund at the 5% target
+covers 1,250,000 sats, uncovered 3,625,000, in-kind
+residual obligation 145,000 cents. Coverage on EUR 10M
+supply with a EUR 500,000 fund, whole supply
+gap-settling: pre-deductible shortfall (1 - 2r) of face
+is EUR 500,000 at -52.5% (fund exactly covers),
+EUR 1,000,000 at -55% (haircut EUR 500,000 = 5%),
+EUR 2,000,000 at -60% (haircut EUR 1,500,000 = 15%).
+With the decided 50 bps deductible (EUR 50,000) the
+shortfalls are EUR 450,000 / 950,000 / 1,950,000 and
+the haircuts 0 / EUR 450,000 (4.5%) / EUR 1,450,000
+(14.5%); the fund covers a gap down to -52.75%.
+Stability drain: 8% on EUR 10M is EUR 800,000/yr, the
+HP 80% share EUR 640,000/yr against the EUR 500,000
+fund.
+
+**Votes.** 3-0 on event authorization, escrow
+destination, single-use and the cutover; 2-1 on the
+contested points.
+
+- **Risk.** A caller-asserted amount is a drain however
+  it is dressed: authentication binds a person, not the
+  truth of the amount. Only a journaled event with
+  every term derived removes the assertion. In-kind
+  after sats, on the residual only, keeps one
+  obligation, one order, no netting surface.
+- **Economics.** The 50 bps deductible absorbs grid
+  noise and prices first loss to holders; the
+  measurement shows the 5% fund covering to -52.75%
+  with it. **Dissent on in-kind order:** if a separate
+  cents-denominated obligation ever exists, in-kind
+  should pay it first (it is the same currency, no
+  translation), with no netting against sats
+  obligations. The adopted design is residual-after-sats
+  because today the only obligation is the sats
+  shortfall.
+- **Implementation.** Single-use derived from the
+  journal, monotone legacy cutover, strict types,
+  refusals mutating/journaling nothing and rechained
+  forgery failing are the smallest correct mechanism,
+  and are adopted. **Dissents, both outvoted 2-1:**
+  (a) `stability_unpaid` as a proved drawable origin --
+  rejected as circular, income-securing and fabricable
+  (decision 3); (b) a caller-asserted claim accepted
+  when executor == registrar -- rejected because the
+  assertion remains a drain and timing games remain.
+
+**Rejected.**
+
+- **Multisig/governance/designated keeper/bounty/
+  per-event cap.** A person, a price or a ceiling where
+  the journal already fixes currency, amount and
+  destination; each reintroduces the assertion or
+  strands a proved obligation.
+- **`stability_unpaid` as drawable** and
+  **caller-asserted claim with executor == registrar**
+  (implementation dissents above).
+- **In-kind first / netting.** No separate cents
+  obligation exists today; paying in-kind before the
+  sats draw would spend the segregated balance against
+  an unmeasured residual (economics dissent recorded
+  for the day one exists).
+
+**Risks and honest limits.** A false oracle print below
+the CET floor fabricates an obligation: the proof is
+only as good as the attested round (residual
+threshold-oracle risk, 5-of-7 / 6-of-7 stress tiers
+mitigate, they do not eliminate). The section 18
+event-time holder snapshot remains unverifiable and
+uncommitted in the prototype, so escrow is a ledger,
+not per-holder payment. BTC correlation across
+currencies makes simultaneous gap obligations likely
+exactly when every fund is needed; per-currency funds
+never socialize (section 7), so correlation is borne
+as simultaneous haircuts, not hidden. Obligations
+outside the gap-shortfall enum (stability unpaid,
+future obligation types) have no draw path by design
+until a council adds one with proof. Gap settlement
+itself is emulation: no CET is completed, no L1
+transaction is built, booking remains keeper policy.
+
+**Reopening gate.** The section 8 gate-2 review
+(US$ 250k TVL / six months), or earlier on a fabricated
+obligation, a separate cents-denominated obligation
+existing (economics dissent), an authenticated holder
+registry making escrow payable per holder, or measured
+deductible mispricing.
+
+**Implemented with the decision.**
+`prototype/engine.py` (`gap_settle`: below-floor
+pre-check before booking, settlement single-use, whole
+collateral to the user side, HP 0, burn, no fee,
+journaled and replay-recomputed),
+`prototype/insurance.py` (`gap_settle` deriving and
+journaling the obligation, `gap_obligation_sats`,
+`draw(obligation_ref)` / `draw_in_kind(obligation_ref)`
+reference-only into the per-currency holder-settlement
+escrow ledgers, single-use consumption, strict replay,
+legacy shapes with monotone cutover, escrow/obligation
+reporting accessors), `prototype/composed.py` (mirror
+by slice with the same shapes and legacy variants,
+parity on replay), the measurement in `simulate.py`
+with hand-literal asserts, and hand-computed tests
+(`prototype/tests/test_gap_draw_authorization.py`:
+council vector, ceiling/floor rounding, gap exactness,
+floor refusal, zero-shortfall, stability-unpaid
+non-obligation, draw without obligation, escrow-not-
+caller, single-use, uncovered final after refunding,
+in-kind before-sats/partial/full/reuse, legacy load,
+legacy-after-cutover failure, forged rechained failure,
+composed parity; existing draw call sites migrated to
+the reference-only flow or exact legacy history without
+weakening assertions). Emulation only: no token, no
+deployment, no real funds.

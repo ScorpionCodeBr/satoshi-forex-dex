@@ -92,7 +92,8 @@ unpaid duty is a production-policy decision, not a code
 guarantee: if no keeper runs, the slice simply waits,
 disclosed and claimable by anyone, and nothing in coverage
 or the target moves (section 12). Who authorizes a
-draw_in_kind and what it pays stay open, as in section 12.
+draw_in_kind and what it pays are decided in section 19
+(the uncovered residual of a journaled gap obligation).
 Reopening at the section 8 gate-2 review (US$ 250k TVL /
 six months) on measured transaction cost, claim latency,
 draw_in_kind usage and journal growth. Signet/test design

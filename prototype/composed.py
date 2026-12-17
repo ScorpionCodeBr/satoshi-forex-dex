@@ -18,13 +18,16 @@
 # engine, emulated in one process under the
 # only-us-and-code rule, so none bypasses another:
 #
-# - mint, redeem, manual roll, accrue, draw,
+# - mint, redeem, gap_settle, manual roll, accrue, draw,
 #   draw_in_kind, claim_unallocated_insurance,
 #   claim_unallocated_lp, claim_unallocated_lp_for,
 #   claim_keeper_fees and claim_hp_fees go through the
 #   insurance keeper (fees routed, stability accrued,
-#   settled at redeem, carried at roll, in-kind cents
-#   drawn only in the same currency, the insurance
+#   settled at redeem, carried at roll, gap settlements
+#   deriving the section 19 obligation draw/draw_in_kind
+#   pay by reference only into the holder-settlement
+#   escrow, in-kind cents drawn only on that residual,
+#   the insurance
 #   slice of the unallocated mint/redeem half claimed
 #   into that currency's fund, the LP slice of that
 #   half attributed to individual pool holders here
@@ -490,8 +493,9 @@
 # the fallback), the
 # insurance payout is credited in kind per currency to
 # the insurance.py in-kind ledger (segregated cents,
-# creditable and drawable in the same currency only:
-# by section 12 no conversion into the sats fund
+# creditable in the same currency only, drawable only
+# on a section 19 obligation residual after its sats
+# draw: by section 12 no conversion into the sats fund
 # exists and in-kind counts zero toward coverage and
 # the 500 bps target -- wrong-way risk, it is the
 # insured currency's own token; the mirrored
@@ -629,11 +633,28 @@ _BASE_FIELDS = {
     "accrue": {"seq", "prev_hash", "kind", "vault_id", "now",
                "rate_bps", "amount_sats", "payable_after_sats",
                "entry_hash"} | _RANGES,
+    # Section 19: gap_settle journals the derived
+    # obligation; draw/draw_in_kind name only its
+    # reference, every amount derived in the insurance
+    # slice. Legacy asserted-amount shapes load via
+    # _LEGACY_FIELDS below, only pre-cutover (the
+    # insurance loader enforces the cutover).
+    "gap_settle": {"seq", "prev_hash", "kind", "vault_id",
+                   "round_hash", "booking_seq", "applied",
+                   "failures", "engine_journal_seq", "now",
+                   "rate_bps", "stability_unpaid_sats",
+                   "obligation_ref", "shortfall_sats",
+                   "entry_hash"} | _RANGES,
     "draw": {"seq", "prev_hash", "kind", "currency",
-             "shortfall_sats", "covered_sats", "uncovered_sats",
+             "obligation_ref", "shortfall_sats",
+             "covered_sats", "uncovered_sats",
+             "escrow_balance_after",
              "entry_hash"} | _RANGES,
     "draw_in_kind": {"seq", "prev_hash", "kind", "currency",
-                     "amount_cents", "in_kind_balance_after",
+                     "obligation_ref", "obligation_cents",
+                     "amount_cents", "uncovered_cents",
+                     "in_kind_balance_after",
+                     "escrow_in_kind_balance_after",
                      "entry_hash"} | _RANGES,
     "claim_unallocated_insurance": {
         "seq", "prev_hash", "kind", "currency",
@@ -861,7 +882,17 @@ _LEGACY_FIELDS = {
     # settlement applies (replay check).
     "redeem": {"hp_id"},
     "swap": {"hp_id"},
-    "claim_hp_fees": {"hp_id", "hp_paid_for_after"}}
+    "claim_hp_fees": {"hp_id", "hp_paid_for_after"},
+    # Pre-section-19 draw entries carry a caller-asserted
+    # amount and no obligation reference; only that exact
+    # legacy shape loads without it, and only against a
+    # legacy insurance slice before the cutover (replay
+    # check; the insurance loader refuses legacy shapes
+    # after the first gap settlement / current draw).
+    "draw": {"obligation_ref", "escrow_balance_after"},
+    "draw_in_kind": {"obligation_ref", "obligation_cents",
+                     "uncovered_cents",
+                     "escrow_in_kind_balance_after"}}
 
 
 def _field_variants(kind, fields):
@@ -1199,7 +1230,7 @@ class ComposedKeeper:
     + supply-cap ladder gating mint, when one is handed
     in) over one engine (see header). Open vaults through
     keeper.engine, then mint, watch, unwatch, step,
-    redeem, roll, accrue, draw, draw_in_kind,
+    redeem, gap_settle, roll, accrue, draw, draw_in_kind,
     claim_unallocated_insurance, claim_unallocated_lp,
     claim_unallocated_lp_for, claim_keeper_fees,
     claim_hp_fees, swap and the forward
@@ -2148,6 +2179,33 @@ class ComposedKeeper:
             uncovered_sats, holder_balances_cents,
             supply_at_draw_cents, draw_seq)
 
+    def holder_settlement_escrow_sats(self, currency):
+        """Covered sats in the currency's holder-settlement
+        escrow (insurance.py, DECISIONS.md section 19).
+        Reporting only."""
+        return self._report(
+            self._insurance.holder_settlement_escrow_sats,
+            currency)
+
+    def holder_settlement_escrow_cents(self, currency):
+        """In-kind cents in the currency's holder-settlement
+        escrow (insurance.py, section 19). Reporting only."""
+        return self._report(
+            self._insurance.holder_settlement_escrow_cents,
+            currency)
+
+    def obligation(self, obligation_ref):
+        """One derived section 19 obligation by reference,
+        or None (insurance.py). Reporting only."""
+        return self._report(self._insurance.obligation,
+                            obligation_ref)
+
+    def obligations(self, currency=None):
+        """Every derived section 19 obligation, keyed by
+        reference (insurance.py). Reporting only."""
+        return self._report(self._insurance.obligations,
+                            currency)
+
     def stability_unpaid_sats(self, currency):
         """Cumulative stability unpaid at redeem
         settlements for the currency (insurance.py).
@@ -2459,6 +2517,41 @@ class ComposedKeeper:
                 if result.applied else None})
         return result
 
+    def gap_settle(self, vault_id, rnd, *, stress_fired,
+                   breaker_active, now,
+                   rate_bps=insurance.STABILITY_DEFAULT_BPS):
+        """Gap-settle through the insurance keeper (accrue
+        to now, whole collateral to the user side, derived
+        section 19 obligation journaled; insurance.py
+        header). A watched vault may gap-settle; its watch
+        is then stranded until unwatch() cleans it up,
+        like a watched redeem."""
+        round_hash = self._round_hash(rnd)
+        before = self._lens()
+        result = self._call(
+            self._insurance.gap_settle, vault_id, rnd,
+            stress_fired=stress_fired,
+            breaker_active=breaker_active, now=now,
+            rate_bps=rate_bps)
+        self._append(before, {
+            "kind": "gap_settle", "vault_id": vault_id,
+            "round_hash": round_hash,
+            "booking_seq": result.booking_seq,
+            "applied": result.applied,
+            "failures": list(result.failures),
+            "engine_journal_seq": result.engine_journal_seq,
+            "now": now, "rate_bps": rate_bps,
+            "stability_unpaid_sats":
+                result.entry["stability_unpaid_sats"]
+                if result.applied else None,
+            "obligation_ref":
+                result.entry["obligation_ref"]
+                if result.applied else None,
+            "shortfall_sats":
+                result.entry["shortfall_sats"]
+                if result.applied else None})
+        return result
+
     def roll(self, vault_id, successor_vault_id, rnd, *,
              stress_fired, breaker_active, now,
              rate_bps=insurance.STABILITY_DEFAULT_BPS,
@@ -2514,35 +2607,51 @@ class ComposedKeeper:
             "payable_after_sats": entry["payable_after_sats"]})
         return entry
 
-    def draw(self, currency, shortfall_sats):
-        """Draw on a currency's insurance fund (insurance.py)."""
+    def draw(self, obligation_ref):
+        """Draw on one derived obligation by reference only
+        (insurance.py draw, DECISIONS.md section 19),
+        journaled here by slice. Permissionless and unpaid;
+        covered sats land in the currency's
+        holder-settlement escrow, never with the caller.
+        Refusals -- malformed/unknown/future reference,
+        reuse -- raise ComposedError and mutate and record
+        nothing."""
         before = self._lens()
-        entry = self._call(self._insurance.draw, currency,
-                           shortfall_sats)
+        entry = self._call(self._insurance.draw,
+                           obligation_ref)
         self._append(before, {
-            "kind": "draw", "currency": currency,
-            "shortfall_sats": shortfall_sats,
+            "kind": "draw", "currency": entry["currency"],
+            "obligation_ref": obligation_ref,
+            "shortfall_sats": entry["shortfall_sats"],
             "covered_sats": entry["covered_sats"],
-            "uncovered_sats": entry["uncovered_sats"]})
+            "uncovered_sats": entry["uncovered_sats"],
+            "escrow_balance_after":
+                entry["escrow_balance_after"]})
         return entry
 
-    def draw_in_kind(self, currency, amount_cents):
-        """Draw on a currency's in-kind balance in the same
-        currency's cents (insurance.py draw_in_kind),
-        journaled here by slice like draw. Refusals --
-        unknown currency, zero/negative/malformed amount,
-        amount exceeding the in-kind balance -- raise
-        ComposedError and mutate and record nothing. Like
-        draw, it records the act and invents no
-        authorization or shortfall proof."""
+    def draw_in_kind(self, obligation_ref):
+        """Draw in kind on one obligation's uncovered
+        residual by reference only (insurance.py
+        draw_in_kind, DECISIONS.md section 19), journaled
+        here by slice like draw. Only after the same
+        obligation's sats draw, partial payment into the
+        holder-settlement in-kind escrow, single-shot.
+        Refusals raise ComposedError and mutate and record
+        nothing."""
         before = self._lens()
         entry = self._call(self._insurance.draw_in_kind,
-                           currency, amount_cents)
+                           obligation_ref)
         self._append(before, {
-            "kind": "draw_in_kind", "currency": currency,
-            "amount_cents": amount_cents,
+            "kind": "draw_in_kind",
+            "currency": entry["currency"],
+            "obligation_ref": obligation_ref,
+            "obligation_cents": entry["obligation_cents"],
+            "amount_cents": entry["amount_cents"],
+            "uncovered_cents": entry["uncovered_cents"],
             "in_kind_balance_after":
-                entry["in_kind_balance_after"]})
+                entry["in_kind_balance_after"],
+            "escrow_in_kind_balance_after":
+                entry["escrow_in_kind_balance_after"]})
         return entry
 
     def claim_unallocated_insurance(self, currency):
@@ -3993,6 +4102,10 @@ class ComposedKeeper:
             elif sub["kind"] == "redeem":
                 tracked[sub["vault_id"]]["status"] = "settled"
                 tracked[sub["vault_id"]]["payable_sats"] = 0
+            elif sub["kind"] == "gap_settlement":
+                tracked[sub["vault_id"]]["status"] = \
+                    "gap_settled"
+                tracked[sub["vault_id"]]["payable_sats"] = 0
             elif sub["kind"] == "roll_carry":
                 tracked[sub["vault_id"]]["status"] = "rolled"
                 tracked[sub["vault_id"]]["payable_sats"] = 0
@@ -4037,7 +4150,8 @@ class ComposedKeeper:
         if kind in ("redeem", "swap", "claim_hp_fees") \
                 and "hp_id" in entry:
             self._require_hp_id(entry["hp_id"])
-        if kind in ("mint", "redeem", "roll", "step", "accrue",
+        if kind in ("mint", "redeem", "gap_settle", "roll",
+                    "step", "accrue",
                     "watch", "unwatch") and not isinstance(
                         entry["vault_id"], str):
             raise ComposedError("stored vault_id is not a string")
@@ -4413,13 +4527,61 @@ class ComposedKeeper:
             raise ComposedError(
                 "stored accrual amount does not recompute")
 
+    def _check_gap_settle(self, entry, insurance_slice,
+                          autoroll_slice, bookings, tracked,
+                          watched):
+        self._require_slice_kinds(autoroll_slice, [],
+                                  "gap_settle")
+        self._require_tracked_open(entry, tracked,
+                                   "gap_settle")
+        if not isinstance(entry["applied"], bool):
+            raise ComposedError("stored applied is not a boolean")
+        self._require_slice_kinds(
+            insurance_slice,
+            ["accrual", "gap_settlement"] if entry["applied"]
+            else ["accrual"], "gap_settle")
+        self._check_accrual(entry, insurance_slice[0])
+        self._check_booking(entry, bookings, "settlement",
+                            entry["applied"])
+        if entry["applied"]:
+            sub = insurance_slice[1]
+            if sub["vault_id"] != entry["vault_id"] \
+                    or sub["engine_journal_seq"] \
+                    != entry["engine_journal_seq"] \
+                    or sub["stability_unpaid_sats"] \
+                    != entry["stability_unpaid_sats"] \
+                    or sub["obligation_ref"] \
+                    != entry["obligation_ref"] \
+                    or sub["shortfall_sats"] \
+                    != entry["shortfall_sats"]:
+                raise ComposedError(
+                    "stored gap_settle does not match its "
+                    "derived obligation")
+        elif entry["engine_journal_seq"] is not None \
+                or entry["stability_unpaid_sats"] is not None \
+                or entry["obligation_ref"] is not None \
+                or entry["shortfall_sats"] is not None:
+            raise ComposedError(
+                "stored refused gap_settle claims an "
+                "obligation")
+
     def _check_draw(self, entry, insurance_slice, autoroll_slice,
                     bookings, tracked, watched):
         self._require_slice_kinds(autoroll_slice, [], "draw")
         self._require_slice_kinds(insurance_slice, ["draw"],
                                   "draw")
         sub = insurance_slice[0]
-        if sub["currency"] != entry["currency"] \
+        # Current and legacy shapes match only their own
+        # insurance slice shape; the insurance loader has
+        # already recomputed every amount and enforced the
+        # section 19 cutover on legacy shapes.
+        if ("obligation_ref" in entry) != \
+                ("obligation_ref" in sub) \
+                or entry.get("obligation_ref") \
+                != sub.get("obligation_ref") \
+                or entry.get("escrow_balance_after") \
+                != sub.get("escrow_balance_after") \
+                or sub["currency"] != entry["currency"] \
                 or sub["shortfall_sats"] \
                 != entry["shortfall_sats"] \
                 or sub["covered_sats"] != entry["covered_sats"] \
@@ -4437,7 +4599,17 @@ class ComposedKeeper:
                                   ["in_kind_draw"],
                                   "draw_in_kind")
         sub = insurance_slice[0]
-        if sub["currency"] != entry["currency"] \
+        if ("obligation_ref" in entry) != \
+                ("obligation_ref" in sub) \
+                or entry.get("obligation_ref") \
+                != sub.get("obligation_ref") \
+                or entry.get("obligation_cents") \
+                != sub.get("obligation_cents") \
+                or entry.get("uncovered_cents") \
+                != sub.get("uncovered_cents") \
+                or entry.get("escrow_in_kind_balance_after") \
+                != sub.get("escrow_in_kind_balance_after") \
+                or sub["currency"] != entry["currency"] \
                 or sub["amount_cents"] \
                 != entry["amount_cents"] \
                 or sub["in_kind_balance_after"] \

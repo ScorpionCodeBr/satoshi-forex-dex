@@ -313,17 +313,13 @@ credits refuse whole; `composed.py`
 atomically in the same journal slice, replay requiring
 credited == paid per currency, legacy pre-crediting
 journals loading unchanged). Drawing against that
-in-kind balance in the same currency is now likewise
-designed and implemented (`insurance.py` `draw_in_kind`,
-exposed by `composed.py` journaled by slice like `draw`:
-debits exactly the amount in that currency's cents, so
-no price or conversion policy is invented, credited ==
-balance + drawn per currency, zero/negative/malformed/
-unknown and over-balance draws refuse whole -- never a
-partial payment, no uncovered/haircut recording in kind
-invented -- and a bypass draw fails composed replay;
-like `draw` it records the act and invents no
-authorization or shortfall proof). The insurance slice of
+in-kind balance is now decided and implemented under
+DECISIONS.md section 19 (below): `draw_in_kind` names
+only a journaled gap obligation, pays its uncovered
+residual in cents at the attested p1 after the sats
+draw, partially into the holder-settlement escrow,
+single-shot; credited == balance + drawn per currency
+and a bypass draw fails composed replay). The insurance slice of
 the unallocated half of mint/redeem fees is now likewise
 claimable into the fund itself (`insurance.py`
 `claim_unallocated_insurance`, exposed by `composed.py`
@@ -473,11 +469,9 @@ uncovered total being the recorded pro-rata haircut
 amount (its per-holder allocation is now decided and
 computed reporting-only, DECISIONS.md section 18,
 below), and stability unpaid the cumulative
-payable-minus-paid at redeem settlements -- a shortfall
-candidate that triggers no draw and is never drawn
-automatically; no transition, claim, draw or gate uses
-them, and no authorization, cadence or policy is
-invented or implied). How much of the pool's LP
+payable-minus-paid at redeem/gap settlements -- never a
+drawable obligation (section 19); no transition, claim,
+draw or gate uses them). How much of the pool's LP
 outstanding is claimable by known holders is now
 likewise public as reporting only (`amm.py`
 `lp_claimable_total`, summed over every known holder
@@ -629,8 +623,40 @@ haircut -- hence never debit on it; fractional
 carry-forward is deferred (needs journaled state);
 reopening at the section 8 gate-2 review or earlier if
 debit/enforcement is designed, an authenticated
-registry exists, or fractional carry is needed. Who
-authorizes a `draw` / `draw_in_kind` remains open).
+registry exists, or fractional carry is needed).
+Draw / draw_in_kind authorization and proof are now
+likewise decided (DECISIONS.md section 19, internal
+council 2026-12-16, 2-1 on the contested points with
+dissents recorded: the journaled gap event authorizes,
+never a person -- permissionless unpaid trigger, caller
+supplies only the obligation reference, currency/
+amount/destination derived from the journal; the only
+drawable sats obligation is the holder peg shortfall
+of a gap settlement below the CET floor, owed =
+ceil(burned * 10^8 / p1), 50 bps holder first-loss
+deductible, shortfall = max(0, owed - total collateral
+- deductible); `stability_unpaid` is not drawable
+(circular, HP-income-securing, fabricable); covered
+pays into the per-currency holder-settlement escrow,
+never the caller, single-use, uncovered final;
+`draw_in_kind` only after the sats draw, on the
+uncovered residual in cents at the attested p1,
+partial, single-shot, no conversion (section 12
+stands); legacy asserted-amount entries load only as
+exact history before the monotone cutover, and the
+live asserted-amount API is gone. Implemented in
+`engine.py` gap_settle, `insurance.py` and
+`composed.py` by slice, measurement in `simulate.py`:
+council vector shortfall 4,875,000 sats, 5%-target fund
+covers 1,250,000, uncovered 3,625,000; EUR 10M supply /
+EUR 500,000 fund covers a gap to -52.75% with the
+deductible, haircuts 4.5% at -55% and 14.5% at -60%.
+Honest limits: a false oracle print below the floor
+fabricates an obligation, the section 18 snapshot is
+unverifiable so escrow is a ledger not per-holder
+payment, BTC correlation makes simultaneous obligations
+likely, and obligations outside the gap enum have no
+draw path by design).
 The in-kind conversion/counting policy is now decided
 (DECISIONS.md section 12, internal council 2026-12-16:
 in-kind cents count ZERO toward coverage and the
@@ -647,8 +673,9 @@ accessors in `insurance.py`, mirrored by `composed.py`,
 with the wrong-way measurement reproduced in
 `simulate.py`; the hypothetical face accessors remain
 reporting only. Who authorizes a `draw_in_kind` and
-what same-currency obligation it pays remain open, the
-same governance question as `draw`).
+what obligation it pays are decided in section 19:
+the uncovered residual of a journaled gap obligation,
+after its sats draw).
 The amm_rate window is now implemented as specified (the
 5-minute TWAP of whitepaper section 5, enforced for
 purpose `amm_rate` in attestation_v2, calm or

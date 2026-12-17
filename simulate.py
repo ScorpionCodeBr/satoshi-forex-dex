@@ -2621,4 +2621,83 @@ if __name__ == "__main__":
           "exact-sum over the event-time snapshot, ties by "
           "larger balance then draw_seq-seeded hash, "
           "reporting only -- no debit, no journal entry; "
-          "draw authorization still open.")
+          "draw authorization decided in section 19.")
+
+    # ================================================================
+    # Draw / draw_in_kind authorization and proof (DECISIONS.md
+    # section 19, council 2026-12-16): the journaled gap event
+    # authorizes, never a person; caller supplies only the
+    # obligation reference; stability_unpaid is not drawable;
+    # 50 bps holder first-loss deductible; escrow destination;
+    # in-kind only on the uncovered residual at attested p1.
+    # Asserts are hand-computed literals.
+    # ================================================================
+    print("\n== Draw authorization and proof "
+          "(DECISIONS.md section 19) ==")
+    # Council vector: mint 1,000,000 cents, P0 10,000,000,
+    # total collateral 20,000,000 sats, p1 4,000,000 (0.4x):
+    # owed 25,000,000, deductible 125,000, shortfall
+    # 4,875,000. A fund at the 5% target holds 5% of owed
+    # = 1,250,000 sats at p1, so covered 1,250,000 and
+    # uncovered 3,625,000; the in-kind residual obligation
+    # is floor(3,625,000 * 4,000,000 / 10^8) = 145,000 cents.
+    gd_owed = 25_000_000
+    gd_deductible = 125_000
+    gd_shortfall = gd_owed - 20_000_000 - gd_deductible
+    gd_fund_at_target = 1_250_000
+    gd_uncovered = gd_shortfall - gd_fund_at_target
+    gd_in_kind_cents = gd_uncovered * 4_000_000 // 100_000_000
+    print(f"  council vector: owed {gd_owed:,} deductible "
+          f"{gd_deductible:,} shortfall {gd_shortfall:,}; "
+          f"5%-target fund covers {gd_fund_at_target:,}, "
+          f"uncovered {gd_uncovered:,}, in-kind residual "
+          f"obligation {gd_in_kind_cents:,} cents")
+    assert (gd_shortfall, gd_uncovered, gd_in_kind_cents) == \
+        (4_875_000, 3_625_000, 145_000)
+    # Why stability_unpaid is not drawable: at the 8% ceiling
+    # on EUR 10M supply the stability fee is EUR 800,000/yr
+    # and the hedge-provider 80% share EUR 640,000/yr, which
+    # would drain a EUR 500,000 (5% target) fund in under a
+    # year -- and 20% of it is due to the fund itself.
+    gd_hp_share_eur = 10_000_000 * 8 // 100 * 80 // 100
+    print(f"  stability_unpaid drain: HP share at 8% on "
+          f"EUR 10M is EUR {gd_hp_share_eur:,}/yr vs a "
+          f"EUR 500,000 target fund -- under one year")
+    assert gd_hp_share_eur == 640_000
+    assert gd_hp_share_eur > 500_000
+    # Coverage measurement, EUR 10M supply, EUR 500,000 fund
+    # (5% target), whole supply gap-settling at ratio r of
+    # P0: collateral is worth 2r of face, so the
+    # pre-deductible shortfall is (1 - 2r) of face. The
+    # 50 bps deductible is 0.5% of face = EUR 50,000.
+    # Pre-deductible: -52.5% shortfall 500,000 (fund exactly
+    # covers), -55% 1,000,000 (haircut 500,000 = 5%),
+    # -60% 2,000,000 (haircut 1,500,000 = 15%).
+    # Post-deductible (the decided rule): shortfalls
+    # 450,000 / 950,000 / 1,950,000, haircuts 0 / 450,000
+    # (4.5%) / 1,450,000 (14.5%); the fund covers a gap
+    # down to -52.75% (1 - 2r - 0.005 = 0.05 at r = 0.4725).
+    gd_rows = []
+    for gd_label, gd_pre in (("-52.5%", 500_000),
+                             ("-55%", 1_000_000),
+                             ("-60%", 2_000_000)):
+        gd_post = gd_pre - 50_000
+        gd_covered = min(500_000, gd_post)
+        gd_haircut = gd_post - gd_covered
+        gd_rows.append((gd_label, gd_pre, gd_post,
+                        gd_covered, gd_haircut))
+        print(f"  gap {gd_label}: shortfall pre-deductible "
+              f"EUR {gd_pre:,}, post EUR {gd_post:,}, "
+              f"covered EUR {gd_covered:,}, haircut "
+              f"EUR {gd_haircut:,}")
+    assert gd_rows == [("-52.5%", 500_000, 450_000,
+                        450_000, 0),
+                       ("-55%", 1_000_000, 950_000,
+                        500_000, 450_000),
+                       ("-60%", 2_000_000, 1_950_000,
+                        500_000, 1_450_000)]
+    print("  Decided (section 19): event-authorized, "
+          "permissionless unpaid reference-only trigger, "
+          "escrow destination, single-use, uncovered final; "
+          "stability_unpaid not drawable; in-kind residual "
+          "only, partial, single-shot.")

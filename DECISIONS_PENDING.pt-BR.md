@@ -335,18 +335,14 @@ credita cada pagamento positivo atomicamente na mesma
 fatia do journal, com o replay exigindo creditado ==
 pago por moeda e journals legados anteriores ao crédito
 carregando sem mudanças). Sacar contra esse saldo em
-espécie na mesma moeda agora também está desenhado e
-implementado (`draw_in_kind` do `insurance.py`, exposto
-pelo `composed.py` registrado por fatia como o `draw`:
-debita exatamente o valor em centavos daquela moeda,
-então nenhum preço nem política de conversão é
-inventado, creditado == saldo + sacado por moeda,
-saques zero/negativos/malformados/desconhecidos e acima
-do saldo recusam inteiros -- nunca pagamento parcial,
-nenhum registro de descoberto/haircut em espécie
-inventado -- e um saque em bypass falha no replay do
-composed; como o `draw`, registra o ato e não inventa
-autorização nem prova de shortfall). A fatia do seguro da
+espécie agora está decidido e implementado pela seção
+19 do DECISIONS.md (abaixo): o `draw_in_kind` nomeia
+só uma obrigação de gap registrada no journal, paga o
+resíduo não coberto em centavos ao p1 atestado depois
+do saque em sats, parcialmente para o escrow de
+liquidação de holders, tiro único; creditado == saldo
++ sacado por moeda e um saque em bypass falha no
+replay do composed). A fatia do seguro da
 metade sem destinação das taxas de mint/redeem agora
 também pode ser reivindicada para o próprio fundo
 (`claim_unallocated_insurance` do `insurance.py`, exposto
@@ -506,11 +502,8 @@ haircut pro-rata (cuja alocação por holder agora está
 decidida e é calculada só como reporting, DECISIONS.md
 seção 18, abaixo), e a estabilidade não paga o
 acumulado de payable menos pago nas liquidações de
-redeem -- um candidato a shortfall que não dispara
-saque nenhum e nunca é sacado automaticamente; nenhuma
-transição, claim, saque ou trava os usa, e nenhuma
-autorização, cadência ou política é inventada ou
-implicada). Quanto do LP outstanding do
+redeem/gap -- nunca uma obrigação sacável (seção 19);
+nenhuma transição, claim, saque ou trava os usa). Quanto do LP outstanding do
 pool é reivindicável por holders conhecidos agora
 também é público só como reporting (`lp_claimable_total`
 do `amm.py`, somado sobre todo holder conhecido,
@@ -675,8 +668,42 @@ isso nunca debitar sobre ele; o carry-forward
 fracionário está adiado (precisa de estado no journal);
 reabertura na revisão gate-2 da seção 8 ou antes se
 débito/imposição for desenhado, existir registro
-autenticado ou o carry fracionário for necessário. Quem
-autoriza um `draw` / `draw_in_kind` continua aberto).
+autenticado ou o carry fracionário for necessário).
+A autorização e a prova de `draw` / `draw_in_kind`
+agora também estão decididas (DECISIONS.md seção 19,
+conselho interno 2026-12-16, 2-1 nos pontos
+contestados com dissensos registrados: o evento de gap
+registrado no journal autoriza, nunca uma pessoa --
+gatilho permissionless e não pago, quem chama fornece
+só a referência da obrigação, moeda/valor/destino
+derivados do journal; a única obrigação sacável em
+sats é o shortfall de peg do holder numa liquidação
+de gap abaixo do piso do CET, devido =
+ceil(queimado * 10^8 / p1), franquia first-loss do
+holder de 50 bps, shortfall = max(0, devido -
+colateral total - franquia); `stability_unpaid` não é
+sacável (circular, garante renda do HP, fabricável);
+o coberto paga no escrow de liquidação de holders por
+moeda, nunca a quem chama, uso único, descoberto
+final; `draw_in_kind` só depois do saque em sats, no
+resíduo não coberto em centavos ao p1 atestado,
+parcial, tiro único, sem conversão (a seção 12 fica);
+lançamentos legados com valor asserido carregam só
+como história exata antes do cutover monotônico, e a
+API viva de valor asserido acabou. Implementado no
+gap_settle do `engine.py`, no `insurance.py` e no
+`composed.py` por fatia, medição no `simulate.py`:
+vetor do conselho shortfall 4.875.000 sats, fundo na
+meta de 5% cobre 1.250.000, descoberto 3.625.000;
+supply de EUR 10M / fundo de EUR 500.000 cobre um gap
+até -52,75% com a franquia, haircuts de 4,5% a -55% e
+14,5% a -60%. Limites honestos: um print falso do
+oráculo abaixo do piso fabrica uma obrigação, o
+snapshot da seção 18 não é verificável então o escrow
+é um livro-razão, não pagamento por holder, a
+correlação do BTC torna obrigações simultâneas
+prováveis, e obrigações fora do enum de gap não têm
+caminho de saque por desenho).
 A política de conversão/contagem em espécie agora está
 decidida (DECISIONS.md seção 12, conselho interno
 2026-12-16: centavos em espécie contam ZERO para
@@ -693,9 +720,10 @@ Implementado como os acessores oficiais
 `insurance.py`, espelhados pelo `composed.py`, com a
 medição wrong-way reproduzida no `simulate.py`; os
 acessores hipotéticos de face continuam só reporting.
-Quem autoriza um `draw_in_kind` e qual obrigação na
-mesma moeda ele paga continuam em aberto, a mesma
-questão de governança do `draw`).
+Quem autoriza um `draw_in_kind` e qual obrigação ele
+paga estão decididos na seção 19: o resíduo não
+coberto de uma obrigação de gap registrada, depois do
+saque em sats).
 A janela do amm_rate agora está
 implementada como especificado (o TWAP de 5 minutos da
 seção 5 do whitepaper, exigido para o propósito

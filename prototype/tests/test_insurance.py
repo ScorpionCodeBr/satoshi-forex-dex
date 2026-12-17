@@ -103,6 +103,60 @@ def minted_keeper(vault_id="vault-1", currency="USD",
     return keeper, result
 
 
+def gap_settle(keeper, vault_id="vault-1",
+               price_cents=36_000 * USD, twap_end=NOW, now=NOW):
+    """Gap-settle a minted vault below the CET floor
+    (section 19). At the default 0.4x BASE price a
+    10,000-cent USD vault journaled at BASE derives, by
+    hand: owed ceil(10,000 * 10^8 / 3,600,000) = 277,778,
+    deductible floor(50 bps of owed) = 1,388, shortfall
+    277,778 - 222,222 - 1,388 = 54,168 sats."""
+    result = keeper.gap_settle(
+        vault_id, signed(price_cents, twap_end=twap_end,
+                         now=now),
+        stress_fired=False, breaker_active=False, now=now)
+    assert result.applied, result.failures
+    return result
+
+
+def legacy_draw_keeper(keeper, kind, currency, amount):
+    """Load a copy of keeper with one exact pre-section-19
+    legacy draw/in_kind_draw entry appended and rechained:
+    the only way the asserted-amount shape still exists
+    (history), for reporting tests whose subject is not
+    draw authorization. Covered/uncovered and balances
+    are computed here from the keeper's current balances,
+    as a pre-section-19 writer would have journaled."""
+    data = copy.deepcopy(keeper.to_dict())
+    balances = keeper.balances(currency)
+    if kind == "draw":
+        covered = min(balances["fund_sats"], amount)
+        entry = {"kind": "draw", "currency": currency,
+                 "shortfall_sats": amount,
+                 "covered_sats": covered,
+                 "uncovered_sats": amount - covered,
+                 "fund_balance_after":
+                     balances["fund_sats"] - covered,
+                 "draws_after": balances["draws"] + 1}
+    else:
+        assert amount <= balances["in_kind_cents"]
+        entry = {"kind": "in_kind_draw", "currency": currency,
+                 "amount_cents": amount,
+                 "in_kind_balance_after":
+                     balances["in_kind_cents"] - amount,
+                 "in_kind_drawn_after":
+                     balances["in_kind_drawn_cents"] + amount}
+    data["journal"].append(entry)
+    prev = insurance.GENESIS_PREV_HASH
+    for seq, journal_entry in enumerate(data["journal"]):
+        journal_entry["seq"] = seq
+        journal_entry["prev_hash"] = prev
+        journal_entry["entry_hash"] = insurance._entry_hash(
+            journal_entry)
+        prev = journal_entry["entry_hash"]
+    return insurance.InsuranceKeeper.from_dict(data)
+
+
 class InsuranceTest(unittest.TestCase):
     def test_mint_fee_split_exact_and_conserved(self):
         keeper, result = minted_keeper()
@@ -178,12 +232,24 @@ class InsuranceTest(unittest.TestCase):
         eur_fund = keeper.fund_sats("EUR")
         self.assertGreater(usd_fund, 0)
         self.assertGreater(eur_fund, 0)
-        # A EUR draw larger than the EUR fund cannot touch USD.
-        drawn = keeper.draw("EUR", eur_fund + 1_000)
+        # A EUR obligation larger than the EUR fund cannot
+        # touch USD: gap-settle the EUR vault at 0.4x and
+        # draw by reference only (section 19).
+        gap = gap_settle(keeper, "eur-1")
+        shortfall = gap.entry["shortfall_sats"]
+        self.assertGreater(shortfall, eur_fund)
+        drawn = keeper.draw(gap.entry["obligation_ref"])
+        self.assertEqual(drawn["currency"], "EUR")
         self.assertEqual(drawn["covered_sats"], eur_fund)
-        self.assertEqual(drawn["uncovered_sats"], 1_000)
+        self.assertEqual(drawn["uncovered_sats"],
+                         shortfall - eur_fund)
         self.assertEqual(keeper.fund_sats("EUR"), 0)
         self.assertEqual(keeper.fund_sats("USD"), usd_fund)
+        self.assertEqual(
+            keeper.holder_settlement_escrow_sats("EUR"),
+            eur_fund)
+        self.assertEqual(
+            keeper.holder_settlement_escrow_sats("USD"), 0)
         self.assertEqual(keeper.draw_count("EUR"), 1)
         self.assertEqual(keeper.draw_count("USD"), 0)
 
@@ -391,26 +457,51 @@ class InsuranceTest(unittest.TestCase):
         self.assertEqual(loaded.journal, keeper.journal)
 
     def test_draw_covered_uncovered_and_count(self):
+        # Section 19: draws name only a derived obligation.
+        # Two 10,000-cent USD vaults at BASE put 55 + 55 =
+        # 110 sats in the fund. Vault-1 gap-settles at
+        # 44,770.00 (just below the 45,000 floor): owed
+        # ceil(10^12 / 4,477,000) = 223,364, deductible
+        # 1,116, shortfall 223,364 - 222,222 - 1,116 = 26.
         keeper, _ = minted_keeper()
-        fund = keeper.fund_sats("USD")
-        first = keeper.draw("USD", fund - 10)
-        self.assertEqual(first["covered_sats"], fund - 10)
+        open_vault(keeper, "vault-2", "USD")
+        self.assertTrue(mint(keeper, "vault-2",
+                             twap_end=NOW - 360).applied)
+        self.assertEqual(keeper.fund_sats("USD"), 110)
+        gap1 = gap_settle(keeper, "vault-1",
+                          price_cents=44_770 * USD)
+        self.assertEqual(gap1.entry["shortfall_sats"], 26)
+        first = keeper.draw(gap1.entry["obligation_ref"])
+        self.assertEqual(first["covered_sats"], 26)
         self.assertEqual(first["uncovered_sats"], 0)
-        self.assertEqual(first["fund_balance_after"], 10)
+        self.assertEqual(first["fund_balance_after"], 84)
+        self.assertEqual(first["escrow_balance_after"], 26)
         self.assertEqual(first["draws_after"], 1)
-        second = keeper.draw("USD", 1_000)
-        self.assertEqual(second["covered_sats"], 10)
-        self.assertEqual(second["uncovered_sats"], 990)
+        # Vault-2 gap-settles at 0.4x BASE: shortfall
+        # 54,168 (helper), covered only by the 84 left.
+        gap2 = gap_settle(keeper, "vault-2", twap_end=NOW - 60)
+        self.assertEqual(gap2.entry["shortfall_sats"], 54_168)
+        second = keeper.draw(gap2.entry["obligation_ref"])
+        self.assertEqual(second["covered_sats"], 84)
+        self.assertEqual(second["uncovered_sats"], 54_084)
         self.assertEqual(second["fund_balance_after"], 0)
+        self.assertEqual(second["escrow_balance_after"], 110)
         self.assertEqual(keeper.draw_count("USD"), 2)
         balances = keeper.balances("USD")
-        self.assertEqual(balances["drawn_sats"], fund)
-        self.assertEqual(balances["uncovered_sats"], 990)
-        for bad in (0, -1, 1.5, True):
-            with self.assertRaises(insurance.InsuranceError):
-                keeper.draw("USD", bad)
-        with self.assertRaises(insurance.InsuranceError):
-            keeper.draw("GBP", 1)
+        self.assertEqual(balances["drawn_sats"], 110)
+        self.assertEqual(balances["uncovered_sats"], 54_084)
+        # Reuse, unknown/future/malformed references refuse
+        # whole; the asserted-amount API no longer exists.
+        before = keeper.to_dict()
+        for bad in (gap1.entry["obligation_ref"],
+                    gap2.entry["obligation_ref"],
+                    0, -1, 1.5, True, "2", None, 999_999):
+            with self.assertRaises(insurance.InsuranceError,
+                                   msg=repr(bad)):
+                keeper.draw(bad)
+            self.assertEqual(keeper.to_dict(), before)
+        with self.assertRaises(TypeError):
+            keeper.draw("USD", 1)
         self.assertEqual(keeper.draw_count("USD"), 2)
 
     def test_target_and_coverage_reporting(self):
@@ -531,10 +622,13 @@ class InsuranceTest(unittest.TestCase):
         keeper = make_keeper()
         open_vault(keeper, "usd-1", "USD")
         open_vault(keeper, "eur-1", "EUR")
+        open_vault(keeper, "eur-2", "EUR")
         assert mint(keeper, "usd-1").applied
         assert mint(keeper, "eur-1", twap_end=NOW - 360).applied
+        assert mint(keeper, "eur-2", twap_end=NOW - 420).applied
         keeper.accrue("usd-1", NOW + 3 * DAY)
-        keeper.draw("EUR", 10)
+        gap = gap_settle(keeper, "eur-2")
+        keeper.draw(gap.entry["obligation_ref"])
         rolled = keeper.roll(
             "usd-1", "usd-2",
             signed(twap_end=MATURITY, now=MATURITY,
@@ -607,7 +701,8 @@ class InsuranceTest(unittest.TestCase):
         kinds = [e["kind"] for e in keeper.journal]
         self.assertEqual(
             kinds,
-            ["mint_fee", "mint_fee", "accrual", "draw",
+            ["mint_fee", "mint_fee", "mint_fee", "accrual",
+             "accrual", "gap_settlement", "draw",
              "accrual", "roll_carry", "accrual", "redeem"])
         for index, field, value in (
                 (0, "fund_sats",
@@ -615,22 +710,28 @@ class InsuranceTest(unittest.TestCase):
                 (0, "fund_balance_after",
                  keeper.journal[0]["fund_balance_after"] + 1),
                 (0, "currency", "EUR"),
-                (2, "amount_sats",
-                 keeper.journal[2]["amount_sats"] + 1),
-                (2, "rate_bps", 800),
-                (2, "rate_bps", 900),
-                (2, "payable_after_sats",
-                 keeper.journal[2]["payable_after_sats"] + 1),
-                (3, "covered_sats",
-                 keeper.journal[3]["covered_sats"] + 1),
-                (3, "fund_balance_after",
-                 keeper.journal[3]["fund_balance_after"] + 1),
-                (5, "payable_carried_sats",
-                 keeper.journal[5]["payable_carried_sats"] + 1),
-                (7, "hp_claimable_sats",
-                 keeper.journal[7]["hp_claimable_sats"] + 1),
-                (7, "user_net_after_stability_sats",
-                 keeper.journal[7]
+                (3, "amount_sats",
+                 keeper.journal[3]["amount_sats"] + 1),
+                (3, "rate_bps", 800),
+                (3, "rate_bps", 900),
+                (3, "payable_after_sats",
+                 keeper.journal[3]["payable_after_sats"] + 1),
+                (5, "shortfall_sats",
+                 keeper.journal[5]["shortfall_sats"] + 1),
+                (5, "owed_sats",
+                 keeper.journal[5]["owed_sats"] + 1),
+                (6, "covered_sats",
+                 keeper.journal[6]["covered_sats"] + 1),
+                (6, "fund_balance_after",
+                 keeper.journal[6]["fund_balance_after"] + 1),
+                (6, "escrow_balance_after",
+                 keeper.journal[6]["escrow_balance_after"] + 1),
+                (8, "payable_carried_sats",
+                 keeper.journal[8]["payable_carried_sats"] + 1),
+                (10, "hp_claimable_sats",
+                 keeper.journal[10]["hp_claimable_sats"] + 1),
+                (10, "user_net_after_stability_sats",
+                 keeper.journal[10]
                  ["user_net_after_stability_sats"] + 1)):
             data = copy.deepcopy(keeper.to_dict())
             data["journal"][index][field] = value
@@ -696,12 +797,16 @@ class InKindCreditTest(unittest.TestCase):
 
     def test_in_kind_not_drawable(self):
         # Draw pays sats only; in-kind cents cannot cover a
-        # sats shortfall (no conversion invented).
-        keeper = make_keeper()
+        # sats shortfall (no conversion invented). The
+        # 54,168-sat obligation is covered only by the
+        # 55-sat sats fund, however large the in-kind
+        # balance (section 19).
+        keeper, _ = minted_keeper()
         keeper.credit_in_kind("USD", 10_000)
-        entry = keeper.draw("USD", 500)
-        self.assertEqual(entry["covered_sats"], 0)
-        self.assertEqual(entry["uncovered_sats"], 500)
+        gap = gap_settle(keeper)
+        entry = keeper.draw(gap.entry["obligation_ref"])
+        self.assertEqual(entry["covered_sats"], 55)
+        self.assertEqual(entry["uncovered_sats"], 54_113)
         self.assertEqual(keeper.in_kind_cents("USD"), 10_000)
 
     def test_round_trip_and_old_journal_loads_unchanged(self):
@@ -747,33 +852,53 @@ class InKindCreditTest(unittest.TestCase):
 
 
 class InKindDrawTest(unittest.TestCase):
-    """draw_in_kind: same-currency debit of the in-kind
-    ledger, draw()'s mirror without a price (header)."""
+    """draw_in_kind (DECISIONS.md section 19): only after
+    the same obligation's sats draw, only on its uncovered
+    residual in cents at the attested p1, partial payment
+    into the holder-settlement in-kind escrow,
+    single-shot. Hand literals for the USD fixture
+    (gap_settle helper): shortfall 54,168, fund 55,
+    covered 55, uncovered 54,113, obligation cents
+    floor(54,113 * 3,600,000 / 10^8) = 1,948."""
 
-    def test_draw_per_currency_exact_and_segregated(self):
+    def obligation_keeper(self):
         keeper, _ = minted_keeper()
         keeper.credit_in_kind("USD", 108)
         keeper.credit_in_kind("EUR", 250)
+        gap = gap_settle(keeper)
+        return keeper, gap.entry["obligation_ref"]
+
+    def test_draw_partial_into_escrow_and_segregated(self):
+        keeper, ref = self.obligation_keeper()
+        # Before the sats draw it refuses whole.
+        before = keeper.to_dict()
+        with self.assertRaises(insurance.InsuranceError):
+            keeper.draw_in_kind(ref)
+        self.assertEqual(keeper.to_dict(), before)
+        keeper.draw(ref)
         sats_before = {c: {k: v for k, v in
                            keeper.balances(c).items()
-                           if not k.startswith("in_kind")}
+                           if not k.startswith("in_kind")
+                           and k !=
+                           "holder_settlement_escrow_cents"}
                        for c in ("USD", "EUR")}
-        coverage_before = keeper.coverage_bps("USD", BASE)
-        target_before = keeper.target_cents("USD")
-        self.assertGreater(keeper.fund_sats("USD"), 0)
-        self.assertGreater(target_before, 0)
-        entry = keeper.draw_in_kind("USD", 50)
+        entry = keeper.draw_in_kind(ref)
         self.assertEqual(entry["kind"], "in_kind_draw")
-        self.assertEqual(entry["amount_cents"], 50)
-        self.assertEqual(entry["in_kind_balance_after"], 58)
-        self.assertEqual(entry["in_kind_drawn_after"], 50)
-        keeper.draw_in_kind("EUR", 250)  # full balance
-        self.assertEqual(keeper.in_kind_cents("USD"), 58)
-        self.assertEqual(keeper.in_kind_drawn_cents("USD"), 50)
-        self.assertEqual(keeper.in_kind_cents("EUR"), 0)
-        self.assertEqual(keeper.in_kind_drawn_cents("EUR"), 250)
-        # Conservation per currency: credited == balance +
-        # drawn, and the journal sums to both totals.
+        self.assertEqual(entry["obligation_ref"], ref)
+        self.assertEqual(entry["obligation_cents"], 1_948)
+        # Partial: min(balance 108, obligation 1,948).
+        self.assertEqual(entry["amount_cents"], 108)
+        self.assertEqual(entry["uncovered_cents"], 1_840)
+        self.assertEqual(entry["in_kind_balance_after"], 0)
+        self.assertEqual(entry["in_kind_drawn_after"], 108)
+        self.assertEqual(
+            entry["escrow_in_kind_balance_after"], 108)
+        self.assertEqual(keeper.in_kind_cents("USD"), 0)
+        self.assertEqual(keeper.in_kind_drawn_cents("USD"), 108)
+        self.assertEqual(
+            keeper.holder_settlement_escrow_cents("USD"), 108)
+        # EUR untouched; conservation per currency.
+        self.assertEqual(keeper.in_kind_cents("EUR"), 250)
         for currency in ("USD", "EUR"):
             self.assertEqual(
                 keeper.in_kind_credited_cents(currency),
@@ -784,50 +909,48 @@ class InKindDrawTest(unittest.TestCase):
                     if e["kind"] == "in_kind_draw"
                     and e["currency"] == currency),
                 keeper.in_kind_drawn_cents(currency))
-        # No sats balance, coverage, target or sats draw
-        # count moved: no conversion was invented.
+        # No sats balance or sats draw count moved: no
+        # conversion was invented (section 12).
         for currency in ("USD", "EUR"):
             self.assertEqual(
                 {k: v for k, v in
                  keeper.balances(currency).items()
-                 if not k.startswith("in_kind")},
+                 if not k.startswith("in_kind")
+                 and k != "holder_settlement_escrow_cents"},
                 sats_before[currency])
-        self.assertEqual(keeper.coverage_bps("USD", BASE),
-                         coverage_before)
-        self.assertEqual(keeper.target_cents("USD"),
-                         target_before)
-        self.assertEqual(keeper.draw_count("USD"), 0)
+        self.assertEqual(keeper.draw_count("USD"), 1)
 
     def test_draw_refusals_mutate_and_journal_nothing(self):
-        keeper = make_keeper()
-        keeper.credit_in_kind("USD", 108)
+        keeper, ref = self.obligation_keeper()
+        keeper.draw(ref)
+        keeper.draw_in_kind(ref)
         before = keeper.to_dict()
-        for currency, amount in (
-                ("USD", 109), ("EUR", 1), ("USD", 0),
-                ("USD", -1), ("USD", True), ("USD", 1.5),
-                ("USD", "50"), ("USD", None), ("GBP", 10),
-                ("usd", 10), (None, 10), (123, 10)):
+        # Single-shot reuse and malformed/unknown/future
+        # references refuse whole; asserted amounts are
+        # no longer an API.
+        for bad in (ref, 0, -1, True, 1.5, "50", None,
+                    999_999):
             with self.assertRaises(insurance.InsuranceError,
-                                   msg=f"{currency} {amount!r}"):
-                keeper.draw_in_kind(currency, amount)
+                                   msg=repr(bad)):
+                keeper.draw_in_kind(bad)
             self.assertEqual(keeper.to_dict(), before)
-        # Over-balance refuses whole, never partially: the
-        # full balance is still there to draw afterwards.
-        keeper.draw_in_kind("USD", 108)
-        self.assertEqual(keeper.in_kind_cents("USD"), 0)
+        with self.assertRaises(TypeError):
+            keeper.draw_in_kind("USD", 50)
         for currency in ("GBP", None, 123):
             with self.assertRaises(insurance.InsuranceError):
                 keeper.in_kind_drawn_cents(currency)
 
     def test_round_trip_and_old_journal_loads_unchanged(self):
-        keeper = make_keeper()
-        keeper.credit_in_kind("USD", 108)
-        keeper.draw_in_kind("USD", 50)
+        keeper, ref = self.obligation_keeper()
+        keeper.draw(ref)
+        keeper.draw_in_kind(ref)
         loaded = insurance.InsuranceKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
-        self.assertEqual(loaded.in_kind_cents("USD"), 58)
-        self.assertEqual(loaded.in_kind_drawn_cents("USD"), 50)
+        self.assertEqual(loaded.in_kind_cents("USD"), 0)
+        self.assertEqual(loaded.in_kind_drawn_cents("USD"), 108)
+        self.assertEqual(loaded.obligations(),
+                         keeper.obligations())
         # Journals with no in-kind draw (credit-only and
         # pre-crediting shapes) load exactly as before.
         for old in (make_keeper(),):
@@ -846,19 +969,25 @@ class InKindDrawTest(unittest.TestCase):
                          108)
 
     def test_forged_draw_fails_load_even_rechained(self):
-        keeper = make_keeper()
-        keeper.credit_in_kind("USD", 108)
-        keeper.draw_in_kind("USD", 50)
+        keeper, ref = self.obligation_keeper()
+        keeper.draw(ref)
+        keeper.draw_in_kind(ref)
+        index = len(keeper.journal) - 1
         for field, value in (
-                ("amount_cents", 51),
-                ("in_kind_balance_after", 59),
-                ("in_kind_drawn_after", 51),
+                ("amount_cents", 109),
+                ("obligation_cents", 1_949),
+                ("uncovered_cents", 1_839),
+                ("in_kind_balance_after", 1),
+                ("in_kind_drawn_after", 109),
+                ("escrow_in_kind_balance_after", 109),
                 ("currency", "EUR"),
+                ("obligation_ref", ref + 1),
+                ("obligation_ref", True),
                 ("amount_cents", 0),
-                ("amount_cents", -50),
+                ("amount_cents", -108),
                 ("amount_cents", True)):
             data = copy.deepcopy(keeper.to_dict())
-            data["journal"][1][field] = value
+            data["journal"][index][field] = value
             prev = insurance.GENESIS_PREV_HASH
             for entry in data["journal"]:
                 entry["prev_hash"] = prev
@@ -868,21 +997,6 @@ class InKindDrawTest(unittest.TestCase):
             with self.assertRaises(insurance.InsuranceError,
                                    msg=field):
                 insurance.InsuranceKeeper.from_dict(data)
-        # An over-balance draw with internally consistent
-        # balances and hashes recomputed still fails:
-        # replay refuses a draw no live keeper produced.
-        data = copy.deepcopy(keeper.to_dict())
-        draw = data["journal"][1]
-        draw["amount_cents"] = 109
-        draw["in_kind_balance_after"] = -1
-        draw["in_kind_drawn_after"] = 109
-        prev = insurance.GENESIS_PREV_HASH
-        for entry in data["journal"]:
-            entry["prev_hash"] = prev
-            entry["entry_hash"] = insurance._entry_hash(entry)
-            prev = entry["entry_hash"]
-        with self.assertRaises(insurance.InsuranceError):
-            insurance.InsuranceKeeper.from_dict(data)
 
 
 class InKindCoverageReportingTest(unittest.TestCase):
@@ -945,7 +1059,11 @@ class InKindCoverageReportingTest(unittest.TestCase):
                       // lifecycle.SATS_PER_BTC)
         keeper.credit_in_kind("USD", 108)
         before = keeper.in_kind_coverage_bps("USD")
-        keeper.draw_in_kind("USD", 50)
+        # Legacy in-kind draw history (section 19: the
+        # asserted-amount shape loads only as history);
+        # reporting is this test's subject.
+        keeper = legacy_draw_keeper(keeper, "in_kind_draw",
+                                    "USD", 50)
         self.assertEqual(keeper.in_kind_coverage_bps("USD"),
                          58 * 10_000 // supply)
         self.assertLess(keeper.in_kind_coverage_bps("USD"),
@@ -955,7 +1073,8 @@ class InKindCoverageReportingTest(unittest.TestCase):
             (fund_cents + 58) * 10_000 // supply)
         # Drawing everything reports zero, not None: supply
         # still exists.
-        keeper.draw_in_kind("USD", 58)
+        keeper = legacy_draw_keeper(keeper, "in_kind_draw",
+                                    "USD", 58)
         self.assertEqual(keeper.in_kind_coverage_bps("USD"), 0)
 
     def test_malformed_inputs_raise_and_mutate_nothing(self):
@@ -1036,8 +1155,10 @@ class DecidedInKindCountingTest(unittest.TestCase):
         self.assertEqual(keeper.coverage_shortfall_bps(
             "USD", BASE), 496)
         self.assertEqual(keeper.fund_sats("USD"), 55)
-        # Spending it all in kind changes nothing either.
-        keeper.draw_in_kind("USD", 500)
+        # Spending it all in kind changes nothing either
+        # (legacy draw history, as above).
+        keeper = legacy_draw_keeper(keeper, "in_kind_draw",
+                                    "USD", 500)
         self.assertEqual(keeper.decided_coverage_bps(
             "USD", BASE), 4)
         self.assertFalse(keeper.coverage_target_met(
@@ -2369,30 +2490,36 @@ class ShortfallHistoryReportingTest(unittest.TestCase):
         self.assertEqual(len(keeper.journal), journal_len)
 
     def test_drawn_and_uncovered_accumulate_exactly(self):
+        # Two vaults, fund 110 (55 + 55). First obligation
+        # shortfall 26 (44,770.00 gap, as in
+        # test_draw_covered_uncovered_and_count): fully
+        # covered, nothing uncovered yet.
         keeper, _ = minted_keeper()
-        fund = keeper.fund_sats("USD")
-        self.assertGreater(fund, 10)
-        # Partial-cover draw: fully covered, nothing
-        # uncovered yet.
-        first = keeper.draw("USD", fund - 10)
-        self.assertEqual(first["covered_sats"], fund - 10)
-        self.assertEqual(keeper.drawn_sats("USD"), fund - 10)
+        open_vault(keeper, "vault-2", "USD")
+        self.assertTrue(mint(keeper, "vault-2",
+                             twap_end=NOW - 360).applied)
+        gap1 = gap_settle(keeper, "vault-1",
+                          price_cents=44_770 * USD)
+        first = keeper.draw(gap1.entry["obligation_ref"])
+        self.assertEqual(first["covered_sats"], 26)
+        self.assertEqual(keeper.drawn_sats("USD"), 26)
         self.assertEqual(keeper.uncovered_sats("USD"), 0)
         self.assertEqual(
             keeper.drawn_sats("USD")
-            + keeper.uncovered_sats("USD"), fund - 10)
-        # Second draw exhausts the fund: the rest is the
-        # recorded pro-rata haircut amount.
-        second = keeper.draw("USD", 1_000)
-        self.assertEqual(second["covered_sats"], 10)
-        self.assertEqual(second["uncovered_sats"], 990)
-        self.assertEqual(keeper.drawn_sats("USD"), fund)
-        self.assertEqual(keeper.uncovered_sats("USD"), 990)
-        # Drawn + uncovered == sum of all draw shortfalls.
+            + keeper.uncovered_sats("USD"), 26)
+        # Second obligation shortfall 54,168 exhausts the
+        # fund: the rest is the recorded haircut amount.
+        gap2 = gap_settle(keeper, "vault-2", twap_end=NOW - 60)
+        second = keeper.draw(gap2.entry["obligation_ref"])
+        self.assertEqual(second["covered_sats"], 84)
+        self.assertEqual(second["uncovered_sats"], 54_084)
+        self.assertEqual(keeper.drawn_sats("USD"), 110)
+        self.assertEqual(keeper.uncovered_sats("USD"), 54_084)
+        # Drawn + uncovered == sum of all shortfalls.
         self.assertEqual(
             keeper.drawn_sats("USD")
             + keeper.uncovered_sats("USD"),
-            (fund - 10) + 1_000)
+            26 + 54_168)
         self.assertEqual(keeper.drawn_sats("USD"),
                          keeper.balances("USD")["drawn_sats"])
         self.assertEqual(
@@ -2432,19 +2559,37 @@ class ShortfallHistoryReportingTest(unittest.TestCase):
         self.assertEqual(
             keeper.stability_unpaid_sats("USD"),
             keeper.balances("USD")["stability_unpaid_sats"])
-        # Recording the unpaid shortfall drew nothing: it
-        # is a candidate only, never automatically drawn.
+        # Recording the unpaid shortfall drew nothing and
+        # created no obligation: stability_unpaid is not
+        # drawable (section 19).
         self.assertEqual(keeper.draw_count("USD"), 0)
         self.assertEqual(keeper.drawn_sats("USD"), 0)
         self.assertEqual(keeper.uncovered_sats("USD"), 0)
+        self.assertEqual(keeper.obligations(), {})
         self.assertEqual(keeper.stability_unpaid_sats("EUR"), 0)
-        # A later draw moves drawn/uncovered only; the
-        # unpaid total is unchanged by draw().
+        # A later real obligation draw moves
+        # drawn/uncovered only; the unpaid total is
+        # unchanged by draw(). Minting vault-2 adds 55 to
+        # the fund; its 54,168 shortfall is covered by
+        # fund + 55 and the rest is uncovered.
         fund = keeper.fund_sats("USD")
         self.assertGreater(fund, 0)
-        keeper.draw("USD", fund + 7)
-        self.assertEqual(keeper.drawn_sats("USD"), fund)
-        self.assertEqual(keeper.uncovered_sats("USD"), 7)
+        open_vault(keeper, "vault-2", "USD")
+        minted2 = keeper.mint(
+            "vault-2", signed_at(later, offset=360),
+            stress_fired=False, breaker_active=False, now=later)
+        self.assertTrue(minted2.applied, minted2.failures)
+        gap = keeper.gap_settle(
+            "vault-2",
+            signed(36_000 * USD, twap_end=later, now=later,
+                   ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False, now=later)
+        self.assertTrue(gap.applied, gap.failures)
+        self.assertEqual(gap.entry["shortfall_sats"], 54_168)
+        keeper.draw(gap.entry["obligation_ref"])
+        self.assertEqual(keeper.drawn_sats("USD"), fund + 55)
+        self.assertEqual(keeper.uncovered_sats("USD"),
+                         54_168 - fund - 55)
         self.assertEqual(keeper.stability_unpaid_sats("USD"),
                          unpaid)
 
@@ -2464,7 +2609,18 @@ class ShortfallHistoryReportingTest(unittest.TestCase):
             rate_bps=800)
         self.assertTrue(result.applied, result.failures)
         fund = keeper.fund_sats("USD")
-        keeper.draw("USD", fund + 7)
+        open_vault(keeper, "vault-2", "USD")
+        minted2 = keeper.mint(
+            "vault-2", signed_at(later, offset=360),
+            stress_fired=False, breaker_active=False, now=later)
+        self.assertTrue(minted2.applied, minted2.failures)
+        gap = keeper.gap_settle(
+            "vault-2",
+            signed(36_000 * USD, twap_end=later, now=later,
+                   ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False, now=later)
+        self.assertTrue(gap.applied, gap.failures)
+        keeper.draw(gap.entry["obligation_ref"])
         values = {name: getattr(keeper, name)("USD")
                   for name in self.ACCESSORS}
         for name, value in values.items():
@@ -2474,7 +2630,8 @@ class ShortfallHistoryReportingTest(unittest.TestCase):
                              msg=name)
         self.assertEqual(
             values["drawn_sats"] + values["uncovered_sats"],
-            fund + 7)
+            54_168)
+        self.assertEqual(values["drawn_sats"], fund + 55)
         loaded = insurance.InsuranceKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
@@ -2486,8 +2643,8 @@ class ShortfallHistoryReportingTest(unittest.TestCase):
 
     def test_reporting_mutates_and_journals_nothing(self):
         keeper, _ = minted_keeper()
-        fund = keeper.fund_sats("USD")
-        keeper.draw("USD", fund + 7)
+        gap = gap_settle(keeper)
+        keeper.draw(gap.entry["obligation_ref"])
         self.assertGreater(keeper.drawn_sats("USD"), 0)
         self.assertGreater(keeper.uncovered_sats("USD"), 0)
         before = keeper.to_dict()

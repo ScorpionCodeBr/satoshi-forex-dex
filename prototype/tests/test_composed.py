@@ -1608,21 +1608,49 @@ class ComposedShortfallHistoryReportingTest(unittest.TestCase):
         self.assertEqual(keeper.drawn_sats("USD"), 0)
         self.assertEqual(keeper.uncovered_sats("USD"), 0)
         self.assert_mirrors(keeper)
-        # Partial-cover draw, then a second draw exhausting
-        # the fund: drawn + uncovered == total shortfalls,
-        # and the unpaid total is unchanged by draw().
+        # Real obligation draws (section 19): stability
+        # unpaid created no obligation. Mint vault-2
+        # (fund + 55) and gap-settle it at 0.4x BASE:
+        # shortfall 54,168, covered fund + 55. A second
+        # vault's obligation then covers only its own
+        # 55-sat mint-fee fund share. Drawn + uncovered
+        # == total shortfalls, unpaid unchanged by draw().
+        self.assertEqual(keeper.obligations(), {})
         fund = keeper.fund_sats("USD")
         self.assertGreater(fund, 10)
-        keeper.draw("USD", fund - 10)
-        self.assertEqual(keeper.drawn_sats("USD"), fund - 10)
-        self.assertEqual(keeper.uncovered_sats("USD"), 0)
-        keeper.draw("USD", 1_000)
-        self.assertEqual(keeper.drawn_sats("USD"), fund)
-        self.assertEqual(keeper.uncovered_sats("USD"), 990)
+        for vault_id, offset in (("vault-2", 360),
+                                 ("vault-3", 420)):
+            open_vault(keeper, vault_id, "USD")
+            minted_n = keeper.mint(
+                vault_id, signed_at(later, offset=offset),
+                stress_fired=False, breaker_active=False,
+                now=later)
+            self.assertTrue(minted_n.applied,
+                            minted_n.failures)
+            gap = keeper.gap_settle(
+                vault_id,
+                signed(36_000 * USD,
+                       twap_end=later - offset + 300,
+                       now=later, ecb_date=ecb_date),
+                stress_fired=False, breaker_active=False,
+                now=later)
+            self.assertTrue(gap.applied, gap.failures)
+            self.assertEqual(gap.entry["shortfall_sats"],
+                             54_168)
+            keeper.draw(gap.entry["obligation_ref"])
+            if vault_id == "vault-2":
+                self.assertEqual(keeper.drawn_sats("USD"),
+                                 fund + 55)
+                self.assertEqual(
+                    keeper.uncovered_sats("USD"),
+                    54_168 - fund - 55)
+        self.assertEqual(keeper.drawn_sats("USD"), fund + 110)
+        self.assertEqual(keeper.uncovered_sats("USD"),
+                         2 * 54_168 - fund - 110)
         self.assertEqual(
             keeper.drawn_sats("USD")
             + keeper.uncovered_sats("USD"),
-            (fund - 10) + 1_000)
+            2 * 54_168)
         self.assertEqual(keeper.stability_unpaid_sats("USD"),
                          unpaid)
         for name in self.ACCESSORS:

@@ -3248,6 +3248,62 @@ escala (verificado no `simulate.py`); só os valores mudam.
   validação, journal inalterado, espelho composto)
   passam, a suíte completa do protótipo passa (699
   testes) e o `simulate.py` sai com 0.
+- Fase 2 autorização e prova de draw / draw_in_kind
+  decididas e implementadas (2026-12-16, enquanto as
+  rolagens on-chain do WP6 esperam o vencimento de
+  2026-12-22): o conselho decidiu (DECISIONS.md seção
+  19, 2-1 nos pontos contestados com dissensos
+  registrados) que o evento de gap registrado no
+  journal autoriza um saque, nunca uma pessoa: gatilho
+  permissionless e não pago, quem chama fornece só a
+  referência da obrigação, moeda/valor/destino
+  derivados do journal. Uma liquidação de gap (p1
+  atestado estritamente abaixo do piso do CET de 0,5x
+  P0) fecha o cofre, credita todo o colateral ao lado
+  do usuário (HP 0, supply queimado, sem taxa de
+  resgate, payable de estabilidade registrado não pago
+  inteiro) e deriva a única obrigação sacável em sats:
+  devido = ceil(queimado * 10^8 / p1), franquia
+  first-loss do holder de 50 bps, shortfall = max(0,
+  devido - colateral total - franquia).
+  `stability_unpaid` não é sacável (circular; a fatia
+  do HP a 8% sobre EUR 10M é EUR 640.000/ano contra um
+  fundo-alvo de EUR 500.000). O coberto paga no escrow
+  de liquidação de holders por moeda, nunca a quem
+  chama, uso único, descoberto final; `draw_in_kind`
+  só depois do saque em sats, no resíduo não coberto
+  em centavos ao p1 atestado, parcial, tiro único, sem
+  conversão (a seção 12 fica). Lançamentos legados com
+  valor asserido carregam só como história exata antes
+  do cutover monotônico (primeira liquidação de gap ou
+  saque no formato atual); a API viva de valor asserido
+  acabou. Medido: vetor do conselho shortfall
+  4.875.000 sats, fundo na meta de 5% cobre 1.250.000,
+  descoberto 3.625.000; supply de EUR 10M / fundo de
+  EUR 500.000 cobre um gap até -52,75% com a franquia,
+  haircuts de 4,5% a -55% e 14,5% a -60%. Implementado
+  no `engine.py` (`gap_settle`), no `insurance.py`
+  (obrigação derivada, saques só por referência, livros
+  de escrow, replay estrito, cutover) e no
+  `composed.py` (espelho por fatia), medição no
+  `simulate.py`. Limites honestos: um print falso do
+  oráculo abaixo do piso fabrica uma obrigação (risco
+  residual do oráculo threshold), o snapshot da seção
+  18 não é verificável então o escrow é um livro-razão,
+  não pagamento por holder, a correlação do BTC torna
+  obrigações simultâneas entre moedas prováveis, e
+  obrigações fora do enum de gap não têm caminho de
+  saque por desenho; reabertura na revisão gate-2 da
+  seção 8 ou antes numa obrigação fabricada, numa
+  obrigação separada em centavos, num registro
+  autenticado de holders ou em franquia mal precificada
+  medida. Restante: rolagens on-chain do WP6 no
+  vencimento de 2026-12-22. 18 novos testes
+  (`test_gap_draw_authorization.py`; call sites de
+  saque existentes migrados para o fluxo só por
+  referência ou história legada exata sem afrouxar
+  asserções) passam, a suíte completa do protótipo
+  passa (717 testes) e o `simulate.py` sai com 0.
 
 **Aceite:** as duas carteiras têm moedas da faucet; um pagamento
 simples confirma na Signet; o operador consegue inspecionar qualquer

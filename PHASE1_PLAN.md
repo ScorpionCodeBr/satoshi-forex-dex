@@ -2916,6 +2916,59 @@ sats). The payout math is scale-invariant (verified in
   validation-refusal matrix, journal unchanged,
   composed mirror) pass, the full prototype suite
   passes (699 tests), and `simulate.py` exits 0.
+- Phase 2 draw / draw_in_kind authorization and proof
+  decided and implemented (2026-12-16, while WP6
+  on-chain rolls wait for the 2026-12-22 maturity): the
+  council decided (DECISIONS.md section 19, 2-1 on the
+  contested points with dissents recorded) that the
+  journaled gap event authorizes a draw, never a
+  person: permissionless unpaid trigger, caller supplies
+  only the obligation reference, currency/amount/
+  destination derived from the journal. A gap settlement
+  (attested p1 strictly below the CET floor 0.5x P0)
+  closes the vault, credits the whole collateral to the
+  user side (HP 0, supply burned, no redeem fee,
+  stability payable recorded unpaid whole) and derives
+  the only drawable sats obligation: owed =
+  ceil(burned * 10^8 / p1), 50 bps holder first-loss
+  deductible, shortfall = max(0, owed - total
+  collateral - deductible). `stability_unpaid` is not
+  drawable (circular; HP share at 8% on EUR 10M is
+  EUR 640,000/yr against a EUR 500,000 target fund).
+  Covered pays into the per-currency holder-settlement
+  escrow, never the caller, single-use, uncovered
+  final; `draw_in_kind` only after the sats draw, on
+  the uncovered residual in cents at the attested p1,
+  partial, single-shot, no conversion (section 12
+  stands). Legacy asserted-amount entries load only as
+  exact history before the monotone cutover (first gap
+  settlement or current-shape draw); the live
+  asserted-amount API is gone. Measured: council vector
+  shortfall 4,875,000 sats, 5%-target fund covers
+  1,250,000, uncovered 3,625,000; EUR 10M supply /
+  EUR 500,000 fund covers a gap to -52.75% with the
+  deductible, haircuts 4.5% at -55% and 14.5% at -60%.
+  Implemented in `engine.py` (`gap_settle`),
+  `insurance.py` (derived obligation, reference-only
+  draws, escrow ledgers, strict replay, cutover) and
+  `composed.py` (mirror by slice), measurement in
+  `simulate.py`. Honest limits: a false oracle print
+  below the floor fabricates an obligation (residual
+  threshold-oracle risk), the section 18 snapshot is
+  unverifiable so escrow is a ledger not per-holder
+  payment, BTC correlation makes simultaneous
+  obligations across currencies likely, and obligations
+  outside the gap enum have no draw path by design;
+  reopening at the section 8 gate-2 review or earlier
+  on a fabricated obligation, a separate cents
+  obligation, an authenticated holder registry, or
+  measured deductible mispricing. Remaining: WP6
+  on-chain rolls at the 2026-12-22 maturity. 18 new
+  tests (`test_gap_draw_authorization.py`; existing
+  draw call sites migrated to the reference-only flow
+  or exact legacy history without weakening
+  assertions) pass, the full prototype suite passes
+  (717 tests), and `simulate.py` exits 0.
 
 **Acceptance:** both wallets hold faucet coins; a plain payment
 confirms on Signet; the operator can inspect any transaction through

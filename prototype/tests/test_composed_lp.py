@@ -702,6 +702,35 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
     def rechain(journal, module):
         ComposedClaimsTest.rechain(journal, module)
 
+    def drawn_obligation_ref(self, keeper):
+        """Mint a USD vault, gap-settle it at 0.4x BASE
+        and draw its obligation in sats (section 19), so
+        draw_in_kind may pay its uncovered residual. The
+        108 in-kind cents are far below the residual
+        obligation in cents, so payment is partial."""
+        ecb_date = datetime.datetime.fromtimestamp(
+            SWAP_AT, datetime.timezone.utc).date().isoformat()
+        keeper.engine.open_vault(
+            "gap-vault", currency="USD", mint_cents=10_000,
+            user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
+            oracle_set_id=ORACLE_SET_ID,
+            tier_pubkeys=TIER_PUBKEYS)
+        minted = keeper.mint(
+            "gap-vault", signed_at(SWAP_AT, offset=360),
+            stress_fired=False, breaker_active=False,
+            now=SWAP_AT)
+        assert minted.applied, minted.failures
+        gap = keeper.gap_settle(
+            "gap-vault",
+            signed(36_000 * USD, twap_end=SWAP_AT,
+                   now=SWAP_AT, ecb_date=ecb_date),
+            stress_fired=False, breaker_active=False,
+            now=SWAP_AT)
+        assert gap.applied, gap.failures
+        ref = gap.entry["obligation_ref"]
+        keeper.draw(ref)
+        return ref
+
     def test_claim_happy_path_journaled_by_slice(self):
         keeper = self.keeper_with_fees()
         self.assertEqual(keeper.pool_insurance_claimable(),
@@ -1040,51 +1069,65 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
+        ref = self.drawn_obligation_ref(keeper)
         sats_before = {c: keeper.fund_sats(c)
                        for c in ("EUR", "USD")}
-        entry = keeper.draw_in_kind("USD", 50)
+        entry = keeper.draw_in_kind(ref)
         self.assertEqual(entry["kind"], "in_kind_draw")
+        self.assertEqual(entry["obligation_ref"], ref)
         composed_entry = keeper.journal[-1]
         self.assertEqual(composed_entry["kind"],
                          "draw_in_kind")
         self.assertEqual(composed_entry["currency"], "USD")
-        self.assertEqual(composed_entry["amount_cents"], 50)
+        self.assertEqual(composed_entry["obligation_ref"],
+                         ref)
+        # Partial payment: min(balance 108, residual
+        # obligation cents), into the escrow.
+        self.assertGreater(entry["obligation_cents"], 108)
+        self.assertEqual(composed_entry["amount_cents"], 108)
+        self.assertEqual(composed_entry["uncovered_cents"],
+                         entry["obligation_cents"] - 108)
         self.assertEqual(
-            composed_entry["in_kind_balance_after"], 58)
+            composed_entry["in_kind_balance_after"], 0)
+        self.assertEqual(
+            composed_entry["escrow_in_kind_balance_after"],
+            108)
         self.assertEqual(
             composed_entry["insurance_len_after"]
             - composed_entry["insurance_len_before"], 1)
         self.assertEqual(
             composed_entry["autoroll_len_after"],
             composed_entry["autoroll_len_before"])
-        self.assertEqual(keeper.in_kind_cents("USD"), 58)
+        self.assertEqual(keeper.in_kind_cents("USD"), 0)
         self.assertEqual(keeper.in_kind_credited_cents("USD"),
                          108)
-        self.assertEqual(keeper.in_kind_drawn_cents("USD"), 50)
+        self.assertEqual(keeper.in_kind_drawn_cents("USD"), 108)
+        self.assertEqual(
+            keeper.holder_settlement_escrow_cents("USD"), 108)
         self.assertEqual({c: keeper.fund_sats(c)
                           for c in ("EUR", "USD")},
                          sats_before)
         loaded = composed.ComposedKeeper.from_dict(
             copy.deepcopy(keeper.to_dict()))
         self.assertEqual(loaded.to_dict(), keeper.to_dict())
-        self.assertEqual(loaded.in_kind_cents("USD"), 58)
-        self.assertEqual(loaded.in_kind_drawn_cents("USD"), 50)
-        # Refusals mutate and record nothing anywhere.
+        self.assertEqual(loaded.in_kind_cents("USD"), 0)
+        self.assertEqual(loaded.in_kind_drawn_cents("USD"), 108)
+        # Refusals mutate and record nothing anywhere:
+        # single-shot reuse and malformed/unknown refs.
         before = keeper.to_dict()
-        for currency, amount in (("USD", 59), ("EUR", 1),
-                                 ("USD", 0), ("USD", -1),
-                                 ("USD", True), ("GBP", 1)):
+        for bad in (ref, 0, -1, True, "50", None, 999_999):
             with self.assertRaises(composed.ComposedError,
-                                   msg=f"{currency} {amount!r}"):
-                keeper.draw_in_kind(currency, amount)
+                                   msg=repr(bad)):
+                keeper.draw_in_kind(bad)
             self.assertEqual(keeper.to_dict(), before)
 
     def test_bypass_draw_in_kind_fails_load(self):
         keeper = self.keeper_with_fees()
         keeper.claim_pool_insurance_fees()
+        ref = self.drawn_obligation_ref(keeper)
         # Draw directly on the insurance object, bypassing
         # the composed journal slice.
-        keeper._insurance.draw_in_kind("USD", 50)
+        keeper._insurance.draw_in_kind(ref)
         with self.assertRaises(composed.ComposedError):
             composed.ComposedKeeper.from_dict(
                 copy.deepcopy(keeper.to_dict()))
@@ -1092,10 +1135,14 @@ class ComposedInsuranceClaimsTest(unittest.TestCase):
     def test_forged_draw_in_kind_fails_load_even_rechained(self):
         keeper = self.keeper_with_fees()
         keeper.claim_pool_insurance_fees()
-        keeper.draw_in_kind("USD", 50)
+        ref = self.drawn_obligation_ref(keeper)
+        keeper.draw_in_kind(ref)
         # Forged composed amount/balance, hashes recomputed:
         # it no longer matches the insurance slice.
-        for field in ("amount_cents", "in_kind_balance_after"):
+        for field in ("amount_cents", "in_kind_balance_after",
+                      "obligation_cents", "uncovered_cents",
+                      "escrow_in_kind_balance_after",
+                      "obligation_ref"):
             data = copy.deepcopy(keeper.to_dict())
             entry = next(e for e in data["journal"]
                          if e["kind"] == "draw_in_kind")

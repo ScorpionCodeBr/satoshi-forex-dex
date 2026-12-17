@@ -27,6 +27,14 @@
 #   the split a DLC would enforce, not the exact-price split),
 #   the 0.10% redeem fee comes off the user's leg, the supply is
 #   burned, and user/HP are credited in sats.
+# - gap_settle books purpose "settlement" when the attested
+#   price is strictly below the CET floor (p1 < 0.5x P0, so
+#   no CET on the grid can pay the peg): the vault closes,
+#   the whole collateral (both sides) is credited to the
+#   user side, the HP side gets 0, the supply is burned
+#   and no redeem fee is charged (DECISIONS.md section 19).
+#   The peg shortfall this creates is the insurance
+#   keeper's derived obligation, never a caller assertion.
 # - roll_check books purpose "roll_check" and records the price
 #   and whether a roll is due (+-30% trigger or maturity); it
 #   moves nothing.
@@ -60,7 +68,10 @@
 # raises EngineError and books nothing (booking alone would
 # happily book a settlement for an unminted vault -- single-use
 # is not state), a settlement price outside the CET range
-# [0.5x, 2.0x] of P0 raises and books nothing, leaving the round
+# [0.5x, 2.0x] of P0 raises and books nothing on redeem/roll
+# (gap_settle is the below-floor path; at or above the floor
+# it likewise raises and books nothing, leaving redeem/roll
+# available), leaving the round
 # presentable again if the price returns into range within
 # freshness, and a roll that is not due (+-30% trigger or
 # maturity), names an existing successor id, or would reopen
@@ -128,6 +139,12 @@ _REDEEM_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
 _ROLL_CHECK_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                       "booking_seq", "round_hash", "price_cents",
                       "roll_due", "entry_hash"}
+_GAP_SETTLEMENT_FIELDS = {"seq", "prev_hash", "kind",
+                          "vault_id", "booking_seq",
+                          "round_hash", "p0_cents",
+                          "p1_cents", "total_sats",
+                          "user_sats", "hp_sats",
+                          "burned_cents", "entry_hash"}
 _ROLL_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                 "successor_vault_id", "booking_seq", "round_hash",
                 "p1_cents", "cet_step", "cet_price_cents",
@@ -139,11 +156,14 @@ _ROLL_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                 "would_be_mint_fee_sats", "created_at",
                 "maturity", "successor_pin_seq", "entry_hash"}
 _FIELDS = {"open": _OPEN_FIELDS, "mint": _MINT_FIELDS,
-           "redeem": _REDEEM_FIELDS, "roll_check": _ROLL_CHECK_FIELDS,
+           "redeem": _REDEEM_FIELDS,
+           "gap_settlement": _GAP_SETTLEMENT_FIELDS,
+           "roll_check": _ROLL_CHECK_FIELDS,
            "roll": _ROLL_FIELDS}
 # Journal kind -> booking purpose it must consume. A roll
 # consumes the old vault's single settlement booking.
 _PURPOSE = {"mint": "mint", "redeem": "settlement",
+            "gap_settlement": "settlement",
             "roll_check": "roll_check", "roll": "settlement"}
 
 
@@ -172,6 +192,11 @@ def _canonical(obj):
 def _entry_hash(entry):
     body = {k: v for k, v in entry.items() if k != "entry_hash"}
     return hashlib.sha256(_ENTRY_DOMAIN + _canonical(body)).hexdigest()
+
+
+def _is_positive_int(value):
+    return isinstance(value, int) \
+        and not isinstance(value, bool) and value > 0
 
 
 def _price_cents(currency, rnd):
@@ -304,6 +329,27 @@ class Engine:
         return EngineResult(True, (), result.seq, entry["seq"],
                             copy.deepcopy(entry))
 
+    def gap_settle(self, vault_id, rnd, *, stress_fired,
+                   breaker_active, now):
+        """Book a settlement round below the CET floor; close
+        the vault crediting the whole collateral to the user
+        side iff it books (header, DECISIONS.md section 19).
+        At or above the floor this refuses before booking --
+        redeem/roll are the in-range paths -- so the round
+        and the settlement single-use are not burned."""
+        state = self._require_open(vault_id, "gap-settle")
+        self._require_below_cet_floor(state, rnd)
+        result = self._book(vault_id, rnd, purpose="settlement",
+                            stress_fired=stress_fired,
+                            breaker_active=breaker_active, now=now)
+        if not result.booked:
+            return EngineResult(False, result.failures, result.seq,
+                                None, None)
+        entry = self._apply_gap_settlement(state, vault_id,
+                                           result, rnd)
+        return EngineResult(True, (), result.seq, entry["seq"],
+                            copy.deepcopy(entry))
+
     def roll_check(self, vault_id, rnd, *, stress_fired,
                    breaker_active, now):
         """Book a roll-check round; record price + due iff it books."""
@@ -422,6 +468,29 @@ class Engine:
         self._fees_sats += fee
         return entry
 
+    def _apply_gap_settlement(self, state, vault_id, booked,
+                              rnd):
+        p1 = _price_cents(state["currency"], rnd)
+        if not _is_positive_int(p1) \
+                or 2 * p1 >= state["p0_cents"]:
+            raise EngineError(
+                "gap settlement price is not strictly below "
+                "the CET floor [0.5x P0]; no gap exists for "
+                "this round")
+        entry = self._append({
+            "kind": "gap_settlement", "vault_id": vault_id,
+            "booking_seq": booked.seq,
+            "round_hash": booked.round_hash,
+            "p0_cents": state["p0_cents"], "p1_cents": p1,
+            "total_sats": state["total_sats"],
+            "user_sats": state["total_sats"], "hp_sats": 0,
+            "burned_cents": state["mint_cents"]})
+        state.update(
+            status="gap_settled",
+            user_sats=state["user_sats"] + state["total_sats"])
+        self._supply[state["currency"]] -= state["mint_cents"]
+        return entry
+
     def _apply_roll_check(self, state, vault_id, booked, rnd):
         price = _price_cents(state["currency"], rnd)
         return self._append({
@@ -532,6 +601,28 @@ class Engine:
                 f"attested price {price} cents is outside the CET "
                 f"range [0.5x, 2.0x] of P0 {state['p0_cents']}; "
                 "refusing before booking so the round is not burned")
+
+    def _require_below_cet_floor(self, state, rnd):
+        # Pre-booking mirror of _apply_gap_settlement: a
+        # readable price at or above the CET floor must not
+        # burn the single settlement booking on a gap
+        # settlement the engine cannot apply. A malformed
+        # round has no readable price; leave it to the
+        # booking judge, which records the refusal.
+        if not isinstance(rnd, dict):
+            return
+        price = rnd.get("btc_usd_twap_cents"
+                        if state["currency"] == "USD"
+                        else "btc_eur_derived_cents")
+        if not isinstance(price, int) or isinstance(price, bool):
+            return
+        if price > 0 and 2 * price >= state["p0_cents"]:
+            raise EngineError(
+                f"attested price {price} cents is at or above "
+                f"the CET floor [0.5x P0 "
+                f"{state['p0_cents']}]; refusing to gap-settle "
+                "before booking so the round is not burned -- "
+                "redeem/roll stay available in range")
 
     def _pin_for(self, vault_id):
         for entry in self._booking.entries:
@@ -744,6 +835,12 @@ class Engine:
             if state["status"] != "open":
                 raise EngineError("stored redeem on a non-open vault")
             self._apply_redeem(state, vault_id, booked_result, rnd)
+        elif entry["kind"] == "gap_settlement":
+            if state["status"] != "open":
+                raise EngineError(
+                    "stored gap_settlement on a non-open vault")
+            self._apply_gap_settlement(state, vault_id,
+                                       booked_result, rnd)
         elif entry["kind"] == "roll":
             if state["status"] != "open":
                 raise EngineError("stored roll on a non-open vault")
