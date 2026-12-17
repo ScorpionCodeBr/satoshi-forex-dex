@@ -24,12 +24,38 @@
 //! for the key-path-only case (bitcoin/bips
 //! `bip-0341/wallet-test-vectors.json`, first entry).
 //!
-//! Fee rule (prototype decision, recorded for the plan): the CET pays
-//! the user exactly the §3.3 payout, and the miner fee comes out of
-//! the HP's share. The acceptance criterion is that the on-chain split
-//! matches `user = M / P1` within 1 satoshi, so the user's output must
-//! not carry the fee. With `fee_sats = 0` the CET reproduces the §3.3
-//! rows exactly.
+//! Fee rule (adversarial audit 2026-12-17, C1/P0-1): the miner fee
+//! comes out of the HP's share whenever that share covers the agreed
+//! fee plus the P2TR dust threshold, so the user is paid exactly the
+//! section 3.3 row there. When it does not -- at the floor step the HP
+//! share is 0 -- the HP output is omitted entirely and the CET is a
+//! single-output transaction to the user; the effective fee is
+//! `max(agreed fee, HP share)` (`cet_effective_fee_sats`), so the
+//! user pays only the shortfall `agreed fee - HP share`, at most the
+//! whole agreed fee (e.g. 200 sats on a 222,222-sat vault, 0.09% of
+//! 2C) in the worst case, and the user row is exact whenever the HP
+//! share covers the fee. This was chosen over an explicit
+//! `fee_reserve` funded at opening: a reserve changes the funding
+//! output away from `2C`, rippling through terms, funding PSBT
+//! shares, refund and roll splits and every receiving gate, and
+//! leaves the reserve-minus-fee remainder to allocate at every other
+//! step, all to save the user at most one agreed CET fee in the one
+//! state where the HP has already lost its whole collateral. The
+//! shortfall rule keeps `2C` exact, conserves satoshis exactly at
+//! every step, and makes every grid CET relayable when the agreed
+//! fee is positive. With `fee_sats = 0` a two-output CET still
+//! reproduces the section 3.3 rows exactly (and, carrying no fee,
+//! still refuses completion). SOL-07's TRUC v3 + Pay-to-Anchor +
+//! CPFP package was measured on this machine's Core 32.1.0 regtest
+//! (`prototype/regtest/probe_truc_p2a.py`): it works, but an unspent
+//! ephemeral anchor is rejected as dust even on a fee-paying v3
+//! transaction, so a CET is either package-only or self-relaying,
+//! never both; and its "peg error 0" only moves the fee (plus the
+//! child's ~150 vB) to whoever funds the child, requiring a
+//! separate fee UTXO in the crash state. The shortfall CET above
+//! self-relays and its user output can still be CPFP-bumped if the
+//! agreed fee is ever too low; a keeper-paid P2A variant stays a
+//! documented option, not the default.
 //!
 //! Signet only. No mainnet transaction, no real BTC, no token.
 
@@ -1084,15 +1110,45 @@ pub fn payout_script_pubkey(party_pubkey: &[u8; 33]) -> Result<ScriptBuf, TxErro
     p2tr_script_pubkey(&internal)
 }
 
+/// The fee a CET actually carries for a payout row and the parties'
+/// agreed fee (audit C1/P0-1; see the module docs for why this rule
+/// and not a funded fee reserve).
+///
+/// If the HP share covers the agreed fee plus the P2TR dust
+/// threshold, the effective fee is the agreed fee and the CET has
+/// two outputs. Otherwise the HP output would be dust (or zero, at
+/// the floor), so it is omitted and the effective fee is
+/// `max(agreed fee, HP share)`: a dust HP share rides into the fee
+/// instead of to either party (the user row stays exact when the
+/// share covers the fee), and when the share cannot cover the fee
+/// the user pays only the shortfall, at most the whole agreed fee
+/// at step 0. Every builder, signer and verifier derives the fee
+/// through this one function, so the recorded `PresignedCet::fee_sats`
+/// is always the fee the transaction carries.
+pub fn cet_effective_fee_sats(payout: &CetPayout, agreed_fee_sats: u64) -> u64 {
+    if payout.hp_sats >= agreed_fee_sats.saturating_add(P2TR_DUST_SATS) {
+        agreed_fee_sats
+    } else {
+        agreed_fee_sats.max(payout.hp_sats)
+    }
+}
+
 /// Build one CET: spends the funding output and pays the settlement
-/// split — `user_sats` to the user, `hp_sats - fee_sats` to the HP.
-/// The fee comes out of the HP's share (see the module docs), so with
-/// `fee_sats = 0` the outputs reproduce the §3.3 rows exactly.
+/// split under the fee rule in `cet_effective_fee_sats` --
+/// `user_sats` to the user and `hp_sats - agreed fee` to the HP when
+/// the HP output is not dust, otherwise a single output of
+/// `2C - effective fee` to the user (the floor CET included: the
+/// user receives `2C - agreed fee`, never a zero-fee, zero-output
+/// transaction that cannot relay). Outputs plus the effective fee
+/// equal the funding value exactly. A fee (or vault) that would
+/// leave the user's own output below dust is refused rather than
+/// built non-relayable.
 ///
 /// The transaction is version 2, locktime 0, one input with final
 /// sequence (no relative locktime, no RBF signalling). It is unsigned:
 /// the witness is filled in by adapting the pre-signed adaptor
 /// signature once the oracle attests (see `sign_cet_tx_adaptor`).
+/// Tier grids use `cet_tx_with_locktime` instead (audit C2/P0-3).
 pub fn cet_tx(
     funding_outpoint: OutPoint,
     funding_txout: &TxOut,
@@ -1101,6 +1157,33 @@ pub fn cet_tx(
     hp_pubkey: &[u8; 33],
     fee_sats: u64,
 ) -> Result<Transaction, TxError> {
+    cet_tx_with_locktime(
+        funding_outpoint,
+        funding_txout,
+        payout,
+        user_pubkey,
+        hp_pubkey,
+        fee_sats,
+        0,
+    )
+}
+
+/// `cet_tx` with an absolute `nLockTime` (Unix timestamp, 0 for
+/// none). A non-zero locktime also switches the input sequence to
+/// `0xFFFFFFFE` (`ENABLE_LOCKTIME`): the final sequence would
+/// silently disable `nLockTime`, exactly as in `refund_tx`. The
+/// BIP-341 sighash commits to both fields, so a pre-signed CET
+/// cannot be re-timed after signing.
+#[allow(clippy::too_many_arguments)]
+pub fn cet_tx_with_locktime(
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    payout: &CetPayout,
+    user_pubkey: &[u8; 33],
+    hp_pubkey: &[u8; 33],
+    fee_sats: u64,
+    locktime: u32,
+) -> Result<Transaction, TxError> {
     let input_value = funding_txout.value.to_sat();
     if payout.user_sats + payout.hp_sats != input_value {
         return Err(TxError::InvalidTransaction(format!(
@@ -1108,31 +1191,44 @@ pub fn cet_tx(
             payout.user_sats, payout.hp_sats
         )));
     }
-    if fee_sats > payout.hp_sats {
+    let effective_fee = cet_effective_fee_sats(payout, fee_sats);
+    let two_outputs = payout.hp_sats >= fee_sats.saturating_add(P2TR_DUST_SATS);
+    let user_output = if two_outputs {
+        payout.user_sats
+    } else {
+        input_value.saturating_sub(effective_fee)
+    };
+    if user_output < P2TR_DUST_SATS {
         return Err(TxError::InvalidTransaction(format!(
-            "fee {fee_sats} exceeds the HP share {}",
-            payout.hp_sats
+            "agreed CET fee {fee_sats} leaves the user output {user_output} sats, \
+             below the {P2TR_DUST_SATS}-sat P2TR dust threshold; the fee is \
+             absurd for this vault or the vault is too small to settle"
         )));
+    }
+    let mut output = vec![TxOut {
+        value: Amount::from_sat(user_output),
+        script_pubkey: payout_script_pubkey(user_pubkey)?,
+    }];
+    if two_outputs {
+        output.push(TxOut {
+            value: Amount::from_sat(payout.hp_sats - fee_sats),
+            script_pubkey: payout_script_pubkey(hp_pubkey)?,
+        });
     }
     Ok(Transaction {
         version: Version(2),
-        lock_time: LockTime::ZERO,
+        lock_time: LockTime::from_consensus(locktime),
         input: vec![TxIn {
             previous_output: funding_outpoint,
             script_sig: ScriptBuf::new(),
-            sequence: Sequence::MAX,
+            sequence: if locktime == 0 {
+                Sequence::MAX
+            } else {
+                Sequence(0xFFFF_FFFE)
+            },
             witness: Default::default(),
         }],
-        output: vec![
-            TxOut {
-                value: Amount::from_sat(payout.user_sats),
-                script_pubkey: payout_script_pubkey(user_pubkey)?,
-            },
-            TxOut {
-                value: Amount::from_sat(payout.hp_sats - fee_sats),
-                script_pubkey: payout_script_pubkey(hp_pubkey)?,
-            },
-        ],
+        output,
     })
 }
 
@@ -1244,15 +1340,45 @@ pub fn sign_cet_tx_adaptor_point(
     user_nonce_seed: [u8; 32],
     hp_nonce_seed: [u8; 32],
 ) -> Result<(Transaction, AdaptorSignature), TxError> {
+    sign_cet_tx_adaptor_point_with_locktime(
+        user_sk,
+        hp_sk,
+        adaptor_point_bytes,
+        terms,
+        payout,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        user_nonce_seed,
+        hp_nonce_seed,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sign_cet_tx_adaptor_point_with_locktime(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    adaptor_point_bytes: &[u8; 33],
+    terms: &VaultTerms,
+    payout: &CetPayout,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    user_nonce_seed: [u8; 32],
+    hp_nonce_seed: [u8; 32],
+    cet_locktime: u32,
+) -> Result<(Transaction, AdaptorSignature), TxError> {
     let (user_pk, hp_pk) = check_signers_match_terms(user_sk, hp_sk, terms)?;
     check_funding_txout_is_vaults(terms, funding_txout)?;
-    let tx = cet_tx(
+    let tx = cet_tx_with_locktime(
         funding_outpoint,
         funding_txout,
         payout,
         &terms.user_pubkey,
         &terms.hp_pubkey,
         fee_sats,
+        cet_locktime,
     )?;
     let sighash = cet_sighash(&tx, funding_txout)?;
     let adaptor_pk = PublicKey::from_slice(adaptor_point_bytes)
@@ -1274,7 +1400,7 @@ pub fn sign_cet_tx_adaptor_point(
 
 /// One pre-signed CET: the unsigned transaction, its adaptor
 /// signature under that step's own oracle outcome point, and the
-/// fee actually taken from the HP share (see `presign_all_cets`).
+/// effective fee the transaction carries (see `cet_effective_fee_sats`).
 #[derive(Debug, Clone)]
 pub struct PresignedCet {
     pub payout: CetPayout,
@@ -1309,14 +1435,12 @@ pub struct PresignedCet {
 /// if the vault id also repeated, but fresh seeds are the rule
 /// regardless.
 ///
-/// Fee: `fee_sats` is taken from the HP share per CET, capped at
-/// that share — at the floor step the HP share is 0, so that CET
-/// carries no fee and, as built, a zero-value HP output. A
-/// zero-fee, dust-output settlement will not relay as-is; who
-/// pays at the floor (user share, CPFP from the user's output,
-/// or a fee-bump reserve) is a recorded open question for WP5,
-/// not silently decided here. The fee actually taken is recorded
-/// per CET in `PresignedCet::fee_sats`.
+/// Fee: the effective fee per CET is `cet_effective_fee_sats`
+/// (audit C1/P0-1): from the HP share where that share covers fee
+/// plus dust, otherwise a single-output CET to the user whose fee
+/// is `max(agreed fee, HP share)` -- at the floor the user pays
+/// the agreed fee and receives `2C - agreed fee`. The effective
+/// fee is recorded per CET in `PresignedCet::fee_sats`.
 #[allow(clippy::too_many_arguments)]
 pub fn presign_all_cets(
     user_sk: &SecretKey,
@@ -1329,6 +1453,35 @@ pub fn presign_all_cets(
     fee_sats: u64,
     user_seed: [u8; 32],
     hp_seed: [u8; 32],
+) -> Result<Vec<PresignedCet>, TxError> {
+    presign_all_cets_with_locktime(
+        user_sk,
+        hp_sk,
+        oracle_pk,
+        oracle_nonce_pk,
+        terms,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        user_seed,
+        hp_seed,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn presign_all_cets_with_locktime(
+    user_sk: &SecretKey,
+    hp_sk: &SecretKey,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    user_seed: [u8; 32],
+    hp_seed: [u8; 32],
+    cet_locktime: u32,
 ) -> Result<Vec<PresignedCet>, TxError> {
     check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
     let (user_pk, hp_pk) = check_signers_match_terms(user_sk, hp_sk, terms)?;
@@ -1356,8 +1509,8 @@ pub fn presign_all_cets(
         .ok_or_else(|| {
             TxError::InvalidKeys(format!("outcome point is infinity at step {}", payout.step))
         })?;
-        let fee = fee_sats.min(payout.hp_sats);
-        let (tx, adaptor_sig) = sign_cet_tx_adaptor_point(
+        let fee = cet_effective_fee_sats(&payout, fee_sats);
+        let (tx, adaptor_sig) = sign_cet_tx_adaptor_point_with_locktime(
             user_sk,
             hp_sk,
             &adaptor_point,
@@ -1368,6 +1521,7 @@ pub fn presign_all_cets(
             fee,
             derive_seed(&user_seed, payout.step),
             derive_seed(&hp_seed, payout.step),
+            cet_locktime,
         )?;
         let sighash = cet_sighash(&tx, funding_txout)?;
         verify_cet_adaptor_point(&tweaked_pk, &adaptor_sig, &sighash, &adaptor_point).map_err(
@@ -1428,8 +1582,8 @@ fn check_oracle_announcement_keys(
 /// fixed, and the only exit left for that outcome is the refund
 /// timelock. This re-derives everything from public inputs: the
 /// set must hold exactly the 301 grid steps in order, each payout
-/// must equal the grid row, each fee must equal `fee_sats` capped
-/// at the HP share, each adaptor point must equal that step's
+/// must equal the grid row, each fee must equal the effective fee for
+/// `fee_sats` under the dust/floor rule, each adaptor point must equal that step's
 /// oracle outcome point under the announced keys, each transaction
 /// must equal the rebuilt CET spending the agreed funding
 /// outpoint, the funding output must be this vault's Taproot
@@ -1445,6 +1599,29 @@ pub fn verify_presigned_cets(
     funding_outpoint: OutPoint,
     funding_output: &TxOut,
     fee_sats: u64,
+) -> Result<(), TxError> {
+    verify_presigned_cets_with_locktime(
+        presigned,
+        oracle_pk,
+        oracle_nonce_pk,
+        terms,
+        funding_outpoint,
+        funding_output,
+        fee_sats,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_presigned_cets_with_locktime(
+    presigned: &[PresignedCet],
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_output: &TxOut,
+    fee_sats: u64,
+    cet_locktime: u32,
 ) -> Result<(), TxError> {
     check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
     if presigned.len() != crate::cet::CET_COUNT {
@@ -1487,11 +1664,11 @@ pub fn verify_presigned_cets(
                 expected_payout.hp_sats
             )));
         }
-        let expected_fee = fee_sats.min(expected_payout.hp_sats);
+        let expected_fee = cet_effective_fee_sats(&expected_payout, fee_sats);
         if cet.fee_sats != expected_fee {
             return Err(TxError::InvalidTransaction(format!(
                 "CET at step {step} records fee {} sats, expected {expected_fee} \
-                 (agreed fee capped at the HP share)",
+                 (effective fee under the dust/floor rule)",
                 cet.fee_sats
             )));
         }
@@ -1505,13 +1682,14 @@ pub fn verify_presigned_cets(
                 "CET at step {step} is encrypted under the wrong oracle outcome point"
             )));
         }
-        let expected_tx = cet_tx(
+        let expected_tx = cet_tx_with_locktime(
             funding_outpoint,
             funding_output,
             &expected_payout,
             &terms.user_pubkey,
             &terms.hp_pubkey,
             expected_fee,
+            cet_locktime,
         )?;
         if cet.tx != expected_tx {
             return Err(TxError::InvalidTransaction(format!(
@@ -1544,10 +1722,15 @@ pub fn verify_presigned_cets(
 /// two adaptor signatures and leak both party keys. The master
 /// seeds must still be fresh secret randomness per vault.
 ///
-/// Returns `(normal, stress)`. Either grid settles the vault once
-/// its tier attests; which tier may book a settlement (breaker
-/// rule) is the v2 round's booking decision, not an L1 lock --
-/// see `oracle_set` module docs.
+/// Returns `(normal, stress)`. The grids carry asymmetric absolute
+/// locktimes (audit C2/P0-3): stress CETs final at maturity,
+/// normal CETs only an hour later, so a 5-of-7 quorum cannot
+/// settle inside the stress window at all -- see `oracle_set`
+/// module docs for the mechanism, the rejected CSV/tapscript
+/// variants, and the honest limit (priority window, not absolute
+/// enforcement). Complete tier CETs with `complete_oracle_set_cet`,
+/// never the Phase 1 `complete_cet` (which rebuilds locktime 0 and
+/// refuses them).
 #[allow(clippy::too_many_arguments)]
 pub fn presign_oracle_set_cets(
     user_sk: &SecretKey,
@@ -1574,7 +1757,7 @@ pub fn presign_oracle_set_cets(
             .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
         let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
             .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
-        grids.push(presign_all_cets(
+        grids.push(presign_all_cets_with_locktime(
             user_sk,
             hp_sk,
             &oracle_pk,
@@ -1585,6 +1768,8 @@ pub fn presign_oracle_set_cets(
             fee_sats,
             set.tier_seed(&user_seed, tier),
             set.tier_seed(&hp_seed, tier),
+            crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )?);
     }
     let stress = grids.pop().expect("two grids signed");
@@ -1623,7 +1808,7 @@ pub fn verify_presigned_oracle_set_cets(
             .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
         let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
             .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
-        verify_presigned_cets(
+        verify_presigned_cets_with_locktime(
             grid,
             &oracle_pk,
             &nonce_pk,
@@ -1631,11 +1816,11 @@ pub fn verify_presigned_oracle_set_cets(
             funding_outpoint,
             funding_output,
             fee_sats,
+            crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )
         .map_err(|e| match e {
-            TxError::InvalidKeys(m) => {
-                TxError::InvalidKeys(format!("{} grid: {m}", tier.name()))
-            }
+            TxError::InvalidKeys(m) => TxError::InvalidKeys(format!("{} grid: {m}", tier.name())),
             TxError::InvalidTransaction(m) => {
                 TxError::InvalidTransaction(format!("{} grid: {m}", tier.name()))
             }
@@ -1645,6 +1830,89 @@ pub fn verify_presigned_oracle_set_cets(
         })?;
     }
     Ok(())
+}
+
+/// Refuse an oracle-set refund that becomes final inside the stress
+/// priority window: a refund at maturity + 60 s would let either
+/// party unwind at par while the 6-of-7 CET is supposed to have the
+/// funding output to itself. The refund must sit strictly after the
+/// normal CETs' locktime.
+fn check_tier_refund_window(terms: &VaultTerms, refund_locktime: u32) -> Result<(), TxError> {
+    let normal =
+        crate::oracle_set::tier_cet_locktime(crate::oracle_set::OracleTier::Normal, terms.maturity)
+            .map_err(|e| TxError::InvalidTransaction(e.to_string()))?;
+    if refund_locktime <= normal {
+        return Err(TxError::InvalidTransaction(format!(
+            "refund locktime {refund_locktime} is not after the normal CET \
+             locktime {normal}; the refund would race the stress priority window"
+        )));
+    }
+    Ok(())
+}
+
+/// Complete one Phase 2 tier CET: `complete_cet` bound to the
+/// pinned oracle set, the tier's announced keys and the tier's
+/// absolute locktime (audit C2/P0-3). A normal CET presented as
+/// stress (or a Phase 1 locktime-0 CET) differs from the rebuilt
+/// transaction and is refused. Broadcasts nothing; the returned
+/// transaction is non-final until its tier locktime, by consensus.
+#[allow(clippy::too_many_arguments)]
+pub fn complete_oracle_set_cet(
+    presigned: &PresignedCet,
+    set: &crate::oracle_set::OracleSet,
+    tier: crate::oracle_set::OracleTier,
+    terms: &VaultTerms,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    attestation_secret: &[u8; 32],
+) -> Result<Transaction, TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    let ann = set.announcement(tier);
+    let oracle_pk = PublicKey::from_slice(&ann.oracle_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
+    let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
+        .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
+    complete_cet_with_locktime(
+        presigned,
+        terms,
+        &oracle_pk,
+        &nonce_pk,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        attestation_secret,
+        crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+            .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
+    )
+}
+
+/// Pre-broadcast gate for a received Phase 2 tier CET, mirroring
+/// `verify_completed_cet` bound to the tier locktime.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_completed_oracle_set_cet(
+    tx: &Transaction,
+    set: &crate::oracle_set::OracleSet,
+    tier: crate::oracle_set::OracleTier,
+    terms: &VaultTerms,
+    step: u32,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+) -> Result<(), TxError> {
+    set.validate_for_terms(terms)
+        .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    verify_completed_cet_with_locktime(
+        tx,
+        terms,
+        step,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+            .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
+    )
 }
 
 /// Relay dust threshold for the P2TR payout outputs, satoshis (the
@@ -1661,7 +1929,7 @@ pub const P2TR_DUST_SATS: u64 = 330;
 /// The CET is bound to the agreement before any witness is
 /// attached, mirroring `complete_signed_refund`: it must be this
 /// vault's grid row for its recorded step (payout re-derived from
-/// `terms`), carry the agreed fee capped at the HP share, be
+/// `terms`), carry the effective fee for the agreed fee, be
 /// encrypted under that step's oracle outcome point from the
 /// announced keys, and equal the rebuilt CET spending the agreed
 /// funding outpoint and this vault's `2 * C` funding output.
@@ -1674,13 +1942,13 @@ pub const P2TR_DUST_SATS: u64 = 330;
 /// CET's own outcome adaptor point (a neighbouring step's reveal,
 /// or any other secret, is refused by name instead of producing an
 /// invalid witness); the CET must still be unsigned (one input,
-/// two outputs, empty witness); and the result must actually relay
-/// — a zero recorded fee or a payout below the P2TR dust threshold
-/// is refused rather than handed back as "broadcast-ready". That
-/// last guard is what keeps the floor CET (HP share 0, fee capped
-/// to 0) from being silently completed: who pays at the floor
-/// stays the recorded open WP5 question. This function broadcasts
-/// nothing.
+/// one or two outputs, empty witness); and the result must actually
+/// relay -- a zero effective fee (only possible when the agreed
+/// fee itself is zero) or a payout below the P2TR dust threshold
+/// is refused rather than handed back as "broadcast-ready". The
+/// floor CET completes like any other step: one output of
+/// `2C - agreed fee` to the user (audit C1/P0-1). This function
+/// broadcasts nothing.
 #[allow(clippy::too_many_arguments)]
 pub fn complete_cet(
     presigned: &PresignedCet,
@@ -1691,6 +1959,31 @@ pub fn complete_cet(
     funding_txout: &TxOut,
     fee_sats: u64,
     attestation_secret: &[u8; 32],
+) -> Result<Transaction, TxError> {
+    complete_cet_with_locktime(
+        presigned,
+        terms,
+        oracle_pk,
+        oracle_nonce_pk,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        attestation_secret,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn complete_cet_with_locktime(
+    presigned: &PresignedCet,
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    attestation_secret: &[u8; 32],
+    cet_locktime: u32,
 ) -> Result<Transaction, TxError> {
     check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
     let user_pk = PublicKey::from_slice(&terms.user_pubkey)
@@ -1711,11 +2004,11 @@ pub fn complete_cet(
             expected_payout.hp_sats
         )));
     }
-    let expected_fee = fee_sats.min(expected_payout.hp_sats);
+    let expected_fee = cet_effective_fee_sats(&expected_payout, fee_sats);
     if presigned.fee_sats != expected_fee {
         return Err(TxError::InvalidTransaction(format!(
             "CET at step {step} records fee {} sats, expected {expected_fee} \
-             (agreed fee capped at the HP share)",
+             (effective fee under the dust/floor rule)",
             presigned.fee_sats
         )));
     }
@@ -1729,13 +2022,14 @@ pub fn complete_cet(
             "CET at step {step} is encrypted under the wrong oracle outcome point"
         )));
     }
-    let expected_tx = cet_tx(
+    let expected_tx = cet_tx_with_locktime(
         funding_outpoint,
         funding_txout,
         &expected_payout,
         &terms.user_pubkey,
         &terms.hp_pubkey,
         expected_fee,
+        cet_locktime,
     )?;
     if presigned.tx != expected_tx {
         return Err(TxError::InvalidTransaction(format!(
@@ -1743,15 +2037,19 @@ pub fn complete_cet(
         )));
     }
     let tx = &presigned.tx;
-    if tx.input.len() != 1 || tx.output.len() != 2 || !tx.input[0].witness.is_empty() {
+    if tx.input.len() != 1
+        || tx.output.is_empty()
+        || tx.output.len() > 2
+        || !tx.input[0].witness.is_empty()
+    {
         return Err(TxError::InvalidTransaction(
-            "CET must be unsigned with one input and two outputs".to_string(),
+            "CET must be unsigned with one input and one or two outputs".to_string(),
         ));
     }
     if presigned.fee_sats == 0 {
         return Err(TxError::InvalidTransaction(format!(
             "CET at step {} carries no fee and would not relay; \
-             who pays at the floor is an open WP5 question",
+             the agreed CET fee must be positive",
             presigned.payout.step
         )));
     }
@@ -1820,9 +2118,8 @@ pub fn complete_cet(
 ///
 /// With no secrets, the agreed CET is re-derived from the terms,
 /// the attested grid `step`, the funding outpoint, and the agreed
-/// fee (capped at the HP share, exactly as `complete_cet` caps it;
-/// a zero effective fee is refused as non-relaying, mirroring its
-/// floor guard). The received transaction, witness stripped, must
+/// fee (effective fee under the dust/floor rule, as `complete_cet`;
+/// a zero effective fee is refused as non-relaying). The received transaction, witness stripped, must
 /// equal that re-derivation exactly — inputs, sequence, locktime,
 /// payout scripts, and amounts — and its witness must be exactly
 /// one 64-byte `SIGHASH_DEFAULT` signature verifying over the
@@ -1845,6 +2142,27 @@ pub fn verify_completed_cet(
     funding_txout: &TxOut,
     fee_sats: u64,
 ) -> Result<(), TxError> {
+    verify_completed_cet_with_locktime(
+        tx,
+        terms,
+        step,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_completed_cet_with_locktime(
+    tx: &Transaction,
+    terms: &VaultTerms,
+    step: u32,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    cet_locktime: u32,
+) -> Result<(), TxError> {
     let user_pk = PublicKey::from_slice(&terms.user_pubkey)
         .map_err(|e| TxError::InvalidKeys(format!("bad user key in terms: {e}")))?;
     let hp_pk = PublicKey::from_slice(&terms.hp_pubkey)
@@ -1853,20 +2171,21 @@ pub fn verify_completed_cet(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
-    let expected_fee = fee_sats.min(payout.hp_sats);
+    let expected_fee = cet_effective_fee_sats(&payout, fee_sats);
     if expected_fee == 0 {
         return Err(TxError::InvalidTransaction(format!(
             "CET at step {step} carries no fee and would not relay; \
-             who pays at the floor is an open WP5 question"
+             the agreed CET fee must be positive"
         )));
     }
-    let expected = cet_tx(
+    let expected = cet_tx_with_locktime(
         funding_outpoint,
         funding_txout,
         &payout,
         &terms.user_pubkey,
         &terms.hp_pubkey,
         expected_fee,
+        cet_locktime,
     )?;
     let mut stripped = tx.clone();
     for input in &mut stripped.input {
@@ -2311,7 +2630,7 @@ pub struct VaultCetPlan<'a> {
     pub funding_outpoint: OutPoint,
     /// The funding output at that outpoint.
     pub funding_txout: &'a TxOut,
-    /// The agreed CET fee, satoshis (capped at the HP share).
+    /// The agreed CET fee, satoshis (effective fee per `cet_effective_fee_sats`).
     pub fee_sats: u64,
 }
 
@@ -2593,9 +2912,11 @@ pub fn roll_tx(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
-    if cet_fee_sats > payout.hp_sats {
+    if payout.hp_sats < cet_fee_sats.saturating_add(P2TR_DUST_SATS) {
         return Err(TxError::InvalidTransaction(format!(
-            "CET fee {cet_fee_sats} exceeds the HP share {}",
+            "HP share {} does not cover the agreed CET fee {cet_fee_sats} plus \
+             dust, so that CET is single-output to the user (audit C1/P0-1) \
+             and has no HP payout output to roll; settle instead of rolling",
             payout.hp_sats
         )));
     }
@@ -2808,9 +3129,11 @@ pub fn roll_withdraw_tx(
     let payout = crate::cet::cet_payout(terms, step).ok_or_else(|| {
         TxError::InvalidTransaction(format!("grid step {step} has no payout row"))
     })?;
-    if cet_fee_sats > payout.hp_sats {
+    if payout.hp_sats < cet_fee_sats.saturating_add(P2TR_DUST_SATS) {
         return Err(TxError::InvalidTransaction(format!(
-            "CET fee {cet_fee_sats} exceeds the HP share {}",
+            "HP share {} does not cover the agreed CET fee {cet_fee_sats} plus \
+             dust, so that CET is single-output to the user (audit C1/P0-1) \
+             and has no HP payout output to roll; settle instead of rolling",
             payout.hp_sats
         )));
     }
@@ -3499,8 +3822,8 @@ pub struct VaultPartialSignatures {
 }
 
 /// The rebuilt signing inputs for the CET grid: payout row,
-/// transaction, BIP-341 sighash, oracle outcome point, and the fee
-/// actually taken from the HP share, per step. Shared by the
+/// transaction, BIP-341 sighash, oracle outcome point, and the
+/// effective fee, per step. Shared by the
 /// per-party session and the secret-free aggregation so both sides
 /// sign and check exactly the same bytes.
 #[allow(clippy::type_complexity)]
@@ -3511,6 +3834,7 @@ fn cet_signing_inputs(
     funding_outpoint: OutPoint,
     funding_txout: &TxOut,
     fee_sats: u64,
+    cet_locktime: u32,
 ) -> Result<Vec<(CetPayout, Transaction, [u8; 32], [u8; 33], u64)>, TxError> {
     let mut inputs = Vec::with_capacity(crate::cet::CET_COUNT);
     for payout in crate::cet::all_cets(terms) {
@@ -3523,14 +3847,15 @@ fn cet_signing_inputs(
         .ok_or_else(|| {
             TxError::InvalidKeys(format!("outcome point is infinity at step {}", payout.step))
         })?;
-        let fee = fee_sats.min(payout.hp_sats);
-        let tx = cet_tx(
+        let fee = cet_effective_fee_sats(&payout, fee_sats);
+        let tx = cet_tx_with_locktime(
             funding_outpoint,
             funding_txout,
             &payout,
             &terms.user_pubkey,
             &terms.hp_pubkey,
             fee,
+            cet_locktime,
         )?;
         let sighash = cet_sighash(&tx, funding_txout)?;
         inputs.push((payout, tx, sighash, adaptor_point, fee));
@@ -3620,6 +3945,7 @@ pub struct VaultSigningSession {
     refund_locktime: u32,
     user_fee_sats: u64,
     hp_fee_sats: u64,
+    cet_locktime: u32,
     cet_secnonces: Vec<SecNonce>,
     refund_secnonce: SecNonce,
     own_pubnonces: VaultPubNonces,
@@ -3648,6 +3974,39 @@ pub fn begin_vault_signing(
     user_fee_sats: u64,
     hp_fee_sats: u64,
     seed: [u8; 32],
+) -> Result<(VaultSigningSession, VaultPubNonces), TxError> {
+    begin_vault_signing_with_locktime(
+        party,
+        sk,
+        terms,
+        oracle_pk,
+        oracle_nonce_pk,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+        seed,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn begin_vault_signing_with_locktime(
+    party: RollParty,
+    sk: &SecretKey,
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    seed: [u8; 32],
+    cet_locktime: u32,
 ) -> Result<(VaultSigningSession, VaultPubNonces), TxError> {
     check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
     check_funding_txout_is_vaults(terms, funding_txout)?;
@@ -3707,6 +4066,7 @@ pub fn begin_vault_signing(
         refund_locktime,
         user_fee_sats,
         hp_fee_sats,
+        cet_locktime,
         cet_secnonces,
         refund_secnonce,
         own_pubnonces: own_pubnonces.clone(),
@@ -3763,6 +4123,7 @@ impl VaultSigningSession {
             self.funding_outpoint,
             &self.funding_txout,
             self.fee_sats,
+            self.cet_locktime,
         )?;
         let mut cet_partials = Vec::with_capacity(inputs.len());
         for ((payout, _tx, sighash, adaptor_point_bytes, _fee), (secnonce, counter_nonce)) in inputs
@@ -3862,6 +4223,41 @@ pub fn aggregate_vault_signatures(
     user_partials: &VaultPartialSignatures,
     hp_partials: &VaultPartialSignatures,
 ) -> Result<(Vec<PresignedCet>, Transaction, LiftedSignature), TxError> {
+    aggregate_vault_signatures_with_locktime(
+        terms,
+        oracle_pk,
+        oracle_nonce_pk,
+        funding_outpoint,
+        funding_txout,
+        fee_sats,
+        refund_locktime,
+        user_fee_sats,
+        hp_fee_sats,
+        user_pubnonces,
+        hp_pubnonces,
+        user_partials,
+        hp_partials,
+        0,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn aggregate_vault_signatures_with_locktime(
+    terms: &VaultTerms,
+    oracle_pk: &PublicKey,
+    oracle_nonce_pk: &PublicKey,
+    funding_outpoint: OutPoint,
+    funding_txout: &TxOut,
+    fee_sats: u64,
+    refund_locktime: u32,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    user_pubnonces: &VaultPubNonces,
+    hp_pubnonces: &VaultPubNonces,
+    user_partials: &VaultPartialSignatures,
+    hp_partials: &VaultPartialSignatures,
+    cet_locktime: u32,
+) -> Result<(Vec<PresignedCet>, Transaction, LiftedSignature), TxError> {
     check_oracle_announcement_keys(oracle_pk, oracle_nonce_pk)?;
     check_funding_txout_is_vaults(terms, funding_txout)?;
     let (user_cet_nonces, user_refund_nonce) = parse_pubnonces(user_pubnonces, "user")?;
@@ -3903,6 +4299,7 @@ pub fn aggregate_vault_signatures(
         funding_outpoint,
         funding_txout,
         fee_sats,
+        cet_locktime,
     )?;
     let mut presigned = Vec::with_capacity(inputs.len());
     for (i, (payout, tx, sighash, adaptor_point_bytes, fee)) in inputs.into_iter().enumerate() {
@@ -3971,7 +4368,7 @@ pub fn aggregate_vault_signatures(
         refund_sighash,
     )
     .map_err(|e| TxError::SigningFailed(format!("refund aggregation failed: {e:?}")))?;
-    verify_presigned_cets(
+    verify_presigned_cets_with_locktime(
         &presigned,
         oracle_pk,
         oracle_nonce_pk,
@@ -3979,6 +4376,7 @@ pub fn aggregate_vault_signatures(
         funding_outpoint,
         funding_txout,
         fee_sats,
+        cet_locktime,
     )?;
     verify_signed_refund(
         &refund,
@@ -4390,6 +4788,7 @@ pub fn decode_presigned_setup(bytes: &[u8], terms: &VaultTerms) -> Result<Presig
         funding_outpoint,
         &funding_txout,
         fee_sats,
+        0,
     )?;
     let mut presigned = Vec::with_capacity(inputs.len());
     for (i, (payout, tx, _sighash, adaptor_point, fee)) in inputs.into_iter().enumerate() {
@@ -4482,10 +4881,7 @@ pub struct OracleSetPartialSignatures {
 /// the same MuSig2 key-leak shape as a repeat inside one grid,
 /// because the two grids share vault, steps and CET transactions
 /// and differ only in the adaptor point.
-fn parse_oracle_set_pubnonces(
-    nonces: &OracleSetPubNonces,
-    whose: &str,
-) -> Result<(), TxError> {
+fn parse_oracle_set_pubnonces(nonces: &OracleSetPubNonces, whose: &str) -> Result<(), TxError> {
     let mut seen = std::collections::HashSet::new();
     for (tier, grid) in [("normal", &nonces.normal), ("stress", &nonces.stress)] {
         if grid.len() != crate::cet::CET_COUNT {
@@ -4617,6 +5013,7 @@ pub fn begin_oracle_set_signing(
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
     set.verify_grids_disjoint(terms)
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    check_tier_refund_window(terms, refund_locktime)?;
     let mut sessions = Vec::with_capacity(2);
     for tier in [
         crate::oracle_set::OracleTier::Normal,
@@ -4627,7 +5024,7 @@ pub fn begin_oracle_set_signing(
             .map_err(|e| TxError::InvalidKeys(format!("bad {} oracle key: {e}", tier.name())))?;
         let nonce_pk = PublicKey::from_slice(&ann.nonce_pubkey)
             .map_err(|e| TxError::InvalidKeys(format!("bad {} nonce key: {e}", tier.name())))?;
-        let (session, _pubnonces) = begin_vault_signing(
+        let (session, _pubnonces) = begin_vault_signing_with_locktime(
             party,
             sk,
             terms,
@@ -4640,6 +5037,8 @@ pub fn begin_oracle_set_signing(
             user_fee_sats,
             hp_fee_sats,
             set.tier_seed(&seed, tier),
+            crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )?;
         sessions.push(session);
     }
@@ -4764,11 +5163,20 @@ pub fn aggregate_oracle_set_signatures(
     hp_pubnonces: &OracleSetPubNonces,
     user_partials: &OracleSetPartialSignatures,
     hp_partials: &OracleSetPartialSignatures,
-) -> Result<(Vec<PresignedCet>, Vec<PresignedCet>, Transaction, LiftedSignature), TxError> {
+) -> Result<
+    (
+        Vec<PresignedCet>,
+        Vec<PresignedCet>,
+        Transaction,
+        LiftedSignature,
+    ),
+    TxError,
+> {
     set.validate_for_terms(terms)
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
     set.verify_grids_disjoint(terms)
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    check_tier_refund_window(terms, refund_locktime)?;
     parse_oracle_set_pubnonces(user_pubnonces, "user")?;
     parse_oracle_set_pubnonces(hp_pubnonces, "HP")?;
     let user_set: std::collections::HashSet<[u8; 66]> = user_pubnonces
@@ -4820,7 +5228,7 @@ pub fn aggregate_oracle_set_signatures(
                 &hp_partials.stress,
             ),
         };
-        let (grid, refund, refund_sig) = aggregate_vault_signatures(
+        let (grid, refund, refund_sig) = aggregate_vault_signatures_with_locktime(
             terms,
             &oracle_pk,
             &nonce_pk,
@@ -4846,11 +5254,11 @@ pub fn aggregate_oracle_set_signatures(
                 cet: hp_grid_partials.clone(),
                 refund: hp_partials.refund,
             },
+            crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )
         .map_err(|e| match e {
-            TxError::InvalidKeys(m) => {
-                TxError::InvalidKeys(format!("{} grid: {m}", tier.name()))
-            }
+            TxError::InvalidKeys(m) => TxError::InvalidKeys(format!("{} grid: {m}", tier.name())),
             TxError::InvalidTransaction(m) => {
                 TxError::InvalidTransaction(format!("{} grid: {m}", tier.name()))
             }
@@ -5228,8 +5636,7 @@ pub fn decode_oracle_set_presigned_setup(
     }
     if &bytes[..4] != SETUP_MAGIC {
         return Err(TxError::InvalidTransaction(
-            "oracle-set pre-signed setup does not start with the SFD1 magic"
-                .to_string(),
+            "oracle-set pre-signed setup does not start with the SFD1 magic".to_string(),
         ));
     }
     if bytes[4] != SETUP_KIND_ORACLE_SET_PRESIGNED {
@@ -5241,14 +5648,12 @@ pub fn decode_oracle_set_presigned_setup(
     }
     if bytes[5..37] != terms.vault_id {
         return Err(TxError::InvalidTransaction(
-            "oracle-set pre-signed setup is bound to a different vault id"
-                .to_string(),
+            "oracle-set pre-signed setup is bound to a different vault id".to_string(),
         ));
     }
     if bytes[37..69] != set.oracle_set_id() {
         return Err(TxError::InvalidTransaction(
-            "oracle-set pre-signed setup is bound to a different oracle set id"
-                .to_string(),
+            "oracle-set pre-signed setup is bound to a different oracle set id".to_string(),
         ));
     }
     // Header tier keys must be the pinned set's, tier by tier:
@@ -5306,6 +5711,8 @@ pub fn decode_oracle_set_presigned_setup(
             funding_outpoint,
             &funding_txout,
             fee_sats,
+            crate::oracle_set::tier_cet_locktime(tier, terms.maturity)
+                .map_err(|e| TxError::InvalidTransaction(e.to_string()))?,
         )?;
         let mut grid = Vec::with_capacity(inputs.len());
         for (i, (payout, tx, _sighash, adaptor_point, fee)) in inputs.into_iter().enumerate() {
@@ -6247,21 +6654,39 @@ mod tests {
     }
 
     #[test]
-    fn cet_tx_rejects_a_fee_above_the_hp_share_and_a_bad_payout() {
+    fn cet_tx_rejects_a_dust_user_output_and_a_bad_payout() {
         let terms = satusd_prototype();
         let internal = aggregate_internal_key(&pubkey_of(&secret(1)), &pubkey_of(&secret(2)))
             .expect("aggregate works");
         let funding = funding_txout(&terms, &internal).expect("funding works");
         let payout = cet_payout(&terms, 120).expect("step 120 exists");
 
-        // The fee cannot exceed the HP's share.
-        assert!(cet_tx(
+        // A fee above the HP's share is no longer an error by
+        // itself -- refusing it was the floor deadlock (audit
+        // C1/P0-1): the CET becomes single-output and the user
+        // pays the shortfall. What still refuses is a fee that
+        // would leave the user's own output below dust.
+        let single = cet_tx(
             funding_outpoint(),
             &funding,
             &payout,
             &terms.user_pubkey,
             &terms.hp_pubkey,
             121_213,
+        )
+        .expect("fee above the HP share builds single-output");
+        assert_eq!(single.output.len(), 1);
+        assert_eq!(
+            single.output[0].value.to_sat(),
+            terms.total_sats() - 121_213
+        );
+        assert!(cet_tx(
+            funding_outpoint(),
+            &funding,
+            &payout,
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            terms.total_sats() - P2TR_DUST_SATS + 1,
         )
         .is_err());
         // A payout that does not sum to the funding value is rejected.
@@ -6298,7 +6723,13 @@ mod tests {
                 )
                 .expect("CET builds");
                 assert_eq!(tx.output[0].value.to_sat(), payout.user_sats);
-                assert_eq!(tx.output[1].value.to_sat(), payout.hp_sats);
+                if step == 0 {
+                    // Floor: no zero-value HP output (audit C1/P0-1);
+                    // with fee 0 the single output is the whole 2C.
+                    assert_eq!(tx.output.len(), 1);
+                } else {
+                    assert_eq!(tx.output[1].value.to_sat(), payout.hp_sats);
+                }
                 let out_sum: u64 = tx.output.iter().map(|o| o.value.to_sat()).sum();
                 assert_eq!(out_sum, terms.total_sats(), "step {step}");
             }
@@ -7725,10 +8156,16 @@ mod tests {
             points.sort();
             points.dedup();
             assert_eq!(points.len(), crate::cet::CET_COUNT);
-            // Fee is capped at the HP share: the floor CET (HP 0)
-            // carries no fee, the +10% CET carries the full 1,000.
+            // The floor CET (HP 0) carries the full agreed fee out
+            // of the user's 2C as a single output (audit C1/P0-1);
+            // the +10% CET carries it out of the HP share.
             assert_eq!(presigned[0].payout.hp_sats, 0);
-            assert_eq!(presigned[0].fee_sats, 0);
+            assert_eq!(presigned[0].fee_sats, 1_000);
+            assert_eq!(presigned[0].tx.output.len(), 1);
+            assert_eq!(
+                presigned[0].tx.output[0].value.to_sat(),
+                terms.total_sats() - 1_000
+            );
             assert_eq!(presigned[120].fee_sats, 1_000);
             assert_eq!(
                 presigned[120].tx.output[1].value.to_sat(),
@@ -7763,10 +8200,17 @@ mod tests {
         .expect("both tier grids pre-sign and verify");
         assert_eq!(normal.len(), crate::cet::CET_COUNT);
         assert_eq!(stress.len(), crate::cet::CET_COUNT);
-        // Same payout rows and transactions, different points.
+        // Same payout rows and outputs, different points -- and,
+        // since audit C2/P0-3, different absolute locktimes: the
+        // normal CET is non-final for an hour after the stress CET
+        // can already spend the funding output.
         for step in [0usize, 100, 300] {
             assert_eq!(normal[step].payout, stress[step].payout);
-            assert_eq!(normal[step].tx, stress[step].tx);
+            assert_eq!(normal[step].tx.output, stress[step].tx.output);
+            assert_eq!(
+                normal[step].tx.lock_time.to_consensus_u32(),
+                stress[step].tx.lock_time.to_consensus_u32() + 3_600
+            );
             assert_ne!(normal[step].adaptor_point, stress[step].adaptor_point);
         }
         verify_presigned_oracle_set_cets(
@@ -7799,36 +8243,28 @@ mod tests {
         // secrets are the vector's, which is exactly the point:
         // the completed CET cannot tell the difference.
         let payout = cet_payout(&terms, 100).expect("step 100 exists");
-        let normal_secret = crate::adaptor::oracle_attestation_secret(
-            &secret(3),
-            &secret(4),
-            &terms,
-            &payout,
-        )
-        .expect("normal attestation secret");
-        let stress_secret = crate::adaptor::oracle_attestation_secret(
-            &secret(5),
-            &secret(7),
-            &terms,
-            &payout,
-        )
-        .expect("stress attestation secret");
-        complete_cet(
+        let normal_secret =
+            crate::adaptor::oracle_attestation_secret(&secret(3), &secret(4), &terms, &payout)
+                .expect("normal attestation secret");
+        let stress_secret =
+            crate::adaptor::oracle_attestation_secret(&secret(5), &secret(7), &terms, &payout)
+                .expect("stress attestation secret");
+        complete_oracle_set_cet(
             &normal[100],
+            &set,
+            crate::oracle_set::OracleTier::Normal,
             &terms,
-            &pubkey_of(&secret(3)),
-            &pubkey_of(&secret(4)),
             funding_outpoint(),
             &funding,
             1_000,
             &normal_secret,
         )
         .expect("normal reveal completes the normal CET");
-        complete_cet(
+        complete_oracle_set_cet(
             &stress[100],
+            &set,
+            crate::oracle_set::OracleTier::Stress,
             &terms,
-            &pubkey_of(&secret(5)),
-            &pubkey_of(&secret(7)),
             funding_outpoint(),
             &funding,
             1_000,
@@ -7836,11 +8272,11 @@ mod tests {
         )
         .expect("stress reveal completes the stress CET");
         assert!(
-            complete_cet(
+            complete_oracle_set_cet(
                 &stress[100],
+                &set,
+                crate::oracle_set::OracleTier::Stress,
                 &terms,
-                &pubkey_of(&secret(5)),
-                &pubkey_of(&secret(7)),
                 funding_outpoint(),
                 &funding,
                 1_000,
@@ -8186,7 +8622,7 @@ mod tests {
     }
 
     #[test]
-    fn complete_cet_refuses_zero_fee_and_dust_floor() {
+    fn complete_cet_refuses_zero_agreed_fee_and_smuggled_floor() {
         let terms = satusd_prototype();
         let funding = funding_for(&terms);
         let presigned = presign_all_cets(
@@ -8202,9 +8638,10 @@ mod tests {
             [0x92; 32],
         )
         .expect("whole grid pre-signs");
-        // Floor step: HP share 0, fee capped to 0 — completion
-        // refuses instead of returning a non-relaying tx, even
-        // with the correct attestation secret for that step.
+        // Floor step: HP share 0, but the CET now carries the
+        // agreed fee as a single output to the user (audit
+        // C1/P0-1) and completes; only a zero agreed fee or a
+        // hand-edited record refuses.
         let floor_secret = crate::adaptor::oracle_attestation_secret(
             &secret(3),
             &secret(4),
@@ -8212,8 +8649,8 @@ mod tests {
             &presigned[0].payout,
         )
         .expect("floor attestation secret exists");
-        assert_eq!(presigned[0].fee_sats, 0);
-        assert!(complete_cet(
+        assert_eq!(presigned[0].fee_sats, 200);
+        let completed = complete_cet(
             &presigned[0],
             &terms,
             &pubkey_of(&secret(3)),
@@ -8223,11 +8660,25 @@ mod tests {
             200,
             &floor_secret,
         )
+        .expect("floor CET completes relayable");
+        assert_eq!(completed.output.len(), 1);
+        assert_eq!(completed.output[0].value.to_sat(), terms.total_sats() - 200);
+        // A zero agreed fee still refuses: no fee, no relay.
+        assert!(complete_cet(
+            &presigned[0],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            0,
+            &floor_secret,
+        )
         .is_err());
-        // Hand-edited fee record cannot smuggle the dust output
-        // past the guard either.
+        // A hand-edited fee record cannot smuggle a different fee
+        // past the gate either.
         let mut smuggled = presigned[0].clone();
-        smuggled.fee_sats = 200;
+        smuggled.fee_sats = 199;
         assert!(complete_cet(
             &smuggled,
             &terms,
@@ -10169,13 +10620,9 @@ mod tests {
 
         let user_partials = user_session.sign(&hp_nonces_rx).expect("user partials");
         let hp_partials = hp_session.sign(&user_nonces_rx).expect("HP partials");
-        let user_partial_bytes = encode_oracle_set_partial_signatures(
-            RollParty::User,
-            &terms,
-            &set,
-            &user_partials,
-        )
-        .expect("encode user partials");
+        let user_partial_bytes =
+            encode_oracle_set_partial_signatures(RollParty::User, &terms, &set, &user_partials)
+                .expect("encode user partials");
         let hp_partial_bytes =
             encode_oracle_set_partial_signatures(RollParty::Hp, &terms, &set, &hp_partials)
                 .expect("encode HP partials");
@@ -10295,22 +10742,22 @@ mod tests {
         let stress_secret =
             crate::adaptor::oracle_attestation_secret(&secret(5), &secret(7), &terms, &payout)
                 .expect("stress attestation secret");
-        complete_cet(
+        complete_oracle_set_cet(
             &loaded.normal[100],
+            &set,
+            crate::oracle_set::OracleTier::Normal,
             &terms,
-            &pubkey_of(&secret(3)),
-            &pubkey_of(&secret(4)),
             funding_outpoint(),
             &funding,
             1_000,
             &normal_secret,
         )
         .expect("normal reveal completes the normal CET");
-        complete_cet(
+        complete_oracle_set_cet(
             &loaded.stress[100],
+            &set,
+            crate::oracle_set::OracleTier::Stress,
             &terms,
-            &pubkey_of(&secret(5)),
-            &pubkey_of(&secret(7)),
             funding_outpoint(),
             &funding,
             1_000,
@@ -10318,11 +10765,11 @@ mod tests {
         )
         .expect("stress reveal completes the stress CET");
         assert!(
-            complete_cet(
+            complete_oracle_set_cet(
                 &loaded.stress[100],
+                &set,
+                crate::oracle_set::OracleTier::Stress,
                 &terms,
-                &pubkey_of(&secret(5)),
-                &pubkey_of(&secret(7)),
                 funding_outpoint(),
                 &funding,
                 1_000,
@@ -10332,11 +10779,11 @@ mod tests {
             "normal reveal completes no stress CET"
         );
         assert!(
-            complete_cet(
+            complete_oracle_set_cet(
                 &loaded.normal[100],
+                &set,
+                crate::oracle_set::OracleTier::Normal,
                 &terms,
-                &pubkey_of(&secret(3)),
-                &pubkey_of(&secret(4)),
                 funding_outpoint(),
                 &funding,
                 1_000,
@@ -10493,16 +10940,11 @@ mod tests {
         let set = crate::oracle_set::tests::vector_set();
         let (normal, stress, _refund, refund_sig, _f, user_nonces, _hn, user_partials, _hp) =
             oracle_set_two_party(&terms, &set);
-        let nonce_bytes =
-            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &user_nonces)
-                .expect("encode nonces");
-        let partial_bytes = encode_oracle_set_partial_signatures(
-            RollParty::User,
-            &terms,
-            &set,
-            &user_partials,
-        )
-        .expect("encode partials");
+        let nonce_bytes = encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &user_nonces)
+            .expect("encode nonces");
+        let partial_bytes =
+            encode_oracle_set_partial_signatures(RollParty::User, &terms, &set, &user_partials)
+                .expect("encode partials");
         let stored = encode_oracle_set_presigned_setup(
             &terms,
             &set,
@@ -10517,10 +10959,13 @@ mod tests {
         )
         .expect("encode pre-signed setup");
         assert!(decode_oracle_set_pubnonces(&nonce_bytes, RollParty::User, &terms, &set).is_ok());
-        assert!(
-            decode_oracle_set_partial_signatures(&partial_bytes, RollParty::User, &terms, &set)
-                .is_ok()
-        );
+        assert!(decode_oracle_set_partial_signatures(
+            &partial_bytes,
+            RollParty::User,
+            &terms,
+            &set
+        )
+        .is_ok());
         assert!(decode_oracle_set_presigned_setup(&stored, &terms, &set).is_ok());
 
         // Wrong role.
@@ -10592,13 +11037,10 @@ mod tests {
         let mut bad_scalar = partial_bytes.clone();
         let stress_partial0 = 70 + crate::cet::CET_COUNT * 32;
         bad_scalar[stress_partial0..stress_partial0 + 32].copy_from_slice(&[0xff; 32]);
-        assert!(decode_oracle_set_partial_signatures(
-            &bad_scalar,
-            RollParty::User,
-            &terms,
-            &set
-        )
-        .is_err());
+        assert!(
+            decode_oracle_set_partial_signatures(&bad_scalar, RollParty::User, &terms, &set)
+                .is_err()
+        );
         // Swapped grids in storage, swapped tier keys in the
         // header, one corrupted adaptor-signature byte, and a
         // tampered CET fee in the header.
@@ -10627,9 +11069,7 @@ mod tests {
         // Encoding refuses what decoding would.
         let mut truncated = user_nonces.clone();
         truncated.stress.pop();
-        assert!(
-            encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &truncated).is_err()
-        );
+        assert!(encode_oracle_set_pubnonces(RollParty::User, &terms, &set, &truncated).is_err());
         let mut repeat_encode = user_nonces.clone();
         repeat_encode.stress[0] = repeat_encode.normal[0];
         assert!(
@@ -10659,13 +11099,10 @@ mod tests {
             &phase1_refund_sig,
         )
         .expect("encode Phase 1 setup");
-        assert!(decode_oracle_set_pubnonces(
-            &phase1_nonce_bytes,
-            RollParty::User,
-            &terms,
-            &set
-        )
-        .is_err());
+        assert!(
+            decode_oracle_set_pubnonces(&phase1_nonce_bytes, RollParty::User, &terms, &set)
+                .is_err()
+        );
         assert!(decode_oracle_set_partial_signatures(
             &phase1_partial_bytes,
             RollParty::User,
@@ -10675,9 +11112,7 @@ mod tests {
         .is_err());
         assert!(decode_oracle_set_presigned_setup(&phase1_stored, &terms, &set).is_err());
         assert!(decode_vault_pubnonces(&nonce_bytes, RollParty::User, &terms).is_err());
-        assert!(
-            decode_vault_partial_signatures(&partial_bytes, RollParty::User, &terms).is_err()
-        );
+        assert!(decode_vault_partial_signatures(&partial_bytes, RollParty::User, &terms).is_err());
         assert!(decode_presigned_setup(&stored, &terms).is_err());
     }
 
@@ -12671,5 +13106,228 @@ mod tests {
         // Honest terms still build at the same entry points.
         refund_tx(&honest, funding_outpoint(), &funding, locktime, 100, 100)
             .expect("honest refund builds");
+    }
+
+    #[test]
+    fn floor_cet_is_single_output_relayable_and_completes() {
+        // Adversarial-audit C1/P0-1 regression: step 0 (-50%) used to
+        // carry fee 0 and a zero-value HP output, so complete_cet
+        // refused it and no relayable settlement existed exactly at
+        // the peg's worst case. It must now be a single-output CET
+        // paying the user 2C - agreed fee, and every grid CET must
+        // relay (fee > 0, no dust output, exact conservation).
+        let terms = satusd_prototype();
+        let funding = funding_for(&terms);
+        let presigned = presign_all_cets(
+            &secret(1),
+            &secret(2),
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x91; 32],
+            [0x92; 32],
+        )
+        .expect("whole grid pre-signs");
+        for cet in &presigned {
+            assert!(cet.fee_sats > 0, "step {} fee", cet.payout.step);
+            assert!(
+                cet.tx
+                    .output
+                    .iter()
+                    .all(|o| o.value.to_sat() >= P2TR_DUST_SATS),
+                "step {} has a dust output",
+                cet.payout.step
+            );
+            assert_eq!(
+                cet.tx.output.iter().map(|o| o.value.to_sat()).sum::<u64>() + cet.fee_sats,
+                terms.total_sats(),
+                "step {} conservation",
+                cet.payout.step
+            );
+        }
+        assert_eq!(presigned[0].payout.hp_sats, 0);
+        assert_eq!(presigned[0].fee_sats, 200);
+        assert_eq!(presigned[0].tx.output.len(), 1);
+        assert_eq!(
+            presigned[0].tx.output[0].value.to_sat(),
+            terms.total_sats() - 200
+        );
+        assert_eq!(
+            presigned[0].tx.output[0].script_pubkey,
+            payout_script_pubkey(&terms.user_pubkey).expect("user script")
+        );
+        // Steps whose HP share covers fee + dust still pay the user
+        // the exact grid row (the peg is untouched there).
+        assert_eq!(
+            presigned[120].tx.output[0].value.to_sat(),
+            presigned[120].payout.user_sats
+        );
+        let revealed = crate::adaptor::oracle_attestation_secret(
+            &secret(3),
+            &secret(4),
+            &terms,
+            &presigned[0].payout,
+        )
+        .expect("floor attestation exists");
+        let completed = complete_cet(
+            &presigned[0],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .expect("floor CET completes");
+        assert_eq!(completed.output.len(), 1);
+        assert_eq!(completed.input[0].witness[0].len(), 64);
+        verify_completed_cet(&completed, &terms, 0, funding_outpoint(), &funding, 200)
+            .expect("received floor CET verifies");
+        // Dust boundary, synthetic rows over the same funding value:
+        // HP 400 with fee 200 would leave a 200-sat dust output, so
+        // the HP output is omitted and its whole share is the fee
+        // (user exact); HP 100 cannot cover the fee, so the user
+        // pays only the 100-sat shortfall; HP 530 leaves exactly
+        // the 330-sat dust threshold and keeps two outputs.
+        let row = |hp: u64| CetPayout {
+            step: 0,
+            price_bps: 5_000,
+            price_cents: 1,
+            user_sats: terms.total_sats() - hp,
+            hp_sats: hp,
+        };
+        let tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &row(400),
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("hp 400 builds");
+        assert_eq!(tx.output.len(), 1);
+        assert_eq!(tx.output[0].value.to_sat(), terms.total_sats() - 400);
+        let tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &row(100),
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("hp 100 builds");
+        assert_eq!(tx.output.len(), 1);
+        assert_eq!(tx.output[0].value.to_sat(), terms.total_sats() - 200);
+        let tx = cet_tx(
+            funding_outpoint(),
+            &funding,
+            &row(530),
+            &terms.user_pubkey,
+            &terms.hp_pubkey,
+            200,
+        )
+        .expect("hp 530 builds");
+        assert_eq!(tx.output.len(), 2);
+        assert_eq!(tx.output[1].value.to_sat(), 330);
+    }
+
+    #[test]
+    fn tier_cets_carry_asymmetric_absolute_locktimes() {
+        // Audit C2/P0-3 regression. A relative CSV 6 on the funding
+        // output would delay nothing: the vault lives 604,800 s
+        // (~1,008 blocks) between funding and maturity, so the CSV
+        // is satisfied ~1,002 blocks before settlement. The grids
+        // therefore carry absolute locktimes: stress at maturity,
+        // normal an hour later, both with the locktime-enabling
+        // sequence, committed by the BIP-341 sighash.
+        let terms = satusd_prototype();
+        assert_eq!(terms.maturity - terms.created_at, 604_800);
+        assert!(604_800 / 600 > 100 * 6, "CSV 6 from funding is theatre");
+        let set = crate::oracle_set::tests::vector_set();
+        let funding = funding_for(&terms);
+        let (normal, stress) = presign_oracle_set_cets(
+            &secret(1),
+            &secret(2),
+            &set,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            [0x71; 32],
+            [0x72; 32],
+        )
+        .expect("tier grids pre-sign");
+        for cet in &stress {
+            assert_eq!(cet.tx.lock_time.to_consensus_u32(), terms.maturity as u32);
+            assert_eq!(cet.tx.input[0].sequence, Sequence(0xFFFF_FFFE));
+        }
+        for cet in &normal {
+            assert_eq!(
+                cet.tx.lock_time.to_consensus_u32(),
+                (terms.maturity + crate::oracle_set::NORMAL_CET_DELAY_SECONDS) as u32
+            );
+            assert_eq!(cet.tx.input[0].sequence, Sequence(0xFFFF_FFFE));
+        }
+        // The floor is relayable in both tiers too.
+        assert_eq!(stress[0].tx.output.len(), 1);
+        assert_eq!(normal[0].tx.output.len(), 1);
+        // Phase 1 completion (locktime 0) refuses a tier CET, and a
+        // normal CET presented as stress is refused by the rebuilt
+        // transaction, even with a valid reveal for its own tier.
+        let payout = cet_payout(&terms, 100).expect("step 100");
+        let revealed =
+            crate::adaptor::oracle_attestation_secret(&secret(3), &secret(4), &terms, &payout)
+                .expect("normal reveal");
+        assert!(complete_cet(
+            &normal[100],
+            &terms,
+            &pubkey_of(&secret(3)),
+            &pubkey_of(&secret(4)),
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed
+        )
+        .is_err());
+        assert!(complete_oracle_set_cet(
+            &normal[100],
+            &set,
+            crate::oracle_set::OracleTier::Stress,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed
+        )
+        .is_err());
+        let done = complete_oracle_set_cet(
+            &normal[100],
+            &set,
+            crate::oracle_set::OracleTier::Normal,
+            &terms,
+            funding_outpoint(),
+            &funding,
+            200,
+            &revealed,
+        )
+        .expect("normal CET completes in its tier");
+        verify_completed_oracle_set_cet(
+            &done,
+            &set,
+            crate::oracle_set::OracleTier::Normal,
+            &terms,
+            100,
+            funding_outpoint(),
+            &funding,
+            200,
+        )
+        .expect("received tier CET verifies");
+        // A refund inside the stress window is refused at setup.
+        assert!(check_tier_refund_window(&terms, (terms.maturity + 60) as u32).is_err());
+        assert!(check_tier_refund_window(&terms, (terms.maturity + 86_400) as u32).is_ok());
     }
 }

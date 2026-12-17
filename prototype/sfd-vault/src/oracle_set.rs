@@ -14,15 +14,55 @@
 //! MuSig2 nonce-seed domain separation that pre-signing two grids
 //! requires (see `OracleSet::tier_seed`).
 //!
-//! Honest limits, unchanged from the Python module: the announcement
-//! is unsigned (the parties pin both tier keys and both event
-//! nonces in the vault terms under `oracle_set_id` before funding),
-//! and the stress tier is a booking rule, not an L1 lock -- the
-//! normal grid stays spendable by any five colluding oracles even
-//! during a breaker. Nothing here proves a threshold was met; that
-//! proof is the attestation share aggregation in
-//! `threshold_dlc.py`, and the completed CET is indistinguishable
-//! from a Phase 1 completion on chain.
+//! L1 tier enforcement (adversarial audit 2026-12-17 C2/P0-3 and
+//! SOL-08, with divergences recorded): tier CETs carry asymmetric
+//! ABSOLUTE locktimes (`tier_cet_locktime`) -- stress CETs are final
+//! at maturity, normal CETs only at maturity +
+//! `NORMAL_CET_DELAY_SECONDS` (3,600 s, the audit's six blocks in
+//! expectation). During that window a 5-of-7 normal CET is not
+//! merely unconfirmed, it is non-final: it cannot enter a mempool
+//! or a block at all, while a 6-of-7 stress CET can spend the
+//! funding output. Neither tier can settle before maturity either
+//! (the old locktime-0 grids let a colluding quorum reveal early
+//! and settle at a fabricated price at any time).
+//!
+//! Why not the audit's relative CSV, or SOL-08's tapscript tree as
+//! written? A CSV on the funding output counts from funding
+//! confirmation; a vault lives about 7 days (~1,008 blocks), so
+//! CSV 6 is already satisfied roughly 1,002 blocks before
+//! settlement and delays nothing -- security theatre, rejected.
+//! SOL-08's leaf B has the same flaw on the funding UTXO, and its
+//! intermediate-commit variant spends the funding output with the
+//! commit, after which the stress CET (which spends that same
+//! output) is invalid: leaf A cannot "spend the UTXO immediately"
+//! unless the intermediate output itself carries a stress clawback
+//! path, which the proposal does not specify. A correct clawback
+//! is a real redesign: pre-signing it adaptor-style needs one
+//! transaction per (normal step, stress step) pair -- 301 x 301 =
+//! 90,601 adaptor signatures per vault, because the intermediate
+//! outpoint depends on the normal step and the split on the stress
+//! step -- or an interactive threshold signature over the clawback
+//! at settlement time plus a watchtower that posts it inside the
+//! CSV window. That is specified here as the post-v1.0 upgrade
+//! path, not faked now.
+//!
+//! Honest limits of what IS implemented: this is a priority window,
+//! not absolute 6-of-7 enforcement. Bitcoin script cannot condition
+//! validity on a circuit-breaker state, so any pre-signed normal
+//! CET that is ever valid can be broadcast by five colluding
+//! oracles after the window if no stress CET confirmed inside it
+//! (no sixth oracle, fee congestion, nobody broadcasting). The
+//! window must exceed stress attestation plus confirmation time;
+//! 3,600 s is about six blocks in expectation (probability of no
+//! block in an hour is e^-6, about 0.25%, before fee effects), and
+//! timestamp locktimes are judged against median-time-past, which
+//! miners can push within consensus bounds, so the wall-clock
+//! window can shrink. Normal settlement is also delayed by the
+//! window in calm markets -- the price of the priority. The
+//! announcement is still unsigned (parties pin both tier keys and
+//! nonces under `oracle_set_id` before funding), and nothing here
+//! proves a threshold was met; that proof is the attestation share
+//! aggregation in `threshold_dlc.py`.
 //!
 //! Signet only. No mainnet transaction, no real BTC, no token.
 
@@ -35,6 +75,31 @@ use crate::terms::{Currency, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 
 /// Oracle operators in the Phase 2 set (whitepaper sections 5/9).
 pub const ORACLE_PARTICIPANTS: u32 = 7;
+
+/// How long after maturity a normal-tier (5-of-7) CET stays
+/// non-final while a stress-tier (6-of-7) CET can already spend
+/// the funding output: 3,600 seconds, the audit's six blocks in
+/// expectation. See the module docs for why this is an absolute
+/// locktime and not a relative CSV, and for its honest limits.
+pub const NORMAL_CET_DELAY_SECONDS: u64 = 3_600;
+
+/// The absolute `nLockTime` of one tier's CETs: maturity for the
+/// stress tier, maturity + `NORMAL_CET_DELAY_SECONDS` for the
+/// normal tier. Refuses a maturity that is not a Unix-timestamp
+/// locktime (>= 500,000,000, as in `crate::tx::refund_tx`) or that
+/// would overflow the u32 locktime field.
+pub fn tier_cet_locktime(tier: OracleTier, maturity: u64) -> Result<u32, &'static str> {
+    if maturity < 500_000_000 {
+        return Err("maturity is not a Unix timestamp locktime");
+    }
+    let locktime = match tier {
+        OracleTier::Stress => maturity,
+        OracleTier::Normal => maturity
+            .checked_add(NORMAL_CET_DELAY_SECONDS)
+            .ok_or("normal CET locktime overflows")?,
+    };
+    u32::try_from(locktime).map_err(|_| "tier CET locktime does not fit nLockTime")
+}
 
 /// One threshold tier of the Phase 2 oracle set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

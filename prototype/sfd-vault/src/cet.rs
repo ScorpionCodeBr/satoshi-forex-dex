@@ -15,6 +15,11 @@
 //! a hand-edited collateral or vault id is refused before it can
 //! reach a payout row that money follows.
 //!
+//! A payout row is economics, not a transaction: at the floor the
+//! HP row is 0, and `crate::tx::cet_effective_fee_sats` turns that
+//! row into a relayable single-output CET (audit 2026-12-17
+//! C1/P0-1) without changing any row here.
+//!
 //! Adaptor signatures keyed to the oracle key live in
 //! `crate::adaptor`: both parties adaptor-sign each CET under the
 //! MuSig2 aggregate key, encrypted under the oracle adaptor point
