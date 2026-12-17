@@ -1,0 +1,88 @@
+# Changelog
+
+[Português](CHANGELOG.pt-BR.md)
+
+**Current design version: 0.2.0 (2026-12-17).**
+
+> **Honest label, every version:** this is the design, motor and
+> simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
+> — adoption zero, no live liquidity, real stability/peg unproven,
+> no token, no mainnet deployment, no independent audit, no real
+> funds. Mainnet only on the owner's new express decision. Test
+> networks (regtest/Signet) and labelled emulation only.
+
+## Versioning rule (from 0.2.0)
+
+Successive versions, never a different design under the same
+version: **major** for a breaking design change (v1.0.0 only when
+every slice of `V1_RULER.md` is closed through its gates —
+adversarial pass, hidden rigorous clients, from-zero acceptance,
+closing council; a false 100% is prohibited), **minor** for a
+closed slice or a decided design change, **patch** for fixes and
+documentation that change no design. Each bump gets a dated entry
+here, in English and Portuguese in the same commit, grounded in the
+commits it covers. The manifesto keeps its own dated version (0.1,
+2026-12-07) because its text has not changed; archived snapshots
+(`spec/archived_snapshots.toml`) keep the version they were written
+under, because history is not edited in place.
+
+## 0.2.0 — 2026-12-17
+
+Why a minor bump, plainly: the design changed greatly under "v0.1"
+and nobody bumped it. This entry does not invent backdated versions
+for the days in between; it records, from `git log`, what actually
+changed, and starts the discipline above. State at this version:
+18/37 v1.0 slices closed (49%) beside 40.8% of the full Phases 0-5
+vision (`V1_RULER.md`, `eb9f9a0`) — a version bump is bookkeeping,
+not progress.
+
+- **2026-12-17 — closed ruler, audit remediation, Tier-1 decision.**
+  Adversarial audit published in full, 34 findings (`d657a92`), and
+  remediated/integrated (`fd2b258`): single source of truth
+  `spec/params.json`, docs-sync checker, relayable floor CET,
+  derived supply, capped kinked funding and 1.5x class decided,
+  BTC subordinated tranche rejected with numbers (DECISIONS 21-22).
+  SOL-09 decided (`998df87`, DECISIONS 23): Tier-1 bilateral,
+  non-fungible; fungible Tier-2 SATX a post-v1.0 limit with gates.
+  Closed v1.0 ruler (`bf43ec0`); showcase README with reproducible
+  phase weights (`c5d7d5f`); fund-gated mint cap wired and
+  supply-shrink priced (`78986da`, DECISIONS 24-25); actual DKG
+  5-of-7/6-of-7 shares completed both tier CETs on regtest
+  (`6d72560`); v2 price round signed by actual threshold shares,
+  producer side (`ec791b0`); integration `eb9f9a0`.
+- **2026-12-16 — pool and claims economics decided and implemented
+  in emulation.** Pool parameters revised (A = 25, 50 bps
+  vol-scaled, 80/20/0; `715a83d`), genesis reserves 50/50
+  (`9208f08`), breaker swap pause (`bdde814`), 1 bp protocol roll
+  fee (`0c3fe65`), insurance/LP claim payouts, in-kind crediting and
+  draw, re-centring cadence (`294c426`), in-kind counts zero
+  (`ca3a781`), LP attribution (`50c0aab`), cap ladder wired opt-in
+  (`519481e`), forwards composed (`8c5fa90`). DECISIONS 5, 8-19.
+- **2026-12-15 — Signet settlement and the emulated engine.** USD
+  and EUR vaults funded and settled on Signet, both CETs confirmed
+  in block 335268 (dated on-chain record; WP6 top-up confirmed in
+  block 335277, `4bbfa8f`). Threshold oracle: FROST DKG/signing
+  (`a597710`), per-tier CET grids, transport (`2cdf138`). Emulated
+  mint/redeem engine (`b1287c7`), hybrid AMM (`4f88055`), bound AMM
+  rate, auto-roll keeper (`d68510d`).
+- **2026-12-13 to 2026-12-14 — L1 prototype hardened.** Phase 1
+  prototype batch (`1f5154f`), funding PSBT, timelocked refund,
+  whole 301-CET grid pre-signed, secret-free verifiers, regtest
+  consensus rehearsal (wrong step rejected, refund, both roll
+  shapes), strict parsing at every boundary, chain view and
+  broadcast preflight.
+- **2026-12-08 to 2026-12-10 — currency designs.** SATBRL, SATJPY,
+  SATGBP, SATCHF, SATAUD, SATCAD, SATNZD, SATSEK, SATNOK, SATMXN
+  fixing/cost designs (v1.0 later scoped to USD/EUR/BRL; the rest is
+  full-vision material), Phase 1 Signet plan, Schnorr
+  adaptor-signature prototype (`7fa8e9e`), adversarial review of
+  design v0.1 (archived snapshot, 2026-12-09).
+
+## 0.1 — 2026-12-07
+
+First design (`85df9f5`): manifesto, whitepaper, simulation;
+AMM shoot-out and hybrid AMM decision the same day (`aeb1690`).
+Design only — no prototype, no test-network vault, no engine.
+Everything after this date shipped, wrongly, still calling itself
+v0.1; 0.2.0 above is the correction, not a claim that the work in
+between was one release.

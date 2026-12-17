@@ -1,4 +1,4 @@
-# Satoshi Forex DEX — Architecture (v0.1)
+# Satoshi Forex DEX — Architecture (v0.2.0)
 
 Design only. No code is deployed, no mainnet, no audit yet.
 
@@ -178,8 +178,11 @@ Decided (DECISIONS.md §§1–20; parameter index `spec/params.json`):
   partial enforcement (§§11, 14–15); insurance claim/draw/haircut
   rules (§§12–13, 16–19).
 
-Still open (not decided here or in DECISIONS.md): deployment/audit/
-launch, L1 enforcement of the stress tier, keeper/operator bond (no
-bond parameter exists), and any HP-economics redesign (dynamic
-funding, omnibus pool, insurance tranche) — council decisions with
-simulation evidence, not adopted in these documents.
+Still open: only the short list in `DECISIONS_PENDING.md` (internal
+council decisions with numbers, each with its trigger). The
+HP-economics redesigns once listed here were decided in
+DECISIONS.md sections 21-23 (capped funding, no BTC tranche,
+Tier-1 bilateral with fungible Tier 2 a post-v1.0 limit);
+deployment/audit/launch and absolute L1 enforcement of the stress
+tier are honest post-v1.0 limits in `V1_RULER.md`, not open
+decisions waiting on anyone.
