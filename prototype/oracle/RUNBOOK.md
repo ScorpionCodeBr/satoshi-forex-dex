@@ -28,11 +28,11 @@ python3 attest.py attest
 ```
 
 Fetches, in order: 90 minutes of BTC/USD 1-minute candles
-(Coinbase/Kraken/Bitstamp) → per-minute medians → latest fully
-covered 1-hour TWAP window; BTC/USD spot (Binance attempted,
+(venue B/venue C/venue D) → per-minute medians → latest fully
+covered 1-hour TWAP window; BTC/USD spot (venue A attempted,
 region-blocked HTTP 451 in this environment — logged, not fatal);
-BTC/EUR spot (Coinbase/Kraken/Bitstamp); EUR/USD (ECB daily XML +
-Kraken + Bitstamp). On success writes
+BTC/EUR spot (venue B/venue C/venue D); EUR/USD (ECB daily XML +
+venue C + venue D). On success writes
 `runs/attestation-<UTC stamp>.json` and self-verifies. On a halt
 condition (missing ECB leg, too few sources, discard fallback, cross
 divergence over 50 bps, no full TWAP window) it writes
@@ -53,13 +53,13 @@ two legs.
 
 ## 4. First live round — 2026-12-11 12:08 UTC
 
-- BTC/USD spot: Coinbase 46,855.865 / Kraken 46,865.0 /
-  Bitstamp 46,852.67; Binance HTTP 451 (region block, as with the
+- BTC/USD spot: venue B 46,855.865 / venue C 46,865.0 /
+  venue D 46,852.67; venue A HTTP 451 (region block, as with the
   simulator's futures funding and the SATD oracle).
 - BTC/USD 1-hour TWAP: **US$ 46,874.73**, 61 minute medians.
 - EUR/USD: ECB 1.0855 (reference date 2026-12-10 — the 11 Dec rate
-  was not yet published at 12:08 UTC) / Kraken 1.08230 /
-  Bitstamp 1.08228 → attested **1.082300**. The ECB leg sat 0.30%
+  was not yet published at 12:08 UTC) / venue C 1.08230 /
+  venue D 1.08228 → attested **1.082300**. The ECB leg sat 0.30%
   from the median: inside the 0.5% discard rule, so kept — the daily
   reference lagging live feeds by ~30 bps is normal, and exactly
   what the median is for.
@@ -74,7 +74,7 @@ two legs.
 
 ## 5. Failure modes met
 
-- Binance spot: HTTP 451 from this environment (region block).
+- venue A spot: HTTP 451 from this environment (region block).
   Expected; 3-of-4 rule covers it. Do not route around the block.
 - ECB rate for "today" missing before ~16:00 CET: normal; the round
   records `ecb_reference_date` so a stale anchor is visible, and the

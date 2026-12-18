@@ -550,15 +550,49 @@
 import hashlib
 import http.client
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 
-ENDPOINTS = (
+_DEFAULT_ENDPOINTS = (
     ("blockstream.info", "https://blockstream.info/signet/api"),
     ("mempool.space", "https://mempool.space/signet/api"),
     ("rbitcoin.space", "https://rbitcoin.space/signet/api"),
 )
+
+
+def _configured_endpoints():
+    """Explorer endpoints, overridable without editing code.
+
+    SFD_CHAINVIEW_ENDPOINTS="label=https://host/api,label2=..."
+    replaces the whole set (an operator running their own
+    explorers, or a mirror, names them here). A malformed value
+    refuses loudly rather than silently reading the defaults:
+    quietly corroborating against hosts the operator did not
+    choose is exactly what this module exists to prevent. The
+    defaults stay the real public Signet explorers on purpose
+    (the documented WP6 roll reads them; a placeholder default
+    would break it) -- declared residue in
+    docs/c7-sweeps-and-closings-2026-12-17.md.
+    """
+    raw = os.environ.get("SFD_CHAINVIEW_ENDPOINTS")
+    if not raw:
+        return _DEFAULT_ENDPOINTS
+    endpoints = []
+    for part in raw.split(","):
+        label, sep, url = part.partition("=")
+        if not sep or not label.strip() or not url.strip().startswith("https://"):
+            raise ValueError(
+                "SFD_CHAINVIEW_ENDPOINTS entries must be "
+                f"label=https://... , got {part!r}")
+        endpoints.append((label.strip(), url.strip().rstrip("/")))
+    if len({label for label, _ in endpoints}) != len(endpoints):
+        raise ValueError("SFD_CHAINVIEW_ENDPOINTS labels must be distinct")
+    return tuple(endpoints)
+
+
+ENDPOINTS = _configured_endpoints()
 
 # Corroboration quorum: at least this many independent endpoints
 # must answer validly (and agree, where agreement is judged) before

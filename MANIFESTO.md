@@ -115,9 +115,9 @@ Three facts converged:
   in three years (US$ 7.5 trillion in 2022 → US$ 9.6 trillion in 2025),
   emerging-market currencies hit a record 29% share — and retail spreads
   and weekend closures did not improve at all.
-- **The alternatives are permissioned.** Circle's StableFX (2026) puts
+- **The alternatives are permissioned.** A fiat-stablecoin issuer's FX platform (2026) puts
   FX on-chain, but for approved institutions, on a company chain, with
-  fiat-reserve stablecoins that an issuer can freeze. Synthetix proved
+  fiat-reserve stablecoins that an issuer can freeze. A synthetic-asset protocol proved
   on-chain forex works, but on volatile crypto collateral with a debt
   pool. Neither is bitcoin-backed, permissionless, and self-custodied
   at once. That gap is the project.

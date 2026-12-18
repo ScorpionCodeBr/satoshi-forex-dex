@@ -1,0 +1,13 @@
+# Pinned 2026-12-17 (C7 closing sweep). This is the toolchain the
+# reference environment actually runs and the one every recorded
+# Rust result in this repository was measured with:
+#   rustc 1.100.1 (20ddd0171 2026-11-25)
+#   cargo 1.100.1 (3acc79c0c 2026-11-05)
+# (prototype/WP1_ENVIRONMENT.md records the same 1.100.1 install.)
+# The crate is edition 2021 with a committed Cargo.lock; the pin
+# exists so a future stable cannot silently change what "the Rust
+# suite passes" means. Bumping it is a deliberate commit that
+# re-runs the full release suite, never an accident of the calendar.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

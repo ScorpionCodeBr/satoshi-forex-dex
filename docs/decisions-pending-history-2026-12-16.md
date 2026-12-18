@@ -60,7 +60,7 @@ otherwise, DECISIONS.md section 7 is the record.
 
 - **Hybrid AMM** (WHITEPAPER.md section 4.5): oracle-re-centred
   concentrated liquidity (CL) as the primary execution path,
-  a Curve-style stableswap pool as fallback for trades larger
+  a stableswap-style stableswap pool as fallback for trades larger
   than the CL range, and the mint/redeem path as the final
   backstop.
 - **Swap fee 5 bp** (0.05%, WHITEPAPER.md section 4.2), taken
@@ -93,10 +93,10 @@ oracle value.
 | 500 | 0.22 | 2.26 | 7.60 | 430,568 | 1,432 | 99.67 | 69,432 |
 | 1000 | 0.11 | 1.13 | 3.81 | 431,274 | 726 | 99.83 | 68,726 |
 
-External reference point: Curve's documentation describes
+External reference point: the stableswap design's documentation describes
 high A (500–10,000) as tight near the peg with a sharp
 drop-off away from it, and low A (10–100) as a gradual
-curve (https://docs.curve.finance/protocol/pool/understanding-stableswap).
+curve (the stableswap design documentation).
 Those pools defend a peg between two tokens meant to be
 worth the same; this pool prices an FX rate that genuinely
 moves and re-centres on an oracle, so a stale or wrong
@@ -223,7 +223,7 @@ LP US$ 5,000, insurance US$ 3,000, protocol US$ 2,000;
 50/50/0 gives LP US$ 5,000, insurance US$ 5,000,
 protocol US$ 0.
 
-External reference point: Curve's Stableswap-NG pools
+External reference point: the stableswap design's Stableswap-NG pools
 hardcode an admin share of 50% of trading fees. The
 closest option here in LP take is 50/50/0, but the
 non-LP half would go to the insurance fund, not to a

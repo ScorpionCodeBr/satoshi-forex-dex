@@ -5,7 +5,7 @@
 # on the simulate.py shoot-out evidence): oracle-re-centred
 # concentrated liquidity (CL) as the primary execution path --
 # cheapest in range, with a hard stop against toxic flow -- a
-# Curve-style stableswap pool as fallback for trades larger
+# stableswap-style stableswap pool as fallback for trades larger
 # than the CL range, and the mint/redeem path (section 4.1,
 # engine.py) as the final backstop. Until now that design was
 # simulation numbers and prose; this module is the emulated
@@ -15,13 +15,13 @@
 # - The oracle rate is an exact rational, rate_num / rate_den
 #   quote cents per base cent (EUR/USD 1.08 is 108/100). It is
 #   the CL range centre and the stableswap peg scaling.
-# - The CL sub-pool is one Uniswap-v3-style position over the
+# - The CL sub-pool is one a concentrated-liquidity AMM design-v3-style position over the
 #   range [centre / (1 + r), centre * (1 + r)] with
 #   r = cl_range_bps / 10000, matching simulate.py
 #   (PA = ORACLE / 1.001, PB = ORACLE * 1.001 at 10 bps). It
 #   fills only up to the range edge -- the hard stop -- and
 #   any remainder routes to the stableswap sub-pool.
-# - The stableswap sub-pool is the Curve invariant over
+# - The stableswap sub-pool is the the stableswap design invariant over
 #   price-scaled balances (base scaled by the oracle rate, as
 #   in simulate.py), solved by Newton iteration in Decimal.
 # - A swap routes CL first, remainder stableswap, and is
@@ -207,7 +207,7 @@
 #   new rate, rounding dust floored into the quote fee balance
 #   so value is never created. Honestly: real re-centring is
 #   LP withdraw/redeposit guarded by fees exceeding the cost
-#   of moving (the Curve CryptoSwap precedent, section 4.5);
+#   of moving (the a crypto-swap precedent, section 4.5);
 #   this emulation rebalances ledger numbers, and the guard
 #   threshold is not decided, so none is invented here.
 #   Keeper bounty (section 14): recentre takes an
@@ -1426,7 +1426,7 @@ class HybridAmm:
         return out
 
     def _ss_get_d(self, xp):
-        # Curve invariant D for two coins, as in simulate.py.
+        # the stableswap design invariant D for two coins, as in simulate.py.
         ann = Decimal(self._amplification * 4)
         total = sum(xp)
         invariant = total

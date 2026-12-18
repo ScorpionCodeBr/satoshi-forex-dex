@@ -8,18 +8,18 @@ replaced by 5-of-7 FROST in Phase 2; the format is threshold-ready.
 
 ## What a round attests
 
-- **BTC/USD** — 1-hour TWAP of per-minute medians over Coinbase,
-  Kraken and Bitstamp candle closes (Binance is attempted for spot
+- **BTC/USD** — 1-hour TWAP of per-minute medians over venue B,
+  venue C and venue D candle closes (venue A is attempted for spot
   and is region-blocked from this environment, HTTP 451; the rule is
   at least 3 of the 4 sources, 1% outlier discard, WHITEPAPER.md §5).
 - **EUR/USD** — median of the ECB daily euro reference rate and two
-  live commercial feeds (Kraken EUR/USD, Bitstamp EUR/USD), 0.5%
+  live commercial feeds (venue C EUR/USD, venue D EUR/USD), 0.5%
   outlier discard (§5 cross rule). The ECB leg must be present; it
   may be discarded as an outlier for a round, and the round records
   that.
 - **BTC/EUR is derived**, never attested directly:
   `BTC/EUR = BTC/USD / EUR/USD` (§3.4 — the cross is arithmetic).
-  The direct BTC/EUR spot median (Coinbase/Kraken/Bitstamp) is the
+  The direct BTC/EUR spot median (venue B/venue C/venue D) is the
   independent cross-check: the spot-implied EUR/USD must agree with
   the attested EUR/USD within 0.5% (50 bps), or the round **halts** —
   no signature is issued and a halt record is written instead
@@ -71,7 +71,7 @@ be a 1-hour TWAP in Phase 1. It is a spot median at round time
 anchored by the ECB reference; only the BTC/USD leg is a 1-hour TWAP.
 A Phase 2 intraday FX TWAP needs a commercial intraday feed — a
 procurement decision, not taken here. Aggregators that republish
-central-bank reference rates (Frankfurter, open.er-api; probed
+central-bank reference rates (an ECB-rate aggregator, another reference-rate aggregator; probed
 2026-12-11, both answered) are deliberately excluded: they are not
 independent of the ECB leg, so counting them would fake diversity.
 
@@ -93,7 +93,7 @@ public key is recorded (RUNBOOK.md).
 
 `runs/attestation-2026-12-11T120831Z.json`: BTC/USD 1-hour TWAP
 US$ 46,874.73 (61 minute medians), EUR/USD 1.082300 (median of ECB
-1.0855 dated 2026-12-10, Kraken 1.08230, Bitstamp 1.08228 — the ECB
+1.0855 dated 2026-12-10, venue C 1.08230, venue D 1.08228 — the ECB
 leg 0.30% from the median, inside the 0.5% rule, kept), derived
 BTC/EUR €43,310.29, spot-implied cross divergence **0.11 bps**,
 self-verify and independent `verify` both clean. See RUNBOOK.md.

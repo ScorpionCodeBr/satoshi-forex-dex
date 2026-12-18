@@ -66,7 +66,7 @@ registro é a seção 7 do DECISIONS.md.
 
 - **AMM híbrida** (WHITEPAPER.md seção 4.5): liquidez
   concentrada (CL) recentrada pelo oráculo como caminho
-  principal de execução, uma pool stableswap estilo Curve
+  principal de execução, uma pool stableswap estilo the stableswap design
   como reserva para trades maiores que a faixa CL, e o
   caminho mint/redeem como última retaguarda.
 - **Taxa de swap de 5 bp** (0.05%, WHITEPAPER.md seção
@@ -102,10 +102,10 @@ oráculo.
 | 500 | 0.22 | 2.26 | 7.60 | 430,568 | 1,432 | 99.67 | 69,432 |
 | 1000 | 0.11 | 1.13 | 3.81 | 431,274 | 726 | 99.83 | 68,726 |
 
-Referência externa: a documentação da Curve descreve A
+Referência externa: a documentação da the stableswap design descreve A
 alto (500–10,000) como justo perto do peg, com queda
 brusca longe dele, e A baixo (10–100) como uma curva
-gradual (https://docs.curve.finance/protocol/pool/understanding-stableswap).
+gradual (the stableswap design documentation).
 Aquelas pools defendem um peg entre dois tokens que devem
 valer o mesmo; esta pool precifica uma taxa de câmbio que
 se move de verdade e recentra num oráculo, então um
@@ -240,7 +240,7 @@ US$ 1,000; 50/30/20 dá LP US$ 5,000, seguro US$ 3,000,
 protocolo US$ 2,000; 50/50/0 dá LP US$ 5,000, seguro
 US$ 5,000, protocolo US$ 0.
 
-Referência externa: as pools Stableswap-NG da Curve
+Referência externa: as pools Stableswap-NG da the stableswap design
 fixam no código uma parte de admin de 50% das taxas de
 negociação. A opção mais próxima aqui no que tira do LP
 é 50/50/0, mas a metade que não é do LP iria para o

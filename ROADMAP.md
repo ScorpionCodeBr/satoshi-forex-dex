@@ -37,7 +37,7 @@
   Taproot-tweaked aggregate key; CET size measured 137 vB unsigned /
   154 vB signed. WP3 oracle service done 2026-12-11
   (`prototype/oracle`, 23 tests): BTC/USD 1-hour TWAP, EUR/USD median
-  of ECB daily reference + Kraken/Bitstamp live feeds, BTC/EUR
+  of ECB daily reference + venue C/venue D live feeds, BTC/EUR
   derived with a 0.5% cross-divergence halt; first live round signed
   and verified (divergence 0.11 bps). WP4 lifecycle driver first slice done 2026-12-11 (`prototype/cli.py` + `lifecycle.py`, 10 tests): mint/status/settle/roll over a hash-chained append-only ledger, dry-run only — no transaction built or broadcast; WP5 funding/settlement still gated on faucet coins. Prototype scale US$ 100 /
   €100, funding need 0.00241111 BTC per wallet, all verified in
@@ -132,20 +132,20 @@
   (`prototype/oracle/btc_brl_feed.py`,
   `attest --with-brl`, 26 new offline tests; fourth
   venue added same day, 33 tests in the file after the
-  OKX swap below): four venues (Mercado Bitcoin v4
-  tickers, Binance market-data ticker/price, OKX v5
+  venue F swap below): four venues (venue E v4
+  tickers, venue A market-data ticker/price, venue F v5
   market ticker -- `code` exactly the string "0",
   exactly one `data` row, `instId` BTC-BRL with
-  `instType` SPOT, `last` decimal string -- and Foxbit
+  `instType` SPOT, `last` decimal string -- and venue G
   REST v3 ticker/24hr -- public endpoint, `data`
   envelope with exactly one `btcbrl` row and nested
-  `last_trade.price` string; NovaDAX considered and
+  `last_trade.price` string; venue I considered and
   rejected, winding down its Brazil exchange
-  operations). Bitso v3 was the third venue until the
+  operations). venue H v3 was the third venue until the
   2026-12-17 live check answered HTTP 400 "Unknown
   OrderBook btc_brl" -- the book no longer exists
   there, leaving only three live venues, exactly the
-  leg minimum with no redundancy -- so OKX, verified
+  leg minimum with no redundancy -- so venue F, verified
   live the same day, replaced it. All four venue
   contracts and PTAX were live-verified 2026-12-17
   (venue prices around R$ 259.5k-260.6k, each in the
@@ -165,7 +165,7 @@
   the minimum, two halt the BRL leg -- the venue and
   PTAX contracts were live-verified once, on
   2026-12-17, which is not a guarantee they stay as
-  verified (the Bitso removal is the proof), and
+  verified (the venue H removal is the proof), and
   counting venue names does not by itself verify
   operator independence. Signet SATBRL vault path prepared
   offline 2026-12-17 (`prototype/wp5.py` +
@@ -663,7 +663,7 @@
   still pending.
 - SATCHF design complete December 2026 (WHITEPAPER.md §3.8, verified
   in `simulate.py`): SNB 11am rates settlement (computed from
-  Bloomberg BFIX), vault math at BTC/CHF 40,660 on the live BTC
+  a commercial FX fix (BFIX)), vault math at BTC/CHF 40,660 on the live BTC
   level (US$ 47,500), cost proof at USD/CHF 0.856 (bank CHF 8,409.48
   vs AMM CHF 8,555.72 — saving +CHF 146.24). The franc is the
   currency that once moved ~30% in a day (15 January 2015 floor
@@ -722,7 +722,7 @@
   AMM kr 98,562.69 — saving +kr 222.69, about US$ 22.58, the
   smallest in the paper). The krone is the first section where the
   bank beats the best fintech route (DNB's 0.28% margin is thinner
-  than Wise's 0.39% fee), and the last of the G10 set: all ten G10
+  than a consumer FX transfer service's 0.39% fee), and the last of the G10 set: all ten G10
   currencies are now designed. Prototype and oracle diversity review
   still pending.
 - SATMXN design complete December 2026 (WHITEPAPER.md §3.14,

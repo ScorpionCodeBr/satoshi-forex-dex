@@ -54,6 +54,7 @@ import datetime
 import hashlib
 import json
 import math
+import os
 import re
 import statistics
 import time
@@ -125,12 +126,33 @@ _URLS = {
     "eur_usd_bitstamp": "https://www.bitstamp.net/api/v2/ticker/eurusd",
     "ecb_daily": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
 }
+# Endpoint configuration (2026-12-17 company-name sweep): every
+# feed URL below is overridable per key through the environment
+# (SFD_ORACLE_URL_<KEY>, key upper-cased; candles use
+# SFD_ORACLE_CANDLE_URL_<VENUE>), so an operator can point the
+# same parsers at mirrors or replacement venues without editing
+# code. The defaults stay the real public endpoints and the
+# signed-round venue labels stay unchanged on purpose: the labels
+# are part of the signed v1 round format (five recorded rounds
+# verify against them; renaming would make that evidence fail
+# verification or require falsifying signed records), and a
+# placeholder default would break the documented live round and
+# the Signet roll tooling. That residue is declared, with counts,
+# in docs/c7-sweeps-and-closings-2026-12-17.md.
+def _env_overrides(defaults, prefix):
+    return {key: os.environ.get(prefix + key.upper(), url)
+            for key, url in defaults.items()}
+
+
 _CANDLE_URLS = {
     "kraken": "https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=1",
     "coinbase": "https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60",
     "bitstamp": "https://www.bitstamp.net/api/v2/ohlc/btcusd/?step=60&limit={limit}",
 }
 
+
+_URLS = _env_overrides(_URLS, "SFD_ORACLE_URL_")
+_CANDLE_URLS = _env_overrides(_CANDLE_URLS, "SFD_ORACLE_CANDLE_URL_")
 
 # The feed read is bounded and pinned to the venue asked: it used
 # to follow redirects and read the body unbounded, so a 30x to
