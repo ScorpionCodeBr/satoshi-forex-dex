@@ -719,6 +719,43 @@ def roll_due(p0_cents, p1_cents, signed_at, maturity):
             or signed_at >= maturity)
 
 
+# The trigger zone as STEPS, per class and grid version:
+# (last down step, first up step). The +-30% trigger is a
+# property of the OBSERVED price (roll_due above), never of a
+# step's representative price, so the zone is the selector's
+# image of the trigger prices -- every step some trigger price
+# names, no step none does (docs/early-v2-edge-council.md).
+# v1's representatives sit exactly on both lines, so the two
+# readings agree there. v2 differs at exactly one edge of four:
+# 2x down, where 0.7x P0 selects step 73 (700,602 ppm, 6.02 bp
+# of P0 inside the line). Excluding it would leave trigger
+# prices in (698,987, 700,000] ppm unnameable or clamped to a
+# +37.7 bp-of-face split past the declared 23.2 bp tolerance;
+# including it keeps one split a price, early and at maturity.
+# The other v2 edges (207 / 124 / 228) are the representative
+# edges too. Consumers that see only a settled row (the roll
+# builders) judge the trigger by this set, never by the bps
+# label, so step 73 is not settled-early-but-unrollable.
+# early_settlement.py carries the same table (the oracle package
+# stays free of the prototype root); a parity test pins them.
+TRIGGER_STEP_EDGES = {
+    ("2x", 1): (40, 160), ("1.5x", 1): (66, 174),
+    ("2x", 2): (73, 207), ("1.5x", 2): (124, 228),
+}
+
+
+def is_trigger_step(step, leverage_class="2x", grid_version=1):
+    """True iff some +-30% trigger price selects this GRID step
+    (tails are not trigger steps here: a tail carries no price
+    to roll at, and its callers refuse it by name first)."""
+    require_leverage_class(leverage_class)
+    require_grid_version(grid_version)
+    if type(step) is not int or not 0 <= step < CET_COUNT:
+        return False
+    down, up = TRIGGER_STEP_EDGES[(leverage_class, grid_version)]
+    return step <= down or step >= up
+
+
 def fee_sats(amount_sats, fee_bps):
     """Floor fee in satoshis; the sub-satoshi remainder stays with
     the user, never rounded up against them."""

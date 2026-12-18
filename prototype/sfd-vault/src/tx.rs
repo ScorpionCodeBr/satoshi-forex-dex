@@ -87,7 +87,6 @@ use crate::adaptor::{
 use crate::cet::CetPayout;
 use crate::terms::{
     Currency, VaultTerms, REFUND_LOCKTIME_MAX_DELAY_SECONDS, REFUND_LOCKTIME_MIN_GRACE_SECONDS,
-    ROLL_TRIGGER_BPS,
 };
 
 /// Error building a CET transaction or its sighash.
@@ -2877,20 +2876,23 @@ pub fn verify_completed_refund_pair(
 /// 1.5x vault silently reopening at 2x would hand the HP back half
 /// its cushion capital inside a transaction both parties signed as
 /// a roll. (Changing class is a fresh mint on fresh terms, outside
-/// this builder.) The +-30% trigger reads the row's `price_bps`
-/// label, which is exact at the trigger steps of both classes
-/// (2x steps 40/160, 1.5x steps 66/174 -- 126/180 and 234/180 are
-/// exactly 0.7 and 1.3), so no rounded 1.5x label can move a step
-/// across the trigger. Grid v2 keeps its version the same way (a
-/// roll is not a grid change either), and its labels separate the
-/// trigger just as cleanly: no pinned step sits within 50 ppm of
-/// 0.7 or 1.3 of P0 (nearest 700,602 / 1,300,720 ppm), so the
-/// rounded label and the exact ppm judge every step alike. The
-/// one visible shift is fail-closed: a 2x v2 price of exactly
-/// 0.7x P0 selects step 73 (7,006 bps label), so this builder
-/// rolls early only from step 72 down (price below the 698,987
-/// ppm midpoint) -- the trigger moves by about 10 bp of price,
-/// never into the band.
+/// this builder.) The +-30% trigger reads the row's STEP
+/// against the trigger set of its class and grid version
+/// (`early_settle::is_trigger_step`, the selector's image of the
+/// trigger prices), never the `price_bps` label. On v1 the two
+/// readings agree step for step (the trigger representatives sit
+/// exactly on both lines). On grid v2 a close at exactly 0.7x P0
+/// settles 2x step 73, labelled 7,006 bps: the label test this
+/// replaces rolled early only from step 72 down, moving the
+/// trigger about 10 bp of price fail-closed and leaving a vault
+/// settled early at the trigger unrollable until maturity. The
+/// step set is the early event's own, so settlement and roll judge
+/// one zone (`docs/early-v2-edge-council.md`); the one declared
+/// cost is that step 73, priced 6.02 bp of P0 inside the line,
+/// rolls early -- honestly it is only ever settled on a close at
+/// or past the line, or at maturity, when a roll is due anyway.
+/// Grid v2 keeps its version the same way the class is kept: a
+/// roll is not a grid change either.
 /// Refuse a roll from a tail outcome, by name. A tail attestation
 /// says only which side of the boundary the price fell on: the
 /// row's `price_cents` is the boundary and its `price_bps` a
@@ -2937,8 +2939,8 @@ fn reopened_terms(
             terms.created_at
         )));
     }
-    let trigger = payout.price_bps <= 10_000 - ROLL_TRIGGER_BPS
-        || payout.price_bps >= 10_000 + ROLL_TRIGGER_BPS;
+    let trigger =
+        crate::early_settle::is_trigger_step(terms.leverage_class, terms.grid_version, payout.step);
     if !trigger && created_at < terms.maturity {
         return Err(TxError::InvalidTransaction(format!(
             "roll at step {} ({} bps of P0) is not due before \
@@ -9269,6 +9271,34 @@ mod tests {
         );
         // And the withdrawal shape refuses backdating too.
         assert!(roll_withdraw_tx(&terms, 160, cet_txid(), 200, 500_000_000, 200,).is_err());
+    }
+
+    #[test]
+    fn grid_v2_trigger_edge_rolls_early_by_step_not_label() {
+        // docs/early-v2-edge-council.md: a close at exactly 0.7x
+        // P0 settles v2 step 73, labelled 7,006 bps. The label
+        // test refused its early roll until maturity; the step
+        // set -- the early event's own zone -- allows 73 and 207
+        // a day after minting and still refuses 74 and 206.
+        let base = crate::terms::tests::satusd_prototype();
+        let terms = VaultTerms::new_with_class_and_grid(
+            base.user_pubkey,
+            base.hp_pubkey,
+            base.currency,
+            base.p0_cents,
+            base.mint_cents,
+            base.created_at,
+            base.leverage_class,
+            crate::terms::GridVersion::V2Geometric,
+        )
+        .unwrap();
+        for (step, early) in [(73, true), (74, false), (206, false), (207, true)] {
+            let row = cet_payout(&terms, step).unwrap();
+            let result = reopened_terms(&terms, &row, terms.created_at + 86_400);
+            assert_eq!(result.is_ok(), early, "step {step}: {result:?}");
+            assert!(reopened_terms(&terms, &row, terms.maturity).is_ok());
+        }
+        assert_eq!(cet_payout(&terms, 73).unwrap().price_bps, 7_006);
     }
 
     #[test]
