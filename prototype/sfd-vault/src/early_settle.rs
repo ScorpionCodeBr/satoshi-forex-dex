@@ -194,7 +194,7 @@ pub fn early_threshold_outcomes(
     Ok(outcomes)
 }
 
-fn check_outcomes(terms: &VaultTerms, outcomes: &[EarlyOutcome]) -> Result<(), TxError> {
+pub(crate) fn check_outcomes(terms: &VaultTerms, outcomes: &[EarlyOutcome]) -> Result<(), TxError> {
     if outcomes.is_empty() {
         return Err(TxError::InvalidTransaction(
             "an empty early plan settles nothing".to_string(),

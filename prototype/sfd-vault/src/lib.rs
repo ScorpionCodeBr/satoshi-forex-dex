@@ -15,6 +15,7 @@ pub mod cet;
 pub mod cohort;
 pub mod cohort_tx;
 pub mod early_settle;
+pub mod early_wire;
 pub mod keys;
 pub mod oracle_set;
 pub mod terms;
@@ -43,6 +44,15 @@ pub use cohort_tx::{
 pub use early_settle::{
     complete_early_cet, early_outcome_message, early_threshold_outcomes, early_trigger_steps,
     presign_early_cets, verify_presigned_early_cets, EarlyOutcome, PresignedEarlyCet,
+};
+pub use early_wire::{
+    aggregate_early_signatures, begin_early_signing, decode_early_partial_signatures,
+    decode_early_presigned, decode_early_pubnonces, early_encoded_len, early_plan_id,
+    encode_early_partial_signatures, encode_early_presigned, encode_early_pubnonces,
+    pad_early_message, unpad_early_message, EarlyPartialSignatures, EarlyPubNonces,
+    EarlySetupParameters, EarlySigningSession, EARLY_ENCODING_MAGIC, EARLY_ENCODING_VERSION,
+    EARLY_KIND_PARTIALS, EARLY_KIND_PRESIGNED, EARLY_KIND_PUBNONCES, EARLY_PADDED_ROWS_1_5X,
+    EARLY_PADDED_ROWS_2X,
 };
 pub use keys::{aggregate_keys, KeyAggError};
 pub use oracle_set::{

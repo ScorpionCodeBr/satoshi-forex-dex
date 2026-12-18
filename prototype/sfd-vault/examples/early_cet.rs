@@ -12,6 +12,11 @@
 //!   early_cet info <step>
 //!   early_cet cet <funding_txid> <vout> <step> <fee> <starts_at>
 //!       <oracle_hex> <nonce_hex> [raw-adapt]   (reveal hex on stdin)
+//!   early_cet generic <funding_txid> <vout> <id> <fee> [raw-adapt]
+//!       (stdin: reveal hex, then one CSV row an outcome --
+//!       id,locktime,price_cents,user_sats,hp_sats,adaptor_hex --
+//!       the cohort checkpoint plan built in Python; the whole plan
+//!       is pre-signed and gated here, never just the spent row)
 
 use std::io::Read;
 use std::str::FromStr;
@@ -22,7 +27,7 @@ use secp256k1::{PublicKey, Secp256k1, SecretKey};
 use sfd_vault::{
     adapt_cet_signature_bytes, aggregate_internal_key, cet_payout, complete_early_cet,
     early_threshold_outcomes, funding_address, funding_txout, presign_early_cets,
-    verify_presigned_early_cets, Currency, VaultTerms,
+    verify_presigned_early_cets, CetPayout, Currency, EarlyOutcome, VaultTerms,
 };
 
 fn secret(byte: u8) -> SecretKey {
@@ -133,6 +138,77 @@ fn main() {
             };
             println!("tx_hex={}", serialize_hex(&done));
         }
-        _ => panic!("usage: early_cet info <step> | cet ..."),
+
+        Some("generic") => {
+            let outpoint = OutPoint::new(
+                Txid::from_str(&args[2]).expect("txid"),
+                args[3].parse().expect("vout"),
+            );
+            let id: u64 = args[4].parse().expect("id");
+            let fee: u64 = args[5].parse().expect("fee");
+            let raw_adapt = args.get(6).map(String::as_str) == Some("raw-adapt");
+            let mut input = String::new();
+            std::io::stdin().read_to_string(&mut input).unwrap();
+            let mut lines = input.lines().filter(|l| !l.trim().is_empty());
+            let reveal = hex_bytes::<32>(lines.next().expect("reveal line"), "reveal");
+            let outcomes: Vec<EarlyOutcome> = lines
+                .map(|line| {
+                    let f: Vec<&str> = line.trim().split(',').collect();
+                    assert_eq!(f.len(), 6, "generic row has six fields: {line}");
+                    EarlyOutcome {
+                        id: f[0].parse().expect("row id"),
+                        locktime: f[1].parse().expect("row locktime"),
+                        // A cohort row is not a grid step: step/bps
+                        // carry no meaning here and stay zero, so
+                        // nothing downstream can read a step price
+                        // out of a bucket row. The price is the
+                        // bucket representative Python judged.
+                        payout: CetPayout {
+                            step: 0,
+                            price_bps: 0,
+                            price_cents: f[2].parse().expect("row price"),
+                            user_sats: f[3].parse().expect("row user"),
+                            hp_sats: f[4].parse().expect("row hp"),
+                        },
+                        adaptor_point: hex_bytes::<33>(f[5], "adaptor"),
+                    }
+                })
+                .collect();
+            let internal = aggregate_internal_key(&pk(&secret(1)), &pk(&secret(2))).unwrap();
+            let txout = funding_txout(&t, &internal).unwrap();
+            let presigned = presign_early_cets(
+                &secret(1),
+                &secret(2),
+                &t,
+                &outcomes,
+                outpoint,
+                &txout,
+                fee,
+                [23; 32],
+                [24; 32],
+            )
+            .unwrap();
+            verify_presigned_early_cets(&presigned, &t, &outcomes, outpoint, &txout, fee).unwrap();
+            let cet = presigned
+                .iter()
+                .find(|c| c.outcome.id == id)
+                .expect("id is in the generic plan");
+            println!("outcomes={}", outcomes.len());
+            println!("adaptor_point={}", to_hex(&cet.outcome.adaptor_point));
+            println!("locktime={}", cet.outcome.locktime);
+            let done = if raw_adapt {
+                let adapted = adapt_cet_signature_bytes(&cet.adaptor_sig, &reveal)
+                    .expect("raw adapt produces bytes");
+                let mut tx = cet.tx.clone();
+                let sig: [u8; 64] =
+                    secp256k1::schnorr::Signature::from(adapted.compact()).to_byte_array();
+                tx.input[0].witness = bitcoin::Witness::from_slice(&[sig]);
+                tx
+            } else {
+                complete_early_cet(cet, &t, outpoint, &txout, fee, &reveal).unwrap()
+            };
+            println!("tx_hex={}", serialize_hex(&done));
+        }
+        _ => panic!("usage: early_cet info <step> | cet ... | generic ..."),
     }
 }
