@@ -7497,3 +7497,15 @@ em `docs/ci-and-verification.md`, seção 3. 37/37 do laboratório, ao
 lado de 40,8% da visão completa, NÃO um produto; 0.11.x de propósito,
 1.0.0 reservado para operadores independentes, WP6 observado e
 liquidez real.
+
+Nota de contagem, 2026-12-18 (rodada de rapidez, desenho 0.11.2;
+supera os totais acima, que ficam como registro do seu dia): a
+descoberta a partir da raiz do repositório conta 1269 testes em
+`prototype/tests` (+3 regressões da rodada de rapidez: recusa de
+aninhamento profundo, resultados de rolled_from, equivalência do
+_short) e 539 testes em `prototype/oracle/tests` (+1 regressão de
+fronteira de aninhamento profundo); as contagens de Rust, raiz,
+regtest-offline e docs-sync não mudam. Números, condições e limites
+honestos em `docs/speed-round-2026-12-18.pt-BR.md`. 37/37 do
+laboratório, ao lado de 40,8% da visão completa, NÃO um produto;
+0.11.x de propósito.

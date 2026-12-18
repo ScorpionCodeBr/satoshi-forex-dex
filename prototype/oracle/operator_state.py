@@ -269,7 +269,8 @@ class StateFile:
                 os.close(fd)
         try:
             header = json.loads(raw.decode())
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError,
+            RecursionError):
             raise OperatorStateError(
                 "state file is not valid JSON") from None
         _check_header(header)
@@ -293,7 +294,8 @@ class StateFile:
         plaintext = transport._chacha20(enc_key, nonce, ciphertext)
         try:
             snapshot = json.loads(plaintext.decode())
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError,
+            RecursionError):
             raise OperatorStateError(
                 "state snapshot is not valid JSON") from None
         if not isinstance(snapshot, dict):
@@ -332,7 +334,8 @@ def read_header(path):
             os.close(fd)
     try:
         header = json.loads(raw.decode())
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError,
+            RecursionError):
         raise OperatorStateError(
             "state file is not valid JSON") from None
     _check_header(header)

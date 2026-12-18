@@ -105,8 +105,16 @@ def _canonical_sequence(value):
 
 
 def _short(value, limit=80):
-    text = "".join(c if c >= " " else "?" for c in str(value))
-    return text if len(text) <= limit else text[:limit - 3] + "..."
+    # Truncate before sanitizing: the map is character-for-
+    # character and length-preserving, so the output is
+    # identical, and a hostile multi-megabyte echo costs the
+    # limit, not its own size (5 MB was ~1.25 s, 2026-12-18).
+    raw = str(value)
+    truncated = len(raw) > limit
+    if truncated:
+        raw = raw[:limit - 3]
+    text = "".join(c if c >= " " else "?" for c in raw)
+    return text + "..." if truncated else text
 
 
 def _hex_bytes(value, what):

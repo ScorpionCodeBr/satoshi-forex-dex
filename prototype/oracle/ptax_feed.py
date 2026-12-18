@@ -182,6 +182,9 @@ def _strict_decimal_loads(text):
             raise
         raise ValueError(
             f"PTAX payload is not valid JSON: {exc}") from exc
+    except RecursionError as exc:  # deep nesting is a bad payload
+        raise ValueError(
+            f"PTAX payload is not valid JSON: {exc}") from exc
 
 
 def _rate_to_micro(row, field):

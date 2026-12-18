@@ -509,6 +509,8 @@ def _strict_json_loads(text, what):
         if "duplicate key" in str(exc) or "non-JSON" in str(exc):
             raise
         raise ValueError(f"{what} is not valid JSON: {exc}") from exc
+    except RecursionError as exc:  # deep nesting refuses, not crashes
+        raise ValueError(f"{what} is not valid JSON: {exc}") from exc
 
 
 def _load_registry(registry_path):

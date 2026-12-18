@@ -231,7 +231,8 @@ def _decode_scalar(value):
 def _parse_payload(payload, fields):
     try:
         obj = json.loads(payload.decode())
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError,
+            RecursionError):  # deep nesting quarantines too
         return None
     if not isinstance(obj, dict) or set(obj) != fields \
             or obj.get("v") != 1 or isinstance(obj.get("v"), bool):

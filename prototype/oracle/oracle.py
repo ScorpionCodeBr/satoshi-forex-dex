@@ -239,6 +239,8 @@ def strict_json_loads(text, what="feed payload"):
         if "duplicate key" in str(exc) or "non-JSON" in str(exc):
             raise
         raise ValueError(f"{what} is not valid JSON: {exc}") from exc
+    except RecursionError as exc:  # deep nesting is a bad payload
+        raise ValueError(f"{what} is not valid JSON: {exc}") from exc
 
 
 def _http_get_json(url, timeout=15):

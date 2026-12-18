@@ -6702,3 +6702,13 @@ push now -- are in `docs/ci-and-verification.md` section 3. 37/37 of
 the laboratory, beside 40.8% full vision, NOT a product; 0.11.x on
 purpose, 1.0.0 reserved for independent operators, WP6 observed, and
 real liquidity.
+
+Count note, 2026-12-18 (speed round, design 0.11.2; supersedes the
+totals above, which stand as their day's record): discovery from the
+repo root counts 1269 tests in `prototype/tests` (+3 speed-round
+regressions: deep-nesting refusal, rolled_from outcomes, _short
+equivalence) and 539 tests in `prototype/oracle/tests` (+1
+deep-nesting boundary regression); Rust, root, regtest-offline and
+docs-sync counts are unchanged. Numbers, conditions and honest
+limits in `docs/speed-round-2026-12-18.md`. 37/37 of the laboratory,
+beside 40.8% full vision, NOT a product; 0.11.x on purpose.

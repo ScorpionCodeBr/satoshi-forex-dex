@@ -446,8 +446,8 @@ python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
 (cd prototype && cargo test --offline)                # 165 Rust #[test] fns counted in source (2026-12-18 final-corrections integration; run cohort-heavy suites in release -- a debug cohort setup is about 293 CPU-seconds against 38.5 in release, DECISIONS 38); does NOT leave target/debug/wp5_setup (C6)
 (cd prototype && cargo build --offline --bin wp5_setup)  # required by the gate below
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1266 tests counted from repo root (2026-12-18, 0.11.1: +1 WP5 partial-recording regression, binary gate included)
-python3 -m unittest discover -s prototype/oracle/tests # 538 tests counted from repo root (2026-12-18 final corrections: +3 early transport)
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1269 tests counted from repo root (2026-12-18, 0.11.2: +3 speed-round regressions, binary gate included)
+python3 -m unittest discover -s prototype/oracle/tests # 539 tests counted from repo root (2026-12-18, 0.11.2: +1 deep-nesting boundary regression)
 python3 -m unittest discover -s tests                  # 113 root tests (independent simulate/whitepaper math plus the gate-surface regressions) (2026-12-17; the 14 isolated simulate.py defects are fixed and their regressions pass at full strength, slice B9 closed); omitted here until the 2026-12-17 correction pass
 ```
 

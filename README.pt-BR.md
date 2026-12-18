@@ -42,7 +42,7 @@ Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) ·
 Desenho completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) ·
 Régua fechada da v1.0: [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md) ·
 Manual (comece aqui): [MANUAL.pt-BR.md](MANUAL.pt-BR.md) ·
-Versão do desenho **0.11.1** (2026-12-18; 0.11.x de propósito, 1.0.0 reservado para operadores independentes, WP6 observado e liquidez real): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
+Versão do desenho **0.11.2** (2026-12-18; 0.11.x de propósito, 1.0.0 reservado para operadores independentes, WP6 observado e liquidez real): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
 desenho, motor e simulações na régua fechada, NÃO um produto:
 adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
 mainnet só com decisão expressa nova do dono.

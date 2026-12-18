@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.11.1 (2026-12-18).**
+**Current design version: 0.11.2 (2026-12-18).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -29,6 +29,42 @@ after the ruler closed: the design **stays 0.11.x on purpose** --
 1.0.0 is reserved until there are independent operators, the WP6
 Signet roll has been observed, and real liquidity exists. It is not
 an open later decision any more, and no percentage earns it early.
+
+## 0.11.2 — 2026-12-18
+
+Patch: the first speed round (response speed is quality, the
+author's standing rule of this day). Main paths and hostile costs
+measured on a loaded machine -- noisy ceilings, not a clean
+benchmark; Rust/regtest not measured. No design change, no slice
+moved: **37/37 v1.0 slices = 100% of the
+design/motor/simulations, beside 40.8% of the full Phases 0-5
+vision. NOT a product** -- adoption zero, no live liquidity, real
+stability/peg unproven, mainnet only on the author's new express
+decision. Full numbers, conditions and limits in
+`docs/speed-round-2026-12-18.md`.
+
+- **Deep JSON nesting no longer leaks `RecursionError` anywhere
+  with a refusal contract.** `chainview.py` already refused it; a
+  60,001-byte frame nested 10,000 deep fits inside `MAX_FRAME` and
+  killed the socket thread silently, and quarantine parsers
+  crashed instead of quarantining. Reproduced on six boundaries,
+  fixed as a class (socket carrier, DKG/tier payloads, lifecycle,
+  oracle, PTAX, DLC registry, early transport, operator state,
+  WP5 files), regressions pinning the boundaries. Internals with
+  no refusal contract deliberately stay unwrapped.
+- **The mint audit is no longer quadratic:** `rolled_from in
+  (None, *seen)` built a tuple of every seen id per mint (20,000
+  ids: 108.6 s for the expression alone vs 0.017 s as a set
+  lookup), unhashable values mismatching exactly as before.
+- **`cli._short` truncates before sanitizing** (5 MB echo was
+  ~1,252 ms), byte-identical output pinned against the old code.
+- Measured clean: no ReDoS, no exponential path, network caps
+  already in place; CLI ~0.6-1.4 s/command, `simulate.py` 0.8 s,
+  CET grid (303) 5.88-12.06 ms. Honest limits kept as named queue,
+  not bolted on: local files unbounded and the ledger parses
+  before verifying (50,000 lines, 2.5 s, chain broken at entry 0),
+  `Ledger.append` O(n), `verify_cap_ladder` with no declared
+  expected time.
 
 ## 0.11.1 — 2026-12-18
 

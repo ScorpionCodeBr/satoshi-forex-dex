@@ -125,6 +125,16 @@ def _check_currency(currency):
     return currency
 
 
+def _json_loads(text, what):
+    """Operator-handled JSON, fail-closed: broken or
+    parser-exhausting (deeply nested) text is one Wp5Error
+    refusal, never a leaked RecursionError."""
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise Wp5Error(f"{what} is not valid JSON ({exc})") from exc
+
+
 def _load_state(state_path):
     """Load state.json fail-closed.
 
@@ -143,7 +153,7 @@ def _load_state(state_path):
             "setup first (runbook section 5)") from exc
     try:
         state = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise Wp5Error(
             f"state at {state_path} is not valid JSON ({exc}); "
             "do not act on this run until it is understood") \
@@ -1593,7 +1603,8 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
             f"Rust pre-signed outcome {payout['step']} disagrees "
             f"with the derived payout ({got} != {expected}); "
             "nothing was attested, the oracle nonce is unburned")
-    ann = json.loads(Path(announcement_file).read_text())
+    ann = _json_loads(Path(announcement_file).read_text(),
+                      "announcement file")
     if dlc.announcement_grid(ann) != ("2x", gv):
         raise Wp5Error(
             f"announcement grid {ann.get('grid')!r} is not the "
@@ -3258,8 +3269,9 @@ def main(argv=None):
         elif args.cmd == "pin-cohort":
             result = pin_cohort(
                 args.run_dir, currency=args.currency,
-                candidates=json.loads(
-                    Path(args.candidates_file).read_text()),
+                candidates=_json_loads(
+                    Path(args.candidates_file).read_text(),
+                    "candidates file"),
                 tier_pubkeys={"normal": args.normal_tier_pubkey,
                               "stress": args.stress_tier_pubkey})
         elif args.cmd == "verify-cohort-setup":

@@ -462,7 +462,8 @@ class BoardFile:
             raw = fh.read()
         try:
             snapshot = json.loads(raw.decode())
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (UnicodeDecodeError, json.JSONDecodeError,
+                RecursionError) as exc:
             raise EarlyTransportError(
                 f"board file is not JSON ({exc}); refusing it whole"
             ) from None
@@ -484,7 +485,7 @@ class BoardFile:
         raw = bytes.fromhex(entry["payload"])
         try:
             payload = json.loads(raw.decode())
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             return "payload is not JSON"
         if not isinstance(payload, dict) or set(payload) != {
                 "v", "path", "outcome", "reveal"} \
@@ -1054,7 +1055,8 @@ class EarlyOperator:
             try:
                 try:
                     payload = json.loads(result["payload"].decode())
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError,
+                        RecursionError):
                     raise EarlyTransportError(
                         "envelope payload is not JSON") from None
                 handler = {OBSERVATION_KIND: self._on_observation,

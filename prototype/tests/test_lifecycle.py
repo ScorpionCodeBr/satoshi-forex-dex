@@ -1170,5 +1170,61 @@ class LedgerAppendGateTest(unittest.TestCase):
                          ledger.entries)
 
 
+class SpeedRound20261218Test(unittest.TestCase):
+    """Deep nesting refuses (never RecursionError), the mint
+    audit's rolled_from test keeps its exact outcomes without
+    the quadratic tuple, and cli._short truncating first is
+    byte-identical to sanitizing first."""
+
+    DEEP = "[" * 10_000 + "]" * 10_000
+
+    def test_deeply_nested_json_is_a_named_refusal(self):
+        import wp5
+        with self.assertRaises(lifecycle.LifecycleError):
+            lifecycle.strict_json_loads(self.DEEP, "ledger entry")
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / "state.json"
+            state.write_text(self.DEEP)
+            with self.assertRaises(wp5.Wp5Error):
+                wp5._load_state(state)
+        with self.assertRaises(wp5.Wp5Error):
+            wp5._json_loads(self.DEEP, "announcement file")
+
+    def test_rolled_from_outcomes_unchanged_incl_unhashable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = lifecycle.Ledger(Path(tmp) / "l.jsonl")
+            ledger.pin_oracle(PUBKEY)
+            vault = lifecycle.mint(
+                ledger, currency="EUR", p0_cents=8_333_333,
+                mint_cents=10_000, user_pubkey=USER_PK,
+                hp_pubkey=HP_PK, created_at=NOW - 86_400)
+            self.assertEqual(ledger.mint_record_mismatches(), [])
+            mint = next(e for e in ledger.entries
+                        if e["kind"] == "mint")
+            for bad in (["x"], {"x": 1}, "ef" * 32, 7, True):
+                mint["rolled_from"] = bad
+                self.assertEqual(ledger.mint_record_mismatches(),
+                                 [vault["vault_id"]], repr(bad))
+            mint["rolled_from"] = None
+            self.assertEqual(ledger.mint_record_mismatches(), [])
+
+    def test_short_truncate_first_is_identical(self):
+        import cli
+
+        def old(value, limit=80):
+            text = "".join(c if c >= " " else "?"
+                           for c in str(value))
+            return (text if len(text) <= limit
+                    else text[:limit - 3] + "...")
+
+        cases = ["", "a", "x" * 79, "x" * 80, "x" * 81,
+                 "\x00\x1f\n\tabc" * 40, "é\x01" * 300,
+                 "y" * 100_000, 12345, None]
+        for case in cases:
+            for limit in (80, 500, 4, 3):
+                self.assertEqual(cli._short(case, limit),
+                                 old(case, limit))
+
+
 if __name__ == "__main__":
     unittest.main()

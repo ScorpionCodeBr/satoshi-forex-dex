@@ -365,7 +365,7 @@ def strict_json_loads(text, what="JSON"):
                           parse_constant=no_constants)
     except LifecycleError:
         raise
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, RecursionError) as exc:
         raise LifecycleError(f"{what} is not valid JSON: {exc}") from exc
 
 
@@ -1237,6 +1237,7 @@ class Ledger:
                 coll = collateral_sats(p0, mint_cents) if ints_ok else 0
                 cls = entry.get("leverage_class", "2x")
                 gv = entry.get("grid_version", 1)
+                rolled_from = entry.get("rolled_from")
                 ok = (
                     ints_ok and coll > 0
                     and cls in LEVERAGE_CLASSES
@@ -1269,7 +1270,16 @@ class Ledger:
                                   fee_sats(coll, MINT_FEE_BPS)),
                         fee_sats(coll, MINT_FEE_BPS))
                     and vid not in seen
-                    and entry.get("rolled_from") in (None, *seen)
+                    # Set lookup, not (None, *seen): building a
+                    # tuple of every seen id per mint made the
+                    # audit quadratic (20k ids: 108.6 s for the
+                    # expression alone vs 0.017 s, 2026-12-18).
+                    # seen holds only strings, so a non-string
+                    # (list/dict included) mismatches exactly as
+                    # the tuple test did, without a TypeError.
+                    and (rolled_from is None
+                         or (isinstance(rolled_from, str)
+                             and rolled_from in seen))
                     and entry.get("mode") == "dry-run"
                     and entry.get("funding_txid") is None
                     and _provenance_ok(entry, pin, rolls))

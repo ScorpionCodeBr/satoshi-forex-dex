@@ -207,5 +207,55 @@ class TierOperatorOverSocketsTest(unittest.TestCase):
         self.assertNotIn("message", ack)
 
 
+class DeepNestingRefusalTest(unittest.TestCase):
+    """2026-12-18 speed round: nesting deep enough to exhaust
+    the JSON parser fits inside every frame/body cap here, so
+    each boundary must refuse or quarantine it by its own
+    contract -- never leak RecursionError (a dead socket
+    thread, an unquarantined payload). chainview.py already
+    refused it; this pins the whole class."""
+
+    def test_every_json_boundary_refuses_deep_nesting(self):
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from prototype.oracle import (dkg_transport, dlc,
+                                      early_transport, oracle,
+                                      operator_state, ptax_feed,
+                                      tier_operator)
+        deep = b"[" * 10_000 + b"]" * 10_000
+        with self.assertRaises(sc.SocketCarrierError):
+            sc.decode_body(b'{"x":' + deep + b"}")
+        self.assertIsNone(
+            dkg_transport._parse_payload(deep, {"v"}))
+        self.assertIsNone(
+            tier_operator._parse_payload(deep, {"v"}))
+        for fn in (lambda: oracle.strict_json_loads(deep.decode()),
+                   lambda: ptax_feed._strict_decimal_loads(
+                       deep.decode()),
+                   lambda: dlc._strict_json_loads(
+                       deep.decode(), "registry")):
+            with self.assertRaises(ValueError):
+                fn()
+        with tempfile.TemporaryDirectory() as tmp:
+            board = early_transport.BoardFile.__new__(
+                early_transport.BoardFile)
+            board.path = str(Path(tmp) / "board.json")
+            Path(board.path).write_bytes(deep)
+            with self.assertRaises(
+                    early_transport.EarlyTransportError):
+                board._load()
+            self.assertEqual(
+                board._judge_entry({"payload": deep.hex()}),
+                "payload is not JSON")
+            state = Path(tmp) / "state.json"
+            state.write_bytes(deep)
+            os.chmod(state, 0o600)
+            with self.assertRaises(
+                    operator_state.OperatorStateError):
+                operator_state.read_header(state)
+
+
 if __name__ == "__main__":
     unittest.main()

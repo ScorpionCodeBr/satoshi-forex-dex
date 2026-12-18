@@ -117,7 +117,11 @@ def decode_body(body):
             parse_constant=_reject_constant)
     except SocketCarrierError:
         raise
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
+        # Nesting deep enough to exhaust the parser fits inside
+        # MAX_FRAME; it is a bad frame, not a dead thread (the
+        # chainview.py boundary already refused it this way;
+        # 2026-12-18 speed round propagated the class).
         raise SocketCarrierError(
             f"frame body is not strict JSON: {exc}") from exc
     if not isinstance(obj, dict):

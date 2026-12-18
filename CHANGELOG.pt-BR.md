@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.11.1 (2026-12-18).**
+**Versão atual do desenho: 0.11.2 (2026-12-18).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -31,6 +31,45 @@ de propósito** -- 1.0.0 está reservado até existirem operadores
 independentes, a rolagem Signet do WP6 ter sido observada e haver
 liquidez real. Não é mais decisão posterior aberta, e nenhum
 percentual o ganha cedo.
+
+## 0.11.2 — 2026-12-18
+
+Patch: a primeira rodada de rapidez (rapidez de resposta é
+qualidade, regra permanente do autor deste dia). Caminhos
+principais e custos hostis medidos em máquina carregada -- tetos
+ruidosos, não benchmark limpo; Rust/regtest não medidos. Sem
+mudança de desenho, nenhuma fatia movida: **37/37 fatias da v1.0 =
+100% do desenho/motor/simulações, ao lado de 40,8% da visão
+completa das Fases 0-5. NÃO um produto** -- adoção zero, sem
+liquidez viva, estabilidade/peg reais não provados, mainnet só com
+decisão expressa nova do autor. Números completos, condições e
+limites em `docs/speed-round-2026-12-18.pt-BR.md`.
+
+- **Aninhamento JSON profundo não vaza mais `RecursionError` em
+  lugar nenhum com contrato de recusa.** O `chainview.py` já
+  recusava; um frame de 60.001 bytes aninhado 10.000 de
+  profundidade cabe em `MAX_FRAME` e matava a thread do socket em
+  silêncio, e parsers de quarentena quebravam em vez de
+  quarentenar. Reproduzido em seis fronteiras, corrigido como
+  classe (socket, payloads DKG/tier, lifecycle, oráculo, PTAX,
+  registro DLC, transporte antecipado, estado do operador,
+  arquivos WP5), regressões prendendo as fronteiras. Internos sem
+  contrato de recusa ficam deliberadamente sem embrulho.
+- **A auditoria de mints não é mais quadrática:** `rolled_from in
+  (None, *seen)` construía uma tupla de todos os ids vistos por
+  mint (20.000 ids: 108,6 s só a expressão contra 0,017 s como
+  busca em conjunto), não-hasháveis divergindo exatamente como
+  antes.
+- **`cli._short` trunca antes de sanitizar** (eco de 5 MB era
+  ~1.252 ms), saída idêntica byte a byte presa contra o código
+  antigo.
+- Medido limpo: sem ReDoS, sem caminho exponencial, tetos de rede
+  já no lugar; CLI ~0,6-1,4 s/comando, `simulate.py` 0,8 s, grade
+  CET (303) 5,88-12,06 ms. Limites honestos mantidos como fila
+  nomeada, não pregados às pressas: arquivos locais ilimitados e o
+  ledger parseia antes de verificar (50.000 linhas, 2,5 s, cadeia
+  quebrada na entrada 0), `Ledger.append` O(n),
+  `verify_cap_ladder` sem tempo esperado declarado.
 
 ## 0.11.1 — 2026-12-18
 
