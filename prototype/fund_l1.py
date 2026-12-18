@@ -571,6 +571,14 @@ def insured_terms(face_cents, p0_cents, leverage_class, *,
             "must be told so, not silently uninsured")
     if not isinstance(epoch_id, str) or not epoch_id:
         raise FundL1Error("epoch_id is not a non-empty string")
+    script = bytes(fund_script_pubkey)
+    if len(script) != 34 or script[0] != 0x51 or script[1] != 0x20:
+        # Shape only, as in insured_vault_id: that the program
+        # is the epoch's n-of-n (not one known key) is NOT
+        # checked here and remains a named defect of the final
+        # adversarial (2026-12-18) until the terms carry the
+        # member keys.
+        raise FundL1Error("fund script is not a P2TR program")
     terms = cohort.class_terms(p0_cents, face_cents, leverage_class)
     return {"version": INSURED_TERMS_VERSION,
             "kind": "sfd_insured_vault_terms",
