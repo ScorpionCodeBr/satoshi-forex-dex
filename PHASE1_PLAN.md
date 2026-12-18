@@ -6633,7 +6633,7 @@ in release (about 293 debug CPU-seconds a full cohort setup against
 
 Count note, 2026-12-17 (hard14/15 integration; supersedes the totals
 above, which stand as their day's record): discovery from the repo
-root on the merged tree counts 1132 tests in `prototype/tests` and
+root on the merged tree counts 1145 tests in `prototype/tests` and
 525 tests in `prototype/oracle/tests` (+6 threshold-tail attestation,
 +12 early settlement), the Rust crate carries 146 `#[test]` functions
 (+4 early settlement), the root suite is 107 tests, and

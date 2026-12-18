@@ -5446,6 +5446,19 @@ class ComposedKeeper:
         probe._stability_payable_fn = None
         probe._leg_fn = None
         probe._journal = []
+        # Quote version from the linked router entry (router.py
+        # header): a pre-v2 entry re-quotes under version 1, so
+        # its out-of-band backstop refusal still recomputes. A
+        # refused backstop has no router entry and its backstop
+        # QUOTED, which version 1 only did in band -- identical
+        # under version 2 -- so the current version is exact
+        # there too, and a new tail-302 refusal re-quotes.
+        seq = entry["router_journal_seq"]
+        journal = self._router.journal
+        quote_version = router.QUOTE_VERSION
+        if _is_int(seq) and 0 <= seq < len(journal):
+            quote_version = journal[seq].get(
+                "quote_version", router.QUOTE_VERSION_LEGACY)
         try:
             quoted = probe._quote(
                 entry["direction"], entry["amount_in_cents"],
@@ -5457,6 +5470,7 @@ class ComposedKeeper:
                 entry["min_amount_out_cents"],
                 now=entry["now"], rate_bps=entry["rate_bps"],
                 breaker_active=entry["breaker_active"],
+                quote_version=quote_version,
                 stability_payable_override=
                 entry["stability_payable_sats"])
         except router.RouterError as exc:

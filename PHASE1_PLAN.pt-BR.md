@@ -7419,7 +7419,7 @@ contra 38,5 em release).
 
 Nota de contagem, 2026-12-17 (integração hard14/15; supera os totais
 acima, que ficam como registro do seu dia): a descoberta a partir da
-raiz do repositório na árvore mesclada conta 1132 testes em
+raiz do repositório na árvore mesclada conta 1145 testes em
 `prototype/tests` e 525 testes em `prototype/oracle/tests` (+6 de
 atestação de cauda de limiar, +12 de liquidação antecipada), a crate
 Rust carrega 146 funções `#[test]` (+4 de liquidação antecipada), a

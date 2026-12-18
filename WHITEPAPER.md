@@ -617,10 +617,19 @@ therefore accounting that a future carrier would have to honor, not money
 anyone can claim. In the ledger: per-currency fund, target 5% of that
 currency's supply; effective cap `min(tier, max(tier-0, fund/2.5%))`, so
 promotion without a funded fund unlocks nothing past the bootstrap cap
-(section 24); stability fee 1–8% APY, default 3% in `spec/params.json`,
-superseded in direction by the capped kinked funding curve of sections
-21–22 (12% hard cap, mint pauses instead of the fee rising without bound;
-the journal's 800 bp governance forgery bound is never widened); protocol
+(section 24); funding on the capped kinked curve of sections 21–22, wired
+in section 34 and indexed in `spec/params.json`: 3% APY to 80% utilisation,
+12% hard cap at 100%, on notional, floor-20% fund / remainder HP, mint
+pausing past full utilisation instead of the fee rising without bound. The
+old 1–8% stability band is superseded as a fee — there is no 1% floor under
+the curve, 3% is its base knot, not a choosable default — and the same
+numbers survive only as a different quantity: the [100, 800] bp explicit
+governance rate of the legacy accrual path (the composed keeper, which has
+no bonded registry, still charges that rate and is not utilisation
+funding), whose 800 bp replay forgery bound is never widened to 1,200; in
+the wired motor that legacy accrual is zero-elapsed after a funding accrual,
+so the two never double-charge (reconciled 2026-12-17,
+`docs/router-tail-quote-v2-and-funding-parameters-2026-12-17.md`); protocol
 roll fee 1 bp (0.01%) of successor collateral, user side pays, at most one
 charge per 7 days per lineage, 0.52% annual ceiling, 50% insurance fund /
 50% executing keeper; capped mining-fee pass-through (section 32); bonded
@@ -658,13 +667,13 @@ no HP hedging or capital cost.
 | Circuit breaker | >20% in 1 hour |
 | Mint / redeem fee | 0.10% each (ledger) |
 | AMM (model) | A = 25, CL 50 bps half-width, 50% CL / 50% stableswap, fee 0.05%, split 80/20/0 |
-| Funding | Stability 1–8% APY, default 3% (params); capped kink, 12% hard cap (sections 21–22) |
+| Funding | Capped kink: 3% APY to 80% utilisation, 12% hard cap at 100%, mint pauses past it (sections 21–22/34); legacy governance accrual [100, 800] bp, a different quantity |
 | Protocol roll fee | 1 bp, 0.52% ceiling, 50% insurance / 50% keeper (ledger) |
 | Insurance target | 5% of that currency's supply (ledger, no L1 carrier) |
 | Refund grace | 86,400 s builder floor (DECISIONS.md section 40) |
 | Supply caps (phased, per currency) | US$ 100k equiv. → US$ 1M → US$ 10M, fund-gated in code, not immutable |
 
-`spec/params.json` indexes sections 1–20; DECISIONS.md governs after that.
+`spec/params.json` indexes sections 1–20 plus funding (21–22/34); DECISIONS.md governs after that.
 
 ## 9. Evidence boundaries, honest
 

@@ -3,7 +3,7 @@
     "name": "Satoshi Forex DEX (SFD) protocol parameters — single source of truth",
     "version": "2026-12-17",
     "status": "design/emulation only; no mainnet, no real funds",
-    "source_of_truth": "DECISIONS.md sections 1-20 (decided values); WHITEPAPER.md sections 7-8 for base fees not re-decided in DECISIONS.md",
+    "source_of_truth": "DECISIONS.md sections 1-20 (decided values), sections 21-22 and 34 for funding (reconciled 2026-12-17, docs/router-tail-quote-v2-and-funding-parameters-2026-12-17.md); WHITEPAPER.md sections 7-8 for base fees not re-decided in DECISIONS.md",
     "rule": "Change a parameter here and in DECISIONS.md together; scripts/check_docs_sync.py validates the key values against the EN/PT-BR docs. Superseded values (DECISIONS.md section 7) are recorded under superseded, never as current."
   },
   "rollup": {
@@ -104,20 +104,47 @@
       "unit": "bps",
       "source": "WHITEPAPER.md §7 (0.05%)"
     },
-    "stability_min_bps_per_year": {
+    "funding_curve_base_bps_per_year": {
+      "value": 300,
+      "unit": "bps/year on notional",
+      "source": "DECISIONS.md sections 21-22, wired section 34",
+      "note": "The curve's base knot, not a choosable default: 3% APY from 0% to 80% bonded-HP utilisation. There is no 1% floor under the curve; the old 1-8% band is superseded as a fee (see superseded). Floor-20% insurance fund, remainder HP"
+    },
+    "funding_curve_kink_utilisation_bps": {
+      "value": 8000,
+      "unit": "bps of bonded HP capacity, per currency and class",
+      "source": "DECISIONS.md sections 21-22",
+      "note": "Linear above the kink; utilisation is authenticated registry state, never caller-asserted"
+    },
+    "funding_curve_hard_cap_bps_per_year": {
+      "value": 1200,
+      "unit": "bps/year on notional",
+      "source": "DECISIONS.md sections 21-22, wired section 34",
+      "note": "12% APY at 100% utilisation and never more: excess demand pauses minting (quantity adjusts, not price). This is the holder's worst case in the wired motor"
+    },
+    "funding_curve_full_utilisation_bps": {
+      "value": 10000,
+      "unit": "bps of bonded HP capacity",
+      "source": "DECISIONS.md sections 21-22",
+      "note": "Mint pauses strictly above this; a grandfathered vault whose offers all expired prices at 100%, the cap"
+    },
+    "governance_accrual_min_bps_per_year": {
       "value": 100,
       "unit": "bps/year",
-      "source": "WHITEPAPER.md §7 (1% APY)"
+      "source": "prototype/insurance.py STABILITY_MIN_BPS (whitepaper section 7, pre-curve)",
+      "note": "NOT the funding curve: the explicit caller/governance rate of the legacy accrual path (insurance keeper and composed keeper, which has no bonded registry), and its replay forgery bound"
     },
-    "stability_max_bps_per_year": {
+    "governance_accrual_max_bps_per_year": {
       "value": 800,
       "unit": "bps/year",
-      "source": "WHITEPAPER.md §7 (8% APY)"
+      "source": "prototype/insurance.py STABILITY_MAX_BPS; DECISIONS.md section 34",
+      "note": "The 800 bp governance forgery bound, deliberately never widened to the curve's 1,200 (985 bp still refuses on the governance path). In the wired motor the legacy accrual after a funding accrual is zero-elapsed and charges nothing, so the two never double-charge; standalone composed emulation still charges this explicit rate and must not be quoted as utilisation funding"
     },
-    "stability_default_bps_per_year": {
+    "governance_accrual_default_bps_per_year": {
       "value": 300,
       "unit": "bps/year",
-      "source": "WHITEPAPER.md §7 (3% APY)"
+      "source": "prototype/insurance.py STABILITY_DEFAULT_BPS",
+      "note": "Default only where a caller names no governance rate; numerically the curve's base, a different quantity"
     },
     "protocol_roll_fee_bps": {
       "value": 1,
@@ -468,6 +495,12 @@
       "cl_range_bps": 25,
       "fee_split": "70/30/0",
       "source": "DECISIONS.md §7, superseded in part by §8 the same day (2026-12-16)"
+    },
+    "stability_fee_band": {
+      "min_bps_per_year": 100,
+      "max_bps_per_year": 800,
+      "default_bps_per_year": 300,
+      "source": "WHITEPAPER.md section 7 before DECISIONS.md sections 21-22; superseded as the fee by the capped kinked funding curve, reconciled 2026-12-17. The same three numbers survive only as the governance accrual bound above"
     }
   }
 }

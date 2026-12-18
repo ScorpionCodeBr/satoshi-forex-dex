@@ -10,7 +10,7 @@ deployed system. Nothing here is a promise that a peg will hold.
 | R1 | 5-of-7 oracle collusion on BTC/USD | Low | Critical — corrupts every SATX vault at once | Independent oracles, public keys/feeds, 6-of-7 in stress, dispute pause; strongest diversity requirement on this set |
 | R2 | Oracle collusion/error on one FX cross (e.g. USD/BRL) | Low–medium | High for that currency only | Central-bank reference + 2 commercial feeds, 0.5% outlier rejection; corrupts only that currency |
 | R3 | Flash crash >50% in <1h, before roll | Low | High | ±30% early roll, 1h TWAP, 5% per-currency insurance fund, pro-rata haircut as last resort |
-| R4 | HP liquidity dries up for one currency | Medium | Medium — mint pauses for that currency | Stability fee rises to 8% APY automatically; redeem stays open; other currencies unaffected |
+| R4 | HP liquidity dries up for one currency | Medium | Medium — mint pauses for that currency | Funding rises on the decided curve to a 12% APY hard cap at 100% bonded-HP utilisation (3% to 80%), then mint pauses — quantity adjusts, not price; redeem stays open; other currencies unaffected. 12%, not the superseded 8%, is the holder's worst case |
 | R5 | Thin AMM pool for an exotic pair; large swap moves price | Medium at launch | Medium | Mint/redeem path always available as backstop; pools launch in liquidity order, not all at once; router quotes the path before confirming |
 | R6 | DLC / Taproot implementation bug | Medium | Critical | Rust DLC library, 2 independent audits, formal verification of payout math, bug bounty, phased caps |
 | R7 | ZK rollup / BitVM2 bug or sequencer censorship | Medium | High | Forced exit to L1 in 7 days; rollup holds no BTC; DLC still needs oracle signature |
