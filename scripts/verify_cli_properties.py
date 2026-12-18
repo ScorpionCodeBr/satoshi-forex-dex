@@ -197,12 +197,40 @@ def main():
     code, _, _ = twin.run(mint_argv())
     check("determinism", code == 0 and twin.ledger.read_bytes()
           == entries["USD"][0].ledger.read_bytes())
-    case = fresh()
-    code, out, _ = case.run(["status"])
-    check("status-missing-ledger", code == 0
-          and json.loads(out)["entries"] == 0 and case.files() == [],
-          "an absent ledger is zero entries and stays absent")
-    refused(fresh(), "cross-check-empty", ["cross-check"], codes=(1,))
+    # A missing ledger is a refusal, never an empty book: the
+    # hidden clients found a typo'd path exiting 0 with zero
+    # entries, and DECISIONS.md section 53 counts the fix among
+    # the C7 client findings closed ("missing ledger refused",
+    # 2026-12-18; MANUAL.md promises the same non-zero exit).
+    # This grid predates that decision and used to demand
+    # the old empty success. The
+    # decided rule, exact: every command that reads an existing
+    # ledger (status / cross-check / settle / roll) refuses a
+    # ledger that does not exist with code 1, by name, printing
+    # no success output and creating nothing -- only pin-oracle
+    # or mint creates one (both proved on fresh directories in
+    # this grid). The settle/roll attestation path does not exist
+    # either, so the ledger refusal is also proved to come first.
+    for name, argv in (
+            ("status", ["status"]),
+            ("cross-check", ["cross-check"]),
+            ("settle", ["settle", "--vault-id", "v1",
+                        "--attestation", "nope.json",
+                        "--oracle-pubkey", ORACLE]),
+            ("roll", ["roll", "--vault-id", "v1",
+                      "--attestation", "nope.json",
+                      "--oracle-pubkey", ORACLE])):
+        case = fresh()
+        _, out, err = refused(case, f"{name}-missing-ledger", argv,
+                              codes=(1,))
+        check(f"{name}-missing-ledger:named",
+              "does not exist" in err
+              and "only pin-oracle or mint creates one" in err,
+              err[:200])
+        check(f"{name}-missing-ledger:no-success-output",
+              out == "", out[:200])
+        check(f"{name}-missing-ledger:stays-absent",
+              case.files() == [], str(case.files()))
 
     # -- status must not fake success on an unsound ledger ----
     case = fresh()
