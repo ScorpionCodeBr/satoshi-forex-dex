@@ -1,199 +1,173 @@
-# Satoshi Forex DEX — Architecture (v0.3.0)
+# Satoshi Forex DEX — Architecture (0.10.0)
 
-Design only. No code is deployed, no mainnet, no audit yet.
+Portuguese: [ARCHITECTURE.pt-BR.md](ARCHITECTURE.pt-BR.md)
 
-> **Dated superseding note, 2026-12-17 (C7 finding).** The body below
-> is v0.3.0 text, two generations behind: no cohort buckets, no tail
-> CETs, no Tier-1 bilateral v1.0 scope as decided, and this file is
-> still English-only. What governs today is `V1_RULER.md` (35/37 =
-> 94.6% of v1.0 beside 40.8% of the full vision; C7/C8 open,
-> `GATES_C7_C8.md`), `DECISIONS.md` through section 38 and
-> `CHANGELOG.md` (design 0.10.0); where they disagree with this body,
-> they win. The rewrite is a named open C7 item — this note is not it,
-> and the body is deliberately not renumbered. NOT a product: adoption
-> zero, no live liquidity, real stability/peg unproven.
+Rewritten for design 0.10.0 (2026-12-17). **35/37 v1.0 slices = 94.6%,
+beside 40.8% of the full Phases 0–5 vision** (`V1_RULER.md`; C7/C8 open,
+`GATES_C7_C8.md`). Design, motor and simulations, **NOT a product** —
+adoption zero, no live liquidity, real stability/peg unproven, no token,
+no mainnet, no independent audit. Mainnet only on the owner's new express
+decision. Where this file and `V1_RULER.md` / `DECISIONS.md` disagree, they
+win. Company and venue names are kept out by the author's convention; the
+decision record names what it decided.
 
-## Overview
-
-Three layers, same as Satoshi Dollar, plus a fourth: the Forex DEX.
+## 1. Overview — what is built, emulated, and not built
 
 ```
-User wallet (BTC L1 + rollup wallet)
-   |
-   | locks BTC in DLC vault (Taproot 2-of-2, per currency X)
-   v
-DLC Vaults — Bitcoin L1, one vault family per currency X
-  - User locks C = M / P0(X) BTC, Hedge Provider locks C BTC
-  - Oracle set signs BTC/X price (direct, or BTC/USD x USD/X cross)
-  - Payout split is deterministic from P0, P1, C
-   |
-   | ZK proof of lock (BitVM2-anchored, proof only, no custody)
-   v
-ZK Rollup (EVM-equivalent; decided Phase 2 target: Citrea,
-  DECISIONS.md §1 — rollup-agnostic interface kept)
-  - SATX mint / redeem / rollover engine (immutable, per currency)
-  - BULL2 one per currency and class, tradability gated on the omnibus HP pool (DECISIONS.md §2 as amended by §21; Phase 2)
-  - Per-currency insurance fund accounting
-  - Forex DEX: AMM pools (SATX/SATY) + mint/redeem router
-   |
-   v
-SATX tokens (on the rollup)
-  SATUSD, SATEUR, SATBRL, SATJPY, SATGBP, ...
-  Bridgeable only by burning on the rollup and proving it on L1.
-  The rollup never holds user BTC.
+User key ──┐
+           ├─ Bilateral Taproot DLC vault (Bitcoin L1)      BUILT (test nets)
+HP key ────┘    303 CETs a tier (301 grid + tails 301/302)
+                or cohort 5,501 buckets a tier
+                + timelocked refund, roll shapes
+                     ▲ attestation (one reveal)
+        ┌────────────┼──────────────────┐
+  single oracle   threshold 5/7+6/7   cohort event
+  Signet+regtest  regtest/emulation   emulation
+                     │
+   Engine · insurance ledger · cap · auto-roll · AMM · router · forwards
+                     EMULATION, one process, ledger numbers
+                     │
+   Fungible SATX · omnibus · rollup mint/redeem · fund L1 carrier · mainnet
+                     POST-v1.0 LIMIT, not built
 ```
 
-## Components
+v1.0 (DECISIONS.md section 23) is the top two rows for USD/EUR/BRL. There
+is no rollup in v1.0, no token, and nothing holds user bitcoin except the
+2-of-2 vault output itself.
 
-### 1. DLC vault (per currency)
+## 2. The vault (L1)
 
-Identical to the SATD vault, parameterized by currency X:
+- Terms: face `M`, entry `P0` (1-hour TWAP), class 2x (`C+C`, band
+  [0.5x, 2.0x]) or 1.5x (`C+2C`, floor `P0/3`, cap 2.0x), 7-day roll,
+  ±30% early trigger. Integer sats throughout; conservation asserted per
+  outcome.
+- Outcomes: enumerated-outcome DLC, not digit decomposition. The outcome
+  message binds (vault id, step, price_bps, user sats, HP sats); adaptor
+  point `T_m = R + e_m*P`; the oracle reveals exactly one `s_m`.
+  **303 CETs a tier**: 301-step grid plus tail 301 (below floor: whole
+  vault to the user) and 302 (above cap: exactly the cap split), sentinel
+  `price_bps`, continuous at both boundaries (DECISIONS.md section 37;
+  numbers in `WHITEPAPER.md` section 3.2). Pre-tail announcements fail
+  closed by set id. A roll from a tail is refused by name.
+- Refund: timelocked, each side's own collateral, the exit for oracle
+  silence only. Drivers fix 86,400 s grace; a builder minimum grace is an
+  open C8 item.
+- Fees: existing rule per outcome (301 single output, fee off the user;
+  302 fee off the HP share); plain v2 CPFP bump builder with mandatory cap
+  (section 29), no live auto-bump driver.
+- Code: Rust `sfd-vault` (terms, grid, Taproot transaction set, adaptor
+  signatures, secret-free verifiers, cohort transaction layer) with a
+  cross-language vector against the Python lifecycle.
 
-- Entry price `P0(X)` = BTC/X, 1-hour TWAP at mint.
-- Range `[0.5x, 2.0x] P0`, roll every 7 days, early roll at ±30%.
-- Payout: user `M / P1`, HP `2C - M / P1`.
-- One vault family per currency. Vaults for different currencies are
-  independent: a BTC/BRL crash does not touch a SATEUR vault, and
-  insurance funds are per currency (WHITEPAPER.md §7).
+## 3. Attestation paths
 
-### 2. Oracle
+### 3.1 Single oracle
 
-- **7 independent oracles**, different organizations, infrastructure,
-  jurisdictions. Threshold Schnorr under **two distinct FROST group
-  keys**: normal 5-of-7 and stress 6-of-7 (BTC moves >20% in 1 hour),
-  each tier with its own disjoint CET grid and a fresh per-vault-event
-  nonce DKG — one key cannot prove signer count, and a FROST aggregate
-  cannot complete a pre-signed CET (PHASE1_PLAN.md WP7). Asymmetric
-  absolute locktimes (2026-12-17): stress CETs final at maturity,
-  normal CETs at maturity+3,600 s — a one-hour L1 priority window for
-  6-of-7, not absolute enforcement (after the window 5-of-7 is valid
-  again if no stress CET confirmed; absolute enforcement post-v1.0).
-  Floor CET: dust HP output omitted, user gets 2C minus the fee
-  shortfall, relayable and regtest-confirmed.
-- **BTC/USD:** median of Binance, Coinbase, Kraken, Bitstamp spot.
-- **BTC/X (liquid X):** direct BTC/X spot from the same set plus a
-  local exchange where the pair is liquid.
-- **BTC/X (thin X):** `BTC/USD × USD/X`, where USD/X is the median of
-  the central-bank reference rate (ECB, Fed H.10, BCB PTAX, …) and two
-  commercial FX feeds. Outlier rejection 0.5% for crosses, 1% for BTC.
-- **TWAPs:** 1 hour for settlement/roll, shortened to 15 minutes in a
-  stress hour (>20% move, DECISIONS.md §3); 5 minutes for AMM
-  re-centring.
-- Oracle identities, keys, and feeds are public. Anyone can verify a
-  signature against the published price.
+One key, TWAP rounds, cross halt, nonce registry. Signet USD/EUR settled
+(block 335268, pre-tail); tails regtest-confirmed 19/19, consensus refusing
+the floor/cap secret on the tail. Refusal or timeout at a roll settles the
+attested CET alone. Trust: that one key, totally.
 
-### 3. Rollup engine (immutable)
+### 3.2 Threshold
 
-Per currency, the same engine as SATD:
+Seven operators, **two distinct FROST group keys** — normal 5-of-7, stress
+6-of-7 (>20% in 1 hour) — disjoint CET grids, fresh per-vault-event nonce
+DKG, dealerless Joint-Feldman DKG (bias limit declared), leaderless
+signed-evidence flood transport (section 31), bulletin board, QC safety.
+Stress CETs final at maturity, normal at maturity+3,600 s: a one-hour
+priority window, not absolute enforcement. Actual shares completed both
+tier CETs on regtest (21/21); v2 signed round produced, consumed
+fail-closed by the engine, signed per-operator over loopback. Boundaries:
+one process held the operators (independence unproven), threshold tails
+library-tested only, vetted Noise_XX not built, unsigned round
+caller-supplied in the session test.
 
-- `mint(M, X)`: verify L1 lock proof → mint `M` SATX minus 0.10%.
-- `redeem(M, X)`: burn SATX → close vault at TWAP → pay `M / P` BTC
-  minus 0.10%. Redemption never pauses except the short automatic
-  circuit breaker after an extreme oracle move.
-- `roll(X)`: settle at `P1`, open a new DLC at `P0 = P1`, every 7 days
-  or at ±30%.
-- `forceExit`: if the sequencer censors a user, submit a forced-exit
-  transaction on L1 with a BitVM2 / ZK proof of DLC ownership.
-  Exit window: 7 days.
+### 3.3 Cohort
 
-No admin key, no upgrade proxy, no pause controlled by a company.
-Parameters are fixed at deployment; supply caps are in immutable code
-per phase, per currency.
+One vault-id-free announcement per (currency, maturity), daily schedule;
+every vault signs all **5,501 buckets a tier**, same clamp, one nonce and
+one reveal, identical counts and byte sizes (section 38). Real two-party
+MuSig2 exchange, secret-free gates re-deriving plan/points/transactions,
+own `SFDC` v1 encoding, driver pinning `cohort_set_id` in a hash-chained
+journal re-judged on reopen. Measured cost: about 38.5 CPU-seconds a vault
+in release, 759,340 bytes stored, about 293 debug CPU-seconds a setup.
+Boundaries: **emulation** for tails — no cohort tail CET spent in regtest
+(band/cushion 26/26 only); WP5 cohort complete/roll refuse by name, refund
+is its recorded exit; driver 2x only; standardized terms make vault id
+non-unique per cohort/terms/parties; non-singling-out, not anonymity.
 
-### 4. Forex DEX
+### 3.4 Rolls, per path
 
-Two execution paths, one router:
+Co-signed successor vaults with exact top-up/withdrawal; driver (A8) and
+keeper (A13) rolls confirmed on regtest; Signet roll 2026-12-22 is a dated
+observation. Single-oracle refusal settles the attested CET alone.
+Threshold/cohort tier CETs carry `lock_time = maturity` or +3,600 s, so
+early ±30% rolls are **cooperative only** — no unilateral early settlement
+before maturity; refusal plus a further fall settles at the tail clamp at
+maturity. Named open C8 item.
+<!-- INTEGRATION-REVIEW: unilateral early settlement front in parallel;
+revise this subsection if it lands. -->
 
-**a) Mint/redeem router (backstop, always available).**
-`swapViaVault(A, X -> Y)`: burn SATX → BTC → mint SATY at the oracle
-cross `P_Y / P_X`. Fee 0.20% total. No pool needed, so it works for
-any pair, including pairs with no pool. It is also the arbitrage bound:
-a pool quoting worse than this rate (after fees) gets arbitraged.
+## 4. Oracle data
 
-**b) AMM pools (fast path).**
-Hybrid SATX/SATY pools (decided 2026-12-07; genesis parameters
-DECISIONS.md §§8–11): oracle-re-centred concentrated liquidity as the
-primary leg (genesis range 50 bps half-width, volatility-scaled),
-stableswap fallback (A = 25), mint/redeem as final backstop; genesis
-reserves 50% CL / 50% stableswap; fee 0.05%, split 80/20/0
-LP/insurance/protocol until the insurance fund reaches its 5% target.
-Centred on the oracle cross rate, re-centred on the 5-minute TWAP
-(25 bp soft trigger, 24 h maximum centre age, DECISIONS.md §11).
-During a circuit breaker, swaps and LP deposits pause until a
-stress-tier re-centring (DECISIONS.md §10); withdraw and fee claims
-never pause. One rollup transaction, atomic.
+Median public spot set for BTC/USD; direct BTC/X where liquid, else
+`BTC/USD × USD/X` from central-bank reference plus two commercial feeds;
+outlier rejection 0.5% crosses, 1% BTC; TWAP 1 hour, 15 minutes in a stress
+hour, 5 minutes AMM re-centring (model); BRL on the exact PTAX midpoint,
+missing side refuses by name. No independent operators, real network or
+commercial intraday FX exist; spot signing is not venue truth.
 
-The router picks the cheapest path for the requested size: AMM for
-small/medium swaps inside pool depth, mint/redeem for large swaps or
-pairs with no pool. The user sees the quote and the path before
-confirming; the router never silently switches to a worse path.
+## 5. Engine and market (emulation)
 
-**c) Forwards (Phase 4).**
-DLC with a future settlement date (7 / 30 / 90 days). Hedger and HP
-both fully collateralize at inception; no margin calls. Settlement at
-the oracle price on the maturity date, with rolls if the move exceeds
-±30% before maturity. Premium set by HP competition per maturity.
+One process, hash-chained journal, replay re-judges every line: lifecycle
+ledger, mint/redeem/roll with derived supply, fund-gated cap
+`min(tier, max(tier-0, fund/2.5%))`, journaled capped-kink funding (12%
+hard cap; 800 bp governance bound never widened), capped mining-fee
+pass-through, bonded HP capacity registry (proof of funds, not a slashable
+lock), signed v2 spot with 10% mint pause, auto-roll keeper, oracle-bound
+hybrid AMM (CL 50 bps half-width, stableswap A = 25, 50% CL / 50%
+stableswap, 0.05% fee split 80/20/0, breaker pause, withdrawals never
+pause), whole-vault and fractional subset router (out-of-band backstop
+quotes still refused), class-B staleness pause (unbound), capped bilateral
+forwards, who-pays stress ABM. **The insurance fund, protocol fees and the
+cap have no L1 carrier between bilateral strangers** — no CET output
+collects a protocol fee on chain; who holds the fund BTC or enforces the cap
+is unbuilt. Wired motor USD/EUR; BRL has no live feed in the engine.
 
-## Data flow — a EUR → BRL swap (AMM path)
+## 6. Not built — post-v1.0, with triggers
 
-```
-User: 10,000 SATEUR
-  -> Router quotes: oracle EUR/BRL 5.832, pool depth OK, fee 0.05%
-  -> 1 rollup tx: 10,000 SATEUR in, 58,290.84 SATBRL out
-  -> Atomic: both legs complete together, or neither does
-  -> No BTC moves, no vault opens or closes, no bank involved
-```
+Fungible Tier-2 SATX, omnibus rolls, passive self-custody, tradable BULL2
+(one per currency and class, gated on the omnibus pool; trigger: mature
+verifiable bridge or demonstrated demand, section 23 gates); rollup
+mint/redeem and forced exit (a Phase 2 rollup target and fallback are
+decided in DECISIONS.md section 1, rollup-agnostic interface kept; trigger:
+target-testnet forced-exit demonstration); fund L1 custody/carrier;
+absolute 6-of-7 enforcement (trigger: production covenant capability);
+independent operators and feeds; audits, formal proof, live liquidity, peg
+under a real gap. The earlier architecture drew the rollup as if present;
+it is not, and this section is the correction.
 
-## Data flow — a EUR → BRL swap (mint/redeem path)
+## 7. Security properties and non-properties
 
-```
-User: 10,000 SATEUR
-  -> Burn SATEUR, vault closes at BTC/EUR TWAP -> 0.12 BTC
-  -> Mint SATBRL with 0.12 BTC at BTC/BRL TWAP -> 58,320 gross
-  -> Fees 0.10% + 0.10% -> 58,203.42 SATBRL net on 58,320 gross (see simulate.py)
-  -> 2 vault operations, always available, no pool needed
-```
+- No custodian: settlement needs the oracle reveal and the DLC script
+  conditions; either party broadcasts the attested CET alone.
+- Conservation and the clamp hold for all 303 outcomes and 5,501 buckets;
+  wrong-outcome reveals are refused by consensus where rehearsed.
+- Not trustless: the oracle set is the residual trust point, per path in
+  `WHITEPAPER.md` section 4.4. Silence in a crash refunds own collateral
+  only — the worst case, stated.
+- Not audited, not anonymous (amounts and timing public), not passive
+  (weekly co-signature), not face-guaranteed below the floor, and the fund
+  is a ledger. Treat this as a design to be broken, not a system to trust
+  with funds.
 
-Note: the exact mint/redeem net depends on whether fees are taken in
-SATX on each leg; `simulate.py` implements the whitepaper convention
-(redeem fee on the BTC leg, mint fee on the SATY leg) and prints the
-number. Do not quote a mint/redeem net from memory — run the script.
+## 8. Decisions
 
-## Security properties (and non-properties)
-
-- The rollup holds **no BTC**. It holds accounting only.
-- A payout still needs the oracle signature and the DLC script
-  conditions, even if the rollup operator is malicious.
-- A censored user can force-exit to L1 in 7 days.
-- The oracle set is the residual trust point, for every currency at
-  once on BTC/USD, and per currency on the FX cross. See RISKS.md.
-- This architecture has **not** been audited. Treat it as a design to
-  be broken, not as a system to trust with funds.
-
-## Decisions — decided and still open
-
-Decided (DECISIONS.md §§1–20; parameter index `spec/params.json`):
-
-- Rollup: **Citrea** is the Phase 2 target (§1), with recorded
-  re-evaluation gates; the rollup-agnostic interface is kept.
-- BULL2: **tradable, one token per currency**, 1:1 against funded
-  vaults, Phase 2 (§2). Token transfer does not transfer DLC
-  counterparty keys (recorded moral-hazard limit).
-- Oracle lag: 15-minute TWAP in stress hours (§3); authenticated
-  transport before share resharing (§6); PTAX exact midpoint (§20).
-- Protocol roll fee: 1 bp, user pays, 50% insurance / 50% keeper,
-  0.52%/year ceiling (§5).
-- AMM: hybrid adopted; A = 25, CL range 50 bps vol-scaled, fee split
-  80/20/0, reserves 50/50 (§§8–9); breaker swap pause until a
-  stress-tier re-centring (§10); re-centring cadence, keeper pay and
-  partial enforcement (§§11, 14–15); insurance claim/draw/haircut
-  rules (§§12–13, 16–19).
-
-Still open: only the short list in `DECISIONS_PENDING.md` (internal
-council decisions with numbers, each with its trigger). The
-HP-economics redesigns once listed here were decided in
-DECISIONS.md sections 21-23 (capped funding, no BTC tranche,
-Tier-1 bilateral with fungible Tier 2 a post-v1.0 limit);
-deployment/audit/launch and absolute L1 enforcement of the stress
-tier are honest post-v1.0 limits in `V1_RULER.md`, not open
-decisions waiting on anyone.
+Numbered record: `DECISIONS.md` (1–20 indexed in `spec/params.json`; 21–22
+economics councils; 23 Tier-1 bilateral; 24–36 cap, routing, pause,
+fee-market, who-pays, transport, cohort, wiring; 37 per-vault tails; 38
+cohort full enumeration). Open: `DECISIONS_PENDING.md` short list with
+triggers, plus C7/C8 remainders in `GATES_C7_C8.md` — cohort/threshold tail
+regtest, unilateral early settlement, L1 carrier, grid deviation 50.4/83.0
+bp against the 50 bp deductible, WP5 tail wiring, router out-of-band quote,
+refund builder grace, closing council. Nothing here authorizes mainnet.
