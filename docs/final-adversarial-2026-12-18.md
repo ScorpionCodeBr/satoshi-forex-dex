@@ -11,6 +11,18 @@ the fix must retire the marker), plus two small safe fixes made
 here. Nothing was refactored. Fixture unless stated: US$ 10,000
 face, P0 9,000,000 cents, 2x total 22,222,222 sats.
 
+> **Dated addendum, same day (final-corrections integration):**
+> H1/M4, H2-H5/M1/M2/M3/M6 and M5 were answered in three parallel
+> fronts and numbered DECISIONS 50, 51 and 52; all seven
+> `expectedFailure` markers are retired (11 tests, zero remaining).
+> This record stands as the reproduction at `d79223f`; what each fix
+> does and does not claim is in
+> `docs/early-transport-h1-m4-fixes-2026-12-18.md`,
+> `docs/fund-final-fixes-2026-12-18.md` and
+> `docs/m5-cliff-and-relever-council-2026-12-18.md`, and the exact
+> remainder is in `GATES_C7_C8.md`. C7/C8 were not closed by the
+> fixes; the closing council judges after the complete evidence.
+
 ## Verdict first
 
 The grid and tails held everywhere I could push them. The money

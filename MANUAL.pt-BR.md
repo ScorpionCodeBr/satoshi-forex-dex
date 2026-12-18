@@ -540,7 +540,10 @@ a transação.
   301, seção 6.4) paga ao usuário esse cofre inteiro em vez de deixar o
   reembolso como única saída — ainda menos que a face, antes de qualquer
   fundo de seguro, e o fundo é finito e só existe na L1 dentro de uma época
-  de coorte segurada fechada (DECISIONS 43). Nunca cite a seção 6.1 sem esta linha.
+  de coorte segurada fechada (DECISIONS 43). A cobertura base ali é
+  **só no vencimento: sair antes a perde**, salvo se a época comprou a
+  tranche antecipada paramétrica opcional (DECISIONS 51). Nunca cite a
+  seção 6.1 sem esta linha.
 
 ### 6.4 As caudas: passos 301 e 302, e o penhasco que elas fecharam
 

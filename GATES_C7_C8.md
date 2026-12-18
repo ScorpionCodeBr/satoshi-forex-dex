@@ -523,6 +523,104 @@ regtest rehearsal re-run on the merged head (12/12 and 18/18 are their fronts'
 runs on their trees), any hosted CI, Signet anything. Those are their own
 fronts, after this stitch.
 
+## Final-corrections addendum, 2026-12-18 (DECISIONS 50-52; C7/C8 still open)
+
+The final adversarial at `d79223f` (`docs/final-adversarial-2026-12-18.md`)
+and the hidden rigorous clients at the same head
+(`docs/hidden-clients-2026-12-18.md`: manual-only **7.0/10**, rigorous
+technician **7.8/10**, hurried user **7.0/10**, graded before the fixes)
+were answered in three parallel fronts and merged here. **No gate closes
+and no version bumps in this addendum** -- the closing council judges
+after the complete evidence, and the design version bump the technician
+named as a major truthfulness defect (0.10.0 heading a tree with
+DECISIONS 39-52) is that council's dated act, not a stitch's.
+35/37 = 94.6% beside 40.8% full vision, unchanged.
+
+- **H1/M4 board and clock (50):** pinned announcements verified before
+  any slot, author/payload-bound slots, per-entry quarantine, a refusal
+  never counted as success; ceiling at maturity plus one TWAP hour
+  (next checkpoint for checkpoints), no new burn past it; poison
+  proposals as persisted candidates with verified selection; inbox,
+  observations, shares and equivocation persisted across restart;
+  private reveal corrected to **one signer** in the module, the
+  transport record, the runbook, DECISIONS 46 and the early council.
+- **H2-H5, M1/M2/M3/M6 fund (51):** ghosts bound by derived premiums,
+  consolidation, cap, currency and maturity in `verify_epoch_package`;
+  7-day dissolution grace past the normal draw; pre-signed remainder
+  dissolutions; **base cover maturity-only, printed in the terms and in
+  README, whitepaper, architecture and manual, both languages**, beside
+  the opt-in parametric early checkpoint tranche; dust reallocated so
+  the deepest crash draws; curve band to 1,200 bp in Python and Rust;
+  n-of-n derived from member keys; risk-priced surcharge with numbers.
+  A short regtest run confirmed the changed shapes in consensus; the
+  full 3,071-bucket rehearsal was not re-run to completion.
+- **M5 cliff (52) and the C7 surface:** every routed mint leg refuses by
+  name, zero shortfall included, historical replay kept; the cliff
+  priced ledger-only (12.9 bp at a week, about 160 bp at a year, flat on
+  L1 gross). `simulate.py` citations current and IOF never a saving,
+  `--short`, the manual replay inline and executed, a missing ledger
+  refused by name, glossary extended, fifteen rehearsals plus one probe
+  said exactly. Left of the clients' majors: the version bump, above.
+
+### Exact remainder, restated whole
+
+Inside "us and code", not built: the DKG digit-nonce batches (84 a day,
+transcripts per digit, a day signed only when the whole day verifies)
+and a fallback proposer over the operator processes -- provisioning is
+not the DKG ceremony, two viable signer sets at burn time can still
+waste a nonce; the chunked fund-setup protocol, priced (over 390 KB a
+member, over 25 MB and over 384,000 adaptor verifications a member at
+the 64-member cap, fast signing first, no subset demo); the roll
+transaction's v2 fee output and its withdrawal twin, so rollover and
+insurance are still mutually exclusive in the driver; the rows bound
+into the early announcement, without which `validate_outcome` accepts
+any user/hp sats for a valid step and a misconfigured cohort can burn a
+nonce on a reveal no CET spends (a shape change, the closing council's);
+the parametric tranche wired into a driver and a setup session, its
+funding consolidation still the caller's; the member keys wired through
+the WP5 CLI, whose block still carries only the fund script hex, so the
+Python terms are the gate; the linking code between the upfront L1
+stability slice and the ledger funding accrual, without which both
+motors on one vault double-count; the autoroll successor named, not
+executed; the binary 2x only; `tx.rs` at 14,258 lines, still unsplit,
+deliberately.
+
+Decisions, not slices: the translation policy and signed-format v3,
+proposed in DECISIONS 45 and still not decided, with the dated
+translations and DECISIONS in Portuguese as index only; the ledger cliff
+priced in 52, not removed; the first-come, single-use, final ledger
+draw outside a cohort -- still the ledger's largest unfairness -- plus
+the manual `draw()` recording no pause of its own and escrow not payable
+per holder; bonded provider capacity uncomposed, the real defence
+against re-levering through the normal path; the M6 surcharge level
+(5%/yr of a stress proxy) a declared parameter, not calibrated
+actuarial science. Proved impossible, not remainders: a global cap, a
+compulsory fee, any carrier between uninsured strangers (43), and
+indemnity cover at the member cap (51). Declared limits: vetted
+Noise_XX, the Joint-Feldman selective-abort DKG bias, prototype-grade
+pure-Python envelopes, `observed_at` as the signer's own claim.
+Post-v1.0 by nature: independent operators, a live network and public
+board, peer discovery, spam defences, real price sources, liquidity, a
+real peg. Evidence still ahead: the complete suites on this head, the
+full fund rehearsal re-run, green hosted CI (no hosted run exists), the
+closing council itself (C8-8) with the version bump. The WP6 Signet roll
+maturing 2026-12-22 stays a dated observation, not a gate.
+
+### Counts and runs at this integration, exactly
+
+Counts by collection on the merged tree: **1,265 prototype / 538 oracle /
+113 root / 6 regtest-offline / 165 Rust `#[test]`**; docs-sync 133 checks.
+**Zero `expectedFailure` tests remain** -- all seven reproduced-defect
+markers retired, confirmed by grep and by the run. Run here, targeted:
+docs-sync 133/133; the final adversarial whole, 11 OK; fund final fixes,
+route 301 and board keeper 33 OK; fund L1 36 OK; early transport 13 OK;
+hard17 seams and CLI properties 14 OK; Rust release `fund_fee` 10 passed,
+154 filtered out; root 113 OK on the final tree (one index-drift
+failure mid-stitch, the Portuguese index updated in this same commit). **Not run here, named:** the complete 1,265 prototype and 538
+oracle suites and the full Rust suite (a parallel front owns the heavy
+runs; this stitch did not duplicate them), any regtest rehearsal on the
+merged head, any hosted CI, Signet anything.
+
 Design, motor and simulations, NOT a product — adoption zero, no live
 liquidity, real stability/peg unproven, mainnet only on the owner's new
 express decision.

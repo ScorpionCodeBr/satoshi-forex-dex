@@ -664,6 +664,15 @@ the roll transaction carries no v2 fee output, the chunked setup protocol
 is priced, not built, the carryover in the rehearsal was minted, not
 accumulated over years, one epoch of premiums is 0.078% of a -55%
 shortfall, and accumulation against the members' will is not claimed.
+**Cover is maturity-only by default, and an early exit forfeits it**
+(DECISIONS.md section 51, printed in the insured terms themselves):
+the final adversarial reproduced a holder who paid the premium,
+early-settled a mid-epoch crash, and collected nothing when the price
+recovered. Indemnity was counted impossible at the member cap
+(claimant subsets); the opt-in answer is a parametric early tranche,
+a separate UTXO pre-signed per checkpoint band and paying on the
+index, not on proof of exit, with its basis risk stated -- riding out
+the crash also collects, and the first broadcast claim spends it.
 Outside an insured epoch, everything below is accounting, not money
 anyone can claim. In the ledger: per-currency fund, target 5% of that
 currency's supply; effective cap `min(tier, max(tier-0, fund/2.5%))`, so

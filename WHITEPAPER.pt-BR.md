@@ -664,7 +664,16 @@ nome), mas a transação de roll não carrega saída de taxa v2, o protocolo de
 montagem em pedaços está precificado, não construído, o carrego do ensaio foi
 cunhado, não acumulado por anos,
 uma época de prêmios é 0,078% de um rombo a −55%, e acumulação contra a vontade
-dos membros não é reivindicada. Fora de uma época segurada, tudo abaixo é
+dos membros não é reivindicada. **A cobertura é só no vencimento por
+padrão, e sair antes a perde** (DECISIONS.md seção 51, impresso nos
+próprios termos segurados): o adversarial final reproduziu um detentor
+que pagou o prêmio, liquidou antes numa queda no meio da época e não
+recebeu nada quando o preço se recuperou. A indenização foi contada
+impossível no teto de membros (subconjuntos de reclamantes); a resposta
+opcional é uma tranche antecipada paramétrica, UTXO separado pré-assinado
+por banda de checkpoint e pagando pelo índice, não por prova de saída,
+com o risco de base dito -- aguentar a queda também recebe, e a primeira
+reivindicação transmitida a gasta. Fora de uma época segurada, tudo abaixo é
 contabilidade, não dinheiro que alguém possa pedir. No livro-razão: fundo por moeda, meta de 5% da oferta daquela
 moeda; teto efetivo `min(nível, max(nível-0, fundo/2,5%))`, de modo que promoção
 sem fundo financiado não destrava nada além do teto de arranque (seção 24); taxa de

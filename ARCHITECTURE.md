@@ -149,7 +149,9 @@ between uninsured bilateral strangers a carrier, a global cap and a
 compulsory fee are proved impossible. The Rust builder and drivers emit
 the v2 fee output (section 48, regtest 18/18; 84 sats of dust at WP5
 scale); the roll transaction carries none, and the chunked setup protocol
-is priced, not built. Wired motor USD/EUR; BRL has no live feed in the engine.
+is priced, not built. Base cover is **maturity-only -- an early exit
+forfeits it** -- beside an opt-in parametric early tranche (section 51;
+no driver wires checkpoints into a setup session yet). Wired motor USD/EUR; BRL has no live feed in the engine.
 
 ## 6. Not built — post-v1.0, with triggers
 
@@ -187,7 +189,8 @@ cohort full enumeration; 39 grid v2/deductible; 40 refund grace, 301 fee, WP5 ta
 insured cohort fund and the impossibility proof; 44 early settlement
 wired; 45 translation/v3 proposed, not decided; 46 early transport per
 operator; 47 grid v2 early price-zone edge; 48 Rust fund fee output; 49
-exit-only 301 route). Open:
+exit-only 301 route; 50 board verifies/clock ceiling; 51 fund
+H2-H5/M1/M2/M3/M6, maturity-only printed; 52 M5 mint leg removed). Open:
 `DECISIONS_PENDING.md` short list with triggers, plus C7/C8 remainders in
 `GATES_C7_C8.md` — DKG batches and fallback proposer, chunked fund-setup
 protocol, roll-tx v2 fee output, the 28,614-sat cliff and first-come

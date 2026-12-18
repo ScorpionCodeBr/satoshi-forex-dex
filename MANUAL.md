@@ -520,6 +520,9 @@ emitting the transaction.
   section 6.4) pays the user that whole vault instead of leaving the
   refund as the only exit — still less than face, before any insurance
   fund, and the fund is finite and exists on L1 only inside a closed insured cohort epoch (DECISIONS 43).
+  Base cover there is **maturity-only: an early exit forfeits it**,
+  unless the epoch bought the opt-in parametric early tranche
+  (DECISIONS 51).
   Never quote section 6.1 without this row.
 
 ### 6.4 The tails: steps 301 and 302, and the cliff they closed

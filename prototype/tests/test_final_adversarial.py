@@ -1,9 +1,9 @@
 # C8 final adversarial (2026-12-18, head d79223f): reproduced
-# defects as expectedFailure regression tests (they turn into
-# failures of the suite the day the defect is fixed, which is the
-# point), plus the attacks that held. H1 and M4 were fixed the
-# same day (hard19, board/transport) and their tests below now
-# assert the fix; the fund defects stay expectedFailure. Record:
+# defects first as expectedFailure regression tests, plus the
+# attacks that held. All seven markers were retired the same day:
+# H1/M4 in the board/transport front, the five fund defects in
+# the fund front (DECISIONS 50-51) -- zero expectedFailure tests
+# remain, and every test below now asserts the fix. Record:
 # docs/final-adversarial-2026-12-18.md. Test keys only, offline.
 import copy
 import os

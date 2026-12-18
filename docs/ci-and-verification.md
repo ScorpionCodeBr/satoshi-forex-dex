@@ -247,8 +247,13 @@ in the matrix (fund dispatch-only). Cycle-3 integration note,
 oracle / 111 root / 6 regtest-offline and 163 Rust `#[test]`
 functions, docs-sync 133 checks, fifteen regtest rehearsals plus one probe in the
 matrix (fund still dispatch-only; grid v2 and insured funding on
-push, hosted times unmeasured). No hosted run exists yet --
-workflows in the tree are not green CI.
+push, hosted times unmeasured). Final-corrections note, 2026-12-18: counts on the merged tree are 1,265
+prototype / 538 oracle / 113 root / 6 regtest-offline and 165 Rust
+`#[test]` functions, docs-sync 133 checks; the matrix is unchanged
+(fifteen rehearsals plus one probe, fund dispatch-only, and the full
+3,071-bucket fund rehearsal was not re-run to completion after the
+H2-H4 shape changes -- a short regtest run confirmed them). No hosted
+run exists yet -- workflows in the tree are not green CI.
 
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
 every cohort-touching suite is slower than its C6 line and the debug

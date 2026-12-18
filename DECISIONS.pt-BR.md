@@ -1,7 +1,7 @@
 # Registro de decisões — ÍNDICE em português (não é tradução)
 
 > **Este arquivo não decide nada e não é uma segunda fonte.**
-> `DECISIONS.md` (seções 1–49 em 2026-12-18; a contagem de
+> `DECISIONS.md` (seções 1–52 em 2026-12-18; a contagem de
 > linhas não é repetida aqui, porque envelhece em silêncio — o
 > teste do índice trava as linhas das seções) é o
 > único registro normativo. Em qualquer divergência — de número, de
@@ -76,9 +76,12 @@
 | 44 | Liquidação antecipada fiada: checkpoint de coorte gasto, sessões, keeper, enchimento | 4178 |
 | 45 | Proposto ao conselho de fechamento, não decidido: política de tradução e formato assinado v3 | 4215 |
 | 46 | Liquidação antecipada por operador: processos separados, queima durável, revelação primeiro no quadro | 4242 |
-| 47 | Borda antecipada da grade v2: o gatilho é um preço, então a zona é a imagem do seletor | 4277 |
-| 48 | A saída de taxa v2 do fundo no construtor em Rust e nos drivers | 4312 |
-| 49 | Cauda 301 roteada: a perna de mint é uma armadilha, a rota só-de-saída está construída | 4348 |
+| 47 | Borda antecipada da grade v2: o gatilho é um preço, então a zona é a imagem do seletor | 4280 |
+| 48 | A saída de taxa v2 do fundo no construtor em Rust e nos drivers | 4315 |
+| 49 | Cauda 301 roteada: a perna de mint é uma armadilha, a rota só-de-saída está construída — **caso de mint superado pela §52** | 4351 |
+| 50 | O quadro verifica e o relógio tem teto: H1/M4 do adversarial final | 4392 |
+| 51 | O fundo de época responde H2–H5 e M1/M2/M3/M6: fantasmas amarrados, dissolução com carência, só-no-vencimento impresso | 4433 |
+| 52 | M5: a perna de mint roteada é removida sem exceção, o penhasco é só de livro e está precificado | 4497 |
 
 Desenho, motor e simulações, **NÃO um produto** — adoção zero, sem
 liquidez viva, estabilidade/peg real não provados, mainnet só com

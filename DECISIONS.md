@@ -4271,8 +4271,11 @@ the named next slices. The fund setup session is not transported, at
 its stated price (section 48). Noise_XX and the Joint-Feldman
 selective-abort key bias stay declared limits; independent operators, a
 live network and public board, peer discovery, spam defences and real
-price sources are post-v1.0 by nature. Six colluding operators can still
-reveal privately; board-first bounds procedure, not the trust model.
+price sources are post-v1.0 by nature. Corrected 2026-12-18 (section 50):
+once the six shares exist, **any one signer** can aggregate and reveal
+privately -- fixed outputs, the signed outcome, a timing head start;
+six colluding operators are the larger power, attesting an outcome no
+price named. Board-first bounds procedure, not the trust model.
 
 ## 47. Grid v2 early edge: the trigger is a price, so the zone is the selector's image (C8 remainder 4)
 
@@ -4385,3 +4388,145 @@ cliff is measured, not removed -- removing it means revisiting the fee
 waiver or the unpaid payable, a decision, not a slice. No bonded capacity
 composed, so the zero-shortfall mint proves cap, pause and fundability,
 not a provider matching a crash mint.
+
+## 50. The board verifies and the clock has a ceiling: H1/M4 of the final adversarial (2026-12-18)
+
+The C8 final adversarial at `d79223f`
+(`docs/final-adversarial-2026-12-18.md`) held the grid and tails
+everywhere and broke the new seams. This section is H1/M4;
+`docs/early-transport-h1-m4-fixes-2026-12-18.md` is the record.
+Local emulation only; no live oracle, board or network. It closes
+no gate.
+
+H1 was one rogue operator killing an event forever: `publish`
+verified nothing, the slot was the bare `event_id`, and one
+non-JSON signed entry made `reveals()` raise for all events. The
+fix is three layers, because a rogue can append signed entries to
+the file directly: announcements **pinned** by whoever constructs
+the board (pinning named as the trust act; a rogue-minted event
+under the same id cannot re-pin it), publish verifying the reveal
+against the pinned announcement before any slot exists, slots
+bound to event, author and payload hash -- squatting the slot a
+valid reveal will occupy requires already holding that reveal --
+and readers verifying per entry, malformed or non-attesting
+entries quarantined by name, taking no other event down. A board
+refusal is never counted as success; the keeper still verifies
+against its registered rows, two verifications trusting neither.
+
+M4: `event_deadline` -- no threshold observation after **maturity
+plus one TWAP hour**, no checkpoint observation after the next
+checkpoint, and no new burn past the ceiling (late delivery of
+shares burned inside the window stays allowed; `observed_at` is
+still the signer's own claim, stated). Proposals are persisted
+candidates and the standing one is selected only among those this
+operator can itself verify, so a poison proposal blocks nothing;
+inbox, observations, shares and equivocation evidence persist
+across restart. The private reveal is corrected from six to
+**one signer** once the shares exist (section 46 and the early
+council amended in this commit). Exact remainder: `validate_outcome`
+still accepts any user/hp sats for a valid step, because the
+announcement carries no P0, mint or total -- binding the rows into
+the announcement is a shape change for the closing council; two
+viable signer sets at burn time can still waste a nonce, and the
+fallback proposer schedule is still not built.
+
+## 51. The epoch fund answers H2-H5 and M1/M2/M3/M6: ghosts bound, dissolution graced, maturity-only printed (2026-12-18)
+
+`docs/fund-final-fixes-2026-12-18.md`; the five fund
+`expectedFailure` regressions are ordinary passes and
+`prototype/tests/test_fund_final_fixes.py` carries the new proofs.
+Design and emulation, not a product; no gate closes here.
+
+**H2 ghosts:** premium zero has no seat, 2..64 members, cumulative
+contributions redefined as current fund ownership shares summing
+to the fund exactly, and `verify_epoch_package` fails closed
+without the epoch record and binds by name each derived premium
+(fee slices plus surcharge), the contribution UTXOs, the carryover
+identity, the consolidation recomputed and signed by every member,
+the cap re-derived from the fund UTXO, and each tier's currency,
+maturity and locktime. What it cannot check is stated in the code:
+the UTXO will exist, the reference price was honest, the oracle
+attests honestly. **H3:** dissolution no earlier than maturity
+plus 3,600 plus a **7-day grace**, named in one place; an undrawn
+fund locked a week past the normal draw is the honest cost.
+**H4:** pre-signed remainder dissolutions for exactly the draws
+with a remainder (4 of 3,071 buckets in the fixture), a sub-dust
+remainder swept to the largest payout and declared, never an
+unspendable UTXO. A short regtest run confirmed the changed shapes
+in consensus; the full 3,071-bucket rehearsal was not re-run to
+completion and stays evidence ahead.
+
+**H5, the sentence every holder-facing document now prints: the
+base epoch is maturity-only, and an early exit forfeits its cover**
+(`maturity_only_early_exit_forfeits_cover` in the insured terms).
+Indemnity was counted and rejected (claimant subsets: 1,835,008
+subset-checkpoints at 16 members before rows, 2^64 at the cap).
+Built instead, opt-in: a **parametric early tranche** as a separate
+UTXO, pre-signed per checkpoint per 16-bucket digit-prefix band
+(5,348 draws for 28 checkpoints in the fixture), adaptor-locked to
+the checkpoint's own nonces, paying on the index, not on proof of
+exit -- basis risk printed, not smoothed: riding out the crash
+also collects, the shallow band is uncovered, the first broadcast
+claim spends the tranche. Remainder: tranche funding consolidation
+is the caller's, and no driver wires checkpoints into a setup
+session yet.
+
+**M1:** sub-dust shares skipped smallest-first and reallocated
+pro-rata to members who can be paid, declared per plan; the deepest
+crash draws, conservation exact, miner fees under a 1 sat/vB relay
+floor refuse at formation. **M2:** premium band [100, 1,200] bp in
+Python and Rust, pinned to the same numbers (the legacy 800 bp
+journal forgery bound is a different quantity, widened nowhere);
+the upfront L1 slice and the ledger funding accrual still have no
+linking code, so both motors on one vault double-count -- a wiring
+item, named. **M3:** insured terms carry the member keys and derive
+the NUMS + n-of-n script, a caller script accepted only
+byte-identical; Rust derives and verifies against the Python
+vector. The WP5 driver block still carries only the script hex, so
+the Python terms are the gate until the member keys are wired
+through that CLI. **M6:** the premium has a risk part --
+`risk_surcharge_sats` from the member's own gap shortfall at
+60/50/40/30/20% of the epoch reference price, 5%/yr of that stress
+proxy, +50% with early cover; the audit's subsidy inverts (2x at
+P0 12,000,000 pays 21,135 against 18,683 at 9,000,000 and 13,383
+for the 1.5x twin, one week, US$ 10,000 face). The level is a
+declared council parameter, not calibrated actuarial science: no
+loss history exists, and insurance here is a commitment device with
+a small mutual cushion, not peg safety.
+
+## 52. M5: the routed mint leg is removed without exception, the cliff is ledger-only and priced (2026-12-18)
+
+`docs/m5-cliff-and-relever-council-2026-12-18.md` (Portuguese pair
+alongside), numbers locked in `prototype/tests/test_route301.py`.
+This supersedes section 49's one admitted mint case; the rest of
+49 stands.
+
+Section 49 admitted a fresh mint at zero shortfall. M5 reproduced
+what that is: at floor-1 cent the proceeds fund a fresh face of
+999,000 of the old 1,000,000 cents (**99.9%**), a second -60%
+presenting a 10,822,523-sat obligation, while one cent lower the
+shortfall is exactly 1 sat and minting pauses until a post-mortem.
+A 1-satoshi trigger between frictionless fresh insurance and a
+currency pause is not a defence. Counted and rejected: charging
+fee and payable in the gap (unenforceable on L1, takes from an
+impaired holder, rewrites journal shapes), waiving at step 0 (the
+cliff moved), pausing the currency on any gap exit (a griefing
+lever priced at one small old vault), capping the fresh face
+(arbitrary, evaded manually). Chosen: **every mint leg refuses by
+name, zero shortfall included**; the exit on the same unburned
+round still works, and replay still accepts historical version-1
+entries that carry a mint. The route is exit-only without exception.
+
+The cliff, restated where it lives: **ledger-only**. On L1 step 0
+and tail 301 both pay the whole vault gross, so the chain boundary
+is flat; the 28,614 sats (about 12.9 bp of the fixture vault at a
+week, about 160 bp at a year, rolls carrying the payable) exist
+only where ledger fees are collected, and waiting below the floor
+collects them with no satoshi downside. It steals from no vault;
+the fund and the provider never collect the payable. No document
+may call 301's ledger boundary flat, and if a fee carrier is ever
+built it must be uniform or tapered across the boundary by design.
+Honest remainder: this removes the frictionless atomic re-lever,
+not re-levering through the normal path; bonded provider capacity
+is still uncomposed, and the first-come, single-use, final ledger
+draw outside a cohort remains the largest unfairness in the ledger.

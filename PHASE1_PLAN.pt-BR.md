@@ -7468,3 +7468,18 @@ M5 +2, livro inexistente +1), 535 testes em
 com 113 testes. Frentes paralelas podem mover isso de novo; quem
 integra remede. O bump da versão do desenho é do integrador de
 fechamento, não desta fatia.
+
+Nota de contagem, 2026-12-18 (integração das correções finais, DECISIONS
+50-52; supera os totais acima): a descoberta a partir da raiz do
+repositório na árvore mesclada conta 1265 testes em `prototype/tests`
+(os 1250 da árvore de superfície, +14 das correções finais do fundo, +1
+do isolamento de entrada malformada; os sete marcadores de defeito
+reproduzido aposentados, zero restantes) e 538 testes em
+`prototype/oracle/tests` (+3 do transporte antecipado), a crate Rust
+carrega 165 funções `#[test]` (+2 da derivação do script do fundo), a
+suíte da raiz tem 113 testes, e `prototype/regtest` carrega 6 testes
+offline. O docs-sync tem 133 checagens. Contagem não é corrida: as
+corridas direcionadas exatas, e as suítes completas ainda à frente nesta
+cabeça, estão no adendo das correções finais de `GATES_C7_C8.pt-BR.md`.
+Sem bump de versão e sem fechamento de portão aqui; 35/37 = 94,6% ao
+lado de 40,8% da visão completa, C7/C8 ainda abertos.

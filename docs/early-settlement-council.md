@@ -190,7 +190,10 @@ Seven DKGs and 171/264 rows is the measured middle.
   broadcast; rejected with its numbers above. What remains real: a
   threshold revealing **privately** to one party hands it a free
   option until maturity, and a sleeping party can lose a race it
-  could have won. Six colluding operators could already fabricate
+  could have won. Corrected 2026-12-18 (DECISIONS 50): once the six
+  shares are released pairwise, **any one signer** can aggregate
+  privately -- the private reveal needs one signer, not six; six
+  colluding operators are the larger power, and could already fabricate
   maturity, so the trust amount is unchanged; the reveal must go to
   the public board, and no script today removes this.
 - **Refusal.** User, provider or both can refuse everything after

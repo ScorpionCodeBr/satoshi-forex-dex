@@ -156,7 +156,10 @@ cadeia nos termos segurados v2, saques enumerados, teto na inscrição, regtest
 taxa compulsória estão provados impossíveis. O construtor em Rust e os drivers
 emitem a saída de taxa v2 (seção 48, regtest 18/18; 84 sats de poeira na escala
 do WP5); a transação de roll não carrega nenhuma, e o protocolo de montagem em
-pedaços está precificado, não construído. Motor ligado USD/EUR; o BRL não
+pedaços está precificado, não construído. A cobertura base é **só no
+vencimento -- sair antes a perde** -- ao lado de uma tranche antecipada
+paramétrica opcional (seção 51; nenhum driver liga checkpoints a uma
+sessão de setup ainda). Motor ligado USD/EUR; o BRL não
 tem feed vivo no motor.
 
 ## 6. Não construído — pós-v1.0, com gatilhos
@@ -194,7 +197,8 @@ completa de coorte; 39 grade v2/franquia; 40 carência de reembolso, taxa da 301
 de coorte segurada fechada e a prova de impossibilidade; 44 liquidação antecipada
 fiada; 45 tradução/v3 propostos, não decididos; 46 transporte antecipado por
 operador; 47 borda antecipada da grade v2 por preço; 48 saída de taxa do fundo
-em Rust; 49 rota 301 só-de-saída). Aberto: lista curta de
+em Rust; 49 rota 301 só-de-saída; 50 quadro verifica/teto de relógio; 51 fundo
+H2-H5/M1/M2/M3/M6, só-no-vencimento impresso; 52 M5, perna de mint removida). Aberto: lista curta de
 `DECISIONS_PENDING.md` com gatilhos, mais os restos C7/C8 em `GATES_C7_C8.md` —
 lotes de DKG e proponente de reserva, protocolo de montagem do fundo em
 pedaços, saída de taxa v2 do roll, o penhasco de 28.614 sats e o saque do

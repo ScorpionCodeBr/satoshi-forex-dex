@@ -198,7 +198,19 @@ flowchart LR
   com a saída de taxa v2 em Rust (18/18; poeira na escala do WP5), ao
   lado da prova de que teto global, taxa compulsória e qualquer
   portador entre estranhos não segurados são impossíveis no Bitcoin
-  de hoje.
+  de hoje. **A cobertura base é só no vencimento: sair antes a
+  perde**, salvo se a época também comprou a tranche antecipada
+  paramétrica opcional (DECISIONS 51; risco de base impresso, não
+  suavizado).
+- Adversarial final respondido no mesmo dia (2026-12-18, DECISIONS
+  50-52): o quadro verifica anúncios fixados antes de qualquer
+  vaga e o relógio do transporte tem teto; membros fantasma, a
+  corrida da dissolução, a dissolução do resto que faltava, o buraco
+  de poeira, a faixa da curva, o fundo qualquer-P2TR e o risco sem
+  preço estão amarrados ou precificados; a perna de mint roteada
+  saiu sem exceção. Os sete marcadores de defeito reproduzido foram
+  aposentados; C7/C8 continuam abertos até a evidência completa e o
+  conselho de fechamento.
 - Ainda à frente, exatamente: lotes de DKG/proponente de reserva, o
   protocolo de montagem do fundo em pedaços, a saída de taxa v2 da
   transação de roll, o penhasco e o saque do livro por ordem de

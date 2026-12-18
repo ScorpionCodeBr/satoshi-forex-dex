@@ -189,6 +189,17 @@ flowchart LR
   with the Rust v2 fee output (18/18; dust at WP5 scale), beside
   the proof that a global cap, a compulsory fee and any carrier
   between uninsured strangers are impossible in Bitcoin today.
+  **Base cover is maturity-only: an early exit forfeits it**,
+  unless the epoch also bought the opt-in parametric early
+  tranche (DECISIONS 51; basis risk printed, not smoothed).
+- Final adversarial answered the same day (2026-12-18, DECISIONS
+  50-52): the board verifies pinned announcements before any slot
+  and the transport clock has a ceiling; ghost members, the
+  dissolution race, the missing remainder dissolution, the dust
+  hole, the curve band, the any-P2TR fund and unpriced risk are
+  bound or priced; the routed mint leg is gone without exception.
+  All seven reproduced-defect markers retired; C7/C8 still open
+  until the complete evidence and the closing council.
 - Still ahead, exactly: DKG batches/fallback proposer, the chunked
   fund-setup protocol, the roll transaction's v2 fee output, the
   cliff and first-come ledger draw, and the complete run, green

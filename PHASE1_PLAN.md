@@ -6676,3 +6676,16 @@ ledger +1), 535 tests in `prototype/oracle/tests`, 163 Rust
 `#[test]` functions, root suite 113 tests. Parallel fronts may move
 these again; the integrator re-measures. Design version bump is the
 closing integrator's, not this slice's.
+
+Count note, 2026-12-18 (final-corrections integration, DECISIONS 50-52;
+supersedes the totals above): discovery from the repo root on the merged
+tree counts 1265 tests in `prototype/tests` (the surface tree's 1250,
++14 fund final fixes, +1 malformed-entry isolation; all seven
+reproduced-defect markers retired, zero remaining) and 538 tests in
+`prototype/oracle/tests` (+3 early transport), the Rust crate carries
+165 `#[test]` functions (+2 fund script derivation), the root suite is
+113 tests, and `prototype/regtest` carries 6 offline tests. Docs-sync is
+133 checks. Counts are not runs: the exact targeted runs, and the
+complete suites still ahead on this head, are in the final-corrections
+addendum of `GATES_C7_C8.md`. No version bump and no gate closure here;
+35/37 = 94.6% beside 40.8% full vision, C7/C8 still open.

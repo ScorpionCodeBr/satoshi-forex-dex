@@ -560,6 +560,112 @@ qualquer ensaio em regtest reexecutado na cabeça mesclada (12/12 e 18/18 são
 as corridas das frentes nas árvores delas), qualquer CI hospedada, qualquer
 coisa na Signet. Isso é de frentes próprias, depois desta costura.
 
+## Adendo das correções finais, 2026-12-18 (DECISIONS 50-52; C7/C8 ainda abertos)
+
+O adversarial final em `d79223f` (`docs/final-adversarial-2026-12-18.md`)
+e os clientes ocultos rigorosos na mesma cabeça
+(`docs/hidden-clients-2026-12-18.pt-BR.md`: só-manual **7,0/10**, técnico
+rigoroso **7,8/10**, usuário apressado **7,0/10**, notas de antes das
+correções) foram respondidos em três frentes paralelas e mesclados aqui.
+**Nenhum portão fecha e nenhuma versão sobe neste adendo** -- o conselho
+de fechamento julga depois da evidência completa, e o bump da versão do
+desenho que o técnico nomeou defeito maior de verdade (0.10.0 encabeçando
+uma árvore com DECISIONS 39-52) é ato datado desse conselho, não de uma
+costura. 35/37 = 94,6% ao lado de 40,8% da visão completa, sem mudança.
+
+- **H1/M4 quadro e relógio (50):** anúncios fixados verificados antes de
+  qualquer vaga, vagas amarradas a autor e carga, quarentena por entrada,
+  recusa nunca contada como sucesso; teto no vencimento mais uma hora de
+  TWAP (próximo checkpoint para checkpoints), nenhuma queima nova depois
+  dele; propostas venenosas como candidatas persistidas com seleção
+  verificada; caixa de entrada, observações, shares e equivocação
+  persistidos entre reinícios; revelação privada corrigida para **um
+  assinante** no módulo, no registro de transporte, no runbook, na
+  DECISIONS 46 e no conselho antecipado.
+- **H2-H5, M1/M2/M3/M6 fundo (51):** fantasmas amarrados por prêmios
+  derivados, consolidação, teto, moeda e vencimento no
+  `verify_epoch_package`; carência de 7 dias da dissolução depois do saque
+  normal; dissoluções do resto pré-assinadas; **cobertura base só no
+  vencimento, impressa nos termos e em README, whitepaper, arquitetura e
+  manual, nas duas línguas**, ao lado da tranche antecipada paramétrica
+  opcional de checkpoints; poeira realocada para a queda mais funda sacar;
+  faixa da curva até 1.200 pb em Python e Rust; n-de-n derivado das chaves
+  dos membros; sobretaxa por risco com números. Uma corrida curta em
+  regtest confirmou as formas mudadas no consenso; o ensaio completo de
+  3.071 buckets não foi reexecutado até o fim.
+- **M5 penhasco (52) e a superfície C7:** toda perna de mint roteada recusa
+  pelo nome, rombo zero incluído, replay histórico mantido; o penhasco
+  precificado só de livro (12,9 pb numa semana, cerca de 160 pb num ano,
+  plano em bruto na L1). Citações do `simulate.py` atuais e IOF nunca
+  economia, `--short`, replay do manual embutido e executado, livro
+  inexistente recusado pelo nome, glossário estendido, quinze ensaios mais
+  uma sonda ditos exatamente. Dos maiores dos clientes restou: o bump de
+  versão, acima.
+
+### Resto exato, redito inteiro
+
+Dentro de "só nós e código", não construído: os lotes de DKG de nonces de
+dígito (84 por dia, transcrições por dígito, um dia assinado só quando o
+dia inteiro verifica) e um proponente de reserva sobre os processos de
+operador -- o provisionamento não é a cerimônia de DKG, dois conjuntos
+viáveis de assinantes na queima ainda podem desperdiçar um nonce; o
+protocolo de montagem do fundo em pedaços, precificado (mais de 390 KB por
+membro, mais de 25 MB e mais de 384.000 verificações de adaptor por membro
+no teto de 64 membros, assinatura rápida primeiro, nenhuma demo de
+subconjunto); a saída de taxa v2 da transação de roll e a gêmea de
+retirada, de modo que rolagem e seguro continuam mutuamente exclusivos no
+driver; as linhas amarradas no anúncio antecipado, sem as quais o
+`validate_outcome` aceita quaisquer sats de usuário/HP para um passo
+válido e uma coorte mal configurada pode queimar um nonce numa revelação
+que nenhuma CET gasta (mudança de forma, do conselho de fechamento); a
+tranche paramétrica fiada num driver e numa sessão de setup, a consolidação
+do financiamento dela ainda de quem chama; as chaves dos membros fiadas pela
+CLI do WP5, cujo bloco ainda carrega só o hex do script do fundo, de modo
+que os termos em Python são o portão; o código que liga a fatia de
+estabilidade adiantada na L1 ao acúmulo de funding do livro, sem o qual os
+dois motores num cofre contam em dobro; o sucessor do auto-roll nomeado,
+não executado; o binário só 2x; o `tx.rs` com 14.258 linhas, ainda não
+dividido, de propósito.
+
+Decisões, não fatias: a política de tradução e o formato assinado v3,
+propostos na DECISIONS 45 e ainda não decididos, com as traduções datadas e
+o DECISIONS em português só como índice; o penhasco de livro precificado na
+52, não removido; o saque do livro por ordem de chegada, de uso único e
+final fora de uma coorte -- ainda a maior injustiça do livro -- mais o
+`draw()` manual não registrando pausa própria e o escrow não pagável por
+detentor; capacidade de provedor com caução não composta, a defesa real
+contra re-alavancar pelo caminho normal; o nível da sobretaxa M6 (5%/ano de
+um proxy de estresse) parâmetro declarado, não ciência atuarial calibrada.
+Provado impossível, não resto: teto global, taxa compulsória, qualquer
+portador entre estranhos não segurados (43), e cobertura por indenização no
+teto de membros (51). Limites declarados: Noise_XX vetado, o viés de aborto
+seletivo do DKG Joint-Feldman, envelopes em Python puro de grau de
+protótipo, `observed_at` como afirmação do próprio assinante. Pós-v1.0 por
+natureza: operadores independentes, rede viva e quadro público, descoberta
+de pares, defesas contra spam, fontes reais de preço, liquidez, um peg
+real. Evidência ainda à frente: as suítes completas nesta cabeça, o ensaio
+completo do fundo reexecutado, CI hospedada verde (nenhuma corrida
+hospedada existe), o próprio conselho de fechamento (C8-8) com o bump de
+versão. O roll do WP6 na Signet que vence em 2026-12-22 continua observação
+datada, não portão.
+
+### Contagens e corridas nesta integração, exatamente
+
+Contagens por coleta na árvore mesclada: **1.265 protótipo / 538 oráculo /
+113 raiz / 6 regtest-offline / 165 `#[test]` em Rust**; docs-sync 133
+checagens. **Zero testes `expectedFailure` restantes** -- os sete
+marcadores de defeito reproduzido aposentados, confirmados por grep e pela
+corrida. Rodado aqui, direcionado: docs-sync 133/133; o adversarial final
+inteiro, 11 OK; correções finais do fundo, rota 301 e keeper do quadro 33
+OK; fundo na L1 36 OK; transporte antecipado 13 OK; costuras hard17 e
+propriedades da CLI 14 OK; Rust em release `fund_fee` 10 passados, 154
+filtrados; raiz 113 OK na árvore final (uma falha de
+deriva do índice no meio da costura, o índice em português atualizado
+neste mesmo commit). **Não rodado aqui, nomeado:** as suítes completas de 1.265 do
+protótipo e 538 do oráculo e a suíte Rust inteira (uma frente paralela é
+dona das corridas pesadas; esta costura não as duplicou), qualquer ensaio em
+regtest na cabeça mesclada, qualquer CI hospedada, qualquer coisa na Signet.
+
 Desenho, motor e simulações, NÃO um produto — adoção zero, sem liquidez viva,
 estabilidade/peg real não provados, mainnet só com decisão expressa nova do
 autor.
