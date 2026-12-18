@@ -153,14 +153,20 @@ floor the vault is worth less than face, and above the cap the user
 gains past face (125% at +150%) while the HP's gain is capped, which an
 HP prices in funding.
 
-Grid quantization is real and measured: swept every US$ 1, the worst
-deviation from exact face is **50.4 bp at 2x and 83.0 bp at 1.5x**, past
-the insurance fund's 50 bp deductible. Decided 2026-12-17 (DECISIONS.md
-section 39), not yet wired: the deductible is gap-only first loss and
-never meets the in-band deviation; a constant-ratio grid v2, same 301
-CETs, measured in emulation at exact worst 23.2/30.0 bp, is adopted.
-Until v2 is wired the interim tolerance is 50.4/83.0 bp, bilateral, and
-the fund does not cover it (`GATES_C7_C8.md`).
+Grid quantization is real and measured. On the legacy linear grid v1,
+swept every US$ 1, the worst deviation from exact face is **50.4 bp at
+2x and 83.0 bp at 1.5x**, past the insurance fund's 50 bp deductible —
+which is gap-only first loss and never meets the in-band deviation at
+all (DECISIONS.md section 39). The adopted constant-ratio grid v2 is
+now wired, versioned (v1 vaults keep their rows bit for bit; v2 is an
+explicit choice bound in the vault id): same 301 CETs plus tails, same
+boundary cents, exact peg, exact-midpoint selector, and measured on
+the wired code every US$ 1 at worst **23.2 bp (2x) and 30.0 bp
+(1.5x)**, inside the 50 bp criterion, signed means +0.02/+0.04 bp,
+mean absolute deviation honestly unchanged (11.55/14.93 bp). Either
+way the deviation is bilateral and the fund does not cover it; v2
+early settlement is not wired and refuses by name
+(`docs/grid-deductible-council.md`, `GATES_C7_C8.md`).
 
 ### 3.3 Worked example — run from the code
 

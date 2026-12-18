@@ -226,6 +226,27 @@ def _check_chain_view(view, what, require_confirmation=False):
     return view
 
 
+def _record_grid_version(record):
+    """The vault record's grid version, fail closed: absent is a
+    legacy v1 vault, plain int 2 a geometric-grid vault
+    (DECISIONS.md section 39); anything else -- an explicit 1 no
+    writer emits, a bool, a string -- is a corrupted record, and
+    no payout is ever derived from a guessed grid."""
+    if "grid_version" not in record:
+        return 1
+    if type(record["grid_version"]) is int \
+            and record["grid_version"] == 2:
+        return 2
+    raise Wp5Error(
+        f"recorded grid_version {record['grid_version']!r} is not "
+        "the plain int 2 the writer emits (absent = legacy v1); "
+        "refusing to act against a corrupted recording")
+
+
+def _grid_rust_args(grid_version):
+    return ["grid-v2"] if grid_version == 2 else []
+
+
 def _validated_payout(record):
     """The recorded CET payout, re-derived from the vault terms.
 
@@ -250,8 +271,9 @@ def _validated_payout(record):
         _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
     step = _require_int("recorded CET step", payout.get("step"))
     try:
-        expected = lifecycle.cet_payout(p0, mint, 2 * collateral,
-                                        step)
+        expected = lifecycle.cet_payout(
+            p0, mint, 2 * collateral, step,
+            grid_version=_record_grid_version(record))
     except ValueError as exc:
         raise Wp5Error(
             f"recorded CET payout does not re-derive: {exc}") \
@@ -759,13 +781,17 @@ def verify_cohort_setup(run_dir, *, currency, tier_pubkeys=None):
 def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 user_change_script, hp_change_script,
                 created_at=None, oracle_secret=None,
-                tx_status_fn=None):
+                tx_status_fn=None, grid_version=1):
     """Build one vault's setup and record it in run_dir/state.json.
 
     Both funding UTXO specs are verified on chain first
     (`_verify_utxo_on_chain`); a spec the chain does not confirm
     exactly refuses before any nonce/announcement file exists."""
     _check_currency(currency)
+    try:
+        lifecycle.require_grid_version(grid_version)
+    except ValueError as exc:
+        raise Wp5Error(str(exc)) from exc
     if created_at is not None:
         _require_int("created_at", created_at, 0, 2 ** 64 - 1)
     run_dir = Path(run_dir)
@@ -804,6 +830,12 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 "and its setup cannot be built here, refusing "
                 "by name rather than building a 2x vault under "
                 "a 1.5x pin")
+        if grid_version == 2:
+            raise Wp5Error(
+                "grid v2 names the per-vault grid; the cohort "
+                "table is its own already-geometric grid and the "
+                "pin never named a version, refusing rather than "
+                "renaming the vault under it")
         if oracle_secret is not None:
             raise Wp5Error(
                 f"{currency} is pinned to threshold cohort "
@@ -944,7 +976,8 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
     user_pk = bytes.fromhex(keys["user"]["pubkey"])
     hp_pk = bytes.fromhex(keys["hp"]["pubkey"])
     vault_id = lifecycle.vault_id_hex(user_pk, hp_pk, currency,
-                                      p0_cents, mint, created_at)
+                                      p0_cents, mint, created_at,
+                                      grid_version=grid_version)
     maturity = created_at + lifecycle.MATURITY_SECONDS
     oracle_secret = load_oracle_secret() if oracle_secret is None \
         else oracle_secret
@@ -966,7 +999,7 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             oracle_secret, nonce_secret,
             event_id=f"sfd-wp5-{currency.lower()}-{vault_id[:16]}",
             vault_id_hex=vault_id, currency=currency, maturity=maturity,
-            now=created_at)
+            now=created_at, grid_version=grid_version)
         failures = dlc.verify_announcement(ann)
         if failures:
             raise Wp5Error(f"announcement does not verify: {failures}")
@@ -981,7 +1014,7 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             str(maturity + REFUND_GRACE_SECONDS),
             str(REFUND_FEE_EACH_SATS), str(FUNDING_FEE_EACH_SATS),
             user_utxo, hp_utxo, user_change_script, hp_change_script,
-            str(setup_path)])
+            str(setup_path), *_grid_rust_args(grid_version)])
         if out["vault_id"] != vault_id:
             raise Wp5Error("Rust vault id disagrees with the ledger's")
         if int(out["collateral_sats"]) != collateral:
@@ -1011,6 +1044,8 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             "hp_change_script_hex": hp_change_script,
             "status": "setup-built-not-broadcast",
         }
+        if grid_version == 2:
+            record["grid_version"] = 2
         if currency == "BRL":
             # Section 3.5 price discipline, labelled on the
             # record so a later reader cannot mistake which
@@ -1117,7 +1152,8 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
         str(record.get("funding_fee_each_sats",
                        FUNDING_FEE_EACH_SATS)),
         user_utxo, hp_utxo, user_change_script, hp_change_script,
-        tx_hex.strip()])
+        tx_hex.strip(),
+        *_grid_rust_args(_record_grid_version(record))])
     if out.get("verified") != "true" \
             or out["funding_txid"] != record["funding_txid"]:
         raise Wp5Error("verified funding txid disagrees with setup")
@@ -1338,13 +1374,15 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     # independently derived expectation), and only then does
     # dlc.attest burn the oracle nonce. A disagreement or a
     # tampered/pre-tail setup refuses with nothing attested.
+    gv = _record_grid_version(record)
     payout = lifecycle.outcome_for_price(record["p0_cents"],
                                          record["mint_cents"], total,
-                                         p1_cents)
+                                         p1_cents, grid_version=gv)
     rust_args = [currency.lower(), str(record["p0_cents"]),
                  str(record["mint_cents"]), str(record["created_at"]),
                  record["user_pubkey"], record["hp_pubkey"],
-                 record["setup_file"], str(payout["step"])]
+                 record["setup_file"], str(payout["step"]),
+                 *_grid_rust_args(gv)]
     checked = _run_rust(["check-cet", *rust_args])
     user_out, hp_out, fee = _expected_cet_outputs(payout, total)
     expected = {"step": payout["step"],
@@ -1363,6 +1401,11 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
             f"with the derived payout ({got} != {expected}); "
             "nothing was attested, the oracle nonce is unburned")
     ann = json.loads(Path(record["announcement_file"]).read_text())
+    if dlc.announcement_grid(ann) != ("2x", gv):
+        raise Wp5Error(
+            f"announcement grid {ann.get('grid')!r} is not the "
+            f"recorded vault's 2x grid v{gv}; nothing was attested, "
+            "the oracle nonce is unburned")
     nonce_secret = bytes.fromhex(
         (run_dir / f"oracle-nonce-{currency.lower()}.key")
         .read_text().strip())
@@ -1805,9 +1848,11 @@ def roll_setup(run_dir, *, currency, topup_utxo=None,
             "vault's keys; refusing to roll under other parties")
     user_pk = bytes.fromhex(record["user_pubkey"])
     hp_pk = bytes.fromhex(record["hp_pubkey"])
+    gv = _record_grid_version(record)
     reopened_vault_id = lifecycle.vault_id_hex(
         user_pk, hp_pk, currency, plan["reopened_p0_cents"],
-        record["mint_cents"], reopened_created_at)
+        record["mint_cents"], reopened_created_at,
+        grid_version=gv)
     reopened_maturity = reopened_created_at \
         + lifecycle.MATURITY_SECONDS
     oracle_secret = (load_oracle_secret()
@@ -1821,7 +1866,8 @@ def roll_setup(run_dir, *, currency, topup_utxo=None,
             event_id=f"sfd-wp6-roll-{currency.lower()}-"
                      f"{reopened_vault_id[:16]}",
             vault_id_hex=reopened_vault_id, currency=currency,
-            maturity=reopened_maturity, now=reopened_created_at)
+            maturity=reopened_maturity, now=reopened_created_at,
+            grid_version=gv)
         failures = dlc.verify_announcement(ann)
         if failures:
             raise Wp5Error(
@@ -1845,7 +1891,8 @@ def roll_setup(run_dir, *, currency, topup_utxo=None,
         rust_args += [
             str(reopened_created_at), str(roll_fee_sats),
             str(reopened_maturity + REFUND_GRACE_SECONDS),
-            str(REFUND_FEE_EACH_SATS), str(setup_path)]
+            str(REFUND_FEE_EACH_SATS), str(setup_path),
+            *_grid_rust_args(gv)]
         out = _run_rust(rust_args)
         if out["reopened_vault_id"] != reopened_vault_id:
             raise Wp5Error(
@@ -2617,7 +2664,7 @@ _STATUS_FIELDS = (
     "refund_broadcast_already_known", "refund_confirmed_at",
     "refund_confirmations", "refund_block_height",
     "refund_block_hash",
-    "oracle_mode", "leverage_class", "cohort_set_id",
+    "oracle_mode", "leverage_class", "grid_version", "cohort_set_id",
     "minted_at", "total_sats", "cet_count_per_tier", "cet_count",
     "bucket_min", "bucket_max", "setup_bytes", "setup_sha256",
 )
@@ -2807,6 +2854,10 @@ def main(argv=None):
     s.add_argument("--hp-utxo", required=True)
     s.add_argument("--user-change-script", required=True)
     s.add_argument("--hp-change-script", required=True)
+    s.add_argument("--grid-version", type=int, choices=[1, 2],
+                   default=1, help="1 = legacy linear grid "
+                   "(default), 2 = geometric (DECISIONS 39); "
+                   "per-vault only, a cohort pin refuses 2")
     d = sub.add_parser(
         "discard",
         help="discard a never-broadcast vault setup (wrong input/"
@@ -2935,7 +2986,8 @@ def main(argv=None):
                 p0_cents=args.p0_cents, user_utxo=args.user_utxo,
                 hp_utxo=args.hp_utxo,
                 user_change_script=args.user_change_script,
-                hp_change_script=args.hp_change_script)
+                hp_change_script=args.hp_change_script,
+                grid_version=args.grid_version)
         elif args.cmd == "discard":
             result = discard_vault(args.run_dir,
                                    currency=args.currency)

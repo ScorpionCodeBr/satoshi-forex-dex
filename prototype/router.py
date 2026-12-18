@@ -693,9 +693,13 @@ class Router:
         # the HP's), so fundability needs no class term; the
         # engine mints the output in its pinned class.
         cls = in_state.get("leverage_class", "2x")
+        # The pinned grid version too (DECISIONS 39): quoting a
+        # v2 vault on the legacy rows would price user_sats off a
+        # grid the vault never signed.
         cet = lifecycle.cet_for_price(
             in_state["p0_cents"], in_state["mint_cents"],
-            in_state["total_sats"], redeem_price, cls)
+            in_state["total_sats"], redeem_price, cls,
+            in_state.get("grid_version", 1))
         if cet is None:
             return refuse(
                 f"redeem price {redeem_price} cents is outside "

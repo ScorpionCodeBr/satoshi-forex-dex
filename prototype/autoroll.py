@@ -730,7 +730,8 @@ class AutoRollKeeper:
         cls = state.get("leverage_class", "2x")
         if price is not None and lifecycle.cet_for_price(
                 state["p0_cents"], state["mint_cents"],
-                state["total_sats"], price, cls) is None:
+                state["total_sats"], price, cls,
+                state.get("grid_version", 1)) is None:
             return refuse(
                 ACTION_BLOCKED_OUT_OF_RANGE,
                 (_blocked_out_of_range_failure(
@@ -1179,7 +1180,8 @@ class AutoRollKeeper:
         cls = state.get("leverage_class", "2x")
         if price is not None and lifecycle.cet_for_price(
                 state["p0_cents"], state["mint_cents"],
-                state["total_sats"], price, cls) is None:
+                state["total_sats"], price, cls,
+                state.get("grid_version", 1)) is None:
             return refuse(
                 ACTION_BLOCKED_OUT_OF_RANGE,
                 (_blocked_out_of_range_failure(

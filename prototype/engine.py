@@ -193,6 +193,9 @@ _OPEN_FIELDS = {"seq", "prev_hash", "kind", "vault_id", "currency",
 # Pre-B10 opens carry no class: they are 2x by construction and
 # replay rebuilds them in exactly this shape (header).
 _OPEN_FIELDS_LEGACY = _OPEN_FIELDS - {"leverage_class"}
+# Grid v2 opens (DECISIONS.md section 39) name their version;
+# v1 opens keep the exact shapes above (absent = v1).
+_OPEN_FIELDS_V2 = _OPEN_FIELDS | {"grid_version"}
 _MINT_FIELDS = {"seq", "prev_hash", "kind", "vault_id",
                 "booking_seq", "round_hash", "p0_cents",
                 "collateral_sats_per_side", "total_sats",
@@ -263,6 +266,10 @@ def _entry_hash(entry):
 
 def _class_of(state):
     return state.get("leverage_class", "2x")
+
+
+def _grid_of(state):
+    return state.get("grid_version", 1)
 
 
 def _is_positive_int(value):
@@ -350,7 +357,8 @@ class Engine:
 
     def open_vault(self, vault_id, *, currency, mint_cents,
                    user_pubkey, hp_pubkey, oracle_set_id,
-                   tier_pubkeys, leverage_class="2x"):
+                   tier_pubkeys, leverage_class="2x",
+                   grid_version=1):
         """Pin terms + oracle set; returns the journal entry.
         Identical re-open is idempotent; different terms refuse."""
         if currency not in ENGINE_CURRENCIES:
@@ -362,6 +370,7 @@ class Engine:
             raise EngineError("mint_cents is not a positive integer")
         try:
             lifecycle.require_leverage_class(leverage_class)
+            lifecycle.require_grid_version(grid_version)
         except lifecycle.LifecycleError as exc:
             raise EngineError(str(exc)) from exc
         try:
@@ -372,9 +381,12 @@ class Engine:
                  "user_pubkey": user_pubkey.hex(),
                  "hp_pubkey": hp_pubkey.hex(),
                  "leverage_class": leverage_class}
+        if grid_version == 2:
+            terms["grid_version"] = 2
         existing = self._vaults.get(vault_id)
         if existing is not None:
-            if all(existing[k] == v for k, v in terms.items()):
+            if all(existing[k] == v for k, v in terms.items()) \
+                    and _grid_of(existing) == grid_version:
                 # Booking pin re-check: identical oracle terms are
                 # idempotent there too, different ones refuse.
                 try:
@@ -396,7 +408,8 @@ class Engine:
         entry = self._append({"kind": "open", "vault_id": vault_id,
                               **terms, "booking_pin_seq": pin_seq})
         self._vaults[vault_id] = {
-            **terms, "status": "unminted", "open_entry": entry,
+            **terms, "grid_version": grid_version,
+            "status": "unminted", "open_entry": entry,
             "p0_cents": None, "collateral_sats_per_side": None,
             "total_sats": None, "created_at": None,
             "maturity": None, "user_sats": 0, "hp_sats": 0}
@@ -576,7 +589,7 @@ class Engine:
         cet = lifecycle.cet_for_price(state["p0_cents"],
                                       state["mint_cents"],
                                       state["total_sats"], p1,
-                                      _class_of(state))
+                                      _class_of(state), _grid_of(state))
         if cet is None:
             # Above the cap: tail 302, exactly the cap split,
             # journaled cet_step=302 so replay recomputes it
@@ -594,7 +607,8 @@ class Engine:
             cet = lifecycle.cet_payout(
                 state["p0_cents"], state["mint_cents"],
                 state["total_sats"],
-                lifecycle.TAIL_ABOVE_CAP_STEP, _class_of(state))
+                lifecycle.TAIL_ABOVE_CAP_STEP, _class_of(state),
+                _grid_of(state))
         # Single fee rule (lifecycle.redeem_fee_for_outcome):
         # grid and 302 pay 10 bp here; 301 never reaches redeem
         # (gap_settle above, fee waived there and in lifecycle).
@@ -668,7 +682,7 @@ class Engine:
         cet = lifecycle.cet_for_price(state["p0_cents"],
                                       state["mint_cents"],
                                       state["total_sats"], p1,
-                                      _class_of(state))
+                                      _class_of(state), _grid_of(state))
         if cet is None:
             raise EngineError(
                 "settlement price outside the CET grid; a roll "
@@ -718,6 +732,7 @@ class Engine:
             "user_pubkey": state["user_pubkey"],
             "hp_pubkey": state["hp_pubkey"],
             "leverage_class": _class_of(state),
+            "grid_version": _grid_of(state),
             "status": "open", "open_entry": entry,
             "rolled_from": vault_id,
             "p0_cents": p1, "collateral_sats_per_side": new_coll,
@@ -763,7 +778,7 @@ class Engine:
         if lifecycle.cet_for_price(state["p0_cents"],
                                    state["mint_cents"],
                                    state["total_sats"], price,
-                                   _class_of(state)) is not None:
+                                   _class_of(state), _grid_of(state)) is not None:
             return
         if purpose == "redeem" and price > \
                 lifecycle.cet_cap_price_cents(state["p0_cents"],
@@ -906,6 +921,9 @@ class Engine:
         if raw.get("kind") == "open" \
                 and set(raw) == _OPEN_FIELDS_LEGACY:
             fields = _OPEN_FIELDS_LEGACY  # pre-B10 open: 2x
+        if raw.get("kind") == "open" \
+                and set(raw) == _OPEN_FIELDS_V2:
+            fields = _OPEN_FIELDS_V2  # grid v2 open
         if fields is None or set(raw) != fields:
             raise EngineError(
                 "journal entry kind/fields are not the writer's "
@@ -954,8 +972,11 @@ class Engine:
             raise EngineError(f"stored open keys malformed: {exc}") \
                 from exc
         cls = entry.get("leverage_class", "2x")
+        gv = entry.get("grid_version", 1)
         if entry["currency"] not in ENGINE_CURRENCIES \
                 or cls not in lifecycle.LEVERAGE_CLASSES \
+                or type(gv) is not int or gv not in (1, 2) \
+                or ("grid_version" in entry and gv != 2) \
                 or not isinstance(entry["mint_cents"], int) \
                 or isinstance(entry["mint_cents"], bool) \
                 or entry["mint_cents"] <= 0:
@@ -971,13 +992,15 @@ class Engine:
                 "booking_pin_seq": entry["booking_pin_seq"]}
         if "leverage_class" in entry:
             body["leverage_class"] = cls
+        if "grid_version" in entry:
+            body["grid_version"] = gv
         rebuilt = self._append(body)
         self._vaults[vault_id] = {
             "currency": entry["currency"],
             "mint_cents": entry["mint_cents"],
             "user_pubkey": entry["user_pubkey"],
             "hp_pubkey": entry["hp_pubkey"],
-            "leverage_class": cls,
+            "leverage_class": cls, "grid_version": gv,
             "status": "unminted", "open_entry": rebuilt,
             "p0_cents": None, "collateral_sats_per_side": None,
             "total_sats": None, "created_at": None, "maturity": None,

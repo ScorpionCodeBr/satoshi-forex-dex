@@ -142,6 +142,46 @@ impl LeverageClass {
     }
 }
 
+/// Which per-vault CET grid a vault signed (DECISIONS.md section
+/// 39). The cohort table is a different, already-geometric grid
+/// and carries no version from this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GridVersion {
+    /// The legacy linear grid, double bps rounding included:
+    /// every pre-v2 vault id, row, label and price-to-step map,
+    /// bit for bit. The default of every legacy constructor, so
+    /// no existing caller drifts onto a grid it never named.
+    #[default]
+    V1Linear,
+    /// The constant-ratio grid: the same 301 grid CETs plus tails,
+    /// the same boundary cents and an exact peg, steps from the
+    /// pinned ppm table (`crate::grid_v2`), selected on exact
+    /// midpoints. An explicit choice through
+    /// `new_with_class_and_grid`, bound in the vault id by tag
+    /// byte `0x02` after the currency (and any `0x15` class) byte.
+    V2Geometric,
+}
+
+impl GridVersion {
+    /// 1 or 2, the Python `grid_version` integer.
+    pub fn number(self) -> u8 {
+        match self {
+            GridVersion::V1Linear => 1,
+            GridVersion::V2Geometric => 2,
+        }
+    }
+
+    /// The version a stated number names, or `None`: an unknown
+    /// version is refused by the caller, never guessed.
+    pub fn from_number(number: u64) -> Option<Self> {
+        match number {
+            1 => Some(GridVersion::V1Linear),
+            2 => Some(GridVersion::V2Geometric),
+            _ => None,
+        }
+    }
+}
+
 /// The currency a vault is denominated in. P0 and the mint are in cents
 /// of this currency; the collateral is always satoshis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +232,12 @@ pub struct VaultTerms {
     /// vault id for 1.5x by the `0x15` tag byte and for 2x by its
     /// absence, so `validate` refuses a hand-edited class.
     pub leverage_class: LeverageClass,
+    /// Grid version: which CET grid these terms settle on (see
+    /// `GridVersion`). A defining field, bound in the vault id for
+    /// v2 by the `0x02` tag byte and for v1 by its absence, so
+    /// `validate` refuses a hand-edited version -- a v1 setup can
+    /// never be re-read as v2, or the reverse.
+    pub grid_version: GridVersion,
     /// Entry price, cents of the vault currency per BTC (e.g. SATUSD
     /// $90,000 = 9,000,000; SATEUR 83,333.33 EUR = 8,333,333).
     pub p0_cents: u64,
@@ -250,6 +296,7 @@ impl VaultTerms {
         hp_pubkey: &[u8; 33],
         currency: Currency,
         leverage_class: LeverageClass,
+        grid_version: GridVersion,
         p0_cents: u64,
         mint_cents: u64,
         created_at: u64,
@@ -260,6 +307,12 @@ impl VaultTerms {
         hasher.update([currency.tag()]);
         if leverage_class == LeverageClass::OnePointFiveX {
             hasher.update([0x15]);
+        }
+        if grid_version == GridVersion::V2Geometric {
+            // After any class byte; v1 has no byte (the legacy
+            // hash), and 0x02 vs 0x15 keeps the only same-length
+            // preimages (2x v2, 1.5x v1) distinct.
+            hasher.update([0x02]);
         }
         hasher.update(p0_cents.to_be_bytes());
         hasher.update(mint_cents.to_be_bytes());
@@ -316,6 +369,35 @@ impl VaultTerms {
         created_at: u64,
         leverage_class: LeverageClass,
     ) -> Result<Self, &'static str> {
+        Self::new_with_class_and_grid(
+            user_pubkey,
+            hp_pubkey,
+            currency,
+            p0_cents,
+            mint_cents,
+            created_at,
+            leverage_class,
+            GridVersion::V1Linear,
+        )
+    }
+
+    /// `new` in a stated leverage class and grid version
+    /// (DECISIONS.md section 39). Every refusal of `new` applies;
+    /// the version changes no collateral, total, maturity or
+    /// boundary cent -- only the interior grid rows, the selector
+    /// and the vault id (`0x02` tag byte at v2). v1 here is exactly
+    /// `new_with_leverage_class`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_class_and_grid(
+        user_pubkey: [u8; 33],
+        hp_pubkey: [u8; 33],
+        currency: Currency,
+        p0_cents: u64,
+        mint_cents: u64,
+        created_at: u64,
+        leverage_class: LeverageClass,
+        grid_version: GridVersion,
+    ) -> Result<Self, &'static str> {
         if p0_cents == 0 {
             return Err("entry price must be non-zero");
         }
@@ -342,6 +424,7 @@ impl VaultTerms {
                 &hp_pubkey,
                 currency,
                 leverage_class,
+                grid_version,
                 p0_cents,
                 mint_cents,
                 created_at,
@@ -350,6 +433,7 @@ impl VaultTerms {
             hp_pubkey,
             currency,
             leverage_class,
+            grid_version,
             p0_cents,
             mint_cents,
             collateral_sats,
@@ -382,7 +466,7 @@ impl VaultTerms {
         // classes, so a hand-edited class is caught by the vault id
         // (the `0x15` tag byte present or absent) -- or, past a third
         // of the money cap, by the 1.5x ceiling before that.
-        let rebuilt = Self::new_with_leverage_class(
+        let rebuilt = Self::new_with_class_and_grid(
             self.user_pubkey,
             self.hp_pubkey,
             self.currency,
@@ -390,6 +474,7 @@ impl VaultTerms {
             self.mint_cents,
             self.created_at,
             self.leverage_class,
+            self.grid_version,
         )?;
         if self.collateral_sats != rebuilt.collateral_sats {
             return Err("collateral_sats does not equal floor(mint / P0 * 1e8) \
@@ -400,7 +485,8 @@ impl VaultTerms {
         }
         if self.vault_id != rebuilt.vault_id {
             return Err("vault_id does not hash from the stated parties, \
-                        currency, leverage class, entry price, notional, \
+                        currency, leverage class, grid version, entry \
+                        price, notional, \
                         and creation time");
         }
         Ok(())

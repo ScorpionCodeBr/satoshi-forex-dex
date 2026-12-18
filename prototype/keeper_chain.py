@@ -178,7 +178,8 @@ def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
     cet = lifecycle.outcome_for_price(state["p0_cents"],
                                       state["mint_cents"],
                                       state["total_sats"],
-                                      price_cents, cls)
+                                      price_cents, cls,
+                                      state.get("grid_version", 1))
     new_collateral = lifecycle.collateral_sats(cet["price_cents"],
                                                state["mint_cents"])
     plan = {
@@ -189,6 +190,7 @@ def plan_roll(state, price_cents, *, cet_fee_sats, roll_fee_sats):
         "cet_fee_sats": cet_fee_sats,
         "roll_fee_sats": roll_fee_sats,
         "leverage_class": cls,
+        "grid_version": state.get("grid_version", 1),
         "new_collateral_sats_per_side": new_collateral,
         # Successor keeps the class: 2C_new total at 2x,
         # 3C_new at 1.5x. user_excess stays against C_new.
@@ -370,6 +372,7 @@ class ChainKeeper:
         registration = {
             "vault_id": vault_id, "currency": state["currency"],
             "leverage_class": state.get("leverage_class", "2x"),
+            "grid_version": state.get("grid_version", 1),
             "funding_txid": funding_txid,
             "funding_vout": _require_int("funding_vout", funding_vout),
             "p0_cents": state["p0_cents"],

@@ -66,10 +66,11 @@ import tempfile
 import time
 
 try:  # package import (prototype.oracle.dlc) or flat script import
-    from . import bip340
+    from . import bip340, grid_v2
     from .bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
 except ImportError:
     import bip340
+    import grid_v2
     from bip340 import pubkey_from_secret, schnorr_sign, schnorr_verify
 
 ANNOUNCEMENT_VERSION = 1
@@ -122,32 +123,73 @@ GRIDS = {
 }
 
 
-def price_bps_for_step(step, leverage_class="2x"):
-    """Outcome price_bps for one step of one class (mirror of
-    lifecycle.cet_price_bps; the oracle package stays free of
-    the prototype root)."""
+# Geometric grid v2 (DECISIONS.md section 39, wired): GRIDS above
+# stays the legacy v1 pair, byte for byte, so a pre-v2 announcement
+# verifies exactly as it was signed. A v2 descriptor names
+# grid_version 2 and pins the ppm table hash (grid_v2.py) and
+# carries no step_bps -- a constant-ratio grid has none -- so v1,
+# v2, a swapped-table v2 and a hand-edited hybrid are distinct
+# events under the exact-dict match, never reinterpretations. The
+# tails and their sentinels are version-independent.
+GRIDS_V2 = {cls: grid_v2.grid_v2_descriptor(cls)
+            for cls in LEVERAGE_CLASSES}
+
+
+def grid_descriptor(leverage_class, grid_version=1):
+    """The exact signed grid dict for one class and version."""
     if leverage_class not in LEVERAGE_CLASSES:
         raise ValueError(
             f"unknown leverage class {leverage_class!r}")
+    grid_v2.require_grid_version(grid_version)
+    return dict((GRIDS if grid_version == 1 else GRIDS_V2)
+                [leverage_class])
+
+
+def price_bps_for_step(step, leverage_class="2x", grid_version=1):
+    """Outcome price_bps for one step of one class and grid
+    version (mirror of lifecycle.cet_price_bps; the oracle
+    package stays free of the prototype root)."""
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise ValueError(
+            f"unknown leverage class {leverage_class!r}")
+    grid_v2.require_grid_version(grid_version)
     if step == TAIL_BELOW_FLOOR_STEP:
         return TAIL_BELOW_PRICE_BPS
     if step == TAIL_ABOVE_CAP_STEP:
         return TAIL_ABOVE_PRICE_BPS
+    if grid_version == 2:
+        return grid_v2.price_bps_label(step, leverage_class)
     if leverage_class == "2x":
         return RANGE_MIN_BPS + GRID_STEP_BPS * step
     return (2 * (60 + step) * 500 + 9) // 18
 
 
-def announcement_leverage_class(ann):
-    """The class an announcement's grid descriptor names, or
-    None when the descriptor is neither class's exact dict."""
+def announcement_grid(ann):
+    """(leverage_class, grid_version) an announcement's grid
+    descriptor names, or None when it is no class/version's
+    exact dict (types included: grid_version True is not 1, and
+    a float 2.0 is not version 2)."""
     grid = ann.get("grid") if isinstance(ann, dict) else None
-    for cls, descriptor in GRIDS.items():
-        if grid == descriptor and all(
-                type(grid[key]) is type(value)
-                for key, value in descriptor.items()):
-            return cls
+    for version, grids in ((1, GRIDS), (2, GRIDS_V2)):
+        for cls, descriptor in grids.items():
+            if grid == descriptor and all(
+                    type(grid[key]) is type(value)
+                    for key, value in descriptor.items()):
+                return cls, version
     return None
+
+
+def announcement_leverage_class(ann):
+    """The class an announcement's grid descriptor names (either
+    grid version), or None. Callers pricing a step must use
+    announcement_grid: the class alone does not name a grid."""
+    named = announcement_grid(ann)
+    return named[0] if named is not None else None
+
+
+def announcement_grid_version(ann):
+    named = announcement_grid(ann)
+    return named[1] if named is not None else None
 
 
 class NonceReuseError(RuntimeError):
@@ -173,9 +215,11 @@ def cet_message(vault_id, step, price_bps, user_sats, hp_sats):
 
 
 def vault_id(user_pubkey33, hp_pubkey33, currency, p0_cents,
-             mint_cents, created_at, leverage_class="2x"):
+             mint_cents, created_at, leverage_class="2x",
+             grid_version=1):
     """Mirror of Rust VaultTerms::new's vault id hash. 1.5x
-    inserts byte 0x15 after the currency tag; 2x is legacy."""
+    inserts byte 0x15 after the currency tag, grid v2 byte 0x02
+    after that; 2x v1 is the legacy hash."""
     tag = {"USD": 0x55, "EUR": 0x45, "BRL": 0x42}.get(currency)
     if tag is None:
         raise ValueError(f"unknown currency {currency!r}")
@@ -186,8 +230,11 @@ def vault_id(user_pubkey33, hp_pubkey33, currency, p0_cents,
     hasher.update(user_pubkey33)
     hasher.update(hp_pubkey33)
     hasher.update(bytes([tag]))
+    grid_v2.require_grid_version(grid_version)
     if leverage_class == "1.5x":
         hasher.update(bytes([0x15]))
+    if grid_version == 2:
+        hasher.update(bytes([grid_v2.GRID_V2_ID_TAG]))
     hasher.update(int(p0_cents).to_bytes(8, "big"))
     hasher.update(int(mint_cents).to_bytes(8, "big"))
     hasher.update(int(created_at).to_bytes(8, "big"))
@@ -240,7 +287,7 @@ ANNOUNCEMENT_FIELDS = {
 
 def make_announcement(oracle_secret, nonce_secret, *, event_id,
                       vault_id_hex, currency, maturity, now=None,
-                      leverage_class="2x"):
+                      leverage_class="2x", grid_version=1):
     """Signed announcement for ONE vault settlement event.
 
     Published before funding: the parties derive every CET's
@@ -286,7 +333,7 @@ def make_announcement(oracle_secret, nonce_secret, *, event_id,
         "announced_at": announced_at,
         "oracle_pubkey": oracle_pk.hex(),
         "nonce_pubkey": nonce_pk.hex(),
-        "grid": dict(GRIDS[leverage_class]),
+        "grid": grid_descriptor(leverage_class, grid_version),
     }
     msg_hash = hashlib.sha256(_canonical(ann)).digest()
     ann["signature"] = schnorr_sign(oracle_secret, msg_hash).hex()
@@ -559,9 +606,9 @@ def _valid_registry_record(record):
             return False
     if not 0 <= record["step"] < OUTCOME_COUNT:
         return False
-    if record["price_bps"] not in (
-            price_bps_for_step(record["step"], "2x"),
-            price_bps_for_step(record["step"], "1.5x")):
+    if record["price_bps"] not in tuple(
+            price_bps_for_step(record["step"], cls, version)
+            for cls in LEVERAGE_CLASSES for version in (1, 2)):
         return False
     if record["user_sats"] < 0 or record["hp_sats"] < 0:
         return False
@@ -610,7 +657,7 @@ def _recorded_attestation(ann, record):
             "nothing to re-release, the vault falls back to its "
             "refund timelock")
     if record["price_bps"] != price_bps_for_step(
-            record["step"], announcement_leverage_class(ann)):
+            record["step"], *announcement_grid(ann)):
         raise ValueError(
             "used-nonce record's outcome is not on the "
             "announced leverage class's grid; refusing to "
@@ -774,10 +821,10 @@ def attest(ann, oracle_secret, nonce_secret, *, step, price_bps,
             f"step {step} outside the {GRID_STEPS}-step grid "
             f"plus tails {TAIL_BELOW_FLOOR_STEP}/"
             f"{TAIL_ABOVE_CAP_STEP}")
-    cls = announcement_leverage_class(ann)
-    if price_bps != price_bps_for_step(step, cls):
+    cls, gv = announcement_grid(ann)
+    if price_bps != price_bps_for_step(step, cls, gv):
         raise ValueError(f"price_bps {price_bps} does not match step "
-                         f"{step} on the announced {cls} grid "
+                         f"{step} on the announced {cls} grid v{gv} "
                          "(tails carry only their exact sentinel)")
     x, oracle_pk = _even_secret(oracle_secret)
     k, nonce_pk = _even_secret(nonce_secret)

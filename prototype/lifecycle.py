@@ -185,9 +185,31 @@
 # against the recorded class, and a roll successor keeps the
 # class. Fees stay on C (notional) in both classes.
 #
+# Geometric grid v2 (DECISIONS.md section 39, wired): grid_version
+# 1 is the legacy linear grid above, bit for bit, double bps
+# rounding included, and stays every default, so a legacy vault, a
+# legacy journal and every pre-v2 caller keep settling on exactly
+# the rows they signed. Grid version 2 is an explicit, versioned
+# choice: the same 301 grid CETs plus tails 301/302, the same
+# boundary cents and an exact peg, steps at a constant ratio from
+# the pinned ppm table (oracle/grid_v2.py, hash-locked; no float
+# decides a settlement), selected on the pinned table's exact
+# midpoints -- never the legacy double bps rounding that shifted
+# the wired 2x worst from an exact 50.0 to 50.4 bp. A v2 vault id
+# inserts byte 0x02 after the currency (and any 0x15 class) byte;
+# a mint record may carry grid_version (absent = legacy v1, and v1
+# is never written explicitly), replay re-derives the id and every
+# close against the recorded version, and a roll successor keeps
+# it. The tails, fees and gap rule are version-independent: the
+# boundary cents are the v1 cents in both versions, so tail 301/302
+# continue the same edges. Measured wired, every US$ 1, in
+# tests/test_grid_v2.py.
+#
 # Signet only. No mainnet, no token, no real funds.
 
+import bisect
 import copy
+import functools
 import errno
 import fcntl
 import hashlib
@@ -199,6 +221,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "oracle"))
 
 import brl_leg  # noqa: E402
+import grid_v2  # noqa: E402
 import oracle  # noqa: E402
 
 SATS_PER_BTC = 100_000_000
@@ -254,7 +277,8 @@ _RECORD_FIELDS = {
               "mint_cents", "collateral_sats_per_side", "total_sats",
               "user_pubkey", "hp_pubkey", "created_at", "maturity",
               "rolled_from", "funding_txid"},
-             {"mint_fee_bps", "mint_fee_sats", "leverage_class"}),
+             {"mint_fee_bps", "mint_fee_sats", "leverage_class",
+              "grid_version"}),
     "settle": ({"kind", "mode", "vault_id", "currency",
                 "settlement"}, set()),
     "roll": ({"kind", "mode", "vault_id", "currency", "settlement",
@@ -372,6 +396,17 @@ def require_leverage_class(leverage_class):
     return leverage_class
 
 
+def require_grid_version(grid_version):
+    """1 (legacy linear) or 2 (geometric, DECISIONS.md section
+    39), plain int only: True is not version 1 and "2" is not a
+    version at all, so a hand-edited record fails closed here
+    instead of settling on a grid nobody signed."""
+    try:
+        return grid_v2.require_grid_version(grid_version)
+    except ValueError as exc:
+        raise LifecycleError(str(exc)) from exc
+
+
 def _round_half_up(numerator, denominator):
     return (2 * numerator + denominator) // (2 * denominator)
 
@@ -392,7 +427,7 @@ def total_collateral_sats(collateral_sats_per_side,
                                  leverage_class))
 
 
-def cet_price_bps(step, leverage_class="2x"):
+def cet_price_bps(step, leverage_class="2x", grid_version=1):
     """The step's price_bps label (the DLC outcome message field).
 
     2x is the legacy 5000 + 50*step. 1.5x steps are 1/180 of P0
@@ -408,10 +443,15 @@ def cet_price_bps(step, leverage_class="2x"):
         raise LifecycleError(
             f"CET step {step} outside 0..{OUTCOME_COUNT - 1}")
     require_leverage_class(leverage_class)
+    require_grid_version(grid_version)
     if step == TAIL_BELOW_FLOOR_STEP:
         return TAIL_BELOW_PRICE_BPS
     if step == TAIL_ABOVE_CAP_STEP:
         return TAIL_ABOVE_PRICE_BPS
+    if grid_version == 2:
+        # round_half_up(ppm/100), a label only (grid_v2.py),
+        # distinct for all 301 steps in both classes.
+        return grid_v2.price_bps_label(step, leverage_class)
     if leverage_class == "2x":
         return RANGE_MIN_BPS + step * CET_STEP_BPS
     return _round_half_up((60 + step) * 500, 9)
@@ -423,37 +463,71 @@ def is_tail_step(step):
                                           TAIL_ABOVE_CAP_STEP)
 
 
-def cet_step_price_cents(p0_cents, step, leverage_class="2x"):
+def cet_step_price_cents(p0_cents, step, leverage_class="2x",
+                         grid_version=1):
     """A grid step's exact price; a tail's BOUNDARY price (301:
     the step-0 price, 302: the step-300 price) -- a tail has no
     price of its own, and deriving one from its sentinel bps
     would invent 0 or an astronomical cent figure."""
     _require_int("entry price", p0_cents, 1)
+    require_grid_version(grid_version)
     if is_tail_step(step):
         require_leverage_class(leverage_class)
         return cet_step_price_cents(
             p0_cents,
             0 if step == TAIL_BELOW_FLOOR_STEP else CET_COUNT - 1,
-            leverage_class)
-    price_bps = cet_price_bps(step, leverage_class)
+            leverage_class, grid_version)
+    price_bps = cet_price_bps(step, leverage_class, grid_version)
+    if grid_version == 2:
+        return _grid_v2_price_cents(p0_cents, step, leverage_class)
     if leverage_class == "2x":
         return (p0_cents * price_bps + 5_000) // 10_000
     return _round_half_up(p0_cents * (60 + step), 180)
 
 
-def cet_floor_price_cents(p0_cents, leverage_class="2x"):
-    """Step-0 CET price: 0.5x P0 at 2x, P0/3 at 1.5x."""
-    return cet_step_price_cents(p0_cents, 0, leverage_class)
+def _grid_v2_price_cents(p0_cents, step, leverage_class):
+    """One v2 step's cents: round_half_up(P0 * ppm / 1e6) from
+    the pinned table, except the endpoints, which are the v1
+    boundary cents exactly -- the 1.5x step-0 ppm 333,333 is a
+    label-grade rounding of a third and deriving the floor cent
+    from it would move the gap edge by cents at large P0, and the
+    tails must continue the same edges in both versions. The peg
+    ppm is 1,000,000, so the peg cent is P0 exactly."""
+    if step in (0, CET_COUNT - 1):
+        return cet_step_price_cents(p0_cents, step, leverage_class, 1)
+    ppm = grid_v2.GRID_V2_PPM[leverage_class][step]
+    return (p0_cents * ppm + 500_000) // 1_000_000
 
 
-def cet_cap_price_cents(p0_cents, leverage_class="2x"):
+@functools.lru_cache(maxsize=64)
+def _grid_v2_midpoint_sums(p0_cents, leverage_class):
+    """Consecutive v2 price-cent sums, the exact midpoints doubled
+    (non-decreasing: the ppm table rises, rounding is monotone,
+    and the v1 boundary cents bound the interior). Cached per
+    (P0, class) so the selector is a bisect, not 301 rows."""
+    prices = [_grid_v2_price_cents(p0_cents, step, leverage_class)
+              for step in range(CET_COUNT)]
+    return tuple(a + b for a, b in zip(prices, prices[1:]))
+
+
+def cet_floor_price_cents(p0_cents, leverage_class="2x",
+                          grid_version=1):
+    """Step-0 CET price: 0.5x P0 at 2x, P0/3 at 1.5x. The same
+    cent in both grid versions, by construction."""
+    return cet_step_price_cents(p0_cents, 0, leverage_class,
+                                grid_version)
+
+
+def cet_cap_price_cents(p0_cents, leverage_class="2x",
+                        grid_version=1):
     """Step-300 CET price (2.0x P0 in both classes, legacy
     rounding kept for 2x)."""
     return cet_step_price_cents(p0_cents, CET_COUNT - 1,
-                                leverage_class)
+                                leverage_class, grid_version)
 
 
-def below_cet_floor(p0_cents, p1_cents, leverage_class="2x"):
+def below_cet_floor(p0_cents, p1_cents, leverage_class="2x",
+                    grid_version=1):
     """True iff no GRID CET can pay the peg at p1 (the gap
     path, now backed on L1 by tail outcome 301).
 
@@ -471,6 +545,9 @@ def below_cet_floor(p0_cents, p1_cents, leverage_class="2x"):
     unclaimed and none claimed twice."""
     _require_int("entry price", p0_cents, 1)
     _require_int("settlement price", p1_cents)
+    # Version-independent (the boundary cents are shared), but
+    # validated: an unknown version must fail closed, not gap.
+    require_grid_version(grid_version)
     if require_leverage_class(leverage_class) == "2x":
         return 2 * p1_cents < p0_cents
     return p1_cents < cet_floor_price_cents(p0_cents, "1.5x")
@@ -491,7 +568,7 @@ def cet_floor_label(leverage_class="2x"):
 
 
 def cet_payout(p0_cents, mint_cents, total_sats, step,
-               leverage_class="2x"):
+               leverage_class="2x", grid_version=1):
     _require_int("entry price", p0_cents, 1)
     _require_int("mint", mint_cents, 1)
     _require_int("vault total", total_sats, 0)
@@ -500,6 +577,7 @@ def cet_payout(p0_cents, mint_cents, total_sats, step,
         raise LifecycleError(
             f"CET step {step} outside 0..{OUTCOME_COUNT - 1}")
     require_leverage_class(leverage_class)
+    require_grid_version(grid_version)
     if is_tail_step(step):
         # 301: the whole vault, HP 0 -- the floor split stated
         # directly, not settle_sats at the boundary cent: when
@@ -515,14 +593,20 @@ def cet_payout(p0_cents, mint_cents, total_sats, step,
             user, hp = total_sats, 0
         else:
             cap = cet_payout(p0_cents, mint_cents, total_sats,
-                             CET_COUNT - 1, leverage_class)
+                             CET_COUNT - 1, leverage_class,
+                             grid_version)
             user, hp = cap["user_sats"], cap["hp_sats"]
         return {"step": step,
-                "price_bps": cet_price_bps(step, leverage_class),
+                "price_bps": cet_price_bps(step, leverage_class,
+                                           grid_version),
                 "price_cents": cet_step_price_cents(
-                    p0_cents, step, leverage_class),
+                    p0_cents, step, leverage_class, grid_version),
                 "user_sats": user, "hp_sats": hp}
-    if leverage_class == "2x":
+    if grid_version == 2:
+        price_bps = cet_price_bps(step, leverage_class, 2)
+        price_cents = _grid_v2_price_cents(p0_cents, step,
+                                           leverage_class)
+    elif leverage_class == "2x":
         # Legacy path, literal: existing 2x journals and grids
         # must not move by a satoshi or a cent.
         price_bps = RANGE_MIN_BPS + step * CET_STEP_BPS
@@ -536,7 +620,7 @@ def cet_payout(p0_cents, mint_cents, total_sats, step,
 
 
 def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
-                  leverage_class="2x"):
+                  leverage_class="2x", grid_version=1):
     """Nearest GRID CET, or None outside the class grid of P0
     (cet.rs): [0.5x, 2.0x] at 2x, [step-0 price, 2*P0] at 1.5x.
 
@@ -552,6 +636,24 @@ def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
     _require_int("vault total", total_sats, 0)
     _require_int("settlement price", p1_cents)
     require_leverage_class(leverage_class)
+    require_grid_version(grid_version)
+    if grid_version == 2:
+        # Exact midpoints of the pinned table's cents, never the
+        # legacy double bps rounding: the step is the count of
+        # midpoint sums strictly below 2*p1, so a price exactly
+        # on a midpoint takes the LOWER step, deterministically,
+        # in both languages. The band is the shared boundary
+        # cents, cent for cent the v1 band.
+        if p1_cents < cet_floor_price_cents(p0_cents,
+                                            leverage_class, 2) \
+                or p1_cents > cet_cap_price_cents(p0_cents,
+                                                  leverage_class, 2):
+            return None
+        step = bisect.bisect_left(
+            _grid_v2_midpoint_sums(p0_cents, leverage_class),
+            2 * p1_cents)
+        return cet_payout(p0_cents, mint_cents, total_sats, step,
+                          leverage_class, 2)
     if leverage_class == "1.5x":
         if p1_cents < cet_floor_price_cents(p0_cents, "1.5x") \
                 or p1_cents > 2 * p0_cents:
@@ -572,7 +674,7 @@ def cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
 
 
 def outcome_for_price(p0_cents, mint_cents, total_sats, p1_cents,
-                      leverage_class="2x"):
+                      leverage_class="2x", grid_version=1):
     """The announced outcome a valid price settles at: the
     nearest grid CET inside the band, tail 301 strictly below
     the step-0 price, tail 302 strictly above the step-300
@@ -589,15 +691,16 @@ def outcome_for_price(p0_cents, mint_cents, total_sats, p1_cents,
     """
     _require_int("settlement price", p1_cents, 1)
     cet = cet_for_price(p0_cents, mint_cents, total_sats, p1_cents,
-                        leverage_class)
+                        leverage_class, grid_version)
     if cet is not None:
         return cet
     step = (TAIL_BELOW_FLOOR_STEP
             if p1_cents < cet_floor_price_cents(p0_cents,
-                                                leverage_class)
+                                                leverage_class,
+                                                grid_version)
             else TAIL_ABOVE_CAP_STEP)
     return cet_payout(p0_cents, mint_cents, total_sats, step,
-                      leverage_class)
+                      leverage_class, grid_version)
 
 
 def roll_due(p0_cents, p1_cents, signed_at, maturity):
@@ -696,7 +799,7 @@ def _check_party_keys(user_pubkey, hp_pubkey):
 
 
 def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
-                 created_at, leverage_class="2x"):
+                 created_at, leverage_class="2x", grid_version=1):
     """sha256(user || hp || tag [|| 0x15] || P0 || mint ||
     created_at), terms.rs. The class byte exists only for 1.5x,
     so every 2x vault id is the legacy hash; the same terms in
@@ -710,12 +813,18 @@ def vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents, mint_cents,
     _require_int("created_at", created_at, 0, 2 ** 64 - 1)
     _check_party_keys(user_pubkey, hp_pubkey)
     require_leverage_class(leverage_class)
+    require_grid_version(grid_version)
     h = hashlib.sha256()
     h.update(bytes(user_pubkey))
     h.update(bytes(hp_pubkey))
     h.update(bytes([CURRENCIES[currency]]))
     if leverage_class in _LEVERAGE_CLASS_TAG:
         h.update(bytes([_LEVERAGE_CLASS_TAG[leverage_class]]))
+    if grid_version == 2:
+        # After any class byte; v1 has no byte (legacy hash), and
+        # 0x02 vs 0x15 keeps the only same-length preimages
+        # (2x v2, 1.5x v1) distinct. See oracle/grid_v2.py.
+        h.update(bytes([grid_v2.GRID_V2_ID_TAG]))
     for value in (p0_cents, mint_cents, created_at):
         h.update(value.to_bytes(8, "big"))
     return h.hexdigest()
@@ -1090,13 +1199,21 @@ class Ledger:
                               for v in (p0, mint_cents, created))
                 coll = collateral_sats(p0, mint_cents) if ints_ok else 0
                 cls = entry.get("leverage_class", "2x")
+                gv = entry.get("grid_version", 1)
                 ok = (
                     ints_ok and coll > 0
                     and cls in LEVERAGE_CLASSES
+                    # Absent = legacy v1; the writer never emits
+                    # an explicit 1, a bool or a string, so any
+                    # present value but plain int 2 is a record
+                    # no writer made (fail closed, never a grid
+                    # guessed from a hand edit).
+                    and type(gv) is int and gv in (1, 2)
+                    and ("grid_version" not in entry or gv == 2)
                     and entry.get("currency") in CURRENCIES
                     and vid == vault_id_hex(user, hp, entry["currency"],
                                             p0, mint_cents, created,
-                                            cls)
+                                            cls, gv)
                     and entry.get("user_pubkey") == user.hex()
                     and entry.get("hp_pubkey") == hp.hex()
                     and _strict_int_eq(
@@ -1187,6 +1304,7 @@ class Ledger:
                 p1 = s["attested_price_cents"]
                 signed_at = s["oracle_signed_at"]
                 cls = mint.get("leverage_class", "2x")
+                gv = mint.get("grid_version", 1)
                 # A settle re-derives through the tails (a
                 # journaled 301/302 must recompute); a roll
                 # stays grid-only, so a hand-appended roll from
@@ -1197,9 +1315,10 @@ class Ledger:
                 cet = (cet_for_price if kind == "roll"
                        else outcome_for_price)(
                            mint["p0_cents"], mint["mint_cents"],
-                           mint["total_sats"], p1, cls) \
+                           mint["total_sats"], p1, cls, gv) \
                     if type(p1) is int and p1 > 0 \
-                    and cls in LEVERAGE_CLASSES else None
+                    and cls in LEVERAGE_CLASSES \
+                    and type(gv) is int and gv in (1, 2) else None
                 exact_user, exact_hp = settle_sats(
                     mint["total_sats"], mint["mint_cents"], p1) \
                     if cet is not None else (None, None)
@@ -1281,6 +1400,9 @@ class Ledger:
                         and successor.get("rolled_from") == vid
                         and successor.get("leverage_class", "2x")
                         == cls
+                        and successor.get("grid_version", 1) == gv
+                        and type(successor.get("grid_version", 1))
+                        is int
                         and successor.get("currency")
                         == mint.get("currency")
                         and _strict_int_eq(
@@ -1380,6 +1502,7 @@ class Ledger:
                     "currency": entry.get("currency"),
                     "leverage_class":
                         entry.get("leverage_class", "2x"),
+                    "grid_version": entry.get("grid_version", 1),
                     "p0_cents": entry.get("p0_cents"),
                     "mint_cents": entry.get("mint_cents"),
                     "collateral_sats_per_side":
@@ -1427,7 +1550,7 @@ def _require_now(now):
 def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
          created_at, rolled_from=None, attestation=None,
          oracle_pubkey=None, now=None, p0_source=None,
-         leverage_class="2x"):
+         leverage_class="2x", grid_version=1):
     """Record a new vault (dry-run).
 
     With `attestation` + `oracle_pubkey`, the round must pass
@@ -1440,6 +1563,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     _require_ledger(ledger)
     _require_now(now)
     require_leverage_class(leverage_class)
+    require_grid_version(grid_version)
     _require_int("entry price", p0_cents, 1, 2 ** 64 - 1)
     _require_int("mint", mint_cents, 1, 2 ** 64 - 1)
     _require_int("created_at", created_at, 0, 2 ** 64 - 1)
@@ -1486,7 +1610,8 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     elif p0_source is None:
         p0_source = "operator-asserted-fixture"
     vid = vault_id_hex(user_pubkey, hp_pubkey, currency, p0_cents,
-                       mint_cents, created_at, leverage_class)
+                       mint_cents, created_at, leverage_class,
+                       grid_version)
     if p0_source == "oracle-attestation (roll)":
         # The successor shape only re-derives against an
         # earlier roll entry naming this vault at this P0,
@@ -1510,7 +1635,7 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
     coll = collateral_sats(p0_cents, mint_cents)
     if coll == 0:
         raise LifecycleError("collateral rounds to 0 sats; mint too small")
-    return ledger.append({
+    record = {
         "kind": "mint", "mode": "dry-run", "vault_id": vid,
         "currency": currency, "p0_cents": p0_cents,
         "p0_source": p0_source, "oracle_signed_at": oracle_signed_at,
@@ -1531,7 +1656,13 @@ def mint(ledger, *, currency, p0_cents, mint_cents, user_pubkey, hp_pubkey,
         "created_at": created_at,
         "maturity": created_at + MATURITY_SECONDS,
         "rolled_from": rolled_from, "funding_txid": None,
-    })
+    }
+    if grid_version == 2:
+        # v1 records keep their exact legacy shape (absent =
+        # v1); only a v2 mint names its version, and the vault
+        # id's 0x02 byte binds it either way.
+        record["grid_version"] = 2
+    return ledger.append(record)
 
 
 def _require_pinned_oracle(ledger, oracle_pubkey):
@@ -1598,6 +1729,7 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
         raise LifecycleError("oracle round refused: " + "; ".join(failures))
     p1 = _attested_price_cents(vault["currency"], rnd, purpose)
     cls = vault.get("leverage_class", "2x")
+    gv = require_grid_version(vault.get("grid_version", 1))
     if purpose == "roll":
         # Rolls stay grid-only: a tail outcome carries no real
         # price to reopen at (its price_cents is the boundary,
@@ -1605,7 +1737,7 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
         # the successor at an invented P0. Settle the tail
         # instead; a fresh vault can mint at a real price.
         cet = cet_for_price(vault["p0_cents"], vault["mint_cents"],
-                            vault["total_sats"], p1, cls)
+                            vault["total_sats"], p1, cls, gv)
         if cet is None:
             raise LifecycleError(
                 f"attested price {p1} cents is outside the CET "
@@ -1616,7 +1748,7 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
     else:
         cet = outcome_for_price(vault["p0_cents"],
                                 vault["mint_cents"],
-                                vault["total_sats"], p1, cls)
+                                vault["total_sats"], p1, cls, gv)
     exact_user, exact_hp = settle_sats(vault["total_sats"],
                                        vault["mint_cents"], p1)
     fee_bps, fee = redeem_fee_for_outcome(cet["step"],
@@ -1722,11 +1854,12 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
             "successor created_at predates the attestation; a "
             "vault cannot be created at a price attested later")
     cls = vault.get("leverage_class", "2x")
+    gv = require_grid_version(vault.get("grid_version", 1))
     new_hp = hp_collateral_sats(new_coll, cls)
     new_id = vault_id_hex(bytes.fromhex(vault["user_pubkey"]),
                           bytes.fromhex(vault["hp_pubkey"]),
                           vault["currency"], p1, vault["mint_cents"],
-                          created, cls)
+                          created, cls, gv)
     if new_id in ledger.vaults():
         raise LifecycleError(f"roll target vault {new_id} already exists")
     entry = ledger.append({
@@ -1745,7 +1878,7 @@ def roll(ledger, *, vault_id, attestation, oracle_pubkey, now=None,
          hp_pubkey=bytes.fromhex(vault["hp_pubkey"]),
          created_at=created, rolled_from=vault_id,
          p0_source="oracle-attestation (roll)",
-         leverage_class=cls)
+         leverage_class=cls, grid_version=gv)
     return entry
 
 

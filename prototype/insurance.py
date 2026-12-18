@@ -3009,7 +3009,8 @@ class InsuranceKeeper:
         if price is not None and lifecycle.cet_for_price(
                 engine_state["p0_cents"],
                 engine_state["mint_cents"],
-                engine_state["total_sats"], price, cls) is None \
+                engine_state["total_sats"], price, cls,
+                engine_state.get("grid_version", 1)) is None \
                 and not (action == "redeem" and price >
                          lifecycle.cet_cap_price_cents(
                              engine_state["p0_cents"], cls)):

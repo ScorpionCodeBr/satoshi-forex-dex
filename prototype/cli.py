@@ -183,6 +183,10 @@ def main(argv=None):
     mint.add_argument("--operator-p0", action="store_true",
                       help="record an operator-asserted fixture P0, "
                            "labelled as such in the ledger")
+    mint.add_argument("--grid-version", type=_canonical_int,
+                      choices=[1, 2], default=1,
+                      help="1 = legacy linear grid (default), "
+                           "2 = geometric grid (DECISIONS 39)")
     mint.add_argument("--now", type=_canonical_int, default=None,
                       help="verification time (default: current time)")
 
@@ -388,7 +392,7 @@ def main(argv=None):
                 oracle_pubkey=(_hex_bytes(args.oracle_pubkey,
                                           "oracle pubkey")
                                if args.oracle_pubkey is not None else None),
-                now=args.now)
+                now=args.now, grid_version=args.grid_version)
             _print(entry)
         elif args.cmd == "cross-check":
             result = lifecycle.cross_check(ledger)

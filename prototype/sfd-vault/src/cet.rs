@@ -83,7 +83,8 @@
 //! (SHA-256 of the canonical CET encoding) is kept only for the
 //! adaptor prototype tests.
 
-use crate::terms::{LeverageClass, VaultTerms, RANGE_MIN_BPS};
+use crate::grid_v2::{grid_v2_ppm, grid_v2_price_bps};
+use crate::terms::{GridVersion, LeverageClass, VaultTerms, RANGE_MIN_BPS};
 
 /// Number of price-grid steps, the same in both classes:
 /// `(20000 - 5000) / 50 + 1` at 2x, steps `60..=360` over 180 at
@@ -197,7 +198,28 @@ pub fn cet_payout(terms: &VaultTerms, step: u32) -> Option<CetPayout> {
     if step as usize >= GRID_COUNT {
         return None;
     }
-    let (price_bps, price_cents) = match terms.leverage_class {
+    let (price_bps, price_cents) = match terms.grid_version {
+        GridVersion::V2Geometric => (
+            grid_v2_price_bps(terms.leverage_class, step),
+            grid_v2_price_cents(terms, step),
+        ),
+        GridVersion::V1Linear => v1_price(terms, step),
+    };
+    let (user_sats, hp_sats) = settle_sats(terms, price_cents);
+    Some(CetPayout {
+        step,
+        price_bps,
+        price_cents,
+        user_sats,
+        hp_sats,
+    })
+}
+
+/// The legacy linear row's (label, cents), literal: v1 vaults and
+/// the v2 boundary cents both come from here, so the tails
+/// continue the same edges in both versions.
+fn v1_price(terms: &VaultTerms, step: u32) -> (u32, u64) {
+    match terms.leverage_class {
         LeverageClass::TwoX => {
             let price_bps = RANGE_MIN_BPS + step * CET_STEP_BPS;
             // Grid price, rounded to the nearest cent (exact for
@@ -219,15 +241,22 @@ pub fn cet_payout(terms: &VaultTerms, step: u32) -> Option<CetPayout> {
                 round_half_up(terms.p0_cents as u128 * (60 + step) as u128, 180) as u64;
             (price_bps, price_cents)
         }
-    };
-    let (user_sats, hp_sats) = settle_sats(terms, price_cents);
-    Some(CetPayout {
-        step,
-        price_bps,
-        price_cents,
-        user_sats,
-        hp_sats,
-    })
+    }
+}
+
+/// One v2 step's cents: `round_half_up(P0 * ppm / 1e6)` from the
+/// pinned table (`crate::grid_v2`), except the endpoints, which
+/// are the v1 boundary cents exactly -- the 1.5x step-0 ppm
+/// 333,333 is a label-grade rounding of a third and deriving the
+/// floor cent from it would move the gap edge by cents at large
+/// `P0`. The peg ppm is 1,000,000, so the peg cent is `P0`
+/// exactly. Byte-identical to `lifecycle._grid_v2_price_cents`.
+fn grid_v2_price_cents(terms: &VaultTerms, step: u32) -> u64 {
+    if step == 0 || step as usize == GRID_COUNT - 1 {
+        return v1_price(terms, step).1;
+    }
+    let ppm = grid_v2_ppm(terms.leverage_class)[step as usize] as u128;
+    ((terms.p0_cents as u128 * ppm + 500_000) / 1_000_000) as u64
 }
 
 /// All 303 CET payouts, in step order: the 301 grid rows, then
@@ -264,6 +293,27 @@ pub fn cet_for_price(terms: &VaultTerms, p1_cents: u64) -> Option<CetPayout> {
     }
     if p1_cents > cap {
         return cet_payout(terms, TAIL_ABOVE_CAP_STEP);
+    }
+    if terms.grid_version == GridVersion::V2Geometric {
+        // Exact midpoints of the pinned table's cents, never the
+        // legacy double bps rounding: the step is the count of
+        // consecutive-price sums strictly below 2 * p1, so a price
+        // exactly on a midpoint takes the LOWER step,
+        // deterministically, in both languages
+        // (lifecycle.cet_for_price bisects the same sums).
+        let doubled = 2 * p1_cents as u128;
+        let mut step = 0u32;
+        let mut previous = grid_v2_price_cents(terms, 0) as u128;
+        for next in 1..GRID_COUNT as u32 {
+            let price = grid_v2_price_cents(terms, next) as u128;
+            if previous + price < doubled {
+                step = next;
+            } else {
+                break;
+            }
+            previous = price;
+        }
+        return cet_payout(terms, step);
     }
     let step = match terms.leverage_class {
         LeverageClass::TwoX => {
@@ -923,5 +973,66 @@ mod tests {
         let eur = sateur_1_5x_prototype();
         assert_eq!(settle_sats(&eur, 5_833_333), (171_429, 188_571));
         assert_eq!(roll_top_up_sats(&eur, 5_833_333), 154_285);
+    }
+    #[test]
+    fn grid_v2_rows_ids_and_selector_match_the_python_vectors() {
+        // DECISIONS 39 cross-language lock: the same six row hashes
+        // and three vault ids prototype/tests/test_grid_v2.py
+        // asserts (all 303 rows, "step:bps:cents:user:hp"
+        // comma-joined), the exact-midpoint lower-step rule, tails
+        // at the shared boundary cents, and a hand-edited version
+        // refused by validate. Legacy v1 rows are in the table too,
+        // so v2 landing cannot move a legacy satoshi unnoticed.
+        use sha2::{Digest, Sha256};
+        let v2 = |t: &VaultTerms| {
+            VaultTerms::new_with_class_and_grid(
+                t.user_pubkey, t.hp_pubkey, t.currency, t.p0_cents,
+                t.mint_cents, t.created_at, t.leverage_class,
+                GridVersion::V2Geometric,
+            )
+            .expect("v2 terms valid")
+        };
+        let usd = satusd_prototype();
+        let usd15 = satusd_1_5x_prototype();
+        let eur = sateur_prototype();
+        let eur15 = sateur_1_5x_prototype();
+        for (terms, want) in [
+            (usd.clone(), "2e42a767f25e315497375a0a6ddfd3139dbe033fa7d5a94ce74beadf2a260637"),
+            (usd15.clone(), "a666588e1f3612dfa20510135ab3754b3974b131eaaec599ed1c399dbb30dec7"),
+            (v2(&usd), "1d3d57359829b83b3df0ceb2201884c26af37fa7d52815410750273a5ccdfc5e"),
+            (v2(&usd15), "fbca3213fe1819da542321e38596daea139a9d12bae90616ddb4b5ddc1b6c0c7"),
+            (v2(&eur), "24a392b94b3157bfc4850649c97b3e637657efa837bbf9da287a628839007b5b"),
+            (v2(&eur15), "96a5de5444232d28c78aad657689c47d25c8b09cbf62337af0d1237c1817ffb8"),
+        ] {
+            let rows = all_cets(&terms);
+            assert_eq!(rows.len(), 303);
+            assert!(rows.iter().all(|c| c.user_sats + c.hp_sats == terms.total_sats()));
+            let joined = rows.iter().map(|c| format!(
+                "{}:{}:{}:{}:{}", c.step, c.price_bps, c.price_cents,
+                c.user_sats, c.hp_sats)).collect::<Vec<_>>().join(",");
+            let hash: String = Sha256::digest(joined.as_bytes())
+                .iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hash, want);
+        }
+        let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        assert_eq!(hex(v2(&usd).vault_id),
+            "e1772c5771d20a7160e677db8ecafc8bb372753c32f587c2987c34c9abb3ece7");
+        assert_eq!(hex(v2(&usd15).vault_id),
+            "6100492e8db70016b3386e81e48d0684d4c2b3c04aca307683b79528f02b4e8b");
+        assert_eq!(hex(v2(&eur15).vault_id),
+            "03093fab305f98ac934c5c9d36c749c06439990bd67f39f472c3e9ddd6ea21d8");
+        for (terms, midpoint) in [(v2(&usd), 4_510_422u64), (v2(&usd15), 3_008_985)] {
+            assert_eq!(cet_for_price(&terms, midpoint).expect("in band").step, 0);
+            assert_eq!(cet_for_price(&terms, midpoint + 1).expect("in band").step, 1);
+            let floor = cet_payout(&terms, 0).expect("floor").price_cents;
+            assert_eq!(cet_for_price(&terms, floor - 1).expect("tail").step, TAIL_BELOW_FLOOR_STEP);
+            assert_eq!(cet_for_price(&terms, floor).expect("grid").step, 0);
+            assert_eq!(cet_for_price(&terms, 2 * terms.p0_cents).expect("grid").step, 300);
+            assert_eq!(cet_for_price(&terms, 2 * terms.p0_cents + 1).expect("tail").step, TAIL_ABOVE_CAP_STEP);
+        }
+        let mut edited = usd.clone();
+        edited.grid_version = GridVersion::V2Geometric;
+        assert!(edited.validate().is_err(), "v1 id re-read as v2 must refuse");
+        assert_eq!(GridVersion::from_number(3), None);
     }
 }
