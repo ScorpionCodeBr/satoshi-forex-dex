@@ -90,6 +90,19 @@ jobs:
           # condition above).
           - rehearse_cohort_early.py
           - rehearse_fund_l1.py
+          # hard17 cycle 3, added at integration: grid v2 early
+          # step 73 at the line plus 1.5x maturity near the floor
+          # (12/12 locally; invokes cargo --offline --release
+          # --example grid_v2_cet itself, pre-built below) and the
+          # insured funding through the Rust v2 fee output (18/18;
+          # needs the WP5 binary at the gated debug path, already
+          # installed below; one normal-tier draw, not the whole
+          # table -- that is why it is not dispatch-only). Both on
+          # push inside the 180-minute timeout: their hosted times
+          # are unmeasured until the first hosted run, and the
+          # timeout is a ceiling with room, not a measured number.
+          - rehearse_grid_v2.py
+          - rehearse_insured_funding.py
     env:
       TMPDIR: ${{ runner.temp }}/sfd-tmp
     steps:
@@ -138,7 +151,8 @@ jobs:
         run: |
           (cd prototype && cargo build --locked --example regtest_cet)
           (cd prototype && cargo build --release --locked \
-            --example regtest_cet --example early_cet --bin wp5_setup)
+            --example regtest_cet --example early_cet \
+            --example grid_v2_cet --bin wp5_setup)
           mkdir -p prototype/target/debug
           install -m 0755 prototype/target/release/wp5_setup \
             prototype/target/debug/wp5_setup

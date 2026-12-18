@@ -93,23 +93,29 @@ de provedor de hedge ou de LP apareça, nem que sete operadores
 independentes existam. A rolagem WP6 na Signet, com vencimento em
 2026-12-22, é uma observação datada, não um resultado reivindicado cedo.
 
-**Ciclo 2, 2026-12-17 (DECISIONS 39, estado; 42–45), C7/C8 ainda abertos:**
+**Ciclos 2–3, 2026-12-17 (DECISIONS 39, estado; 42–49), C7/C8 ainda abertos:**
 grade geométrica v2 fiada e versionada (v1 bit a bit e ainda o padrão; pior
-23,2/30,0 pb contra 50,4/83,0 da v1, bilateral, ainda sem regtest da v2,
-liquidação antecipada na v2 recusando pelo nome); cotação v2 do roteador
-admite a cauda 302 plana no teto e recusa a 301 pelo nome (`gap_settle` é
-essa saída; uma 301 roteada não está construída), funding reconciliado numa
-curva mais um limite legado nomeado; liquidação antecipada fiada — sessões,
-codificação, keeper, enchimento, checkpoint de coorte gasto em regtest
-15/15 — com o transporte por operador especificado, não construído; e o
-único portador possível do fundo na L1 construído, um fundo de época de
-coorte segurada fechada detido n-de-n pelos membros (regtest 24/24), ao lado
-da prova de que um teto global, uma taxa compulsória e qualquer portador
-entre estranhos não segurados são impossíveis no Bitcoin de hoje. O
-construtor em Rust ainda não emite a saída de taxa v2 do fundo, não existe
-transporte para nenhuma das montagens, e a corrida completa, a CI hospedada
-verde, os clientes ocultos e o conselho de fechamento ainda estão à frente
-(`GATES_C7_C8.pt-BR.md`). A régua não se move só por fiação: **35/37 = 94,6%
+23,2/30,0 pb contra 50,4/83,0 da v1, bilateral), a borda antecipada dela
+decidida como a imagem do seletor dos preços de gatilho — um resultado
+precificado 6,02 pb de P0 dentro da linha, declarado — e as duas liquidações
+v2 gastas em regtest 12/12; a cotação v2 do roteador admite a cauda 302 plana
+no teto, e a 301 roteada foi contada e recusada na forma anunciada (um mint
+novo abaixo do piso não se financia, escrow não é produto, a pausa do saque
+a proíbe, um penhasco de fronteira medido de 28.614 sats), com a rota
+só-de-saída construída no lugar; liquidação antecipada fiada e o transporte
+por operador dela construído — processos separados, queima durável,
+revelação primeiro no quadro, keeper do quadro, em emulação local; e o único
+portador possível do fundo na L1, um fundo de época de coorte segurada
+fechada (regtest 24/24), agora com a saída de taxa v2 em Rust e os drivers
+(18/18; 84 sats de poeira na escala do WP5, então os cofres WP5 entregues
+recusam seguro pelo nome), ao lado da prova de que um teto global, uma taxa
+compulsória e qualquer portador entre estranhos não segurados são
+impossíveis no Bitcoin de hoje. Ainda à frente, exatamente: lotes de DKG e
+um proponente de reserva sobre esses processos, o protocolo de montagem do
+fundo em pedaços, a saída de taxa v2 da transação de roll, o penhasco de
+28.614 sats e o saque do livro-razão por ordem de chegada, e a corrida
+completa, a CI hospedada verde, os clientes ocultos e o conselho de
+fechamento (`GATES_C7_C8.pt-BR.md`). A régua não se move só por fiação: **35/37 = 94,6%
 ao lado de 40,8%**, desenho 0.10.0, desenho, motor e simulações, NÃO um
 produto.
 
@@ -173,9 +179,10 @@ flowchart LR
    antecipada *unilateral* (DECISIONS 41) está construída nas camadas
    de oráculo/transação e provada em regtest no caminho de limiar
    (11/11) e desde então fiada (DECISIONS 44: sessões/codificação, keeper,
-   enchimento, checkpoint de coorte gasto 15/15); o transporte por operador
-   está especificado, não construído, o sucessor é nomeado, não executado, e
-   a liquidação antecipada na grade v2 recusa pelo nome.
+   enchimento, checkpoint de coorte gasto 15/15), com o transporte por
+   operador construído em emulação local (DECISIONS 46) e a liquidação
+   antecipada na grade v2 gasta 12/12 (47); lotes de DKG, proponente de
+   reserva e o sucessor executado, não.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
    um oráculo na Signet; shares FROST de limiar provadas em regtest num
@@ -245,7 +252,7 @@ fundo só tem portador na L1 dentro de uma época de coorte segurada fechada**
 (DECISIONS 43, regtest 24/24; entre estranhos bilaterais não segurados um
 está provado impossível, como um teto global e uma taxa compulsória), e a
 rolagem antecipada de ±30% continua cooperativa (liquidação antecipada
-fiada, transporte não construído). O C8 portanto continua aberto pelo nome
+e o transporte dela construídos em emulação; sem operadores independentes). O C8 portanto continua aberto pelo nome
 (`GATES_C7_C8.pt-BR.md`); rebaixar os restos dele a pós-v1.0 para
 fechar 100% seria um 100% falso.
 

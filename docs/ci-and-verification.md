@@ -82,6 +82,8 @@ python3 prototype/regtest/rehearse_threshold_tail_cets.py
 python3 prototype/regtest/rehearse_early_settlement.py
 python3 prototype/regtest/rehearse_cohort_early.py
 python3 prototype/regtest/rehearse_fund_l1.py
+python3 prototype/regtest/rehearse_grid_v2.py
+python3 prototype/regtest/rehearse_insured_funding.py
 ```
 
 The last three landed in the hard14/15 integration (2026-12-17;
@@ -101,6 +103,15 @@ load, one of its two cohorts). That is a decision, declared: a first
 dispatch measures it hosted, only then is the push path an honest
 question, and skipping it on push is visible in the run, never silent.
 Locally, budget accordingly and do not call a timeout a pass.
+Cycle 3 (2026-12-17) added the last two, both on push:
+`rehearse_grid_v2.py` (12/12 on its front's tree; cargo
+`--offline --release --example grid_v2_cet`, pre-built) and
+`rehearse_insured_funding.py` (18/18; the WP5 binary at the gated
+path, one normal-tier draw and not the whole 3,071-bucket table,
+which is exactly why it is not dispatch-only like the fund
+rehearsal). Their hosted times are unmeasured; 180 minutes is a
+ceiling with room, not a measured number, and a timeout is never
+a pass.
 
 Each starts its own throwaway regtest node and exits 0 only if every
 check it prints passes; the printed count is the authority, not a
@@ -169,7 +180,7 @@ for a head); superseded pull-request runs are.
 
 ### `.github/workflows/regtest.yml` -- push to main, on demand
 
-One job per rehearsal from section 1, fourteen in the matrix (thirteen
+One job per rehearsal from section 1, sixteen in the matrix (fifteen
 on push; the fund rehearsal dispatch-only, section 1),
 `fail-fast: false` so one failure cannot hide the other verdicts,
 180 minutes each, 350 for the fund. The node is Bitcoin Core 32.1, the reference
@@ -231,7 +242,12 @@ local runs are in the dated addendum of `GATES_C7_C8.md`. Cycle-2
 integration note, 2026-12-17: counts on the merged tree are 1,201
 prototype / 525 oracle / 111 root / 6 regtest-offline and 153 Rust
 `#[test]` functions, docs-sync 133 checks, fourteen regtest rehearsals
-in the matrix (fund dispatch-only). No hosted run exists yet --
+in the matrix (fund dispatch-only). Cycle-3 integration note,
+2026-12-17: counts on the merged tree are 1,237 prototype / 535
+oracle / 111 root / 6 regtest-offline and 163 Rust `#[test]`
+functions, docs-sync 133 checks, sixteen regtest rehearsals in the
+matrix (fund still dispatch-only; grid v2 and insured funding on
+push, hosted times unmeasured). No hosted run exists yet --
 workflows in the tree are not green CI.
 
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so

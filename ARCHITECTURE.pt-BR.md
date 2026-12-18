@@ -116,8 +116,12 @@ caminho de limiar, provado por consenso em regtest **11/11** (CET a −40% cerca
 sete dias antes do vencimento, seis partes reais de DKG); checkpoints de estresse
 de coorte de seis em seis horas gastos em regtest **15/15**, com
 sessões/codificação, keeper, enchimento e runbook construídos (seção 44).
-Aberto: transporte por operador (especificado, não construído), o sucessor
-nomeado, não executado, liquidação antecipada na grade v2 recusando pelo nome. Tira a contraparte da saída, nunca o oráculo.
+Transporte por operador construído em emulação local — processos separados,
+queima durável, revelação primeiro no quadro, keeper do quadro (seção 46) — e
+liquidação antecipada na grade v2 na borda por preço, regtest 12/12 (seção 47).
+Aberto: lotes de DKG de nonces de dígito e um proponente de reserva sobre
+esses processos, o sucessor nomeado, não executado, operadores independentes
+(pós-v1.0 por natureza). Tira a contraparte da saída, nunca o oráculo.
 
 ## 4. Dados do oráculo
 
@@ -140,15 +144,19 @@ não trava confiscável), spot v2 assinado com pausa de cunhagem a 10%, keeper d
 auto-roll, AMM híbrida amarrada ao oráculo (CL de 50 pb de meia-largura, stableswap
 A = 25, 50% CL / 50% stableswap, taxa de 0,05% dividida 80/20/0, pausa de disjuntor,
 retiradas nunca pausam), roteador de cofres inteiros e de subconjuntos fracionários
-(cotação v2 admitindo a 302 plana no teto, 301 recusada pelo nome, seção 42),
+(cotação v2 admitindo a 302 plana no teto, 301 recusada pelo nome, seção 42;
+a rota 301 só-de-saída construída e a perna de mint recusada com números, um
+penhasco de 28.614 sats declarado, seção 49),
 pausa de velhice de classe B (não amarrada), forwards bilaterais com teto, ABM de
 estresse de quem-paga. A grade v2 está fiada e versionada (23,2/30,0 pb contra
-50,4/83,0 da v1; ainda sem regtest da v2). **O único portador possível do fundo na
+50,4/83,0 da v1; as duas liquidações v2 gastas em regtest 12/12). **O único portador possível do fundo na
 L1 é uma época de coorte segurada fechada** (seção 43: membros n-de-n, taxas na
 cadeia nos termos segurados v2, saques enumerados, teto na inscrição, regtest
 24/24); entre estranhos bilaterais não segurados um portador, um teto global e uma
-taxa compulsória estão provados impossíveis. O construtor em Rust ainda não emite
-a saída de taxa v2 e não existe transporte de montagem. Motor ligado USD/EUR; o BRL não
+taxa compulsória estão provados impossíveis. O construtor em Rust e os drivers
+emitem a saída de taxa v2 (seção 48, regtest 18/18; 84 sats de poeira na escala
+do WP5); a transação de roll não carrega nenhuma, e o protocolo de montagem em
+pedaços está precificado, não construído. Motor ligado USD/EUR; o BRL não
 tem feed vivo no motor.
 
 ## 6. Não construído — pós-v1.0, com gatilhos
@@ -184,10 +192,13 @@ conselhos de economia; 23 Nível 1 bilateral; 24–36 teto, roteamento, pausa, m
 de taxas, quem-paga, transporte, coorte, ligação; 37 caudas por cofre; 38 enumeração
 completa de coorte; 39 grade v2/franquia; 40 carência de reembolso, taxa da 301, caudas no WP5; 41 liquidação antecipada unilateral; 42 cotação v2 do roteador e funding; 43 fundo
 de coorte segurada fechada e a prova de impossibilidade; 44 liquidação antecipada
-fiada; 45 tradução/v3 propostos, não decididos). Aberto: lista curta de
+fiada; 45 tradução/v3 propostos, não decididos; 46 transporte antecipado por
+operador; 47 borda antecipada da grade v2 por preço; 48 saída de taxa do fundo
+em Rust; 49 rota 301 só-de-saída). Aberto: lista curta de
 `DECISIONS_PENDING.md` com gatilhos, mais os restos C7/C8 em `GATES_C7_C8.md` —
-transporte por operador, saída de taxa do fundo em Rust, liquidação antecipada e
-regtest da grade v2, uma 301 roteada, corrida completa, CI hospedada verde,
+lotes de DKG e proponente de reserva, protocolo de montagem do fundo em
+pedaços, saída de taxa v2 do roll, o penhasco de 28.614 sats e o saque do
+livro-razão por ordem de chegada, corrida completa, CI hospedada verde,
 clientes ocultos, conselho de fechamento. Regtest de caudas
 de coorte/limiar (47/47, 49/49), pré-checagens de cauda no WP5 e a carência no
 construtor de reembolso fecharam em 2026-12-17. Nada aqui autoriza

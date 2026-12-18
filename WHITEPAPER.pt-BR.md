@@ -161,8 +161,10 @@ fronteira, peg exato, seletor por ponto médio exato, e medida no código fiado
 a cada US$ 1 no pior de **23,2 pb (2x) e 30,0 pb (1,5x)**, dentro do critério
 de 50 pb, médias com sinal +0,02/+0,04 pb, desvio absoluto médio honestamente
 sem mudança (11,55/14,93 pb). De um jeito ou de outro o desvio é bilateral e o
-fundo não o cobre; a liquidação antecipada na v2 não está fiada e recusa pelo
-nome (`docs/grid-deductible-council.md`, `GATES_C7_C8.md`).
+fundo não o cobre. A borda antecipada da v2 é a imagem do seletor dos preços
+de gatilho (DECISIONS.md seção 47: passo 73 precificado 6,02 pb de P0 dentro
+da linha, declarado, sem buraco e sem clamp), e as duas liquidações v2 estão
+gastas em regtest 12/12.
 
 ### 3.3 Exemplo — rodado do código
 
@@ -449,7 +451,7 @@ caudas de limiar já foram gastas nos dois níveis em regtest (**49/49**,
 `docs/threshold-tail-regtest-2026-12-17.md`): 301/302 sob estresse 6-de-7 dentro
 da janela e normal 5-de-7 depois de vencimento + 3.600 s, mais controles de
 fronteira genuína, de partes reais de DKG, consenso real, mocktime — sem provar
-independência, transporte por operador nem rodada viva de preços.
+independência nem rodada viva de preços (o transporte da liquidação antecipada desde então roda processos locais separados, seção 4.5; isso não é independência).
 
 ### 4.3 Buckets de coorte
 
@@ -486,8 +488,8 @@ não 5.501 gastos; um só processo, buckets escolhidos, só USD, mocktime.
 | Caminho | Você confia em | Você não precisa confiar em | Silêncio / recusa |
 |---|---|---|---|
 | Oráculo único | Aquela única chave atestar o resultado verdadeiro, a tempo | A contraparte para liquidar: a CET atestada transmite sozinha | Reembolso depois do timelock, o colateral de cada lado |
-| Limiar | Que 5-de-7 (6-de-7 na janela de estresse) não conspirem nem compartilhem uma só falha; independência não provada — um só processo em todo ensaio | Qualquer operador sozinho; a contraparte no vencimento | Reembolso; liquidação antecipada fiada e provada em regtest, transporte por operador não construído (4.5) |
-| Coorte | O mesmo conjunto de limiar, mais a tabela fixada; o oráculo não pode singularizar o seu cofre | Qualquer operador sozinho; que o oráculo conheça os seus termos | Reembolso; checkpoint antecipado de coorte gasto em regtest 15/15, transporte não construído (4.5); roll a partir de CET de coorte ainda não existe |
+| Limiar | Que 5-de-7 (6-de-7 na janela de estresse) não conspirem nem compartilhem uma só falha; independência não provada — um só processo em todo ensaio | Qualquer operador sozinho; a contraparte no vencimento | Reembolso; liquidação antecipada fiada e provada em regtest, transporte construído em emulação local (4.5) |
+| Coorte | O mesmo conjunto de limiar, mais a tabela fixada; o oráculo não pode singularizar o seu cofre | Qualquer operador sozinho; que o oráculo conheça os seus termos | Reembolso; checkpoint antecipado de coorte gasto em regtest 15/15, transporte em emulação local (4.5); roll a partir de CET de coorte ainda não existe |
 
 Em todo caminho você também confia: no consenso do Bitcoin, na correção deste
 código não auditado, na custódia da sua própria chave, e em que o preço atestado
@@ -525,11 +527,16 @@ nomeando o sucessor cooperativo na mesma entrada (cofre novo sem preço numa
 cauda), enchimento, o runbook do operador, e o checkpoint de coorte gasto sob
 consenso, **15/15** — um checkpoint dentro da faixa não completa nenhuma linha,
 cerca de −40% confirmado dias antes do vencimento, abaixo do piso um prefixo de
-cauda de 2 dígitos. Ainda aberto, por isso o resto do C8 não se fecha sozinho:
-o transporte por operador está especificado, não construído (todo ensaio detém
-as partes num só processo), a varredura do quadro e o disparo de CPFP recebem
-revelações de quem chama, o sucessor é nomeado, não executado, e a liquidação
-antecipada na grade v2 recusa pelo nome. Liquidação antecipada paga; reabrir um
+cauda de 2 dígitos. O ciclo 3 construiu o transporte (DECISIONS.md seção 46): processos de
+operador separados, queima com fsync antes de qualquer parte ir ao fio e
+recusada de novo depois de SIGKILL, partes criptografadas par a par,
+agregação atômica com o slot de escrita única do quadro, um keeper varrendo
+o quadro com CPFP só para parte; e a liquidação antecipada na grade v2 na
+borda por preço, regtest 12/12 (seção 47). Ainda aberto, por isso o C8 não se
+fecha sozinho: o provisionamento não é a cerimônia de DKG, os lotes de nonces
+de dígito (84 por dia) e um proponente de reserva não rodam sobre esses
+processos, o sucessor é nomeado, não executado, e nenhum operador é
+independente — emulação local, uma máquina só. Liquidação antecipada paga; reabrir um
 sucessor continua roll cooperativo ou cofre novo.
 
 ### 4.6 Reembolso e sobrevivência ao mercado de taxas
@@ -585,8 +592,13 @@ roteador cota cofres inteiros e subconjuntos exatos de vários cofres numa escad
 denominações (seção 26, sem pool de amortecimento). A cotação v2 (DECISIONS.md
 seção 42) admite a cauda 302 acima do teto exatamente na divisão do teto —
 plana, de modo que empurrar um preço além do teto ganha 0 sats — e recusa a 301
-pelo nome antes de reservar, porque `gap_settle` é essa saída; rotear uma
-liquidação de gap mais o seu saque para uma cunhagem nova não está construído.
+pelo nome antes de reservar, porque `gap_settle` é essa saída. Rotear uma
+liquidação de gap mais o seu saque para uma cunhagem nova foi contado e
+recusado (DECISIONS.md seção 49: não se financia na mesma face, escrow não é
+produto, as pausas do saque e do disjuntor, um fundo fino por ordem de
+chegada, um penhasco de fronteira medido de 28.614 sats — a fronteira da 301
+não é plana); a rota só-de-saída está construída, mint só com rombo zero,
+0 sats sobre a sequência manual.
 Diários velhos repetem sob a versão 1 bit a bit, e um cofre é cotado na versão
 de grade fixada nele. As taxas de cunhagem/resgate são 0,10% cada no
 modelo. Uma pool cotando pior que o encosto seria arbitrada — num mercado com
@@ -641,8 +653,12 @@ o corte proporcional nas saídas assinadas) e as dissoluções; o teto amarra a
 oferta segurada na inscrição e cofres não segurados de jeito nenhum. Regtest
 **24/24**, a tabela inteira de 3.071 buckets pré-assinada e recalculada sem
 segredo, roubos e um saque duplo recusados pelo consenso. Bordas exatas: o
-construtor em Rust e os drivers ainda não emitem a saída de taxa v2, não há
-transporte de montagem, o carrego do ensaio foi cunhado, não acumulado por anos,
+construtor em Rust e os drivers agora emitem a saída de taxa v2 (DECISIONS.md
+seção 48, regtest 18/18, um saque do nível normal gasto na cadeia; 84 sats de
+poeira na escala do WP5, então os cofres WP5 entregues recusam seguro pelo
+nome), mas a transação de roll não carrega saída de taxa v2, o protocolo de
+montagem em pedaços está precificado, não construído, o carrego do ensaio foi
+cunhado, não acumulado por anos,
 uma época de prêmios é 0,078% de um rombo a −55%, e acumulação contra a vontade
 dos membros não é reivindicada. Fora de uma época segurada, tudo abaixo é
 contabilidade, não dinheiro que alguém possa pedir. No livro-razão: fundo por moeda, meta de 5% da oferta daquela
@@ -692,7 +708,7 @@ nem custo de capital do HP.
 |---|---|
 | Classes | 2x (C + C, faixa [0,5x, 2,0x]) · 1,5x (C + 2C, piso P0/3, teto 2,0x) |
 | Resultados por cofre | Grade de 301 passos + caudas 301/302 = 303 CETs por nível; coorte 5.501 buckets por nível |
-| Ciclo de roll / gatilho antecipado | 7 dias / ±30% (roll cooperativo; liquidação antecipada unilateral fiada, limiar 11/11 e coorte 15/15 em regtest, transporte não construído) |
+| Ciclo de roll / gatilho antecipado | 7 dias / ±30% (roll cooperativo; liquidação antecipada unilateral fiada, limiar 11/11, coorte 15/15, grade v2 12/12 em regtest, transporte em emulação local) |
 | Oráculo | Único; ou duas chaves de grupo FROST distintas, 5-de-7 normal / 6-de-7 estresse, janela de prioridade de estresse de 3.600 s |
 | TWAP | 1 hora; 15 minutos numa hora de estresse; 5 minutos para recentrar a AMM (modelo) |
 | Disjuntor | >20% em 1 hora |
@@ -714,9 +730,9 @@ nem custo de capital do HP.
 | Caudas travam continuamente | Oráculo único em regtest 19/19; limiar nos dois níveis 49/49; caudas de coorte 47/47; conservação nos 303 / 5.501 em biblioteca | Operadores independentes, feed vivo escolhendo buckets, caudas na Signet, gap real |
 | Partes de limiar completam CETs | Regtest 21/21, partes reais de DKG | Operadores independentes — um só processo os detinha |
 | Não singularização de coorte | 5.501 buckets; faixa/almofada em regtest 26/26; caudas 47/47 de tabelas completas | Oráculo vivo; custo em celular; independência dos operadores |
-| Rolls | Rolls no driver e no keeper em regtest (A8/A13); liquidação antecipada limiar 11/11, checkpoint de coorte 15/15, sessões/keeper/enchimento | Roll na Signet (datado 2026-12-22); transporte por operador, liquidação antecipada na grade v2 |
+| Rolls | Rolls no driver e no keeper em regtest (A8/A13); liquidação antecipada limiar 11/11, checkpoint de coorte 15/15, grade v2 12/12, processos de operador separados com queima durável em emulação local | Roll na Signet (datado 2026-12-22); lotes de DKG e proponente de reserva sobre esses processos, operadores independentes, sucessor executado |
 | Cofre em BRL | Regtest 23/23, fixes sintéticos de ponto médio da PTAX | Feed vivo da PTAX, conjunto de limiar, peg real |
-| Motor/AMM/fundo/forwards | Emulação num só processo, replay de diário, ABM de quem-paga; fundo de coorte segurada fechada em regtest 24/24; grade v2 fiada, pior 23,2/30,0 pb a cada US$ 1 | Liquidez, capital de HP, solvência sob gap real, fiação da saída de taxa em Rust, transporte de montagem, uma liquidação v2 em regtest, qualquer portador para estranhos não segurados (provado impossível) |
+| Motor/AMM/fundo/forwards | Emulação num só processo, replay de diário, ABM de quem-paga; fundo de coorte segurada fechada em regtest 24/24; grade v2 fiada, pior 23,2/30,0 pb a cada US$ 1 | Liquidez, capital de HP, solvência sob gap real, protocolo de montagem do fundo em pedaços, saída de taxa v2 do roll, o penhasco de 28.614 sats da 301 e o saque do livro-razão por ordem de chegada, qualquer portador para estranhos não segurados (provado impossível) |
 | Aritmética | `simulate.py` + auditoria independente, 167 verificações | Que números simulados se mantenham em produção |
 
 Contagens e estado de rodadas completas são datados em `GATES_C7_C8.md`; uma suíte

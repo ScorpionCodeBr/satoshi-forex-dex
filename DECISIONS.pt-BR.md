@@ -73,6 +73,10 @@
 | 43 | O portador do fundo na L1: fundo de época de coorte segurada fechada, e o que é impossível | 4114 |
 | 44 | Liquidação antecipada fiada: checkpoint de coorte gasto, sessões, keeper, enchimento | 4178 |
 | 45 | Proposto ao conselho de fechamento, não decidido: política de tradução e formato assinado v3 | 4215 |
+| 46 | Liquidação antecipada por operador: processos separados, queima durável, revelação primeiro no quadro | 4242 |
+| 47 | Borda antecipada da grade v2: o gatilho é um preço, então a zona é a imagem do seletor | 4277 |
+| 48 | A saída de taxa v2 do fundo no construtor em Rust e nos drivers | 4312 |
+| 49 | Cauda 301 roteada: a perna de mint é uma armadilha, a rota só-de-saída está construída | 4348 |
 
 Desenho, motor e simulações, **NÃO um produto** — adoção zero, sem
 liquidez viva, estabilidade/peg real não provados, mainnet só com

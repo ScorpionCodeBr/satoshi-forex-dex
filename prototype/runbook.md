@@ -444,10 +444,10 @@ file.
 ```bash
 python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 checks, 0 failures (2026-12-17)
-(cd prototype && cargo test --offline)                # 153 Rust #[test] fns counted in source (2026-12-17 hard16 cycle-2 integration; run cohort-heavy suites in release -- a debug cohort setup is about 293 CPU-seconds against 38.5 in release, DECISIONS 38); does NOT leave target/debug/wp5_setup (C6)
+(cd prototype && cargo test --offline)                # 163 Rust #[test] fns counted in source (2026-12-17 hard17 cycle-3 integration; run cohort-heavy suites in release -- a debug cohort setup is about 293 CPU-seconds against 38.5 in release, DECISIONS 38); does NOT leave target/debug/wp5_setup (C6)
 (cd prototype && cargo build --offline --bin wp5_setup)  # required by the gate below
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1201 tests counted from repo root (2026-12-17 hard16 cycle 2, binary gate included)
-python3 -m unittest discover -s prototype/oracle/tests # 525 tests counted from repo root (2026-12-17 hard15: +6 threshold tails, +12 early settlement)
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1237 tests counted from repo root (2026-12-17 hard17 cycle 3, binary gate included)
+python3 -m unittest discover -s prototype/oracle/tests # 535 tests counted from repo root (2026-12-17 hard17 cycle 3: +10 early transport)
 python3 -m unittest discover -s tests                  # 111 root tests (independent simulate/whitepaper math plus the gate-surface regressions) (2026-12-17; the 14 isolated simulate.py defects are fixed and their regressions pass at full strength, slice B9 closed); omitted here until the 2026-12-17 correction pass
 ```
 

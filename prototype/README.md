@@ -94,7 +94,10 @@ so an early ±30% roll is **cooperative only**. Unilateral early
 settlement (DECISIONS 41) is built at the oracle/transaction layers
 and regtest-proved on the threshold path (11/11), since wired with
 sessions/encoding, keeper and padding and the cohort checkpoint spent
-15/15 (DECISIONS 44); per-operator transport is not built. A roll from a tail is refused by name everywhere:
+15/15 (DECISIONS 44); per-operator transport is built in local emulation
+(46: separate processes, durable burn, board-first reveal), grid v2 early
+settlement regtest-spent 12/12 (47); DKG batches and a fallback proposer
+over those processes are not. A roll from a tail is refused by name everywhere:
 the actual price is unknown, only the boundary, so the tail settles
 and a successor opens on fresh terms. The WP6 Signet roll maturing
 **2026-12-22** is a dated observation, not a result.
@@ -232,12 +235,15 @@ Summarised; the authorities are [`../V1_RULER.md`](../V1_RULER.md)
 (open gate remainders — not post-v1.0 limits, and not relabelled to
 close a percentage):
 
-- Per-operator transport for early settlement and the fund setup
-  (specified, not built; every rehearsal holds shares in one process),
-  board polling/CPFP firing, the autoroll successor named, not executed.
+- Early-settlement transport runs separate local processes (DECISIONS 46),
+  but provisioning is not the DKG ceremony: the 84-a-day digit-nonce batches
+  and a fallback proposer are not driven over them, the chunked fund-setup
+  protocol is priced, not built, and the autoroll successor is named, not
+  executed. No operator is independent.
 - The closed insured cohort epoch fund exists (DECISIONS 43, regtest
-  24/24), but the Rust builder and drivers do not yet emit its v2 fee
-  output, the normal-tier draw table is not chain-spent, and between
+  24/24) with the Rust v2 fee output and drivers (48, 18/18, one normal-tier
+  draw chain-spent, the whole normal table not re-signed; 84 sats of dust at
+  WP5 scale), but the roll transaction carries no v2 fee output, and between
   uninsured strangers a carrier, global cap and compulsory fee are
   proved impossible.
 - Grid v2 (DECISIONS 39) is wired and versioned: legacy linear v1
@@ -250,7 +256,8 @@ close a percentage):
   settlements are regtest-spent 12/12 (early step 73 at the line,
   1.5x maturity step 1 near the floor).
 - Router quote v2 admits 302 flat at the cap and refuses 301 by name
-  (DECISIONS 42); a routed gap settlement plus draw is not built. WP5
+  (DECISIONS 42); the exit-only 301 route is built, the fresh-mint leg
+  refused with numbers (49: 28,614-sat cliff, first-come ledger draw). WP5
   tail pre-checks, the 301 fee rule and the 86,400 s refund floor closed
   in DECISIONS 40.
 - One oracle on Signet; threshold and cohort operators in one

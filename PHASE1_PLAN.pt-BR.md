@@ -7445,3 +7445,17 @@ exatas desta integração, e o que não rodou completo nesta cabeça, estão no
 adendo do ciclo 2 de `GATES_C7_C8.pt-BR.md`. A versão de desenho fica
 0.10.0; 35/37 = 94,6% ao lado de 40,8% da visão completa, C7/C8 ainda
 abertos.
+
+Nota de contagem, 2026-12-17 (integração hard17 ciclo 3; supera os totais
+acima, que ficam como registro do seu dia): a descoberta a partir da raiz do
+repositório na árvore mesclada conta 1237 testes em `prototype/tests` (+11 da
+rota 301 só-de-saída, +6 do keeper do quadro, +12 da grade v2 antecipada, +5
+da fiação da taxa do fundo, +2 testes de costura na integração) e 535 testes
+em `prototype/oracle/tests` (+10 do transporte antecipado), a crate Rust
+carrega 163 funções `#[test]`, a suíte da raiz tem 111 testes, e
+`prototype/regtest` carrega 6 testes offline. O docs-sync tem 133 checagens;
+dezesseis ensaios em regtest na matriz da CI (fundo só por despacho).
+Contagem não é corrida: as corridas exatas desta integração, e o que não
+rodou completo nesta cabeça, estão no adendo do ciclo 3 de
+`GATES_C7_C8.pt-BR.md`. A versão de desenho fica 0.10.0; 35/37 = 94,6% ao
+lado de 40,8% da visão completa, C7/C8 ainda abertos.

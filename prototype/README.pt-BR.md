@@ -101,7 +101,10 @@ de coorte, as CETs de nível carregam `lock_time = vencimento`
 está construída nas camadas de oráculo/transação e provada em regtest no
 caminho de limiar (11/11), desde então fiada com sessões/codificação, keeper
 e enchimento e o checkpoint de coorte gasto 15/15 (DECISIONS 44); o transporte
-por operador não está construído. Roll a
+por operador está construído em emulação local (46: processos separados,
+queima durável, revelação primeiro no quadro), a liquidação antecipada na
+grade v2 gasta em regtest 12/12 (47); lotes de DKG e um proponente de reserva
+sobre esses processos, não. Roll a
 partir de uma cauda é recusado pelo nome em toda parte: o preço real é
 desconhecido, só a fronteira, então a cauda liquida e um sucessor abre
 em termos novos. O roll do WP6 na Signet que vence em **2026-12-22** é
@@ -247,24 +250,29 @@ Resumidos; as autoridades são o [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)
 (restos abertos dos portões — não limites pós-v1.0, e não
 reetiquetados para fechar uma porcentagem):
 
-- Transporte por operador para a liquidação antecipada e a montagem do
-  fundo (especificado, não construído; todo ensaio detém as cotas num só
-  processo), varredura do quadro/disparo de CPFP, o sucessor do auto-roll
-  nomeado, não executado.
+- O transporte da liquidação antecipada roda processos locais separados
+  (DECISIONS 46), mas o provisionamento não é a cerimônia de DKG: os lotes de
+  nonces de dígito (84 por dia) e um proponente de reserva não rodam sobre
+  eles, o protocolo de montagem do fundo em pedaços está precificado, não
+  construído, e o sucessor do auto-roll é nomeado, não executado. Nenhum
+  operador é independente.
 - O fundo de época de coorte segurada fechada existe (DECISIONS 43, regtest
-  24/24), mas o construtor em Rust e os drivers ainda não emitem a sua saída
-  de taxa v2, a tabela de saques do nível normal não foi gasta na cadeia, e
+  24/24) com a saída de taxa v2 em Rust e os drivers (48, 18/18, um saque do
+  nível normal gasto na cadeia, a tabela normal inteira não reassinada; 84
+  sats de poeira na escala do WP5), mas a transação de roll não carrega saída
+  de taxa v2, e
   entre estranhos não segurados um portador, um teto global e uma taxa
   compulsória estão provados impossíveis.
 - A grade v2 (DECISIONS 39) está fiada e versionada: v1 linear legada com
   pior 50,4/83,0 pb, v2 de razão constante com pior 23,2/30,0 pb, as duas
   varridas a cada US$ 1 no código fiado; o desvio continua bilateral, a
-  franquia só de gap. Ainda aberto: liquidação antecipada na v2 (recusa pelo
-  nome; as bordas de gatilho precisam de escolha de conselho) e uma liquidação
-  v2 em regtest.
+  franquia só de gap. A liquidação antecipada na v2 está fiada na borda por
+  preço (DECISIONS 47: um resultado precificado 6,02 pb de P0 dentro da linha,
+  declarado) e as duas liquidações v2 estão gastas em regtest 12/12.
 - A cotação v2 do roteador admite a 302 plana no teto e recusa a 301 pelo
-  nome (DECISIONS 42); uma liquidação de gap roteada mais o saque não está
-  construída. Pré-checagens de cauda no
+  nome (DECISIONS 42); a rota 301 só-de-saída está construída, a perna de mint
+  novo recusada com números (49: penhasco de 28.614 sats, saque do livro-razão
+  por ordem de chegada). Pré-checagens de cauda no
   WP5, a regra de taxa da 301 e o piso de reembolso de 86.400 s fecharam
   na DECISIONS 40.
 - Um oráculo na Signet; operadores de limiar e de coorte num processo;

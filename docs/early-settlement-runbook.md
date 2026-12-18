@@ -52,7 +52,9 @@ procedure is the only thing bounding it today:
    useless to honest readers and useful to whoever collects six.
 3. Keepers poll the board, not the operators. `early_keeper.py`
    takes caller-supplied reveals precisely so the polling loop
-   is replaceable; a keeper that cannot reach the board alerts
+   is replaceable, and `early_board_keeper.py` is that loop
+   (whole-chain re-verification, mempool watching, party-only
+   CPFP); a keeper that cannot reach the board alerts
    within one checkpoint interval, because a sleeping watcher
    is the vigilance the design assumes, absent.
 4. Board entries are append-only evidence: a reveal that
@@ -73,22 +75,30 @@ procedure is the only thing bounding it today:
 - Nothing past the trigger, nothing attested, ever. The nonce
   stays unburned and the vault is exactly today's vault.
 
-## Transport per operator — specified, not built
+## Transport per operator — built in local emulation (cycle 3)
 
-What exists in code: in-process shares, the authenticated board
-shape, socket carriers for other oracle rounds. What does not:
-a per-operator early-settlement transport (each operator its
-own process, keys and burn state, authenticated channels for
-DKG batches, share exchange and board publication). The
-requirements it must meet, so building it is engineering and
-not a new design: burn state persisted before a share is
-released (a restarted operator must refuse a second share under
-one nonce), DKG transcripts verifiable per digit nonce,
-announcement batches signed only when the whole day verifies,
-reveal publication atomic with aggregation (no window where an
-aggregator holds an unpublished reveal), and clock discipline
-tight against checkpoint times. Until it exists, every
-rehearsal states that one process holds the shares.
+Built 2026-12-17 (DECISIONS.md section 46,
+`docs/early-operator-transport-2026-12-17.md`): one operator,
+one process, its own encrypted locked state; an operator attests
+only its own observation; every nonce of the event burns in one
+fsynced save before any share is on a wire, and a restarted
+process re-sends the exact envelopes and refuses a different
+outcome by name (proved across SIGKILL); shares encrypted
+pairwise to every signer; aggregation atomic with the board's
+write-once slot, so no function returns an unpublished reveal;
+clock discipline against checkpoint times; a keeper polling the
+board, watching the mempool, CPFP only where it is a party.
+
+What the requirements above still owe, exactly: provisioning is
+not the DKG ceremony (the split saw every share), so the daily
+digit-nonce batches -- transcripts verifiable per digit, a day
+signed only when the whole day verifies -- and a fallback
+proposer schedule are not driven over these processes yet.
+Noise_XX and the Joint-Feldman key bias stay declared limits;
+independent operators, a live network and public board are
+post-v1.0 by nature. Regtest rehearsals that hold shares in one
+process still say so; the transport tests are the separate-
+process evidence, on one machine.
 
 ## Failure table
 

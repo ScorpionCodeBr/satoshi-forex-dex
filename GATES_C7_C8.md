@@ -433,3 +433,92 @@ Signet roll maturing 2026-12-22 stays a dated observation.
 Design, motor and simulations, NOT a product — adoption zero, no live
 liquidity, real stability/peg unproven, mainnet only on the owner's new
 express decision.
+
+## Dated addendum, 2026-12-17 — hard17 cycle-3 integration (C7/C8 still open)
+
+Four fronts on base `5cb3f21` merged: exit-only 301 route, early
+per-operator transport, grid v2 early edge, Rust fund fee output. No textual
+conflicts (`lib.rs`, `tx.rs` and `wp5.py` auto-merged), so the seams were
+judged instead of trusted: a new seam test locks the transport to the signed
+grid (step 73 admits on a v2 announcement, 74 and the v1 twin refuse -- no
+transport-side step table) and insured v2 against grid v2 (insurance without
+a cohort pin refuses before any chain read, whatever the grid). **35/37 =
+94.6% beside 40.8% full vision, design 0.10.0, C7 and C8 still open.** No
+gate closes here; the closing council judges.
+
+### Built and evidenced this cycle
+
+- **C8 (2) early transport per operator** (DECISIONS 46): separate processes
+  over loopback, own observation only, burn fsynced before any share is on a
+  wire and refused again after SIGKILL, shares encrypted pairwise, aggregation
+  atomic with the board's write-once slot, board keeper with party-only CPFP
+  (10 + 6 tests). Local emulation, one machine.
+- **C8 (4) grid v2 early edge** (47): the price zone, 170/200 outcomes, one
+  representative 6.02 bp of P0 inside the line declared, hole and +37.7 bp
+  clamp counted and rejected; signed grid field, roll builders judging the
+  step set, both v2 settlements regtest-spent **12/12**.
+- **C8 (3) Rust fund fee output v2** (48): ledger-exact premium, insured id,
+  one shared builder, v1 PSBT byte-identical to the base vector, drivers
+  re-pricing satoshi for satoshi, regtest **18/18** with a normal-tier draw
+  chain-spent. **84 sats of dust at WP5 scale** -- shipped WP5 vaults refuse
+  insurance by name, stated everywhere the wiring is claimed.
+- **C8 (5) routed 301 counted** (49): gap+draw+fresh mint refused four times
+  with numbers (unfundable same-face, escrow is not proceeds, draw/breaker
+  pauses, first-come thin fund); exit-only route built, mint only at zero
+  shortfall, 0 sats over manual, versioned fail-closed replay, 11 tests. The
+  **28,614-sat boundary cliff is measured, not removed**; 301 is not flat.
+- **C7:** DECISIONS 46-49, Portuguese index in the same commit; CI matrix
+  sixteen rehearsals (`rehearse_grid_v2.py` and `rehearse_insured_funding.py`
+  on push, 180 minutes as a ceiling with room, hosted times unmeasured; the
+  fund rehearsal still dispatch-only); the early runbook's "specified, not
+  built" replaced by what exists and what it still owes.
+
+### Exact remainder for the closing council
+
+Inside "us and code", not built: the DKG digit-nonce batches (84 a day,
+transcripts per digit, a day signed only when the whole day verifies) and a
+fallback proposer over the operator processes -- provisioning is not the DKG
+ceremony, one designated proposer can waste a nonce by equivocating; the
+chunked fund-setup protocol, priced (over 390 KB a member, over 25 MB and
+over 384,000 adaptor verifications a member at the 64-member cap, fast
+signing first, no subset demo); the roll transaction's v2 fee output (and its
+withdrawal twin); the autoroll successor named, not executed; the whole
+normal-tier draw table enumerated, not re-signed; the binary 2x only;
+`tx.rs` still unsplit, deliberately.
+
+Decisions, not slices: the 28,614-sat 301 cliff (removing it revisits the fee
+waiver or the unpaid payable) and the first-come, single-use, final ledger
+draw outside a cohort (plus the manual `draw()` recording no pause of its
+own, and escrow not payable per holder); the translation policy and
+signed-format v3, proposed in section 45 and still not decided; dated
+translations. Proved impossible, not remainders: a global cap, a compulsory
+fee and any carrier between uninsured strangers (section 43). Declared
+limits: vetted Noise_XX, the Joint-Feldman selective-abort DKG bias,
+prototype-grade pure-Python envelopes. Post-v1.0 by nature: independent
+operators, a live network and public board, peer discovery, spam defences,
+real price sources, liquidity, a real peg. Evidence still ahead: the complete
+run on the final head, green hosted CI (no hosted run exists), the hidden
+rigorous clients again including the graded manual-only report, and the
+closing council itself (C8-8). The WP6 Signet roll maturing 2026-12-22 stays
+a dated observation.
+
+### Counts and runs at this integration, exactly
+
+Counts by collection on the merged tree: **1,237 prototype / 535 oracle /
+111 root / 6 regtest-offline / 163 Rust `#[test]`**; docs-sync 133 checks.
+Run here: docs-sync 133/133, root 111 OK (the gate-surface needle moved from
+"a routed 301 is not built" to the exit-only route and the 28,614-sat cliff,
+both locked), regtest-offline 6 OK, currency audit 167, `simulate.py` exit 0,
+targeted new fronts with the binary gate on (route 301, board keeper, grid v2
+early, fund fee wiring, the two seam tests) 36 OK, early transport 10 OK,
+conflict neighbours (router quote v2, early keeper, early settlement) 27 OK,
+Rust release targeted (fund_fee, early_settle) 14 passed, 148 filtered out,
+workflow YAML parsed (sixteen rehearsals). **Not run here, named:** the
+complete 1,237 prototype and 535 oracle suites, the full Rust suite, any
+regtest rehearsal re-run on the merged head (12/12 and 18/18 are their fronts'
+runs on their trees), any hosted CI, Signet anything. Those are their own
+fronts, after this stitch.
+
+Design, motor and simulations, NOT a product — adoption zero, no live
+liquidity, real stability/peg unproven, mainnet only on the owner's new
+express decision.

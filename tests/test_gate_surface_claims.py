@@ -89,7 +89,13 @@ class ReadmeTailReality(unittest.TestCase):
         self.assertNotIn("fund still has no L1 carrier", en)
         self.assertIn("only inside a closed insured cohort epoch", en)
         self.assertIn("proved impossible", en)
-        self.assertIn("a routed 301 is not built", en)
+        # Cycle 3 (DECISIONS 49): the mint leg was refused with
+        # numbers and the exit-only route built; the cliff may
+        # never be dropped, nor 301 called flat.
+        self.assertNotIn("a routed 301 is not built", en)
+        self.assertIn("exit-only", en)
+        self.assertIn("28,614-sat", en)
+        self.assertNotIn("transport specified, not built", en)
         self.assertIn("35/37 = 94.6% beside 40.8%", en)
         self.assertIn("5.501", pt)
         self.assertIn("caudas de coorte\ngastas em regtest, 47/47", pt)

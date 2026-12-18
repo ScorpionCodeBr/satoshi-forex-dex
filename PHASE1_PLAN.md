@@ -6655,3 +6655,16 @@ tests. Docs-sync is 133 checks. Counts are not runs: the exact runs of
 this integration, and what was not run complete on this head, are in the
 cycle-2 addendum of `GATES_C7_C8.md`. Design version stays 0.10.0;
 35/37 = 94.6% beside 40.8% full vision, C7/C8 still open.
+
+Count note, 2026-12-17 (hard17 cycle-3 integration; supersedes the totals
+above, which stand as their day's record): discovery from the repo root on
+the merged tree counts 1237 tests in `prototype/tests` (+11 exit-only 301
+route, +6 board keeper, +12 grid v2 early, +5 fund fee wiring, +2 seam
+tests at integration) and 535 tests in `prototype/oracle/tests` (+10 early
+transport), the Rust crate carries 163 `#[test]` functions, the root suite
+is 111 tests, and `prototype/regtest` carries 6 offline tests. Docs-sync is
+133 checks; sixteen regtest rehearsals in the CI matrix (fund dispatch-only).
+Counts are not runs: the exact runs of this integration, and what was not
+run complete on this head, are in the cycle-3 addendum of `GATES_C7_C8.md`.
+Design version stays 0.10.0; 35/37 = 94.6% beside 40.8% full vision,
+C7/C8 still open.

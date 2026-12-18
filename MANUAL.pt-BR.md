@@ -559,9 +559,11 @@ ganho do HP tem teto — um HP precifica isso no funding. Das lacunas de fiaçã
 da 301 (ninguém paga na 301) fecharam na DECISIONS 40, com o piso de
 86.400 s no construtor do reembolso; a cotação v2 do roteador (DECISIONS 42)
 agora admite a 302 plana no teto e recusa a 301 pelo nome (`gap_settle` é essa
-saída; uma 301 roteada não está construída). A grade v2 está fiada e versionada
-(pior 23,2/30,0 pb contra 50,4/83,0 da v1, bilateral; ainda sem regtest da v2,
-liquidação antecipada na v2 recusando pelo nome), e um cofre é cotado na versão
+saída; a rota 301 só-de-saída está construída e a perna de mint novo recusada
+com números — um penhasco de fronteira medido de 28.614 sats, escrow não é
+produto, DECISIONS 49). A grade v2 está fiada e versionada (pior 23,2/30,0 pb
+contra 50,4/83,0 da v1, bilateral; liquidação antecipada na borda por preço e
+as duas liquidações v2 gastas em regtest 12/12, DECISIONS 47), e um cofre é cotado na versão
 de grade fixada nele.
 
 ### 6.5 A coorte, de verdade: 5.501 baldes, caudas em regtest
@@ -630,8 +632,8 @@ caminho. Esta é a tabela para citar, não um slogan sobre saídas:
 | Caminho | Roll antecipado de ±30% | Se o outro lado recusar |
 |---|---|---|
 | Oráculo único | Construído; rolls de driver e de keeper fechados em regtest | A CET atestada pode ser liquidada sozinha; recusa não é grátis em taxas na v1.0 (DECISIONS 35) |
-| Níveis de limiar | Roll **só cooperativo**: as CETs de nível carregam `lock_time = vencimento` (estresse) ou +3.600 s (normal) | Liquidação antecipada fiada e provada em regtest (11/11); transporte por operador não construído, sucessor nomeado, não executado |
-| Coorte | Roll **só cooperativo**, mesmos locktimes de nível; o roll de coorte do WP5 recusa pelo nome hoje | Mesmo clamp no vencimento (caudas em regtest 47/47, seção 6.5); checkpoint antecipado gasto em regtest 15/15, transporte não construído |
+| Níveis de limiar | Roll **só cooperativo**: as CETs de nível carregam `lock_time = vencimento` (estresse) ou +3.600 s (normal) | Liquidação antecipada fiada e provada em regtest (11/11, grade v2 12/12); transporte construído em emulação local, lotes de DKG/proponente de reserva e sucessor executado, não |
+| Coorte | Roll **só cooperativo**, mesmos locktimes de nível; o roll de coorte do WP5 recusa pelo nome hoje | Mesmo clamp no vencimento (caudas em regtest 47/47, seção 6.5); checkpoint antecipado gasto em regtest 15/15, transporte em emulação local |
 | Qualquer cauda (301/302, balde de cauda) | **Recusado pelo nome em toda parte** | O preço real é desconhecido, só a fronteira, então nenhum sucessor pode ser precificado a partir dela: liquide a cauda, reabra em termos novos |
 
 Liquidação antecipada unilateral: o mecanismo está decidido e construído
@@ -641,9 +643,12 @@ limiar em regtest, 11/11 (CET a −40% cerca de sete dias antes do
 vencimento, seis cotas reais de DKG); checkpoints de coorte de seis em
 seis horas gastos em regtest, **15/15**. Sessões/codificação, keeper,
 enchimento e o runbook estão construídos (DECISIONS 44); o transporte por
-operador está especificado, não construído (todo ensaio detém as cotas num só
-processo), a varredura do quadro e o disparo de CPFP recebem revelações de quem
-chama, e o sucessor é nomeado, não executado. O roll do WP6
+operador em si está construído desde o ciclo 3 (46): processos separados, queima com fsync
+antes de qualquer cota ir ao fio, revelação primeiro no quadro, um keeper
+varrendo o quadro com CPFP só para parte — emulação local numa máquina só,
+nenhum operador independente. Não construídos: os lotes de DKG de nonces de
+dígito e um proponente de reserva sobre esses processos, e o sucessor é
+nomeado, não executado. O roll do WP6
 na Signet que vence em 2026-12-22 é uma observação datada no caminho de
 oráculo único, e os cofres da Signet a que ele diz respeito são anteriores
 às caudas.
@@ -761,8 +766,9 @@ estão.
 
 Resumidos aqui; a autoridade, com os gatilhos, é a seção de limites de
 [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md). Os restos abertos dos portões
-C7/C8 — transporte por operador, saída de taxa do fundo em Rust, liquidação
-antecipada e regtest da grade v2, uma 301 roteada, corrida completa, CI
+C7/C8 — lotes de DKG e um proponente de reserva, o protocolo de montagem do
+fundo em pedaços, a saída de taxa v2 do roll, o penhasco de 28.614 sats e o
+saque do livro-razão por ordem de chegada, corrida completa, CI
 hospedada verde, clientes ocultos, conselho de fechamento — **não** estão nesta lista: são itens abertos de
 portão em [GATES_C7_C8.pt-BR.md](GATES_C7_C8.pt-BR.md), e chamá-los de
 limites pós-v1.0 para fechar uma porcentagem seria um 100% falso. São limites, nunca portões

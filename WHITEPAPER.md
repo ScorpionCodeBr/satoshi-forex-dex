@@ -164,9 +164,10 @@ boundary cents, exact peg, exact-midpoint selector, and measured on
 the wired code every US$ 1 at worst **23.2 bp (2x) and 30.0 bp
 (1.5x)**, inside the 50 bp criterion, signed means +0.02/+0.04 bp,
 mean absolute deviation honestly unchanged (11.55/14.93 bp). Either
-way the deviation is bilateral and the fund does not cover it; v2
-early settlement is not wired and refuses by name
-(`docs/grid-deductible-council.md`, `GATES_C7_C8.md`).
+way the deviation is bilateral and the fund does not cover it. The v2
+early edge is the selector's image of the trigger prices (DECISIONS.md
+section 47: step 73 priced 6.02 bp of P0 inside the line, declared, no
+hole and no clamp), and both v2 settlements are regtest-spent 12/12.
 
 ### 3.3 Worked example — run from the code
 
@@ -446,8 +447,9 @@ Both threshold tails have since spent in both tiers on regtest
 stress 6-of-7 inside its window and normal 5-of-7 after maturity +
 3,600 s, plus genuine-boundary controls, from actual DKG shares, real
 consensus, mocktime. **Boundary:** one process held the operators, so
-independence, per-operator transport and a live price round are not
-proved; the Joint-Feldman DKG bias limit and a vetted Noise_XX channel
+independence and a live price round are not proved (the early-settlement
+transport since runs separate local processes, section 4.5; that is not
+independence); the Joint-Feldman DKG bias limit and a vetted Noise_XX channel
 stay real limits.
 
 ### 4.3 Cohort buckets
@@ -486,8 +488,8 @@ operators, buckets chosen not feed-measured, USD only, mocktime.
 | Path | You trust | You do not need to trust | Silence / refusal |
 |---|---|---|---|
 | Single oracle | That one key attests the true outcome, on time | The counterparty to settle: the attested CET broadcasts alone | Refund after locktime, each side's own collateral |
-| Threshold | That 5-of-7 (6-of-7 in the stress window) do not collude or share one failure; independence is unproven — one process in every rehearsal | Any single operator; the counterparty at maturity | Refund; early settlement wired and regtest-proved, per-operator transport not built (4.5) |
-| Cohort | The same threshold set, plus the pinned table; the oracle cannot single your vault out | Any single operator; that the oracle knows your terms | Refund; cohort early checkpoint spent in regtest 15/15, transport not built (4.5); roll from a cohort CET does not exist yet |
+| Threshold | That 5-of-7 (6-of-7 in the stress window) do not collude or share one failure; independence is unproven — one process in every rehearsal | Any single operator; the counterparty at maturity | Refund; early settlement wired and regtest-proved, transport built in local emulation (4.5) |
+| Cohort | The same threshold set, plus the pinned table; the oracle cannot single your vault out | Any single operator; that the oracle knows your terms | Refund; cohort early checkpoint spent in regtest 15/15, transport in local emulation (4.5); roll from a cohort CET does not exist yet |
 
 In every path you also trust: Bitcoin consensus, the correctness of this
 unaudited code, your own key custody, and that the attested price was
@@ -527,11 +529,15 @@ in the same entry (a priceless fresh vault on a tail), padding, the
 operator runbook, and the cohort checkpoint spent under consensus,
 **15/15** -- an in-band checkpoint completes no row, about -40%
 confirmed days before maturity, below the floor a 2-digit tail prefix.
-Still open, so the C8 remainder does not self-close: per-operator
-transport is specified, not built (every rehearsal holds shares in one
-process), board polling and CPFP firing take caller-supplied reveals,
-the successor is named, not executed, and grid v2 early settlement
-refuses by name. An early settlement pays out; reopening a successor
+Cycle 3 built the transport (DECISIONS.md section 46): separate operator
+processes, burn fsynced before any share is on a wire and refused again
+after SIGKILL, shares encrypted pairwise, aggregation atomic with the
+board's write-once slot, a keeper polling the board with party-only CPFP;
+and grid v2 early settlement on the price-zone edge, regtest 12/12
+(section 47). Still open, so C8 does not self-close: provisioning is not
+the DKG ceremony, the 84-a-day digit-nonce batches and a fallback proposer
+are not driven over those processes, the successor is named, not executed,
+and no operator is independent -- local emulation, one machine. An early settlement pays out; reopening a successor
 stays a cooperative roll or a fresh vault.
 
 ### 4.6 Refund and fee-market survival
@@ -586,8 +592,12 @@ quotes whole vaults and exact multi-vault subsets on a denomination ladder
 (section 26, no buffer pool). Quote v2 (DECISIONS.md section 42) admits
 tail 302 above the cap at exactly the cap split -- flat, so pushing a
 print across the cap gains 0 sats -- and refuses 301 by name before
-booking, because `gap_settle` is that exit; routing a gap settlement
-plus its draw into a fresh mint is not built. Old journals replay under
+booking, because `gap_settle` is that exit. Routing a gap settlement plus
+its draw into a fresh mint was counted and refused (DECISIONS.md section
+49: unfundable same-face, escrow is not proceeds, the draw and breaker
+pauses, a first-come thin fund, a measured 28,614-sat boundary cliff --
+301's boundary is not flat); the exit-only route is built, mint admitted
+only at zero shortfall, 0 sats over the manual sequence. Old journals replay under
 version 1 byte for byte, and a vault is quoted on its pinned grid
 version.
 Mint/redeem fees are 0.10% each in the model. A pool quoting worse than the
@@ -643,8 +653,11 @@ haircut in the signed outputs) and the dissolutions; the cap binds
 insured supply at enrollment and uninsured vaults not at all. Regtest
 **24/24**, the whole 3,071-bucket table pre-signed and recomputed
 secret-free, thefts and a double draw refused by consensus. Exact edges:
-the Rust builder and drivers do not yet emit the v2 fee output, there is
-no setup transport, the carryover in the rehearsal was minted, not
+the Rust builder and drivers now emit the v2 fee output (DECISIONS.md
+section 48, regtest 18/18, one normal-tier draw chain-spent; 84 sats of
+dust at WP5 scale, so shipped WP5 vaults refuse insurance by name), but
+the roll transaction carries no v2 fee output, the chunked setup protocol
+is priced, not built, the carryover in the rehearsal was minted, not
 accumulated over years, one epoch of premiums is 0.078% of a -55%
 shortfall, and accumulation against the members' will is not claimed.
 Outside an insured epoch, everything below is accounting, not money
@@ -695,7 +708,7 @@ no HP hedging or capital cost.
 |---|---|
 | Classes | 2x (C + C, band [0.5x, 2.0x]) · 1.5x (C + 2C, floor P0/3, cap 2.0x) |
 | Outcomes per vault | 301-step grid + tails 301/302 = 303 CETs a tier; cohort 5,501 buckets a tier |
-| Roll cycle / early trigger | 7 days / ±30% (roll cooperative; unilateral early settlement wired, threshold 11/11 and cohort 15/15 in regtest, transport not built) |
+| Roll cycle / early trigger | 7 days / ±30% (roll cooperative; unilateral early settlement wired, threshold 11/11, cohort 15/15, grid v2 12/12 in regtest, transport in local emulation) |
 | Oracle | Single; or two distinct FROST group keys, 5-of-7 normal / 6-of-7 stress, stress priority window 3,600 s |
 | TWAP | 1 hour; 15 minutes in a stress hour; 5 minutes AMM re-centring (model) |
 | Circuit breaker | >20% in 1 hour |
@@ -717,9 +730,9 @@ no HP hedging or capital cost.
 | Tails clamp continuously | Single-oracle regtest 19/19; threshold both tiers 49/49; cohort tails 47/47; conservation all 303 / 5,501 in library | Independent operators, live feed choosing buckets, Signet tails, real gap |
 | Threshold shares complete CETs | Regtest 21/21, actual DKG shares | Independent operators — one process held them |
 | Cohort non-singling-out | 5,501 buckets; band/cushion regtest 26/26; tails 47/47 from full tables | Live oracle; phone cost; operator independence |
-| Rolls | Driver and keeper rolls on regtest (A8/A13); early settlement threshold 11/11, cohort checkpoint 15/15, sessions/keeper/padding | Signet roll (dated 2026-12-22); per-operator transport, grid v2 early settlement |
+| Rolls | Driver and keeper rolls on regtest (A8/A13); early settlement threshold 11/11, cohort checkpoint 15/15, grid v2 12/12, separate operator processes with durable burn in local emulation | Signet roll (dated 2026-12-22); DKG batches and fallback proposer over those processes, independent operators, executed successor |
 | BRL vault | Regtest 23/23, synthetic PTAX-midpoint fixes | Live PTAX feed, threshold set, real peg |
-| Engine/AMM/fund/forwards | One-process emulation, journal replay, who-pays ABM; closed insured cohort fund in regtest 24/24; grid v2 wired, worst 23.2/30.0 bp every US$ 1 | Liquidity, HP capital, solvency under a real gap, Rust fee-output wiring, setup transport, a v2 regtest settlement, any carrier for uninsured strangers (proved impossible) |
+| Engine/AMM/fund/forwards | One-process emulation, journal replay, who-pays ABM; closed insured cohort fund in regtest 24/24; grid v2 wired, worst 23.2/30.0 bp every US$ 1 | Liquidity, HP capital, solvency under a real gap, chunked fund-setup protocol, roll-tx v2 fee output, the 28,614-sat 301 cliff and first-come ledger draw, any carrier for uninsured strangers (proved impossible) |
 | Arithmetic | `simulate.py` + independent audit, 167 checks | That simulated numbers hold in production |
 
 Counts and complete-run status are dated in `GATES_C7_C8.md`; a complete

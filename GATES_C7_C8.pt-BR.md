@@ -459,3 +459,102 @@ observação datada.
 Desenho, motor e simulações, NÃO um produto — adoção zero, sem liquidez viva,
 estabilidade/peg real não provados, mainnet só com decisão expressa nova do
 autor.
+
+## Adendo datado, 2026-12-17 — integração hard17 ciclo 3 (C7/C8 ainda abertos)
+
+Quatro frentes sobre a base `5cb3f21` mescladas: rota 301 só-de-saída,
+transporte antecipado por operador, borda antecipada da grade v2, saída de
+taxa do fundo em Rust. Nenhum conflito textual (`lib.rs`, `tx.rs` e `wp5.py`
+mesclaram sozinhos), então as costuras foram julgadas em vez de confiadas: um
+teste de costura novo trava o transporte na grade assinada (o passo 73 admite
+num anúncio v2, o 74 e o gêmeo v1 recusam — nenhuma tabela de passos do lado
+do transporte) e a v2 segurada contra a grade v2 (seguro sem pin de coorte
+recusa antes de qualquer leitura de cadeia, seja qual for a grade). **35/37 =
+94,6% ao lado de 40,8% da visão completa, desenho 0.10.0, C7 e C8 ainda
+abertos.** Nenhum portão fecha aqui; o conselho de fechamento julga.
+
+### Construído e evidenciado neste ciclo
+
+- **C8 (2) transporte antecipado por operador** (DECISIONS 46): processos
+  separados em loopback, só a própria observação, queima com fsync antes de
+  qualquer cota ir ao fio e recusada de novo depois de SIGKILL, cotas
+  criptografadas par a par, agregação atômica com o slot de escrita única do
+  quadro, keeper do quadro com CPFP só para parte (10 + 6 testes). Emulação
+  local, uma máquina só.
+- **C8 (4) borda antecipada da grade v2** (47): a zona por preço, 170/200
+  resultados, um representante 6,02 pb de P0 dentro da linha declarado,
+  buraco e clamp de +37,7 pb contados e rejeitados; campo de grade assinado,
+  construtores de roll julgando o conjunto de passos, as duas liquidações v2
+  gastas em regtest **12/12**.
+- **C8 (3) saída de taxa v2 do fundo em Rust** (48): prêmio exato do
+  livro-razão, id segurado, um construtor compartilhado, PSBT v1 bit a bit
+  igual ao vetor da base, drivers reprecificando satoshi a satoshi, regtest
+  **18/18** com um saque do nível normal gasto na cadeia. **84 sats de poeira
+  na escala do WP5** — os cofres WP5 entregues recusam seguro pelo nome,
+  dito em toda parte onde a fiação é reivindicada.
+- **C8 (5) 301 roteada contada** (49): gap+saque+mint novo recusado quatro
+  vezes com números (não se financia na mesma face, escrow não é produto,
+  pausas do saque/disjuntor, fundo fino por ordem de chegada); rota
+  só-de-saída construída, mint só com rombo zero, 0 sats sobre a manual,
+  replay versionado que falha fechado, 11 testes. O **penhasco de fronteira
+  de 28.614 sats está medido, não removido**; a 301 não é plana.
+- **C7:** DECISIONS 46–49, índice em português no mesmo commit; matriz da CI
+  com dezesseis ensaios (`rehearse_grid_v2.py` e
+  `rehearse_insured_funding.py` no push, 180 minutos como teto com folga,
+  tempos hospedados não medidos; o ensaio do fundo continua só por despacho);
+  o "especificado, não construído" do runbook antecipado trocado pelo que
+  existe e pelo que ele ainda deve.
+
+### Resto exato para o conselho de fechamento
+
+Dentro de "só nós e código", não construído: os lotes de DKG de nonces de
+dígito (84 por dia, transcrições por dígito, um dia assinado só quando o dia
+inteiro verifica) e um proponente de reserva sobre os processos de operador —
+o provisionamento não é a cerimônia de DKG, um proponente designado pode
+desperdiçar um nonce equivocando; o protocolo de montagem do fundo em pedaços,
+precificado (mais de 390 KB por membro, mais de 25 MB e mais de 384.000
+verificações de adaptor por membro no teto de 64 membros, assinatura rápida
+primeiro, nenhuma demo de subconjunto); a saída de taxa v2 da transação de
+roll (e a gêmea de retirada); o sucessor do auto-roll nomeado, não executado;
+a tabela de saques do nível normal inteira enumerada, não reassinada; o
+binário só 2x; o `tx.rs` ainda não dividido, de propósito.
+
+Decisões, não fatias: o penhasco de 28.614 sats da 301 (removê-lo revisita a
+dispensa de taxa ou o pagável não pago) e o saque do livro-razão por ordem de
+chegada, de uso único e final fora de uma coorte (mais o `draw()` manual não
+registrando pausa própria, e o escrow não pagável por detentor); a política de
+tradução e o formato assinado v3, propostos na seção 45 e ainda não decididos;
+traduções datadas. Provado impossível, não resto: um teto global, uma taxa
+compulsória e qualquer portador entre estranhos não segurados (seção 43).
+Limites declarados: Noise_XX vetado, o viés de aborto seletivo do DKG
+Joint-Feldman, envelopes em Python puro de grau de protótipo. Pós-v1.0 por
+natureza: operadores independentes, rede viva e quadro público, descoberta de
+pares, defesas contra spam, fontes reais de preço, liquidez, um peg real.
+Evidência ainda à frente: a corrida completa na cabeça final, CI hospedada
+verde (nenhuma corrida hospedada existe), os clientes ocultos rigorosos de
+novo incluindo o relatório só-manual com nota, e o próprio conselho de
+fechamento (C8-8). O roll do WP6 na Signet que vence em 2026-12-22 continua
+observação datada.
+
+### Contagens e corridas nesta integração, exatamente
+
+Contagens por coleta na árvore mesclada: **1.237 protótipo / 535 oráculo /
+111 raiz / 6 regtest-offline / 163 `#[test]` em Rust**; docs-sync 133
+checagens. Rodado aqui: docs-sync 133/133, raiz 111 OK (a agulha de superfície
+dos portões saiu de "uma 301 roteada não está construída" para a rota
+só-de-saída e o penhasco de 28.614 sats, os dois travados), regtest-offline 6
+OK, auditoria de moedas 167, `simulate.py` saída 0, direcionados das frentes
+novas com o portão do binário ligado (rota 301, keeper do quadro, grade v2
+antecipada, fiação da taxa do fundo, os dois testes de costura) 36 OK,
+transporte antecipado 10 OK, vizinhos de conflito (cotação v2 do roteador,
+keeper antecipado, liquidação antecipada) 27 OK, Rust em release direcionado
+(fund_fee, early_settle) 14 passados, 148 filtrados, YAML dos workflows
+analisado (dezesseis ensaios). **Não rodado aqui, nomeado:** as suítes
+completas de 1.237 do protótipo e 535 do oráculo, a suíte Rust inteira,
+qualquer ensaio em regtest reexecutado na cabeça mesclada (12/12 e 18/18 são
+as corridas das frentes nas árvores delas), qualquer CI hospedada, qualquer
+coisa na Signet. Isso é de frentes próprias, depois desta costura.
+
+Desenho, motor e simulações, NÃO um produto — adoção zero, sem liquidez viva,
+estabilidade/peg real não provados, mainnet só com decisão expressa nova do
+autor.

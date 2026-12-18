@@ -537,9 +537,11 @@ gaps, WP5 tail completion (secret-free pre-check before the nonce
 burns) and the 301 redeem fee (nobody pays on 301) closed in
 DECISIONS 40, with the 86,400 s refund builder floor; router quote v2
 (DECISIONS 42) now admits 302 flat at the cap and refuses 301 by name
-(`gap_settle` is that exit; a routed 301 is not built). Grid v2 is wired
-and versioned (worst 23.2/30.0 bp against v1 50.4/83.0, bilateral; no v2
-regtest yet, v2 early settlement refuses by name), and a vault is quoted
+(`gap_settle` is that exit; the exit-only 301 route is built and the fresh-mint
+leg refused with numbers -- a measured 28,614-sat boundary cliff, escrow is
+not proceeds, DECISIONS 49). Grid v2 is wired and versioned (worst 23.2/30.0
+bp against v1 50.4/83.0, bilateral; early settlement on the price-zone edge
+and both v2 settlements regtest-spent 12/12, DECISIONS 47), and a vault is quoted
 on its pinned grid version.
 
 ### 6.5 The cohort, for real: 5,501 buckets, tails in regtest
@@ -605,8 +607,8 @@ the path. This is the table to quote, not a slogan about exits:
 | Path | Early ±30% roll | If the other side refuses |
 |---|---|---|
 | Single oracle | Built; driver and keeper rolls closed on regtest | The attested CET can be settled alone; refusal is not fee-free in v1.0 (DECISIONS 35) |
-| Threshold tiers | Roll **cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | Early settlement wired and regtest-proved (11/11); per-operator transport not built, successor named, not executed |
-| Cohort | Roll **cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same clamp at maturity (tails regtest 47/47, section 6.5); early checkpoint spent in regtest 15/15, transport not built |
+| Threshold tiers | Roll **cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | Early settlement wired and regtest-proved (11/11, grid v2 12/12); transport built in local emulation, DKG batches/fallback proposer and executed successor not |
+| Cohort | Roll **cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same clamp at maturity (tails regtest 47/47, section 6.5); early checkpoint spent in regtest 15/15, transport in local emulation |
 | Any tail (301/302, tail bucket) | **Refused by name everywhere** | The actual price is unknown, only the boundary, so no successor can be priced from it: settle the tail, reopen on fresh terms |
 
 Unilateral early settlement: the mechanism is decided and built at the
@@ -615,10 +617,12 @@ oracle and transaction layers (DECISIONS 41,
 threshold path in regtest, 11/11 (−40% CET about seven days before
 maturity, six real DKG shares); cohort six-hourly checkpoints are
 spent in regtest, **15/15**. Sessions/encoding, keeper, padding and the
-runbook are built (DECISIONS 44); per-operator transport is specified,
-not built (every rehearsal holds shares in one process), board polling
-and CPFP firing take caller-supplied reveals, and the successor is named,
-not executed. The WP6 Signet roll maturing
+runbook are built (DECISIONS 44), and since cycle 3 the per-operator
+transport itself (46): separate processes, burn fsynced before any share is
+on a wire, board-first reveal, a keeper polling the board with party-only
+CPFP -- local emulation on one machine, no independent operator. Not built:
+the DKG digit-nonce batches and a fallback proposer over those processes,
+and the successor is named, not executed. The WP6 Signet roll maturing
 2026-12-22 is a dated observation on the single-oracle path, and the
 Signet vaults it concerns predate the tails.
 
@@ -733,8 +737,9 @@ capital showing up, and seven independent operators existing are not.
 
 Summarised here; the authority, with triggers, is the limits section
 of [V1_RULER.md](V1_RULER.md). Open C7/C8 gate remainders —
-per-operator transport, the Rust fund fee output, grid v2 early
-settlement and regtest, a routed 301, the complete run, green hosted CI,
+DKG batches and a fallback proposer, the chunked fund-setup protocol, the
+roll-tx v2 fee output, the 28,614-sat cliff and first-come ledger draw, the
+complete run, green hosted CI,
 hidden clients, the closing council — are **not** in this
 list: they are open gate items in [GATES_C7_C8.md](GATES_C7_C8.md),
 and calling them post-v1.0 limits to close a percentage would be a

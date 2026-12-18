@@ -91,21 +91,27 @@ peg, solvency under a real gap, that hedge-provider or LP capital shows up,
 or that seven independent operators exist. The WP6 Signet roll maturing
 2026-12-22 is a dated observation, not a result claimed early.
 
-**Cycle 2, 2026-12-17 (DECISIONS 39 status, 42-45), C7/C8 still open:**
+**Cycles 2-3, 2026-12-17 (DECISIONS 39 status, 42-49), C7/C8 still open:**
 geometric grid v2 wired and versioned (v1 bit for bit and still the
-default; worst 23.2/30.0 bp against v1 50.4/83.0, bilateral, no v2
-regtest yet, v2 early settlement refuses by name); router quote v2 admits
-tail 302 flat at the cap and refuses 301 by name (`gap_settle` is that
-exit; a routed 301 is not built), funding reconciled to one curve plus a
-named legacy bound; early settlement wired -- sessions, encoding, keeper,
-padding, cohort checkpoint spent in regtest 15/15 -- with per-operator
-transport specified, not built; and the fund's only possible L1 carrier
-built, a closed insured cohort epoch fund held n-of-n by its members
-(regtest 24/24), beside the proof that a global cap, a compulsory fee and
-any carrier between uninsured strangers are impossible in Bitcoin today.
-The Rust builder does not yet emit the fund's v2 fee output, no transport
-exists for either setup, and the complete run, green hosted CI, hidden
-clients and the closing council are still ahead (`GATES_C7_C8.md`). The
+default; worst 23.2/30.0 bp against v1 50.4/83.0, bilateral), its early
+edge decided as the selector's image of the trigger prices -- one outcome
+priced 6.02 bp of P0 inside the line, declared -- and both v2 settlements
+regtest-spent 12/12; router quote v2 admits tail 302 flat at the cap, and
+the routed 301 was counted and refused in its advertised shape (a fresh
+mint below the floor cannot fund itself, escrow is not proceeds, the draw
+pause forbids it, a measured 28,614-sat boundary cliff) with the exit-only
+route built instead; early settlement wired and its per-operator transport
+built -- separate processes, durable burn, board-first reveal, board
+keeper, in local emulation; and the fund's only possible L1 carrier, a
+closed insured cohort epoch fund (regtest 24/24), now with the Rust v2 fee
+output and drivers (18/18; 84 sats of dust at WP5 scale, so shipped WP5
+vaults refuse insurance by name), beside the proof that a global cap, a
+compulsory fee and any carrier between uninsured strangers are impossible
+in Bitcoin today. Still ahead, exactly: DKG batches and a fallback
+proposer over those processes, the chunked fund-setup protocol, the roll
+transaction's v2 fee output, the 28,614-sat cliff and first-come ledger
+draw, and the complete run, green hosted CI, hidden clients and closing
+council (`GATES_C7_C8.md`). The
 ruler does not move for wiring alone: **35/37 = 94.6% beside 40.8%**,
 design 0.10.0, design, motor and simulations, NOT a product.
 
@@ -167,9 +173,9 @@ flowchart LR
    (DECISIONS 41) is built at the oracle/transaction layers and
    regtest-proved on the threshold path (11/11) and since wired
    (DECISIONS 44: sessions/encoding, keeper, padding, cohort checkpoint
-   spent 15/15); per-operator transport is specified, not built, the
-   successor is named, not executed, and grid v2 early settlement refuses
-   by name.
+   spent 15/15), with per-operator transport built in local emulation
+   (DECISIONS 46) and grid v2 early settlement spent 12/12 (47); DKG
+   batches, a fallback proposer and the executed successor are not.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
    Signet; threshold FROST shares proven on regtest in one process, the
@@ -231,8 +237,8 @@ vault is worth less than face, the insurance obligation is real and
 **the fund has an L1 carrier only inside a closed insured cohort epoch**
 (DECISIONS 43, regtest 24/24; between uninsured bilateral strangers one
 is proved impossible, as are a global cap and a compulsory fee), and an
-early ±30% roll stays cooperative (early settlement wired, transport not
-built). C8 therefore stays open by name (`GATES_C7_C8.md`);
+early ±30% roll stays cooperative (early settlement and its transport built in
+emulation; no independent operators). C8 therefore stays open by name (`GATES_C7_C8.md`);
 relabelling its remainders post-v1.0 to close 100% would be a false
 100%.
 

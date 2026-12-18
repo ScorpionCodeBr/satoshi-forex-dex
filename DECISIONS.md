@@ -4238,3 +4238,150 @@ the owner decides otherwise. `tx.rs` was likewise not split this cycle,
 deliberately: a file move under three active settlement fronts turns
 every merge into a conflict in the consensus-facing layer to save no
 behaviour at all. Length is still not a measured defect.
+
+## 46. Early settlement per operator: separate processes, durable burn, board-first reveal (C8 remainder 2)
+
+Built 2026-12-17, cycle 3: `docs/early-operator-transport-2026-12-17.md`,
+`prototype/oracle/early_transport.py`, `prototype/early_board_keeper.py`
+(10 + 6 tests). Local emulation only; no live oracle, board or network.
+
+One stress operator for one early event is now a real separate process,
+both paths (cohort checkpoint, per-vault first passage), reusing the
+oracle's envelopes, loopback carrier, encrypted locked state and
+write-once board, inventing no cryptography. An operator attests only
+its own observation -- no control channel commands a bucket; a signer
+signs only an outcome it saw, from a set it saw observe it. All nonces
+of the event burn in one fsynced save before any share is on a wire,
+secrets destroyed in the snapshot; a process killed with SIGKILL after
+burning re-sends the exact envelopes and refuses a different outcome by
+name. Shares are encrypted pairwise to every signer, never plaintext,
+never only to the proposer; aggregation and the board's write-once slot
+are one code path, so no function returns an unpublished reveal. The
+keeper polls the board with whole-chain re-verification, watches the
+mempool and fires CPFP only where it is a party -- a third party cannot
+bump an early CET, whose outputs belong to the parties; that limit is
+stated, not worked around.
+
+Exact remainder: provisioning is not the DKG ceremony (the split saw
+every share); the digit-nonce batches (84 a day) and daily announcement
+signing through these processes, and a fallback proposer schedule (one
+designated proposer today; its silence is a liveness failure, its
+equivocation can waste a nonce with the two proposals as evidence), are
+the named next slices. The fund setup session is not transported, at
+its stated price (section 48). Noise_XX and the Joint-Feldman
+selective-abort key bias stay declared limits; independent operators, a
+live network and public board, peer discovery, spam defences and real
+price sources are post-v1.0 by nature. Six colluding operators can still
+reveal privately; board-first bounds procedure, not the trust model.
+
+## 47. Grid v2 early edge: the trigger is a price, so the zone is the selector's image (C8 remainder 4)
+
+Decided by the internal council 2026-12-17, criteria fixed before
+counting: `docs/early-v2-edge-council.md`, regtest
+`prototype/regtest/rehearse_grid_v2.py` (12/12). This closes the edge
+section 39 left refusing by name; it closes no gate.
+
+Grid v2 separates "steps at or past the line" from "steps a trigger
+price selects" at exactly one edge of four: 2x step 73, priced 700,602
+ppm, 6.02 bp of P0 inside the 0.7x line, selected by a close at exactly
+the line. Counted and rejected: the representative zone (a 10.13 bp
+hole precisely where a refusing counterparty matters), clamping to 72
+(+37.7 bp of face systematically to the holder, past the declared 23.2
+tolerance, and one price settling two ways by timing), moving the
+trigger (the hole renamed, `roll_due` and the early event disagreeing),
+a special row (a CET no maturity grid carries, to save 8.6 bp at one
+price). Adopted: **the price zone** -- 73/207 (2x, 170 outcomes with
+tails), 124/228 (1.5x, 200), no hole, deviation at the line -8.6 bp of
+face, worst the grid's own 23.2/30.0, the maturity row itself, no new
+shape. Declared cost: one outcome in the whole system is priced inside
+the line, honestly attestable only on a trigger close, so a reveal
+without one is provably false against the signed rounds; a colluding
+threshold gains a split closer to fair, not a larger one.
+
+Wired: one signed `grid` field in the v2 announcement (absence is legacy
+v1 byte for byte; hybrid descriptors refuse), `trigger_steps(class,
+grid_version)` in Python and `early_trigger_steps(class, grid)` /
+`is_trigger_step` in Rust, the roll builders judging the step set, not
+the bps label (the roughly 10 bp fail-closed roll shift is gone), cohort
+buckets confirmed grid-free. Spent in consensus 12/12: the early CET at
+step 73 itself on a close at exactly 0.7x P0, and the 1.5x maturity CET
+at step 1 near the floor, a split no v1 row carries. At integration the
+parallel transport (section 46) was locked to the signed grid by seam
+test: step 73 admits on a v2 announcement, 74 and the v1 twin refuse.
+
+## 48. The fund's v2 fee output in the Rust builder and drivers (C8 remainder 3)
+
+Built 2026-12-17, cycle 3: `docs/fund-fee-output-v2-wiring-2026-12-17.md`,
+`prototype/sfd-vault/src/fund_fee.rs`, regtest
+`prototype/regtest/rehearse_insured_funding.py` (18/18). Section 43's
+builder half; its impossibility proof is untouched.
+
+Insured terms v2 sit beside the legacy terms, never inside them: the
+premium is the ledger's arithmetic floor for floor (US$ 10,000 at 90,000
+for a week: 8,500 sats new, 1,833 recurring; the 1.5x twin pays the
+same, the provider's cushion is not insured notional), a non-P2TR fund
+script, an out-of-band rate and a sub-dust premium refuse by name, and
+the insured id hashes every insurance field so v1 and v2 fundings are
+never each other's transaction. One shared funding builder carries the
+exact premium as output 1 on the user side; the v1 PSBT is byte-identical
+to a vector captured before the change. Secret-free PSBT and final gates
+refuse a dropped, shaved or redirected premium. The WP5 driver prices
+the premium from `fund_l1.py` before Rust runs and requires agreement
+satoshi for satoshi. Regtest 18/18: two members, consolidation and one
+normal-tier draw pre-signed before broadcast, the draw non-final at
+maturity + 1,800 and confirmed after maturity + 3,600 paying the
+pro-rata haircut exact.
+
+Stated plainly: at the WP5 driver's capped scale the premium is **84
+sats of dust**, so every shipped WP5 vault refuses insurance by name;
+nobody may read this as "WP5 vaults are insured". Exact remainder: the
+whole normal-tier table enumerated, not re-signed (one bucket
+chain-spent); **the roll transaction carries no v2 fee output** -- a
+successor funded by `roll_tx` pays its next epoch only if the epoch
+re-forms around a funding transaction; no fund setup transport, priced
+in section 46's record (over 390 KB a member, over 25 MB and over
+384,000 adaptor verifications a member at the 64-member cap: a chunked
+manifest protocol and fast signing first, no subset demo); the binary
+stays 2x. Insurance still cannot be made compulsory, and one epoch of
+premiums is 0.078% of a -55% shortfall.
+
+## 49. Routed tail 301: the mint leg is a trap, the exit-only route is built (C8 remainder 5)
+
+Decided by the internal council 2026-12-17, criteria fixed before
+counting: `docs/route301-exit-only-council-2026-12-17.md` (Portuguese
+pair alongside), `prototype/route301.py`, 11 tests. Emulation only, one
+keeper, one process, no L1 transaction.
+
+Section 42 left "gap settlement plus its draw into a fresh mint" unbuilt.
+Counted, that shape must not exist, four times: below the floor a
+same-face mint cannot fund itself (at -60% the deficit is 5,583,332 sats
+on the fixture) and the draw is holder-settlement escrow, not spendable
+proceeds; any draw, and any breaker, pauses minting by decision, so an
+atomic route refuses whenever it matters or routes around the pause --
+and the composed keeper's manual `draw()` recording no ladder pause was
+exactly the seam a naive route would mint inside; the ledger draw is
+first-come, single-use and final (ten identical obligations against a
+target fund pay 5,416,668, then 138,882, then 0, where pro-rata pays
+555,555 each), so frictionless re-minting serially re-levers a thin fund;
+and the boundary already pays a measured **28,614-sat cliff** for one
+cent across the floor (fee waived, payable unpaid; sections 19/37),
+unlike 302's flat boundary -- no document may claim 301's is flat.
+
+Built instead: an exit-only route over a keeper that must carry a cap
+ladder. Quote first, escrow never inside proceeds; execution atomic by
+trial on a clone, the obligation derived by the composed keeper, the
+single-use draw and the ladder pause in the same journaled sequence. A
+fresh mint is admitted in exactly one case -- zero shortfall, no breaker,
+not paused, same currency, fundable from proceeds alone, cap still judged
+post-burn; every other mint refuses the whole route before booking, round
+unburned, and the same round then exits. The route adds exactly 0 sats to
+the manual sequence; replay is versioned and fail-closed against hostile
+rechaining.
+
+Exact remainder, for the closing council and the author: the ledger draw
+stays first-come outside a cohort; the manual `draw()` still records no
+pause of its own; escrow is still not payable per holder; the 28,614-sat
+cliff is measured, not removed -- removing it means revisiting the fee
+waiver or the unpaid payable, a decision, not a slice. No bonded capacity
+composed, so the zero-shortfall mint proves cap, pause and fundability,
+not a provider matching a crash mint.
