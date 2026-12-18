@@ -58,7 +58,7 @@ pub use early_wire::{
     EARLY_PADDED_ROWS_2X,
 };
 pub use fund_fee::{
-    epoch_premium_sats, funding_psbt_insured, insured_vault_id, verify_final_funding_tx_insured,
+    derive_fund_script, epoch_premium_sats, funding_psbt_insured, verify_fund_script, insured_vault_id, verify_final_funding_tx_insured,
     verify_funding_psbt_insured, EpochPremium, InsuredVaultTerms, FUND_FEE_OUTPUT_VOUT,
     INSURED_TERMS_VERSION,
 };
