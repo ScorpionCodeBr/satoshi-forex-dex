@@ -973,16 +973,21 @@ class TierOperator:
                 "signed_announcement", "attestation"}:
             raise TierOperatorError("saved event shape invalid")
         terms = saved["terms"]
-        # Legacy terms carry no leverage_class (2x); a 1.5x event
-        # names its class, and nothing else may ride along.
+        # Legacy terms carry no leverage_class (2x) and no
+        # grid_version (v1); a 1.5x and/or grid-v2 event names
+        # what it is, and nothing else may ride along. A present
+        # grid_version is plain int 2 only (the writer never
+        # emits an explicit 1).
+        _base = {"tier", "key_epoch", "oracle_pubkey", "event_id",
+                 "vault_id", "currency", "maturity", "announced_at"}
         if not isinstance(terms, dict) or set(terms) not in (
-                {"tier", "key_epoch", "oracle_pubkey", "event_id",
-                 "vault_id", "currency", "maturity",
-                 "announced_at"},
-                {"tier", "key_epoch", "oracle_pubkey", "event_id",
-                 "vault_id", "currency", "maturity",
-                 "announced_at", "leverage_class"}) \
+                _base, _base | {"leverage_class"},
+                _base | {"grid_version"},
+                _base | {"leverage_class", "grid_version"}) \
                 or terms.get("leverage_class", "2x") not in td.GRIDS \
+                or ("grid_version" in terms
+                    and not (type(terms["grid_version"]) is int
+                             and terms["grid_version"] == 2)) \
                 or terms["tier"] != self.tier \
                 or terms["key_epoch"] != self.key_epoch \
                 or self._key_share is None \
@@ -1551,7 +1556,7 @@ class TierOperator:
 
     def begin_event(self, *, event_id, vault_id_hex, currency,
                     maturity, announced_at, nonce_coeffs=None,
-                    leverage_class="2x"):
+                    leverage_class="2x", grid_version=1):
         """Start one settlement event: fresh event-nonce DKG.
 
         The terms are the agreement: every operator must begin
@@ -1594,6 +1599,10 @@ class TierOperator:
             raise TierOperatorError(
                 f"unknown leverage class {leverage_class!r}")
         try:
+            td.grid_v2.require_grid_version(grid_version)
+        except ValueError as exc:
+            raise TierOperatorError(str(exc)) from exc
+        try:
             vault_id = bytes.fromhex(vault_id_hex) \
                 if isinstance(vault_id_hex, str) else b""
         except ValueError:
@@ -1621,6 +1630,11 @@ class TierOperator:
             # nonce session id): 2x sessions stay byte-identical,
             # and operators who disagree on class diverge visibly.
             terms["leverage_class"] = leverage_class
+        if grid_version == 2:
+            # Same rule: only v2 enters the terms, so v1 nonce
+            # sessions stay byte-identical and a version
+            # disagreement diverges visibly, never silently.
+            terms["grid_version"] = 2
         nonce_session = transport.session_id(
             self.roster, "event-nonce-dkg", _canonical(terms))
         # Construct the nonce DKG (asking the board factory
@@ -1734,8 +1748,9 @@ class TierOperator:
             "announced_at": terms["announced_at"],
             "oracle_pubkey": self.tier_pubkey,
             "nonce_pubkey": td._even_compressed(share.group_pubkey),
-            "grid": dict(td.GRIDS[terms.get("leverage_class",
-                                            "2x")]),
+            "grid": td.grid_descriptor(
+                terms.get("leverage_class", "2x"),
+                terms.get("grid_version", 1)),
         }
         failures = td.verify_announcement(announcement)
         if failures:

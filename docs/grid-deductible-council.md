@@ -89,13 +89,47 @@ exactly where a holder can least afford it.
 ## Decision and what remains open
 
 DECISIONS 39. The deductible stays 50 bp, gap first loss only. Grid
-v2 geometric is the adopted design, **not yet wired**: the named open
-slice is versioned grid terms (a grid version in the vault terms/id,
-legacy vaults settling on v1), the pinned ppm table and exact-midpoint
-selector in Python lifecycle, oracle announcements, Rust CET and
-threshold paths and the WP5 driver, spec amendment, cross-language
-vectors and a regtest settlement near the 1.5x floor. The cohort path
-needs nothing. C8 remainder 4 is **decided, not closed**, until that
-slice lands and is re-verified; interim tolerance D above is the
-declared surface. Adoption zero, no live liquidity, real peg
-unproven.
+v2 geometric was the adopted design; the wiring slice has since
+landed (below). Adoption zero, no live liquidity, real peg unproven.
+
+## Wired (2026-12-17, grid v2 slice)
+
+Versioned everywhere the per-vault grid is named: `grid_version` in
+the vault terms and id (v2 tag byte 0x02; v1 has no byte, so legacy
+ids, rows and the double-rounding selector are bit for bit, and v1
+stays every default), the pinned ppm table once per language
+(`prototype/oracle/grid_v2.py`, `sfd-vault/src/grid_v2.rs`, the
+council hashes above), the exact-midpoint selector (a price exactly
+on a midpoint takes the lower step, both languages), single-oracle
+and threshold announcements (descriptor names the version and table
+hash, no `step_bps`; hybrids refuse), tier-operator sessions, the
+ledger/engine/keeper/router/insurance paths, Rust CET/threshold/roll
+and the WP5 driver (per-vault `grid-v2` token; cohort modes refuse
+it — the cohort table is its own geometric grid). Boundary cents are
+the v1 cents in both versions, so tails 301/302 continue the same
+edges; unknown, bool or string versions fail closed; a hand-edited
+version fails id re-derivation. Cross-language vectors pin all 303
+rows (six class/price/version hashes), three v2 vault ids and the
+descriptor bytes (`prototype/tests/test_grid_v2.py`, `cet.rs`,
+`oracle_set.rs`).
+
+Measured on the wired code, every US$ 1 (P0 90,000, face 10,000):
+v2 worst **+23.2 bp at 2x** (135,001 prices) and **+30.0 bp at
+1.5x** (150,001), K2 (50 bp, both classes) met with the exact
+midpoint-interval worst also inside it; signed means +0.02/+0.04 bp,
+mean absolute 11.55/14.93 bp — unchanged, as the council said.
+Conservation asserted at every swept price. The declared tolerance
+is now per version: v1 50.4/83.0 bp, v2 23.2/30.0 bp, bilateral
+either way.
+
+Exact remainder, not hidden: **v2 early settlement is not wired** —
+the Rust builder refuses v2 terms by name (its trigger edges are v1
+step indices, and at exactly 0.7x P0 the 2x v2 selector names step
+73, priced past the trigger line, so the edge is a council choice,
+not arithmetic; the Python early announcement carries no grid field
+and cannot pre-sign anything the Rust gate refuses); the Rust roll
+trigger shifts fail-closed by about 10 bp of price at that edge;
+**no v2 regtest settlement yet** (near the 1.5x floor was the named
+proof); the spec/DECISIONS status stitch and gate re-verification
+are the integrator's, so C8 remainder 4 is wired, not self-closed
+here. Design, motor and simulations — not a product.

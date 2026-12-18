@@ -9,8 +9,10 @@
 //! (`prototype/wp5.py`) owns prices, announcements, wallet signing,
 //! and broadcast. Signet only; never mainnet, never real funds.
 //!
-//! 2x only (slice B10): no mode takes a leverage class, and every
-//! terms value here goes through `VaultTerms::new`, the 2x default.
+//! 2x only (slice B10): no mode takes a leverage class. The
+//! per-vault modes take one optional trailing `grid-v2` token
+//! (DECISIONS.md section 39, the geometric grid); absent is the
+//! legacy linear grid, and the cohort modes refuse the token.
 //! The library supports 1.5x funding/CET/refund/roll, but a driver
 //! mode for it -- class argument, unequal fee shares, HP UTXO sized
 //! for `2C` -- is not wired, and nothing here silently builds a 1.5x
@@ -114,7 +116,8 @@ use sfd_vault::{
     funding_psbt, funding_txout, payout_script_pubkey, presign_all_cets, presign_cohort_setup,
     sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, verify_final_funding_tx,
     verify_signed_roll, verify_signed_roll_withdraw, CohortSet, CohortSetupParameters,
-    CohortTierAnnouncement, Currency, FundingInput, OracleTier, VaultTerms,
+    CohortTierAnnouncement, Currency, FundingInput, GridVersion, LeverageClass, OracleTier,
+    VaultTerms,
 };
 
 fn fail(msg: &str) -> ! {
@@ -334,7 +337,31 @@ fn parse_cohort_set(args: &[String], at: usize, cur: Currency) -> CohortSet {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Grid v2 (DECISIONS.md section 39): one optional trailing
+    // `grid-v2` token on the per-vault modes only. Absent is the
+    // legacy linear grid, every existing invocation unchanged;
+    // the cohort modes refuse it by name (the cohort table is its
+    // own already-geometric grid, and a v2 tag byte would only
+    // rename the vault under a pin that never named it), as do
+    // keygen/pubkey, which build no terms at all.
+    let grid_version = if args.last().map(String::as_str) == Some("grid-v2") {
+        args.pop();
+        GridVersion::V2Geometric
+    } else {
+        GridVersion::V1Linear
+    };
+    if grid_version == GridVersion::V2Geometric
+        && !matches!(
+            args.first().map(String::as_str),
+            Some(
+                "setup" | "verify-funding" | "complete" | "check-cet" | "roll-setup"
+                    | "roll-withdraw-setup"
+            )
+        )
+    {
+        fail("grid-v2 names the per-vault grid only; cohort and key modes refuse it");
+    }
     if args.is_empty() {
         fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|cohort-setup|verify-cohort-setup|roll-setup|roll-withdraw-setup ...");
     }
@@ -384,13 +411,15 @@ fn main() {
             let hp_sk = load_secret(&args[6]);
             let user_pk = pubkey(&user_sk);
             let hp_pk = pubkey(&hp_sk);
-            let terms = VaultTerms::new(
+            let terms = VaultTerms::new_with_class_and_grid(
                 user_pk.serialize(),
                 hp_pk.serialize(),
                 currency(&args[1]),
                 parse_u64(&args[2], "p0_cents"),
                 parse_u64(&args[3], "mint_cents"),
                 parse_u64(&args[4], "created_at"),
+                LeverageClass::TwoX,
+                grid_version,
             )
             .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
             let oracle_pk = parse_pubkey33(&args[7], "oracle pubkey");
@@ -517,13 +546,15 @@ fn main() {
             }
             let user_pk = parse_pubkey33(&args[5], "user pubkey");
             let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
-            let terms = VaultTerms::new(
+            let terms = VaultTerms::new_with_class_and_grid(
                 user_pk.serialize(),
                 hp_pk.serialize(),
                 currency(&args[1]),
                 parse_u64(&args[2], "p0_cents"),
                 parse_u64(&args[3], "mint_cents"),
                 parse_u64(&args[4], "created_at"),
+                LeverageClass::TwoX,
+                grid_version,
             )
             .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
             let funding_fee_each = parse_u64(&args[7], "funding fee each");
@@ -559,13 +590,15 @@ fn main() {
             }
             let user_pk = parse_pubkey33(&args[5], "user pubkey");
             let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
-            let terms = VaultTerms::new(
+            let terms = VaultTerms::new_with_class_and_grid(
                 user_pk.serialize(),
                 hp_pk.serialize(),
                 currency(&args[1]),
                 parse_u64(&args[2], "p0_cents"),
                 parse_u64(&args[3], "mint_cents"),
                 parse_u64(&args[4], "created_at"),
+                LeverageClass::TwoX,
+                grid_version,
             )
             .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
             let setup_bytes = std::fs::read(&args[7])
@@ -632,13 +665,15 @@ fn main() {
             }
             let user_pk = parse_pubkey33(&args[5], "user pubkey");
             let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
-            let terms = VaultTerms::new(
+            let terms = VaultTerms::new_with_class_and_grid(
                 user_pk.serialize(),
                 hp_pk.serialize(),
                 currency(&args[1]),
                 parse_u64(&args[2], "p0_cents"),
                 parse_u64(&args[3], "mint_cents"),
                 parse_u64(&args[4], "created_at"),
+                LeverageClass::TwoX,
+                grid_version,
             )
             .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
             let setup_bytes = std::fs::read(&args[7])
@@ -947,13 +982,15 @@ fn main() {
             let hp_sk = load_secret(&args[6]);
             let user_pk = pubkey(&user_sk);
             let hp_pk = pubkey(&hp_sk);
-            let terms = VaultTerms::new(
+            let terms = VaultTerms::new_with_class_and_grid(
                 user_pk.serialize(),
                 hp_pk.serialize(),
                 currency(&args[1]),
                 parse_u64(&args[2], "p0_cents"),
                 parse_u64(&args[3], "mint_cents"),
                 parse_u64(&args[4], "created_at"),
+                LeverageClass::TwoX,
+                grid_version,
             )
             .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
             let oracle_pk = parse_pubkey33(&args[7], "oracle pubkey");

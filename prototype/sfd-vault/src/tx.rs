@@ -2881,7 +2881,16 @@ pub fn verify_completed_refund_pair(
 /// label, which is exact at the trigger steps of both classes
 /// (2x steps 40/160, 1.5x steps 66/174 -- 126/180 and 234/180 are
 /// exactly 0.7 and 1.3), so no rounded 1.5x label can move a step
-/// across the trigger.
+/// across the trigger. Grid v2 keeps its version the same way (a
+/// roll is not a grid change either), and its labels separate the
+/// trigger just as cleanly: no pinned step sits within 50 ppm of
+/// 0.7 or 1.3 of P0 (nearest 700,602 / 1,300,720 ppm), so the
+/// rounded label and the exact ppm judge every step alike. The
+/// one visible shift is fail-closed: a 2x v2 price of exactly
+/// 0.7x P0 selects step 73 (7,006 bps label), so this builder
+/// rolls early only from step 72 down (price below the 698,987
+/// ppm midpoint) -- the trigger moves by about 10 bp of price,
+/// never into the band.
 /// Refuse a roll from a tail outcome, by name. A tail attestation
 /// says only which side of the boundary the price fell on: the
 /// row's `price_cents` is the boundary and its `price_bps` a
@@ -2939,7 +2948,7 @@ fn reopened_terms(
             payout.step, payout.price_bps, terms.maturity
         )));
     }
-    let reopened = VaultTerms::new_with_leverage_class(
+    let reopened = VaultTerms::new_with_class_and_grid(
         terms.user_pubkey,
         terms.hp_pubkey,
         terms.currency,
@@ -2947,6 +2956,7 @@ fn reopened_terms(
         terms.mint_cents,
         created_at,
         terms.leverage_class,
+        terms.grid_version,
     )
     .map_err(|e| TxError::InvalidTransaction(format!("reopened terms invalid: {e}")))?;
     if reopened.vault_id == terms.vault_id {

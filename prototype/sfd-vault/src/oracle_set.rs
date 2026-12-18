@@ -74,7 +74,7 @@ use sha2::{Digest, Sha256};
 
 use crate::adaptor::oracle_outcome_adaptor_point;
 use crate::cet::{all_cets, CET_COUNT, CET_STEP_BPS, GRID_COUNT, TAIL_COUNT};
-use crate::terms::{Currency, LeverageClass, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
+use crate::terms::{Currency, GridVersion, LeverageClass, VaultTerms, RANGE_MAX_BPS, RANGE_MIN_BPS};
 
 /// Oracle operators in the Phase 2 set (whitepaper sections 5/9).
 pub const ORACLE_PARTICIPANTS: u32 = 7;
@@ -168,6 +168,14 @@ pub struct OracleSet {
     /// for byte, or the 1.5x dict naming the class -- and
     /// `validate_for_terms` requires it to equal the terms' class.
     pub leverage_class: LeverageClass,
+    /// The grid version both tiers announce (DECISIONS.md section
+    /// 39), one field for the set for the same reason as the
+    /// class. v2's descriptor names the version and pins the ppm
+    /// table hash, with no `step_bps`; `validate_for_terms`
+    /// requires it to equal the terms' version, so a set naming
+    /// the right vault id while announcing the other version's
+    /// grid is refused by name.
+    pub grid_version: GridVersion,
     /// Vault maturity, Unix seconds; both tiers attest this event.
     pub maturity: u64,
     /// When the set was announced, Unix seconds, before maturity.
@@ -247,11 +255,40 @@ impl OracleSet {
         stress: TierAnnouncement,
         leverage_class: LeverageClass,
     ) -> Result<Self, &'static str> {
+        Self::new_with_class_and_grid(
+            event_id,
+            vault_id,
+            currency,
+            maturity,
+            announced_at,
+            normal,
+            stress,
+            leverage_class,
+            GridVersion::V1Linear,
+        )
+    }
+
+    /// `new` announcing a stated class and grid version. Every
+    /// refusal of `new` applies; v1 here is exactly
+    /// `new_with_leverage_class`, byte for byte.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_class_and_grid(
+        event_id: String,
+        vault_id: [u8; 32],
+        currency: Currency,
+        maturity: u64,
+        announced_at: u64,
+        normal: TierAnnouncement,
+        stress: TierAnnouncement,
+        leverage_class: LeverageClass,
+        grid_version: GridVersion,
+    ) -> Result<Self, &'static str> {
         let set = Self {
             event_id,
             vault_id,
             currency,
             leverage_class,
+            grid_version,
             maturity,
             announced_at,
             normal,
@@ -328,6 +365,11 @@ impl OracleSet {
                         the terms; its grid descriptor states a grid these \
                         CETs do not follow");
         }
+        if self.grid_version != terms.grid_version {
+            return Err("oracle set announces a different grid version than \
+                        the terms; its grid descriptor states a grid these \
+                        CETs do not follow");
+        }
         if self.vault_id != terms.vault_id {
             return Err("oracle set announces a different vault_id than the terms");
         }
@@ -379,6 +421,27 @@ impl OracleSet {
     /// sits inside the signed announcement and the set id, so the
     /// class cannot be swapped after signing.
     fn grid_json(&self) -> String {
+        if self.grid_version == GridVersion::V2Geometric {
+            // threshold_dlc.py GRIDS_V2, sort_keys order: version
+            // and pinned table hash, no step_bps (a constant-ratio
+            // grid has none). Byte-identical to the Python dict,
+            // pinned by the vector test below.
+            let hash = crate::grid_v2::grid_v2_table_sha256(self.leverage_class);
+            return match self.leverage_class {
+                LeverageClass::TwoX => format!(
+                    "{{\"grid_table_sha256\":\"{}\",\"grid_version\":2,\
+                     \"range_max_bps\":{},\"range_min_bps\":{},\"steps\":{},\
+                     \"tail_outcomes\":{}}}",
+                    hash, RANGE_MAX_BPS, RANGE_MIN_BPS, GRID_COUNT, TAIL_COUNT
+                ),
+                LeverageClass::OnePointFiveX => format!(
+                    "{{\"grid_table_sha256\":\"{}\",\"grid_version\":2,\
+                     \"leverage_class\":\"1.5x\",\"range_max_bps\":{},\
+                     \"range_min_bps\":3333,\"steps\":{},\"tail_outcomes\":{}}}",
+                    hash, RANGE_MAX_BPS, GRID_COUNT, TAIL_COUNT
+                ),
+            };
+        }
         match self.leverage_class {
             LeverageClass::TwoX => format!(
                 "{{\"range_max_bps\":{},\"range_min_bps\":{},\"step_bps\":{},\"steps\":{},\"tail_outcomes\":{}}}",
@@ -947,5 +1010,22 @@ pub(crate) mod tests {
         let mut edited = vector_set_1_5x();
         edited.leverage_class = LeverageClass::TwoX;
         assert_ne!(edited.oracle_set_id(), vector_set_1_5x().oracle_set_id());
+    }
+    #[test]
+    fn grid_v2_descriptor_bytes_match_python_and_version_is_bound() {
+        // Byte-identical to json.dumps(grid_v2_descriptor(cls),
+        // sort_keys=True, separators=(",", ":")) in
+        // prototype/oracle/grid_v2.py; no step_bps, table hash pinned.
+        let mut set = vector_set();
+        set.grid_version = GridVersion::V2Geometric;
+        assert_eq!(set.grid_json(),
+            "{\"grid_table_sha256\":\"859192070b6892987d5a3b1f30e71e7803b7c000c425624c719ed788494c45aa\",\"grid_version\":2,\"range_max_bps\":20000,\"range_min_bps\":5000,\"steps\":301,\"tail_outcomes\":2}");
+        set.leverage_class = LeverageClass::OnePointFiveX;
+        assert_eq!(set.grid_json(),
+            "{\"grid_table_sha256\":\"1ba6c8bf0dc23eea46f9d2ef4b6b8887ad6a939a0dd17ff63fee2208ec901d30\",\"grid_version\":2,\"leverage_class\":\"1.5x\",\"range_max_bps\":20000,\"range_min_bps\":3333,\"steps\":301,\"tail_outcomes\":2}");
+        // A v2-announcing set against v1 terms refuses by name.
+        let mut mismatched = vector_set();
+        mismatched.grid_version = GridVersion::V2Geometric;
+        assert!(mismatched.validate_for_terms(&satusd_prototype()).is_err());
     }
 }

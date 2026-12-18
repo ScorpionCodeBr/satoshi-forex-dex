@@ -16,6 +16,7 @@ pub mod cohort;
 pub mod cohort_tx;
 pub mod early_settle;
 pub mod early_wire;
+pub mod grid_v2;
 pub mod keys;
 pub mod oracle_set;
 pub mod terms;
@@ -60,7 +61,7 @@ pub use oracle_set::{
     ORACLE_PARTICIPANTS,
 };
 pub use terms::{
-    Currency, LeverageClass, VaultTerms, MONEY_CAP_SATS, RANGE_MAX_BPS, RANGE_MIN_BPS,
+    Currency, GridVersion, LeverageClass, VaultTerms, MONEY_CAP_SATS, RANGE_MAX_BPS, RANGE_MIN_BPS,
     REFUND_LOCKTIME_MAX_DELAY_SECONDS, REFUND_LOCKTIME_MIN_GRACE_SECONDS,
 };
 pub use tx::{

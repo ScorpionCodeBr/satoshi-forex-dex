@@ -767,13 +767,19 @@ class Router:
         # the HP's), so fundability needs no class term; the
         # engine mints the output in its pinned class.
         cls = in_state.get("leverage_class", "2x")
+        # The pinned grid version too (DECISIONS 39): quoting a
+        # v2 vault on the legacy rows would price user_sats off a
+        # grid the vault never signed.
         cet = lifecycle.cet_for_price(
             in_state["p0_cents"], in_state["mint_cents"],
-            in_state["total_sats"], redeem_price, cls)
+            in_state["total_sats"], redeem_price, cls,
+            in_state.get("grid_version", 1))
         boundary = None
         if cet is None and quote_version == QUOTE_VERSION_LEGACY:
             # Byte for byte the version-1 refusal a pre-v2
             # journal recorded; replay must recompute it.
+            # (The grid version above cannot move it: the
+            # boundary cents and range label are shared.)
             return refuse(
                 f"redeem price {redeem_price} cents is outside "
                 f"the input vault's CET range "
@@ -782,14 +788,16 @@ class Router:
                 "for this round")
         if cet is None:
             cap = lifecycle.cet_cap_price_cents(
-                in_state["p0_cents"], cls)
+                in_state["p0_cents"], cls,
+                in_state.get("grid_version", 1))
             if redeem_price <= cap:
                 # Strictly below the floor (the grid refused
                 # and the price is not above the cap): tail
                 # 301, which is gap_settle's exit, never a
                 # router redeem (header).
                 floor = lifecycle.cet_floor_price_cents(
-                    in_state["p0_cents"], cls)
+                    in_state["p0_cents"], cls,
+                    in_state.get("grid_version", 1))
                 return refuse(
                     f"redeem price {redeem_price} cents is "
                     f"strictly below the input vault's CET "
@@ -805,7 +813,8 @@ class Router:
             cet = lifecycle.cet_payout(
                 in_state["p0_cents"], in_state["mint_cents"],
                 in_state["total_sats"],
-                lifecycle.TAIL_ABOVE_CAP_STEP, cls)
+                lifecycle.TAIL_ABOVE_CAP_STEP, cls,
+                in_state.get("grid_version", 1))
         # One fee rule, one source: grid and 302 pay 10 bp;
         # 301 never reaches here (refused by name above).
         _fee_bps, redeem_fee = lifecycle.redeem_fee_for_outcome(

@@ -236,10 +236,12 @@ close a percentage):
 - The insurance fund, protocol fees and the cap have no L1 carrier
   between bilateral strangers; who holds the fund BTC, pays the draw
   or enforces the cap is unbuilt.
-- Worst CET-grid deviation is 50.4 bp at 2x and 83.0 bp at 1.5x,
-  swept every US$ 1. Decided (DECISIONS 39), not wired: deductible is
-  gap-only first loss; constant-ratio grid v2, worst 23.2/30.0 bp in
-  emulation, adopted; interim tolerance bilateral.
+- Grid v2 (DECISIONS 39) is wired and versioned: legacy linear v1
+  worst 50.4/83.0 bp, constant-ratio v2 worst 23.2/30.0 bp, both
+  swept every US$ 1 on the wired code; the deviation stays bilateral,
+  the deductible gap-only. Still open in this slice: v2 early
+  settlement (refuses by name; its trigger edges need a council
+  choice) and a v2 regtest settlement.
 - The router backstop still refuses out-of-band quotes (302 needs a
   versioned quote decision). WP5 tail pre-checks, the 301 fee rule and
   the 86,400 s refund floor closed in DECISIONS 40.

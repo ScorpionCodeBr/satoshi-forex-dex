@@ -97,7 +97,7 @@ import hashlib
 import json
 import time
 
-from . import frost
+from . import frost, grid_v2
 from .bip340 import _N, _P, _lift_x, _tagged_hash, schnorr_verify
 
 # Phase 1 grid (dlc.py / WP2), unchanged per tier.
@@ -150,32 +150,73 @@ GRIDS = {
 }
 
 
-def price_bps_for_step(step, leverage_class="2x"):
-    """Outcome price_bps for one step of one class (mirror of
-    lifecycle.cet_price_bps; the oracle package stays free of
-    the prototype root)."""
+# Geometric grid v2 (DECISIONS.md section 39, wired): GRIDS above
+# stays the legacy v1 pair, byte for byte, so a pre-v2 announcement
+# verifies exactly as it was signed. A v2 descriptor names
+# grid_version 2 and pins the ppm table hash (grid_v2.py) and
+# carries no step_bps -- a constant-ratio grid has none -- so v1,
+# v2, a swapped-table v2 and a hand-edited hybrid are distinct
+# events under the exact-dict match, never reinterpretations. The
+# tails and their sentinels are version-independent.
+GRIDS_V2 = {cls: grid_v2.grid_v2_descriptor(cls)
+            for cls in LEVERAGE_CLASSES}
+
+
+def grid_descriptor(leverage_class, grid_version=1):
+    """The exact signed grid dict for one class and version."""
     if leverage_class not in LEVERAGE_CLASSES:
         raise ValueError(
             f"unknown leverage class {leverage_class!r}")
+    grid_v2.require_grid_version(grid_version)
+    return dict((GRIDS if grid_version == 1 else GRIDS_V2)
+                [leverage_class])
+
+
+def price_bps_for_step(step, leverage_class="2x", grid_version=1):
+    """Outcome price_bps for one step of one class and grid
+    version (mirror of lifecycle.cet_price_bps; the oracle
+    package stays free of the prototype root)."""
+    if leverage_class not in LEVERAGE_CLASSES:
+        raise ValueError(
+            f"unknown leverage class {leverage_class!r}")
+    grid_v2.require_grid_version(grid_version)
     if step == TAIL_BELOW_FLOOR_STEP:
         return TAIL_BELOW_PRICE_BPS
     if step == TAIL_ABOVE_CAP_STEP:
         return TAIL_ABOVE_PRICE_BPS
+    if grid_version == 2:
+        return grid_v2.price_bps_label(step, leverage_class)
     if leverage_class == "2x":
         return RANGE_MIN_BPS + GRID_STEP_BPS * step
     return (2 * (60 + step) * 500 + 9) // 18
 
 
-def announcement_leverage_class(ann):
-    """The class an announcement's grid descriptor names, or
-    None when the descriptor is neither class's exact dict."""
+def announcement_grid(ann):
+    """(leverage_class, grid_version) an announcement's grid
+    descriptor names, or None when it is no class/version's
+    exact dict (types included: grid_version True is not 1, and
+    a float 2.0 is not version 2)."""
     grid = ann.get("grid") if isinstance(ann, dict) else None
-    for cls, descriptor in GRIDS.items():
-        if grid == descriptor and all(
-                type(grid[key]) is type(value)
-                for key, value in descriptor.items()):
-            return cls
+    for version, grids in ((1, GRIDS), (2, GRIDS_V2)):
+        for cls, descriptor in grids.items():
+            if grid == descriptor and all(
+                    type(grid[key]) is type(value)
+                    for key, value in descriptor.items()):
+                return cls, version
     return None
+
+
+def announcement_leverage_class(ann):
+    """The class an announcement's grid descriptor names (either
+    grid version), or None. Callers pricing a step must use
+    announcement_grid: the class alone does not name a grid."""
+    named = announcement_grid(ann)
+    return named[0] if named is not None else None
+
+
+def announcement_grid_version(ann):
+    named = announcement_grid(ann)
+    return named[1] if named is not None else None
 
 TIER_THRESHOLDS = {"normal": 5, "stress": 6}
 PARTICIPANTS = 7
@@ -297,7 +338,8 @@ class TierEvent:
 
     def __init__(self, tier, *, event_id, vault_id_hex, currency,
                  maturity, threshold=None, participants=PARTICIPANTS,
-                 now=None, key_shares=None, leverage_class="2x"):
+                 now=None, key_shares=None, leverage_class="2x",
+                 grid_version=1):
         if tier not in TIER_THRESHOLDS:
             raise ThresholdDlcError(f"unknown tier {tier!r}")
         threshold = TIER_THRESHOLDS[tier] if threshold is None \
@@ -352,7 +394,7 @@ class TierEvent:
                 key_shares[1].group_pubkey),
             "nonce_pubkey": _even_compressed(
                 nonce_shares[1].group_pubkey),
-            "grid": dict(GRIDS[leverage_class]),
+            "grid": grid_descriptor(leverage_class, grid_version),
         }
 
     def verification_shares(self):
@@ -364,7 +406,7 @@ class TierEvent:
 
 
 def make_oracle_set(*, event_id, vault_id_hex, currency, maturity,
-                    now=None, leverage_class="2x"):
+                    now=None, leverage_class="2x", grid_version=1):
     """Both tiers for one vault settlement event: distinct keys,
     distinct event nonces, same vault/event/maturity. Returns
     {"normal": TierEvent, "stress": TierEvent}."""
@@ -372,7 +414,8 @@ def make_oracle_set(*, event_id, vault_id_hex, currency, maturity,
         tier: TierEvent(tier, event_id=event_id,
                         vault_id_hex=vault_id_hex, currency=currency,
                         maturity=maturity, now=now,
-                        leverage_class=leverage_class)
+                        leverage_class=leverage_class,
+                        grid_version=grid_version)
         for tier in ("normal", "stress")
     }
     failures = verify_oracle_set(
@@ -761,12 +804,12 @@ def _outcome_message(announcement, step, user_sats, hp_sats):
             f"{TAIL_ABOVE_CAP_STEP}")
     if user_sats < 0 or hp_sats < 0:
         raise ThresholdDlcError("payout satoshis cannot be negative")
-    cls = announcement_leverage_class(announcement)
-    if cls is None:
+    named = announcement_grid(announcement)
+    if named is None:
         raise ThresholdDlcError(
-            "announcement grid is neither class's; no outcome "
+            "announcement grid is no class/version's; no outcome "
             "message exists for it")
-    price_bps = price_bps_for_step(step, cls)
+    price_bps = price_bps_for_step(step, *named)
     return cet_message(bytes.fromhex(announcement["vault_id"]), step,
                        price_bps, user_sats, hp_sats)
 

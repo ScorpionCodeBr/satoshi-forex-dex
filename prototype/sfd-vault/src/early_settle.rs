@@ -159,6 +159,27 @@ pub fn early_threshold_outcomes(
     terms
         .validate()
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
+    if terms.grid_version != crate::terms::GridVersion::V1Linear {
+        // Fail closed (DECISIONS.md section 39 wiring): the trigger
+        // edges below are v1 step indices. On the geometric v2 grid
+        // step 160 sits near 1.05x P0, so reusing them would hand
+        // the early event in-band outcomes -- exactly the collusion
+        // power the trigger zone exists to deny. v2 early settlement
+        // needs its own versioned announcement and edges, and the
+        // edges are not the pinned ppm alone: at exactly 0.7x P0
+        // the 2x v2 exact-midpoint selector names step 73 (700,602
+        // ppm, past the trigger line), so an edge at the last
+        // at-or-below step 72 would refuse an attainable price and
+        // an edge at 73 hands the event one in-band-priced outcome
+        // -- a council choice, not an arithmetic one. Until that slice
+        // lands, no v2 early plan is built or pre-signed here.
+        return Err(TxError::InvalidTransaction(
+            "grid v2 vault: early settlement is not wired for the \
+             geometric grid (its trigger edges are v1 step indices); \
+             refusing rather than announcing in-band outcomes"
+                .to_string(),
+        ));
+    }
     check_oracle_announcement_keys(oracle_pk, nonce_pk)?;
     let locktime = check_locktime(terms, starts_at, "early starts_at")?;
     let mut outcomes = Vec::new();
