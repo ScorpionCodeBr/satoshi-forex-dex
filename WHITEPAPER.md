@@ -596,8 +596,12 @@ booking, because `gap_settle` is that exit. Routing a gap settlement plus
 its draw into a fresh mint was counted and refused (DECISIONS.md section
 49: unfundable same-face, escrow is not proceeds, the draw and breaker
 pauses, a first-come thin fund, a measured 28,614-sat boundary cliff --
-301's boundary is not flat); the exit-only route is built, mint admitted
-only at zero shortfall, 0 sats over the manual sequence. Old journals replay under
+301's ledger boundary is not flat; on L1 gross it is); the exit-only
+route is built, and its zero-shortfall mint leg was removed
+2026-12-18 (M5: the deductible band re-levered 99.9% of face with
+fresh insurance one cent above a 1-satoshi pause trigger;
+`docs/m5-cliff-and-relever-council-2026-12-18.md`), 0 sats over the
+manual sequence. Old journals replay under
 version 1 byte for byte, and a vault is quoted on its pinned grid
 version.
 Mint/redeem fees are 0.10% each in the model. A pool quoting worse than the

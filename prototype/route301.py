@@ -58,6 +58,14 @@
 #    exactly 0 sats to the manual sequence and attaches no
 #    fresh insured position to a drawn exit.
 #
+# UPDATE 2026-12-18 (M5): the zero-shortfall mint leg described
+# below was REMOVED -- the deductible band re-levered 99.9% of
+# face with fresh insurance one cent above a 1-satoshi pause
+# trigger (docs/m5-cliff-and-relever-council-2026-12-18.md).
+# Execution now refuses every mint leg by name; replay still
+# accepts historical version-1 entries that carry one, so old
+# journals load. The paragraphs below are the original record.
+#
 # The safe shape built here. One routed exit, atomic by trial
 # on a clone (the router.py discipline): gap_settle through the
 # composed keeper (accrual, whole vault, no redeem fee, the
@@ -278,7 +286,15 @@ class Route301:
                     "a mint round without a mint vault; refusing "
                     "rather than ignoring a presented round")
             return blank
-        reasons = []
+        reasons = [
+            "the routed mint leg was removed 2026-12-18 (final "
+            "adversarial M5, docs/m5-cliff-and-relever-council-"
+            "2026-12-18.md): in the deductible band it re-levered "
+            "99.9% of face with fresh insurance one cent above a "
+            "1-satoshi pause trigger, so this route is exit-only "
+            "without exception; a fresh mint is the normal mint "
+            "path's decision, with its own vault setup and provider "
+            "match, never an atomic leg of a crash exit"]
         if shortfall > 0:
             reasons.append(
                 f"positive shortfall of {shortfall} sats: the "

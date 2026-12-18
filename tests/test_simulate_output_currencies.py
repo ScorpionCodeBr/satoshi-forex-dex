@@ -316,6 +316,13 @@ class CurrencyOutput(unittest.TestCase):
         if cfg["provider"]:
             provider, tokens = provider_net_and_tokens(cfg)
             expected_rows.append(tokens)
+        if ccy == "BRL":
+            # 2026-12-18: IOF is not a saving. The note line is
+            # wording, not a cost row, and the difference is
+            # against the 2% spread alone.
+            note = cost.pop()
+            self.assertIn("IOF is not a saving", note)
+            bank = PRINCIPAL * rate * F("0.98")
         saving = amm - bank
         saving_usd = saving / rate
         expected_rows.append([saving_usd, saving] if cfg.get("saving_usd_first")

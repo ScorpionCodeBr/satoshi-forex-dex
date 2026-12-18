@@ -245,7 +245,7 @@ prototype / 525 oracle / 111 root / 6 regtest-offline and 153 Rust
 in the matrix (fund dispatch-only). Cycle-3 integration note,
 2026-12-17: counts on the merged tree are 1,237 prototype / 535
 oracle / 111 root / 6 regtest-offline and 163 Rust `#[test]`
-functions, docs-sync 133 checks, sixteen regtest rehearsals in the
+functions, docs-sync 133 checks, fifteen regtest rehearsals plus one probe in the
 matrix (fund still dispatch-only; grid v2 and insured funding on
 push, hosted times unmeasured). No hosted run exists yet --
 workflows in the tree are not green CI.

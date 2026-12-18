@@ -57,6 +57,28 @@ class SimulateSurface(unittest.TestCase):
         bad = run_simulate("xyz", "--amount", "100")
         self.assertNotEqual(bad.returncode, 0)
 
+    def test_citations_and_iof_are_honest(self):
+        # 2026-12-18 hidden clients: the rewrite renumbered the
+        # whitepaper and the first script still cited swaps to the
+        # threshold oracle and printed IOF as a US$ 545 saving.
+        for stale in ("section 4.2", "section 4.4", "WHITEPAPER.md 4.5",
+                      "Saving, AMM vs bank", "US$ 545"):
+            self.assertNotIn(stale, self.out)
+        self.assertIn("section 6.1", self.out)
+        self.assertIn("section 6.2", self.out)
+        self.assertIn("IOF (US$ 350.00) in the bank line is NOT a saving",
+                      self.out)
+        self.assertIn("before tax", self.out)
+
+    def test_short_runs_everything_and_says_ok(self):
+        proc = run_simulate("--short")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        self.assertLess(len(lines), 20)
+        self.assertTrue(lines[-1].startswith("OK:"), lines[-1])
+        self.assertIn("laboratory", lines[0].lower())
+        self.assertIn("every assertion ran", proc.stdout)
+
 
 class ReadmeTailReality(unittest.TestCase):
     def test_tail_cliff_history_and_built_tails(self):

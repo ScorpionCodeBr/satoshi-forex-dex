@@ -1,8 +1,8 @@
 # Routed tail 301, safe shape (route301.py; council in
 # docs/route301-exit-only-council-2026-12-17.md): the atomic
 # gap+draw+fresh-mint route proved a trap with numbers, the
-# exit-only route built, a fresh mint admitted only with zero
-# shortfall and no pause, hostile stored routes refused.
+# exit-only route built, the zero-shortfall mint leg removed
+# 2026-12-18 (M5), hostile stored routes refused.
 # Offline emulation, test keys, no real funds.
 
 import copy
@@ -180,18 +180,27 @@ class ExitRouteTest(unittest.TestCase):
         self.assertTrue(any("escrow is not" in r
                             for r in q.mint_refusals))
 
-    def test_zero_shortfall_shrunk_mint_admitted(self):
+    def test_zero_shortfall_mint_refused_m5(self):
+        # 2026-12-18 M5: this exact mint used to be admitted
+        # (collateral 20,000,004, fee 20,000). The band re-levers
+        # 99.9% of face with fresh insurance one cent above a
+        # 1-satoshi pause trigger, so the leg is gone; the exit
+        # itself still works on the same unburned round.
         k = keeper(out=("USD", 900_000))
         route = route301.Route301(k)
-        entry = route.execute(
-            "v1", gap_round(FLOOR - 1), stress_fired=False,
-            breaker_active=False, now=NOW, mint_vault_id="v2",
-            mint_round=gap_round(FLOOR - 1, 120))
-        self.assertEqual(
-            (entry["mint_collateral_sats"], entry["mint_fee_sats"],
-             entry["leftover_sats"], entry["pause_at"]),
-            (20_000_004, 20_000, 2_202_218, None))
-        self.assertEqual(k.engine.vault("v2")["status"], "open")
+        before = copy.deepcopy(k.to_dict())
+        with self.assertRaises(route301.Route301Error) as ctx:
+            route.execute(
+                "v1", gap_round(FLOOR - 1), stress_fired=False,
+                breaker_active=False, now=NOW, mint_vault_id="v2",
+                mint_round=gap_round(FLOOR - 1, 120))
+        self.assertIn("M5", str(ctx.exception))
+        self.assertEqual(k.to_dict(), before)
+        entry = route.execute("v1", gap_round(FLOOR - 1),
+                              stress_fired=False,
+                              breaker_active=False, now=NOW)
+        self.assertEqual((entry["shortfall_sats"],
+                          entry["mint_vault_id"]), (0, None))
         self.assertFalse(k.cap_scaling_paused("USD"))
         self.assertEqual(route301.Route301.from_dict(
             route.to_dict()).journal, route.journal)
@@ -293,6 +302,47 @@ class HostileReplayTest(unittest.TestCase):
         d = self.drawn(); d["version"] = 2
         with self.assertRaises(route301.Route301Error):
             route301.Route301.from_dict(d)
+
+
+class M5CliffPricedTest(unittest.TestCase):
+    """The cliff, priced where it lives (council 2026-12-18):
+    ledger-only, growing with the payable, flat on L1 gross."""
+
+    def test_l1_gross_is_flat_ledger_cliff_is_fee_plus_payable(self):
+        step0 = lifecycle.cet_payout(P0, FACE, TOTAL, 0, "2x", 2)
+        tail = lifecycle.cet_payout(P0, FACE, TOTAL, 301, "2x", 2)
+        # No CET output collects a protocol fee on any outcome, so
+        # on L1 the boundary pays the whole vault on both sides.
+        self.assertEqual(step0["user_sats"], tail["user_sats"])
+        self.assertEqual(tail["user_sats"], TOTAL)
+        fee = lifecycle.redeem_fee_for_outcome(0, TOTAL)[1]
+        self.assertEqual(fee, 22_222)
+        self.assertEqual(lifecycle.redeem_fee_for_outcome(301, TOTAL),
+                         (0, 0))
+        # Payable at 300 bp/yr on the user side: 6,392 in 7 days
+        # (the measured 28,614 cliff), 333,333 in a year at the same
+        # collateral -- the cliff grows with lineage age, about
+        # 12.9 bp of the vault at a week, 160 bp at a year.
+        user = TOTAL // 2
+        self.assertEqual(user * 300 * 7 // (10_000 * 365), 6_392)
+        self.assertEqual(fee + 6_392, 28_614)
+        self.assertEqual(user * 300 // 10_000, 333_333)
+
+    def test_deductible_band_relever_numbers(self):
+        # One cent of price is the whole pause trigger.
+        self.assertEqual(
+            insurance.gap_obligation_sats(FACE, 4_477_501, TOTAL)[2], 0)
+        self.assertEqual(
+            insurance.gap_obligation_sats(FACE, 4_477_500, TOTAL)[2], 1)
+        # At floor-1 the proceeds fund 999,000 of 1,000,000 cents;
+        # a second -60% presents 10,822,523 sats for a 22,200 fee.
+        coll = lifecycle.collateral_sats(FLOOR - 1, 999_000)
+        self.assertEqual((coll, lifecycle.fee_sats(coll, 10)),
+                         (22_200_004, 22_200))
+        self.assertLessEqual(coll + 22_200, TOTAL)
+        self.assertEqual(
+            insurance.gap_obligation_sats(999_000, 1_799_999,
+                                          2 * coll)[2], 10_822_523)
 
 
 if __name__ == "__main__":

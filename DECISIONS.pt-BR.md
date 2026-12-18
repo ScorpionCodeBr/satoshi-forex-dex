@@ -1,14 +1,16 @@
 # Registro de decisões — ÍNDICE em português (não é tradução)
 
 > **Este arquivo não decide nada e não é uma segunda fonte.**
-> `DECISIONS.md` (4.240 linhas, seções 1–45, 2026-12-17) é o
+> `DECISIONS.md` (seções 1–49 em 2026-12-18; a contagem de
+> linhas não é repetida aqui, porque envelhece em silêncio — o
+> teste do índice trava as linhas das seções) é o
 > único registro normativo. Em qualquer divergência — de número, de
 > alcance ou de interpretação — **o inglês governa, sempre**, e este
 > índice está errado até ser corrigido. Nenhuma implementação,
 > auditoria ou citação pode se apoiar neste arquivo: cite a seção do
 > inglês.
 >
-> Por que só um índice: traduzir 4.240 linhas de decisões vivas às
+> Por que só um índice: traduzir milhares de linhas de decisões vivas às
 > pressas criaria exatamente o perigo que a varredura C7 nomeou —
 > uma segunda fonte da verdade que deriva em silêncio, onde um leitor
 > em português implementa o parâmetro velho com confiança. Um índice
