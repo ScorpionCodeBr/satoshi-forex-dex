@@ -6,11 +6,15 @@
 última seção deste arquivo): o primeiro push hospedado foi inexequível
 e o C7 reabriu em 36/37 pelo próprio gatilho da seção 53; o push
 corrigido em `17d4fe4` foi verde em `ci.yml` (4/4 jobs) e
-`regtest.yml` (15/15 ensaios do push, fundo pulado como só-dispatch),
-então a contagem é 37/37 = 100% do desenho/motor/simulações, ao lado de
-40,8% da visão completa, desenho 0.11.0, NÃO um produto. O registro
-datado abaixo fica como evidência dos seus dias; onde discordar,
-governa a última seção.**
+`regtest.yml` (15/15 ensaios do push, fundo pulado como só-dispatch
+naquela corrida), então a contagem é 37/37 = 100% do
+desenho/motor/simulações, ao lado de 40,8% da visão completa, NÃO um
+produto. No mesmo dia, os dispatches hospedados mediram o fundo 24/24
+e as grades completas de propriedade, quatro vermelhas corrigidas
+(três scripts velhos, um defeito real menor), os dois workflows
+postos no push, desenho 0.11.1 -- última seção deste arquivo. O
+registro datado abaixo fica como evidência dos seus dias; onde
+discordar, governa a última seção.**
 
 **Veredito: nenhum dos dois portões fecha nesta rodada. 35/37 fatias da
 v1.0 = 94,6%, ao lado de 40,8% da visão completa das Fases 0–5
@@ -848,3 +852,38 @@ defeito a corrigir e registrar, e se falsificar afirmação contada a
 fatia falsificada reabre. A versão fica 0.11.0 neste commit: levar o
 desenho a 1.0.0 ficou, pela seção 53, decisão posterior, nem devida nem
 tomada aqui.
+
+## Adendo, 2026-12-18: os dispatches hospedados, 0.11.1, 37/37 continua
+
+Registro completo em `docs/ci-and-verification.md`, seção 3; esta é a
+nota dos portões. Head `c642cb9`, por ordem do dono: `regtest.yml`,
+corrida 50314490280, verde, 15/15 da matriz mais o fundo **24/24
+hospedado** (tabela inteira de 3.071 baldes por 3 membros, 23,6 s de
+assinatura + 40,7 s de verificação, 96 s de parede do job; o CET de
+coorte foi o lento, 15 min 28 s) -- o fundo está medido agora, nunca
+mais "pulado, não contado" como medição, e o job dele roda no push.
+`properties.yml`, corrida 50314480850: 14/18 grades completas verdes,
+todas em segundos (a mais lenta, autoroll, 23,8 s; cap_ladder,
+1.613.004 checagens em 14,3 s), 4 vermelhas. Três eram scripts velhos,
+anteriores a decisões contra as quais ninguém os tinha rodado de novo
+(lifecycle pré-40, CLI pré-53, policy pré-piso P3), corrigidos em
+29.650 / 1.330 / 14.376 checagens, 0 falhas. Uma era defeito real menor
+de código: o `complete()` do WP5 vazava um `KeyError 'user_pubkey'`
+num registro parcial que as caudas tornaram alcançável; recusa tipada
+pelo nome antes de qualquer burn, regressão unitária (protótipo com
+1.266 por coleta), grade 5.288 / 237 / 0. Julgamento: não falsificou
+nenhuma afirmação contada da v1.0 -- nenhuma fatia contava essa
+recusa, as grades estavam expressamente fora da condição da seção 53
+e não reivindicadas, o comportamento contado das caudas estava certo
+-- então nenhuma fatia reabre e **37/37 = 100% do laboratório, ao lado
+de 40,8% da visão completa, NÃO um produto** continua, com o defeito
+nomeado em vez de escondido. O mecanismo também foi corrigido:
+`properties.yml` roda em push na main além de sob demanda, porque
+grade só-dispatch não acompanha decisão se ninguém a despacha; as
+quatro grades corrigidas estão verdes localmente e a reexecução
+hospedada delas é a próxima corrida de push, não reivindicada até ela
+acontecer. Versão 0.11.1, e a questão de versão que a seção 53 deixou
+aberta foi **decidida em 2026-12-18: manter 0.11.x**, 1.0.0 reservado
+para operadores independentes, WP6 observado e liquidez real. A
+rolagem Signet do WP6 em 2026-12-22 continua observação datada cuja
+falha reabre o A8.

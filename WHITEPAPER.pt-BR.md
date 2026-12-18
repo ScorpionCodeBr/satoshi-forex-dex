@@ -1,8 +1,10 @@
 # Satoshi Forex DEX (SFD) — Cofres de moeda fiduciária com colateral em bitcoin, e o mercado que eles poderiam virar
 
 **Protocolo:** Satoshi Forex DEX (SFD)
-**Versão do desenho:** 0.11.0 (2026-12-18, `CHANGELOG.md`). Este corpo foi
-reescrito para a 0.10.0 e costurado ao conselho de fechamento (DECISIONS 53); o texto v0.3.0 que ele substitui vive no histórico
+**Versão do desenho:** 0.11.1 (2026-12-18, `CHANGELOG.md`; um patch --
+parâmetros inalterados, uma correção menor de código e os dispatches
+hospedados medidos). Este corpo foi reescrito para a 0.10.0 e
+costurado ao conselho de fechamento (DECISIONS 53); o texto v0.3.0 que ele substitui vive no histórico
 do git.
 **O que existe:** cofres DLC bilaterais, não fungíveis, de Nível 1, para USD,
 EUR e BRL — desenho, motor e simulações na régua fechada de `V1_RULER.md`,
@@ -717,7 +719,7 @@ naqueles termos, e nenhum parâmetro deste documento encontrou um HP real. A rot
 declarados não são medições: passos diários, funding e oferta constantes, sem hedge
 nem custo de capital do HP.
 
-## 8. Parâmetros (0.11.0)
+## 8. Parâmetros (0.11.1, inalterados desde a 0.11.0)
 
 | Parâmetro | Valor |
 |---|---|

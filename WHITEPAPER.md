@@ -1,8 +1,10 @@
 # Satoshi Forex DEX (SFD) — Bitcoin-Collateralized Fiat Vaults, and the Market They Could Become
 
 **Protocol:** Satoshi Forex DEX (SFD)
-**Design version:** 0.11.0 (2026-12-18, `CHANGELOG.md`). This body was
-rewritten for 0.10.0 and stitched to the closing council (DECISIONS 53); the v0.3.0 text it replaces lives in git history.
+**Design version:** 0.11.1 (2026-12-18, `CHANGELOG.md`; a patch --
+parameters unchanged, one minor code fix and the measured hosted
+dispatches). This body was rewritten for 0.10.0 and stitched to the
+closing council (DECISIONS 53); the v0.3.0 text it replaces lives in git history.
 **What exists:** Tier-1 bilateral, non-fungible DLC vaults for USD, EUR
 and BRL — design, motor and simulations on the closed ruler in
 `V1_RULER.md`, **NOT a product**. Adoption zero, no live liquidity, real
@@ -717,7 +719,7 @@ fixed one-way (the fund gets 60% of mint/redeem, not 50%). Declared
 scenarios are not measurements: daily steps, constant funding and supply,
 no HP hedging or capital cost.
 
-## 8. Parameters (0.11.0)
+## 8. Parameters (0.11.1, unchanged from 0.11.0)
 
 | Parameter | Value |
 |---|---|

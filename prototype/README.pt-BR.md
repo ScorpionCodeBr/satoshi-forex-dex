@@ -27,7 +27,13 @@ governa [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)):
 (condição da DECISIONS 53 cumprida: o primeiro push hospedado foi
 inexequível e o C7 reabriu em 36/37; o push corrigido em `17d4fe4` foi
 verde nos dois workflows), ao lado de **40,8% da visão completa das Fases 0–5**. Versão do
-desenho 0.11.0. Os limites nomeados que ficam estão em
+desenho 0.11.1 (2026-12-18: os dispatches hospedados mediram o fundo
+24/24 e as grades completas de propriedade, quatro vermelhas
+corrigidas incluindo um defeito real menor do WP5, os dois workflows
+no push agora, protótipo com 1.266 testes por coleta;
+`../docs/ci-and-verification.md`, seção 3. 0.11.x de propósito --
+1.0.0 reservado para operadores independentes, WP6 observado e
+liquidez real). Os limites nomeados que ficam estão em
 [`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md), não largados aqui.
 
 ## Comece por aqui

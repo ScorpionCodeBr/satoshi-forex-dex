@@ -51,15 +51,18 @@ jobs:
     # The fund rehearsal pre-signs and secret-free recomputes a
     # whole 3,071-bucket draw table in pure Python (288.6 s sign +
     # 425.3 s verify locally under heavy shared load, for one of
-    # its two cohorts), so it is dispatch-only with the larger
-    # timeout below: a first dispatch measures it hosted, and only
-    # then is it an honest question whether it belongs on push.
-    # It therefore lives in its own dispatch-only job below
-    # (fund_l1), not in this matrix: a job-level `if` is evaluated
-    # before the matrix is applied, so `matrix` does not exist
-    # there -- referencing it is what made the first hosted push
-    # unrunnable (2026-12-18). On push that job shows as skipped,
-    # visible in the run, never silent.
+    # its two cohorts), so it started dispatch-only: a first
+    # dispatch would measure it hosted, and only then would it be
+    # an honest question whether it belongs on push. It was
+    # measured (2026-12-18, head c642cb9, run 50314490280): 24/24,
+    # the whole table 3,071 buckets by 3 members, 23.6 s sign +
+    # 40.7 s verify in pure Python, 96 s of job wall -- the slow
+    # job that day was cohort CET at 15 m 28 s, not the fund. So it
+    # runs on push too, from 2026-12-18. It keeps its own job below
+    # (fund_l1, larger timeout as a ceiling), not this matrix: a
+    # job-level `if` is evaluated before the matrix is applied, so
+    # `matrix` does not exist there -- referencing it is what made
+    # the first hosted push unrunnable (2026-12-18).
     timeout-minutes: 180
     strategy:
       # One rehearsal failing must not hide the verdict of the others.
@@ -88,8 +91,9 @@ jobs:
           # checkpoint spent (15/15 locally; invokes the same
           # release early_cet example pre-built below) and the
           # closed insured cohort epoch fund (24/24 locally;
-          # pure Python, no cargo, dispatch-only in the fund_l1
-          # job below, not in this matrix).
+          # pure Python, no cargo, its own fund_l1 job below, not
+          # in this matrix; dispatch-only until measured hosted at
+          # 96 s of job wall on 2026-12-18, on push since).
           - rehearse_cohort_early.py
           # hard17 cycle 3, added at integration: grid v2 early
           # step 73 at the line plus 1.5x maturity near the floor
@@ -98,10 +102,10 @@ jobs:
           # insured funding through the Rust v2 fee output (18/18;
           # needs the WP5 binary at the gated debug path, already
           # installed below; one normal-tier draw, not the whole
-          # table -- that is why it is not dispatch-only). Both on
-          # push inside the 180-minute timeout: their hosted times
-          # are unmeasured until the first hosted run, and the
-          # timeout is a ceiling with room, not a measured number.
+          # table). Both on push inside the 180-minute timeout,
+          # which stays a ceiling with room: the hosted runs of
+          # 2026-12-18 measured these jobs inside about ninety
+          # seconds, setup included; cohort CET is the slow one.
           - rehearse_grid_v2.py
           - rehearse_insured_funding.py
     steps:
@@ -168,15 +172,17 @@ jobs:
       - name: Run ${{ matrix.script }}
         run: python3 "prototype/regtest/${{ matrix.script }}"
 
-  # Dispatch-only fund rehearsal (see the rehearsal job's comment):
-  # same pinned node, same pre-builds, same exact invocation, the
-  # larger timeout. The steps are duplicated on purpose -- the
-  # hosted workflow language has no YAML anchors, and a step-level
-  # skip inside the matrix would report a green job that ran
-  # nothing, which is the false evidence these gates exist to catch.
+  # Fund rehearsal (see the rehearsal job's comment): same pinned
+  # node, same pre-builds, same exact invocation, the larger
+  # timeout kept as a ceiling. Dispatch-only until the 2026-12-18
+  # dispatch measured it hosted (24/24, 96 s of job wall); on push
+  # since, no longer skipped there. The steps are duplicated on
+  # purpose -- the hosted workflow language has no YAML anchors,
+  # and a step-level skip inside the matrix would report a green
+  # job that ran nothing, which is the false evidence these gates
+  # exist to catch.
   fund_l1:
-    name: Regtest rehearse_fund_l1.py (dispatch only)
-    if: github.event_name == 'workflow_dispatch'
+    name: Regtest rehearse_fund_l1.py
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:

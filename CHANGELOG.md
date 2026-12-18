@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.11.0 (2026-12-18).**
+**Current design version: 0.11.1 (2026-12-18).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -24,7 +24,56 @@ here, in English and Portuguese in the same commit, grounded in the
 commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
-under, because history is not edited in place.
+under, because history is not edited in place. Decided 2026-12-18,
+after the ruler closed: the design **stays 0.11.x on purpose** --
+1.0.0 is reserved until there are independent operators, the WP6
+Signet roll has been observed, and real liquidity exists. It is not
+an open later decision any more, and no percentage earns it early.
+
+## 0.11.1 — 2026-12-18
+
+Patch: one real code fix, three stale property grids caught up, and
+the dispatch-only workflows measured and put on push. No design
+change, no slice moved: **37/37 v1.0 slices = 100% of the
+design/motor/simulations, beside 40.8% of the full Phases 0-5 vision.
+NOT a product** -- adoption zero, no live liquidity, real
+stability/peg unproven, mainnet only on the owner's new express
+decision. Record with runs, counts and times in
+`docs/ci-and-verification.md` section 3; gate addendum in
+`GATES_C7_C8.md`.
+
+- **The hosted dispatches (head `c642cb9`).** `regtest.yml` run
+  50314490280 green, 15/15 matrix plus the fund **24/24 hosted** --
+  the whole 3,071-bucket by 3-member table, 23.6 s sign + 40.7 s
+  verify in pure Python, 96 s of job wall (cohort CET was the slow
+  job, 15 m 28 s). `properties.yml` run 50314480850: 14/18 full grids
+  green, every grid in seconds (slowest autoroll 23.8 s;
+  cap_ladder 1,613,004 checks in 14.3 s), 4 red.
+- **Three reds were stale scripts**, each predating a decision nobody
+  had re-run it against: lifecycle pre-DECISIONS 40 (nobody pays the
+  redeem fee on 301; now 29,650 checks / 414 refusals / 0, the rule
+  across all 303 outcomes), CLI pre-DECISIONS 53 (a missing ledger is
+  a named code-1 refusal, not an empty success; 1,330 / 0), policy
+  pre-audit-P3 floor (25 bp half-width floor, hard minimum 18.75 bp,
+  hold ends at the 15 bp trigger; 14,376 / 571 / 0).
+- **One red was a real, minor code defect:** WP5 `complete()` leaked a
+  `KeyError 'user_pubkey'` on a partial recording the tails made
+  reachable. It now refuses typed, by name, before anything runs or
+  burns; new unit regression (prototype 1,266 tests by collection),
+  grid 5,288 / 237 / 0. It falsified no counted v1.0 claim -- no
+  slice counted that refusal, the grids were outside DECISIONS 53's
+  condition and unclaimed, the counted tail behaviour was right --
+  so 37/37 stands, and the defect is named here instead of hidden.
+- **The mechanism, fixed:** a dispatch-only grid does not follow a
+  decision if nobody dispatches it. Everything measured in seconds
+  or a few minutes, so `properties.yml` now runs on push to main as
+  well as on demand and `fund_l1` is no longer dispatch-only; no
+  coverage cut, timeouts stay ceilings. The four corrected grids are
+  green locally; their hosted re-run is the next push run, and no
+  hosted green is claimed for them until it lands.
+- **Version decided, not left open:** stay 0.11.x; 1.0.0 reserved
+  for independent operators, WP6 observed, and real liquidity (see
+  the versioning rule above). Parameters are unchanged in this patch.
 
 ## Correction — 2026-12-18 (no design change; version stays 0.11.0)
 
@@ -38,7 +87,8 @@ as written on its day.
 Green the same day: corrected push `17d4fe4` passed both gating
 workflows (CI 4/4, regtest 15/15 push rehearsals), so C7 is closed
 again -- **37/37 = 100%, beside 40.8%, NOT a product**; version stays
-0.11.0, 1.0.0 remaining the later decision section 53 left open.
+0.11.0, 1.0.0 then still the later decision section 53 left open --
+decided the same day, see 0.11.1 above: stay 0.11.x.
 
 ## 0.11.0 — 2026-12-18
 

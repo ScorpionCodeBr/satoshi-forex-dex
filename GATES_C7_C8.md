@@ -6,11 +6,14 @@
 section of this file): the first hosted push was unrunnable and C7
 reopened at 36/37 by section 53's own trigger; the corrected push at
 `17d4fe4` was green in `ci.yml` (4/4 jobs) and `regtest.yml` (15/15
-push rehearsals, fund skipped as dispatch-only), so the count is
-37/37 = 100% of the design/motor/simulations, beside 40.8% of the
-full vision, design 0.11.0, NOT a product. The dated record below
-stands as its days' evidence; where it disagrees, the last section
-governs.**
+push rehearsals, fund skipped as dispatch-only in that run), so the
+count is 37/37 = 100% of the design/motor/simulations, beside 40.8%
+of the full vision, NOT a product. Same day, the hosted dispatches
+measured the fund 24/24 and the full property grids, four reds fixed
+(three stale scripts, one real minor defect), both workflows put on
+push, design 0.11.1 -- last section of this file. The dated record
+below stands as its days' evidence; where it disagrees, the last
+section governs.**
 
 **Verdict: neither gate closes in this round. 35/37 v1.0 slices =
 94.6%, beside 40.8% of the full Phases 0–5 vision (`V1_RULER.md`).
@@ -796,3 +799,35 @@ reopens A8; a future red push run is a defect to fix and record, and
 if it falsifies a counted claim the slice it falsifies reopens.
 Version stays 0.11.0 in this commit: taking the design to 1.0.0 was
 left by section 53 as a later decision, neither owed nor taken here.
+
+## Addendum, 2026-12-18: the hosted dispatches, 0.11.1, 37/37 stands
+
+Full record in `docs/ci-and-verification.md` section 3; this is the
+gate note. Head `c642cb9`, by the owner's order: `regtest.yml` run
+50314490280 green, 15/15 matrix plus the fund **24/24 hosted** (whole
+3,071-bucket by 3-member table, 23.6 s sign + 40.7 s verify, 96 s of
+job wall; cohort CET the slow job at 15 m 28 s) -- the fund is
+measured now, never again "skipped, not counted" as a measurement,
+and its job runs on push. `properties.yml` run 50314480850: 14/18
+full grids green, every grid in seconds (slowest autoroll 23.8 s,
+cap_ladder 1,613,004 checks in 14.3 s), 4 red. Three were stale
+scripts predating decisions nobody had re-run them against
+(lifecycle pre-40, CLI pre-53, policy pre-P3 floor), fixed at 29,650
+/ 1,330 / 14,376 checks, 0 failures. One was a real, minor code
+defect: WP5 `complete()` leaked a `KeyError 'user_pubkey'` on a
+partial recording the tails made reachable; typed refusal by name
+before anything burns, unit regression (prototype 1,266 by
+collection), grid 5,288 / 237 / 0. Judgement: it falsified no counted
+v1.0 claim -- no slice counted that refusal, the grids were expressly
+outside section 53's condition and unclaimed, the counted tail
+behaviour was right -- so no slice reopens and **37/37 = 100% of the
+laboratory, beside 40.8% of the full vision, NOT a product** stands,
+with the defect named rather than hidden. The mechanism is fixed
+too: `properties.yml` runs on push to main as well as on demand,
+because a dispatch-only grid does not follow a decision if nobody
+dispatches it; the four corrected grids are green locally and their
+hosted re-run is the next push run, not claimed until it lands.
+Version 0.11.1, and the version question section 53 left open was
+**decided 2026-12-18: stay 0.11.x**, 1.0.0 reserved for independent
+operators, WP6 observed, and real liquidity. The WP6 Signet roll on
+2026-12-22 stays a dated observation whose failure reopens A8.

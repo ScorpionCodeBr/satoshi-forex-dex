@@ -96,22 +96,25 @@ two with `--offline`, so the workflow pre-builds `early_cet` beside
 `regtest_cet`. Cycle 2 (2026-12-17) added the last two:
 `rehearse_cohort_early.py` (15/15 on its front's tree, the same release
 `early_cet` example) joins the push matrix, and `rehearse_fund_l1.py`
-(24/24) is **dispatch-only with a 350-minute timeout**, because it
-pre-signs and secret-free recomputes a whole 3,071-bucket draw table in
-pure Python (288.6 s sign + 425.3 s verify locally under heavy shared
-load, one of its two cohorts). That is a decision, declared: a first
-dispatch measures it hosted, only then is the push path an honest
-question, and skipping it on push is visible in the run, never silent.
-Locally, budget accordingly and do not call a timeout a pass.
+(24/24) started **dispatch-only with a 350-minute timeout**, because
+it pre-signs and secret-free recomputes a whole 3,071-bucket draw
+table in pure Python (288.6 s sign + 425.3 s verify locally under
+heavy shared load, one of its two cohorts). That was a decision,
+declared: a first dispatch would measure it hosted, and only then
+would the push path be an honest question. It was measured on
+2026-12-18 (section 3: 24/24 hosted, 96 s of job wall), so it runs
+on push too and is no longer skipped there; the timeout stays a
+ceiling. Locally, budget accordingly and do not call a timeout a
+pass.
 Cycle 3 (2026-12-17) added the last two, both on push:
 `rehearse_grid_v2.py` (12/12 on its front's tree; cargo
 `--offline --release --example grid_v2_cet`, pre-built) and
 `rehearse_insured_funding.py` (18/18; the WP5 binary at the gated
 path, one normal-tier draw and not the whole 3,071-bucket table,
-which is exactly why it is not dispatch-only like the fund
-rehearsal). Their hosted times are unmeasured; 180 minutes is a
-ceiling with room, not a measured number, and a timeout is never
-a pass.
+which is exactly why it never needed the fund rehearsal's
+dispatch-only start). 180 minutes is a ceiling with room -- the
+2026-12-18 hosted runs measured these jobs in section 3 -- and a
+timeout is never a pass.
 
 Each starts its own throwaway regtest node and exits 0 only if every
 check it prints passes; the printed count is the authority, not a
@@ -181,8 +184,8 @@ for a head); superseded pull-request runs are.
 ### `.github/workflows/regtest.yml` -- push to main, on demand
 
 One job per rehearsal from section 1, fifteen in the push matrix
-plus the fund rehearsal as its own dispatch-only job (section 1 and
-the 2026-12-18 correction in section 3),
+plus the fund rehearsal as its own job, on push too since the
+2026-12-18 dispatch measured it (sections 1 and 3),
 `fail-fast: false` so one failure cannot hide the other verdicts,
 180 minutes each, 350 for the fund. The node is Bitcoin Core 32.1, the reference
 version, downloaded from the project's official site and refused
@@ -205,12 +208,16 @@ CPU-seconds a setup, plus the pure-Python threshold DKG -- tens of
 minutes, inside the timeout, and the reason this workflow is
 evidence for a head on main rather than a toll on every pull request.
 
-### `.github/workflows/properties.yml` -- on demand only
+### `.github/workflows/properties.yml` -- push to main, on demand
 
-The 18 full property grids, one runner each, 350 minutes. Their
-hosted runtimes are unmeasured, so nothing waits on them: a first
-dispatch measures them, and only then is it an honest question
-whether any belong in the push path.
+The 18 full property grids, one runner each, 350 minutes kept as a
+ceiling. They were on demand only while their hosted runtimes were
+unmeasured; the first dispatch (2026-12-18, section 3) measured
+every grid in seconds and caught three stale scripts and one real
+minor defect, so the grids now run on every push to main as well: a
+dispatch-only grid does not follow a decision if nobody dispatches
+it. Not on pull requests, like the regtest matrix -- evidence for a
+head on main, not a toll on every proposed change.
 
 ## 3. Measured times, and what is not measured
 
@@ -279,17 +286,82 @@ push rehearsals, fund skipped as dispatch-only; slowest cohort CET
 included). Those are the first measured hosted times; the timeouts
 have an order of magnitude of room and stay as ceilings, not as
 estimates. C7 closed again on that run (`GATES_C7_C8.md`, last
-section). `properties.yml` has still never been dispatched, so the
-full grids' hosted times remain unmeasured and unclaimed.
+section). At that moment `properties.yml` had still never been
+dispatched; the dispatch below, the same day, supersedes that.
+
+### The hosted dispatches, 2026-12-18: fund measured, grids measured, four reds
+
+By the owner's order, head `c642cb9`, both dispatch-only workflows
+were dispatched and read from their logs.
+
+**`regtest.yml`, run 50314490280, green: 15/15 matrix rehearsals
+plus the fund.** `fund_l1` passed **24/24 hosted**: the whole draw
+table, 3,071 buckets by 3 members, 23.6 s sign + 40.7 s secret-free
+verify in pure Python, **96 s of job wall**. The slow job was cohort
+CET at 15 m 28 s, not the fund. The fund is therefore never again
+"skipped, not counted" as a measurement: it was measured hosted,
+and from this date its job runs on push too (section 2). The earlier
+push run's visible skip stays in the record above as that run's fact.
+
+**`properties.yml`, run 50314480850: 14/18 grids green, 4 red, and
+every grid finished in seconds** -- the slowest autoroll at 23.8 s.
+The green fourteen, checks as printed: cap_ladder 1,613,004 (14.3 s),
+cadence 523,382, forwards 277,027, payout 243,106, insurance 240,845,
+router 212,658, amm 190,102, engine 41,304, stress_twap 17,078,
+chainview 13,961, bound_amm 9,796, bip340 2,917, preflight 2,753,
+autoroll 1,199. The four reds, causes and fixes, all fixed in the
+tree that carries this note (design 0.11.1):
+
+1. **lifecycle** (`bd32968`): a stale script, predating DECISIONS 40
+   -- it still demanded a redeem fee on tail 301, where nobody pays.
+   The grid now proves that rule across all 303 outcomes: 29,650
+   checks, 414 refusals, 0 failures.
+2. **CLI** (`22f6fca`): a stale script, predating DECISIONS 53 -- it
+   demanded the old empty success over a missing ledger, where a
+   missing ledger is now a named code-1 refusal. 1,330 checks, 0
+   failures.
+3. **policy** (`d084c65`): a stale script, predating the audit P3
+   floor it helped find -- the 25 bp effective half-width floor, hard
+   override minimum 18.75 bp, hold ending at the 15 bp trigger.
+   14,376 checks, 571 refusals, 0 failures.
+4. **WP5** (`2f033f3`): a **real, minor code defect**, not a stale
+   script. `complete()` leaked a `KeyError 'user_pubkey'` on a
+   partial recording that the tails had made reachable; it now
+   refuses typed, by name, before anything runs or burns, with a new
+   unit regression (prototype 1,265 to 1,266 tests by collection).
+   Grid: 5,288 checks, 237 refusals, 0 failures. The integrator's
+   judgement, recorded rather than hidden: this falsified no counted
+   v1.0 claim -- no slice counted "a partial recording refuses typed
+   in `complete()` on the tails", the full grids were expressly
+   outside DECISIONS 53's condition and unclaimed, and the counted
+   tail behaviour was right -- so **37/37 stands**, beside 40.8% of
+   the full vision, NOT a product. A real defect fixed and named is
+   still a real defect; that is why the version is 0.11.1.
+
+The mechanism the reds exposed matters more than any one of them: a
+dispatch-only grid does not follow a decision if nobody dispatches
+it, and three of the four were exactly that. Since everything
+measured in seconds or a few minutes, `properties.yml` now runs on
+push to main as well as on demand, and `fund_l1` is no longer
+dispatch-only (section 2); no coverage was cut and the timeouts stay
+ceilings.
+
+**What is claimed from this, and only this:** the fund rehearsal
+24/24 and fourteen full grids green, hosted, at `c642cb9`, with the
+times above; the four corrected grids green locally at the counts
+above, their hosted re-run still ahead -- the next push run is that
+evidence, and until it lands no hosted green is claimed for them.
+Property verification over a grid is still not a formal proof and
+not an independent audit, regtest still proves transaction shapes
+and nothing about live fees, peers, liquidity or a peg, and green
+workflows move no ruler: 37/37 of the laboratory, beside 40.8%,
+NOT a product.
 
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
 every cohort-touching suite is slower than its C6 line and the debug
-numbers especially so; that is measured per setup above and not yet
-measured per suite on the new head. **Hosted runtimes are unmeasured
-until the first hosted run finishes** -- the timeouts in section 2
-are sized from the arithmetic above with room, and this document
-does not invent a hosted number. When the first runs land, their job
-durations are the numbers to copy here, dated.
+numbers especially so; that is measured per setup above. Hosted
+runtimes are the dated job durations in this section, never an
+invented number; the timeouts in section 2 stay ceilings with room.
 
 ## 4. What CI does not cover, exactly
 

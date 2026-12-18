@@ -1,9 +1,12 @@
-# Satoshi Forex DEX — Arquitetura (0.11.0)
+# Satoshi Forex DEX — Arquitetura (0.11.1)
 
 Inglês: [ARCHITECTURE.md](ARCHITECTURE.md)
 
 Reescrita para o desenho 0.10.0 (2026-12-17), costurada à 0.11.0 no
-conselho de fechamento (2026-12-18, DECISIONS 53). **37/37 fatias da v1.0
+conselho de fechamento (2026-12-18, DECISIONS 53); a 0.11.1 do mesmo
+dia é um patch sem mudança de arquitetura (dispatches hospedados
+medidos, uma correção menor de recusa no WP5,
+`docs/ci-and-verification.md`, seção 3). **37/37 fatias da v1.0
 = 100%, ao lado de 40,8% da visão completa das Fases 0–5**
 (`V1_RULER.pt-BR.md`, `GATES_C7_C8.pt-BR.md`; condição da DECISIONS 53
 cumprida -- o primeiro push hospedado foi inexequível e o C7 reabriu

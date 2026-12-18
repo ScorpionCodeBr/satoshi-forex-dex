@@ -1,19 +1,34 @@
-# Full-grid property verification, on demand (see
-# docs/ci-and-verification.md).
+# Full-grid property verification, on push to main and on demand
+# (see docs/ci-and-verification.md).
 #
 # The unit suites in ci.yml wrap these same properties at reduced
 # grids. The scripts here are the full deterministic grids -- property
 # verification over a grid, NOT a formal proof and NOT an independent
-# audit, exactly as each script's own header says. Their hosted
-# runtimes are unmeasured, so this workflow is dispatch-only with one
-# runner per script and a long timeout: a first dispatch measures
-# them, and nothing about a head on main waits on an unmeasured grid.
+# audit, exactly as each script's own header says.
+#
+# This workflow was dispatch-only while the hosted runtimes were
+# unmeasured. The first dispatch measured them (2026-12-18, head
+# c642cb9, run 50314480850): every grid finished in seconds, the
+# slowest autoroll at 23.8 s and the largest, cap_ladder's 1,613,004
+# checks, in 14.3 s -- and four grids came back red, three of them
+# stale scripts that predated decisions nobody had re-run them
+# against, one a real minor code defect. A dispatch-only grid does
+# not follow a decision if nobody dispatches it, so the mechanism is
+# fixed here: the full grids now run on every push to main as well as
+# on demand, one runner per script. The 350-minute timeout stays as
+# a ceiling, not an estimate; coverage is unchanged.
 # Pure standard-library Python, offline, no secrets, no funds.
 
 name: Properties (full grids)
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+concurrency:
+  group: properties-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read

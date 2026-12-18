@@ -633,7 +633,16 @@
   dependentes do autor; as entradas dos juízes são afirmações de quem
   chama, os juízes de reivindicação são consultivos e não portam nada,
   e amarração de destino, pagamento do keeper e a aplicação parcial da
-  camada amarrada estão fora destes módulos.
+  camada amarrada estão fora destes módulos. Atualização datada,
+  2026-12-18: a entrada acima fica como registro do seu dia, e a
+  grade desde então alcançou o piso P3 da auditoria que ela ajudou
+  a achar (o primeiro dispatch hospedado voltou vermelho no script
+  velho; `docs/ci-and-verification.md`, seção 3). Grade atual:
+  14.376 checagens, 571 recusas, 0 falhas; achado atual no lugar do
+  velho de 9,25 bp -- com o piso de meia-largura efetiva de 25 bp a
+  espera do disjuntor termina no gatilho de 15 bp e o override duro
+  nunca cai abaixo de 18,75 bp, então nenhuma espera fica presa
+  acima da checagem dura.
 - Teto de supply equivalente a US$ 100.000 por moeda, em código
   imutável.
 - BTC real, usuários reais, limitado. SATUSD e SATEUR primeiro.

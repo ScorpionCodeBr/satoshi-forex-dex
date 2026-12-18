@@ -27,7 +27,13 @@ Status, on the two rulers that are always reported together
 (DECISIONS 53 condition met: the first hosted push was unrunnable and
 C7 reopened at 36/37; the corrected push at `17d4fe4` was green in
 both workflows), beside
-**40.8% of the full Phases 0–5 vision**. Design version 0.11.0. The
+**40.8% of the full Phases 0–5 vision**. Design version 0.11.1
+(2026-12-18: the hosted dispatches measured the fund 24/24 and the
+full property grids, four reds fixed including one real minor WP5
+defect, both workflows on push now, prototype 1,266 tests by
+collection; `../docs/ci-and-verification.md` section 3. 0.11.x on
+purpose -- 1.0.0 reserved for independent operators, WP6 observed,
+and real liquidity). The
 named limits that remain are in
 [`../GATES_C7_C8.md`](../GATES_C7_C8.md), not dropped here.
 

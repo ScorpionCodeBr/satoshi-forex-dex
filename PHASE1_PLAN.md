@@ -6689,3 +6689,16 @@ reproduced-defect markers retired, zero remaining) and 538 tests in
 complete suites still ahead on this head, are in the final-corrections
 addendum of `GATES_C7_C8.md`. No version bump and no gate closure here;
 35/37 = 94.6% beside 40.8% full vision, C7/C8 still open.
+
+Count note, 2026-12-18 (hosted dispatches, design 0.11.1; supersedes
+the totals above, which stand as their day's record): discovery from
+the repo root counts 1266 tests in `prototype/tests` (+1 WP5
+partial-recording refusal regression, the one real minor defect the
+first properties dispatch caught) and 538 tests in
+`prototype/oracle/tests`; Rust, root, regtest-offline and docs-sync
+counts are unchanged. The dispatches themselves -- fund 24/24 hosted,
+14/18 full grids green in seconds, four reds fixed, both workflows on
+push now -- are in `docs/ci-and-verification.md` section 3. 37/37 of
+the laboratory, beside 40.8% full vision, NOT a product; 0.11.x on
+purpose, 1.0.0 reserved for independent operators, WP6 observed, and
+real liquidity.

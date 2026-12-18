@@ -41,7 +41,7 @@ Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
 Manual (start here): [MANUAL.md](MANUAL.md) ·
-Design version **0.11.0** (2026-12-18): [CHANGELOG.md](CHANGELOG.md) —
+Design version **0.11.1** (2026-12-18; 0.11.x on purpose, 1.0.0 reserved for independent operators, WP6 observed, and real liquidity): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.
@@ -217,6 +217,19 @@ flowchart LR
   signed-format name residue (`GATES_C7_C8.md`). **37/37 = 100%, hosted-CI condition met,
   beside 40.8%**, design, motor and
   simulations, NOT a product.
+- The dispatch-only workflows were then dispatched and measured
+  (2026-12-18, head `c642cb9`, design 0.11.1;
+  `docs/ci-and-verification.md` section 3): regtest 15/15 plus the
+  fund 24/24 hosted (whole 3,071-bucket table, 96 s of job wall),
+  and 14/18 full property grids green, every grid in seconds. Four
+  reds: three stale scripts that predated decisions nobody had
+  re-run them against, and one real minor defect (WP5 `complete()`
+  leaking a `KeyError` on a partial recording), all fixed -- the
+  defect falsified no counted claim, so 37/37 stands beside 40.8%,
+  NOT a product. Both workflows now run on push, because a
+  dispatch-only grid does not follow a decision if nobody dispatches
+  it; prototype 1,266 tests by collection. The four corrected grids
+  are green locally; their hosted re-run is the next push run.
 
 
 ## Worked example — run from the code

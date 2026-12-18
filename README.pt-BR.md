@@ -42,7 +42,7 @@ Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) ·
 Desenho completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) ·
 Régua fechada da v1.0: [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md) ·
 Manual (comece aqui): [MANUAL.pt-BR.md](MANUAL.pt-BR.md) ·
-Versão do desenho **0.11.0** (2026-12-18): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
+Versão do desenho **0.11.1** (2026-12-18; 0.11.x de propósito, 1.0.0 reservado para operadores independentes, WP6 observado e liquidez real): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
 desenho, motor e simulações na régua fechada, NÃO um produto:
 adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
 mainnet só com decisão expressa nova do dono.
@@ -231,6 +231,21 @@ flowchart LR
   (`GATES_C7_C8.pt-BR.md`). **37/37 = 100%, condição da CI hospedada
   cumprida, ao lado de 40,8%**, desenho, motor e simulações, NÃO um
   produto.
+- Os workflows só-dispatch foram então despachados e medidos
+  (2026-12-18, head `c642cb9`, desenho 0.11.1;
+  `docs/ci-and-verification.md`, seção 3): regtest 15/15 mais o
+  fundo 24/24 hospedado (tabela inteira de 3.071 baldes, 96 s de
+  parede do job), e 14/18 grades completas de propriedade verdes,
+  todas em segundos. Quatro vermelhas: três scripts velhos,
+  anteriores a decisões contra as quais ninguém os tinha rodado de
+  novo, e um defeito real menor (o `complete()` do WP5 vazando um
+  `KeyError` num registro parcial), todas corrigidas -- o defeito
+  não falsificou nenhuma afirmação contada, então 37/37 continua ao
+  lado de 40,8%, NÃO um produto. Os dois workflows agora rodam no
+  push, porque grade só-dispatch não acompanha decisão se ninguém a
+  despacha; protótipo com 1.266 testes por coleta. As quatro grades
+  corrigidas estão verdes localmente; a reexecução hospedada delas é
+  a próxima corrida de push.
 
 
 ## Exemplo numérico — rodado do código

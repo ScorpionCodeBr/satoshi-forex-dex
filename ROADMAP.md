@@ -611,7 +611,15 @@
   judges' inputs are caller assertions, the claim judges are
   advisory and gate nothing, and destination binding, keeper
   pay and the bound layer's partial enforcement are outside
-  these modules.
+  these modules. Dated update, 2026-12-18: the entry above stands
+  as its day's record, and the grid has since caught up to the
+  audit P3 floor it helped find (the first hosted dispatch came
+  back red on the stale script; `docs/ci-and-verification.md`
+  section 3). Current grid: 14,376 checks, 571 refusals, 0
+  failures; current finding in place of the old 9.25 bp one --
+  with the 25 bp effective half-width floor the breaker hold ends
+  at the 15 bp trigger and the hard override never falls below
+  18.75 bp, so no hold sits trapped above the hard check.
 - Supply cap US$ 100,000 equivalent per currency, in immutable code.
 - Real BTC, real users, limited. SATUSD and SATEUR first.
 

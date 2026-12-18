@@ -1,7 +1,11 @@
 # Offline regression tests for the SFD lifecycle CLI
 # (prototype/cli.py), the defects reproduced by
-# scripts/verify_cli_properties.py (1,304 checks; 149
-# failures against the earlier parser, 0 after the fix):
+# scripts/verify_cli_properties.py (1,304 checks as first
+# written, 149 failures against the earlier parser, 0 after
+# the fix; 1,330 checks, 0 failures since 2026-12-18, when the
+# first hosted dispatch caught the grid predating DECISIONS 53
+# -- a missing ledger is a named code-1 refusal, never an
+# empty success):
 # non-canonical numbers and keys quietly accepted by int()
 # and bytes.fromhex(), guessed option abbreviations,
 # last-wins repeated single-value options, a traceback for a

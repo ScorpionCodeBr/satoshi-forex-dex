@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.11.0 (2026-12-18).**
+**Versão atual do desenho: 0.11.1 (2026-12-18).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -25,7 +25,63 @@ entrada datada aqui, em inglês e português no mesmo commit,
 ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
-qual foram escritos, porque história não se edita no lugar.
+qual foram escritos, porque história não se edita no lugar. Decidido
+em 2026-12-18, depois de a régua fechar: o desenho **fica em 0.11.x
+de propósito** -- 1.0.0 está reservado até existirem operadores
+independentes, a rolagem Signet do WP6 ter sido observada e haver
+liquidez real. Não é mais decisão posterior aberta, e nenhum
+percentual o ganha cedo.
+
+## 0.11.1 — 2026-12-18
+
+Patch: uma correção real de código, três grades de propriedade
+velhas atualizadas, e os workflows só-dispatch medidos e postos no
+push. Sem mudança de desenho, nenhuma fatia movida: **37/37 fatias da
+v1.0 = 100% do desenho/motor/simulações, ao lado de 40,8% da visão
+completa das Fases 0-5. NÃO um produto** -- adoção zero, sem liquidez
+viva, estabilidade/peg reais não provados, mainnet só com decisão
+expressa nova do dono. Registro com corridas, contagens e tempos em
+`docs/ci-and-verification.md`, seção 3; adendo dos portões em
+`GATES_C7_C8.pt-BR.md`.
+
+- **Os dispatches hospedados (head `c642cb9`).** `regtest.yml`,
+  corrida 50314490280, verde, 15/15 da matriz mais o fundo **24/24
+  hospedado** -- a tabela inteira de 3.071 baldes por 3 membros,
+  23,6 s de assinatura + 40,7 s de verificação em Python puro, 96 s
+  de parede do job (o lento foi o CET de coorte, 15 min 28 s).
+  `properties.yml`, corrida 50314480850: 14/18 grades completas
+  verdes, todas em segundos (a mais lenta, autoroll, 23,8 s;
+  cap_ladder, 1.613.004 checagens em 14,3 s), 4 vermelhas.
+- **Três vermelhas eram scripts velhos**, cada um anterior a uma
+  decisão contra a qual ninguém o tinha rodado de novo: lifecycle
+  pré-DECISIONS 40 (ninguém paga a taxa de resgate no 301; agora
+  29.650 checagens / 414 recusas / 0, a regra nos 303 resultados),
+  CLI pré-DECISIONS 53 (livro ausente é recusa nomeada código 1, não
+  sucesso vazio; 1.330 / 0), policy pré-piso P3 da auditoria (piso de
+  meia-largura de 25 bp, mínimo duro de 18,75 bp, espera termina no
+  gatilho de 15 bp; 14.376 / 571 / 0).
+- **Uma vermelha era defeito real menor de código:** o `complete()`
+  do WP5 vazava um `KeyError 'user_pubkey'` num registro parcial que
+  as caudas tornaram alcançável. Agora recusa tipado, pelo nome,
+  antes de qualquer coisa rodar ou queimar; regressão unitária nova
+  (protótipo com 1.266 testes por coleta), grade 5.288 / 237 / 0.
+  Não falsificou nenhuma afirmação contada da v1.0 -- nenhuma fatia
+  contava essa recusa, as grades estavam fora da condição da
+  DECISIONS 53 e não reivindicadas, o comportamento contado das
+  caudas estava certo -- então 37/37 continua, e o defeito fica
+  nomeado aqui em vez de escondido.
+- **O mecanismo, corrigido:** grade só-dispatch não acompanha decisão
+  se ninguém a despacha. Tudo mediu segundos ou poucos minutos, então
+  `properties.yml` agora roda também em push na main e o `fund_l1`
+  deixou de ser só-dispatch; nenhuma cobertura cortada, timeouts
+  continuam tetos. As quatro grades corrigidas estão verdes
+  localmente; a reexecução hospedada delas é a próxima corrida de
+  push, e nenhum verde hospedado é reivindicado para elas até ela
+  acontecer.
+- **Versão decidida, não deixada aberta:** manter 0.11.x; 1.0.0
+  reservado para operadores independentes, WP6 observado e liquidez
+  real (veja a regra de versionamento acima). Parâmetros inalterados
+  neste patch.
 
 ## Correção — 2026-12-18 (sem mudança de desenho; a versão fica 0.11.0)
 
@@ -40,8 +96,9 @@ escrita no seu dia.
 Verde no mesmo dia: o push corrigido `17d4fe4` passou nos dois
 workflows que portam (CI 4/4, regtest 15/15 ensaios do push), então o
 C7 está fechado de novo -- **37/37 = 100%, ao lado de 40,8%, NÃO um
-produto**; a versão fica 0.11.0, 1.0.0 continuando a decisão posterior
-que a seção 53 deixou aberta.
+produto**; a versão fica 0.11.0, 1.0.0 então ainda a decisão posterior
+que a seção 53 deixou aberta -- decidida no mesmo dia, veja a 0.11.1
+acima: manter 0.11.x.
 
 ## 0.11.0 — 2026-12-18
 

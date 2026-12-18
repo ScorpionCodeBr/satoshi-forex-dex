@@ -93,7 +93,7 @@ class ReadmeTailReality(unittest.TestCase):
             self.assertNotIn("land near each other", text)
             self.assertNotIn("Estarem perto hoje", text)
             self.assertIn("303", text)
-            self.assertIn("0.11.0", text)
+            self.assertIn("0.11.1", text)
         # Historical cliff: -50.1% refund 49.9% of face, -60% US$ 4,000.
         self.assertIn("49.9%", en)
         self.assertIn("US$ 4,000 (40%)", en)

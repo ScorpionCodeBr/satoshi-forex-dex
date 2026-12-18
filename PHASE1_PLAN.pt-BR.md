@@ -7483,3 +7483,17 @@ corridas direcionadas exatas, e as suítes completas ainda à frente nesta
 cabeça, estão no adendo das correções finais de `GATES_C7_C8.pt-BR.md`.
 Sem bump de versão e sem fechamento de portão aqui; 35/37 = 94,6% ao
 lado de 40,8% da visão completa, C7/C8 ainda abertos.
+
+Nota de contagem, 2026-12-18 (dispatches hospedados, desenho 0.11.1;
+supera os totais acima, que ficam como registro do seu dia): a
+descoberta a partir da raiz do repositório conta 1266 testes em
+`prototype/tests` (+1 regressão da recusa de registro parcial do WP5,
+o único defeito real menor que o primeiro dispatch de properties
+pegou) e 538 testes em `prototype/oracle/tests`; as contagens de Rust,
+raiz, regtest-offline e docs-sync não mudam. Os dispatches em si --
+fundo 24/24 hospedado, 14/18 grades completas verdes em segundos,
+quatro vermelhas corrigidas, os dois workflows no push agora -- estão
+em `docs/ci-and-verification.md`, seção 3. 37/37 do laboratório, ao
+lado de 40,8% da visão completa, NÃO um produto; 0.11.x de propósito,
+1.0.0 reservado para operadores independentes, WP6 observado e
+liquidez real.
