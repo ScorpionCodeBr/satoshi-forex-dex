@@ -349,8 +349,12 @@ ceilings.
 **What is claimed from this, and only this:** the fund rehearsal
 24/24 and fourteen full grids green, hosted, at `c642cb9`, with the
 times above; the four corrected grids green locally at the counts
-above, their hosted re-run still ahead -- the next push run is that
-evidence, and until it lands no hosted green is claimed for them.
+above. That hosted re-run then landed the same day: the push of
+0.11.1 (`af356ab`) ran all three workflows green -- properties run
+50319708746, 18/18 grids, the four corrected ones included; CI run
+50319708680, 4/4; regtest run 50319708656, 16/16, the fund job now
+on push and green in two minutes. So the hosted green is claimed
+for that head, from those runs, and for no later head in advance.
 Property verification over a grid is still not a formal proof and
 not an independent audit, regtest still proves transaction shapes
 and nothing about live fees, peers, liquidity or a peg, and green
