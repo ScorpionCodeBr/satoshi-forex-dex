@@ -13,10 +13,19 @@ owner-gated.
 The subjects are the three pure policy-judge modules:
 
 - prototype/recentre_policy.py (DECISIONS.md sections 11
-  and 15): soft trigger clamp(50% of the CL half-width,
-  15 bps, 50 bps), hard override min(50 bps, 75% of the
-  half-width), 24 h maximum centre age, 30 min minimum
-  interval, fees-vs-cost guard, breaker stress-tier rule.
+  and 15): soft trigger clamp(50% of the effective CL
+  half-width, 15 bps, 50 bps), hard override min(50 bps,
+  75% of the effective half-width), the effective
+  half-width floored at 25 bps (2026-12-17 adversarial
+  audit P3, TASK-06: pre-fix, half-widths 1..19 bps had
+  the hard override below the 15 bps floored soft trigger
+  -- 0.75 bps at a 1 bp half-width -- so an emergency
+  deviation could sit trapped in breaker_hold; with the
+  floor every half-width up to 25 bps judges at soft 15 /
+  hard 18.75 bps and hard >= soft everywhere), 24 h
+  maximum centre age, 30 min minimum interval,
+  fees-vs-cost guard, breaker stress-tier rule (refresh
+  at min(soft trigger, hard override)).
 - prototype/insurance_claim_policy.py (section 16): due at
   10,000 quote cents of claimable value at the booked centre
   or a 30-day-old oldest unclaimed accrual; zero never due.
@@ -120,6 +129,11 @@ SPEC_LP_MAX_UNCLAIMED_AGE = 365 * 24 * 3600
 SPEC_TRIGGER_FLOOR = Fraction(15)
 SPEC_TRIGGER_CAP = Fraction(50)
 SPEC_HARD_CAP = Fraction(50)
+# Audit P3 effective-half-width floor: thresholds computed
+# as if the half-width were at least 25 bps, so the hard
+# override never falls below 75% of 25 = 18.75 bps.
+SPEC_MIN_EFFECTIVE_HALF_WIDTH = 25
+SPEC_HARD_FLOOR = Fraction(75, 4)
 SPEC_MAX_CENTRE_AGE = 24 * 3600
 SPEC_MIN_INTERVAL = 30 * 60
 SPEC_BREAKER_CENTRE_MAX_AGE = 3600
@@ -258,6 +272,8 @@ def check_constants_and_shape(r):
             and recentre.TRIGGER_FLOOR_BPS == SPEC_TRIGGER_FLOOR
             and recentre.TRIGGER_CAP_BPS == SPEC_TRIGGER_CAP
             and recentre.HARD_CAP_BPS == SPEC_HARD_CAP
+            and recentre.MIN_EFFECTIVE_HALF_WIDTH_BPS
+            == SPEC_MIN_EFFECTIVE_HALF_WIDTH
             and recentre.MAX_CENTRE_AGE_SECONDS == SPEC_MAX_CENTRE_AGE
             and recentre.MIN_INTERVAL_SECONDS == SPEC_MIN_INTERVAL
             and recentre.BREAKER_CENTRE_MAX_AGE_SECONDS
@@ -589,7 +605,24 @@ def check_judgement_integrity(r):
         ("trigger_below_floor", dict(trigger_bps=Fraction(14))),
         ("trigger_above_cap", dict(trigger_bps=Fraction(51))),
         ("hard_zero", dict(hard_bps=Fraction(0))),
+        ("hard_just_below_floor",
+         dict(hard_bps=Fraction(1874, 100))),
         ("hard_above_cap", dict(hard_bps=Fraction(51))),
+        # The pre-audit-P3 narrow-pool shape this grid once
+        # measured as genuine (1 bp half-width, hard 0.75
+        # bps, a 10 bps deviation held above the hard
+        # override) is now a shape no judge call can emit:
+        # it must refuse, not travel as if judged.
+        ("pre_floor_narrow_hold",
+         dict(due=False, reason="breaker_hold",
+              deviation_bps=Fraction(10),
+              trigger_bps=Fraction(15),
+              hard_bps=Fraction(3, 4))),
+        ("breaker_hold_between_trigger_and_hard",
+         dict(due=False, reason="breaker_hold",
+              deviation_bps=Fraction(16),
+              trigger_bps=Fraction(15),
+              hard_bps=SPEC_HARD_FLOOR)),
         ("trigger_reason_below_trigger",
          dict(deviation_bps=Fraction(24))),
         ("trigger_reason_at_hard",
@@ -612,18 +645,52 @@ def check_judgement_integrity(r):
         _forgery(r, "recentre_judgement_forgery", re_,
                  recentre.RecentreJudgement,
                  {**rec_base, **patch}, label)
-    # The narrow-pool breaker hold above the hard override is
-    # a genuine shape (breaker branch precedes the hard
-    # check) and must be accepted; measured, not asserted away.
-    hold = recentre.RecentreJudgement(
-        due=False, reason="breaker_hold",
-        deviation_bps=Fraction(10), trigger_bps=Fraction(15),
-        hard_bps=Fraction(3, 4))
-    r.check("judgement_genuine_shape_accepted",
-            hold.reason == "breaker_hold", "narrow breaker hold")
-    r.measure_max("measured_breaker_hold_above_hard_bps",
-                  hold.deviation_bps - hold.hard_bps,
-                  "half-width 1 bp hold at 10 bps vs 0.75 hard")
+    # The narrowest genuine shapes, taken from the judge
+    # itself, not hand-built: since the audit P3 floor a
+    # 1 bp half-width pool (legal in the bound layer, which
+    # passes the pool's CL range straight to this judge) is
+    # judged at soft 15 / hard 18.75 bps, exactly as 19 and
+    # 25 bps pools are. The 10 bps deviation the pre-fix
+    # judge held above a 0.75 bps hard override now sits
+    # below both thresholds; the hold ends at the 15 bps
+    # trigger (breaker_stress, never trapped), and 18.75
+    # bps is the hard override outside a breaker. Direct
+    # construction of the emitted shape must be accepted
+    # and equal it.
+    for hw in (1, 19, 25):
+        hold = recentre.judge(
+            10_000, 1, 10_010, 1, hw, 0, breaker_active=True,
+            centre_booked_during_breaker=True)
+        r.check("judgement_genuine_shape_accepted",
+                hold.reason == "breaker_hold"
+                and hold.deviation_bps == Fraction(10)
+                and hold.trigger_bps == SPEC_TRIGGER_FLOOR
+                and hold.hard_bps == SPEC_HARD_FLOOR
+                and recentre.RecentreJudgement(
+                    due=False, reason="breaker_hold",
+                    deviation_bps=Fraction(10),
+                    trigger_bps=Fraction(15),
+                    hard_bps=SPEC_HARD_FLOOR) == hold,
+                f"narrow breaker hold hw={hw}")
+        r.check("recentre_narrow_pool_never_trapped",
+                recentre.judge(
+                    1_000_000, 1, 1_001_499, 1, hw, 0,
+                    breaker_active=True,
+                    centre_booked_during_breaker=True).reason
+                == "breaker_hold"               # 14.99 bps
+                and recentre.judge(
+                    1_000_000, 1, 1_001_500, 1, hw, 0,
+                    breaker_active=True,
+                    centre_booked_during_breaker=True).reason
+                == "breaker_stress"             # 15 bps
+                and recentre.judge(1_000_000, 1, 1_001_875, 1,
+                                   hw, 0).reason
+                == "hard_deviation",            # 18.75 bps
+                f"hw={hw}")
+    r.measure_min("measured_narrow_pool_hard_override_bps",
+                  hold.hard_bps,
+                  "half-widths 1..25 bps: hard override at "
+                  "18.75 bps, hold ends at the 15 bps trigger")
 
 
 # ----------------------------------------------------------------
@@ -696,17 +763,31 @@ def check_exact_intervals(r, reduced):
                 r.check("recentre_thresholds_in_spec_clamp",
                         SPEC_TRIGGER_FLOOR <= judgement.trigger_bps
                         <= SPEC_TRIGGER_CAP
-                        and 0 < judgement.hard_bps <= SPEC_HARD_CAP,
+                        and SPEC_HARD_FLOOR <= judgement.hard_bps
+                        <= SPEC_HARD_CAP
+                        and judgement.hard_bps
+                        >= judgement.trigger_bps,
                         f"hw={hw}")
     # Every legal half-width: thresholds stay in the spec
-    # clamp and never decrease as the pool widens.
+    # clamp, the hard override never sits below the soft
+    # trigger (the audit P3 inversion), half-widths at or
+    # under the 25 bps effective floor all judge at soft
+    # 15 / hard 18.75 bps, and thresholds never decrease
+    # as the pool widens.
     previous_trigger = previous_hard = Fraction(0)
     for hw in range(1, 10_000):
         judgement = recentre.judge(1, 1, 1, 1, hw, 0)
         r.check("recentre_thresholds_all_half_widths",
                 SPEC_TRIGGER_FLOOR <= judgement.trigger_bps
                 <= SPEC_TRIGGER_CAP
-                and 0 < judgement.hard_bps <= SPEC_HARD_CAP
+                and SPEC_HARD_FLOOR <= judgement.hard_bps
+                <= SPEC_HARD_CAP
+                and judgement.hard_bps >= judgement.trigger_bps
+                and (hw > SPEC_MIN_EFFECTIVE_HALF_WIDTH
+                     or (judgement.trigger_bps
+                         == SPEC_TRIGGER_FLOOR
+                         and judgement.hard_bps
+                         == SPEC_HARD_FLOOR))
                 and judgement.trigger_bps >= previous_trigger
                 and judgement.hard_bps >= previous_hard,
                 f"hw={hw}")
