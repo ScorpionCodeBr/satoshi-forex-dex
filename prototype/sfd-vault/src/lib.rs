@@ -14,6 +14,7 @@ pub mod adaptor;
 pub mod cet;
 pub mod cohort;
 pub mod cohort_tx;
+pub mod early_settle;
 pub mod keys;
 pub mod oracle_set;
 pub mod terms;
@@ -38,6 +39,10 @@ pub use cohort_tx::{
     CohortSet, CohortSetupParameters, CohortSigningSession, CohortTierAnnouncement,
     PresignedCohortCet, COHORT_DAY_SECONDS, COHORT_ENCODING_MAGIC, COHORT_ENCODING_VERSION,
     COHORT_MIN_LEAD_DAYS,
+};
+pub use early_settle::{
+    complete_early_cet, early_outcome_message, early_threshold_outcomes, early_trigger_steps,
+    presign_early_cets, verify_presigned_early_cets, EarlyOutcome, PresignedEarlyCet,
 };
 pub use keys::{aggregate_keys, KeyAggError};
 pub use oracle_set::{
