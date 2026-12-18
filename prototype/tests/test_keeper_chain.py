@@ -95,7 +95,7 @@ class FakeActions:
         return {"txid": "33" * 32, "outputs_sats": [each, each]}
 
 
-def make(actions=None):
+def make(actions=None, register=True):
     eng = engine.Engine()
     eng.open_vault("vault-1", currency="USD", mint_cents=10_000,
                    user_pubkey=USER_KEY, hp_pubkey=HP_KEY,
@@ -108,7 +108,9 @@ def make(actions=None):
     keeper.watch("vault-1")
     actions = actions or FakeActions()
     chain = keeper_chain.ChainKeeper(keeper, actions)
-    chain.register("vault-1", funding_txid=FUNDING_TXID, funding_vout=0)
+    if register:
+        chain.register("vault-1", funding_txid=FUNDING_TXID,
+                       funding_vout=0)
     return chain, actions
 
 
@@ -276,6 +278,23 @@ class ChainKeeperTest(unittest.TestCase):
         # Named ledger gap, not a silent reconciliation.
         self.assertIn("no refund transition",
                       chain.journal[-1]["ledger_sync"])
+
+    def test_refund_locktime_inside_the_grace_day_refused(self):
+        # C8 remainder 6, Python gate: a custom maturity + 1 s
+        # (or +3,601, past the tier window) locktime registered
+        # here and only failed in the Rust builder later; now
+        # registration itself refuses inside the one-day grace.
+        chain, _ = make(register=False)
+        for short in (MATURITY + 1, MATURITY + 3_601,
+                      REFUND_LOCKTIME - 1):
+            with self.assertRaisesRegex(
+                    keeper_chain.KeeperChainError, "grace"):
+                chain.register("vault-1", funding_txid=FUNDING_TXID,
+                               funding_vout=0,
+                               refund_locktime=short)
+        chain.register("vault-1", funding_txid=FUNDING_TXID,
+                       funding_vout=0,
+                       refund_locktime=REFUND_LOCKTIME)
 
     def test_pending_attested_vault_cannot_expire(self):
         chain, _ = make()

@@ -867,19 +867,78 @@ class SetupCompleteTests(unittest.TestCase):
         empty = wp5.status_summary(self.run_dir / "nope")
         self.assertEqual(empty["vaults"], {})
 
-    def test_floor_settlement_refuses_before_the_burn(self):
+    def test_floor_and_tail_settlements_pre_checked(self):
+        # C8 remainder 5a: the floor used to refuse as a
+        # "zero-fee CET" and tails were unwired because the
+        # nonce burned before the Rust cross-check. Now the
+        # secret-free check-cet runs first and step 0 settles
+        # like its byte-identical tail: one output, the user
+        # pays the 200-sat relay fee out of the whole vault.
         self._mark_funding_confirmed()
-        p1 = self.record["p0_cents"] // 2
-        with self.assertRaises(wp5.Wp5Error):
-            wp5.complete(self.run_dir, currency="USD", p1_cents=p1,
-                         oracle_secret=ORACLE_SECRET)
-        # The nonce was not burned: a later in-grid completion
-        # still works.
+        total = 2 * self.record["collateral_sats_per_side"]
+        floor = lifecycle.cet_payout(self.record["p0_cents"],
+                                     self.record["mint_cents"],
+                                     total, 0)
         result = wp5.complete(
             self.run_dir, currency="USD",
-            p1_cents=self.record["p0_cents"],
+            p1_cents=floor["price_cents"],
             oracle_secret=ORACLE_SECRET)
-        self.assertIn("cet_tx_hex", result["cet"])
+        self.assertEqual(result["payout"]["step"], 0)
+        self.assertEqual(int(result["cet"]["user_output_sats"]),
+                         total - wp5.CET_FEE_SATS)
+        self.assertEqual(int(result["cet"]["outputs"]), 1)
+
+    def test_tail_301_completes_and_tamper_burns_nothing(self):
+        self._mark_funding_confirmed()
+        total = 2 * self.record["collateral_sats_per_side"]
+        setup = Path(self.record["setup_file"])
+        honest = setup.read_bytes()
+        tampered = bytearray(honest)
+        tampered[-70] ^= 1  # inside the last adaptor signature
+        setup.write_bytes(bytes(tampered))
+        with self.assertRaises(wp5.Wp5Error):
+            wp5.complete(self.run_dir, currency="USD",
+                         p1_cents=self.record["p0_cents"] // 3,
+                         oracle_secret=ORACLE_SECRET)
+        # The cross-check refused BEFORE the burn: no used-nonce
+        # registry, and the honest setup then settles tail 301.
+        self.assertFalse((self.run_dir / "used-nonces.json").exists())
+        setup.write_bytes(honest)
+        result = wp5.complete(
+            self.run_dir, currency="USD",
+            p1_cents=self.record["p0_cents"] // 3,
+            oracle_secret=ORACLE_SECRET)
+        self.assertEqual(result["payout"]["step"], 301)
+        self.assertEqual(result["payout"]["user_sats"], total)
+        self.assertEqual(int(result["cet"]["user_output_sats"]),
+                         total - wp5.CET_FEE_SATS)
+        self.assertEqual(int(result["cet"]["outputs"]), 1)
+        # A roll from the tail refuses by name (no real price).
+        import json
+        path = self.run_dir / "state.json"
+        state = json.loads(path.read_text())
+        state["vaults"]["USD"]["status"] = "cet-confirmed"
+        path.write_text(json.dumps(state))
+        with self.assertRaisesRegex(wp5.Wp5Error, "tail"):
+            wp5.roll_plan(self.run_dir, currency="USD")
+
+    def test_tail_302_completes_at_the_cap_split(self):
+        self._mark_funding_confirmed()
+        total = 2 * self.record["collateral_sats_per_side"]
+        cap = lifecycle.cet_payout(self.record["p0_cents"],
+                                   self.record["mint_cents"],
+                                   total, 300)
+        result = wp5.complete(
+            self.run_dir, currency="USD",
+            p1_cents=self.record["p0_cents"] * 3,
+            oracle_secret=ORACLE_SECRET)
+        self.assertEqual(result["payout"]["step"], 302)
+        self.assertEqual((result["payout"]["user_sats"],
+                          result["payout"]["hp_sats"]),
+                         (cap["user_sats"], cap["hp_sats"]))
+        self.assertEqual(int(result["cet"]["outputs"]), 2)
+        self.assertEqual(int(result["cet"]["hp_sats"]),
+                         cap["hp_sats"] - wp5.CET_FEE_SATS)
 
     def test_roll_plan_and_roll_setup_gates(self):
         import json

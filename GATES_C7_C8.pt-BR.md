@@ -95,17 +95,27 @@ da régua em silêncio, README imprimindo o número pretendido como recibo.
    o dedutível de 50 pb do fundo, descrito como absorvendo o ruído da
    grade de CETs, não absorve 83,0 pb. A questão do dedutível está por
    decidir.
-5. **Buracos de ligação nomeados na DECISIONS 37:** a conclusão do
-   driver WP5 não está ligada às caudas (ela queima o nonce do oráculo
-   antes do cross-check em Rust; a ordem tem de inverter); a retaguarda
-   do router ainda recusa cotações fora da banda (admitir a 302 exige
-   decisão de cotação versionada); o `settle()` do lifecycle registra a
-   linha de taxa de resgate na 301 onde o caminho de gap do engine não
-   cobra nenhuma.
-6. **Graça mínima no construtor do reembolso:** a biblioteca crua aceita
-   locktime um segundo depois da maturidade no caminho de oráculo único
-   (os drivers fixam 86.400 s); uma graça mínima no construtor, com os
-   próprios testes, está aberta.
+5. **Buracos de ligação nomeados na DECISIONS 37 — dois de três
+   fechados em 2026-12-17 (DECISIONS 39).** A conclusão do WP5 está
+   ligada às caudas com a ordem invertida: um cross-check em Rust
+   sem segredo (`check-cet`, setup inteiro re-derivado e
+   verificado, linha e saídas reais) roda antes de o nonce do
+   oráculo queimar, em todo desfecho; 301/302 e o piso da grade
+   liquidam pelo binário real offline, setup adulterado recusa sem
+   queimar, roll a partir de cauda recusa pelo nome. Nenhuma cauda
+   foi transmitida por esse driver em rede nenhuma. A taxa de
+   resgate da 301 é uma regra numa fonte só: ninguém paga na 301,
+   o usuário paga 10 bp na grade e na 302, conservação por assert,
+   o degrau limitado de 10 bp no piso declarado. **Segue aberto:**
+   a retaguarda do router recusa cotações fora da banda (admitir a
+   302 exige decisão de cotação versionada).
+6. **Graça mínima no construtor do reembolso — fechada em
+   2026-12-17 (DECISIONS 39).** O piso do construtor é os 86.400 s
+   dos drivers; +1 s, +3.601 s (além da checagem de janela dos
+   tiers, logo limiar e coorte tinham o mesmo furo) e +86.399 s
+   recusam pelo nome em Rust e no registro do keeper em Python. Os
+   dois ensaios de regtest que construíam reembolsos de +3.600 s
+   foram atualizados, não re-rodados aqui.
 7. **Atraso do catálogo da auditoria:** `ADVERSARIAL_AUDIT_2026-12-17.md`
    ainda lista fatias fechadas como abertas contra a própria regra de
    atualização; o viés do DKG Joint-Feldman e o Noise_XX revisado seguem

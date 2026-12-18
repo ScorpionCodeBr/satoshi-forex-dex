@@ -46,6 +46,7 @@ pub use oracle_set::{
 };
 pub use terms::{
     Currency, LeverageClass, VaultTerms, MONEY_CAP_SATS, RANGE_MAX_BPS, RANGE_MIN_BPS,
+    REFUND_LOCKTIME_MAX_DELAY_SECONDS, REFUND_LOCKTIME_MIN_GRACE_SECONDS,
 };
 pub use tx::{
     aggregate_internal_key, aggregate_oracle_set_signatures, aggregate_vault_signatures,

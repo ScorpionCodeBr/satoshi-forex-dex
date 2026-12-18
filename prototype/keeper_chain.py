@@ -338,8 +338,10 @@ class ChainKeeper:
                  cet_fee_sats=200, roll_fee_sats=200):
         """Bind a watched, open engine vault to its funding
         outpoint. The refund locktime defaults to maturity plus
-        the one-day grace wp5.py uses, and must sit strictly
-        after maturity, as the Rust refund builder requires."""
+        the one-day grace wp5.py uses, and may not sit inside
+        that grace, as the Rust refund builder requires (a
+        custom +1 s locktime registered here until 2026-12-17
+        and only failed later, in Rust, at broadcast time)."""
         state = self._keeper.engine.vault(vault_id) \
             if isinstance(vault_id, str) else None
         if state is None or state["status"] != "open":
@@ -359,10 +361,12 @@ class ChainKeeper:
             refund_locktime = state["maturity"] + REFUND_GRACE_SECONDS
         refund_locktime = _require_int("refund_locktime",
                                        refund_locktime, 1)
-        if refund_locktime <= state["maturity"]:
+        if refund_locktime < state["maturity"] \
+                + REFUND_GRACE_SECONDS:
             raise KeeperChainError(
-                "refund locktime is not after maturity; the refund "
-                "would race the CET it is the fallback for")
+                "refund locktime sits inside the one-day minimum "
+                "grace after maturity; the refund would race the "
+                "CET it is the fallback for")
         registration = {
             "vault_id": vault_id, "currency": state["currency"],
             "leverage_class": state.get("leverage_class", "2x"),
