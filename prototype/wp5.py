@@ -176,6 +176,20 @@ def _field(record, name, what="vault record"):
     return record[name]
 
 
+def _str_field(record, name, what="vault record"):
+    """A required string field, refused by name: a partial or
+    corrupted recording must never leak a raw KeyError/TypeError
+    out of a driver gate (the hosted property dispatch of
+    2026-12-18 caught complete() leaking KeyError 'user_pubkey'
+    on a record the tails had made reachable)."""
+    value = _field(record, name, what)
+    if not isinstance(value, str) or not value:
+        raise Wp5Error(
+            f"{what} field {name!r} is not a non-empty string; "
+            "refusing to act against a corrupted recording")
+    return value
+
+
 def _nested(record, name, what="vault record"):
     value = record.get(name)
     if value is None:
@@ -1507,8 +1521,9 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
                 f"{record.get('settlement_p1_cents')} cents; the "
                 "oracle nonce is burned for that outcome, refusing "
                 f"a second completion at {p1_cents} cents")
-        return {"attestation": record["attestation"],
-                "cet": record["cet"], "payout": record["payout"]}
+        return {"attestation": _field(record, "attestation"),
+                "cet": _field(record, "cet"),
+                "payout": _field(record, "payout")}
     if record.get("status") != "funding-confirmed":
         raise Wp5Error(
             f"{currency} funding is not confirmed on chain "
@@ -1539,14 +1554,28 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     # dlc.attest burn the oracle nonce. A disagreement or a
     # tampered/pre-tail setup refuses with nothing attested.
     gv = _record_grid_version(record)
-    payout = lifecycle.outcome_for_price(record["p0_cents"],
-                                         record["mint_cents"], total,
+    # Every recorded field this gate needs is demanded by name
+    # before anything runs: the tails made every positive price
+    # reachable here, so a partial recording must refuse as a
+    # Wp5Error, never leak a KeyError (hosted dispatch,
+    # 2026-12-18), and never reach the nonce burn.
+    p0_cents = _require_int("recorded p0_cents",
+                            _field(record, "p0_cents"), 1, 2 ** 64 - 1)
+    mint_cents = _require_int("recorded mint_cents",
+                              _field(record, "mint_cents"),
+                              1, 2 ** 64 - 1)
+    created_at = _require_int("recorded created_at",
+                              _field(record, "created_at"),
+                              0, 2 ** 64 - 1)
+    user_pubkey = _str_field(record, "user_pubkey")
+    hp_pubkey = _str_field(record, "hp_pubkey")
+    setup_file = _str_field(record, "setup_file")
+    announcement_file = _str_field(record, "announcement_file")
+    payout = lifecycle.outcome_for_price(p0_cents, mint_cents, total,
                                          p1_cents, grid_version=gv)
-    rust_args = [currency.lower(), str(record["p0_cents"]),
-                 str(record["mint_cents"]), str(record["created_at"]),
-                 record["user_pubkey"], record["hp_pubkey"],
-                 record["setup_file"], str(payout["step"]),
-                 *_grid_rust_args(gv)]
+    rust_args = [currency.lower(), str(p0_cents), str(mint_cents),
+                 str(created_at), user_pubkey, hp_pubkey, setup_file,
+                 str(payout["step"]), *_grid_rust_args(gv)]
     checked = _run_rust(["check-cet", *rust_args])
     user_out, hp_out, fee = _expected_cet_outputs(payout, total)
     expected = {"step": payout["step"],
@@ -1564,7 +1593,7 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
             f"Rust pre-signed outcome {payout['step']} disagrees "
             f"with the derived payout ({got} != {expected}); "
             "nothing was attested, the oracle nonce is unburned")
-    ann = json.loads(Path(record["announcement_file"]).read_text())
+    ann = json.loads(Path(announcement_file).read_text())
     if dlc.announcement_grid(ann) != ("2x", gv):
         raise Wp5Error(
             f"announcement grid {ann.get('grid')!r} is not the "

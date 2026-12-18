@@ -707,13 +707,26 @@ def check_broadcast_and_gates(r):
                      lambda: wp5.broadcast(path, currency="USD",
                                            what="evil"), "evil")
     # Complete refusals happen before any attestation/burn.
+    # Since the tails (DECISIONS sections 37/40) every positive
+    # price is a real outcome -- 301 below the floor, 302 above
+    # the cap, the grid floor itself -- so a price no longer
+    # refuses; the first hosted dispatch (2026-12-18) proved
+    # this fixture, which lacks the setup fields a real record
+    # carries, then leaked a raw KeyError 'user_pubkey' out of
+    # complete(). What must refuse, by name and atomically, is
+    # the partial recording -- at the tails and the floor too.
+    for p1, step in ((1, 301), (90_000_000, 302), (4_500_000, 0)):
+        r.check("complete-tail-is-an-outcome",
+                wp5.lifecycle.outcome_for_price(
+                    9_000_000, 10_000, 222_222, p1)["step"] == step,
+                f"p1={p1} is step {step}, not a refusal")
     for status, p1, extra in (
             ("setup-built-not-broadcast", 9_000_000, {}),
             ("funding-confirmed", 9_000_000.0, {}),
             ("funding-confirmed", True, {}),
-            ("funding-confirmed", 1, {}),            # outside grid
-            ("funding-confirmed", 90_000_000, {}),   # outside grid
-            ("funding-confirmed", 4_500_000, {}),    # grid floor
+            ("funding-confirmed", 1, {}),          # tail, partial
+            ("funding-confirmed", 90_000_000, {}),  # tail, partial
+            ("funding-confirmed", 4_500_000, {}),   # floor, partial
             ("funding-confirmed", 9_000_000,
              {"refund_broadcast_at": 1})):
         rec = vault_record(status=status)

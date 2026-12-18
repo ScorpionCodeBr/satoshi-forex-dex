@@ -1594,6 +1594,31 @@ class PropertyVerificationRegressionTests(unittest.TestCase):
         with self.assertRaises(wp5.Wp5Error):
             wp5.complete(path, currency="USD", p1_cents=1.0)
 
+    def test_complete_partial_record_refuses_by_name(self):
+        # Hosted property dispatch 2026-12-18: the tails made
+        # every positive price reachable in complete(), and a
+        # record lacking setup fields leaked KeyError
+        # 'user_pubkey'. Every required field now refuses as
+        # Wp5Error, atomically, before any nonce burn.
+        full = self._record(
+            status="funding-confirmed", created_at=1_800_000_000,
+            user_pubkey="ab" * 32, hp_pubkey="cd" * 32,
+            setup_file="setup.json",
+            announcement_file="announcement.json")
+        for name in ("p0_cents", "mint_cents", "created_at",
+                     "user_pubkey", "hp_pubkey", "setup_file",
+                     "announcement_file"):
+            for mutate in (lambda m, n=name: m.pop(n),
+                           lambda m, n=name: m.update({n: []})):
+                record = dict(full)
+                mutate(record)
+                path = self._run_dir(record)
+                before = (path / "state.json").read_bytes()
+                with self.assertRaises(wp5.Wp5Error):
+                    wp5.complete(path, currency="USD", p1_cents=1)
+                self.assertEqual((path / "state.json").read_bytes(),
+                                 before)
+                self.assertFalse((path / "used-nonces.json").exists())
 
 if __name__ == "__main__":
     unittest.main()
