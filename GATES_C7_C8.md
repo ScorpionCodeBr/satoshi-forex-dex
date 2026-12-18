@@ -2,13 +2,15 @@
 
 [Português](GATES_C7_C8.pt-BR.md)
 
-**Closing council, 2026-12-18 (DECISIONS 53, last section of this
-file): C8 closed, C7 closed conditional on the first hosted push run
-of `ci.yml`/`regtest.yml` being green -- 37/37 = 100% conditional on
-green hosted CI, beside 40.8% of the full vision, design 0.11.0, NOT
-a product. A red hosted run reopens C7 at 36/37. The dated record
-below stands as its days' evidence; where it says a gate is open, the
-closing section governs.**
+**C7 REOPENED, 2026-12-18 (DECISIONS 53 applied, last section of
+this file): the first hosted push run was unrunnable -- a
+workflow-file defect, zero jobs run -- which section 53 names as a
+reopening trigger beside red and timed out. The count is therefore
+36/37 = 97.3%, beside 40.8% of the full vision, design 0.11.0, NOT a
+product; C7 closes again only on a green hosted push run of
+`ci.yml` and `regtest.yml`. C8 stays closed. The dated record below,
+closing council included, stands as its days' evidence; where it
+says a gate is closed or conditional, the last section governs.**
 
 **Verdict: neither gate closes in this round. 35/37 v1.0 slices =
 94.6%, beside 40.8% of the full Phases 0–5 vision (`V1_RULER.md`).
@@ -695,3 +697,54 @@ deliverable met its roadmap criterion, 10.00 + 11.25 + 8.33 + 5.00 +
 5.00 + 1.25 = 40.83, printed 40.8%. Version 0.11.0, not 1.0.0: the
 hosted run is still ahead of C7's gate, and 1.0.0 reads as a stable
 product this is not at any percentage.
+
+## The first hosted push, 2026-12-18: unrunnable, C7 reopened at 36/37
+
+What happened, exactly. The closing head `d2e5d85` was published to
+`main` and all three workflows came back in zero seconds as a
+workflow-file issue, with no jobs and no check runs at all: `ci.yml`
+run 50235374423, `regtest.yml` run 50235373192, `properties.yml` run
+50235371641. No test ran, so this is evidence about the workflow
+files and about nothing else -- neither a failure of the code nor a
+pass, and the complete local runs section 53 judged are untouched by
+it.
+
+The defects, confirmed with `actionlint` 1.7.12 against the published
+files (five findings, two root causes), both context-availability
+errors of the hosted workflow language:
+
+1. **`runner` in a job-level `env`** (`ci.yml` twice, `regtest.yml`,
+   `properties.yml`): `TMPDIR: ${{ runner.temp }}/sfd-tmp`. The
+   runner context does not exist while a job is being planned, so the
+   whole file is rejected before anything runs.
+2. **`matrix` in a job-level `if`** (`regtest.yml`): the dispatch-only
+   fund rehearsal was filtered inside the matrix, but a job condition
+   is evaluated before the matrix is applied, so `matrix` does not
+   exist there either.
+
+The correction changes no coverage and no timeout: the roomy `TMPDIR`
+is now set from a first step (`$RUNNER_TEMP` into `$GITHUB_ENV`), and
+the fund rehearsal is its own dispatch-only job (`fund_l1`, 350
+minutes, showing as skipped on push) beside the fifteen-rehearsal
+push matrix at 180 minutes each, steps duplicated on purpose because
+the workflow language has no YAML anchors and a step-level skip inside
+the matrix would report a green job that ran nothing. `properties.yml`
+keeps its eighteen full grids, dispatch-only, 350 minutes.
+`actionlint` is clean on the corrected files; that is a schema check,
+not a green run, and it is not claimed as one.
+
+**The ruling, from section 53's own words, not from convenience:**
+"if `ci.yml` or `regtest.yml` on push comes back red, timed out or
+unrunnable on the published head, C7 reopens automatically, the count
+returns to 36/37 (97.3%) in the next commit, and it closes again only
+on a green hosted run." Unrunnable is what happened, named in advance,
+so this commit -- the next commit -- prints **36/37 = 97.3%, C7
+reopened, beside 40.8% of the full vision, design 0.11.0, NOT a
+product**, everywhere the living documents carry the count. Keeping
+"100% conditional" by arguing the attempt did not count would be
+exactly the relabelling these gates exist to refuse. C8 stays closed;
+no slice other than C7 moves; the WP6 Signet roll on 2026-12-22 stays
+a dated observation whose failure reopens A8. Whoever reads the
+corrected push run records it here, job by job, with counts and skip
+counts from the logs; green closes C7 again in that commit, and
+anything else leaves 36/37 standing with the reason named.

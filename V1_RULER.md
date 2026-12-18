@@ -9,7 +9,7 @@ parallel fronts: L1/oracle, engine/economics, docs/gates.
 
 ## Two rulers, always side by side
 
-- **v1.0 (this file): 37/37 slices closed = 100%, conditional on green hosted CI (DECISIONS 53, 2026-12-18; a red hosted push run reopens C7 at 36/37 = 97.3%).** Scope: the Tier-1 bilateral,
+- **v1.0 (this file): 36/37 slices closed = 97.3%, C7 reopened (DECISIONS 53 applied, 2026-12-18: the first hosted push run was unrunnable, a workflow-file defect with zero jobs run, which section 53 names as a reopening trigger beside red and timed out; C7 closes again only on a green hosted push run -- `GATES_C7_C8.md`, last section).** Scope: the Tier-1 bilateral,
   non-fungible design decided in DECISIONS 23, for USD/EUR/BRL — design, motor
   and simulations reachable with only us and code: offline, regtest, Signet and
   labelled emulation. Emulation counts, and says it is emulation.

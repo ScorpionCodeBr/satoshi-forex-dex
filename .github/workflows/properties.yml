@@ -45,10 +45,15 @@ jobs:
           - verify_router_properties.py
           - verify_stress_twap_properties.py
           - verify_wp5_properties.py
-    env:
-      TMPDIR: ${{ runner.temp }}/sfd-tmp
     steps:
       - uses: actions/checkout@v4
+      # The runner context does not exist in a job-level env (that
+      # is exactly what made the first hosted push unrunnable,
+      # 2026-12-18); set the roomy TMPDIR from a step instead.
+      - name: Roomy TMPDIR
+        run: |
+          mkdir -p "$RUNNER_TEMP/sfd-tmp"
+          echo "TMPDIR=$RUNNER_TEMP/sfd-tmp" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

@@ -43,7 +43,7 @@ financeira, jurídica ou tributária.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** (`V1_RULER.md`) | **37/37 fatias fechadas = 100%, condicionado à CI hospedada verde** | Desenho bilateral, não fungível, de Nível 1, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Parcial conta zero. |
+| **v1.0** (`V1_RULER.md`) | **36/37 fatias fechadas = 97,3%, C7 reaberto** (DECISIONS 53 aplicada: a primeira corrida hospedada de push foi inexequível -- defeito de arquivo de workflow, zero jobs, 2026-12-18 -- então o C7 reabriu automaticamente; só fecha de novo com corrida hospedada de push verde, `GATES_C7_C8.pt-BR.md`) | Desenho bilateral, não fungível, de Nível 1, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Parcial conta zero. |
 | **Visão completa, Fases 0–5** (`ROADMAP.md`) | **40,8%** | Tudo o que o roteiro promete, incluindo auditorias independentes, mainnet guardada, anos de operação limpa e as moedas da cauda longa. Pesos e aritmética no `README.md`; entrega parcial conta 0,5. |
 
 A distância entre os números é o ponto: uma régua de laboratório fechada ao

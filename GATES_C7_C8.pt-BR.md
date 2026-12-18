@@ -2,13 +2,16 @@
 
 [English](GATES_C7_C8.md)
 
-**Conselho de fechamento, 2026-12-18 (DECISIONS 53, última seção deste
-arquivo): C8 fechado, C7 fechado condicionado à primeira corrida
-hospedada de push de `ci.yml`/`regtest.yml` ser verde — 37/37 = 100%
-condicionado à CI hospedada verde, ao lado de 40,8% da visão completa,
-desenho 0.11.0, NÃO um produto. Corrida hospedada vermelha reabre o C7
-em 36/37. O registro datado abaixo fica como evidência dos seus dias;
-onde ele diz que um portão está aberto, governa a seção de fechamento.**
+**C7 REABERTO, 2026-12-18 (DECISIONS 53 aplicada, última seção deste
+arquivo): a primeira corrida hospedada de push foi inexequível --
+defeito de arquivo de workflow, zero jobs rodados -- o que a seção 53
+nomeia como gatilho de reabertura ao lado de vermelha e timeout. A
+contagem é portanto 36/37 = 97,3%, ao lado de 40,8% da visão completa,
+desenho 0.11.0, NÃO um produto; o C7 só fecha de novo com corrida
+hospedada de push verde de `ci.yml` e `regtest.yml`. O C8 fica fechado.
+O registro datado abaixo, conselho de fechamento incluído, fica como
+evidência dos seus dias; onde ele diz que um portão está fechado ou
+condicionado, governa a última seção.**
 
 **Veredito: nenhum dos dois portões fecha nesta rodada. 35/37 fatias da
 v1.0 = 94,6%, ao lado de 40,8% da visão completa das Fases 0–5
@@ -744,3 +747,55 @@ parcial cumpriu seu critério do roadmap, 10,00 + 11,25 + 8,33 + 5,00 +
 5,00 + 1,25 = 40,83, impresso 40,8%. Versão 0.11.0, não 1.0.0: a
 corrida hospedada ainda está à frente do portão do C7, e 1.0.0 lê como
 produto estável, que isto não é em porcentagem nenhuma.
+
+## O primeiro push hospedado, 2026-12-18: inexequível, C7 reaberto em 36/37
+
+O que aconteceu, exatamente. O head de fechamento `d2e5d85` foi
+publicado na `main` e os três workflows voltaram em zero segundos como
+problema de arquivo de workflow, sem jobs e sem check runs: `ci.yml`
+corrida 50235374423, `regtest.yml` corrida 50235373192,
+`properties.yml` corrida 50235371641. Nenhum teste rodou, então isso é
+evidência sobre os arquivos de workflow e sobre nada mais -- nem falha
+do código nem passe, e as corridas locais completas que a seção 53
+julgou ficam intocadas.
+
+Os defeitos, confirmados com `actionlint` 1.7.12 contra os arquivos
+publicados (cinco achados, duas causas), ambos erros de disponibilidade
+de contexto da linguagem de workflow hospedada:
+
+1. **`runner` num `env` de job** (`ci.yml` duas vezes, `regtest.yml`,
+   `properties.yml`): `TMPDIR: ${{ runner.temp }}/sfd-tmp`. O contexto
+   runner não existe enquanto o job está sendo planejado, então o
+   arquivo inteiro é rejeitado antes de qualquer coisa rodar.
+2. **`matrix` num `if` de job** (`regtest.yml`): o ensaio do fundo,
+   só por dispatch, era filtrado dentro da matriz, mas a condição do
+   job é avaliada antes de a matriz ser aplicada, então `matrix`
+   também não existe ali.
+
+A correção não muda cobertura nem timeout: o `TMPDIR` espaçoso agora é
+posto por um primeiro passo (`$RUNNER_TEMP` no `$GITHUB_ENV`), e o
+ensaio do fundo é job próprio só por dispatch (`fund_l1`, 350 minutos,
+aparecendo como pulado no push) ao lado da matriz de quinze ensaios no
+push, 180 minutos cada, passos duplicados de propósito porque a
+linguagem de workflow não tem âncoras YAML e um pulo em nível de passo
+dentro da matriz reportaria job verde que não rodou nada.
+`properties.yml` mantém as dezoito grades completas, só por dispatch,
+350 minutos. O `actionlint` está limpo nos arquivos corrigidos; isso é
+checagem de schema, não corrida verde, e não é reivindicado como tal.
+
+**A decisão, pelas próprias palavras da seção 53, não por
+conveniência:** se `ci.yml` ou `regtest.yml` no push voltasse vermelha,
+estourada no tempo ou inexequível no head publicado, o C7 reabriria
+automaticamente, a contagem voltaria a 36/37 (97,3%) no commit seguinte
+e só fecharia de novo com corrida hospedada verde. Inexequível foi o
+que aconteceu, nomeado de antemão, então este commit -- o commit
+seguinte -- imprime **36/37 = 97,3%, C7 reaberto, ao lado de 40,8% da
+visão completa, desenho 0.11.0, NÃO um produto**, em todo lugar onde os
+documentos vivos carregam a contagem. Manter "100% condicionado"
+argumentando que a tentativa não contou seria exatamente o
+re-etiquetamento que estes portões existem para recusar. O C8 fica
+fechado; nenhuma fatia além do C7 se move; a rolagem Signet do WP6 em
+2026-12-22 fica observação datada cuja falha reabre o A8. Quem ler a
+corrida corrigida de push a registra aqui, job a job, com contagens e
+pulos dos logs; verde fecha o C7 de novo naquele commit, e qualquer
+outra coisa deixa 36/37 de pé com o motivo nomeado.

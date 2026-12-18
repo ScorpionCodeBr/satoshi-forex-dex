@@ -101,7 +101,7 @@ can never look like a jump in progress. As recorded in
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** | **37/37 slices closed = 100%, conditional on green hosted CI** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** | **36/37 slices closed = 97.3%, C7 reopened** (DECISIONS 53 applied: the first hosted push run was unrunnable -- a workflow-file defect, zero jobs, 2026-12-18 -- so C7 reopened automatically; it closes again only on a green hosted push run, `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** | **40.8%** | Everything [ROADMAP.md](ROADMAP.md) promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic are in [README.md](README.md); a partial deliverable counts 0.5. |
 
 Do not inflate either number, and do not quote one without the other.
@@ -823,8 +823,10 @@ And the mandatory label, whenever v1.0 closes: **100% of the
 design/motor/simulations on the closed ruler, NOT a product —
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the author's new express decision.** A false 100% is
-prohibited. Today the count is 37/37 conditional on green hosted CI
-(DECISIONS 53), with the full vision at 40.8%.
+prohibited. Today the count is 36/37 = 97.3%, C7 reopened because the first
+hosted push run was unrunnable (DECISIONS 53 applied, 2026-12-18;
+it closes again only on a green hosted push run), with the full
+vision at 40.8%.
 
 ## 11. Reporting a defect, or contributing
 

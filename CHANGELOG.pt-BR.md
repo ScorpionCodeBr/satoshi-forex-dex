@@ -27,6 +27,16 @@ datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
 
+## Correção — 2026-12-18 (sem mudança de desenho; a versão fica 0.11.0)
+
+A primeira corrida hospedada de push foi inexequível (defeito de
+arquivo de workflow, zero jobs), então pelo próprio gatilho da
+DECISIONS 53 o C7 reabriu automaticamente: **36/37 = 97,3%, ao lado de
+40,8%, NÃO um produto**, até corrida hospedada de push verde. Workflows
+corrigidos sem mudança de cobertura ou timeout; registro em
+`GATES_C7_C8.pt-BR.md`, última seção. A entrada 0.11.0 abaixo fica como
+escrita no seu dia.
+
 ## 0.11.0 — 2026-12-18
 
 Bump menor: mudanças de desenho decididas DECISIONS 39-52, que a 0.10.0

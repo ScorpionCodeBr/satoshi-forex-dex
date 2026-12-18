@@ -180,8 +180,9 @@ for a head); superseded pull-request runs are.
 
 ### `.github/workflows/regtest.yml` -- push to main, on demand
 
-One job per rehearsal from section 1, sixteen in the matrix (fifteen
-on push; the fund rehearsal dispatch-only, section 1),
+One job per rehearsal from section 1, fifteen in the push matrix
+plus the fund rehearsal as its own dispatch-only job (section 1 and
+the 2026-12-18 correction in section 3),
 `fail-fast: false` so one failure cannot hide the other verdicts,
 180 minutes each, 350 for the fund. The node is Bitcoin Core 32.1, the reference
 version, downloaded from the project's official site and refused
@@ -254,6 +255,20 @@ prototype / 538 oracle / 113 root / 6 regtest-offline and 165 Rust
 3,071-bucket fund rehearsal was not re-run to completion after the
 H2-H4 shape changes -- a short regtest run confirmed them). No hosted
 run exists yet -- workflows in the tree are not green CI.
+
+Correction, 2026-12-18: the first hosted push (`d2e5d85`) was
+unrunnable in zero seconds, all three workflows, zero jobs -- a
+workflow-file defect, not a run. Two root causes, confirmed with
+`actionlint` 1.7.12: the `runner` context in a job-level `env`
+(`TMPDIR`, all three files) and the `matrix` context in a job-level
+`if` (the dispatch-only fund filter in `regtest.yml`); neither
+context exists where it was used. Fixed with no coverage or timeout
+change: `TMPDIR` set from a first step, the fund rehearsal as its own
+dispatch-only job at 350 minutes (skipped, visibly, on push) beside
+the fifteen-rehearsal matrix at 180. By DECISIONS 53's own words
+unrunnable reopens C7, so the count is 36/37 = 97.3% until a green
+hosted push run (`GATES_C7_C8.md`, last section). Hosted runtimes are
+still unmeasured; no green hosted run exists yet.
 
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
 every cohort-touching suite is slower than its C6 line and the debug

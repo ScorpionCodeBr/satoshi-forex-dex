@@ -108,12 +108,15 @@ jobs:
     name: Prototype suite (WP5 binary gate on)
     runs-on: ubuntu-latest
     timeout-minutes: 300
-    env:
-      # The WP5 round trips need a roomy TMPDIR (a 512 MB tmpfs filled
-      # and failed them locally, runbook section 6).
-      TMPDIR: ${{ runner.temp }}/sfd-tmp
     steps:
       - uses: actions/checkout@v4
+      # The runner context does not exist in a job-level env (that
+      # is exactly what made the first hosted push unrunnable,
+      # 2026-12-18); set the roomy TMPDIR from a step instead.
+      - name: Roomy TMPDIR
+        run: |
+          mkdir -p "$RUNNER_TEMP/sfd-tmp"
+          echo "TMPDIR=$RUNNER_TEMP/sfd-tmp" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}
@@ -149,10 +152,15 @@ jobs:
     name: Oracle suite
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    env:
-      TMPDIR: ${{ runner.temp }}/sfd-tmp
     steps:
       - uses: actions/checkout@v4
+      # The runner context does not exist in a job-level env (that
+      # is exactly what made the first hosted push unrunnable,
+      # 2026-12-18); set the roomy TMPDIR from a step instead.
+      - name: Roomy TMPDIR
+        run: |
+          mkdir -p "$RUNNER_TEMP/sfd-tmp"
+          echo "TMPDIR=$RUNNER_TEMP/sfd-tmp" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ env.PYTHON_VERSION }}

@@ -55,7 +55,7 @@ uma régua de laboratório fechada ao lado de uma visão muito maior.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **37/37 fatias fechadas = 100%, condicionado à CI hospedada verde** (DECISIONS 53: a primeira corrida hospedada de push tem de ser verde, ou o C7 reabre em 36/37) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **36/37 fatias fechadas = 97,3%, C7 reaberto** (DECISIONS 53 aplicada: a primeira corrida hospedada de push foi inexequível -- defeito de arquivo de workflow, zero jobs, 2026-12-18 -- então o C7 reabriu automaticamente; só fecha de novo com corrida hospedada de push verde, `GATES_C7_C8.pt-BR.md`) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -216,15 +216,18 @@ flowchart LR
   regtest e ensaios afetados verdes, clientes ocultos com notas
   7,0/7,8/7,0 antes das correções. O C8 fecha; o C7 fecha
   **condicionado à primeira corrida hospedada de push de
-  `ci.yml`/`regtest.yml` ser verde** — vermelha ou estourada no tempo
-  reabre em 36/37 automaticamente. Limites nomeados que ficam, nenhum
+  `ci.yml`/`regtest.yml` ser verde** — e esse primeiro push
+  (2026-12-18) foi inexequível, defeito de arquivo de workflow com
+  zero jobs rodados, então pelas próprias palavras da seção 53 o C7
+  reabriu automaticamente em 36/37; os workflows estão corrigidos, e
+  ele só fecha de novo com corrida hospedada de push verde. Limites nomeados que ficam, nenhum
   uma fatia: lotes de DKG/proponente de reserva, o protocolo de
   montagem do fundo em pedaços, a saída de taxa v2 do roll (rolagem e
   seguro mutuamente exclusivos no driver; os dois motores não podem
   rodar num cofre só), o penhasco do livro e o saque por ordem de
   chegada, `tx.rs`, o resíduo de nomes do formato assinado
-  (`GATES_C7_C8.pt-BR.md`). **37/37 = 100% condicionado à CI hospedada
-  verde, ao lado de 40,8%**, desenho, motor e simulações, NÃO um
+  (`GATES_C7_C8.pt-BR.md`). **36/37 = 97,3%, C7 reaberto até corrida
+  hospedada de push verde, ao lado de 40,8%**, desenho, motor e simulações, NÃO um
   produto.
 
 

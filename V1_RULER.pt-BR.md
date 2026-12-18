@@ -10,7 +10,7 @@ engine/economia, docs/portões.
 
 ## Duas réguas, sempre lado a lado
 
-- **v1.0 (este arquivo): 37/37 fatias fechadas = 100%, condicionado à CI hospedada verde (DECISIONS 53, 2026-12-18; corrida hospedada vermelha reabre o C7 em 36/37 = 97,3%).** Escopo: o desenho
+- **v1.0 (este arquivo): 36/37 fatias fechadas = 97,3%, C7 reaberto (DECISIONS 53 aplicada, 2026-12-18: a primeira corrida hospedada de push foi inexequível, defeito de arquivo de workflow com zero jobs rodados, o que a seção 53 nomeia como gatilho de reabertura ao lado de vermelha e timeout; o C7 só fecha de novo com corrida hospedada de push verde -- `GATES_C7_C8.pt-BR.md`, última seção).** Escopo: o desenho
   Tier-1 bilateral, não fungível, decidido na DECISIONS 23, para USD/EUR/BRL —
   desenho, motor e simulações alcançáveis só com nós e código: offline,
   regtest, Signet e emulação rotulada. Emulação conta, e diz que é emulação.

@@ -108,7 +108,7 @@ escopo da v1.0 nunca pareça um salto de progresso. Como registrado em
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** | **37/37 fatias fechadas = 100%, condicionado à CI hospedada verde** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** | **36/37 fatias fechadas = 97,3%, C7 reaberto** (DECISIONS 53 aplicada: a primeira corrida hospedada de push foi inexequível -- defeito de arquivo de workflow, zero jobs, 2026-12-18 -- então o C7 reabriu automaticamente; só fecha de novo com corrida hospedada de push verde, `GATES_C7_C8.pt-BR.md`) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** | **40,8%** | Tudo o que o [ROADMAP.md](ROADMAP.md) promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e aritmética estão no [README.pt-BR.md](README.pt-BR.md); entrega parcial conta 0,5. |
 
 Não infle nenhum dos dois números, e não cite um sem o outro. O
@@ -852,8 +852,10 @@ E o rótulo obrigatório, quando a v1.0 fechar: **100% do
 desenho/motor/simulações na régua fechada, NÃO um produto — adoção zero,
 sem liquidez viva, estabilidade/peg reais não provados, mainnet só numa
 nova decisão expressa do autor.** Um 100% falso é proibido. Hoje a
-contagem é 37/37 condicionado à CI hospedada verde (DECISIONS 53), com
-a visão completa em 40,8%.
+contagem é 36/37 = 97,3%, C7 reaberto porque a primeira corrida
+hospedada de push foi inexequível (DECISIONS 53 aplicada,
+2026-12-18; só fecha de novo com corrida hospedada de push verde),
+com a visão completa em 40,8%.
 
 ## 11. Reportar um defeito, ou contribuir
 

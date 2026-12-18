@@ -26,6 +26,15 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
 
+## Correction — 2026-12-18 (no design change; version stays 0.11.0)
+
+The first hosted push run was unrunnable (workflow-file defect, zero
+jobs), so by DECISIONS 53's own trigger C7 reopened automatically:
+**36/37 = 97.3%, beside 40.8%, NOT a product**, until a green hosted
+push run. Workflows corrected with no coverage or timeout change;
+record in `GATES_C7_C8.md`, last section. The 0.11.0 entry below stands
+as written on its day.
+
 ## 0.11.0 — 2026-12-18
 
 Minor bump: decided design changes DECISIONS 39-52, which 0.10.0 was
