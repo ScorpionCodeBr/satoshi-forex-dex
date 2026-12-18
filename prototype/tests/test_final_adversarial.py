@@ -1,8 +1,11 @@
 # C8 final adversarial (2026-12-18, head d79223f): reproduced
 # defects as expectedFailure regression tests (they turn into
 # failures of the suite the day the defect is fixed, which is the
-# point), plus the attacks that held. Full record:
+# point), plus the attacks that held. H1 and M4 were fixed the
+# same day (hard19, board/transport) and their tests below now
+# assert the fix; the fund defects stay expectedFailure. Record:
 # docs/final-adversarial-2026-12-18.md. Test keys only, offline.
+import copy
 import os
 import sys
 import tempfile
@@ -19,6 +22,7 @@ import fund_l1 as f  # noqa: E402
 import funding_curve  # noqa: E402
 import lifecycle as L  # noqa: E402
 from prototype.oracle import early_settlement as es  # noqa: E402
+from prototype.oracle import bulletin_board  # noqa: E402
 from prototype.oracle import early_transport as et, transport  # noqa: E402
 from prototype.oracle.bip340 import pubkey_from_secret  # noqa: E402
 
@@ -81,53 +85,114 @@ class GridHeld(unittest.TestCase):
 
 
 class BoardDefects(unittest.TestCase):
-    @unittest.expectedFailure
-    def test_one_rogue_operator_cannot_squat_the_event_slot(self):
-        # Operator 7 (not even a signer) publishes a fake reveal
-        # first; BoardFile.publish verifies nothing, the slot is
-        # write-once by event (not by author), and the honest
-        # reveal is refused forever.
-        board = et.BoardFile(ROSTER, os.path.join(
-            tempfile.mkdtemp(), "board.json"))
-        board.publish(7, "threshold",
-                      {"step": 20, "user_sats": 1, "hp_sats": 1},
-                      {"event_id": "v1", "step": 20,
-                       "secret": "11" * 32}, ID[7])
-        result = board.publish(
-            1, "threshold",
-            {"step": 20, "user_sats": 185_185, "hp_sats": 37_037},
-            {"event_id": "v1", "step": 20, "secret": "22" * 32}, ID[1])
-        self.assertEqual(result["status"], "published")
+    """H1/M4, fixed in hard19: these were the expectedFailure
+    reproductions, now asserting the repair with a real event
+    and a reveal that really attests."""
 
-    @unittest.expectedFailure
+    OUTCOME = {"step": 20, "user_sats": 185_185, "hp_sats": 37_037}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.event = es.EarlyThresholdEvent(
+            event_id="v1", vault_id_hex="11" * 32, currency="USD",
+            starts_at=MAT - 604_800, maturity=MAT, now=MAT - 700_000)
+        cls.signed = cls.event.sign_announcement([1, 2, 3, 4, 5, 6])
+        event = copy.deepcopy(cls.event)
+        shares = {i: event.attestation_share(
+            i, step=20, user_sats=185_185, hp_sats=37_037,
+            signer_ids=[1, 2, 3, 4, 5, 6]) for i in range(1, 7)}
+        cls.reveal = {"event_id": "v1", "step": 20,
+                      "secret": event.aggregate(
+                          shares, step=20, user_sats=185_185,
+                          hp_sats=37_037)}
+
+    def board(self):
+        return et.BoardFile(
+            ROSTER, os.path.join(tempfile.mkdtemp(), "board.json"),
+            announcements=[("threshold", self.signed)])
+
+    def test_one_rogue_operator_cannot_squat_the_event_slot(self):
+        # Operator 7, not even a signer, publishes a fake reveal
+        # first. It used to stand forever; now publish verifies
+        # against the pinned announcement and touches no slot,
+        # a rogue-minted event under the same id cannot re-pin
+        # the board, and the honest reveal still publishes.
+        board = self.board()
+        with self.assertRaises(et.EarlyTransportError):
+            board.publish(7, "threshold",
+                          {"step": 20, "user_sats": 1, "hp_sats": 1},
+                          {"event_id": "v1", "step": 20,
+                           "secret": "11" * 32}, ID[7])
+        self.assertEqual(board.snapshot()["entries"], [])
+        rogue = es.EarlyThresholdEvent(
+            event_id="v1", vault_id_hex="22" * 32, currency="USD",
+            starts_at=MAT - 604_800, maturity=MAT, now=MAT - 700_000)
+        with self.assertRaises(et.EarlyTransportError):
+            board.pin("threshold",
+                      rogue.sign_announcement([1, 2, 3, 4, 5, 6]))
+        result = board.publish(1, "threshold", self.OUTCOME,
+                               self.reveal, ID[1])
+        self.assertEqual(result["status"], "published")
+        self.assertEqual(board.reveals()["v1"]["reveal"], self.reveal)
+
+    def test_malformed_signed_entry_takes_no_event_down(self):
+        # H1's second half: one signed entry that is not the
+        # reveal shape made reveals() raise for all events,
+        # forever. Appended directly to the file here, past
+        # publish, it quarantines alone -- and so does a fake
+        # reveal in a squatted bare slot.
+        board = self.board()
+        board.publish(1, "threshold", self.OUTCOME, self.reveal,
+                      ID[1])
+        raw = bulletin_board.BulletinBoard.from_snapshot(
+            ROSTER, board.context, board.snapshot())
+        raw.post(7, "garbage", b"not json", ID[7])
+        raw.post(7, "v1", et._canonical(
+            {"v": 1, "path": "threshold", "outcome": self.OUTCOME,
+             "reveal": {"event_id": "v1", "step": 20,
+                        "secret": "11" * 32}}), ID[7])
+        et._atomic_write(board.path,
+                         et._canonical(raw.snapshot()) + b"\n")
+        self.assertEqual(board.reveals()["v1"]["reveal"], self.reveal)
+        quarantined = board.quarantined()
+        self.assertEqual([q["author"] for q in quarantined], [7, 7])
+        self.assertIn("not JSON", quarantined[0]["reason"])
+        self.assertIn("slot is not bound", quarantined[1]["reason"])
+
     def test_observation_after_maturity_refuses(self):
         op = et.EarlyOperator.__new__(et.EarlyOperator)
         op.path, op.proposer_id, op.roster = "threshold", 1, ROSTER
         op.refusals, op._observations, op._proposal = [], {}, None
+        op._candidates, op._evidence = [], []
         op._snap = {"burned": None}
-        op.announcement = {"event_id": "v1", "vault_id": "11" * 32,
-                           "leverage_class": "2x",
-                           "starts_at": MAT - 604_800, "maturity": MAT}
+        op.announcement = self.event.announcement
         op.event_id = "v1"
         op._clock = lambda: MAT + 30 * 86_400
-        with self.assertRaises(et.EarlyTransportError):
+        with self.assertRaises(et.EarlyTransportError) as caught:
             op._on_observation(3, {
                 "v": 1, "type": "observation", "event_id": "v1",
-                "outcome": {"step": 20, "user_sats": 1, "hp_sats": 1},
+                "outcome": self.OUTCOME,
                 "observed_at": MAT + 30 * 86_400})
+        self.assertIn("deadline", str(caught.exception))
+        # The window itself: one TWAP hour past maturity, no more.
+        self.assertEqual(
+            et.event_deadline("threshold", op.announcement),
+            MAT + 3_600)
 
     def test_poison_proposal_does_not_stand(self):
-        # FIXED here: proposer not in its own signer set used to
-        # stand and block the correct proposal. Residual, in
-        # the record: a poison proposal that includes the
-        # proposer still stands until restart.
+        # Proposer not in its own signer set: refused outright.
+        # The residual this record named -- a poison proposal
+        # including the proposer standing until restart, inbox and
+        # equivocation forgotten across it -- is fixed with
+        # persisted candidates and verified selection, evidenced
+        # end to end in test_early_transport.py
+        # (test_poison_proposal_and_evidence_survive_restart).
         op = et.EarlyOperator.__new__(et.EarlyOperator)
         op.path, op.proposer_id, op.roster = "threshold", 1, ROSTER
         op.refusals, op._observations, op._proposal = [], {}, None
+        op._candidates, op._evidence = [], []
         op._snap = {"burned": None}
-        op.announcement = {"event_id": "v1", "vault_id": "11" * 32,
-                           "leverage_class": "2x",
-                           "starts_at": MAT - 604_800, "maturity": MAT}
+        op.announcement = self.event.announcement
         op.event_id = "v1"
         with self.assertRaises(et.EarlyTransportError):
             op._on_proposal(1, {

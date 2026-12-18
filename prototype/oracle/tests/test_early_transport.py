@@ -11,6 +11,7 @@
 # here has its own state and board. The harness holding identity
 # secrets to sign rogue or peer envelopes is likewise test
 # machinery, labelled where it happens.
+import copy
 import json
 import os
 import signal
@@ -31,6 +32,10 @@ from prototype.oracle.bip340 import pubkey_from_secret
 ROOT = Path(__file__).resolve().parents[3]
 CREATED, STARTS, MATURITY = 1_700_000_000, 1_700_003_600, 1_700_604_800
 CHECKPOINT = es.checkpoints_for_vault(CREATED, MATURITY)[0]
+# Inside the event window. These scenarios used to run on the
+# real clock, years past their 2023 maturity -- which is how the
+# missing clock ceiling (final adversarial M4) went unnoticed.
+NOW = STARTS + 3_600
 SIGNERS = [1, 2, 3, 4, 5, 6]
 OUTCOME = {"step": 20, "user_sats": 185_185, "hp_sats": 37_037}
 OTHER = {"step": 19, "user_sats": 186_000, "hp_sats": 36_222}
@@ -109,7 +114,8 @@ class EarlyTransportTest(unittest.TestCase):
             identity_secret=IDENTITIES[oid], board=self.board,
             proposer_id=kw.pop("proposer_id", 1),
             observation=observation,
-            aggregate_grace_seconds=kw.pop("grace", 0), **kw)
+            aggregate_grace_seconds=kw.pop("grace", 0),
+            clock=kw.pop("clock", lambda: NOW), **kw)
         self.opened.append(op)
         return op
 
@@ -127,8 +133,23 @@ class EarlyTransportTest(unittest.TestCase):
             et.OBSERVATION_KIND, transport.BROADCAST,
             et._canonical({"v": 1, "type": "observation",
                            "event_id": "v-early-1", "outcome": outcome,
-                           "observed_at": observed_at
-                           or int(time.time())}))
+                           "observed_at": NOW if observed_at is None
+                           else observed_at}))
+
+    def valid_reveal(self, outcome=OUTCOME):
+        """A reveal that really attests, from a deep copy of the
+        harness event -- a threshold ignoring its burn, which is
+        exactly the rogue a second valid reveal requires."""
+        event = copy.deepcopy(self.event)
+        shares = {i: event.attestation_share(
+            i, step=outcome["step"], user_sats=outcome["user_sats"],
+            hp_sats=outcome["hp_sats"], signer_ids=SIGNERS)
+            for i in SIGNERS}
+        return {"event_id": "v-early-1", "step": outcome["step"],
+                "secret": event.aggregate(
+                    shares, step=outcome["step"],
+                    user_sats=outcome["user_sats"],
+                    hp_sats=outcome["hp_sats"])}
 
     def harness_proposal(self, sender, outcome=OUTCOME,
                          signer_ids=SIGNERS):
@@ -268,8 +289,16 @@ class EarlyTransportTest(unittest.TestCase):
         del proposer
 
     def test_board_write_once_conflict_and_tamper_refuse(self):
-        reveal = {"event_id": "v-early-1", "step": 20,
-                  "secret": "11" * 32}
+        self.board.pin("threshold", self.signed)
+        fake = {"event_id": "v-early-1", "step": 20,
+                "secret": "11" * 32}
+        with self.assertRaises(et.EarlyTransportError) as caught:
+            self.board.publish(7, "threshold", OUTCOME, fake,
+                               IDENTITIES[7])
+        self.assertIn("without touching any slot",
+                      str(caught.exception))
+        self.assertEqual(self.board.snapshot()["entries"], [])
+        reveal = self.valid_reveal()
         first = self.board.publish(1, "threshold", OUTCOME, reveal,
                                    IDENTITIES[1])
         self.assertEqual(first["status"], "published")
@@ -278,18 +307,100 @@ class EarlyTransportTest(unittest.TestCase):
         self.assertEqual(same["status"], "already_published")
         with self.assertRaises(et.EarlyTransportError) as caught:
             self.board.publish(2, "threshold", OTHER,
-                               dict(reveal, step=19), IDENTITIES[2])
+                               self.valid_reveal(OTHER), IDENTITIES[2])
         self.assertIn("DIFFERENT", str(caught.exception))
         path = Path(self.dir) / "board.json"
         path.write_text(path.read_text().replace('"author":1',
                                                  '"author":2'))
         with self.assertRaises(Exception):
-            self.board.reveals()
+            self.board.reveals()    # a broken chain, whole
+
+    def test_clock_ceiling_observation_and_burn(self):
+        # M4: past maturity plus one TWAP hour, nothing is observed
+        # and no new nonce burns, however complete the agreement.
+        deadline = et.event_deadline("threshold",
+                                     self.event.announcement)
+        self.assertEqual(deadline, MATURITY + 3_600)
+        self.assertEqual(et.event_deadline(
+            "checkpoint", {"checkpoint": CHECKPOINT}),
+            CHECKPOINT + es.CHECKPOINT_SECONDS)
+        late = self.open(3, clock=lambda: deadline + 1)
+        late.step()
+        self.assertEqual(late.outgoing(), [])
+        self.assertTrue(any("deadline" in r for r in late.refusals))
+        with self.assertRaises(et.EarlyTransportError) as caught:
+            late.receive(self.harness_observation(
+                self.harness_sender(4), observed_at=deadline + 1))
+        self.assertIn("after this event's deadline",
+                      str(caught.exception))
+        cell = [NOW]
+        op = self.open(2, clock=lambda: cell[0])
+        op.step()
+        senders = {i: self.harness_sender(i) for i in (1, 3, 4, 5, 6)}
+        for sender in senders.values():
+            op.receive(self.harness_observation(sender))
+        op.receive(self.harness_proposal(senders[1]))
+        cell[0] = deadline + 1      # agreement completed too late
+        op.step()
+        self.assertFalse(op.burned)
+        self.assertTrue(any("no new nonce burns" in r
+                            for r in op.refusals))
+
+    def test_poison_proposal_and_evidence_survive_restart(self):
+        # M4 residual: a poison proposal including the proposer
+        # used to stand until restart, and restart forgot the
+        # inbox, the proposals and the equivocation.
+        op = self.open(2)
+        op.step()
+        senders = {i: self.harness_sender(i) for i in (1, 3, 4, 5, 6)}
+        for sender in senders.values():
+            op.receive(self.harness_observation(sender))
+        op.receive(self.harness_proposal(
+            senders[1], OUTCOME, [1, 3, 4, 5, 6, 7]))  # 7 unseen
+        op.step()
+        self.assertFalse(op.burned)     # poison is never viable
+        with self.assertRaises(et.EarlyTransportError):
+            op.receive(self.harness_observation(senders[3], OTHER))
+        op.close()
+        self.opened.remove(op)
+        again = self.open(2)
+        status = again.status()
+        self.assertEqual(len(status["proposal_candidates"]), 1)
+        self.assertEqual(status["observations_seen"], [1, 2, 3, 4, 5, 6])
+        self.assertTrue(any(e["type"] == "observation"
+                            for e in status["equivocation_evidence"]))
+        # The inbox survived too: a fresh chain from operator 3
+        # equivocates against the persisted slot, by name.
+        with self.assertRaises(transport.EquivocationError):
+            again.receive(self.harness_observation(
+                self.harness_sender(3), OTHER))
+        self.assertTrue(again.status()["inbox_equivocations"])
+        # And the correct proposal, after the poison and the
+        # restart, still burns.
+        again.receive(self.harness_proposal(senders[1]))
+        again.step()
+        self.assertTrue(again.burned)
+        self.assertEqual(again.status()["proposal"]["signer_ids"],
+                         SIGNERS)
+        self.assertTrue(any(e["type"] == "proposal" for e in
+                            again.status()["equivocation_evidence"]))
+
+    def test_board_refusal_is_not_success(self):
+        op = self.open(2)           # pins the announcement
+        other = self.valid_reveal(OTHER)
+        self.board.publish(1, "threshold", OTHER, other, IDENTITIES[1])
+        self.assertEqual(op._publish_aggregated(OTHER, other),
+                         "already_on_board")
+        self.assertEqual(
+            op._publish_aggregated(OUTCOME, self.valid_reveal()),
+            "board_refused")
+        self.assertTrue(any("attested twice" in r
+                            for r in op.refusals))
 
     # -- real processes -------------------------------------------
 
     def write_config(self, oid, paths, ports, board_path, observation,
-                     directory, timeout=90):
+                     directory, timeout=90, now=NOW):
         config = {
             "state_path": paths[oid]["state_path"],
             "identity_secret_path": paths[oid]["identity_secret_path"],
@@ -301,6 +412,10 @@ class EarlyTransportTest(unittest.TestCase):
             "status_path": os.path.join(directory,
                                         f"status-{oid}.json"),
             "timeout_seconds": timeout, "poll_seconds": 0.05,
+            # The rehearsal's event sits in 2023; shift every
+            # operator into its window together (M4's deadline is
+            # real, and a process on the real clock now refuses).
+            "clock_offset_seconds": now - time.time(),
             "aggregate_grace_seconds": 3}
         path = os.path.join(directory, f"config-{oid}.json")
         Path(path).write_text(json.dumps(config))
@@ -410,6 +525,9 @@ class CheckpointProcessesTest(EarlyTransportTest):
     test_restart_keeps_the_burn_and_the_exact_envelopes = None
     test_board_write_once_conflict_and_tamper_refuse = None
     test_killed_process_refuses_a_second_reveal_after_restart = None
+    test_clock_ceiling_observation_and_burn = None
+    test_poison_proposal_and_evidence_survive_restart = None
+    test_board_refusal_is_not_success = None
 
     def test_six_processes_checkpoint_and_the_keeper_settles(self):
         from prototype import early_board_keeper as ebk
@@ -426,7 +544,7 @@ class CheckpointProcessesTest(EarlyTransportTest):
             for oid in SIGNERS:         # operator 7 is down
                 config_path, _ = self.write_config(
                     oid, paths, ports, board_path, {"bucket": bucket},
-                    directory, timeout=180)
+                    directory, timeout=180, now=CHECKPOINT + 600)
                 procs[oid] = self.spawn(config_path)
             self.assertEqual(len({p.pid for p in procs.values()}), 6)
             for oid, proc in procs.items():
@@ -438,7 +556,9 @@ class CheckpointProcessesTest(EarlyTransportTest):
             for proc in procs.values():
                 if proc.poll() is None:
                     proc.kill()
-        board = et.BoardFile(ROSTER, board_path)
+        board = et.BoardFile(
+            ROSTER, board_path,
+            announcements=[("checkpoint", self.checkpoint_signed)])
         reveals = board.reveals()
         self.assertEqual(sorted(reveals),
                          [self.checkpoint.announcement["event_id"]])

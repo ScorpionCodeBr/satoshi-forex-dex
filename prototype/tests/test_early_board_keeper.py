@@ -78,7 +78,8 @@ class EarlyBoardKeeperTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="early-board-keeper-")
         self.board = et.BoardFile(
-            ROSTER, os.path.join(self.dir, "board.json"))
+            ROSTER, os.path.join(self.dir, "board.json"),
+            announcements=[("threshold", self.signed)])
 
     def poller(self, actions=None, cpfp=None, **kw):
         actions = actions or Actions()
@@ -124,16 +125,21 @@ class EarlyBoardKeeperTest(unittest.TestCase):
         self.assertEqual(poller.poll_once(now=STARTS + 120), [])
         self.assertEqual(len(actions.calls), 1)
 
-    def test_signed_but_forged_reveal_refused_once(self):
-        # An operator identity signed the board entry; the secret
-        # still attests nothing, and the keeper says so.
+    def test_signed_but_forged_reveal_refused_without_a_slot(self):
+        # An operator identity signs it; the secret attests
+        # nothing, so the board refuses it against the pinned
+        # announcement and burns no slot (H1) -- the honest reveal
+        # that follows still settles, where the squatted slot used
+        # to kill the event forever.
         poller, actions, _ = self.poller()
-        self.publish(secret="22" * 32)
-        records = poller.poll_once(now=STARTS + 60)
+        with self.assertRaises(et.EarlyTransportError):
+            self.publish(secret="aa" * 32)
+        self.assertEqual(poller.poll_once(now=STARTS + 60), [])
+        self.publish()
+        records = poller.poll_once(now=STARTS + 120)
         self.assertEqual([r["action"] for r in records],
-                         ["reveal_refused"])
-        self.assertEqual(actions.calls, [])
-        self.assertEqual(poller.poll_once(now=STARTS + 120), [])
+                         ["early_settlement"])
+        self.assertEqual(len(actions.calls), 1)
 
     def test_stuck_settlement_bumped_inside_the_cap(self):
         poller, actions, _ = self.poller(cpfp=self.cpfp())

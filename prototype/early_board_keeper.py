@@ -8,13 +8,16 @@
 # - Polling the authenticated board (oracle/early_transport.py's
 #   BoardFile over bulletin_board.py's signed, hash-chained,
 #   write-once slots). Every poll re-verifies the whole chain
-#   against the pinned roster before a reveal is offered to the
-#   keeper, and the keeper then verifies the reveal itself
-#   against the pinned announcement -- a signed board entry is
-#   evidence of who posted, never proof the secret attests. A
-#   reveal that refuses is recorded once, by name, and never
-#   offered again: the slot is write-once, so retrying it could
-#   only spam the journal. A reveal seen before its locktime
+#   against the pinned roster, and the board offers only reveals
+#   verified against announcements pinned on it -- watch() pins
+#   what this poller watches, from the same material the keeper
+#   registered -- so a fake, malformed or unpinned signed entry
+#   is quarantined on the board, per entry, and neither squats
+#   an event nor kills the read (final adversarial H1). The
+#   keeper still verifies the reveal against its registered rows
+#   before broadcasting: two verifications, neither trusting the
+#   other. A reveal the keeper refuses is recorded once, by
+#   name, and never offered again. A reveal seen before its locktime
 #   waits until the locktime the keeper itself named, then is
 #   offered again. A board that cannot be read alerts through
 #   the caller's callback after a stated silence, because the
@@ -96,9 +99,18 @@ class BoardPoller:
         self._board_ok_at = None
         self._alerted = False
 
-    def watch(self, vault_id, path, event_ids, *, cpfp=None):
+    def watch(self, vault_id, path, event_ids, *, cpfp=None,
+              announcements=()):
+        """announcements: the signed (or registered bare)
+        announcements of the watched events, pinned on the board
+        so it can verify reveals at all. An event watched without
+        its announcement pinned -- here or at board construction
+        -- simply never reads as a reveal; the board quarantines
+        it by name instead of trusting its publisher."""
         if path not in ("checkpoint", "threshold"):
             raise EarlyBoardKeeperError(f"unknown path {path!r}")
+        for announcement in announcements:
+            self.board.pin(path, announcement)
         for event_id in event_ids:
             watchers = self._watch.setdefault(event_id, [])
             if any(v == vault_id for v, _ in watchers):
