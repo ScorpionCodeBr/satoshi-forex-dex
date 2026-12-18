@@ -1670,10 +1670,13 @@ def _roll_plan_record(record, roll_fee_sats):
     hp_in = payout["hp_sats"] - cet_fee
     required = (2 * reopened_collateral + roll_fee_sats
                 - user_in - hp_in)
-    trigger = (payout["price_bps"] <= 10_000
-               - lifecycle.ROLL_TRIGGER_BPS
-               or payout["price_bps"] >= 10_000
-               + lifecycle.ROLL_TRIGGER_BPS)
+    # The trigger by STEP SET, never the bps label
+    # (docs/early-v2-edge-council.md): on grid v2 a close at
+    # exactly 0.7x P0 settles step 73, labelled 7,006 bps, and a
+    # label test would call that settled trigger vault unrollable
+    # until maturity. This driver is 2x only, judged above.
+    trigger = lifecycle.is_trigger_step(
+        payout["step"], "2x", _record_grid_version(record))
     return {
         "currency": record.get("currency"),
         "settled_vault_id": record.get("vault_id"),

@@ -10,7 +10,9 @@
 //! differences: its locktime is when its event can first settle
 //! (the per-vault first-passage event's `starts_at`, or a cohort
 //! checkpoint), and its adaptor point belongs to a stress-tier
-//! early event whose outcome set contains no in-band price. Once
+//! early event whose outcome set contains no step a trigger
+//! price cannot name (the one v2 edge priced 6.02 bp of P0 inside
+//! the line is counted in `docs/early-v2-edge-council.md`). Once
 //! the public attestation exists, either party alone, or any
 //! keeper holding the pre-signed set, completes it here: no
 //! counterparty signature exists in this path, which is the
@@ -62,7 +64,7 @@ use crate::adaptor::{
     adapt_cet_signature_bytes, outcome_challenge, verify_cet_adaptor_point, verify_cet_signature,
 };
 use crate::cet::{cet_payout, CetPayout, GRID_COUNT, TAIL_ABOVE_CAP_STEP, TAIL_BELOW_FLOOR_STEP};
-use crate::terms::{LeverageClass, VaultTerms};
+use crate::terms::{GridVersion, LeverageClass, VaultTerms};
 use crate::tx::{
     cet_effective_fee_sats, cet_sighash, cet_tx_with_locktime, check_funding_txout_is_vaults,
     check_oracle_announcement_keys, sign_cet_tx_adaptor_point_with_locktime, terms_party_keys,
@@ -74,15 +76,48 @@ use crate::tx::{
 /// maturity CET message, so no reveal crosses events.
 pub const EARLY_MESSAGE_DOMAIN: &[u8] = b"sfd-early-settlement-v1\x00";
 
-/// Trigger steps of one class: grid steps at or past +-30%, then the
-/// tails. 2x bps `5,000 + 50i` gives `i <= 40` / `i >= 160`; 1.5x
-/// step `i` at `(60 + i) / 180` of P0 gives `i <= 66` / `i >= 174`.
-/// 184 outcomes at 2x, 196 at 1.5x, never an in-band step.
-pub fn early_trigger_steps(class: LeverageClass) -> Vec<u32> {
-    let (down, up) = match class {
-        LeverageClass::TwoX => (40, 160),
-        LeverageClass::OnePointFiveX => (66, 174),
-    };
+/// Trigger edges of one class and grid version: (last down step,
+/// first up step). The +-30% trigger is a property of the OBSERVED
+/// price, never of a step's representative, so the zone is the
+/// selector's image of the trigger prices -- every step some
+/// trigger price names, no step none does
+/// (`docs/early-v2-edge-council.md`; the same table in Python
+/// `lifecycle.TRIGGER_STEP_EDGES` and `early_settlement.py`,
+/// pinned by parity tests). v1 representatives sit exactly on
+/// both lines (2x 40/160, 1.5x 66/174). v2 is 73/207 and 124/228,
+/// and exactly one edge of the four carries a representative
+/// inside the line: 2x step 73 at 700,602 ppm, 6.02 bp of P0 in
+/// band, because 0.7x P0 itself selects it. Excluding it would
+/// leave trigger prices in (698,987, 700,000] ppm unnameable or
+/// clamped to a +37.7 bp-of-face split past the declared 23.2 bp
+/// tolerance; including it keeps one split a price, early and at
+/// maturity, and a reveal with no close at or past the line stays
+/// provably false against the signed rounds.
+pub fn early_trigger_edges(class: LeverageClass, grid: GridVersion) -> (u32, u32) {
+    match (class, grid) {
+        (LeverageClass::TwoX, GridVersion::V1Linear) => (40, 160),
+        (LeverageClass::OnePointFiveX, GridVersion::V1Linear) => (66, 174),
+        (LeverageClass::TwoX, GridVersion::V2Geometric) => (73, 207),
+        (LeverageClass::OnePointFiveX, GridVersion::V2Geometric) => (124, 228),
+    }
+}
+
+/// True iff some +-30% trigger price selects this GRID step. Tails
+/// are not trigger steps here: a tail carries no price to roll at,
+/// and its callers refuse it by name first. Row-only consumers
+/// (the roll builders) judge the trigger by this set, never by
+/// the bps label, so v2 step 73 is not settled-early-but-unrollable.
+pub fn is_trigger_step(class: LeverageClass, grid: GridVersion, step: u32) -> bool {
+    let (down, up) = early_trigger_edges(class, grid);
+    step < GRID_COUNT as u32 && (step <= down || step >= up)
+}
+
+/// The early event's outcome set: the trigger grid steps, then the
+/// tails. 184/196 outcomes on v1 (2x/1.5x), 170/200 on v2 -- the
+/// geometric grid spends more steps near the peg, so the 2x early
+/// set shrinks by 14 CETs and the 1.5x set grows by 4.
+pub fn early_trigger_steps(class: LeverageClass, grid: GridVersion) -> Vec<u32> {
+    let (down, up) = early_trigger_edges(class, grid);
     (0..=down)
         .chain(up..GRID_COUNT as u32)
         .chain([TAIL_BELOW_FLOOR_STEP, TAIL_ABOVE_CAP_STEP])
@@ -159,31 +194,16 @@ pub fn early_threshold_outcomes(
     terms
         .validate()
         .map_err(|e| TxError::InvalidKeys(e.to_string()))?;
-    if terms.grid_version != crate::terms::GridVersion::V1Linear {
-        // Fail closed (DECISIONS.md section 39 wiring): the trigger
-        // edges below are v1 step indices. On the geometric v2 grid
-        // step 160 sits near 1.05x P0, so reusing them would hand
-        // the early event in-band outcomes -- exactly the collusion
-        // power the trigger zone exists to deny. v2 early settlement
-        // needs its own versioned announcement and edges, and the
-        // edges are not the pinned ppm alone: at exactly 0.7x P0
-        // the 2x v2 exact-midpoint selector names step 73 (700,602
-        // ppm, past the trigger line), so an edge at the last
-        // at-or-below step 72 would refuse an attainable price and
-        // an edge at 73 hands the event one in-band-priced outcome
-        // -- a council choice, not an arithmetic one. Until that slice
-        // lands, no v2 early plan is built or pre-signed here.
-        return Err(TxError::InvalidTransaction(
-            "grid v2 vault: early settlement is not wired for the \
-             geometric grid (its trigger edges are v1 step indices); \
-             refusing rather than announcing in-band outcomes"
-                .to_string(),
-        ));
-    }
+    // Both grids build here (docs/early-v2-edge-council.md): the
+    // edges are the selector's image of the trigger prices per
+    // version, the rows are cet_payout's own, and the vault id in
+    // every message already binds the version, so no v2 plan can
+    // be read as v1 and no in-band step a trigger price cannot
+    // name can be smuggled in by a caller.
     check_oracle_announcement_keys(oracle_pk, nonce_pk)?;
     let locktime = check_locktime(terms, starts_at, "early starts_at")?;
     let mut outcomes = Vec::new();
-    for step in early_trigger_steps(terms.leverage_class) {
+    for step in early_trigger_steps(terms.leverage_class, terms.grid_version) {
         let payout = cet_payout(terms, step).expect("trigger step has a row");
         let e = outcome_challenge(
             oracle_pk,
@@ -548,16 +568,141 @@ mod tests {
 
     #[test]
     fn trigger_sets_are_exact_and_never_in_band() {
-        let two = early_trigger_steps(LeverageClass::TwoX);
+        let two = early_trigger_steps(LeverageClass::TwoX, GridVersion::V1Linear);
         assert_eq!(two.len(), 184);
         assert!(two.contains(&40) && two.contains(&160));
         assert!(!two.contains(&41) && !two.contains(&159) && !two.contains(&100));
-        let one = early_trigger_steps(LeverageClass::OnePointFiveX);
+        let one = early_trigger_steps(LeverageClass::OnePointFiveX, GridVersion::V1Linear);
         assert_eq!(one.len(), 196);
         assert!(one.contains(&66) && one.contains(&174));
         assert!(!one.contains(&67) && !one.contains(&173));
         for steps in [&two, &one] {
             assert!(steps.contains(&301) && steps.contains(&302));
+        }
+    }
+
+    fn v2(terms: &VaultTerms) -> VaultTerms {
+        VaultTerms::new_with_class_and_grid(
+            terms.user_pubkey,
+            terms.hp_pubkey,
+            terms.currency,
+            terms.p0_cents,
+            terms.mint_cents,
+            terms.created_at,
+            terms.leverage_class,
+            GridVersion::V2Geometric,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn grid_v2_trigger_zone_is_the_selector_image() {
+        // docs/early-v2-edge-council.md, the Python vectors of
+        // prototype/tests/test_early_v2.py: 170/200 outcomes, the
+        // extreme trigger cents name the edge steps, and the one
+        // representative inside a line is 2x step 73.
+        let two = early_trigger_steps(LeverageClass::TwoX, GridVersion::V2Geometric);
+        let one = early_trigger_steps(LeverageClass::OnePointFiveX, GridVersion::V2Geometric);
+        assert_eq!((two.len(), one.len()), (170, 200));
+        assert!(two.contains(&73) && two.contains(&207));
+        assert!(!two.contains(&74) && !two.contains(&206));
+        assert!(one.contains(&124) && one.contains(&228));
+        assert!(!one.contains(&125) && !one.contains(&227));
+        for (terms, down, up) in [
+            (v2(&satusd_prototype()), 73, 207),
+            (v2(&satusd_1_5x_prototype()), 124, 228),
+        ] {
+            let at = |cents| crate::cet::cet_for_price(&terms, cents).unwrap().step;
+            assert_eq!(at(6_300_000), down, "exactly 0.7x P0");
+            assert_eq!(at(11_700_000), up, "exactly 1.3x P0");
+            assert!(is_trigger_step(
+                terms.leverage_class,
+                terms.grid_version,
+                down
+            ));
+            assert!(!is_trigger_step(
+                terms.leverage_class,
+                terms.grid_version,
+                down + 1
+            ));
+            assert!(!is_trigger_step(
+                terms.leverage_class,
+                terms.grid_version,
+                301
+            ));
+        }
+        let row = cet_payout(&v2(&satusd_prototype()), 73).unwrap();
+        assert_eq!(
+            (row.price_cents, row.price_bps, row.user_sats, row.hp_sats),
+            (6_305_418, 7_006, 158_594, 63_628)
+        );
+    }
+
+    #[test]
+    fn grid_v2_plan_presigns_conserves_and_completes_both_classes() {
+        for (terms, edge, count) in [
+            (v2(&satusd_prototype()), 73u64, 170),
+            (v2(&satusd_1_5x_prototype()), 124, 200),
+        ] {
+            let starts = terms.created_at + 3_600;
+            let outcomes =
+                early_threshold_outcomes(&terms, &pk(&even_y(3)), &pk(&even_y(4)), starts).unwrap();
+            assert_eq!(outcomes.len(), count);
+            // Every row is the maturity row of its step, conserving:
+            // one split a price, never an early-only row.
+            for outcome in &outcomes {
+                assert_eq!(
+                    outcome.payout,
+                    cet_payout(&terms, outcome.id as u32).unwrap()
+                );
+                assert_eq!(
+                    outcome.payout.user_sats + outcome.payout.hp_sats,
+                    terms.total_sats()
+                );
+            }
+            let (outpoint, txout) = funding(&terms);
+            let presigned = presign_early_cets(
+                &secret(1),
+                &secret(2),
+                &terms,
+                &outcomes,
+                outpoint,
+                &txout,
+                200,
+                [9; 32],
+                [10; 32],
+            )
+            .unwrap();
+            verify_presigned_early_cets(&presigned, &terms, &outcomes, outpoint, &txout, 200)
+                .unwrap();
+            for cet in &presigned {
+                let outs: u64 = cet.tx.output.iter().map(|o| o.value.to_sat()).sum();
+                assert_eq!(outs + cet.fee_sats, terms.total_sats());
+            }
+            for id in [edge, 301, 302] {
+                let cet = presigned.iter().find(|c| c.outcome.id == id).unwrap();
+                assert!(complete_early_cet(
+                    cet,
+                    &terms,
+                    outpoint,
+                    &txout,
+                    200,
+                    &reveal(&terms, &cet.outcome, starts),
+                )
+                .is_ok());
+            }
+            // The edge reveal completes no neighbour.
+            let cet = presigned.iter().find(|c| c.outcome.id == edge).unwrap();
+            let neighbour = presigned.iter().find(|c| c.outcome.id == edge - 1).unwrap();
+            assert!(complete_early_cet(
+                neighbour,
+                &terms,
+                outpoint,
+                &txout,
+                200,
+                &reveal(&terms, &cet.outcome, starts),
+            )
+            .is_err());
         }
     }
 

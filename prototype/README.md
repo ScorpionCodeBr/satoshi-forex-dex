@@ -243,9 +243,12 @@ close a percentage):
 - Grid v2 (DECISIONS 39) is wired and versioned: legacy linear v1
   worst 50.4/83.0 bp, constant-ratio v2 worst 23.2/30.0 bp, both
   swept every US$ 1 on the wired code; the deviation stays bilateral,
-  the deductible gap-only. Still open in this slice: v2 early
-  settlement (refuses by name; its trigger edges need a council
-  choice) and a v2 regtest settlement.
+  the deductible gap-only. V2 early settlement is wired on the
+  price-zone edge (docs/early-v2-edge-council.md: the outcome set
+  is the selector's image of the trigger prices, one outcome
+  priced 6.02 bp of P0 inside the line, declared), and both v2
+  settlements are regtest-spent 12/12 (early step 73 at the line,
+  1.5x maturity step 1 near the floor).
 - Router quote v2 admits 302 flat at the cap and refuses 301 by name
   (DECISIONS 42); a routed gap settlement plus draw is not built. WP5
   tail pre-checks, the 301 fee rule and the 86,400 s refund floor closed

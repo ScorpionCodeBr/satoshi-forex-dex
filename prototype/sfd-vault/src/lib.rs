@@ -43,8 +43,9 @@ pub use cohort_tx::{
     COHORT_MIN_LEAD_DAYS,
 };
 pub use early_settle::{
-    complete_early_cet, early_outcome_message, early_threshold_outcomes, early_trigger_steps,
-    presign_early_cets, verify_presigned_early_cets, EarlyOutcome, PresignedEarlyCet,
+    complete_early_cet, early_outcome_message, early_threshold_outcomes, early_trigger_edges,
+    early_trigger_steps, is_trigger_step, presign_early_cets, verify_presigned_early_cets,
+    EarlyOutcome, PresignedEarlyCet,
 };
 pub use early_wire::{
     aggregate_early_signatures, begin_early_signing, decode_early_partial_signatures,

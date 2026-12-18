@@ -133,3 +133,13 @@ trigger shifts fail-closed by about 10 bp of price at that edge;
 proof); the spec/DECISIONS status stitch and gate re-verification
 are the integrator's, so C8 remainder 4 is wired, not self-closed
 here. Design, motor and simulations — not a product.
+
+Dated addendum (2026-12-17, cycle 3): the council choice above was
+made and spent — `docs/early-v2-edge-council.md`. The trigger is a
+property of the observed price, so the v2 early outcome set is the
+selector's image of the trigger prices (73/207, 124/228; step 73
+priced 6.02 bp of P0 inside the line, declared), the roll builders
+judge the same step set instead of the bps label, and both v2
+settlements confirmed in regtest 12/12 (early step 73, 1.5x
+maturity step 1 near the floor). The paragraph above stands as the
+record of what was open when it was written.

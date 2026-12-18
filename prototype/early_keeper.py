@@ -163,7 +163,9 @@ class EarlyKeeper:
         if failures:
             raise EarlyKeeperError(f"announcement refused: {failures}")
         ann = signed_announcement["announcement"]
-        steps = es.trigger_steps(ann["leverage_class"])
+        steps = es.trigger_steps(
+            ann["leverage_class"],
+            es.announcement_grid_version(ann))
         if sorted(r.get("step") for r in rows) != sorted(steps):
             raise EarlyKeeperError(
                 "rows are not exactly the trigger set of the class "

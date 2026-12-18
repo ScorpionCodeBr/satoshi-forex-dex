@@ -118,12 +118,13 @@
 #
 # Test only. No mainnet keys, no real funds, no live oracle.
 
+import bisect
 import hashlib
 import json
 import time
 
 from . import cohort_attestation as cohort
-from . import frost
+from . import frost, grid_v2
 from . import threshold_dlc as td
 from .bip340 import _N, _tagged_hash, schnorr_verify
 
@@ -140,13 +141,33 @@ EARLY_MESSAGE_DOMAIN = b"sfd-early-settlement-v1\x00"
 DIGIT_MESSAGE_DOMAIN = b"sfd-cohort-early-digit-v1\x00"
 SIGNING_DOMAIN = b"sfd-early-settlement-announcement/v0\n"
 
-# Trigger steps of the per-vault grid, exact per class. 2x: bps
-# 5,000 + 50i, so <= 7,000 is i <= 40 and >= 13,000 is i >= 160.
-# 1.5x: step i sits at (60 + i) / 180 of P0, so <= 0.7 is i <= 66
-# and >= 1.3 is i >= 174 (the trigger steps cet.rs names). The
-# tails are in: a gap through the floor between hourly closes is
-# the case early settlement exists for.
-_TRIGGER_EDGES = {"2x": (40, 160), "1.5x": (66, 174)}
+# Trigger steps of the per-vault grid, exact per class and grid
+# version (docs/early-v2-edge-council.md). The +-30% trigger is
+# a property of the OBSERVED hourly price, never of a step's
+# representative, so the outcome set is the selector's image of
+# the trigger prices: every step some trigger price names, no
+# step none does. v1: 2x bps 5,000 + 50i gives i <= 40 / i >= 160
+# and 1.5x (60 + i) / 180 of P0 gives i <= 66 / i >= 174, the
+# representatives exactly on both lines, so the price and
+# representative readings agree. v2 (pinned ppm, exact
+# midpoints): 2x 73/207, 1.5x 124/228. Exactly one edge of the
+# four carries a representative inside the line -- 2x step 73 at
+# 700,602 ppm, 6.02 bp of P0 in band, because 0.7x P0 itself
+# selects it; the council record counts the hole, the clamp and
+# the shifted trigger that excluding it would cost. Declared
+# tolerance: that one outcome is priced 6.02 bp of P0 inside
+# the line and is attestable honestly only on a close at or
+# past it, so a reveal with no such close is provably false
+# against the signed rounds, exactly as any trigger reveal is.
+# The tails are in, both versions: a gap through the floor
+# between hourly closes is the case early settlement exists
+# for. lifecycle.TRIGGER_STEP_EDGES carries the same table for
+# the row-only roll builders; a parity test pins them.
+_TRIGGER_EDGES = {
+    ("2x", 1): (40, 160), ("1.5x", 1): (66, 174),
+    ("2x", 2): (73, 207), ("1.5x", 2): (124, 228),
+}
+_LEVERAGE_CLASSES = ("2x", "1.5x")
 
 EARLY_ANNOUNCEMENT_FIELDS = {
     "version", "kind", "tier", "threshold", "participants",
@@ -154,6 +175,14 @@ EARLY_ANNOUNCEMENT_FIELDS = {
     "starts_at", "maturity", "announced_at", "oracle_pubkey",
     "nonce_pubkey", "trigger_bps", "evaluation",
 }
+# A grid v2 early announcement adds exactly one field, "grid":
+# the same signed descriptor the maturity tiers carry (version
+# plus the pinned table hash, threshold_dlc.GRIDS_V2), exact-dict
+# matched. Absence is the legacy v1 event, byte for byte as it
+# was signed before v2 existed; a "grid" naming v1, the other
+# class, a swapped table or a hybrid is refused, never
+# reinterpreted. The vault id already binds the version (0x02
+# tag byte), so the outcome message needs no new domain.
 CHECKPOINT_ANNOUNCEMENT_FIELDS = {
     "version", "kind", "tier", "threshold", "participants",
     "event_id", "currency", "checkpoint", "announced_at",
@@ -170,19 +199,35 @@ def _int(name, value, minimum=None):
     return value
 
 
-def trigger_steps(leverage_class="2x"):
-    """The early event's outcome set: grid steps at or past the
-    +-30% trigger, then tails 301/302. Never an in-band step."""
-    if leverage_class not in _TRIGGER_EDGES:
+def _require_grid(grid_version):
+    try:
+        return grid_v2.require_grid_version(grid_version)
+    except ValueError as exc:
+        raise EarlySettlementError(str(exc)) from exc
+
+
+def trigger_steps(leverage_class="2x", grid_version=1):
+    """The early event's outcome set: the grid steps some +-30%
+    trigger price selects, then tails 301/302. Never a step no
+    trigger price can name (v2 2x step 73 is in, priced 6.02 bp
+    of P0 inside the line; see _TRIGGER_EDGES)."""
+    if leverage_class not in _LEVERAGE_CLASSES:
         raise EarlySettlementError(
             f"unknown leverage class {leverage_class!r}")
-    down, up = _TRIGGER_EDGES[leverage_class]
+    down, up = _TRIGGER_EDGES[(leverage_class,
+                               _require_grid(grid_version))]
     return (list(range(down + 1)) + list(range(up, td.GRID_STEPS))
             + [td.TAIL_BELOW_FLOOR_STEP, td.TAIL_ABOVE_CAP_STEP])
 
 
-def _step_price_cents(p0_cents, step, leverage_class):
-    """Mirror of cet.rs cet_payout grid prices (tails excluded)."""
+def _step_price_cents(p0_cents, step, leverage_class, grid_version=1):
+    """Mirror of cet.rs cet_payout grid prices (tails excluded).
+    v2 interior rows are round_half_up(P0 * ppm / 1e6) from the
+    pinned table; the endpoints are the v1 boundary cents
+    exactly, so the tails continue the same edges."""
+    if grid_version == 2 and step not in (0, td.GRID_STEPS - 1):
+        ppm = grid_v2.GRID_V2_PPM[leverage_class][step]
+        return (p0_cents * ppm + 500_000) // 1_000_000
     if leverage_class == "2x":
         bps = td.RANGE_MIN_BPS + step * td.GRID_STEP_BPS
         return (p0_cents * bps + 5_000) // 10_000
@@ -190,7 +235,8 @@ def _step_price_cents(p0_cents, step, leverage_class):
     return (2 * n + d) // (2 * d)
 
 
-def early_step_for_price(p0_cents, price_cents, leverage_class="2x"):
+def early_step_for_price(p0_cents, price_cents, leverage_class="2x",
+                         grid_version=1):
     """The early outcome an hourly TWAP close attests, or None
     inside the trigger band (nothing is attested, the nonce stays
     unburned). Mirrors cet.rs cet_for_price exactly -- strict
@@ -199,27 +245,45 @@ def early_step_for_price(p0_cents, price_cents, leverage_class="2x"):
     a rounding edge can never invent an in-band early CET."""
     _int("p0_cents", p0_cents, 1)
     _int("price_cents", price_cents, 1)
-    if leverage_class not in _TRIGGER_EDGES:
+    if leverage_class not in _LEVERAGE_CLASSES:
         raise EarlySettlementError(
             f"unknown leverage class {leverage_class!r}")
+    _require_grid(grid_version)
     if not (price_cents * 10_000 <= p0_cents * (10_000 - TRIGGER_BPS)
             or price_cents * 10_000
             >= p0_cents * (10_000 + TRIGGER_BPS)):
         return None
-    floor = _step_price_cents(p0_cents, 0, leverage_class)
-    cap = _step_price_cents(p0_cents, td.GRID_STEPS - 1, leverage_class)
+    floor = _step_price_cents(p0_cents, 0, leverage_class, grid_version)
+    cap = _step_price_cents(p0_cents, td.GRID_STEPS - 1,
+                            leverage_class, grid_version)
     if price_cents < floor:
         return td.TAIL_BELOW_FLOOR_STEP
     if price_cents > cap:
         return td.TAIL_ABOVE_CAP_STEP
-    if leverage_class == "2x":
+    if grid_version == 2:
+        # Exact midpoints of the pinned table's cents, the
+        # lifecycle/cet.rs selector: the step is the count of
+        # consecutive-price sums strictly below 2 * price, so a
+        # price exactly on a midpoint takes the lower step. The
+        # same CET the maturity tiers would name for this price
+        # -- one split a price, never an early-only row.
+        prices = [_step_price_cents(p0_cents, i, leverage_class, 2)
+                  for i in range(td.GRID_STEPS)]
+        step = bisect.bisect_left(
+            [a + b for a, b in zip(prices, prices[1:])],
+            2 * price_cents)
+    elif leverage_class == "2x":
         bps = (price_cents * 10_000 + p0_cents // 2) // p0_cents
         step = ((bps - td.RANGE_MIN_BPS) + td.GRID_STEP_BPS // 2) \
             // td.GRID_STEP_BPS
     else:
         n, d = price_cents * 180, p0_cents
         step = min(max((2 * n + d) // (2 * d) - 60, 0), td.GRID_STEPS - 1)
-    if step not in trigger_steps(leverage_class):
+    if step not in trigger_steps(leverage_class, grid_version):
+        # Unreachable on either grid at any P0 past 100 cents
+        # (the v2 edges are the selector's own image, swept in
+        # the council test); a P0 so small the cent rounding
+        # collapses steps fails closed here, never invents a CET.
         raise EarlySettlementError(
             f"price {price_cents} is past the trigger but rounds to "
             f"in-band step {step}; refusing to name an outcome the "
@@ -250,7 +314,8 @@ def first_passage(announcement, p0_cents, observations):
                 < announcement["maturity"]:
             continue
         step = early_step_for_price(
-            p0_cents, price, announcement["leverage_class"])
+            p0_cents, price, announcement["leverage_class"],
+            announcement_grid_version(announcement))
         if step is not None:
             return {"observed_at": observed_at, "price_cents": price,
                     "step": step}
@@ -262,7 +327,9 @@ def early_message(announcement, step, user_sats, hp_sats):
     price label, both payout rows, and the window -- so a reveal
     can never be replayed as a maturity outcome (different
     domain), another vault, another split, or a re-timed event."""
-    if step not in trigger_steps(announcement["leverage_class"]):
+    grid_version = announcement_grid_version(announcement)
+    if step not in trigger_steps(announcement["leverage_class"],
+                                 grid_version):
         raise EarlySettlementError(
             f"step {step} is not in the early outcome set "
             f"({announcement['leverage_class']} trigger zone plus "
@@ -274,7 +341,8 @@ def early_message(announcement, step, user_sats, hp_sats):
     hasher.update(bytes.fromhex(announcement["vault_id"]))
     hasher.update(step.to_bytes(4, "big"))
     hasher.update(td.price_bps_for_step(
-        step, announcement["leverage_class"]).to_bytes(4, "big"))
+        step, announcement["leverage_class"],
+        grid_version).to_bytes(4, "big"))
     hasher.update(user_sats.to_bytes(8, "big"))
     hasher.update(hp_sats.to_bytes(8, "big"))
     hasher.update(announcement["starts_at"].to_bytes(8, "big"))
@@ -523,10 +591,20 @@ def _common_failures(ann, fields, kind):
     return failures
 
 
+def announcement_grid_version(ann):
+    """2 iff the announcement carries a "grid" field, else the
+    legacy 1. Presence only: verify_early_announcement is what
+    judges the field's exact descriptor, and every caller here
+    verifies before pricing a step."""
+    return 2 if isinstance(ann, dict) and "grid" in ann else 1
+
+
 def verify_early_announcement(ann):
+    fields = EARLY_ANNOUNCEMENT_FIELDS
+    if isinstance(ann, dict) and "grid" in ann:
+        fields = fields | {"grid"}
     failures = _common_failures(
-        ann, EARLY_ANNOUNCEMENT_FIELDS,
-        "sfd_early_settlement_announcement")
+        ann, fields, "sfd_early_settlement_announcement")
     if not isinstance(ann, dict):
         return failures
     if not isinstance(ann.get("event_id"), str) or not ann.get("event_id"):
@@ -538,8 +616,18 @@ def verify_early_announcement(ann):
         raw = b""
     if len(raw) != 32 or raw.hex() != vault_id:
         failures.append("vault_id is not canonical 32-byte hex")
-    if ann.get("leverage_class") not in _TRIGGER_EDGES:
+    if ann.get("leverage_class") not in _LEVERAGE_CLASSES:
         failures.append("leverage_class is not 2x/1.5x")
+    elif "grid" in ann:
+        descriptor = td.GRIDS_V2[ann["leverage_class"]]
+        if ann["grid"] != descriptor or any(
+                type(ann["grid"].get(key)) is not type(value)
+                for key, value in descriptor.items()):
+            failures.append(
+                "grid is not this class's exact v2 descriptor "
+                "(version plus pinned table hash); a v1, swapped "
+                "or hybrid grid is a different event, and the "
+                "legacy v1 event carries no grid field at all")
     if ann.get("trigger_bps") != TRIGGER_BPS \
             or ann.get("evaluation") != EVALUATION:
         failures.append("trigger/evaluation are not the decided rule")
@@ -569,7 +657,8 @@ class EarlyThresholdEvent:
 
     def __init__(self, *, event_id, vault_id_hex, currency, starts_at,
                  maturity, leverage_class="2x", now=None,
-                 key_shares=None, refuse_nonce_hexes=()):
+                 key_shares=None, refuse_nonce_hexes=(),
+                 grid_version=1):
         key_shares = key_shares or frost.dkg(THRESHOLD, PARTICIPANTS)
         nonce_shares = frost.dkg(THRESHOLD, PARTICIPANTS)
         self.operators = {
@@ -592,6 +681,12 @@ class EarlyThresholdEvent:
                 nonce_shares[1].group_pubkey),
             "trigger_bps": TRIGGER_BPS, "evaluation": EVALUATION,
         }
+        if _require_grid(grid_version) == 2:
+            if leverage_class not in _LEVERAGE_CLASSES:
+                raise EarlySettlementError(
+                    f"unknown leverage class {leverage_class!r}")
+            self.announcement["grid"] = dict(
+                td.GRIDS_V2[leverage_class])
         failures = verify_early_announcement(self.announcement)
         if self.announcement["nonce_pubkey"] in set(refuse_nonce_hexes):
             failures.append("early nonce equals a maturity nonce; one "
