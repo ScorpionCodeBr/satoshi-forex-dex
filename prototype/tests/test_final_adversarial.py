@@ -36,7 +36,9 @@ def member(i, p0=9_000_000, cls="2x", premium=8_500, cumulative=100_000):
                     cumulative_contribution_sats=cumulative)
 
 
-def epoch(members, sats=400_000, refund=MAT + 30 * 86_400, fee=1_000):
+def epoch(members, sats=None, refund=MAT + 30 * 86_400, fee=1_000):
+    if sats is None:   # cumulative shares sum to the fund (H2)
+        sats = sum(m.cumulative_contribution_sats for m in members)
     return f.EpochFund("USD", MAT, tuple(members), sats,
                        draw_fee_sats=fee, refund_fee_sats=fee,
                        refund_locktime=refund, epoch_id="e")
@@ -137,7 +139,6 @@ class BoardDefects(unittest.TestCase):
 
 
 class FundDefects(unittest.TestCase):
-    @unittest.expectedFailure
     def test_refund_cannot_race_the_normal_draw(self):
         # Normal-tier draw locktime is maturity + 3,600; a
         # dissolution at maturity + 1 is broadcastable by anyone
@@ -145,23 +146,21 @@ class FundDefects(unittest.TestCase):
         with self.assertRaises(f.FundL1Error):
             epoch([member(0), member(1)], refund=MAT + 1)
 
-    @unittest.expectedFailure
     def test_ghost_member_pays_nothing_draws_half(self):
         with self.assertRaises(f.FundL1Error):
             epoch([member(0), member(1, premium=0, cumulative=0)])
 
-    @unittest.expectedFailure
     def test_deeper_crash_still_has_a_draw(self):
         # Dust is not monotone: shallow, one member is short and
         # draws; deep, pro-rata splits the thin fund under dust
         # for everyone and the bucket leaves the table.
-        members = [member(0)] + [member(i, p0=6_000_000)
-                                 for i in range(1, 9)]
-        ep = epoch(members, sats=3_000)   # 2,000 available, 8 members
+        members = [member(0, premium=100, cumulative=336)] + [
+            member(i, p0=6_000_000, premium=100, cumulative=333)
+            for i in range(1, 9)]
+        ep = epoch(members, sats=3_000)   # 2,000 available, 9 members
         deep = cohort.bucket_for_price(500_000)
         self.assertIn(deep, ep.draw_buckets())
 
-    @unittest.expectedFailure
     def test_fund_script_is_the_n_of_n_not_any_p2tr(self):
         own = b"\x51\x20" + KEYS[0]   # one known key, key-path spend
         with self.assertRaises(f.FundL1Error):
@@ -169,7 +168,6 @@ class FundDefects(unittest.TestCase):
                             fund_script_pubkey=own, premium_sats=8_500,
                             epoch_id="e")
 
-    @unittest.expectedFailure
     def test_curve_rate_above_800_can_price_an_epoch(self):
         rate = funding_curve.kinked_funding_rate_bps(9_500)
         self.assertEqual(rate, 975)

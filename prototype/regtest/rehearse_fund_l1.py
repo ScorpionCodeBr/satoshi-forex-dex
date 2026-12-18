@@ -151,8 +151,9 @@ def members():
              ("c", 1_000_000, 9_000_000, "1.5x", 100_000)]
     out = []
     for i, (name, face, p0, cls, cumulative) in enumerate(terms):
-        premium = f.epoch_premium_sats(
-            face, p0, cls, epoch_seconds=7 * 86_400)["total_sats"]
+        premium = f.member_contribution_sats(
+            face, p0, cls, epoch_seconds=7 * 86_400,
+            reference_price_cents=9_000_000)["total_sats"]
         out.append(f.Member(name, KEYS[i], b"\x51\x20" + KEYS[i],
                             face, p0, cls, premium_sats=premium,
                             cumulative_contribution_sats=cumulative))
@@ -266,6 +267,8 @@ def main():
                     (50 + i).to_bytes(32, "big"))
                 terms = f.insured_terms(
                     m.face_cents, m.p0_cents, m.leverage_class,
+                    member_xonly_keys=[m.holder_xonly
+                                       for m in epoch.members],
                     fund_script_pubkey=epoch.script_pubkey,
                     premium_sats=m.premium_sats,
                     epoch_id=epoch.epoch_id)
@@ -289,7 +292,8 @@ def main():
                              "pending": pending,
                              "consolidation": consolidation,
                              "outpoint": fund_outpoint,
-                             "carryover": carryover}
+                             "carryover": carryover,
+                             "fee_outpoints": fee_outpoints}
             check(f"{label}: premiums "
                   f"{[m.premium_sats for m in epoch.members]} plus "
                   f"carryover {carryover:,} fix the fund UTXO "
@@ -326,6 +330,32 @@ def main():
             package[("stress", bucket)] = [
                 epoch.sign_draw(s, deep["outpoint"], bucket, MATURITY,
                                 point) for s in SECRETS]
+        for bucket in buckets:      # H4: every remainder exits
+            tx, plan = epoch.draw_tx(deep["outpoint"], bucket, MATURITY)
+            if plan["remainder_sats"]:
+                rem, _ = epoch.dissolution_tx(
+                    (f.txid_of(tx), len(tx["outputs"]) - 1),
+                    plan["remainder_sats"])
+                package[("remainder", "stress", bucket)] = [
+                    epoch.sign_plain(s, rem) for s in SECRETS]
+        package["consolidation"] = [
+            [epoch.sign_plain(s, deep["consolidation"], i)
+             for s in SECRETS]
+            for i in range(len(deep["consolidation"]["inputs"]))]
+        epoch_terms = {
+            "epoch_seconds": 7 * 86_400, "stability_rate_bps": 300,
+            "reference_price_cents": 9_000_000, "early_cover": False,
+            "members": {m.member_id: {
+                "new_vault": True, "roll_charged": True,
+                "contribution_outpoints": [deep["fee_outpoints"][i]]}
+                for i, m in enumerate(epoch.members)},
+            "carryover_outpoint": deep["fee_outpoints"][-1][:2],
+            "carryover_sats": deep["carryover"],
+            "consolidation_fee_sats": CONSOLIDATION_FEE,
+            "cap": {"ladder": ladder,
+                    "other_insured_supply_usd_cents": 0,
+                    "cohort_supply_usd_cents": epoch.supply_cents,
+                    "fund_usd_cents": fund_cents}}
         dissolution, _ = epoch.dissolution_tx(deep["outpoint"],
                                               FUND_SATS)
         package["dissolution"] = [epoch.sign_plain(s, dissolution)
@@ -334,7 +364,8 @@ def main():
         started = time.time()
         failures = f.verify_epoch_package(
             epoch, deep["outpoint"],
-            [("stress", deep["ann"], MATURITY)], package)
+            [("stress", deep["ann"], MATURITY)], package,
+            epoch_terms)
         verify_seconds = time.time() - started
         check(f"deep: whole draw table pre-signed and verified "
               f"secret-free ({len(buckets):,} buckets x 3 members, "

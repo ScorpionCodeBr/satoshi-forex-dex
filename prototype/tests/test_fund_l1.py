@@ -34,18 +34,26 @@ def payout(i):
     return b"\x51\x20" + bytes([0x20 + i]) * 32
 
 
+def contribution(face, p0, cls):
+    return f.member_contribution_sats(
+        face, p0, cls, epoch_seconds=7 * 86_400,
+        reference_price_cents=9_000_000)["total_sats"]
+
+
 def members():
     # Heterogeneous on purpose: two 2x floors and a 1.5x floor,
     # so a shallow crash shorts one member and a deep one all.
+    # Premiums are the real derived contributions (fee slices
+    # plus risk surcharge), cumulative shares sum to the fund.
     return (
         f.Member("a", KEYS[0], payout(1), 1_000_000, 9_000_000,
-                 "2x", premium_sats=8_500,
+                 "2x", premium_sats=contribution(1_000_000, 9_000_000, "2x"),
                  cumulative_contribution_sats=200_000),
         f.Member("b", KEYS[1], payout(2), 500_000, 7_200_000,
-                 "2x", premium_sats=5_000,
+                 "2x", premium_sats=contribution(500_000, 7_200_000, "2x"),
                  cumulative_contribution_sats=100_000),
         f.Member("c", KEYS[2], payout(3), 1_000_000, 9_000_000,
-                 "1.5x", premium_sats=8_500,
+                 "1.5x", premium_sats=contribution(1_000_000, 9_000_000, "1.5x"),
                  cumulative_contribution_sats=100_000),
     )
 
@@ -196,15 +204,21 @@ class Fees(unittest.TestCase):
     def test_v2_terms_and_dust_refusal(self):
         epoch = fund()
         terms = f.insured_terms(1_000_000, 9_000_000, "2x",
+                                member_xonly_keys=KEYS[:3],
                                 fund_script_pubkey=epoch.script_pubkey,
                                 premium_sats=8_500, epoch_id="usd-test")
+        self.assertEqual(terms["member_xonly_keys"],
+                         [k.hex() for k in KEYS[:3]])
+        self.assertEqual(terms["fund_leaf_hash"],
+                         f.tapleaf_hash(epoch.leaf_script).hex())
+        self.assertIn("maturity_only", terms["cover"])
         self.assertEqual(terms["version"], 2)
         self.assertEqual(terms["fee_output"]["amount"], 8_500)
         self.assertEqual(terms["fee_output"]["script_pubkey"],
                          epoch.script_pubkey)
         with self.assertRaises(f.FundL1Error):
             f.insured_terms(1_000_000, 9_000_000, "2x",
-                            fund_script_pubkey=epoch.script_pubkey,
+                            member_xonly_keys=KEYS[:3],
                             premium_sats=f.DUST_SATS - 1,
                             epoch_id="usd-test")
 
@@ -212,7 +226,7 @@ class Fees(unittest.TestCase):
         with self.assertRaises(f.FundL1Error):
             f.epoch_premium_sats(1_000_000, 9_000_000,
                                  epoch_seconds=86_400,
-                                 stability_rate_bps=900)
+                                 stability_rate_bps=1_201)
 
 
 class Draws(unittest.TestCase):
@@ -296,6 +310,7 @@ class Draws(unittest.TestCase):
         # their pro-rata share and not a satoshi of diversification.
         mem = tuple(f.Member(f"m{i}", KEYS[i], payout(i + 1),
                              1_000_000, 9_000_000, "2x",
+                             premium_sats=contribution(1_000_000, 9_000_000, "2x"),
                              cumulative_contribution_sats=100_000)
                     for i in range(3))
         epoch = fund(300_000, mem)
@@ -307,34 +322,34 @@ class Draws(unittest.TestCase):
         self.assertEqual(sum(plan["payouts_sats"]), 300_000 - 1_000)
 
     def test_dust_payout_withheld_and_declared(self):
-        mem = members() + (f.Member(
+        base = members()
+        mem = (f.Member("a", KEYS[0], payout(1), 1_000_000, 9_000_000,
+                        "2x", premium_sats=base[0].premium_sats,
+                        cumulative_contribution_sats=199_999),) \
+            + base[1:] + (f.Member(
             "dust", KEYS[3], payout(4), 400, 9_000_000, "2x",
-            cumulative_contribution_sats=1),)
+            premium_sats=1, cumulative_contribution_sats=1),)
         epoch = fund(400_000, mem)
         plan = epoch.draw_plan(cohort.bucket_for_price(3_600_000))
         self.assertEqual(plan["payouts_sats"][3], 0)
         self.assertGreater(plan["dust_withheld_sats"][3], 0)
 
     def test_ghost_member_drains_nothing_it_did_not_buy(self):
-        # A member enrolled with a face but no contribution still
-        # draws pro-rata by shortfall -- which is exactly why
-        # enrollment must check premiums against terms. The motor
-        # makes the check possible and the test locks the danger:
-        # the ghost's draw is visible in the plan every member
-        # recomputes before signing, never a surprise on chain.
-        epoch = fund()
-        for m in epoch.members:
-            expected = f.epoch_premium_sats(
-                m.face_cents, m.p0_cents, m.leverage_class,
-                epoch_seconds=7 * 86_400)["total_sats"]
-            self.assertGreater(expected, 0)
+        # H2 fixed: a member with no premium is not a member, an
+        # inflated cumulative history breaks the zero-sum shares,
+        # and verify_epoch_package (test_fund_final_fixes) binds
+        # the derived premium itself.
         ghost = members()[:2] + (f.Member(
             "ghost", KEYS[2], payout(3), 10_000_000, 9_000_000,
             "2x", premium_sats=0, cumulative_contribution_sats=0),)
-        plan = fund(400_000, ghost).draw_plan(
-            cohort.bucket_for_price(3_600_000))
-        self.assertGreater(plan["payouts_sats"][2],
-                           plan["payouts_sats"][0] * 5)
+        with self.assertRaises(f.FundL1Error):
+            fund(400_000, ghost)
+        inflated = members()[:2] + (f.Member(
+            "c", KEYS[2], payout(3), 1_000_000, 9_000_000, "1.5x",
+            premium_sats=members()[2].premium_sats,
+            cumulative_contribution_sats=10**12),)
+        with self.assertRaises(f.FundL1Error):
+            fund(400_000, inflated)
 
     def test_draw_tx_binds_everything_in_the_sighash(self):
         epoch = fund()

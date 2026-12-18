@@ -132,6 +132,24 @@
 # attestation's vault-agnostic privacy, declared, and the
 # price of a fund with no custodian.
 #
+# Final-adversarial fixes (2026-12-18, H2-H5/M1-M3/M6; record
+# docs/fund-final-fixes-2026-12-18.md). A member with no premium
+# is not a member; cumulative contributions are current fund
+# ownership shares and sum to the fund exactly, so an inflated
+# history is zero-sum against the other members, never free;
+# verify_epoch_package binds the real per-member premium (fee
+# slices plus a risk surcharge by class and distance to the
+# floor), the consolidation that proves who paid, the cap, the
+# currency and maturity, and a pre-signed dissolution for every
+# draw remainder. Dissolution locks a named grace past the
+# normal-tier draw, never races it. Dust shares are reallocated
+# to the members who can be paid, declared, so the deepest
+# crash still has a draw. The base epoch is MATURITY-ONLY cover:
+# an early exit forfeits it, printed in the insured terms.
+# Early cover exists only as the opt-in parametric checkpoint
+# tranche at the end of this module (its own UTXO, coarse digit-
+# prefix bands, basis risk declared) -- never silently included.
+#
 # Honest limits. This is design, motor and regtest evidence,
 # not a product: the Rust vault transaction builder now emits
 # the v2 fee output (sfd-vault/src/fund_fee.rs, the drivers
@@ -183,6 +201,32 @@ MAX_MEMBERS = 64
 # stays in the remainder, declared per plan, never invented.
 DUST_SATS = 330
 SEQUENCE = 0xFFFFFFFE         # locktime binds, no RBF signal
+# H3: the normal-tier draw is final at maturity + 3,600; a
+# dissolution must wait that plus a real broadcast/confirmation
+# window (fee-market congestion, a keeper down for a weekend),
+# not one second. Seven days, named, so a council can move it
+# in one place.
+NORMAL_DRAW_DELAY_SECONDS = 3_600
+DISSOLUTION_GRACE_SECONDS = 7 * 86_400
+# M2: the premium band is the union of the legacy governance
+# rate [100, 800] and the wired funding curve, whose capped
+# kink reaches 1,200 bp at full utilisation (funding_curve.py).
+# The insurance journal's legacy forgery bound is NOT widened;
+# this is only what an epoch may price.
+PREMIUM_RATE_MIN_BPS = 100
+PREMIUM_RATE_MAX_BPS = 1_200
+# M6 risk surcharge: 5%/yr of a stress proxy (mean gap shortfall
+# at 60/50/40/30/20% of the epoch reference price), scaled by
+# epoch length; +50% when the parametric early tranche is bought
+# (path risk is strictly more risk). A declared parameter, not
+# an actuarial claim: no loss history exists to calibrate it.
+RISK_STRESS_PERCENTS = (60, 50, 40, 30, 20)
+RISK_SURCHARGE_BPS_PER_YEAR = 500
+EARLY_SURCHARGE_PERCENT = 50
+# H5 early tranche bands: 16 cohort buckets (a 5-digit base-4
+# prefix), about 8% of price. Finer bands multiply pre-signed
+# draws per checkpoint; the record prices the counts.
+EARLY_BAND_BUCKETS = 16
 TX_VERSION = 2
 _NUMS_DOMAIN = b"sfd-fund-l1-nums-v1\x00"
 _ADAPTOR_NONCE_DOMAIN = b"sfd-fund-l1-adaptor-nonce-v1\x00"
@@ -528,9 +572,12 @@ def epoch_premium_sats(face_cents, p0_cents, leverage_class="2x", *,
     coll = terms["user_collateral_sats"]
     _require_int("epoch_seconds", epoch_seconds, 1)
     if not _is_int(stability_rate_bps) or not \
-            insurance.STABILITY_MIN_BPS <= stability_rate_bps \
-            <= insurance.STABILITY_MAX_BPS:
-        raise FundL1Error("stability rate outside the decided band")
+            PREMIUM_RATE_MIN_BPS <= stability_rate_bps \
+            <= PREMIUM_RATE_MAX_BPS:
+        raise FundL1Error(
+            "stability rate outside the premium band "
+            f"[{PREMIUM_RATE_MIN_BPS}, {PREMIUM_RATE_MAX_BPS}] "
+            "(legacy governance floor to the funding curve cap)")
     mint_fund = 0
     if new_vault:
         fee = lifecycle.fee_sats(coll, lifecycle.MINT_FEE_BPS)
@@ -552,8 +599,80 @@ def epoch_premium_sats(face_cents, p0_cents, leverage_class="2x", *,
             "total_collateral_sats": terms["total_sats"]}
 
 
+def risk_surcharge_sats(face_cents, p0_cents, leverage_class="2x", *,
+                        reference_price_cents, epoch_seconds,
+                        early_cover=False):
+    """M6: the part of the premium that prices risk, not
+    collateral. The fee slices alone charge a 1.5x vault its 2x
+    twin's premium and a high-P0 vault LESS than a low-P0 one of
+    the same face (smaller collateral, closer floor) -- a subsidy
+    to exactly the vaults that gap together. The surcharge reads
+    the member's own gap shortfall at stress prices under the
+    epoch's reference price (the price at formation, without
+    which "distance to floor" means nothing), so class and P0
+    both enter through the shortfall itself, no table of fudge
+    factors. Worked numbers in the fixes record: at a 9,000,000
+    reference, one week, US$ 10,000 face, 2x at P0 9,000,000 pays
+    more than its 1.5x twin and less than a 2x entered at
+    12,000,000. 5%/yr of the stress proxy is a declared council
+    parameter, not calibrated actuarial science; what is proved
+    here is the ordering and the arithmetic, not the level."""
+    _require_int("reference_price_cents", reference_price_cents, 1)
+    _require_int("epoch_seconds", epoch_seconds, 1)
+    total = cohort.class_terms(p0_cents, face_cents,
+                               leverage_class)["total_sats"]
+    proxy = sum(insurance.gap_obligation_sats(
+                    face_cents,
+                    max(1, reference_price_cents * pct // 100),
+                    total)[2]
+                for pct in RISK_STRESS_PERCENTS) // len(RISK_STRESS_PERCENTS)
+    surcharge = (proxy * RISK_SURCHARGE_BPS_PER_YEAR * epoch_seconds
+                 // (10_000 * insurance.SECONDS_PER_YEAR))
+    if early_cover:
+        surcharge += surcharge * EARLY_SURCHARGE_PERCENT // 100
+    return {"stress_proxy_sats": proxy, "surcharge_sats": surcharge}
+
+
+def member_contribution_sats(face_cents, p0_cents,
+                             leverage_class="2x", *, epoch_seconds,
+                             stability_rate_bps=300, new_vault=True,
+                             roll_charged=True,
+                             reference_price_cents,
+                             early_cover=False):
+    """What one member actually pays into one epoch: the fee-
+    slice premium the v2 fee output carries (Rust-identical) plus
+    the risk surcharge, which rides as its own consolidation
+    input to the n-of-n script, so the funding transaction shape
+    does not change. `total_sats` is the Member.premium_sats
+    verify_epoch_package requires, satoshi for satoshi."""
+    base = epoch_premium_sats(
+        face_cents, p0_cents, leverage_class,
+        epoch_seconds=epoch_seconds,
+        stability_rate_bps=stability_rate_bps, new_vault=new_vault,
+        roll_charged=roll_charged)
+    risk = risk_surcharge_sats(
+        face_cents, p0_cents, leverage_class,
+        reference_price_cents=reference_price_cents,
+        epoch_seconds=epoch_seconds, early_cover=early_cover)
+    return {"base_premium_sats": base["total_sats"],
+            "base": base, **risk,
+            "total_sats": base["total_sats"] + risk["surcharge_sats"]}
+
+
+def min_miner_fee_sats(n_members, n_outputs=None):
+    """One sat/vB over the estimated vsize of an n-of-n spend
+    (M1's related hole: a 1-satoshi fee on a 64-member leaf is a
+    pre-signed draw that will never relay). An estimate, declared
+    as one -- the fee market can still outbid it, CPFP is the
+    mitigation -- but a fee below relay is refused at formation."""
+    outputs = n_members + 1 if n_outputs is None else n_outputs
+    witness = n_members * 65 + (34 * n_members + 10) + 40
+    return 11 + 41 + 43 * outputs + (witness + 3) // 4
+
+
 def insured_terms(face_cents, p0_cents, leverage_class, *,
-                  fund_script_pubkey, premium_sats, epoch_id):
+                  member_xonly_keys=None, fund_script_pubkey=None,
+                  premium_sats, epoch_id, early_cover=False):
     """Versioned insured-vault terms (v2) and the fee output the
     funding transaction must carry beside the collateral.
 
@@ -562,7 +681,21 @@ def insured_terms(face_cents, p0_cents, leverage_class, *,
     builder can silently add or drop the output. The fee output
     pays the epoch's n-of-n fund script directly: there is no
     intermediate address a keeper controls, because an
-    intermediate address is a custodian with better marketing."""
+    intermediate address is a custodian with better marketing.
+
+    M3 (2026-12-18): the terms CARRY the member keys and the
+    n-of-n leaf hash, and the script is derived here from those
+    keys -- a caller-supplied script is accepted only if it is
+    byte-identical to the derived one. A P2TR program over one
+    known key has the fund's shape and a key path that spends
+    the premium; shape was never custody. Anyone holding the
+    terms can re-derive the leaf, its hash and the script.
+
+    H5, printed where the premium is sold: the base epoch is
+    maturity-only cover. `cover` says so in the terms record;
+    early cover is the separate parametric tranche, bought
+    explicitly (early_cover=True prices its surcharge), never
+    implied."""
     _require_int("premium_sats", premium_sats, 1)
     if premium_sats < DUST_SATS:
         raise FundL1Error(
@@ -571,14 +704,19 @@ def insured_terms(face_cents, p0_cents, leverage_class, *,
             "must be told so, not silently uninsured")
     if not isinstance(epoch_id, str) or not epoch_id:
         raise FundL1Error("epoch_id is not a non-empty string")
-    script = bytes(fund_script_pubkey)
-    if len(script) != 34 or script[0] != 0x51 or script[1] != 0x20:
-        # Shape only, as in insured_vault_id: that the program
-        # is the epoch's n-of-n (not one known key) is NOT
-        # checked here and remains a named defect of the final
-        # adversarial (2026-12-18) until the terms carry the
-        # member keys.
-        raise FundL1Error("fund script is not a P2TR program")
+    if not member_xonly_keys:
+        raise FundL1Error(
+            "insured terms must carry the epoch member keys; a "
+            "bare fund script cannot be distinguished from one "
+            "known key with a spendable key path (M3)")
+    keys = [bytes(k) for k in member_xonly_keys]
+    script, leaf, _control = fund_output(keys)
+    if fund_script_pubkey is not None \
+            and bytes(fund_script_pubkey) != script:
+        raise FundL1Error(
+            "fund script is not the NUMS + n-of-n output derived "
+            "from the member keys in the terms; refusing a "
+            "script somebody may hold the key to")
     terms = cohort.class_terms(p0_cents, face_cents, leverage_class)
     return {"version": INSURED_TERMS_VERSION,
             "kind": "sfd_insured_vault_terms",
@@ -586,9 +724,13 @@ def insured_terms(face_cents, p0_cents, leverage_class, *,
             "face_cents": face_cents, "p0_cents": p0_cents,
             "leverage_class": leverage_class,
             "total_collateral_sats": terms["total_sats"],
+            "member_xonly_keys": [k.hex() for k in keys],
+            "fund_leaf_hash": tapleaf_hash(leaf).hex(),
+            "cover": ("maturity_plus_parametric_early_tranche"
+                      if early_cover else
+                      "maturity_only_early_exit_forfeits_cover"),
             "fee_output": {"amount": premium_sats,
-                           "script_pubkey": bytes(fund_script_pubkey)}}
-
+                           "script_pubkey": script}}
 
 def insured_vault_id(vault_id, epoch_id, fund_script_pubkey, *,
                      epoch_seconds, stability_rate_bps, new_vault,
@@ -680,6 +822,82 @@ def _largest_remainder(total, weights):
     return floors
 
 
+def _pay_above_dust(total, weights):
+    """M1: pro-rata that can actually be broadcast. Shares under
+    dust are not withheld into a remainder the short members
+    never see: members whose share cannot exist as an output are
+    skipped, declared, and their satoshis are reallocated
+    pro-rata to the members who can be paid, iterated to a fixed
+    point. If `total` is at least dust and anyone is owed, at
+    least the largest claim is paid -- the deepest crash, where
+    a thin fund splits under dust for everyone, keeps a draw
+    instead of a hole. Returns (payouts, skipped_initial_shares);
+    the skip is a declared unfairness of dust, not a silent one:
+    a skipped member's claim was real and the chain cannot pay
+    it at this fund size."""
+    initial = _largest_remainder(total, weights)
+    if total < DUST_SATS or not any(weights):
+        return [0] * len(weights), initial
+    eligible = [i for i, w in enumerate(weights) if w > 0]
+    while eligible:
+        shares = _largest_remainder(
+            total, [weights[i] for i in eligible])
+        keep = [i for i, share in zip(eligible, shares)
+                if share >= DUST_SATS]
+        if len(keep) == len(eligible):
+            payouts = [0] * len(weights)
+            for i, share in zip(eligible, shares):
+                payouts[i] = share
+            skipped = [initial[i] if payouts[i] == 0 else 0
+                       for i in range(len(weights))]
+            return payouts, skipped
+        # Drop only the smallest claim and re-split: dropping
+        # everyone under dust at once would hand a thin fund to
+        # one member when three could have been paid.
+        smallest = min(eligible, key=lambda i: (weights[i], -i))
+        eligible = [i for i in eligible if i != smallest]
+    return [0] * len(weights), initial
+
+
+def _shortfalls(members, price_cents):
+    return [insurance.gap_obligation_sats(
+                m.face_cents, price_cents,
+                m.total_collateral_sats)[2] for m in members]
+
+
+def _draw_money(members, fund_sats, draw_fee_sats, refund_fee_sats,
+                price_cents, shortfalls=None):
+    """The exact money of one draw, shared by the maturity table
+    and the early tranche: pro-rata haircut, dust reallocated and
+    declared, remainder, conservation to the satoshi. A remainder
+    too small to dissolve (under refund fee plus dust) is swept
+    to the largest payout and declared, never left as an n-of-n
+    UTXO no pre-signed transaction can spend (H4's edge) and
+    never silently burned as miner fee."""
+    shortfalls = _shortfalls(members, price_cents) \
+        if shortfalls is None else shortfalls
+    total_short = sum(shortfalls)
+    available = fund_sats - draw_fee_sats
+    covered = min(available, total_short)
+    payouts, dust = _pay_above_dust(covered, shortfalls)
+    remainder = fund_sats - draw_fee_sats - sum(payouts)
+    swept = 0
+    if 0 < remainder < refund_fee_sats + DUST_SATS and any(payouts):
+        swept = remainder
+        payouts[payouts.index(max(payouts))] += remainder
+        remainder = 0
+    return {"price_cents": price_cents,
+            "shortfalls_sats": shortfalls,
+            "total_shortfall_sats": total_short,
+            "payouts_sats": payouts,
+            "dust_withheld_sats": dust,
+            "dust_skipped_sats": dust,
+            "uncovered_sats": total_short - covered,
+            "remainder_sats": remainder,
+            "remainder_swept_sats": swept,
+            "miner_fee_sats": draw_fee_sats}
+
+
 @dataclass
 class EpochFund:
     currency: str
@@ -700,24 +918,42 @@ class EpochFund:
         _require_int("draw_fee_sats", self.draw_fee_sats, 1)
         _require_int("refund_fee_sats", self.refund_fee_sats, 1)
         _require_int("refund_locktime", self.refund_locktime, 1)
-        if self.refund_locktime <= self.maturity:
+        earliest = (self.maturity + NORMAL_DRAW_DELAY_SECONDS
+                    + DISSOLUTION_GRACE_SECONDS)
+        if self.refund_locktime < earliest:
             raise FundL1Error(
-                "dissolution must lock past maturity; a refund "
-                "that races the draw is a bank run with a script")
+                "dissolution must lock at least the normal-tier "
+                f"draw (maturity + {NORMAL_DRAW_DELAY_SECONDS}s) "
+                f"plus the {DISSOLUTION_GRACE_SECONDS}s grace "
+                "window; a refund that races the draw is a bank "
+                "run with a script (H3)")
         if self.fund_sats <= max(self.draw_fee_sats,
                                 self.refund_fee_sats):
             raise FundL1Error("fund does not cover its own miner fee")
         members = tuple(self.members)
-        if not 1 <= len(members) <= MAX_MEMBERS:
-            raise FundL1Error("cohort size outside the cap")
+        if not 2 <= len(members) <= MAX_MEMBERS:
+            raise FundL1Error(
+                "an epoch fund is a mutual: 2.."
+                f"{MAX_MEMBERS} members, not {len(members)}")
+        floor_fee = min_miner_fee_sats(len(members))
+        if min(self.draw_fee_sats, self.refund_fee_sats) < floor_fee:
+            raise FundL1Error(
+                f"miner fee below relay for a {len(members)}-member "
+                f"n-of-n spend (floor {floor_fee} sats at 1 sat/vB); "
+                "a pre-signed draw that will never relay is not cover")
         if len({m.member_id for m in members}) != len(members):
             raise FundL1Error("duplicate member id")
         for m in members:
             _require_int("face_cents", m.face_cents, 1)
             _require_int("p0_cents", m.p0_cents, 1)
-            _require_int("premium_sats", m.premium_sats, 0)
+            _require_int("premium_sats", m.premium_sats, 1)
             _require_int("cumulative_contribution_sats",
-                         m.cumulative_contribution_sats, 0)
+                         m.cumulative_contribution_sats, 1)
+            if m.cumulative_contribution_sats < m.premium_sats:
+                raise FundL1Error(
+                    f"member {m.member_id} cumulative share is "
+                    "under this epoch's premium; a ghost with a "
+                    "claim and no money in is refused (H2)")
             cohort.require_leverage_class(m.leverage_class)
             script = bytes(m.payout_script)
             if len(script) not in (22, 34) or script[0] not in (0, 0x51) \
@@ -726,6 +962,15 @@ class EpochFund:
                     f"member {m.member_id} payout script is not a "
                     "witness v0/v1 program")
             m.total_collateral_sats      # class terms must exist
+        if sum(m.cumulative_contribution_sats for m in members) \
+                != self.fund_sats:
+            raise FundL1Error(
+                "cumulative contributions are current fund "
+                "ownership shares (carryover share plus this "
+                "epoch's premium, departed money redistributed "
+                "at rollover) and must sum to the fund exactly; "
+                "an invented history is zero-sum against the "
+                "other members, never free (H2)")
         object.__setattr__(self, "members", members)
         self._output = fund_output([m.holder_xonly for m in members])
 
@@ -790,10 +1035,13 @@ class EpochFund:
             if any(self.shortfalls_at(price)) and any(
                     self.draw_plan(bucket)["payouts_sats"]):
                 buckets.append(bucket)
-        # A bucket whose every payout is dust is not in the
-        # table: its money stays for the dissolution. That is a
-        # declared dust boundary at the shallow edge, not a hole
-        # in the crash -- deeper buckets only owe more.
+        # M1: dust shares reallocate (_pay_above_dust), so a
+        # bucket leaves the table only when the covered amount
+        # itself is under dust -- the shallow edge where the
+        # whole shortfall cannot exist as an output. The old
+        # comment here ("deeper buckets only owe more") was
+        # false: owing more split a thin fund under dust for
+        # everyone and 2,596 deep buckets had no draw at all.
         return sorted(buckets)
 
     def draw_plan(self, bucket):
@@ -808,24 +1056,9 @@ class EpochFund:
             raise FundL1Error(
                 f"bucket {bucket} leaves nobody short; no draw "
                 "is signed for a price that owes nothing")
-        available = self.fund_sats - self.draw_fee_sats
-        covered = min(available, total_short)
-        payouts = _largest_remainder(covered, shortfalls)
-        dust = [p if 0 < p < DUST_SATS else 0 for p in payouts]
-        payouts = [0 if d else p for p, d in zip(payouts, dust)]
-        remainder = self.fund_sats - self.draw_fee_sats - sum(payouts)
-        miner_fee = self.draw_fee_sats
-        if 0 < remainder < DUST_SATS:
-            miner_fee += remainder
-            remainder = 0
-        return {"bucket": bucket, "price_cents": price,
-                "shortfalls_sats": shortfalls,
-                "total_shortfall_sats": total_short,
-                "payouts_sats": payouts,
-                "dust_withheld_sats": dust,
-                "uncovered_sats": total_short - covered,
-                "remainder_sats": remainder,
-                "miner_fee_sats": miner_fee}
+        return _draw_money(self.members, self.fund_sats,
+                           self.draw_fee_sats, self.refund_fee_sats,
+                           price, shortfalls) | {"bucket": bucket}
 
     def draw_tx(self, fund_outpoint, bucket, locktime):
         """One bucket's draw transaction spending the fund UTXO.
@@ -862,15 +1095,14 @@ class EpochFund:
         the locktime; before it, consensus refuses."""
         weights = [m.cumulative_contribution_sats
                    for m in self.members]
-        if not any(weights):
-            weights = [m.face_cents for m in self.members]
         available = amount_sats - self.refund_fee_sats
-        if available <= 0:
-            raise FundL1Error("dissolution amount under its fee")
-        payouts = _largest_remainder(available, weights)
-        payouts = [p if p >= DUST_SATS else 0 for p in payouts]
-        if not any(payouts):
-            raise FundL1Error("every dissolution payout is dust")
+        if available < DUST_SATS:
+            raise FundL1Error(
+                "dissolution amount under its fee plus dust")
+        # M1: dust shares reallocate to members who can be paid;
+        # the stated fee is the whole fee, never fee plus silent
+        # dust to the miner.
+        payouts, _skipped = _pay_above_dust(available, weights)
         tx = {"version": TX_VERSION, "locktime": self.refund_locktime,
               "inputs": [{"txid": outpoint[0], "vout": outpoint[1],
                           "sequence": SEQUENCE,
@@ -962,24 +1194,185 @@ def bucket_adaptor(announcement, bucket):
     return prefix + point[0].to_bytes(32, "big")
 
 
-def verify_epoch_package(fund, fund_outpoint, tiers, package):
+def _verify_signatures(fund, tx, signatures, what, failures,
+                       input_index=0):
+    if not isinstance(signatures, (list, tuple)) \
+            or len(signatures) != len(fund.members):
+        failures.append(f"{what} is not signed by every member")
+        return
+    sighash = tapscript_sighash(tx, input_index, fund.leaf_script)
+    for member, sig in zip(fund.members, signatures):
+        if not bip340.schnorr_verify(member.holder_xonly,
+                                     sighash, sig):
+            failures.append(
+                f"{what}: member {member.member_id} signature "
+                "does not verify")
+
+
+def _verify_epoch_terms(fund, fund_outpoint, package, terms,
+                        failures):
+    """H2: everything the draw arithmetic alone cannot prove.
+    `terms` is the epoch record every member holds:
+
+      epoch_seconds, stability_rate_bps, reference_price_cents,
+      early_cover (bool),
+      members: {id: {new_vault, roll_charged,
+                     contribution_outpoints: [(txid, vout, sats)]}},
+      carryover_outpoint ((txid, vout) or None), carryover_sats,
+      consolidation_fee_sats,
+      cap: {ladder, other_insured_supply_usd_cents,
+            cohort_supply_usd_cents, fund_usd_cents}
+
+    Checked, by name: each member's premium is the real derived
+    contribution (fee slices plus risk surcharge) for their own
+    face/P0/class/flags -- a premium of zero, a shaved premium
+    and a premium priced for another vault all fail here, and
+    the constructor already refuses a member with no money in;
+    the contribution UTXOs sum to that premium; the carryover is
+    exactly fund minus premiums plus the consolidation fee (the
+    cumulative shares, which sum to the fund, are therefore
+    proved by the money: carryover share plus premium, zero-sum
+    across members); the consolidation recomputes to the fund
+    outpoint the draws spend and is signed by every member on
+    every input; and the cohort forms under the cap, the fund
+    figure re-derived from the fund UTXO at the reference price
+    for USD rather than asserted."""
+    if not isinstance(terms, dict):
+        failures.append(
+            "epoch terms missing: premiums, consolidation and "
+            "cap are not verified, and draws alone do not prove "
+            "anyone paid (H2)")
+        return
+    try:
+        inputs = []
+        for m in fund.members:
+            record = terms["members"][m.member_id]
+            due = member_contribution_sats(
+                m.face_cents, m.p0_cents, m.leverage_class,
+                epoch_seconds=terms["epoch_seconds"],
+                stability_rate_bps=terms["stability_rate_bps"],
+                new_vault=record["new_vault"],
+                roll_charged=record["roll_charged"],
+                reference_price_cents=terms["reference_price_cents"],
+                early_cover=bool(terms.get("early_cover")))
+            if m.premium_sats != due["total_sats"]:
+                failures.append(
+                    f"member {m.member_id} premium "
+                    f"{m.premium_sats} is not the derived "
+                    f"contribution {due['total_sats']} (base "
+                    f"{due['base_premium_sats']} + risk surcharge "
+                    f"{due['surcharge_sats']})")
+            outpoints = [tuple(o) for o in
+                         record["contribution_outpoints"]]
+            if sum(o[2] for o in outpoints) != m.premium_sats \
+                    or any(o[2] < DUST_SATS for o in outpoints) \
+                    or not outpoints:
+                failures.append(
+                    f"member {m.member_id} contribution UTXOs do "
+                    "not sum to the premium in non-dust outputs")
+            inputs.extend(outpoints)
+        carryover = terms["carryover_sats"]
+        expected = (fund.fund_sats
+                    - sum(m.premium_sats for m in fund.members)
+                    + terms["consolidation_fee_sats"])
+        if carryover != expected or carryover < 0:
+            failures.append(
+                f"carryover {carryover} is not fund minus "
+                f"premiums plus consolidation fee ({expected}); "
+                "the fund contains money nobody accounted for")
+        if carryover:
+            if not terms.get("carryover_outpoint"):
+                failures.append("carryover has no outpoint")
+            else:
+                txid, vout = terms["carryover_outpoint"]
+                inputs.append((txid, vout, carryover))
+        elif terms.get("carryover_outpoint"):
+            failures.append("a carryover outpoint for zero carryover")
+        if not failures:
+            tx = fund.consolidation_tx(
+                inputs, terms["consolidation_fee_sats"])
+            if (txid_of(tx), 0) != tuple(fund_outpoint):
+                failures.append(
+                    "the consolidation does not recompute to the "
+                    "fund outpoint the draws spend")
+            signed = package.get("consolidation", [])
+            if len(signed) != len(inputs):
+                failures.append(
+                    "consolidation signatures are not one set per "
+                    "input")
+            else:
+                for i, signatures in enumerate(signed):
+                    _verify_signatures(
+                        fund, tx, signatures,
+                        f"consolidation input {i}", failures,
+                        input_index=i)
+        cap = terms["cap"]
+        if fund.currency == "USD":
+            if cap["cohort_supply_usd_cents"] != fund.supply_cents:
+                failures.append(
+                    "cap cohort supply is not the members' face sum")
+            if cap["fund_usd_cents"] != (fund.fund_sats
+                    * terms["reference_price_cents"] // 100_000_000):
+                failures.append(
+                    "cap fund figure is not the fund UTXO at the "
+                    "reference price")
+        if not fund.check_cap(
+                cap["ladder"],
+                other_insured_supply_usd_cents=
+                cap["other_insured_supply_usd_cents"],
+                cohort_supply_usd_cents=
+                cap["cohort_supply_usd_cents"],
+                fund_usd_cents=cap["fund_usd_cents"]):
+            failures.append("the cohort does not form under the cap")
+    except (KeyError, TypeError, ValueError) as exc:
+        failures.append(f"epoch terms do not verify: {exc}")
+
+
+def verify_epoch_package(fund, fund_outpoint, tiers, package,
+                         epoch_terms=None):
     """The secret-free recomputation every member runs before
     funding anything. `tiers` is [(name, announcement,
     locktime), ...]; `package` maps (tier, bucket) to the list
-    of member pre-signatures, plus "dissolution" to the plain
-    signatures over the fund dissolution.
+    of member pre-signatures, ("remainder", tier, bucket) to
+    the plain signatures over that draw's remainder dissolution
+    (H4: every remainder, no n-of-n UTXO without a pre-signed
+    exit), "consolidation" to one signature set per input, plus
+    "dissolution" to the plain signatures over the fund
+    dissolution. `epoch_terms` is the H2 record in
+    _verify_epoch_terms; absent, the package fails closed.
 
-    Refuses, by name: a missing or extra bucket (a hole in the
-    table, or a draw for a price that owes nothing), a
-    pre-signature that is not that member's over that exact
-    transaction under that exact bucket point, a dissolution
-    signature that does not verify. What it cannot check is
-    stated: that the fund UTXO will exist (the chain will say),
-    and that the oracle will attest honestly (the vaults carry
-    the identical trust)."""
+    Refuses, by name: an announcement of another currency or
+    maturity, a tier locktime that is neither maturity nor the
+    normal delay, a missing or extra bucket, a pre-signature
+    that is not that member's over that exact transaction under
+    that exact bucket point, a missing or extra remainder
+    dissolution, a ghost or shaved premium, an unaccounted
+    carryover, a consolidation that is not the fund, a cohort
+    over the cap. What it cannot check is stated: that the fund
+    UTXO will exist (the chain will say), that the reference
+    price was honest (members see it at formation and sign
+    anyway or walk), and that the oracle will attest honestly
+    (the vaults carry the identical trust)."""
     failures = []
+    _verify_epoch_terms(fund, fund_outpoint, package, epoch_terms,
+                        failures)
     buckets = fund.draw_buckets()
     for name, announcement, locktime in tiers:
+        if announcement.get("currency") != fund.currency \
+                or announcement.get("maturity") != fund.maturity:
+            failures.append(
+                f"tier {name}: announcement is not this epoch's "
+                f"currency/maturity ({announcement.get('currency')}"
+                f"/{announcement.get('maturity')} vs "
+                f"{fund.currency}/{fund.maturity})")
+            continue
+        if locktime not in (fund.maturity,
+                            fund.maturity
+                            + NORMAL_DRAW_DELAY_SECONDS):
+            failures.append(
+                f"tier {name}: locktime {locktime} is neither "
+                "maturity nor the normal-tier delay")
+            continue
         signed = {key[1] for key in package
                   if isinstance(key, tuple) and len(key) == 2
                   and key[0] == name and _is_int(key[1])}
@@ -989,8 +1382,11 @@ def verify_epoch_package(fund, fund_outpoint, tiers, package):
                 f"table (missing {sorted(set(buckets) - signed)[:5]}, "
                 f"extra {sorted(signed - set(buckets))[:5]})")
             continue
+        remainders = {}
         for bucket in buckets:
-            tx, _plan = fund.draw_tx(fund_outpoint, bucket, locktime)
+            tx, plan = fund.draw_tx(fund_outpoint, bucket, locktime)
+            if plan["remainder_sats"]:
+                remainders[bucket] = (tx, plan)
             sighash = tapscript_sighash(tx, 0, fund.leaf_script)
             point = bucket_adaptor(announcement, bucket)
             presigs = package[(name, bucket)]
@@ -1007,17 +1403,203 @@ def verify_epoch_package(fund, fund_outpoint, tiers, package):
                         f"tier {name} bucket {bucket}: member "
                         f"{member.member_id} pre-signature does "
                         "not verify")
+        signed_r = {key[2] for key in package
+                    if isinstance(key, tuple) and len(key) == 3
+                    and key[:2] == ("remainder", name)}
+        if signed_r != set(remainders):
+            failures.append(
+                f"tier {name}: remainder dissolutions are not "
+                f"exactly the draws with a remainder (missing "
+                f"{sorted(set(remainders) - signed_r)[:5]}, extra "
+                f"{sorted(signed_r - set(remainders))[:5]}); an "
+                "undissolved remainder is locked by one absent "
+                "member forever (H4)")
+        else:
+            for bucket, (tx, plan) in remainders.items():
+                dissolution, _ = fund.dissolution_tx(
+                    (txid_of(tx), len(tx["outputs"]) - 1),
+                    plan["remainder_sats"])
+                _verify_signatures(
+                    fund, dissolution,
+                    package[("remainder", name, bucket)],
+                    f"tier {name} bucket {bucket} remainder "
+                    "dissolution", failures)
     dissolution, _payouts = fund.dissolution_tx(
         fund_outpoint, fund.fund_sats)
-    sighash = tapscript_sighash(dissolution, 0, fund.leaf_script)
-    signatures = package.get("dissolution", [])
-    if len(signatures) != len(fund.members):
-        failures.append("dissolution is not signed by every member")
-    else:
-        for member, sig in zip(fund.members, signatures):
-            if not bip340.schnorr_verify(member.holder_xonly,
-                                         sighash, sig):
-                failures.append(
-                    f"dissolution: member {member.member_id} "
-                    "signature does not verify")
+    _verify_signatures(fund, dissolution,
+                       package.get("dissolution", []),
+                       "dissolution", failures)
     return failures
+
+
+# --- H5: the parametric early tranche (opt-in, separate UTXO) --
+#
+# Why not indemnity. A draw that pays only a member who really
+# early-settled must name that settlement: the early CET's
+# output as an input, per member, per checkpoint, per CET row,
+# and a mutual pro-rata over whoever claimed is a subset of
+# members -- 2^n claimant sets times checkpoints times rows,
+# with the fund UTXO amount depending on every earlier claim.
+# That explosion is real, not a missing afternoon (counted in
+# the fixes record). A fixed-order waterfall of earmarked
+# tranches avoids the subsets by giving up mutuality and adding
+# a claim calendar; it is named there as the road not taken.
+#
+# What is built: parametric cover, the form insurance already
+# uses when loss adjustment is the expensive part. A separate
+# tranche UTXO (so an early claim can never strand the maturity
+# fund's remainder), draws pre-signed per checkpoint per coarse
+# digit-prefix band of the cohort bucket table, adaptor-locked
+# to the checkpoint's own digit nonces (early_settlement.py),
+# paying the pro-rata shortfall at the band's conservative
+# (highest) price. It pays on the index, not on proof of exit:
+# a holder who early-settles in the crash collects, a holder
+# who rode it out also collects, and the surcharge prices that
+# (+50%, declared). Basis risk, stated: bands are 16 buckets
+# (about 8% of price), the shallow band whose top does not short
+# anyone is not covered, only signed checkpoints count, the
+# first broadcast claim spends the tranche (later, deeper
+# checkpoints find it gone -- vigilance, exactly as the early
+# CET itself), and an undrawn tranche dissolves pro-rata at the
+# refund locktime. An epoch that does not buy it is maturity-
+# only and its terms say so.
+
+def _early_module():
+    try:
+        from prototype.oracle import early_settlement
+    except ImportError:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from prototype.oracle import early_settlement
+    return early_settlement
+
+
+@dataclass
+class EarlyTranche:
+    epoch: EpochFund
+    tranche_sats: int
+    draw_fee_sats: int = 1_000
+
+    def __post_init__(self):
+        _require_int("tranche_sats", self.tranche_sats, 1)
+        if self.draw_fee_sats < min_miner_fee_sats(
+                len(self.epoch.members)):
+            raise FundL1Error("early draw fee below relay floor")
+        if self.tranche_sats < self.draw_fee_sats + DUST_SATS:
+            raise FundL1Error("early tranche under its fee plus dust")
+
+    def bands(self):
+        """[(lo, hi, price_cents)] aligned 16-bucket prefixes
+        whose conservative price (the top bucket's
+        representative) leaves someone short and can pay dust."""
+        out = []
+        top = cohort.MAX_BUCKET
+        for lo in range(0, top + 1, EARLY_BAND_BUCKETS):
+            hi = min(lo + EARLY_BAND_BUCKETS - 1, top)
+            price = cohort.bucket_representative_cents(hi)
+            plan = _draw_money(self.epoch.members, self.tranche_sats,
+                               self.draw_fee_sats,
+                               self.epoch.refund_fee_sats, price)
+            if any(plan["payouts_sats"]):
+                out.append((lo, hi, price))
+        return out
+
+    def draw_tx(self, outpoint, band, checkpoint):
+        lo, hi, price = band
+        if lo % EARLY_BAND_BUCKETS or checkpoint >= self.epoch.maturity:
+            raise FundL1Error(
+                "early band is not aligned, or the checkpoint is "
+                "not before maturity (the maturity event owns it)")
+        plan = _draw_money(self.epoch.members, self.tranche_sats,
+                           self.draw_fee_sats,
+                           self.epoch.refund_fee_sats, price)
+        if not any(plan["payouts_sats"]):
+            raise FundL1Error("early band pays nobody")
+        outputs = [{"amount": amount,
+                    "script_pubkey": bytes(m.payout_script)}
+                   for m, amount in zip(self.epoch.members,
+                                        plan["payouts_sats"])
+                   if amount]
+        if plan["remainder_sats"]:
+            outputs.append({"amount": plan["remainder_sats"],
+                            "script_pubkey": self.epoch.script_pubkey})
+        return {"version": TX_VERSION, "locktime": checkpoint,
+                "inputs": [{"txid": outpoint[0], "vout": outpoint[1],
+                            "sequence": SEQUENCE,
+                            "amount": self.tranche_sats,
+                            "script_pubkey": self.epoch.script_pubkey}],
+                "outputs": outputs}, plan
+
+    def band_adaptor(self, announcement, band):
+        """The checkpoint digit-prefix point for one band: the sum
+        of the five digit points the 16-bucket prefix fixes, by
+        early_settlement's own messages, so a public checkpoint
+        reveal inside the band completes exactly this draw."""
+        es = _early_module()
+        failures = es.verify_checkpoint_announcement(announcement)
+        if failures or announcement["currency"] != self.epoch.currency:
+            raise FundL1Error(
+                f"unusable checkpoint announcement: {failures}")
+        digits = es.bucket_digits(band[0])[:5]
+        point = None
+        for digit, value in enumerate(digits):
+            point = bip340._point_add(point, es._adaptor_point(
+                announcement["nonce_pubkeys"][digit],
+                announcement["oracle_pubkey"],
+                es.digit_message(announcement, digit, value)))
+        prefix = b"\x02" if point[1] % 2 == 0 else b"\x03"
+        return prefix + point[0].to_bytes(32, "big")
+
+    def verify_package(self, outpoint, announcements, package):
+        """Every signed checkpoint x every band, remainder
+        dissolutions, and the tranche dissolution -- the early
+        mirror of verify_epoch_package. Funding of the tranche
+        UTXO itself is the caller's consolidation, checked the
+        same way as the fund's before broadcast; this proves the
+        spends, and says so."""
+        failures, fund = [], self.epoch
+        bands = self.bands()
+        for ann in announcements:
+            checkpoint = ann.get("checkpoint")
+            if ann.get("currency") != fund.currency \
+                    or not _is_int(checkpoint) \
+                    or checkpoint >= fund.maturity:
+                failures.append(
+                    f"checkpoint {checkpoint}: not this epoch's "
+                    "currency before maturity")
+                continue
+            signed = {key[1] for key in package
+                      if isinstance(key, tuple) and len(key) == 2
+                      and key[0] == checkpoint}
+            if signed != {b[0] for b in bands}:
+                failures.append(
+                    f"checkpoint {checkpoint}: signed bands are "
+                    "not the early table")
+                continue
+            for band in bands:
+                tx, plan = self.draw_tx(outpoint, band, checkpoint)
+                sighash = tapscript_sighash(tx, 0, fund.leaf_script)
+                point = self.band_adaptor(ann, band)
+                presigs = package[(checkpoint, band[0])]
+                if len(presigs) != len(fund.members) or not all(
+                        adaptor_verify(m.holder_xonly, sighash,
+                                       point, pre)
+                        for m, pre in zip(fund.members, presigs)):
+                    failures.append(
+                        f"checkpoint {checkpoint} band {band[0]}: "
+                        "pre-signatures do not verify")
+                if plan["remainder_sats"]:
+                    dissolution, _ = fund.dissolution_tx(
+                        (txid_of(tx), len(tx["outputs"]) - 1),
+                        plan["remainder_sats"])
+                    _verify_signatures(
+                        fund, dissolution,
+                        package.get(("remainder", checkpoint,
+                                     band[0]), []),
+                        f"checkpoint {checkpoint} band {band[0]} "
+                        "remainder dissolution", failures)
+        dissolution, _ = fund.dissolution_tx(outpoint,
+                                             self.tranche_sats)
+        _verify_signatures(fund, dissolution,
+                           package.get("dissolution", []),
+                           "early tranche dissolution", failures)
+        return failures

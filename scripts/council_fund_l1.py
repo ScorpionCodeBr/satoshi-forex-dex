@@ -95,7 +95,7 @@ print("\n== the systemic theorem and where mutuality lives ==")
 keys = [bip340.pubkey_from_secret((i).to_bytes(32, "big"))
         for i in (3, 5, 7)]
 same = tuple(f.Member(f"m{i}", keys[i], b"\x51\x20" + keys[i],
-                      FACE, P0, "2x",
+                      FACE, P0, "2x", premium_sats=8_500,
                       cumulative_contribution_sats=100_000)
              for i in range(3))
 epoch = f.EpochFund("USD", 1_800_000_000, same, 300_000, 1_000,
@@ -105,12 +105,12 @@ print(f"identical members, -60% bucket: payouts "
       f"{plan['payouts_sats']} -- the private share within a "
       "satoshi; a systemic pro-rata fund diversifies nothing")
 mixed = (f.Member("a", keys[0], b"\x51\x20" + keys[0], FACE, P0,
-                  "2x", cumulative_contribution_sats=200_000),
+                  "2x", premium_sats=8_500, cumulative_contribution_sats=200_000),
          f.Member("b", keys[1], b"\x51\x20" + keys[1], 500_000,
-                  7_200_000, "2x",
+                  7_200_000, "2x", premium_sats=5_313,
                   cumulative_contribution_sats=100_000),
          f.Member("c", keys[2], b"\x51\x20" + keys[2], FACE, P0,
-                  "1.5x", cumulative_contribution_sats=100_000))
+                  "1.5x", premium_sats=8_500, cumulative_contribution_sats=100_000))
 epoch = f.EpochFund("USD", 1_800_000_000, mixed, 400_000, 1_000,
                     1_000, 1_800_000_000 + 30 * 86_400)
 for price in (4_200_000, 3_600_000, 2_700_000):

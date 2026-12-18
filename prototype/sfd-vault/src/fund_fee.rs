@@ -30,6 +30,14 @@
 //!   tests pin those and a sweep of other ledger vectors, and the
 //!   Python suite re-checks this binary against `fund_l1.py`
 //!   directly, so the two implementations cannot drift silently.
+//! * [`derive_fund_script`] / [`verify_fund_script`] (M3,
+//!   2026-12-18) re-derive the NUMS + n-of-n fund output and its
+//!   leaf hash from the member keys, byte for byte the Python
+//!   `fund_l1.fund_output`, so a caller holding the terms can
+//!   refuse a single-key P2TR wearing the fund's shape. The WP5
+//!   driver block still carries only the script hex; wiring the
+//!   member keys through that CLI is a named remainder, and the
+//!   Python terms (which carry the keys) are the gate until then.
 //! * [`funding_psbt_insured`] builds through the one shared
 //!   funding builder (`crate::tx`): output 0 the class total to
 //!   the vault key, output 1 the exact premium to the fund script
@@ -84,8 +92,8 @@ use sha2::{Digest, Sha256};
 
 use crate::terms::VaultTerms;
 use crate::tx::{
-    funding_psbt_carrying, verify_final_funding_tx_against, verify_funding_psbt_against,
-    FundingInput, TxError, P2TR_DUST_SATS,
+    funding_psbt_carrying, tagged_hash, verify_final_funding_tx_against,
+    verify_funding_psbt_against, FundingInput, TxError, P2TR_DUST_SATS,
 };
 
 /// Insured terms version: v1 is the legacy bilateral vault with no
@@ -111,7 +119,10 @@ const FEE_FUND_PERCENT: u128 = 50;
 const FEE_SPLIT_LP_PERCENT: u128 = 80;
 const STABILITY_FUND_PERCENT: u128 = 20;
 const STABILITY_MIN_BPS: u32 = 100;
-const STABILITY_MAX_BPS: u32 = 800;
+/// M2 (2026-12-18): the premium band reaches the funding curve's
+/// 1,200 bp cap; the legacy journal forgery bound (800) is a
+/// different quantity and is not widened anywhere.
+const STABILITY_MAX_BPS: u32 = 1_200;
 const ROLL_FEE_BPS: u128 = 1;
 const ROLL_FEE_FUND_PERCENT: u128 = 50;
 const SECONDS_PER_YEAR: u128 = 365 * 86_400;
@@ -210,6 +221,77 @@ pub fn epoch_premium_sats(
         roll_fund_sats: sats(roll_fund, "roll fund slice")?,
         total_sats: sats(mint_fund + stability_fund + roll_fund, "epoch premium")?,
     })
+}
+
+/// M3: the epoch fund output derived from the member x-only keys
+/// -- NUMS internal key, the one n-of-n CHECKSIGADD leaf, nothing
+/// else -- with the leaf hash the terms carry. Byte for byte
+/// `fund_l1.fund_output`; a test pins the Python vector. Shape
+/// was never custody: a P2TR over one known key passes every
+/// shape check and its key path spends the premium.
+pub fn derive_fund_script(
+    member_xonly_keys: &[[u8; 32]],
+) -> Result<(ScriptBuf, [u8; 32]), TxError> {
+    if member_xonly_keys.is_empty() || member_xonly_keys.len() > 64 {
+        return Err(invalid("cohort outside 1..=64 members".to_string()));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut leaf = Vec::new();
+    for (i, key) in member_xonly_keys.iter().enumerate() {
+        XOnlyPublicKey::from_byte_array(*key)
+            .map_err(|_| invalid("member key is not an x-only point".to_string()))?;
+        if !seen.insert(*key) {
+            return Err(invalid("duplicate member key".to_string()));
+        }
+        leaf.push(0x20);
+        leaf.extend_from_slice(key);
+        leaf.push(if i == 0 { 0xac } else { 0xba }); // CHECKSIG / CHECKSIGADD
+    }
+    let n = member_xonly_keys.len();
+    if (1..=16).contains(&n) {
+        leaf.push(0x50 + n as u8);
+    } else {
+        leaf.extend_from_slice(&[1, n as u8]);
+    }
+    leaf.push(0x9c); // NUMEQUAL
+    let mut leaf_preimage = vec![0xc0];
+    if leaf.len() < 0xfd {
+        leaf_preimage.push(leaf.len() as u8);
+    } else {
+        leaf_preimage.push(0xfd);
+        leaf_preimage.extend_from_slice(&(leaf.len() as u16).to_le_bytes());
+    }
+    leaf_preimage.extend_from_slice(&leaf);
+    let leaf_hash = tagged_hash("TapLeaf", &leaf_preimage);
+    // NUMS: first SHA256(domain || counter) that lifts (fund_l1).
+    let internal = (0u32..)
+        .find_map(|counter| {
+            let mut h = Sha256::new();
+            h.update(b"sfd-fund-l1-nums-v1\x00");
+            h.update(counter.to_be_bytes());
+            let x: [u8; 32] = h.finalize().into();
+            XOnlyPublicKey::from_byte_array(x).ok()
+        })
+        .expect("a NUMS counter lifts");
+    let mut tweak_preimage = internal.serialize().to_vec();
+    tweak_preimage.extend_from_slice(&leaf_hash);
+    let scalar = secp256k1::Scalar::from_be_bytes(tagged_hash("TapTweak", &tweak_preimage))
+        .map_err(|e| invalid(format!("tap tweak is not a valid scalar: {e}")))?;
+    let (tweaked, _parity) = internal
+        .add_tweak(&secp256k1::Secp256k1::new(), &scalar)
+        .map_err(|e| invalid(format!("taproot tweak failed: {e}")))?;
+    let mut script = vec![0x51, 0x20];
+    script.extend_from_slice(&tweaked.serialize());
+    Ok((ScriptBuf::from_bytes(script), leaf_hash))
+}
+
+/// True only if `script` is exactly the n-of-n output of these
+/// members -- the gate a setup session runs before a premium is
+/// placed (M3).
+pub fn verify_fund_script(member_xonly_keys: &[[u8; 32]], script: &ScriptBuf) -> bool {
+    derive_fund_script(member_xonly_keys)
+        .map(|(derived, _)| derived == *script)
+        .unwrap_or(false)
 }
 
 /// The insured id: SHA-256 under the v2 domain over the vault id,
@@ -738,7 +820,7 @@ mod tests {
                 300,
             ),
             ("usd-x".to_string(), fund_script(), 99),
-            ("usd-x".to_string(), fund_script(), 801),
+            ("usd-x".to_string(), fund_script(), 1_201),
         ] {
             assert!(
                 InsuredVaultTerms::new(terms(), epoch_id, script, 604_800, bps, true, true)
@@ -1119,5 +1201,53 @@ mod tests {
         let mut unsigned = tx;
         unsigned.input[0].witness = Default::default();
         assert!(gate(&unsigned).is_err());
+    }
+
+    #[test]
+    fn fund_script_derives_from_members_python_vector() {
+        let hex = |s: &str| -> [u8; 32] {
+            let mut out = [0u8; 32];
+            for i in 0..32 {
+                out[i] = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap();
+            }
+            out
+        };
+        let keys = [
+            hex("f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"),
+            hex("2f8bde4d1a07209355b4a7250a5c5128e88b84bddc619ab7cba8d569b240efe4"),
+            hex("5cbdf0646e5db4eaa398f365f2ea7a0e3d419b7e0330e39ce92bddedcac4f9bc"),
+        ];
+        let (script, leaf_hash) = derive_fund_script(&keys).unwrap();
+        assert_eq!(
+            script.to_hex_string(),
+            "51201e0c5c7711cc15ee35486de9f7d1da8a023b9742fb3170ea1f5f002d220241d0"
+        );
+        assert_eq!(
+            leaf_hash,
+            hex("5be67d3a64420026668b5e4545e147bf87802c11dc307a71bd7b8121ee006015")
+        );
+        assert!(verify_fund_script(&keys, &script));
+        // One known key wearing the fund's shape refuses.
+        let mut own = vec![0x51, 0x20];
+        own.extend_from_slice(&keys[0]);
+        assert!(!verify_fund_script(&keys, &ScriptBuf::from_bytes(own)));
+    }
+
+    #[test]
+    fn funding_curve_top_prices_an_epoch() {
+        // M2: 975 bp (9,500 bp utilisation) and the 1,200 cap.
+        assert_eq!(
+            epoch_premium_sats(&terms(), 604_800, 975, true, true)
+                .unwrap()
+                .total_sats,
+            11_377
+        );
+        assert_eq!(
+            epoch_premium_sats(&terms(), 604_800, 1_200, true, true)
+                .unwrap()
+                .total_sats,
+            12_336
+        );
+        assert!(epoch_premium_sats(&terms(), 604_800, 1_201, true, true).is_err());
     }
 }
