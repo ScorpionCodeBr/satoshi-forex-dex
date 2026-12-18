@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.10.0 (2026-12-17).**
+**Versão atual do desenho: 0.11.0 (2026-12-18).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -26,6 +26,85 @@ ancorada nos commits que cobre. O manifesto mantém a própria versão
 datada (0.1, 2026-12-07) porque o texto dele não mudou; snapshots
 arquivados (`spec/archived_snapshots.toml`) mantêm a versão sob a
 qual foram escritos, porque história não se edita no lugar.
+
+## 0.11.0 — 2026-12-18
+
+Bump menor: mudanças de desenho decididas DECISIONS 39-52, que a 0.10.0
+ficou encabeçando em aberto (o maior do técnico oculto), mais o conselho
+de fechamento, seção 53. Estado: **37/37 fatias da v1.0 = 100% do
+desenho/motor/simulações, condicionado à CI hospedada verde, ao lado de
+40,8% da visão completa das Fases 0-5. NÃO um produto** — adoção zero,
+sem liquidez viva, estabilidade/peg reais não provados, mainnet só com
+decisão expressa nova do dono. Não 1.0.0: a corrida hospedada do C7
+ainda está à frente do portão dele, e 1.0.0 lê como produto estável.
+
+- **39, grade v2.** A franquia de 50 bp é primeira perda só de gap,
+  nunca ruído de grade dentro da banda; grade v2 de razão constante,
+  os mesmos 301 CETs, pior desvio 23,2/30,0 bp contra 50,4/83,0 da v1,
+  fiada versionada por Python, oráculo, Rust, limiar e WP5; v1 bit a
+  bit.
+- **40, restos de código do C8.** Piso de graça de reembolso de 86.400 s
+  nos três caminhos; ninguém paga a taxa de redeem na 301, uma regra
+  uma fonte; conclusão de cauda do WP5 pré-checada sem segredo antes de
+  o nonce do oráculo queimar.
+- **41 + 44 + 46 + 47, liquidação antecipada unilateral.** Evento de
+  primeira passagem por cofre, checkpoints de coorte a cada seis horas
+  (limiar 11/11, coorte 15/15 em regtest), sessões `SFDE`, keeper,
+  transporte por operador em processos separados com queima durável e
+  revelação primeiro no quadro, borda de zona de preço da grade v2 com
+  as duas liquidações v2 gastas 12/12. Tira a contraparte da saída,
+  nunca o oráculo.
+- **42, cotação v2 do roteador e funding.** 302 plana no teto, 301
+  recusada pelo nome antes de registrar; funding reconciliado numa
+  curva com joelho e teto, limite legado nomeado.
+- **43 + 48, o portador do fundo no L1.** Fundo de época de coorte
+  segurada fechada: membros n-de-n, taxas na cadeia nos termos
+  segurados v2, saques enumerados com o haircut nas saídas assinadas,
+  teto na entrada, tabela inteira de 3.071 baldes pré-assinada e
+  recomputada sem segredo, regtest 24/24; saída de taxa v2 em Rust e
+  drivers 18/18 (84 sats de poeira na escala WP5, recusada pelo nome).
+  Teto global, taxa compulsória e qualquer portador entre estranhos
+  não segurados provados impossíveis no Bitcoin de hoje.
+- **45, proposto e depois decidido na 53.** Política de tradução
+  adotada (documentos vivos em par no mesmo commit, decisões como
+  índice em português travado por teste, evidência datada em inglês);
+  resíduo de nomes do formato assinado limite nomeado com o plano v3
+  escrito.
+- **49 + 52, 301 roteada.** Gap mais saque mais mint novo contado e
+  recusado; rota só-de-saída construída, depois a perna de mint de
+  shortfall zero removida sem exceção após o M5 mostrar realavancagem
+  de 99,9%. O penhasco de 28.614 sats é só de livro, plano no L1 bruto,
+  precificado.
+- **50, quadro e relógio (H1/M4).** Anúncios fixados verificados antes
+  de qualquer vaga, vagas amarradas a autor/carga, quarentena por
+  entrada, teto de relógio no vencimento mais uma hora de TWAP,
+  propostas venenosas como candidatas persistidas, estado persistido
+  entre reinícios, revelação privada corrigida para um assinante.
+- **51, o fundo responde H2-H5 e M1/M2/M3/M6.** Fantasmas amarrados por
+  prêmios derivados, consolidação, teto, moeda e vencimento; carência
+  de dissolução e dissoluções do resto pré-assinadas; **cobertura base
+  só no vencimento, impressa em todo lugar**, ao lado da tranche
+  antecipada paramétrica opcional; poeira realocada para o crash mais
+  fundo sacar; faixa da curva até 1.200 bp; n-de-n derivado das chaves
+  de membro; sobretaxa por risco, parâmetro declarado, não ciência
+  atuarial.
+- **Evidência e clientes.** Caudas de coorte 47/47 e de limiar 49/49 em
+  regtest; whitepaper/arquitetura/manual reescritos EN+PT-BR; workflows
+  de CI na árvore; clientes ocultos com notas só-manual 7,0/10, técnico
+  7,8/10, apressado 7,0/10 antes das correções, maiores corrigidos;
+  suítes completas inteiras no head final `8f54a14` (Rust 165,
+  protótipo 1.265, oráculo 538, raiz 113, docs-sync 133, zero pulos,
+  zero `expectedFailure`), matriz de regtest e ensaios afetados verdes.
+  Nenhuma corrida de CI hospedada existe ainda — essa é a condição.
+- **53, o conselho de fechamento.** Critérios fixados antes de julgar,
+  da régua como escrita; C7 1-4 e C8 1-8 julgados um a um; C8 fechado,
+  C7 condicionado à primeira corrida hospedada de push de
+  `ci.yml`/`regtest.yml` ser verde (vermelha reabre em 36/37); limites
+  nomeados mantidos em `GATES_C7_C8.pt-BR.md` (lotes DKG, montagem do
+  fundo em pedaços, taxa v2 do roll, os dois motores não podem rodar num
+  cofre só, saque do livro por ordem de chegada, `tx.rs`, resíduo de
+  nomes); visão completa reavaliada imóvel, 40,8%. Roll WP6 em Signet
+  de 2026-12-22 observação datada; falha reabre a A8.
 
 ## 0.10.0 — 2026-12-17
 

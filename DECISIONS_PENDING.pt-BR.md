@@ -1,11 +1,11 @@
 # Decisões abertas — a lista curta
 
-[English](DECISIONS_PENDING.md) · Atualizado em 2026-12-17
+[English](DECISIONS_PENDING.md) · Atualizado em 2026-12-18
 
 Só perguntas genuinamente indecididas moram aqui, cada uma com quem
 decide e o que a dispara. Todo o resto tem casa e não se repete:
 
-- **Decidido:** seções 1-36 de `DECISIONS.md`. Isso inclui os
+- **Decidido:** seções 1-53 de `DECISIONS.md`. Isso inclui os
   parâmetros da pool, a divisão de reservas, a pausa no circuit
   breaker, claims, alocação de haircut e regras de saque (seções 5,
   8-19), a economia da auditoria (21-22) e **a SOL-09 (seção 23):
@@ -68,6 +68,9 @@ gatilho dispara, e então por conselho com números medidos:
 - **O formato da pool classe-B** (pausa + híbrido largo, seção 27):
   a alternativa só-stableswap reabre com volume classe-B medido
   contra frequência de gap; nenhum dos dois existe hoje.
+- **Condição da CI hospedada (seção 53):** C7 fechado condicionado à
+  primeira corrida hospedada de push de `ci.yml`/`regtest.yml` ser
+  verde; vermelha reabre em 36/37. Quem publicar confere e registra.
 - **Roll WP6 na Signet, 2026-12-22:** observação datada, não
   decisão. Se falhar, a fatia A8 reabre (`V1_RULER.pt-BR.md`).
 

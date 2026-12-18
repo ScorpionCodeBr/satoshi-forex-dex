@@ -2,6 +2,14 @@
 
 [English](GATES_C7_C8.md)
 
+**Conselho de fechamento, 2026-12-18 (DECISIONS 53, última seção deste
+arquivo): C8 fechado, C7 fechado condicionado à primeira corrida
+hospedada de push de `ci.yml`/`regtest.yml` ser verde — 37/37 = 100%
+condicionado à CI hospedada verde, ao lado de 40,8% da visão completa,
+desenho 0.11.0, NÃO um produto. Corrida hospedada vermelha reabre o C7
+em 36/37. O registro datado abaixo fica como evidência dos seus dias;
+onde ele diz que um portão está aberto, governa a seção de fechamento.**
+
 **Veredito: nenhum dos dois portões fecha nesta rodada. 35/37 fatias da
 v1.0 = 94,6%, ao lado de 40,8% da visão completa das Fases 0–5
 (`V1_RULER.pt-BR.md`). Desenho, motor e simulações, NÃO um produto —
@@ -669,3 +677,70 @@ regtest na cabeça mesclada, qualquer CI hospedada, qualquer coisa na Signet.
 Desenho, motor e simulações, NÃO um produto — adoção zero, sem liquidez viva,
 estabilidade/peg real não provados, mainnet só com decisão expressa nova do
 autor.
+
+## Conselho de fechamento, 2026-12-18 (DECISIONS 53): C8 fechado, C7 condicionado
+
+O conselho se reuniu sobre a evidência mesclada: corridas completas em
+`d79223f` e no head final `8f54a14` (Rust release 165, protótipo 1.265
+com o portão do binário WP5 ligado, oráculo 538, raiz 113, docs-sync
+133, zero pulos, zero `expectedFailure`), a matriz de regtest 15 de 16
+verde em `d79223f` e os cinco ensaios afetados pelo código ou
+incompletos verdes em `8f54a14` (tabela inteira do fundo 24/24,
+segurado 18/18, antecipado 11/11, antecipado de coorte 15/15, CET de
+coorte 26/26 em release rotulado; os outros onze não tocam módulo
+mudado, por análise de imports, e não são reivindicados de novo nesse
+head).
+
+Os critérios foram fixados antes de julgar, da régua como escrita
+(DECISIONS 53, na íntegra lá): os textos das fatias governam e restos
+são lista de evidência, não fatias novas; emulação conta e diz que é;
+os limites pós-v1.0 da própria régua — incluindo o portador do fundo
+no L1 — nunca são portões, e construir além de um limite não converte
+sua profundidade inacabada em portão; defeito que falsifica afirmação
+contada bloqueia, profundidade nomeada não; calendário e mundo externo
+não são esperados nem fingidos (o precedente A8/WP6); provado
+impossível não é resto; notas como entregues.
+
+**Veredito: 37/37 = 100% do desenho/motor/simulações, condicionado à
+CI hospedada verde, ao lado de 40,8% da visão completa, desenho
+0.11.0. NÃO um produto — adoção zero, sem liquidez viva,
+estabilidade/peg reais não provados, mainnet só com decisão expressa
+nova do dono.** Os restos 1-4 do C7 e 1-8 do C8 são julgados um a um na
+DECISIONS 53. **A condição, exata:** a primeira corrida hospedada de
+push de `ci.yml` e `regtest.yml` no head publicado tem de ser verde;
+vermelha, estourada no tempo ou não rodável reabre o C7
+automaticamente em 36/37 (97,3%) no commit seguinte, fechando de novo
+só com corrida hospedada verde. O ensaio do fundo só-por-dispatch e as
+grades de propriedades não são portão (fundo rodado inteiro local,
+24/24). Quem publicar tem de conferir essa corrida e registrá-la; até
+lá nenhuma frase cita o 100% sem a condição. O roll WP6 em Signet de
+2026-12-22 fica observação datada cuja falha reabre a A8.
+
+Limites nomeados que ficam, com gatilhos, nenhum largado: lotes de
+nonces DKG e proponente de reserva, linhas não amarradas no anúncio
+antecipado (ambos vivacidade de um evento antecipado, vencimento
+intacto; gatilho: operadores reais / próxima mudança comportamental de
+formato); protocolo de montagem do fundo em pedaços, taxa v2 do roll
+(rolagem e seguro mutuamente exclusivos no driver), driver da tranche
+paramétrica, chaves de membro pela CLI do WP5, ligação livro/L1 (**os
+dois motores não podem rodar num cofre só**); sucessor do autoroll
+nomeado, não executado; binário só 2x; penhasco do livro e saque único
+por ordem de chegada fora de época segurada, pausa do `draw()` manual,
+escrow não pagável por detentor, capacidade com bond não composta,
+sobretaxa M6 não calibrada; `tx.rs` com 14.258 linhas sem divisão;
+resíduo de nomes do formato assinado exatamente como precificado
+(uns 470 rótulos assinados, 47 rótulos brasileiros, 90 domínios de
+explorador, 11 comentários, 27 citações datadas — plano v3 escrito, o
+dono pode ordená-lo, a próxima mudança comportamental de formato tem
+de carregá-lo); DECISIONS em português como índice travado por teste,
+evidência datada em inglês, pela política de tradução adotada na seção
+53. Pós-v1.0 por natureza, sem mudança: operadores independentes, rede
+viva e quadro público, descoberta de pares, defesas contra spam,
+Noise_XX auditado, viés de aborto seletivo do DKG, fontes reais de
+preço, liquidez, peg real, auditoria independente.
+
+Visão completa reavaliada na mesma tabela e imóvel: nenhuma entrega
+parcial cumpriu seu critério do roadmap, 10,00 + 11,25 + 8,33 + 5,00 +
+5,00 + 1,25 = 40,83, impresso 40,8%. Versão 0.11.0, não 1.0.0: a
+corrida hospedada ainda está à frente do portão do C7, e 1.0.0 lê como
+produto estável, que isto não é em porcentagem nenhuma.

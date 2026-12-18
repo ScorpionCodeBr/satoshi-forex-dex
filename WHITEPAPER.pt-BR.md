@@ -1,8 +1,8 @@
 # Satoshi Forex DEX (SFD) — Cofres de moeda fiduciária com colateral em bitcoin, e o mercado que eles poderiam virar
 
 **Protocolo:** Satoshi Forex DEX (SFD)
-**Versão do desenho:** 0.10.0 (2026-12-17, `CHANGELOG.md`). Este corpo foi
-reescrito para a 0.10.0; o texto v0.3.0 que ele substitui vive no histórico
+**Versão do desenho:** 0.11.0 (2026-12-18, `CHANGELOG.md`). Este corpo foi
+reescrito para a 0.10.0 e costurado ao conselho de fechamento (DECISIONS 53); o texto v0.3.0 que ele substitui vive no histórico
 do git.
 **O que existe:** cofres DLC bilaterais, não fungíveis, de Nível 1, para USD,
 EUR e BRL — desenho, motor e simulações na régua fechada de `V1_RULER.md`,
@@ -43,15 +43,17 @@ financeira, jurídica ou tributária.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** (`V1_RULER.md`) | **35/37 fatias fechadas = 94,6%** | Desenho bilateral, não fungível, de Nível 1, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Parcial conta zero. |
+| **v1.0** (`V1_RULER.md`) | **37/37 fatias fechadas = 100%, condicionado à CI hospedada verde** | Desenho bilateral, não fungível, de Nível 1, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Parcial conta zero. |
 | **Visão completa, Fases 0–5** (`ROADMAP.md`) | **40,8%** | Tudo o que o roteiro promete, incluindo auditorias independentes, mainnet guardada, anos de operação limpa e as moedas da cauda longa. Pesos e aritmética no `README.md`; entrega parcial conta 0,5. |
 
-A distância entre os números é o ponto: uma régua de laboratório quase fechada
-ao lado de uma visão muito maior. As duas fatias abertas da v1.0 são os portões
-— C7 (clientes rigorosos ocultos) e C8 (passagem adversarial final mais conselho
-de fechamento) — registrados com seus restos exatos em `GATES_C7_C8.md`.
-Re-rotular um resto como limite pós-v1.0 para fechar 100% seria um 100% falso, e
-a régua o proíbe.
+A distância entre os números é o ponto: uma régua de laboratório fechada ao
+lado de uma visão muito maior. O conselho de fechamento (DECISIONS 53,
+2026-12-18) fechou o C8 e fechou o C7 condicionado à primeira corrida
+hospedada de push de `ci.yml`/`regtest.yml` ser verde; vermelha ou estourada
+no tempo reabre o C7 em 36/37 automaticamente, e a condição não pode ser
+separada do 100% ao citar. Os restos julgados, e os limites nomeados que
+ficam, estão em `GATES_C7_C8.pt-BR.md`. Fechar a régua do laboratório moveu a
+visão completa em exatamente nada.
 
 ### 1.2 O que a v1.0 é, e o que não é
 
@@ -715,7 +717,7 @@ naqueles termos, e nenhum parâmetro deste documento encontrou um HP real. A rot
 declarados não são medições: passos diários, funding e oferta constantes, sem hedge
 nem custo de capital do HP.
 
-## 8. Parâmetros (0.10.0)
+## 8. Parâmetros (0.11.0)
 
 | Parâmetro | Valor |
 |---|---|

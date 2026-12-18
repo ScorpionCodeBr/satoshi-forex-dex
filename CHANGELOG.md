@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.10.0 (2026-12-17).**
+**Current design version: 0.11.0 (2026-12-18).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -25,6 +25,79 @@ commits it covers. The manifesto keeps its own dated version (0.1,
 2026-12-07) because its text has not changed; archived snapshots
 (`spec/archived_snapshots.toml`) keep the version they were written
 under, because history is not edited in place.
+
+## 0.11.0 — 2026-12-18
+
+Minor bump: decided design changes DECISIONS 39-52, which 0.10.0 was
+left heading in the open (the hidden technician's major), plus the
+closing council, section 53. State: **37/37 v1.0 slices = 100% of the
+design/motor/simulations, conditional on green hosted CI, beside
+40.8% of the full Phases 0-5 vision. NOT a product** — adoption zero,
+no live liquidity, real stability/peg unproven, mainnet only on the
+owner's new express decision. Not 1.0.0: C7's hosted run is still
+ahead of its gate, and 1.0.0 reads as a stable product.
+
+- **39, grid v2.** The 50 bp deductible is gap-only first loss, never
+  in-band grid noise; constant-ratio grid v2, same 301 CETs, worst
+  deviation 23.2/30.0 bp against v1 50.4/83.0, wired versioned
+  through Python, oracle, Rust, threshold and WP5; v1 bit for bit.
+- **40, C8 code remainders.** 86,400 s refund grace floor on all three
+  paths; nobody pays the redeem fee on 301, one rule one source; WP5
+  tail completion pre-checked secret-free before the oracle nonce
+  burns.
+- **41 + 44 + 46 + 47, unilateral early settlement.** First-passage
+  event per vault, six-hourly cohort checkpoints (threshold 11/11,
+  cohort 15/15 in regtest), `SFDE` sessions, keeper, per-operator
+  transport in separate processes with durable burn and board-first
+  reveal, grid v2 price-zone edge with both v2 settlements spent
+  12/12. It removes the counterparty from the exit, never the oracle.
+- **42, router quote v2 and funding.** 302 flat at the cap, 301 refused
+  by name before booking; funding reconciled to one capped kinked
+  curve with the legacy bound named.
+- **43 + 48, the fund's L1 carrier.** Closed insured cohort epoch fund:
+  members n-of-n, fees on chain in insured terms v2, enumerated draws
+  with the haircut in the signed outputs, cap at enrollment, whole
+  3,071-bucket table pre-signed and recomputed secret-free, regtest
+  24/24; Rust v2 fee output and drivers 18/18 (84 sats of dust at WP5
+  scale, refused by name). A global cap, a compulsory fee and any
+  carrier between uninsured strangers proved impossible in Bitcoin
+  today.
+- **45, proposed then decided in 53.** Translation policy adopted
+  (living documents paired same-commit, decisions as test-locked
+  Portuguese index, dated evidence English); signed-format name
+  residue a named limit with the v3 plan written.
+- **49 + 52, routed 301.** Gap plus draw plus fresh mint counted and
+  refused; exit-only route built, then its zero-shortfall mint leg
+  removed without exception after M5 showed 99.9% re-levering. The
+  28,614-sat cliff is ledger-only, flat on L1 gross, priced.
+- **50, board and clock (H1/M4).** Pinned announcements verified before
+  any slot, author/payload-bound slots, per-entry quarantine, clock
+  ceiling at maturity plus one TWAP hour, poison proposals as
+  persisted candidates, state persisted across restart, private
+  reveal corrected to one signer.
+- **51, the fund answers H2-H5 and M1/M2/M3/M6.** Ghosts bound by
+  derived premiums, consolidation, cap, currency and maturity;
+  dissolution grace and pre-signed remainder dissolutions; **base
+  cover maturity-only, printed everywhere**, beside the opt-in
+  parametric early tranche; dust reallocated so the deepest crash
+  draws; curve band to 1,200 bp; n-of-n derived from member keys;
+  risk-priced surcharge, declared parameter, not actuarial science.
+- **Evidence and clients.** Cohort tails 47/47 and threshold tails
+  49/49 in regtest; whitepaper/architecture/manual rewritten EN+PT-BR;
+  CI workflows in tree; hidden clients graded manual-only 7.0/10,
+  technician 7.8/10, hurried 7.0/10 before the fixes, their majors
+  fixed; complete suites whole at the final head `8f54a14` (Rust 165,
+  prototype 1,265, oracle 538, root 113, docs-sync 133, zero skips,
+  zero `expectedFailure`), regtest matrix and affected rehearsals
+  green. No hosted CI run exists yet — that is the condition.
+- **53, the closing council.** Criteria fixed before judging, from the
+  ruler as written; C7 1-4 and C8 1-8 judged one by one; C8 closed,
+  C7 conditional on the first hosted push run of `ci.yml`/`regtest.yml`
+  being green (red reopens at 36/37); named limits kept in
+  `GATES_C7_C8.md` (DKG batches, chunked fund setup, roll fee v2,
+  both motors must not run on one vault, first-come ledger draw,
+  `tx.rs`, name residue); full vision re-scored unmoved, 40.8%. WP6
+  Signet roll 2026-12-22 a dated observation; failure reopens A8.
 
 ## 0.10.0 — 2026-12-17
 

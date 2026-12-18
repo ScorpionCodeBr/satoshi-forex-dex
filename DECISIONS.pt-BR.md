@@ -1,7 +1,7 @@
 # Registro de decisões — ÍNDICE em português (não é tradução)
 
 > **Este arquivo não decide nada e não é uma segunda fonte.**
-> `DECISIONS.md` (seções 1–52 em 2026-12-18; a contagem de
+> `DECISIONS.md` (seções 1–53 em 2026-12-18; a contagem de
 > linhas não é repetida aqui, porque envelhece em silêncio — o
 > teste do índice trava as linhas das seções) é o
 > único registro normativo. Em qualquer divergência — de número, de
@@ -82,6 +82,7 @@
 | 50 | O quadro verifica e o relógio tem teto: H1/M4 do adversarial final | 4392 |
 | 51 | O fundo de época responde H2–H5 e M1/M2/M3/M6: fantasmas amarrados, dissolução com carência, só-no-vencimento impresso | 4433 |
 | 52 | M5: a perna de mint roteada é removida sem exceção, o penhasco é só de livro e está precificado | 4497 |
+| 53 | O conselho de fechamento: C7 e C8 julgados na régua como escrita, 37/37 condicionado à CI hospedada, desenho 0.11.0 | 4534 |
 
 Desenho, motor e simulações, **NÃO um produto** — adoção zero, sem
 liquidez viva, estabilidade/peg real não provados, mainnet só com

@@ -42,20 +42,20 @@ Manifesto: [MANIFESTO.pt-BR.md](MANIFESTO.pt-BR.md) ·
 Desenho completo: [WHITEPAPER.pt-BR.md](WHITEPAPER.pt-BR.md) ·
 Régua fechada da v1.0: [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md) ·
 Manual (comece aqui): [MANUAL.pt-BR.md](MANUAL.pt-BR.md) ·
-Versão do desenho **0.10.0** (2026-12-17): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
+Versão do desenho **0.11.0** (2026-12-18): [CHANGELOG.pt-BR.md](CHANGELOG.pt-BR.md) —
 desenho, motor e simulações na régua fechada, NÃO um produto:
 adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
 mainnet só com decisão expressa nova do dono.
 
-## Estado, em duas réguas (2026-12-17)
+## Estado, em duas réguas (2026-12-18)
 
 Os dois números são sempre reportados juntos, para fechar o escopo da v1.0
 nunca parecer um salto de progresso. A distância entre eles é o ponto:
-uma régua de laboratório quase fechada ao lado de uma visão muito maior.
+uma régua de laboratório fechada ao lado de uma visão muito maior.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **35/37 fatias fechadas = 94,6%** | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **37/37 fatias fechadas = 100%, condicionado à CI hospedada verde** (DECISIONS 53: a primeira corrida hospedada de push tem de ser verde, ou o C7 reabre em 36/37) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -181,7 +181,7 @@ flowchart LR
    DEX onde alguém possa negociar, e as cotações da retaguarda de
    cunhagem/resgate excluem a liquidez viva que não existe.
 
-### O que os ciclos 2-3 acrescentaram (2026-12-17, DECISIONS 39, 42-49; C7/C8 abertas)
+### O que os ciclos 2-3 acrescentaram (2026-12-17, DECISIONS 39, 42-49; portões então abertos, fechados em 2026-12-18 na seção 53)
 
 - Grade v2, geométrica e versionada (v1 bit a bit, ainda o padrão;
   pior 23,2/30,0 pb contra 50,4/83,0 da v1), as duas liquidações v2
@@ -209,13 +209,23 @@ flowchart LR
   de poeira, a faixa da curva, o fundo qualquer-P2TR e o risco sem
   preço estão amarrados ou precificados; a perna de mint roteada
   saiu sem exceção. Os sete marcadores de defeito reproduzido foram
-  aposentados; C7/C8 continuam abertos até a evidência completa e o
-  conselho de fechamento.
-- Ainda à frente, exatamente: lotes de DKG/proponente de reserva, o
-  protocolo de montagem do fundo em pedaços, a saída de taxa v2 da
-  transação de roll, o penhasco e o saque do livro por ordem de
-  chegada, e a corrida completa, a CI hospedada verde e o conselho
-  de fechamento (`GATES_C7_C8.pt-BR.md`). **35/37 = 94,6% ao lado de 40,8%**, desenho, motor e simulações, NÃO um produto.
+  aposentados.
+- O conselho de fechamento se reuniu (2026-12-18, DECISIONS 53) sobre
+  a evidência completa: suítes inteiras no head final (Rust 165,
+  protótipo 1.265, oráculo 538, raiz 113, zero pulos), matriz de
+  regtest e ensaios afetados verdes, clientes ocultos com notas
+  7,0/7,8/7,0 antes das correções. O C8 fecha; o C7 fecha
+  **condicionado à primeira corrida hospedada de push de
+  `ci.yml`/`regtest.yml` ser verde** — vermelha ou estourada no tempo
+  reabre em 36/37 automaticamente. Limites nomeados que ficam, nenhum
+  uma fatia: lotes de DKG/proponente de reserva, o protocolo de
+  montagem do fundo em pedaços, a saída de taxa v2 do roll (rolagem e
+  seguro mutuamente exclusivos no driver; os dois motores não podem
+  rodar num cofre só), o penhasco do livro e o saque por ordem de
+  chegada, `tx.rs`, o resíduo de nomes do formato assinado
+  (`GATES_C7_C8.pt-BR.md`). **37/37 = 100% condicionado à CI hospedada
+  verde, ao lado de 40,8%**, desenho, motor e simulações, NÃO um
+  produto.
 
 
 ## Exemplo numérico — rodado do código

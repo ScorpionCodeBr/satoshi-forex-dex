@@ -21,14 +21,13 @@ velho). O histórico datado que ela carregava não se perdeu: vive em
 arquivo descreve a árvore como ela está, e diz com clareza quais
 comandos foram rodados de novo para esta edição e quais não foram.
 
-Estado, nas duas réguas sempre reportadas lado a lado (2026-12-17,
+Estado, nas duas réguas sempre reportadas lado a lado (2026-12-18,
 governa [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)):
-**35/37 fatias da v1.0 fechadas = 94,6%**, ao lado de **40,8% da visão
-completa das Fases 0–5**. Versão do desenho 0.10.0. Os dois itens
-abertos da v1.0 são os portões de fechamento C7 (clientes ocultos
-rigorosos) e C8 (passagem adversarial final mais conselhão); os restos
-exatos estão em [`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md),
-não reetiquetados aqui.
+**37/37 fatias da v1.0 fechadas = 100%, condicionado à CI hospedada
+verde** (DECISIONS 53; corrida hospedada vermelha reabre o C7 em
+36/37), ao lado de **40,8% da visão completa das Fases 0–5**. Versão do
+desenho 0.11.0. Os limites nomeados que ficam estão em
+[`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md), não largados aqui.
 
 ## Comece por aqui
 

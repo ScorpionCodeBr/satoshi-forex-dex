@@ -1,8 +1,8 @@
 # Satoshi Forex DEX (SFD) — Bitcoin-Collateralized Fiat Vaults, and the Market They Could Become
 
 **Protocol:** Satoshi Forex DEX (SFD)
-**Design version:** 0.10.0 (2026-12-17, `CHANGELOG.md`). This body was
-rewritten for 0.10.0; the v0.3.0 text it replaces lives in git history.
+**Design version:** 0.11.0 (2026-12-18, `CHANGELOG.md`). This body was
+rewritten for 0.10.0 and stitched to the closing council (DECISIONS 53); the v0.3.0 text it replaces lives in git history.
 **What exists:** Tier-1 bilateral, non-fungible DLC vaults for USD, EUR
 and BRL — design, motor and simulations on the closed ruler in
 `V1_RULER.md`, **NOT a product**. Adoption zero, no live liquidity, real
@@ -44,15 +44,17 @@ financial, legal, or tax advice.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** (`V1_RULER.md`) | **35/37 slices closed = 94.6%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Partial counts zero. |
+| **v1.0** (`V1_RULER.md`) | **37/37 slices closed = 100%, conditional on green hosted CI** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Partial counts zero. |
 | **Full vision, Phases 0–5** (`ROADMAP.md`) | **40.8%** | Everything the roadmap promises, including independent audits, guarded mainnet, years of clean operation and the long-tail currencies. Weights and arithmetic in `README.md`; a partial deliverable counts 0.5. |
 
-The distance between the numbers is the point: a nearly closed
-laboratory ruler beside a much larger vision. The two open v1.0 slices
-are the gates — C7 (hidden rigorous clients) and C8 (final adversarial
-pass plus closing council) — recorded with their exact remainders in
-`GATES_C7_C8.md`. Relabelling a remainder a post-v1.0 limit to close 100%
-would be a false 100%, and the ruler prohibits it.
+The distance between the numbers is the point: a closed laboratory
+ruler beside a much larger vision. The closing council (DECISIONS 53,
+2026-12-18) closed C8 and closed C7 conditional on the first hosted
+push run of `ci.yml`/`regtest.yml` being green; red or timed out
+reopens C7 at 36/37 automatically, and the condition may not be quoted
+away from the 100%. The remainders it judged, and the named limits that
+remain, are in `GATES_C7_C8.md`. Closing the laboratory ruler moved
+the full vision by exactly nothing.
 
 ### 1.2 What v1.0 is, and is not
 
@@ -715,7 +717,7 @@ fixed one-way (the fund gets 60% of mint/redeem, not 50%). Declared
 scenarios are not measurements: daily steps, constant funding and supply,
 no HP hedging or capital cost.
 
-## 8. Parameters (0.10.0)
+## 8. Parameters (0.11.0)
 
 | Parameter | Value |
 |---|---|

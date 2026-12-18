@@ -22,12 +22,12 @@ file describes the tree as it stands, and says plainly which commands
 were re-run for this edition and which were not.
 
 Status, on the two rulers that are always reported together
-(2026-12-17, [`../V1_RULER.md`](../V1_RULER.md) governs):
-**35/37 v1.0 slices closed = 94.6%**, beside **40.8% of the full
-Phases 0–5 vision**. Design version 0.10.0. The two open v1.0 items
-are the closing gates C7 (hidden rigorous clients) and C8 (final
-adversarial pass plus closing council); their exact remainders are in
-[`../GATES_C7_C8.md`](../GATES_C7_C8.md), not relabelled here.
+(2026-12-18, [`../V1_RULER.md`](../V1_RULER.md) governs):
+**37/37 v1.0 slices closed = 100%, conditional on green hosted CI**
+(DECISIONS 53; a red hosted push run reopens C7 at 36/37), beside
+**40.8% of the full Phases 0–5 vision**. Design version 0.11.0. The
+named limits that remain are in
+[`../GATES_C7_C8.md`](../GATES_C7_C8.md), not dropped here.
 
 ## Start here
 

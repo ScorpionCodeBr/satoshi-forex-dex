@@ -1,11 +1,11 @@
 # Open decisions — the short list
 
-[Português](DECISIONS_PENDING.pt-BR.md) · Updated 2026-12-17
+[Português](DECISIONS_PENDING.pt-BR.md) · Updated 2026-12-18
 
 Only genuinely undecided questions live here, each with who decides
 and what triggers it. Everything else has a home and is not repeated:
 
-- **Decided:** `DECISIONS.md` sections 1-36. That includes the pool
+- **Decided:** `DECISIONS.md` sections 1-53. That includes the pool
   parameters, reserve split, breaker pause, claims, haircut
   allocation and draw rules (sections 5, 8-19), the audit economics
   (21-22), and **SOL-09 (section 23): Tier-1 bilateral,
@@ -63,6 +63,9 @@ their trigger fires, and then by council with measured numbers:
 - **Class-B pool shape** (pause + wide hybrid, section 27): the
   stableswap-only alternative reopens on measured class-B volume
   versus gap frequency; neither exists today.
+- **Hosted CI condition (section 53):** C7 closed conditional on the
+  first hosted push run of `ci.yml`/`regtest.yml` being green; red
+  reopens it at 36/37. Whoever publishes checks and records that run.
 - **WP6 Signet roll, 2026-12-22:** a dated observation, not a
   decision. If it fails, slice A8 reopens (`V1_RULER.md`).
 

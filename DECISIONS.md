@@ -4530,3 +4530,206 @@ Honest remainder: this removes the frictionless atomic re-lever,
 not re-levering through the normal path; bonded provider capacity
 is still uncomposed, and the first-come, single-use, final ledger
 draw outside a cohort remains the largest unfairness in the ledger.
+
+## 53. The closing council: C7 and C8 judged on the ruler as written, 37/37 conditional on hosted CI, design 0.11.0 (2026-12-18)
+
+This is C8 remainder 8, the closing council itself. It read the ruler
+whole, the gate record with every addendum, the hidden clients
+(`docs/hidden-clients-2026-12-18.md`), the final adversarial
+(`docs/final-adversarial-2026-12-18.md`), the corrections (sections
+50-52) and the evidence merged for it: the complete runs at `d79223f`
+and at the final head `8f54a14`, the regtest matrix re-run and the
+final-corrections regtest re-runs (`docs/complete-run-*.md`,
+`docs/regtest-*.md`, all 2026-12-18).
+
+**Verdict: C8 closes. C7 closes conditionally. 37/37 slices = 100% of
+the design/motor/simulations on the closed ruler, conditional on the
+first hosted run of the push workflows on the published head being
+green; beside it, always, 40.8% of the full Phases 0-5 vision. NOT a
+product -- adoption zero, no live liquidity, real stability/peg
+unproven, mainnet only on the owner's new express decision.** The
+condition is part of the number and may not be quoted away: if
+`ci.yml` or `regtest.yml` on push comes back red, timed out or
+unrunnable on the published head, C7 reopens automatically, the count
+returns to 36/37 (97.3%) in the next commit, and it closes again only
+on a green hosted run. The dispatch-only fund rehearsal and property
+grids are not part of the condition (the fund was run whole locally,
+24/24; a dispatch measures hosted time, it does not gate).
+
+### Criteria, fixed before judging, derived from the ruler
+
+No new ruler was invented to close. The council applied only what
+`V1_RULER.md` already said on the day the denominator was closed:
+
+1. **The slice text governs; remainders are an evidence list, not new
+   slices.** The denominator is closed at 37. C7 is "hidden rigorous
+   clients (manual-only, rigorous technician, hurried user) with
+   grades"; C8 is "final adversarial pass + closing council on this
+   ruler". A remainder blocks only if it shows the slice, or a slice
+   already counted closed, is not true as claimed.
+2. **Closed = code and tests/evidence in the tree; emulation counts
+   and says it is emulation.** Independence, a live network and real
+   prices were never in the denominator.
+3. **The ruler's own post-v1.0 limits are never gates** -- its words.
+   That list names, among others, seven independent operators, a
+   real network, vetted Noise_XX, independent audits, adoption and
+   liquidity, and "the insurance fund's L1 custody/carrier,
+   protocol-fee collection and cap enforcement between bilateral
+   strangers (named C8 remainder, not silently assumed)". Work built
+   beyond a named limit does not convert its own unfinished depth
+   into a v1.0 gate; otherwise building more would move the ruler
+   backwards, and no ruler may punish evidence.
+4. **A defect that falsifies a counted claim blocks; named depth does
+   not.** Theft, broken conservation, settlement that does not exist
+   in scope, a silent wrong number on the surface: blocking, as the
+   tails were. Wiring beyond a slice's criterion, hygiene, an
+   uncalibrated declared parameter, a refusal that fails closed by
+   name: limits, printed, never smoothed.
+5. **Calendar and the outside world are neither waited for nor
+   faked.** The ruler's own precedent is A8: closed on regtest, the
+   2026-12-22 Signet roll a dated observation with a pre-registered
+   reopening trigger. Hosted CI is the same shape: it cannot run
+   before the push that publishes it, the identical suites were run
+   complete locally, so the hosted run is a pre-registered condition
+   with automatic reopening -- not a claim that it already passed.
+6. **Proved impossible is not a remainder** (global cap, compulsory
+   fee, carrier between uninsured strangers, section 43; indemnity
+   at the member cap, section 51).
+7. **Grades are as delivered.** Client flaws must be fixed or named;
+   no re-grade after fixes is invented, and no grade is claimed that
+   no client gave.
+
+### C7 remainders 1-4, judged
+
+| # | Remainder as written | Judgement |
+|---|---|---|
+| 1 | No hosted CI; no complete run on the new head | **Complete run closed; hosted CI the explicit condition.** At `8f54a14`, clean tree: Rust release 165 passed 0 ignored, prototype 1,265 with the WP5 binary gate on, oracle 538, root 113, `simulate.py` exit 0, currency audit 167, docs-sync 133, regtest-offline 6, zero skips, zero `expectedFailure`. Regtest: 15 of 16 green at `d79223f`, then the five code-affected or uncompleted rehearsals green at `8f54a14` (fund whole table 24/24, insured 18/18, early 11/11, cohort early 15/15, cohort CET 26/26 in labelled release), the other eleven shown by import analysis to touch no changed module and not re-claimed on that head. Hosted CI has never run because the workflows are unpublished; criterion 5 applies, condition above. |
+| 2 | Whitepaper/architecture rewrite | **Closed.** Both rewritten EN+PT-BR (tails, cohort, fund, per-path trust, evidence boundaries, maturity-only cover); this council updates their version and count, which is a stitch, not a rewrite. |
+| 3 | Graded manual-only report; manual cohort/tail coverage; stale prototype README | **Closed.** Three personas graded at `d79223f`: manual-only **7.0/10**, rigorous technician **7.8/10**, hurried user **7.0/10**, before the fixes and quoted as such. Their majors were fixed (simulate citations and IOF, `--short`, manual replay inline and executed, missing ledger refused, glossary, rehearsal count exact) except the version bump, which is this section. Manual and prototype README current EN+PT-BR. No post-fix re-grade is claimed (criterion 7). |
+| 4 | Named list: A15 record, company names, docs-sync version, `tx.rs`, English-only documents, toolchain pin, verification cost, acronyms | **Closed as a gate; three named limits remain.** A15 26/26 recorded with output and completed again at the final head; 379 company/venue occurrences genericized, endpoints configurable; docs-sync checks the version string everywhere it is declared; `rust-toolchain.toml` pins 1.100.1; `scripts/verify.py` parallel; glossary extended. Remaining, none a slice criterion (criteria 1 and 4): `tx.rs` unsplit at 14,258 lines (length is not a measured defect; a move in the consensus-facing layer for no behaviour), the signed-format name residue, and large translations -- the last two decided below instead of left undecided. |
+
+**Section 45 is decided here.** The translation policy is adopted as
+proposed: English governs; living reader documents get full
+Portuguese pairs in the same commit; the decision record gets the
+test-locked Portuguese index, not a drifting second source of truth;
+dated evidence stays English, because translated verbatim output is
+falsified output. A full decisions translation reopens only with an
+owner and mechanical parity. The signed-format name residue (about
+470 signed-wire venue labels, 47 Brazilian venue labels, 90 explorer
+domains as working defaults, 11 code comments, 27 dated fee-schedule
+citations, exactly as priced in `docs/signed-format-name-residue.md`)
+is a **named limit against the author's convention, not a v1.0
+gate**: renaming signed labels is a signed-format v3 that either
+keeps the names in a public legacy registry or destroys public
+auditability of past rounds. The v3 plan stands written; the owner
+may order it at any time, and the next signed-format change for a
+behavioural reason must carry the rename with it. No document may
+claim the residue is zero.
+
+### C8 remainders 1-8, judged
+
+| # | Remainder as written | Judgement |
+|---|---|---|
+| 1 | No cohort tail regtest spend; threshold tails not on chain | **Closed.** Cohort tails 47/47, threshold tails 49/49, both re-run green in the matrix at `d79223f`; chosen buckets, one process, mocktime -- the emulation edge the ruler allows. |
+| 2 | Unilateral early settlement absent on threshold/cohort | **Closed in emulation.** Mechanism (41), wiring and cohort checkpoint 15/15 (44), per-operator transport in separate processes with durable burn, board keeper and party-only CPFP (46), board and clock hardened (50), early rehearsals re-run at the final head. It removes the counterparty from the exit, never the oracle. Depth below. |
+| 3 | Fund, fees and cap have no L1 carrier | **Closed beyond the ruler, and the rest proved impossible.** The ruler listed this carrier as a post-v1.0 limit, never a gate (criterion 3). What was built anyway: closed insured cohort epoch fund, whole 3,071-bucket table pre-signed, secret-free and spent 24/24 at the final head, Rust v2 fee output 18/18, ghosts/dissolution/dust/curve/risk bound (51), base cover maturity-only printed everywhere. Global cap, compulsory fee and any carrier between uninsured strangers are proved impossible in Bitcoin today (43). |
+| 4 | Grid deviation past the deductible | **Closed.** Deductible is gap-only first loss; grid v2 wired, worst 23.2/30.0 bp against v1 50.4/83.0, early price-zone edge decided (47), both v2 settlements regtest-spent 12/12. |
+| 5 | WP5 tails, 301 fee rule, router out-of-band | **Closed.** WP5 pre-checks secret-free before the nonce burns; nobody pays the redeem fee on 301, one rule one source (40); quote v2 admits 302 flat and refuses 301 by name (42); the routed 301 mint was counted, refused, and its last leg removed (49, 52). The 28,614-sat cliff is ledger-only, flat on L1 gross, priced and printed -- a declared unfairness, not a falsified claim. |
+| 6 | Refund builder minimum grace | **Closed.** 86,400 s floor on all three paths, refusals by name (40). |
+| 7 | Audit catalogue lag; DKG bias; Noise_XX | **Closed as a gate.** Catalogue re-checked row by row; Joint-Feldman selective-abort bias and vetted Noise_XX are the ruler's own post-v1.0 limits. B8 time-to-fund swap revenue is declared in the ruler. |
+| 8 | The closing council not held | **This section.** |
+
+The final adversarial pass was then run again on cycles 2-3 and
+found five highs and six mediums; all were fixed or priced in
+sections 50-52, every `expectedFailure` marker retired into a
+passing test, and the complete suites and affected rehearsals re-run
+green on the corrected head. A gate that demanded an adversarial pass
+find nothing would be a gate designed never to be run honestly; the
+criterion is that what it finds in scope is answered with code,
+numbers or a printed limit. It was.
+
+### The new us-and-code items, judged one by one
+
+Rigorously, against criteria 1, 3 and 4 -- if the ruler demanded any
+of these, the council would not close. It does not, and each stays
+printed as a limit with its trigger, in the gate record:
+
+- **DKG digit-nonce batches (84 a day) and fallback proposer.**
+  Provisioning depth under A7/A10/A15, all closed in loopback
+  emulation with independence explicitly not proved. Two viable
+  signer sets at burn time can waste a nonce: liveness of an early
+  event, with maturity settlement intact, not theft and not a
+  counted claim. Trigger: real operators.
+- **Rows not bound into the early announcement.** A misconfigured
+  cohort can burn a nonce on a reveal no CET spends. Same shape:
+  the early event dies, no vault pays the wrong split, maturity
+  stands. A signed-shape change, to ride the next behavioural
+  format change beside the v3 rename.
+- **Chunked fund-setup protocol; roll transaction v2 fee output;
+  parametric tranche driver; member keys through the WP5 CLI;
+  ledger/L1 double counting.** All five are depth inside the fund
+  carrier the ruler named post-v1.0 (criterion 3). Each fails
+  closed or is fenced by name today: rollover and insurance are
+  mutually exclusive in the driver, the Python terms are the CLI
+  gate, base cover is maturity-only in print, and **both motors must
+  not be run on one vault** until the linking code exists -- that
+  sentence is the limit, and no surface may drop it.
+- **Autoroll successor named, not executed.** A13 closed on the
+  keeper's regtest roll; the early-exit successor is cooperative
+  reopening depth, named by the keeper, never claimed as driven.
+- **Binary 2x only.** A limit printed inside the closed A15/B10 rows
+  themselves; the 1.5x class exists in terms, grid, cohort band and
+  a regtest bucket.
+- **First-come, single-use, final ledger draw; manual `draw()` pause;
+  escrow not payable per holder; bonded capacity uncomposed; the
+  M6 surcharge level.** The ledger's largest unfairness, said so in
+  those words. Inside an insured epoch the draw is pro-rata and
+  pre-signed; outside one there is no carrier to be fair with
+  (section 43). B5/B8 closed as emulation with the haircut
+  quantified; an uncalibrated declared parameter with no loss
+  history is not a defect a council can calibrate away.
+- **`tx.rs`, translation policy, signed-format v3.** Hygiene and the
+  two decisions taken above.
+
+None of this is relabelling to reach a number: every item was already
+outside the 37 slice texts or inside a limit the ruler printed
+before the work was built, and the two defects that did falsify
+counted claims -- the missing tails and the final adversarial's
+highs -- were built and fixed, not renamed.
+
+### Full vision, re-scored on the same table: 40.8%, unmoved
+
+Every partial was re-asked whether its roadmap criterion is now met.
+None is. Manual roll on Signet 0.5 (the WP6 roll is 2026-12-22, a
+dated observation); every row on Signet 0.5; threshold 0.5 (no
+independent operators, real network or commercial feed); auto-roll
+0.5 (regtest, not the threshold/rollup testnet); AMM pool 0.5
+(emulation, Tier 1 has no pool); SATBRL 0.5 (regtest, test oracle);
+formal verification 0.5 (property grids, not a proof); cap 0.5
+(enrollment cap inside an insured epoch and code elsewhere, a global
+cap proved impossible, nothing immutable); draw pause/post-mortem
+0.5; forwards 0.5; later-currency designs 0.5. Rollup, public
+testnet/bounty, audits, mainnet, scale caps, launches and second
+audit stay 0. Arithmetic unchanged: 10.00 + 11.25 + 8.33 + 5.00 +
+5.00 + 1.25 = 40.83, printed **40.8%**. Closing the laboratory ruler
+moved the vision by exactly nothing, and that is the honest reading
+of both numbers.
+
+### Version: 0.11.0, not 1.0.0
+
+A minor, by the recorded rule: decided design changes (39-52) and
+two slices closed, one of them conditional. The changelog's own rule
+reserves v1.0.0 for every slice closed through its gates, and C7's
+gate has a hosted run still ahead of it; printing 1.0.0 before that
+run would spend the condition this section exists to register, and
+1.0.0 also reads to a stranger as a stable product, which this is
+not at any percentage. If the hosted run is green, a later dated
+entry may take the design to 1.0.0 under the mandatory label, or
+keep 0.11.x on purpose; either is a decision, neither is owed.
+
+**100% of the design/motor/simulations on the closed ruler,
+conditional on green hosted CI as registered above, NOT a product --
+adoption zero, no live liquidity, real stability/peg unproven,
+mainnet only on the owner's new express decision.** Beside it,
+40.8% of the full vision. The WP6 Signet roll on 2026-12-22 stays a
+dated observation: if it fails, A8 reopens and the count falls.

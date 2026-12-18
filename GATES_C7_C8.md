@@ -2,6 +2,14 @@
 
 [Português](GATES_C7_C8.pt-BR.md)
 
+**Closing council, 2026-12-18 (DECISIONS 53, last section of this
+file): C8 closed, C7 closed conditional on the first hosted push run
+of `ci.yml`/`regtest.yml` being green -- 37/37 = 100% conditional on
+green hosted CI, beside 40.8% of the full vision, design 0.11.0, NOT
+a product. A red hosted run reopens C7 at 36/37. The dated record
+below stands as its days' evidence; where it says a gate is open, the
+closing section governs.**
+
 **Verdict: neither gate closes in this round. 35/37 v1.0 slices =
 94.6%, beside 40.8% of the full Phases 0–5 vision (`V1_RULER.md`).
 Design, motor and simulations, NOT a product — adoption zero, no live
@@ -624,3 +632,66 @@ merged head, any hosted CI, Signet anything.
 Design, motor and simulations, NOT a product — adoption zero, no live
 liquidity, real stability/peg unproven, mainnet only on the owner's new
 express decision.
+
+## Closing council, 2026-12-18 (DECISIONS 53): C8 closed, C7 conditional
+
+The council sat on the merged evidence: complete runs at `d79223f` and
+at the final head `8f54a14` (Rust release 165, prototype 1,265 with
+the WP5 gate on, oracle 538, root 113, docs-sync 133, zero skips, zero
+`expectedFailure`), the regtest matrix 15 of 16 green at `d79223f` and
+the five code-affected or uncompleted rehearsals green at `8f54a14`
+(fund whole table 24/24, insured 18/18, early 11/11, cohort early
+15/15, cohort CET 26/26 labelled release; the other eleven touch no
+changed module by import analysis and are not re-claimed on that head).
+
+Criteria were fixed before judging, from the ruler as written
+(DECISIONS 53, in full there): slice texts govern and remainders are
+an evidence list, not new slices; emulation counts and says so; the
+ruler's own post-v1.0 limits -- including the fund's L1 carrier -- are
+never gates, and building beyond a limit does not convert its
+unfinished depth into one; a defect that falsifies a counted claim
+blocks, named depth does not; calendar and the outside world are
+neither waited for nor faked (the A8/WP6 precedent); proved impossible
+is not a remainder; grades as delivered.
+
+**Verdict: 37/37 = 100% of the design/motor/simulations, conditional
+on green hosted CI, beside 40.8% of the full vision, design 0.11.0.
+NOT a product -- adoption zero, no live liquidity, real stability/peg
+unproven, mainnet only on the owner's new express decision.** C7
+remainders 1-4 and C8 remainders 1-8 are judged one by one in
+DECISIONS 53. **The condition, exactly:** the first hosted push run of
+`ci.yml` and `regtest.yml` on the published head must be green; red,
+timed out or unrunnable reopens C7 automatically at 36/37 (97.3%) in
+the next commit, closing again only on a green hosted run. The
+dispatch-only fund rehearsal and property grids do not gate (fund run
+whole locally, 24/24). Whoever publishes must check that run and
+record it; until then no sentence may quote the 100% without its
+condition. The WP6 Signet roll on 2026-12-22 stays a dated
+observation whose failure reopens A8.
+
+Named limits that remain, with triggers, none dropped: DKG
+digit-nonce batches and fallback proposer, rows not bound into the
+early announcement (both liveness of an early event, maturity intact;
+trigger: real operators / next behavioural format change); chunked
+fund-setup protocol, roll v2 fee output (rollover and insurance
+mutually exclusive in the driver), parametric tranche driver, member
+keys through the WP5 CLI, ledger/L1 linking (**both motors must not
+run on one vault**); autoroll successor named, not executed; binary
+2x only; ledger cliff and first-come single-use draw outside an
+insured epoch, manual `draw()` pause, escrow not payable per holder,
+bonded capacity uncomposed, M6 surcharge uncalibrated; `tx.rs` at
+14,258 lines unsplit; signed-format name residue exactly as priced
+(about 470 signed-wire labels, 47 Brazilian venue labels, 90 explorer
+domains, 11 comments, 27 dated citations -- v3 plan written, owner
+may order it, next behavioural format change must carry it);
+DECISIONS in Portuguese as test-locked index, dated evidence English,
+per the translation policy adopted in section 53. Post-v1.0 by nature,
+unchanged: independent operators, live network and public board, peer
+discovery, spam defences, vetted Noise_XX, DKG selective-abort bias,
+real price sources, liquidity, a real peg, independent audit.
+
+Full vision re-scored on the same table and unmoved: no partial
+deliverable met its roadmap criterion, 10.00 + 11.25 + 8.33 + 5.00 +
+5.00 + 1.25 = 40.83, printed 40.8%. Version 0.11.0, not 1.0.0: the
+hosted run is still ahead of C7's gate, and 1.0.0 reads as a stable
+product this is not at any percentage.

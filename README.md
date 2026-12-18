@@ -41,20 +41,20 @@ Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
 Manual (start here): [MANUAL.md](MANUAL.md) ·
-Design version **0.10.0** (2026-12-17): [CHANGELOG.md](CHANGELOG.md) —
+Design version **0.11.0** (2026-12-18): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.
 
-## Status, on two rulers (2026-12-17)
+## Status, on two rulers (2026-12-18)
 
 Both numbers are always reported together, so closing the v1.0 scope can
 never look like a jump in progress. The distance between them is the
-point: a nearly closed laboratory ruler beside a much larger vision.
+point: a closed laboratory ruler beside a much larger vision.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **35/37 slices closed = 94.6%** | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **37/37 slices closed = 100%, conditional on green hosted CI** (DECISIONS 53: the first hosted push run must be green, or C7 reopens at 36/37) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -173,7 +173,7 @@ flowchart LR
    anyone can trade on, and mint/redeem backstop quotes exclude live
    liquidity that does not exist.
 
-### What cycles 2-3 added (2026-12-17, DECISIONS 39, 42-49; C7/C8 open)
+### What cycles 2-3 added (2026-12-17, DECISIONS 39, 42-49; gates then open, closed 2026-12-18 in section 53)
 
 - Grid v2, geometric and versioned (v1 bit for bit, still default;
   worst 23.2/30.0 bp against v1 50.4/83.0), both v2 settlements
@@ -198,13 +198,21 @@ flowchart LR
   dissolution race, the missing remainder dissolution, the dust
   hole, the curve band, the any-P2TR fund and unpriced risk are
   bound or priced; the routed mint leg is gone without exception.
-  All seven reproduced-defect markers retired; C7/C8 still open
-  until the complete evidence and the closing council.
-- Still ahead, exactly: DKG batches/fallback proposer, the chunked
-  fund-setup protocol, the roll transaction's v2 fee output, the
-  cliff and first-come ledger draw, and the complete run, green
-  hosted CI and closing council (`GATES_C7_C8.md`). **35/37 = 94.6% beside 40.8%**, design, motor and simulations, NOT a
-  product.
+  All seven reproduced-defect markers retired.
+- The closing council sat (2026-12-18, DECISIONS 53) on the complete
+  evidence: suites whole at the final head (Rust 165, prototype 1,265,
+  oracle 538, root 113, zero skips), regtest matrix and affected
+  rehearsals green, hidden clients graded 7.0/7.8/7.0 before the
+  fixes. C8 closes; C7 closes **conditional on the first hosted push
+  run of `ci.yml`/`regtest.yml` being green** -- red or timed out
+  reopens it at 36/37 automatically. Named limits that remain, none a
+  slice: DKG batches/fallback proposer, the chunked fund-setup
+  protocol, the roll transaction's v2 fee output (rollover and
+  insurance mutually exclusive in the driver; both motors must not run
+  on one vault), the ledger cliff and first-come draw, `tx.rs`, the
+  signed-format name residue (`GATES_C7_C8.md`). **37/37 = 100%
+  conditional on green hosted CI, beside 40.8%**, design, motor and
+  simulations, NOT a product.
 
 
 ## Worked example — run from the code

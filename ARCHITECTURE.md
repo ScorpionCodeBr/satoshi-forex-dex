@@ -1,10 +1,12 @@
-# Satoshi Forex DEX — Architecture (0.10.0)
+# Satoshi Forex DEX — Architecture (0.11.0)
 
 Portuguese: [ARCHITECTURE.pt-BR.md](ARCHITECTURE.pt-BR.md)
 
-Rewritten for design 0.10.0 (2026-12-17). **35/37 v1.0 slices = 94.6%,
-beside 40.8% of the full Phases 0–5 vision** (`V1_RULER.md`; C7/C8 open,
-`GATES_C7_C8.md`). Design, motor and simulations, **NOT a product** —
+Rewritten for design 0.10.0 (2026-12-17), stitched to 0.11.0 at the
+closing council (2026-12-18, DECISIONS 53). **37/37 v1.0 slices = 100%,
+conditional on green hosted CI, beside 40.8% of the full Phases 0–5
+vision** (`V1_RULER.md`, `GATES_C7_C8.md`; a red hosted push run reopens
+C7 at 36/37). Design, motor and simulations, **NOT a product** —
 adoption zero, no live liquidity, real stability/peg unproven, no token,
 no mainnet, no independent audit. Mainnet only on the owner's new express
 decision. Where this file and `V1_RULER.md` / `DECISIONS.md` disagree, they

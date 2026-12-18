@@ -93,7 +93,7 @@ class ReadmeTailReality(unittest.TestCase):
             self.assertNotIn("land near each other", text)
             self.assertNotIn("Estarem perto hoje", text)
             self.assertIn("303", text)
-            self.assertIn("0.10.0", text)
+            self.assertIn("0.11.0", text)
         # Historical cliff: -50.1% refund 49.9% of face, -60% US$ 4,000.
         self.assertIn("49.9%", en)
         self.assertIn("US$ 4,000 (40%)", en)
@@ -118,14 +118,17 @@ class ReadmeTailReality(unittest.TestCase):
         self.assertIn("exit-only", en)
         self.assertIn("28,614-sat", en)
         self.assertNotIn("transport specified, not built", en)
-        self.assertIn("35/37 = 94.6% beside 40.8%", en)
+        self.assertIn("37/37 = 100%", en)
+        self.assertIn("conditional on green hosted CI", en)
+        self.assertIn("40.8%", en)
         self.assertIn("5.501", pt)
         self.assertIn("caudas de coorte\ngastas em regtest, 47/47", pt)
         self.assertNotIn("nenhum CET de cauda de coorte gasto", pt)
         self.assertNotIn("fundo ainda não tem portador no L1", pt)
         self.assertIn("coorte segurada fechada", pt)
         self.assertIn("provado impossível", pt)
-        self.assertIn("35/37 = 94,6%", pt)
+        self.assertIn("37/37 = 100%", pt)
+        self.assertIn("condicionado à CI hospedada", pt)
 
 
 if __name__ == "__main__":
