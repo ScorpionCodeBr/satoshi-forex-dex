@@ -77,7 +77,19 @@ python3 prototype/regtest/rehearse_keeper.py
 python3 prototype/regtest/rehearse_satbrl.py
 python3 prototype/regtest/rehearse_fee_market.py
 python3 prototype/regtest/probe_truc_p2a.py
+python3 prototype/regtest/rehearse_cohort_tails.py
+python3 prototype/regtest/rehearse_threshold_tail_cets.py
+python3 prototype/regtest/rehearse_early_settlement.py
 ```
+
+The last three landed in the hard14/15 integration (2026-12-17;
+47/47, 49/49 and 11/11 on their fronts' trees, records in
+`docs/cohort-tails-regtest-2026-12-17.md`,
+`docs/threshold-tail-regtest-2026-12-17.md` and
+`docs/early-settlement-council.md`) and were added to the regtest
+matrix at integration; all three invoke cargo `--release` themselves,
+two with `--offline`, so the workflow pre-builds `early_cet` beside
+`regtest_cet`.
 
 Each starts its own throwaway regtest node and exits 0 only if every
 check it prints passes; the printed count is the authority, not a
@@ -146,7 +158,7 @@ for a head); superseded pull-request runs are.
 
 ### `.github/workflows/regtest.yml` -- push to main, on demand
 
-One job per rehearsal from section 1, nine in parallel,
+One job per rehearsal from section 1, twelve in parallel,
 `fail-fast: false` so one failure cannot hide the other verdicts,
 180 minutes each. The node is Bitcoin Core 32.1, the reference
 version, downloaded from the project's official site and refused
@@ -200,7 +212,11 @@ shared machine under heavy parallel load): `simulate.py` exit 0 in
 1,128 prototype / 507 oracle / 98 root and 142 Rust `#[test]`
 functions. The heavy suites were not re-run complete in that front --
 that is the integration run and then the hosted run, not a claim made
-here.
+here. Integration note, 2026-12-17 (hard14/15): counts on the merged
+tree are 1,132 prototype / 525 oracle / 107 root / 6 regtest-offline
+and 146 Rust `#[test]` functions, docs-sync 123 checks; the exact
+local runs are in the dated addendum of `GATES_C7_C8.md`. No hosted
+run exists yet -- workflows in the tree are not green CI.
 
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
 every cohort-touching suite is slower than its C6 line and the debug

@@ -63,6 +63,15 @@ jobs:
           - rehearse_satbrl.py
           - rehearse_fee_market.py
           - probe_truc_p2a.py
+          # hard15 rehearsals, added at integration: cohort tails
+          # (47/47 locally), threshold tail CETs (49/49) and
+          # unilateral early settlement on the threshold path
+          # (11/11). All three invoke cargo --release themselves;
+          # the latter two pass --offline, so the pre-build below
+          # must already have fetched and built everything.
+          - rehearse_cohort_tails.py
+          - rehearse_threshold_tail_cets.py
+          - rehearse_early_settlement.py
     env:
       TMPDIR: ${{ runner.temp }}/sfd-tmp
     steps:
@@ -111,7 +120,7 @@ jobs:
         run: |
           (cd prototype && cargo build --locked --example regtest_cet)
           (cd prototype && cargo build --release --locked \
-            --example regtest_cet --bin wp5_setup)
+            --example regtest_cet --example early_cet --bin wp5_setup)
           mkdir -p prototype/target/debug
           install -m 0755 prototype/target/release/wp5_setup \
             prototype/target/debug/wp5_setup

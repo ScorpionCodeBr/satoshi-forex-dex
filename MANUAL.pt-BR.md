@@ -64,10 +64,10 @@ O que existe nesta árvore, com precisão:
   completaram CETs em regtest, com um único processo segurando os
   operadores — independência não está provada. A rodada na Signet é
   anterior às CETs de cauda: as duas caudas por cofre estão
-  confirmadas em regtest no caminho de oráculo único, as caudas de
-  limiar são só testadas em biblioteca, e as caudas de coorte existem
-  em emulação, sem gasto de cauda de coorte em regtest ainda (seções
-  6.4–6.5, 9).
+  confirmadas em regtest no caminho de oráculo único (19/19), nos dois
+  níveis de limiar (49/49) e como caudas de coorte de tabelas completas
+  de 5.501 baldes (47/47) — um processo segurou os operadores, mocktime,
+  baldes escolhidos (seções 6.4–6.5, 9).
 - **Um motor e um mercado emulados.** A contabilidade de
   emissão/resgate/roll, o AMM atrelado ao oráculo, o roteador, o
   seguro, a escada de tetos e os forwards bilaterais rodam como
@@ -392,7 +392,7 @@ construído, por melhor que o texto do desenho soe.
                                      | divisao com teto, nao peg), ou o |
                                      | reembolso devolve cada lado      |
                                      | PROVADO: caudas regtest 1 oraculo|
-                                     | caudas de coorte so EMULACAO     |
+                                     | caudas de coorte regtest 47/47  |
                                      +----------------------------------+
                                                      |
                                                      v
@@ -547,18 +547,20 @@ oráculo único, 2x USD, 19/19 checagens**
 US$ 100, a 301 confirmou como uma única saída de 222.022 sats depois da
 taxa de 200 sats, a 302 como 55.556 / 166.466, e o próprio consenso
 recusou o segredo do piso/teto na cauda, então uma revelação do passo 0
-não completa a 301. **As caudas dos níveis de limiar são só testadas em
-biblioteca**, ainda não ensaiadas em cadeia. Uma cauda é uma divisão com
+não completa a 301. **As caudas de limiar desde então foram gastas nos dois níveis,
+49/49** (`docs/threshold-tail-regtest-2026-12-17.md`: 301/302 estresse
+6-de-7 na janela e normal 5-de-7 depois de +3.600 s, controles de
+fronteira, cotas reais de DKG; um processo, mocktime). Uma cauda é uma divisão com
 teto, não um peg: abaixo do piso o cofre vale menos que a face, a
 obrigação de seguro é real e o fundo ainda não tem portador no L1, e
 acima do teto o usuário ganha além da face (125% a +150%) enquanto o
-ganho do HP tem teto — um HP precifica isso no funding. Lacunas de
-fiação nomeadas continuam abertas: a conclusão pelo driver WP5 não está
-ligada às caudas, o backstop do roteador ainda recusa cotações fora da
-banda, e uma linha de taxa de resgate difere entre ciclo de vida e
-motor na 301 (DECISIONS 37).
+ganho do HP tem teto — um HP precifica isso no funding. Das lacunas de fiação da DECISIONS 37, a conclusão de caudas no WP5
+(pré-checagem sem segredo antes de queimar o nonce) e a taxa de resgate
+da 301 (ninguém paga na 301) fecharam na DECISIONS 40, com o piso de
+86.400 s no construtor do reembolso; o backstop do roteador ainda recusa
+cotações fora da banda (a 302 precisa de decisão de cotação versionada).
 
-### 6.5 A coorte, de verdade: 5.501 baldes, em emulação
+### 6.5 A coorte, de verdade: 5.501 baldes, caudas em regtest
 
 A forma por cofre tem um custo de privacidade: o anúncio do oráculo
 nomeia um cofre. A forma de coorte (DECISIONS 33, 36, 38) remove o
@@ -606,11 +608,13 @@ re-derivado sem importar o código sob teste. As caudas da tabela inteira
 estão implementadas em Python e Rust **em emulação**: a regressão do
 penhasco falhava no código velho e passa agora (cada balde liquida e
 conserva, clamps exatos, nenhum salto de um balde alcança 1% do total,
-planos só de banda recusam pelo nome), e um teste da camada de
-transações completa um balde abaixo do piso e um de cauda de teto só a
-partir da revelação. **Nenhuma CET de cauda de coorte foi gasta em
-regtest** — esse gasto é um item aberto nomeado do C8, então nenhum
-número de cauda de coorte neste manual é evidência de cadeia. O operador
+planos só de banda recusam pelo nome). **As caudas de coorte foram então gastas em
+regtest, 47/47** (`docs/cohort-tails-regtest-2026-12-17.pt-BR.md`):
+inferior, superior e as duas fronteiras de piso, cada uma da tabela
+completa de 5.501 baldes pré-assinada em release, cotas reais de DKG
+5-de-7/6-de-7, consenso recusando o segredo do balde vizinho. Só esses
+baldes foram gastos — a conservação dos 5.501 fica na regressão de
+biblioteca; só USD, baldes escolhidos, mocktime. O operador
 de coorte vive em memória num processo, a conclusão e o roll de coorte
 do WP5 recusam pelo nome, e o driver continua só 2x (DECISIONS 36).
 
@@ -622,12 +626,17 @@ caminho. Esta é a tabela para citar, não um slogan sobre saídas:
 | Caminho | Roll antecipado de ±30% | Se o outro lado recusar |
 |---|---|---|
 | Oráculo único | Construído; rolls de driver e de keeper fechados em regtest | A CET atestada pode ser liquidada sozinha; recusa não é grátis em taxas na v1.0 (DECISIONS 35) |
-| Níveis de limiar | **Só cooperativo**: as CETs de nível carregam `lock_time = vencimento` (estresse) ou +3.600 s (normal) | Nada pode ser travado antes da hora; recusa mais uma queda adiante liquida no vencimento, no clamp da cauda em vez do reembolso |
-| Coorte | **Só cooperativo**, mesmos locktimes de nível; o roll de coorte do WP5 recusa pelo nome hoje | Igual: o clamp no vencimento, com evidência em emulação para as caudas (seção 6.5) |
+| Níveis de limiar | Roll **só cooperativo**: as CETs de nível carregam `lock_time = vencimento` (estresse) ou +3.600 s (normal) | Nos drivers fiados, o clamp da cauda no vencimento; o mecanismo de liquidação antecipada unilateral está provado em regtest (11/11), ligação aberta |
+| Coorte | Roll **só cooperativo**, mesmos locktimes de nível; o roll de coorte do WP5 recusa pelo nome hoje | Mesmo clamp no vencimento (caudas em regtest 47/47, seção 6.5); checkpoints antecipados só em biblioteca |
 | Qualquer cauda (301/302, balde de cauda) | **Recusado pelo nome em toda parte** | O preço real é desconhecido, só a fronteira, então nenhum sucessor pode ser precificado a partir dela: liquide a cauda, reabra em termos novos |
 
-Eventos unilaterais antecipados nos caminhos de limiar e de coorte são um
-item de desenho aberto e nomeado, não uma saída construída. O roll do WP6
+Liquidação antecipada unilateral: o mecanismo está decidido e construído
+nas camadas de oráculo e de transação (DECISIONS 41,
+`docs/early-settlement-council.md`) e provado por consenso no caminho de
+limiar em regtest, 11/11 (CET a −40% cerca de sete dias antes do
+vencimento, seis cotas reais de DKG); checkpoints de coorte de seis em
+seis horas testados em biblioteca. Sessões/codificação, ligação em
+driver/keeper e um gasto de checkpoint de coorte ficam abertos. O roll do WP6
 na Signet que vence em 2026-12-22 é uma observação datada no caminho de
 oráculo único, e os cofres da Signet a que ele diz respeito são anteriores
 às caudas.
@@ -730,9 +739,9 @@ para qualquer parâmetro com o qual você queira discutir.
 | Ensaios em regtest | Regras de consenso reais aceitam as transações corretas e rejeitam as do passo errado, as antecipadas e as de outra camada, numa cadeia local | Taxas vivas, pares, comportamento de mempool em escala, liquidez, peg. Moedas grátis, relógio móvel, oráculo de teste onde declarado |
 | WP5 na Signet, bloco 335268 | Cofres de USD e EUR financiados e liquidados numa rede de teste pública sob **uma** rodada de oráculo, pagamentos conferidos contra a aritmética | Operação de limiar, operadores independentes, um roll (devido em 2026-12-22, uma observação), capital real, peg |
 | CETs de limiar em regtest | Cotas reais de DKG 5-de-7 / 6-de-7 conseguem completar as CETs das duas camadas; o consenso rejeita o segredo da outra camada | Que sete operadores independentes existam, uma rede real, ou um feed comercial. Um processo segurou os operadores |
-| Ensaio das caudas por cofre (19/19) | Os passos 301/302 confirmam sob consenso real no caminho de oráculo único, 2x USD; o consenso recusa o segredo do piso/teto na cauda | Caudas de limiar em cadeia (só testadas em biblioteca), um gap real, taxas vivas, ou que o fundo pague — ele não tem portador no L1 |
-| Banda/colchão da coorte em regtest (26/26) | Cotas de limiar gastaram CETs de banda da coorte e do colchão 1,5x; saídas conferidas contra um plano re-derivado de forma independente | Qualquer gasto de cauda de coorte, independência de operadores, ou uma coorte viva. As caudas da tabela inteira são só emulação e regressão |
-| Emulação da tabela inteira da coorte | Todos os 5.501 baldes por nível liquidam e conservam; clamps exatos; nenhum salto de um balde alcança 1% do total; planos só de banda recusam pelo nome | Aceitação em cadeia de um balde de cauda, custo em celular (não medido — sem hardware físico), liquidez ou peg |
+| Ensaios das caudas (19/19, 49/49, 47/47) | Passos 301/302 no oráculo único; os dois níveis de limiar; baldes inferior/superior/fronteira da coorte de tabelas completas — consenso real, cotas reais de DKG, segredos errados recusados | Independência dos operadores (um processo), feed vivo, caudas na Signet, gap real, taxas vivas, ou que o fundo pague — ele não tem portador no L1 |
+| Banda/colchão da coorte em regtest (26/26) | Cotas de limiar gastaram CETs de banda da coorte e do colchão 1,5x; saídas conferidas contra um plano re-derivado de forma independente | Independência de operadores ou uma coorte viva (caudas: a linha acima) |
+| Emulação da tabela inteira da coorte | Todos os 5.501 baldes por nível liquidam e conservam; clamps exatos; nenhum salto de um balde alcança 1% do total; planos só de banda recusam pelo nome | Os 5.501 baldes gastos em cadeia (quatro de cauda foram), custo em celular (não medido — sem hardware físico), liquidez ou peg |
 | ABM de estresse e livro de quem paga | Consequências de **cenários declarados**: haircuts quantificados, equilíbrios de taxa de cofre pequeno, conservação por caminho | Medições. Passos diários, funding constante, sem hedge nem custo de capital do HP onde o documento diz isso |
 | Arnês de vivacidade do oráculo | Comportamento fail-closed dentro do limite de falhas declarado, em emulação | Vivacidade bizantina completa, sockets reais, desvio de relógio, negação de serviço |
 
@@ -745,10 +754,9 @@ estão.
 
 Resumidos aqui; a autoridade, com os gatilhos, é a seção de limites de
 [V1_RULER.pt-BR.md](V1_RULER.pt-BR.md). Os restos abertos dos portões
-C7/C8 — nenhum gasto de cauda de coorte em regtest, caudas de limiar não
-ensaiadas em cadeia, nenhuma liquidação unilateral antecipada nos
-caminhos de limiar ou de coorte, nenhum portador do fundo no L1, a
-franquia indecidida — **não** estão nesta lista: são itens abertos de
+C7/C8 — ligação da liquidação antecipada e gasto de checkpoint de
+coorte, nenhum portador do fundo/taxas/teto no L1, grade v2 decidida mas
+não fiada, cotação 302 do roteador, conselho de fechamento — **não** estão nesta lista: são itens abertos de
 portão em [GATES_C7_C8.pt-BR.md](GATES_C7_C8.pt-BR.md), e chamá-los de
 limites pós-v1.0 para fechar uma porcentagem seria um 100% falso. São limites, nunca portões
 vestidos de progresso e nunca itens "em espera" que fazem a porcentagem

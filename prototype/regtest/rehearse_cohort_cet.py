@@ -25,7 +25,10 @@ never a claim that days passed.
 
 1. Cushion, USD 1.5x, bucket 3000 (representative 3,156,964
    cents, about 0.351x the 9,000,000-cent entry): below the 2x
-   floor, so no 2x CET exists for this bucket, and inside the
+   floor -- where a 2x vault now holds the clamped tail CET of
+   the full 5,501-bucket table (DECISIONS 38; this docstring
+   predated the tails and once said no 2x CET existed here) --
+   and inside the
    1.5x band [P0/3, 2.0x]. Both tiers of the USD cohort attest
    bucket 3000 -- five named normal operators, six named stress
    operators, every share verified before aggregation. Inside

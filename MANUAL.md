@@ -59,9 +59,10 @@ What exists in this tree, precisely:
   Threshold oracle shares have completed CETs on regtest, with one
   process holding the operators — independence is not proved. The
   Signet run predates the tail CETs: both per-vault tails are
-  regtest-confirmed on the single-oracle path, threshold tails are
-  library-tested only, and cohort tails exist in emulation with no
-  cohort tail spend in regtest yet (sections 6.4–6.5, 9).
+  regtest-confirmed on the single-oracle path (19/19), in both
+  threshold tiers (49/49) and as cohort tails from full 5,501-bucket
+  tables (47/47) — one process held the operators, mocktime, chosen
+  buckets (sections 6.4–6.5, 9).
 - **An emulated engine and market.** Mint/redeem/roll accounting, the
   oracle-bound AMM, the router, insurance, the cap ladder and
   bilateral forwards run as ledger numbers in one process. They test
@@ -374,7 +375,7 @@ built, however good the design text sounds.
                                      | capped split, not a peg), or the |
                                      | refund returns each side, silence|
                                      | PROVEN: tails regtest 1-oracle;  |
-                                     | cohort tails EMULATION only      |
+                                     | cohort tails regtest 47/47       |
                                      +----------------------------------+
                                                      |
                                                      v
@@ -524,17 +525,21 @@ Evidence, with its boundary: **regtest-confirmed on the single-oracle
 — on the US$ 100 prototype vault, 301 confirmed as one 222,022-sat
 output after the 200-sat fee, 302 as 55,556 / 166,466, and consensus
 itself refused the floor/cap secret on the tail, so a step-0 reveal
-does not complete 301. **Threshold-tier tails are library-tested
-only**, not yet rehearsed on chain. A tail is a capped split, not a
+does not complete 301. **Threshold-tier tails have since spent in
+both tiers, 49/49** (`docs/threshold-tail-regtest-2026-12-17.md`:
+301/302 stress 6-of-7 in-window and normal 5-of-7 after +3,600 s,
+boundary controls, actual DKG shares; one process, mocktime). A tail is a capped split, not a
 peg: below the floor the vault is worth less than face, the insurance
 obligation is real and the fund still has no L1 carrier, and above
 the cap the user gains past face (125% at +150%) while the HP's gain
-is capped — an HP prices that in funding. Named wiring gaps stay
-open: WP5 driver completion is not wired to tails, the router
-backstop still refuses out-of-band quotes, and one redeem-fee line
-differs between lifecycle and engine on 301 (DECISIONS 37).
+is capped — an HP prices that in funding. Of the DECISIONS 37 wiring
+gaps, WP5 tail completion (secret-free pre-check before the nonce
+burns) and the 301 redeem fee (nobody pays on 301) closed in
+DECISIONS 40, with the 86,400 s refund builder floor; the router
+backstop still refuses out-of-band quotes (302 needs a versioned
+quote decision).
 
-### 6.5 The cohort, for real: 5,501 buckets, in emulation
+### 6.5 The cohort, for real: 5,501 buckets, tails in regtest
 
 The per-vault form has a privacy cost: the oracle announcement names
 a vault. The cohort form (DECISIONS 33, 36, 38) removes the name. One
@@ -579,10 +584,13 @@ without importing the code under test. The whole-table tails are
 implemented in Python and Rust **in emulation**: the cliff regression
 failed on the old code and passes now (every bucket settles and
 conserves, clamps exact, no one-bucket jump reaches 1% of the total,
-band-only plans refuse by name), and a transaction-layer test completes
-a below-floor and a cap-tail bucket from the reveal alone. **No cohort
-tail CET was spent in regtest** — that spend is a named open C8 item,
-so no cohort tail number in this manual is chain evidence. The cohort
+band-only plans refuse by name). **Cohort tails were then spent in
+regtest, 47/47** (`docs/cohort-tails-regtest-2026-12-17.md`): lower
+tail, upper tail and both floor boundaries, each from the complete
+5,501-bucket table pre-signed in release, actual 5-of-7/6-of-7 DKG
+shares, consensus refusing the neighbour-bucket secret. Only those
+buckets spent — all-5,501 conservation stays the library regression;
+USD only, chosen buckets, mocktime. The cohort
 operator is in memory in one process, WP5 cohort complete and roll
 refuse by name, and the driver stays 2x only (DECISIONS 36).
 
@@ -594,12 +602,18 @@ the path. This is the table to quote, not a slogan about exits:
 | Path | Early ±30% roll | If the other side refuses |
 |---|---|---|
 | Single oracle | Built; driver and keeper rolls closed on regtest | The attested CET can be settled alone; refusal is not fee-free in v1.0 (DECISIONS 35) |
-| Threshold tiers | **Cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | Nothing can be locked in early; refusal plus a further fall settles at maturity, at the tail clamp instead of the refund |
-| Cohort | **Cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same: the clamp at maturity, in emulation evidence for the tails (section 6.5) |
+| Threshold tiers | Roll **cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | In the wired drivers, the tail clamp at maturity; the unilateral early-settlement mechanism is regtest-proved (11/11), wiring open |
+| Cohort | Roll **cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same clamp at maturity (tails regtest 47/47, section 6.5); early checkpoints library-tested only |
 | Any tail (301/302, tail bucket) | **Refused by name everywhere** | The actual price is unknown, only the boundary, so no successor can be priced from it: settle the tail, reopen on fresh terms |
 
-Unilateral early events on the threshold and cohort paths are a named
-open design item, not a built exit. The WP6 Signet roll maturing
+Unilateral early settlement: the mechanism is decided and built at the
+oracle and transaction layers (DECISIONS 41,
+`docs/early-settlement-council.md`) and consensus-proved on the
+threshold path in regtest, 11/11 (−40% CET about seven days before
+maturity, six real DKG shares); cohort six-hourly checkpoints are
+library-tested. Sessions/encoding, driver/keeper wiring and a cohort
+checkpoint regtest spend stay open, so the drivers above still settle
+a refusal only at maturity. The WP6 Signet roll maturing
 2026-12-22 is a dated observation on the single-oracle path, and the
 Signet vaults it concerns predate the tails.
 
@@ -700,9 +714,9 @@ any parameter you want to argue with.
 | Regtest rehearsals | Real consensus rules accept the correct transactions and reject the wrong-step, early and cross-tier ones, on a local chain | Live fees, peers, mempool behaviour at scale, liquidity, a peg. Free coins, movable clock, test oracle where stated |
 | Signet WP5, block 335268 | USD and EUR vaults funded and settled on a public test network under **one** oracle round, payouts checked against the arithmetic | Threshold operation, independent operators, a roll (due 2026-12-22, an observation), real capital, a peg |
 | Threshold CETs on regtest | Actual DKG 5-of-7 / 6-of-7 shares can complete both tier CETs; consensus rejects the cross-tier secret | That seven independent operators exist, a real network, or a commercial feed. One process held the operators |
-| Per-vault tail rehearsal (19/19) | Steps 301/302 confirm under real consensus on the single-oracle 2x USD path; consensus refuses the floor/cap secret on the tail | Threshold-tier tails on chain (library-tested only), a real gap, live fees, or that the fund pays — it has no L1 carrier |
-| Cohort band/cushion regtest (26/26) | Threshold shares spent cohort band and 1.5x cushion CETs; outputs checked against an independently re-derived plan | Any cohort tail spend, operator independence, or a live cohort. Whole-table tails are emulation and regression evidence only |
-| Cohort whole-table emulation | All 5,501 buckets a tier settle and conserve; clamps exact; no one-bucket jump reaches 1% of the total; band-only plans refuse by name | Chain acceptance of a tail bucket, phone cost (unmeasured — no physical hardware), liquidity or a peg |
+| Tail rehearsals (19/19, 49/49, 47/47) | Steps 301/302 single-oracle; both threshold tiers; cohort lower/upper/boundary buckets from full tables — real consensus, actual DKG shares, wrong secrets refused | Operator independence (one process), a live feed, Signet tails, a real gap, live fees, or that the fund pays — it has no L1 carrier |
+| Cohort band/cushion regtest (26/26) | Threshold shares spent cohort band and 1.5x cushion CETs; outputs checked against an independently re-derived plan | Operator independence or a live cohort (tails: the row above) |
+| Cohort whole-table emulation | All 5,501 buckets a tier settle and conserve; clamps exact; no one-bucket jump reaches 1% of the total; band-only plans refuse by name | All 5,501 buckets spent on chain (four tail buckets did), phone cost (unmeasured — no physical hardware), liquidity or a peg |
 | Stress ABM and who-pays ledger | Consequences of **declared scenarios**: haircuts quantified, small-vault fee breakevens, conservation per path | Measurements. Daily steps, constant funding, no HP hedging or capital cost where the document says so |
 | Oracle liveness harness | Fail-closed behaviour under the stated fault bound, in emulation | Full Byzantine liveness, real sockets, clock skew, denial of service |
 
@@ -713,10 +727,10 @@ capital showing up, and seven independent operators existing are not.
 ## 10. Honest post-v1.0 limits
 
 Summarised here; the authority, with triggers, is the limits section
-of [V1_RULER.md](V1_RULER.md). Open C7/C8 gate remainders — no cohort
-tail spend in regtest, threshold tails not rehearsed on chain, no
-unilateral early settlement on the threshold or cohort paths, no L1
-carrier for the fund, the undecided deductible — are **not** in this
+of [V1_RULER.md](V1_RULER.md). Open C7/C8 gate remainders —
+early-settlement wiring and a cohort checkpoint spend, no L1 carrier
+for the fund/fees/cap, grid v2 decided but not wired, the router 302
+quote, the closing council — are **not** in this
 list: they are open gate items in [GATES_C7_C8.md](GATES_C7_C8.md),
 and calling them post-v1.0 limits to close a percentage would be a
 false 100%. These are limits, never gates dressed

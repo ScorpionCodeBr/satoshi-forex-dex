@@ -52,8 +52,9 @@ da própria saída 2-de-2 do cofre.
   `WHITEPAPER.pt-BR.md`). Anúncios anteriores às caudas falham fechados pelo
   id do conjunto. Um roll a partir de uma cauda é recusado pelo nome.
 - Reembolso: com timelock, o colateral de cada lado, a saída só para silêncio
-  do oráculo. Os drivers fixam carência de 86.400 s; uma carência mínima no
-  construtor é item aberto do C8.
+  do oráculo. A carência de 86.400 s dos drivers é o piso do construtor desde
+  2026-12-17 (DECISIONS.md seção 40); timelocks mais curtos recusam pelo nome
+  nos três caminhos.
 - Taxas: regra existente por resultado (301 com uma saída, taxa do usuário;
   302 com taxa da parte do HP); construtor simples de aumento CPFP v2 com teto
   obrigatório (seção 29), sem driver vivo de aumento automático.
@@ -80,11 +81,10 @@ por evento de cofre, DKG Joint-Feldman sem dealer (limite de viés declarado),
 transporte por inundação de evidência assinada sem líder (seção 31), quadro de
 avisos, segurança de QC. CETs de estresse finais no vencimento, normais no
 vencimento+3.600 s: uma janela de prioridade de uma hora, não imposição
-absoluta. Partes reais completaram as CETs dos dois níveis em regtest (21/21);
+absoluta. Partes reais completaram as CETs dos dois níveis em regtest (21/21), e as duas caudas nos dois níveis desde então (49/49, partes reais de DKG, mocktime);
 rodada assinada v2 produzida, consumida falhando fechado pelo motor, assinada
 por operador sobre loopback. Fronteiras: um só processo detinha os operadores
-(independência não provada), caudas de limiar testadas só em biblioteca,
-Noise_XX vetado não construído, rodada não assinada fornecida por quem chama
+(independência não provada), Noise_XX vetado não construído, rodada não assinada fornecida por quem chama
 no teste de sessão.
 
 ### 3.3 Coorte
@@ -96,8 +96,10 @@ entre duas partes, portões sem segredo re-derivando plano/pontos/transações,
 codificação própria `SFDC` v1, driver fixando `cohort_set_id` num diário
 encadeado por hash e re-julgado ao reabrir. Custo medido: cerca de 38,5 segundos
 de CPU por cofre em release, 759.340 bytes guardados, cerca de 293 segundos de
-CPU em debug por montagem. Fronteiras: **emulação** para as caudas — nenhuma CET
-de cauda de coorte gasta em regtest (só faixa/almofada 26/26); completar/rolar
+CPU em debug por montagem. Fronteiras: caudas gastas em regtest **47/47**
+(inferior, superior, as duas fronteiras de piso, tabelas completas de 5.501
+buckets, partes reais de DKG; só esses buckets, um só processo, USD, mocktime;
+faixa/almofada 26/26 ao lado); completar/rolar
 coorte no WP5 recusa pelo nome, o reembolso é a sua saída registrada; driver só
 2x; termos padronizados tornam o id do cofre não único por coorte/termos/partes;
 não singularização, não anonimato.
@@ -108,11 +110,13 @@ Cofres sucessores co-assinados com complemento/retirada exatos; rolls no driver
 (A8) e no keeper (A13) confirmados em regtest; o roll na Signet de 2026-12-22 é
 uma observação datada. Recusa no oráculo único liquida a CET atestada sozinha. As
 CETs de nível de limiar/coorte carregam `lock_time = vencimento` ou +3.600 s,
-então rolls antecipados a ±30% são **só cooperativos** — sem liquidação
-antecipada unilateral antes do vencimento; recusa mais queda maior liquida no
-clamp da cauda no vencimento. Item aberto nomeado do C8.
-<!-- REVER-NA-INTEGRACAO: frente de liquidação antecipada unilateral em
-paralelo; revisar esta subseção se ela pousar. -->
+então um roll antecipado a ±30% em si continua cooperativo. Liquidação
+antecipada *unilateral* (DECISIONS.md seção 41): evento de primeira passagem no
+caminho de limiar, provado por consenso em regtest **11/11** (CET a −40% cerca de
+sete dias antes do vencimento, seis partes reais de DKG); checkpoints de estresse
+de coorte de seis em seis horas testados em biblioteca. Aberto, por isso o resto 2
+do C8 fica: sessões/codificação, ligação em driver/keeper, gasto de checkpoint de
+coorte em regtest. Tira a contraparte da saída, nunca o oráculo.
 
 ## 4. Dados do oráculo
 
@@ -173,9 +177,10 @@ seção é a correção.
 Registro numerado: `DECISIONS.md` (1–20 indexadas em `spec/params.json`; 21–22
 conselhos de economia; 23 Nível 1 bilateral; 24–36 teto, roteamento, pausa, mercado
 de taxas, quem-paga, transporte, coorte, ligação; 37 caudas por cofre; 38 enumeração
-completa de coorte). Aberto: lista curta de `DECISIONS_PENDING.md` com gatilhos, mais
-os restos C7/C8 em `GATES_C7_C8.md` — regtest de cauda de coorte/limiar, liquidação
-antecipada unilateral, portador na L1, desvio da grade de 50,4/83,0 pb contra a
-franquia de 50 pb, ligação das caudas no WP5, cotação fora da faixa do roteador,
-carência no construtor de reembolso, conselho de fechamento. Nada aqui autoriza
+completa de coorte; 39 grade v2/franquia; 40 carência de reembolso, taxa da 301, caudas no WP5; 41 liquidação antecipada unilateral). Aberto: lista curta de `DECISIONS_PENDING.md` com gatilhos, mais
+os restos C7/C8 em `GATES_C7_C8.md` — ligação da liquidação antecipada e gasto de
+checkpoint de coorte, portador na L1, fiação da grade v2 (decidida, seção 39),
+cotação fora da faixa do roteador (302), conselho de fechamento. Regtest de caudas
+de coorte/limiar (47/47, 49/49), pré-checagens de cauda no WP5 e a carência no
+construtor de reembolso fecharam em 2026-12-17. Nada aqui autoriza
 mainnet.

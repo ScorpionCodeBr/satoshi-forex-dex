@@ -4004,3 +4004,38 @@ registry, then the honest setup settles 301; 302 at the exact
 cap split; floor single output. Offline with fake UTXOs -- no
 tail was broadcast by this driver on any network, and the router
 backstop (remainder 5, versioned quote) stays open.
+
+## 41. Unilateral early settlement: first-passage event per vault, six-hourly cohort checkpoints (C8 remainder 2)
+
+Decided by the internal council 2026-12-17, criteria fixed before
+counting and every shape counted with who pays per line:
+`docs/early-settlement-council.md`, `scripts/early_settle_options.py`.
+Numbered here at hard15 integration (39 is the grid/deductible
+council, 40 the C8 code remainders). Offline, regtest and labelled
+emulation; no real funds, mainnet or token.
+
+Bitcoin today has no covenant, no price and no transaction expiry, so
+every real shape depends on the threshold oracle attesting: this
+removes the *counterparty* from the early exit, never the oracle, and
+no stronger claim is made. Per-vault threshold: a first-passage early
+event, hourly, 184/196 added CETs at 2x/1.5x, one nonce DKG a vault,
+every price past the trigger completing exactly one CET, tails
+included, nothing in the band. Cohort: six-hourly stress checkpoints
+(00/06/12/18 UTC), the delay asymmetry declared. Built the same day
+at the oracle and transaction layers
+(`prototype/oracle/early_settlement.py`,
+`prototype/sfd-vault/src/early_settle.rs`; 12 Python + 4 Rust tests)
+and consensus-proved on the threshold path in regtest, **11/11**
+(`prototype/regtest/rehearse_early_settlement.py`: non-final before
+locktime, wrong-step reveal refused by consensus, the -40% CET
+confirmed about seven days before maturity from six real DKG shares,
+refund dead afterwards).
+
+**Not closed by this section:** two-party signing sessions and
+encoding for early sets, driver/keeper/autoroll wiring (an early
+settlement pays out; reopening a successor stays a cooperative roll
+or a fresh vault), a cohort checkpoint spend in regtest, checkpoint
+announcement lead time and board publication in the operator
+runbooks, padding cohort early sizes. C8 remainder 2 therefore stands
+as wiring-plus-cohort-spend in `GATES_C7_C8.md`; operator independence
+and transport stay unproved (one process holds shares here).

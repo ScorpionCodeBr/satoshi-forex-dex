@@ -50,8 +50,9 @@ is no rollup in v1.0, no token, and nothing holds user bitcoin except the
   numbers in `WHITEPAPER.md` section 3.2). Pre-tail announcements fail
   closed by set id. A roll from a tail is refused by name.
 - Refund: timelocked, each side's own collateral, the exit for oracle
-  silence only. Drivers fix 86,400 s grace; a builder minimum grace is an
-  open C8 item.
+  silence only. The drivers' 86,400 s grace is the builder floor since
+  2026-12-17 (DECISIONS.md section 40); shorter locktimes refuse by name
+  on all three paths.
 - Fees: existing rule per outcome (301 single output, fee off the user;
   302 fee off the HP share); plain v2 CPFP bump builder with mandatory cap
   (section 29), no live auto-bump driver.
@@ -76,10 +77,10 @@ DKG, dealerless Joint-Feldman DKG (bias limit declared), leaderless
 signed-evidence flood transport (section 31), bulletin board, QC safety.
 Stress CETs final at maturity, normal at maturity+3,600 s: a one-hour
 priority window, not absolute enforcement. Actual shares completed both
-tier CETs on regtest (21/21); v2 signed round produced, consumed
+tier CETs on regtest (21/21), and both tails in both tiers since (49/49, actual DKG shares, mocktime); v2 signed round produced, consumed
 fail-closed by the engine, signed per-operator over loopback. Boundaries:
-one process held the operators (independence unproven), threshold tails
-library-tested only, vetted Noise_XX not built, unsigned round
+one process held the operators (independence unproven), vetted Noise_XX
+not built, unsigned round
 caller-supplied in the session test.
 
 ### 3.3 Cohort
@@ -91,8 +92,10 @@ MuSig2 exchange, secret-free gates re-deriving plan/points/transactions,
 own `SFDC` v1 encoding, driver pinning `cohort_set_id` in a hash-chained
 journal re-judged on reopen. Measured cost: about 38.5 CPU-seconds a vault
 in release, 759,340 bytes stored, about 293 debug CPU-seconds a setup.
-Boundaries: **emulation** for tails — no cohort tail CET spent in regtest
-(band/cushion 26/26 only); WP5 cohort complete/roll refuse by name, refund
+Boundaries: tails spent in regtest **47/47** (lower, upper, both floor
+boundaries, full 5,501-bucket tables, actual DKG shares; only those
+buckets spent, one process, USD, mocktime; band/cushion 26/26 beside it);
+WP5 cohort complete/roll refuse by name, refund
 is its recorded exit; driver 2x only; standardized terms make vault id
 non-unique per cohort/terms/parties; non-singling-out, not anonymity.
 
@@ -102,11 +105,13 @@ Co-signed successor vaults with exact top-up/withdrawal; driver (A8) and
 keeper (A13) rolls confirmed on regtest; Signet roll 2026-12-22 is a dated
 observation. Single-oracle refusal settles the attested CET alone.
 Threshold/cohort tier CETs carry `lock_time = maturity` or +3,600 s, so
-early ±30% rolls are **cooperative only** — no unilateral early settlement
-before maturity; refusal plus a further fall settles at the tail clamp at
-maturity. Named open C8 item.
-<!-- INTEGRATION-REVIEW: unilateral early settlement front in parallel;
-revise this subsection if it lands. -->
+an early ±30% roll itself stays cooperative. Unilateral early
+*settlement* (DECISIONS.md section 41): first-passage early event on the
+threshold path, consensus-proved in regtest **11/11** (−40% CET about
+seven days before maturity, six real DKG shares); cohort six-hourly
+stress checkpoints library-tested. Open, so C8 remainder 2 stands:
+sessions/encoding, driver/keeper wiring, cohort checkpoint regtest
+spend. It removes the counterparty from the exit, never the oracle.
 
 ## 4. Oracle data
 
@@ -166,8 +171,9 @@ it is not, and this section is the correction.
 Numbered record: `DECISIONS.md` (1–20 indexed in `spec/params.json`; 21–22
 economics councils; 23 Tier-1 bilateral; 24–36 cap, routing, pause,
 fee-market, who-pays, transport, cohort, wiring; 37 per-vault tails; 38
-cohort full enumeration). Open: `DECISIONS_PENDING.md` short list with
-triggers, plus C7/C8 remainders in `GATES_C7_C8.md` — cohort/threshold tail
-regtest, unilateral early settlement, L1 carrier, grid deviation 50.4/83.0
-bp against the 50 bp deductible, WP5 tail wiring, router out-of-band quote,
-refund builder grace, closing council. Nothing here authorizes mainnet.
+cohort full enumeration; 39 grid v2/deductible; 40 refund grace, 301 fee, WP5 tails; 41 unilateral early settlement). Open: `DECISIONS_PENDING.md` short list with
+triggers, plus C7/C8 remainders in `GATES_C7_C8.md` —
+early-settlement wiring and cohort checkpoint spend, L1 carrier, grid v2
+wiring (decided, section 39), router out-of-band quote (302), closing
+council. Cohort/threshold tail regtest (47/47, 49/49), WP5 tail
+pre-checks and the refund builder grace closed 2026-12-17. Nothing here authorizes mainnet.

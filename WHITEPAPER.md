@@ -155,8 +155,12 @@ HP prices in funding.
 
 Grid quantization is real and measured: swept every US$ 1, the worst
 deviation from exact face is **50.4 bp at 2x and 83.0 bp at 1.5x**, past
-the insurance fund's 50 bp deductible, which therefore does not absorb
-it; the deductible question is open (`GATES_C7_C8.md`).
+the insurance fund's 50 bp deductible. Decided 2026-12-17 (DECISIONS.md
+section 39), not yet wired: the deductible is gap-only first loss and
+never meets the in-band deviation; a constant-ratio grid v2, same 301
+CETs, measured in emulation at exact worst 23.2/30.0 bp, is adopted.
+Until v2 is wired the interim tolerance is 50.4/83.0 bp, bilateral, and
+the fund does not cover it (`GATES_C7_C8.md`).
 
 ### 3.3 Worked example — run from the code
 
@@ -408,7 +412,7 @@ ways.
 One oracle key announces the per-vault event (303 outcomes) and reveals
 one secret. Rounds bind a TWAP, a cross halt and a nonce registry. This
 is the only path that has run on Signet (USD/EUR, block 335268, pre-tail)
-and the only path whose tails are regtest-confirmed: 19/19 checks
+its tails regtest-confirmed first: 19/19 checks
 (`prototype/regtest/rehearse_tail_cets.py`), where on the US$ 100
 prototype vault 301 confirmed as one 222,022-sat output after the 200-sat
 fee, 302 as 55,556 / 166,466, and consensus itself refused the floor/cap
@@ -431,9 +435,13 @@ signed by those shares, consumed fail-closed by the engine, and signed in
 a per-operator session over loopback transport; oracle liveness under
 partition/drop/delay/crash is measured in emulation (DECISIONS.md section
 31: outside the stated bound, fail-closed and never two prices).
-**Boundary:** one process held the operators, so independence is not
-proved; threshold-tier tails are library-tested only, not yet rehearsed
-on chain; the Joint-Feldman DKG bias limit and a vetted Noise_XX channel
+Both threshold tails have since spent in both tiers on regtest
+(**49/49**, `docs/threshold-tail-regtest-2026-12-17.md`): 301/302 under
+stress 6-of-7 inside its window and normal 5-of-7 after maturity +
+3,600 s, plus genuine-boundary controls, from actual DKG shares, real
+consensus, mocktime. **Boundary:** one process held the operators, so
+independence, per-operator transport and a live price round are not
+proved; the Joint-Feldman DKG bias limit and a vetted Noise_XX channel
 stay real limits.
 
 ### 4.3 Cohort buckets
@@ -456,19 +464,24 @@ about 293 CPU-seconds each, so cohort suites belong in release. A cheap
 phone was not measured — no physical hardware exists in this project, so
 phone time is an unmeasured limit. Privacy precisely: non-singling-out by
 the oracle, not anonymity — funding amounts and timing stay public.
-**Boundary:** cohort tails are implemented and regression-proved **in
-emulation** (every bucket settles and conserves, no one-bucket jump
-reaches 1% of the total, band-only plans refuse by name); **no cohort
-tail CET was spent in regtest**. The 26/26 cohort regtest rehearsal spent
-band and cushion rows, so no cohort tail number is chain evidence.
+**Boundary:** cohort tails are regression-proved in emulation (every
+bucket settles and conserves, no one-bucket jump reaches 1% of the
+total, band-only plans refuse by name) **and spent in regtest, 47/47**
+(`docs/cohort-tails-regtest-2026-12-17.md`): lower tail, upper tail and
+both floor boundaries (2x and the 1.5x dust bucket), each from the
+complete 5,501-bucket table pre-signed in release, completed from actual
+5-of-7/6-of-7 DKG shares, consensus refusing the neighbour-bucket
+secret. Honest edge: only those buckets spent — all-5,501 conservation
+is the library regression, not 5,501 spends; one process held the
+operators, buckets chosen not feed-measured, USD only, mocktime.
 
 ### 4.4 The trust model, exactly per path
 
 | Path | You trust | You do not need to trust | Silence / refusal |
 |---|---|---|---|
 | Single oracle | That one key attests the true outcome, on time | The counterparty to settle: the attested CET broadcasts alone | Refund after locktime, each side's own collateral |
-| Threshold | That 5-of-7 (6-of-7 in the stress window) do not collude or share one failure; independence is unproven — one process in every rehearsal | Any single operator; the counterparty at maturity | Refund; early exit is cooperative only (4.5) |
-| Cohort | The same threshold set, plus the pinned table; the oracle cannot single your vault out | Any single operator; that the oracle knows your terms | Refund; early exit cooperative only; roll from a cohort CET does not exist yet |
+| Threshold | That 5-of-7 (6-of-7 in the stress window) do not collude or share one failure; independence is unproven — one process in every rehearsal | Any single operator; the counterparty at maturity | Refund; early settlement mechanism regtest-proved, driver wiring open (4.5) |
+| Cohort | The same threshold set, plus the pinned table; the oracle cannot single your vault out | Any single operator; that the oracle knows your terms | Refund; early checkpoints designed and library-tested, no cohort regtest spend or wiring yet (4.5); roll from a cohort CET does not exist yet |
 
 In every path you also trust: Bitcoin consensus, the correctness of this
 unaudited code, your own key custody, and that the attested price was
@@ -491,21 +504,31 @@ corrected from an earlier "refusal → refund", which at −30% would pay the
 refusing party 47,719 sats (DECISIONS.md sections 25, 35); HP-refusal
 settlement is not fee-free in v1.0. On the threshold and cohort paths the
 tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal), so
-an early ±30% roll is **cooperative only**: there is no unilateral early
-settlement before maturity, and a refusal followed by a further fall
-settles only at maturity, at the tail clamp — nothing can be locked in
-early. Unilateral early settlement on those paths is a named open C8
-item, not a built exit. <!-- INTEGRATION-REVIEW: unilateral early
-settlement front in parallel; revise this paragraph and 4.4/9/10 rows if
-it lands. -->
+an early ±30% roll is **cooperative only**, and in the wired drivers a
+refusal followed by a further fall still settles only at maturity, at
+the tail clamp. **Update, same day
+(DECISIONS.md section 41, `docs/early-settlement-council.md`):** the
+mechanism that removes the counterparty — never the oracle — from that
+exit is decided, implemented at the oracle and transaction layers and
+consensus-proved on the threshold path: a first-passage early event
+(hourly; 184/196 added CETs at 2x/1.5x, one nonce DKG a vault) whose
+−40% CET confirmed in regtest about seven days before maturity from six
+real DKG shares, **11/11**, consensus refusing the wrong-step reveal;
+the cohort shape is six-hourly stress checkpoints, library-tested.
+Still open, so the C8 remainder does not close: two-party signing
+sessions/encoding for early sets, driver/keeper/autoroll wiring, a
+cohort checkpoint spend in regtest, announcement lead time in the
+runbooks. An early settlement pays out; reopening a successor stays a
+cooperative roll or a fresh vault.
 
 ### 4.6 Refund and fee-market survival
 
 The timelocked refund is the exit for oracle silence only: each side's
 own collateral, which in a crash is worth far less than face — silence in
 a crash is the worst case, and the design says so. Drivers fix an 86,400 s
-grace; the raw library still accepts a locktime one second past maturity
-on the single-oracle path, and a builder minimum grace is an open C8 item.
+grace, and since 2026-12-17 (DECISIONS.md section 40) that 86,400 s is
+the builder floor itself: +1 s, +3,601 s and +86,399 s refuse by name in
+Rust and at Python keeper registration, on all three paths.
 Fee-market survival (DECISIONS.md section 29) is a plain v2 CPFP bump
 builder with a mandatory fee cap and refusal past it, a planned roll
 priced as the CPFP child itself, and a regtest congestion rehearsal at
@@ -629,7 +652,7 @@ no HP hedging or capital cost.
 |---|---|
 | Classes | 2x (C + C, band [0.5x, 2.0x]) · 1.5x (C + 2C, floor P0/3, cap 2.0x) |
 | Outcomes per vault | 301-step grid + tails 301/302 = 303 CETs a tier; cohort 5,501 buckets a tier |
-| Roll cycle / early trigger | 7 days / ±30% (early cooperative only on threshold/cohort) |
+| Roll cycle / early trigger | 7 days / ±30% (roll cooperative; unilateral early settlement mechanism proved on threshold regtest, wiring open) |
 | Oracle | Single; or two distinct FROST group keys, 5-of-7 normal / 6-of-7 stress, stress priority window 3,600 s |
 | TWAP | 1 hour; 15 minutes in a stress hour; 5 minutes AMM re-centring (model) |
 | Circuit breaker | >20% in 1 hour |
@@ -638,7 +661,7 @@ no HP hedging or capital cost.
 | Funding | Stability 1–8% APY, default 3% (params); capped kink, 12% hard cap (sections 21–22) |
 | Protocol roll fee | 1 bp, 0.52% ceiling, 50% insurance / 50% keeper (ledger) |
 | Insurance target | 5% of that currency's supply (ledger, no L1 carrier) |
-| Refund grace | 86,400 s in drivers; builder minimum open |
+| Refund grace | 86,400 s builder floor (DECISIONS.md section 40) |
 | Supply caps (phased, per currency) | US$ 100k equiv. → US$ 1M → US$ 10M, fund-gated in code, not immutable |
 
 `spec/params.json` indexes sections 1–20; DECISIONS.md governs after that.
@@ -648,10 +671,10 @@ no HP hedging or capital cost.
 | Claim | Evidence | Not proved |
 |---|---|---|
 | Vault settles on chain | Signet USD/EUR, block 335268 (pre-tail); regtest consensus 49/49 | Mainnet, real fees, real counterparty |
-| Tails clamp continuously | Per-vault regtest 19/19, single-oracle 2x USD; conservation all 303 | Threshold tails on chain (library only); cohort tail spend (emulation only) |
+| Tails clamp continuously | Single-oracle regtest 19/19; threshold both tiers 49/49; cohort tails 47/47; conservation all 303 / 5,501 in library | Independent operators, live feed choosing buckets, Signet tails, real gap |
 | Threshold shares complete CETs | Regtest 21/21, actual DKG shares | Independent operators — one process held them |
-| Cohort non-singling-out | 5,501 buckets in emulation; band/cushion regtest 26/26 | Cohort tail on chain; live oracle; phone cost |
-| Rolls | Driver and keeper rolls on regtest (A8/A13) | Signet roll (dated 2026-12-22); unilateral early exit on threshold/cohort |
+| Cohort non-singling-out | 5,501 buckets; band/cushion regtest 26/26; tails 47/47 from full tables | Live oracle; phone cost; operator independence |
+| Rolls | Driver and keeper rolls on regtest (A8/A13); unilateral early settlement threshold regtest 11/11 | Signet roll (dated 2026-12-22); early-settlement wiring and cohort checkpoint spend |
 | BRL vault | Regtest 23/23, synthetic PTAX-midpoint fixes | Live PTAX feed, threshold set, real peg |
 | Engine/AMM/fund/forwards | One-process emulation, journal replay, who-pays ABM | Liquidity, HP capital, solvency under a real gap, L1 carrier |
 | Arithmetic | `simulate.py` + independent audit, 167 checks | That simulated numbers hold in production |
@@ -667,7 +690,7 @@ once); oracle silence in a crash (refund, own collateral only); a gap past
 the floor before a roll (clamp plus finite, carrier-less fund); HP capital
 never showing up, or drying up in a bear market (mint pauses, redeem stays
 open in the model); implementation bugs in unaudited DLC code; fee spikes
-against exact-input funding; grid deviation past the deductible; regulatory
+against exact-input funding; grid deviation until grid v2 is wired (section 39); regulatory
 and tax uncertainty per jurisdiction. Full register: [RISKS.md](RISKS.md).
 
 Post-v1.0 limits, never gates and never "waiting": mainnet and real money
@@ -694,8 +717,9 @@ market, the token and the money outside, by decision, not by omission.
 ## 12. Decisions
 
 The numbered record is [DECISIONS.md](DECISIONS.md); `spec/params.json`
-indexes sections 1–20 (rollup target and fallback, oracle lag, pool
-parameters, roll fee, PTAX midpoint). Company and venue names are kept out
+indexes sections 1–20 (the decided rollup target and fallback of
+DECISIONS.md section 1, oracle lag, pool parameters, roll fee, PTAX
+midpoint). Company and venue names are kept out
 of this paper by the author's convention; the decision record names what it
 decided. BULL2, if it ever exists, is one token per currency and class,
 gated on the omnibus HP pool — token transfer does not transfer DLC

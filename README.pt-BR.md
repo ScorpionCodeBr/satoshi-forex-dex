@@ -9,6 +9,17 @@ Bitcoin e um motor e mercado emulados. A adoção é zero, não há liquidez
 viva, token, implantação em mainnet, auditoria independente nem fundos
 reais. Não envie fundos para nenhum endereço que afirme ser SATX.
 
+> **O glossário curto.** Um **cofre** é bitcoin travado por duas chaves —
+> a sua e a de um provedor de hedge (**HP**, a parte que fica do outro
+> lado). Um **DLC** (discreet log contract) é a construção do Bitcoin
+> que paga o cofre por um preço que um oráculo atesta, sem o oráculo
+> jamais guardar fundos. Um **CET** (contract execution transaction) é
+> um pagamento pré-assinado, um por passo de preço. **SATX** é a unidade
+> que deveria valer uma unidade da moeda X; **BULL2** é o outro lado
+> alavancado. **L1** é o próprio Bitcoin. Números **WP**, **A**, **B** e
+> **C** são pacotes de trabalho e fatias da régua em `V1_RULER.md` —
+> contabilidade interna, pode pular numa primeira leitura.
+
 **Rode em 30 segundos** (Python 3, só biblioteca padrão, shell POSIX,
 offline; ambiente de referência Python 3.12.3 em Linux — Windows
 nativo não é reivindicado como testado). Da raiz do repositório:
@@ -117,10 +128,10 @@ flowchart LR
    L1 por cofre agora existe (DECISIONS 37, 2026-12-17): dois desfechos
    anunciados a mais, **303 CETs por tier** — abaixo do piso o cofre
    inteiro ao usuário, acima do teto o split do teto — confirmada em
-   regtest no caminho de oráculo único, testada em biblioteca no de
-   limiar. Cofres de coorte assinam a tabela inteira, **5.501 baldes
-   por tier** (DECISIONS 38), em emulação **sem gasto de cauda de
-   coorte em regtest ainda**. O reembolso volta a ser só a saída para o
+   regtest no caminho de oráculo único (19/19), nos dois níveis de
+   limiar (49/49). Cofres de coorte assinam a tabela inteira, **5.501
+   baldes por tier** (DECISIONS 38), caudas de coorte gastas em regtest,
+   47/47 — quatro baldes de cauda/fronteira, um processo, mocktime. O reembolso volta a ser só a saída para o
    silêncio do oráculo; o que nenhuma cauda cria é colateral, e o fundo
    ainda não tem portador no L1 (`GATES_C7_C8.pt-BR.md`). Nenhuma frase deste repo deve ser lida como
    "você sempre recebe o valor de face de volta".
@@ -136,12 +147,12 @@ flowchart LR
    C8):** no caminho de oráculo único, recusa ou timeout liquida o CET
    atestado sozinho; nos caminhos de limiar e de coorte os CETs de tier
    têm `lock_time = maturidade` (estresse) ou +3.600 s (normal), então
-   a rolagem antecipada de ±30% é **só cooperativa** — não há
-   liquidação unilateral antecipada antes da maturidade, e uma recusa
-   seguida de nova queda só liquida na maturidade, no clamp da cauda
-   abaixo — nada pode ser travado antes.
-   Eventos antecipados unilaterais são item de desenho aberto nomeado,
-   não saída construída.
+   a rolagem antecipada de ±30% é **só cooperativa**. A liquidação
+   antecipada *unilateral* (DECISIONS 41) está construída nas camadas
+   de oráculo/transação e provada em regtest no caminho de limiar
+   (11/11); sessões/codificação, ligação em driver/keeper e um gasto de
+   checkpoint de coorte ficam abertos, então os drivers fiados ainda
+   liquidam uma recusa na maturidade, no clamp.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
    um oráculo na Signet; shares FROST de limiar provadas em regtest num
@@ -199,16 +210,17 @@ regtest no caminho de oráculo único** (19/19 checagens; no cofre
 protótipo de US$ 100, a 301 confirmou como uma única saída de 222.022
 sats depois da taxa de 200 sats, a 302 como 55.556 / 166.466, e o
 próprio consenso recusou o segredo do piso/teto na cauda); caudas de
-limiar são testadas em biblioteca, **ainda não ensaiadas em cadeia**.
+limiar desde então gastaram as duas caudas nos dois níveis em regtest,
+**49/49**, partes reais de DKG.
 **Coorte (DECISIONS 38): enumeração completa, 5.501 baldes por tier**,
-o mesmo clamp, implementada e provada por regressão **em emulação, sem
-nenhum CET de cauda de coorte gasto em regtest ainda** — esse gasto é
-item aberto nomeado do C8, então nenhum número de coorte aqui é
-evidência de cadeia. Cauda é split com teto, não o peg: abaixo do piso
+o mesmo clamp, provada por regressão em emulação e caudas de coorte
+gastas em regtest, 47/47 (inferior, superior, as duas fronteiras de
+piso, tabelas completas; só esses baldes, USD, baldes escolhidos,
+mocktime). Cauda é split com teto, não o peg: abaixo do piso
 o cofre vale menos que a face, a obrigação do seguro é real e **o
 fundo ainda não tem portador no L1** entre estranhos bilaterais, e a
-rolagem antecipada de ±30% continua **só cooperativa** nos caminhos de
-limiar e de coorte. O C8 portanto continua aberto pelo nome
+rolagem antecipada de ±30% continua cooperativa (liquidação
+antecipada: mecanismo provado, ligação aberta). O C8 portanto continua aberto pelo nome
 (`GATES_C7_C8.pt-BR.md`); rebaixar os restos dele a pós-v1.0 para
 fechar 100% seria um 100% falso.
 

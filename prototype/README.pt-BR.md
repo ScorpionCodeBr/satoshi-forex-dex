@@ -68,8 +68,9 @@ número de um caminho é evidência para outro.
    Partes reais de DKG completaram as CETs dos dois níveis em
    regtest, com o consenso rejeitando o segredo do outro nível — **um
    processo guardava os operadores, então independência não está
-   provada**. As caudas dos níveis de limiar são só testadas em
-   biblioteca, ainda não ensaiadas em cadeia (item aberto do C8).
+   provada**. As duas caudas de limiar foram gastas nos dois níveis em regtest,
+   **49/49** (`regtest/rehearse_threshold_tail_cets.py`, partes reais de
+   DKG, mocktime).
 3. **Coorte.** Um anúncio por (moeda, vencimento diário), sem id de
    cofre: os níveis atestam em qual balde geométrico global de 50 pb
    caiu o preço de liquidação, e cada cofre pré-assina a **tabela
@@ -78,10 +79,10 @@ número de um caminho é evidência para outro.
    usuário, acima do teto a divisão do teto, o mesmo clamp das caudas
    por cofre. CETs de banda e de colchão da coorte foram gastas em
    regtest a partir de partes de limiar (26/26 checagens, DECISIONS
-   36); as caudas da tabela inteira estão implementadas e provadas
-   por regressão **em emulação, sem nenhuma CET de cauda de coorte
-   gasta em regtest ainda** — item aberto nomeado do C8, não evidência
-   reivindicada aqui.
+   36), e as caudas da tabela inteira desde então gastas em regtest
+   **47/47** (`regtest/rehearse_cohort_tails.py`: inferior, superior, as
+   duas fronteiras de piso, tabelas completas; só esses baldes, um
+   processo, USD).
 
 Uma cauda é uma divisão com teto, não um peg. Abaixo do piso, o cofre
 inteiro ainda vale menos que o valor de face, o fundo de seguro no
@@ -95,7 +96,10 @@ ser liquidada sozinha se uma co-assinatura for recusada, e os rolls de
 driver e de keeper estão fechados em regtest; nos caminhos de limiar e
 de coorte, as CETs de nível carregam `lock_time = vencimento`
 (estresse) ou +3.600 s (normal), então um roll antecipado de ±30% é
-**só cooperativo** — nada pode ser travado antes do vencimento. Roll a
+**só cooperativo**. A liquidação antecipada unilateral (DECISIONS 41)
+está construída nas camadas de oráculo/transação e provada em regtest no
+caminho de limiar (11/11); sessões/codificação, ligação em driver/keeper
+e um gasto de checkpoint de coorte ficam abertos. Roll a
 partir de uma cauda é recusado pelo nome em toda parte: o preço real é
 desconhecido, só a fronteira, então a cauda liquida e um sucessor abre
 em termos novos. O roll do WP6 na Signet que vence em **2026-12-22** é
@@ -231,7 +235,8 @@ No cofre-protótipo de US$ 100 em regtest, a 301 confirmou como uma
 baldes por nível, a divisão do teto 55.556 / 166.666 sats no
 protótipo 2x (55.556 / 277.777 no 1,5x), cada balde liquidando e
 conservando, nenhum salto de um balde alcançando 1% do total
-(DECISIONS 38). Nenhum número de cauda de coorte é evidência de cadeia.
+(DECISIONS 38). Quatro baldes de cauda/fronteira são evidência de cadeia (47/47 acima),
+o resto regressão de biblioteca.
 
 ## Limites honestos deste diretório
 
@@ -240,22 +245,23 @@ Resumidos; as autoridades são o [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)
 (restos abertos dos portões — não limites pós-v1.0, e não
 reetiquetados para fechar uma porcentagem):
 
-- Nenhum gasto de cauda de coorte em regtest; caudas dos níveis de
-  limiar não ensaiadas em cadeia; nenhuma liquidação unilateral
-  antecipada nos caminhos de limiar ou de coorte.
+- Ligação da liquidação antecipada (sessões/codificação,
+  driver/keeper) e um gasto de checkpoint de coorte em regtest; o
+  mecanismo em si está provado em regtest de limiar, 11/11.
 - O fundo de seguro, as taxas de protocolo e o teto não têm portador
   no L1 entre estranhos bilaterais; quem guarda o BTC do fundo, paga o
   saque ou impõe o teto não está construído.
 - O pior desvio da grade de CETs é 50,4 pb no 2x e 83,0 pb no 1,5x,
-  varrido a cada US$ 1; a franquia de 50 pb do fundo não absorve
-  83,0 pb, e essa pergunta está indecidida.
-- Lacunas de fiação nomeadas (DECISIONS 37): a conclusão pelo driver
-  WP5 não está ligada às caudas, o backstop do roteador ainda recusa
-  cotações fora da banda, e uma linha de taxa de resgate difere entre
-  ciclo de vida e motor na cauda 301.
+  varrido a cada US$ 1. Decidido (DECISIONS 39), não fiado: franquia é
+  primeira perda só de gap; grade v2 de razão constante, pior
+  23,2/30,0 pb em emulação, adotada; tolerância provisória bilateral.
+- O backstop do roteador ainda recusa cotações fora da banda (a 302
+  precisa de decisão de cotação versionada). Pré-checagens de cauda no
+  WP5, a regra de taxa da 301 e o piso de reembolso de 86.400 s fecharam
+  na DECISIONS 40.
 - Um oráculo na Signet; operadores de limiar e de coorte num processo;
-  sem operadores independentes, rede real, feed comercial, CI
-  hospedada, auditoria independente ou prova formal. Grades de
+  sem operadores independentes, rede real, feed comercial, CI hospedada verde ainda
+  (workflows existem, nenhuma corrida hospedada registrada), auditoria independente ou prova formal. Grades de
   propriedades e passagens adversariais são evidência, não auditoria.
 - SATX fungível, cofres omnibus, mint/resgate em rollup, liquidez
   viva, adoção e um peg real são limites pós-v1.0. Nada aqui é um

@@ -152,8 +152,11 @@ funding.
 
 A quantização da grade é real e medida: varrido a cada US$ 1, o pior desvio do
 valor de face exato é **50,4 pb a 2x e 83,0 pb a 1,5x**, além da franquia de 50 pb
-do fundo de seguro, que portanto não o absorve; a questão da franquia está aberta
-(`GATES_C7_C8.md`).
+do fundo de seguro. Decidido em 2026-12-17 (DECISIONS.md seção 39), ainda não
+fiado: a franquia é primeira perda só de gap e nunca encontra o desvio dentro da
+faixa; uma grade v2 de razão constante, as mesmas 301 CETs, medida em emulação no
+pior exato de 23,2/30,0 pb, está adotada. Até a v2 ser fiada, a tolerância
+provisória é 50,4/83,0 pb, bilateral, e o fundo não a cobre (`GATES_C7_C8.md`).
 
 ### 3.3 Exemplo — rodado do código
 
@@ -411,7 +414,7 @@ jeitos.
 Uma chave de oráculo anuncia o evento por cofre (303 resultados) e revela um
 segredo. As rodadas amarram um TWAP, uma parada de cruzamento e um registro de
 nonces. É o único caminho que rodou na Signet (USD/EUR, bloco 335268, anterior às
-caudas) e o único cujas caudas são confirmadas em regtest: 19/19 verificações
+caudas); as suas caudas foram confirmadas em regtest primeiro: 19/19 verificações
 (`prototype/regtest/rehearse_tail_cets.py`), onde, no cofre protótipo de US$ 100, a
 301 confirmou como uma única saída de 222.022 sats depois da taxa de 200 sats, a
 302 como 55.556 / 166.466, e o próprio consenso recusou o segredo de piso/teto na
@@ -434,9 +437,13 @@ assinada por essas partes, consumida falhando fechado pelo motor, e assinada num
 sessão por operador sobre transporte loopback; a vivacidade do oráculo sob
 partição/perda/atraso/queda é medida em emulação (DECISIONS.md seção 31: fora do
 limite dito, falha fechado e nunca dois preços). **Fronteira:** um só processo
-detinha os operadores, então independência não está provada; as caudas dos níveis
-de limiar são testadas só em biblioteca, ainda não ensaiadas na cadeia; o limite
-de viés do DKG Joint-Feldman e um canal Noise_XX vetado continuam limites reais.
+detinha os operadores, então independência não está provada; o limite de viés do
+DKG Joint-Feldman e um canal Noise_XX vetado continuam limites reais. As duas
+caudas de limiar já foram gastas nos dois níveis em regtest (**49/49**,
+`docs/threshold-tail-regtest-2026-12-17.md`): 301/302 sob estresse 6-de-7 dentro
+da janela e normal 5-de-7 depois de vencimento + 3.600 s, mais controles de
+fronteira genuína, de partes reais de DKG, consenso real, mocktime — sem provar
+independência, transporte por operador nem rodada viva de preços.
 
 ### 4.3 Buckets de coorte
 
@@ -458,19 +465,23 @@ de CPU cada, então suítes de coorte pertencem ao release. Um celular barato n�
 medido — não existe hardware físico neste projeto, então tempo de celular é um
 limite não medido. Privacidade, precisamente: não singularização pelo oráculo, não
 anonimato — valores de financiamento e tempos continuam públicos. **Fronteira:**
-as caudas de coorte estão implementadas e provadas por regressão **em emulação**
-(cada bucket liquida e conserva, nenhum salto de um bucket chega a 1% do total,
-planos só de faixa recusam pelo nome); **nenhuma CET de cauda de coorte foi gasta
-em regtest**. O ensaio de coorte em regtest 26/26 gastou linhas de faixa e de
-almofada, então nenhum número de cauda de coorte é evidência de cadeia.
+as caudas de coorte estão provadas por regressão em emulação (cada bucket liquida
+e conserva, nenhum salto de um bucket chega a 1% do total, planos só de faixa
+recusam pelo nome) **e gastas em regtest, 47/47**
+(`docs/cohort-tails-regtest-2026-12-17.pt-BR.md`): cauda inferior, cauda superior
+e as duas fronteiras de piso (2x e o bucket de poeira 1,5x), cada uma da tabela
+completa de 5.501 buckets pré-assinada em release, de partes reais de DKG
+5-de-7/6-de-7, o consenso recusando o segredo do bucket vizinho. Borda honesta: só
+esses buckets foram gastos — a conservação dos 5.501 é a regressão de biblioteca,
+não 5.501 gastos; um só processo, buckets escolhidos, só USD, mocktime.
 
 ### 4.4 O modelo de confiança, exatamente por caminho
 
 | Caminho | Você confia em | Você não precisa confiar em | Silêncio / recusa |
 |---|---|---|---|
 | Oráculo único | Aquela única chave atestar o resultado verdadeiro, a tempo | A contraparte para liquidar: a CET atestada transmite sozinha | Reembolso depois do timelock, o colateral de cada lado |
-| Limiar | Que 5-de-7 (6-de-7 na janela de estresse) não conspirem nem compartilhem uma só falha; independência não provada — um só processo em todo ensaio | Qualquer operador sozinho; a contraparte no vencimento | Reembolso; saída antecipada só cooperativa (4.5) |
-| Coorte | O mesmo conjunto de limiar, mais a tabela fixada; o oráculo não pode singularizar o seu cofre | Qualquer operador sozinho; que o oráculo conheça os seus termos | Reembolso; saída antecipada só cooperativa; roll a partir de CET de coorte ainda não existe |
+| Limiar | Que 5-de-7 (6-de-7 na janela de estresse) não conspirem nem compartilhem uma só falha; independência não provada — um só processo em todo ensaio | Qualquer operador sozinho; a contraparte no vencimento | Reembolso; mecanismo de liquidação antecipada provado em regtest, ligação no driver aberta (4.5) |
+| Coorte | O mesmo conjunto de limiar, mais a tabela fixada; o oráculo não pode singularizar o seu cofre | Qualquer operador sozinho; que o oráculo conheça os seus termos | Reembolso; checkpoints antecipados desenhados e testados em biblioteca, sem gasto de coorte em regtest nem ligação ainda (4.5); roll a partir de CET de coorte ainda não existe |
 
 Em todo caminho você também confia: no consenso do Bitcoin, na correção deste
 código não auditado, na custódia da sua própria chave, e em que o preço atestado
@@ -493,20 +504,29 @@ corrigido de um anterior "recusa → reembolso", que a −30% pagaria à parte q
 recusa 47.719 sats (DECISIONS.md seções 25, 35); liquidação por recusa do HP não é
 sem taxa na v1.0. Nos caminhos de limiar e de coorte, as CETs de nível carregam
 `lock_time = vencimento` (estresse) ou +3.600 s (normal), então um roll antecipado
-a ±30% é **só cooperativo**: não há liquidação antecipada unilateral antes do
-vencimento, e uma recusa seguida de queda maior liquida só no vencimento, no clamp
-da cauda — nada pode ser travado antes. Liquidação antecipada unilateral nesses
-caminhos é um item aberto nomeado do C8, não uma saída construída.
-<!-- REVER-NA-INTEGRACAO: frente de liquidação antecipada unilateral em paralelo;
-revisar este parágrafo e as linhas de 4.4/9/10 se ela pousar. -->
+a ±30% é **só cooperativo**, e nos drivers fiados uma recusa seguida de queda
+maior ainda liquida só no vencimento, no clamp da cauda. **Atualização, no mesmo
+dia (DECISIONS.md seção 41, `docs/early-settlement-council.md`):** o mecanismo
+que tira a contraparte — nunca o oráculo — dessa saída está decidido, implementado
+nas camadas de oráculo e de transação e provado por consenso no caminho de
+limiar: um evento antecipado de primeira passagem (de hora em hora; 184/196 CETs
+a mais a 2x/1,5x, um DKG de nonce por cofre) cuja CET a −40% confirmou em regtest
+cerca de sete dias antes do vencimento, de seis partes reais de DKG, **11/11**, o
+consenso recusando a revelação do passo errado; a forma de coorte são checkpoints
+de estresse de seis em seis horas, testados em biblioteca. Ainda aberto, por isso
+o resto do C8 não fecha: sessões de assinatura entre duas partes/codificação dos
+conjuntos antecipados, ligação em driver/keeper/autoroll, um gasto de checkpoint
+de coorte em regtest, antecedência de anúncio nos runbooks. Liquidação antecipada
+paga; reabrir um sucessor continua roll cooperativo ou cofre novo.
 
 ### 4.6 Reembolso e sobrevivência ao mercado de taxas
 
 O reembolso com timelock é a saída só para silêncio do oráculo: o colateral de cada
 lado, que numa queda vale muito menos que o valor de face — silêncio numa queda é
-o pior caso, e o desenho diz isso. Os drivers fixam uma carência de 86.400 s; a
-biblioteca crua ainda aceita um timelock um segundo depois do vencimento no caminho
-de oráculo único, e uma carência mínima no construtor é item aberto do C8. A
+o pior caso, e o desenho diz isso. Os drivers fixam uma carência de 86.400 s, e
+desde 2026-12-17 (DECISIONS.md seção 40) esses 86.400 s são o próprio piso do
+construtor: +1 s, +3.601 s e +86.399 s recusam pelo nome em Rust e no registro do
+keeper em Python, nos três caminhos. A
 sobrevivência ao mercado de taxas (DECISIONS.md seção 29) é um construtor simples
 de aumento CPFP v2 com teto de taxa obrigatório e recusa além dele, um roll
 planejado precificado como a própria filha CPFP, e um ensaio de congestionamento em
@@ -631,7 +651,7 @@ nem custo de capital do HP.
 |---|---|
 | Classes | 2x (C + C, faixa [0,5x, 2,0x]) · 1,5x (C + 2C, piso P0/3, teto 2,0x) |
 | Resultados por cofre | Grade de 301 passos + caudas 301/302 = 303 CETs por nível; coorte 5.501 buckets por nível |
-| Ciclo de roll / gatilho antecipado | 7 dias / ±30% (antecipado só cooperativo em limiar/coorte) |
+| Ciclo de roll / gatilho antecipado | 7 dias / ±30% (roll cooperativo; mecanismo de liquidação antecipada unilateral provado em regtest de limiar, ligação aberta) |
 | Oráculo | Único; ou duas chaves de grupo FROST distintas, 5-de-7 normal / 6-de-7 estresse, janela de prioridade de estresse de 3.600 s |
 | TWAP | 1 hora; 15 minutos numa hora de estresse; 5 minutos para recentrar a AMM (modelo) |
 | Disjuntor | >20% em 1 hora |
@@ -640,7 +660,7 @@ nem custo de capital do HP.
 | Funding | Estabilidade de 1–8% ao ano, padrão 3% (params); dobra com teto, teto duro de 12% (seções 21–22) |
 | Taxa de roll de protocolo | 1 pb, teto de 0,52%, 50% fundo de seguro / 50% keeper (livro-razão) |
 | Meta do seguro | 5% da oferta daquela moeda (livro-razão, sem portador na L1) |
-| Carência do reembolso | 86.400 s nos drivers; mínimo no construtor aberto |
+| Carência do reembolso | piso de 86.400 s no construtor (DECISIONS.md seção 40) |
 | Tetos de oferta (em fases, por moeda) | US$ 100 mil equiv. → US$ 1 mi → US$ 10 mi, condicionados ao fundo no código, não imutáveis |
 
 `spec/params.json` indexa as seções 1–20; o DECISIONS.md governa depois disso.
@@ -650,10 +670,10 @@ nem custo de capital do HP.
 | Afirmação | Evidência | Não provado |
 |---|---|---|
 | Cofre liquida na cadeia | Signet USD/EUR, bloco 335268 (antes das caudas); consenso em regtest 49/49 | Mainnet, taxas reais, contraparte real |
-| Caudas travam continuamente | Regtest por cofre 19/19, oráculo único 2x USD; conservação nos 303 | Caudas de limiar na cadeia (só biblioteca); gasto de cauda de coorte (só emulação) |
+| Caudas travam continuamente | Oráculo único em regtest 19/19; limiar nos dois níveis 49/49; caudas de coorte 47/47; conservação nos 303 / 5.501 em biblioteca | Operadores independentes, feed vivo escolhendo buckets, caudas na Signet, gap real |
 | Partes de limiar completam CETs | Regtest 21/21, partes reais de DKG | Operadores independentes — um só processo os detinha |
-| Não singularização de coorte | 5.501 buckets em emulação; faixa/almofada em regtest 26/26 | Cauda de coorte na cadeia; oráculo vivo; custo em celular |
-| Rolls | Rolls no driver e no keeper em regtest (A8/A13) | Roll na Signet (datado 2026-12-22); saída antecipada unilateral em limiar/coorte |
+| Não singularização de coorte | 5.501 buckets; faixa/almofada em regtest 26/26; caudas 47/47 de tabelas completas | Oráculo vivo; custo em celular; independência dos operadores |
+| Rolls | Rolls no driver e no keeper em regtest (A8/A13); liquidação antecipada unilateral em regtest de limiar 11/11 | Roll na Signet (datado 2026-12-22); ligação da liquidação antecipada e gasto de checkpoint de coorte |
 | Cofre em BRL | Regtest 23/23, fixes sintéticos de ponto médio da PTAX | Feed vivo da PTAX, conjunto de limiar, peg real |
 | Motor/AMM/fundo/forwards | Emulação num só processo, replay de diário, ABM de quem-paga | Liquidez, capital de HP, solvência sob gap real, portador na L1 |
 | Aritmética | `simulate.py` + auditoria independente, 167 verificações | Que números simulados se mantenham em produção |
@@ -695,8 +715,8 @@ e o dinheiro fora, por decisão, não por omissão.
 ## 12. Decisões
 
 O registro numerado é o [DECISIONS.md](DECISIONS.md); `spec/params.json` indexa as
-seções 1–20 (alvo de rollup e reserva, atraso do oráculo, parâmetros de pool, taxa de
-roll, ponto médio da PTAX). Nomes de empresas e de locais de negociação ficam fora
+seções 1–20 (o alvo de rollup decidido e a reserva da DECISIONS.md seção 1,
+atraso do oráculo, parâmetros de pool, taxa de roll, ponto médio da PTAX). Nomes de empresas e de locais de negociação ficam fora
 deste documento pela convenção do autor; o registro de decisões nomeia o que decidiu.
 O BULL2, se um dia existir, é um token por moeda e classe, condicionado à pool
 omnibus de HP — transferir o token não transfere as chaves de contraparte do DLC, um

@@ -64,8 +64,9 @@ one path is evidence for another.
    FROST group keys (normal 5-of-7, stress 6-of-7). Actual DKG shares
    completed both tier CETs on regtest, consensus rejecting the
    cross-tier secret — **one process held the operators, so
-   independence is not proved**. Threshold-tier tails are
-   library-tested only, not yet rehearsed on chain (an open C8 item).
+   independence is not proved**. Both threshold tails spent in both
+   tiers on regtest, **49/49** (`regtest/rehearse_threshold_tail_cets.py`,
+   actual DKG shares, mocktime).
 3. **Cohort.** One announcement per (currency, daily maturity), with
    no vault id: the tiers attest which global 50 bp geometric bucket
    the settlement price fell into, and every vault pre-signs the
@@ -73,10 +74,10 @@ one path is evidence for another.
    at the bucket representatives, below the floor the whole total to
    the user, above the cap the cap split, the same clamp as the
    per-vault tails. Cohort band and cushion CETs were spent in
-   regtest from threshold shares (26/26 checks, DECISIONS 36); the
-   whole-table tails are implemented and regression-proved **in
-   emulation, with no cohort tail CET spent in regtest yet** — a
-   named open C8 item, not evidence claimed here.
+   regtest from threshold shares (26/26 checks, DECISIONS 36), and
+   the whole-table tails since spent in regtest **47/47**
+   (`regtest/rehearse_cohort_tails.py`: lower, upper, both floor
+   boundaries, full tables; only those buckets, one process, USD).
 
 A tail is a capped split, not a peg. Below the floor the whole vault
 is still worth less than face, the insurance fund in the model is
@@ -88,8 +89,10 @@ Rolls, per path: on the single-oracle path the attested CET can be
 settled alone if a co-signature is refused, and driver and keeper
 rolls are closed on regtest; on the threshold and cohort paths the
 tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal),
-so an early ±30% roll is **cooperative only** — nothing can be locked
-in before maturity. A roll from a tail is refused by name everywhere:
+so an early ±30% roll is **cooperative only**. Unilateral early
+settlement (DECISIONS 41) is built at the oracle/transaction layers
+and regtest-proved on the threshold path (11/11); sessions/encoding,
+driver/keeper wiring and a cohort checkpoint spend stay open. A roll from a tail is refused by name everywhere:
 the actual price is unknown, only the boundary, so the tail settles
 and a successor opens on fresh terms. The WP6 Signet roll maturing
 **2026-12-22** is a dated observation, not a result.
@@ -217,8 +220,8 @@ On the US$ 100 prototype vault in regtest, 301 confirmed as one
 Cohort numbers are emulation numbers: 5,501 buckets a tier, the cap
 split 55,556 / 166,666 sats on the 2x prototype (55,556 / 277,777 at
 1.5x), every bucket settling and conserving, no one-bucket jump
-reaching 1% of the total (DECISIONS 38). No cohort tail number is
-chain evidence.
+reaching 1% of the total (DECISIONS 38); four tail/boundary buckets
+are chain evidence (47/47 above), the rest library regression.
 
 ## Honest limits of this directory
 
@@ -227,22 +230,22 @@ Summarised; the authorities are [`../V1_RULER.md`](../V1_RULER.md)
 (open gate remainders — not post-v1.0 limits, and not relabelled to
 close a percentage):
 
-- No cohort tail spend in regtest; threshold-tier tails not rehearsed
-  on chain; no unilateral early settlement on the threshold or cohort
-  paths.
+- Early-settlement wiring (sessions/encoding, driver/keeper) and a
+  cohort checkpoint regtest spend; the mechanism itself is
+  threshold-regtest-proved, 11/11.
 - The insurance fund, protocol fees and the cap have no L1 carrier
   between bilateral strangers; who holds the fund BTC, pays the draw
   or enforces the cap is unbuilt.
 - Worst CET-grid deviation is 50.4 bp at 2x and 83.0 bp at 1.5x,
-  swept every US$ 1; the fund's 50 bp deductible does not absorb
-  83.0 bp, and that question is undecided.
-- Named wiring gaps (DECISIONS 37): WP5 driver completion is not
-  wired to tails, the router backstop still refuses out-of-band
-  quotes, and one redeem-fee line differs between lifecycle and
-  engine on tail 301.
+  swept every US$ 1. Decided (DECISIONS 39), not wired: deductible is
+  gap-only first loss; constant-ratio grid v2, worst 23.2/30.0 bp in
+  emulation, adopted; interim tolerance bilateral.
+- The router backstop still refuses out-of-band quotes (302 needs a
+  versioned quote decision). WP5 tail pre-checks, the 301 fee rule and
+  the 86,400 s refund floor closed in DECISIONS 40.
 - One oracle on Signet; threshold and cohort operators in one
   process; no independent operators, real network, commercial feed,
-  hosted CI, independent audit or formal proof. Property grids and
+  green hosted CI yet (workflows exist, no hosted run recorded), independent audit or formal proof. Property grids and
   adversarial passes are evidence, not an audit.
 - Fungible SATX, omnibus vaults, rollup mint/redeem, live liquidity,
   adoption and a real peg are post-v1.0 limits. Nothing here is a step

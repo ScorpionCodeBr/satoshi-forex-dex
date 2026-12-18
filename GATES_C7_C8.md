@@ -238,3 +238,106 @@ Design, motor and simulations on the closed ruler in `V1_RULER.md`,
 **NOT a product** — adoption zero, no live liquidity, real
 stability/peg unproven, mainnet only on the owner's new express
 decision.
+
+## 5. Dated addendum — hard14/15 integration (2026-12-17)
+
+**Neither gate closes. 35/37 v1.0 slices = 94.6%, beside 40.8% of
+the full vision; design version stays 0.10.0 (the version decision
+belongs to the final integration). Design, motor and simulations,
+NOT a product.** Ten parallel fronts on `8036f00` were merged; this
+addendum supersedes the remainder lists above where they differ, and
+those lists stand as their day's record. DECISIONS numbering at
+integration: 39 grid v2/deductible, 40 C8 code remainders, 41
+unilateral early settlement.
+
+### Closed in this cycle, with evidence
+
+- **C8 remainder 1 — tail regtest, both halves.** Cohort tails
+  **47/47** (`docs/cohort-tails-regtest-2026-12-17.md`): lower tail,
+  upper tail, both floor boundaries (2x and the 1.5x dust bucket),
+  each from the complete 5,501-bucket table pre-signed in release,
+  actual 5-of-7/6-of-7 DKG shares, consensus refusing the
+  neighbour-bucket secret. Threshold tails **49/49**
+  (`docs/threshold-tail-regtest-2026-12-17.md`): 301/302 in both
+  tiers plus boundary controls, actual DKG shares. Honest edges kept:
+  one process held the operators, mocktime, chosen buckets, USD,
+  only the spent buckets are chain evidence.
+- **C8 remainder 6 and two of 5 (DECISIONS 40).** 86,400 s refund
+  builder floor on all three paths; nobody pays the redeem fee on
+  301, one rule in one source; WP5 tail completion pre-checked
+  secret-free before the oracle nonce burns (offline, fake UTXOs; no
+  tail broadcast by that driver).
+- **C8 remainder 7, catalogue half.** The audit catalogue was
+  re-checked row by row at `8036f00`; closed slices no longer list as
+  open, the C8 critical stands as a dated addendum. The
+  Joint-Feldman bias limit and vetted Noise_XX stay real limits.
+- **C7 rewrite and manual.** Whitepaper and architecture rewritten
+  EN+PT-BR (tails, cohort, per-path trust, evidence boundaries);
+  manual and `prototype/README.md` EN+PT-BR current; short glossary
+  on both READMEs. A note is no longer doing a rewrite's job.
+- **C7 sweeps, as far as code can** (`docs/c7-sweeps-and-closings-2026-12-17.md`):
+  379 company/venue occurrences genericized in 17 files, endpoints
+  configurable; docs-sync checks the version string (123 checks);
+  `rust-toolchain.toml` pins 1.100.1; the A15 regtest 26/26 was
+  re-run with its complete output recorded
+  (`docs/a15-regtest-record-2026-12-17.md`); `scripts/verify.py`
+  removes the debug and serial multipliers; SECURITY, CONTRIBUTING
+  and RISKS gained Portuguese pairs.
+- **CI workflows exist** (`.github/workflows/ci.yml`, `regtest.yml`
+  — twelve rehearsals, the three hard15 ones added at integration —,
+  `properties.yml`; `docs/ci-and-verification.md`). Workflows in the
+  tree are **not** green hosted CI: no hosted run exists yet.
+
+### Decided or mechanism-proved, not closed
+
+- **Grid v2 (DECISIONS 39):** deductible is gap-only first loss;
+  constant-ratio grid, same 301 CETs, worst 23.2/30.0 bp in
+  emulation, adopted. **Not wired** — interim tolerance 50.4/83.0 bp,
+  bilateral.
+- **Unilateral early settlement (DECISIONS 41):** first-passage event
+  per vault, six-hourly cohort checkpoints; threshold path
+  consensus-proved in regtest **11/11**. It removes the counterparty
+  from the exit, never the oracle.
+
+### Exact remainder
+
+C8: **(2)** early-settlement sessions/encoding, driver/keeper/
+autoroll wiring and a cohort checkpoint regtest spend; **(3)** the
+insurance fund, protocol fees and the cap still have no L1 carrier
+between bilateral strangers; **(4)** grid v2 wiring (versioned terms,
+Python/oracle/Rust/threshold/WP5, vectors, regtest near the 1.5x
+floor); **(5)** the router backstop still refuses out-of-band quotes
+(302 needs a versioned quote decision); **(8)** the closing council
+on this ruler has not been held.
+
+C7: the complete run on the final head plus green hosted CI; the
+hidden rigorous clients again on that head, including the graded
+manual-only report (still no grade invented); the signed-format name
+residue, exactly as declared in the sweeps record (about 470
+signed-wire venue labels whose rename is a signed-format v2, 47
+Brazilian venue labels, 90 explorer domains as working defaults, 11
+code comments, 27 dated bank fee-schedule citations); the large
+translations remaining (`DECISIONS.md`, `ROADMAP.md`, the dated audit
+and review, and the new English-only records of this cycle —
+threshold-tail regtest, early-settlement council, sweeps, CI, A15
+record); `tx.rs` at 14,056 lines, 54% its own tests, split assessed
+and deliberately not done mid-cycle. Also recorded, undecided on
+purpose: the funding parameters disagree in three places and the
+docs-sync 1–8%/3% needle still pins the old parameter until the
+council text and the needle move together (sweeps record, section 7).
+
+### Counts and runs at this integration, exactly
+
+Counts by collection on the merged tree: **1,132 prototype / 525
+oracle / 107 root / 6 regtest-offline / 146 Rust `#[test]`**; docs-sync
+123 checks. Run here: docs-sync 123/123, root 107 OK, regtest-offline
+6 OK, currency audit 167, `simulate.py` exit 0, targeted oracle
+early-settlement + threshold-tail 18 OK, targeted prototype tails +
+keeper chain 28 OK, WP5 module with the binary gate on 40 OK (release binary at the gated path), workflow YAML parsed (twelve rehearsals),
+and full Rust in release on the merged tree: 145 lib + 1 bin passed, 0 failed (761.92 s for the lib suite under heavy shared load). **Not run here, named:** the complete 1,132 prototype and
+525 oracle suites, the regtest rehearsals re-run on the merged head
+(47/47, 49/49, 11/11 and the A15 26/26 are their fronts' runs on
+their trees), any hosted CI, Signet anything.
+Those belong to the final integration; claiming them here would be
+the false evidence these gates exist to catch. The WP6 Signet roll
+maturing 2026-12-22 stays a dated observation.

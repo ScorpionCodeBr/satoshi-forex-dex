@@ -9,6 +9,17 @@ engine and market. Adoption is zero, there is no live liquidity, no token,
 no mainnet deployment, no independent audit, and no real funds. Do not send
 funds to any address claiming to be SATX.
 
+> **The short glossary.** A **vault** is bitcoin locked by two keys —
+> yours and a hedge provider's (**HP**, the party taking the other
+> side). A **DLC** (discreet log contract) is the Bitcoin construction
+> that pays the vault out by a price an oracle attests, without the
+> oracle ever holding funds. A **CET** (contract execution
+> transaction) is one pre-signed payout, one per price step. **SATX**
+> is the unit that should be worth one unit of currency X; **BULL2**
+> is the leveraged other side. **L1** is Bitcoin itself. **WP**, **A**,
+> **B** and **C** numbers are work packages and ruler slices in
+> `V1_RULER.md` — bookkeeping, safe to skip on a first read.
+
 **Run it in 30 seconds** (Python 3, standard library only, POSIX shell,
 offline; reference environment Python 3.12.3 on Linux — native Windows
 is not claimed as tested). From the repository root:
@@ -114,9 +125,10 @@ flowchart LR
    L1 tail now exists (DECISIONS 37, 2026-12-17): two more announced
    outcomes, **303 CETs a tier** — below the floor the whole vault to
    the user, above the cap the cap split — regtest-confirmed on the
-   single-oracle path, library-tested on the threshold path. Cohort
+   single-oracle path (19/19), in both threshold tiers (49/49). Cohort
    vaults sign the whole table, **5,501 buckets a tier** (DECISIONS
-   38), in emulation **without a cohort tail spend in regtest yet**.
+   38), cohort tails spent in regtest, 47/47 — four tail/boundary
+   buckets, one process held the operators, mocktime.
    The refund is again the exit for oracle silence only; what no tail
    creates is collateral, and the fund still has no L1 carrier
    (`GATES_C7_C8.md`). No
@@ -132,11 +144,11 @@ flowchart LR
    on the single-oracle path, refusal or timeout settles the attested
    CET alone; on the threshold and cohort paths the tier CETs carry
    `lock_time = maturity` (stress) or +3,600 s (normal), so an early
-   ±30% roll is **cooperative only** — there is no unilateral early
-   settlement before maturity, and a refusal followed by a further
-   fall settles only at maturity, at the tail clamp below — nothing
-   can be locked in early. Unilateral early
-   events are a named open design item, not a built exit.
+   ±30% roll is **cooperative only**. Unilateral early *settlement*
+   (DECISIONS 41) is built at the oracle/transaction layers and
+   regtest-proved on the threshold path (11/11); sessions/encoding,
+   driver/keeper wiring and a cohort checkpoint spend stay open, so
+   the wired drivers still settle a refusal at maturity, at the clamp.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
    Signet; threshold FROST shares proven on regtest in one process, the
@@ -189,16 +201,15 @@ split. Both tails are **regtest-confirmed on the single-oracle path**
 (19/19 checks; on the US$ 100 prototype vault, 301 confirmed as a
 single 222,022-sat output after the 200-sat fee, 302 as 55,556 /
 166,466, and consensus itself refused the floor/cap secret on the
-tail); threshold-tier tails are library-tested, **not yet rehearsed
-on chain**. **Cohort (DECISIONS 38): full enumeration, 5,501 buckets a
-tier**, the same clamp, implemented and regression-proved **in
-emulation, with no cohort tail CET spent in regtest yet** — that
-spend is a named open C8 item, so no cohort number here is chain
-evidence. A tail is a capped split, not the peg: below the floor the
+tail); both threshold tiers since spent both tails on regtest,
+**49/49**, actual DKG shares. **Cohort (DECISIONS 38): full enumeration, 5,501 buckets a
+tier**, the same clamp, regression-proved in emulation and cohort
+tails spent in regtest, 47/47 (lower, upper, both floor boundaries,
+full tables; only those buckets, USD, chosen buckets, mocktime). A tail is a capped split, not the peg: below the floor the
 vault is worth less than face, the insurance obligation is real and
 **the fund still has no L1 carrier** between bilateral strangers, and
-an early ±30% roll stays **cooperative only** on the threshold and
-cohort paths. C8 therefore stays open by name (`GATES_C7_C8.md`);
+an early ±30% roll stays cooperative (early settlement: mechanism
+proved, wiring open). C8 therefore stays open by name (`GATES_C7_C8.md`);
 relabelling its remainders post-v1.0 to close 100% would be a false
 100%.
 

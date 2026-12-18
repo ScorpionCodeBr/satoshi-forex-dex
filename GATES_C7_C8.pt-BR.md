@@ -253,3 +253,112 @@ clientes apontaram.
 Desenho, motor e simulações na régua fechada de `V1_RULER.pt-BR.md`,
 **NÃO um produto** — adoção zero, sem liquidez viva, estabilidade/peg
 reais não provados, mainnet só com decisão expressa nova do dono.
+
+## 5. Adendo datado — integração hard14/15 (2026-12-17)
+
+**Nenhum portão fecha. 35/37 fatias da v1.0 = 94,6%, ao lado de 40,8%
+da visão completa; a versão de desenho fica 0.10.0 (a decisão de
+versão é da integração final). Desenho, motor e simulações, NÃO um
+produto.** Dez frentes paralelas sobre `8036f00` foram mescladas; este
+adendo supera as listas de restos acima onde elas diferem, e aquelas
+listas ficam como registro do seu dia. Numeração da DECISIONS na
+integração: 39 grade v2/franquia, 40 restos de código do C8, 41
+liquidação antecipada unilateral.
+
+### Fechado neste ciclo, com evidência
+
+- **Resto 1 do C8 — regtest das caudas, as duas metades.** Caudas de
+  coorte **47/47** (`docs/cohort-tails-regtest-2026-12-17.pt-BR.md`):
+  inferior, superior, as duas fronteiras de piso (2x e o balde de
+  poeira 1,5x), cada uma da tabela completa de 5.501 baldes
+  pré-assinada em release, cotas reais de DKG 5-de-7/6-de-7, consenso
+  recusando o segredo do balde vizinho. Caudas de limiar **49/49**
+  (`docs/threshold-tail-regtest-2026-12-17.md`): 301/302 nos dois
+  níveis mais controles de fronteira, cotas reais de DKG. Bordas
+  honestas mantidas: um processo segurou os operadores, mocktime,
+  baldes escolhidos, USD, só os baldes gastos são evidência de cadeia.
+- **Resto 6 do C8 e dois do 5 (DECISIONS 40).** Piso de 86.400 s no
+  construtor do reembolso nos três caminhos; ninguém paga a taxa de
+  resgate na 301, uma regra numa fonte só; conclusão de caudas no WP5
+  pré-checada sem segredo antes de queimar o nonce do oráculo
+  (offline, UTXOs falsos; nenhuma cauda transmitida por esse driver).
+- **Resto 7 do C8, metade do catálogo.** O catálogo da auditoria foi
+  rechecado linha a linha em `8036f00`; fatias fechadas não constam
+  mais como abertas, o crítico do C8 fica como adendo datado. O limite
+  de viés do Joint-Feldman e o Noise_XX vetado continuam limites reais.
+- **Reescrita e manual do C7.** Whitepaper e arquitetura reescritos
+  EN+PT-BR (caudas, coorte, confiança por caminho, fronteiras de
+  evidência); manual e `prototype/README.md` EN+PT-BR atuais; glossário
+  curto nos dois READMEs. Uma nota não faz mais o trabalho de reescrita.
+- **Varreduras do C7, até onde o código alcança**
+  (`docs/c7-sweeps-and-closings-2026-12-17.md`): 379 ocorrências de
+  empresas/locais genericizadas em 17 arquivos, endpoints
+  configuráveis; docs-sync checa a string de versão (123 checagens);
+  `rust-toolchain.toml` fixa 1.100.1; o regtest A15 26/26 foi
+  reexecutado com a saída completa registrada
+  (`docs/a15-regtest-record-2026-12-17.md`); `scripts/verify.py` tira
+  os multiplicadores de debug e de série; SECURITY, CONTRIBUTING e
+  RISKS ganharam pares em português.
+- **Workflows de CI existem** (`.github/workflows/ci.yml`,
+  `regtest.yml` — doze ensaios, os três do hard15 adicionados na
+  integração —, `properties.yml`; `docs/ci-and-verification.md`).
+  Workflows na árvore **não** são CI hospedada verde: nenhuma corrida
+  hospedada existe ainda.
+
+### Decidido ou mecanismo provado, não fechado
+
+- **Grade v2 (DECISIONS 39):** franquia é primeira perda só de gap;
+  grade de razão constante, as mesmas 301 CETs, pior 23,2/30,0 pb em
+  emulação, adotada. **Não fiada** — tolerância provisória 50,4/83,0
+  pb, bilateral.
+- **Liquidação antecipada unilateral (DECISIONS 41):** evento de
+  primeira passagem por cofre, checkpoints de coorte de seis em seis
+  horas; caminho de limiar provado por consenso em regtest **11/11**.
+  Tira a contraparte da saída, nunca o oráculo.
+
+### Resto exato
+
+C8: **(2)** sessões/codificação da liquidação antecipada, ligação em
+driver/keeper/autoroll e um gasto de checkpoint de coorte em regtest;
+**(3)** o fundo de seguro, as taxas de protocolo e o teto ainda não
+têm portador no L1 entre estranhos bilaterais; **(4)** fiação da grade
+v2 (termos versionados, Python/oráculo/Rust/limiar/WP5, vetores,
+regtest perto do piso 1,5x); **(5)** o backstop do roteador ainda
+recusa cotações fora da banda (a 302 precisa de decisão de cotação
+versionada); **(8)** o conselho de fechamento sobre esta régua não foi
+realizado.
+
+C7: a corrida completa na cabeça final mais CI hospedada verde; os
+clientes ocultos rigorosos de novo nessa cabeça, incluindo o relatório
+só-manual com nota (ainda nenhuma nota inventada); o resíduo de nomes
+em formato assinado, exatamente como declarado no registro de
+varreduras (cerca de 470 rótulos de locais no fio assinado, cuja
+renomeação é um formato assinado v2, 47 rótulos de locais brasileiros,
+90 domínios de explorador como padrões funcionais, 11 comentários de
+código, 27 citações datadas de tabelas de taxas de bancos); as
+traduções grandes restantes (`DECISIONS.md`, `ROADMAP.md`, a auditoria
+e a revisão datadas, e os novos registros só em inglês deste ciclo —
+regtest de cauda de limiar, conselho de liquidação antecipada,
+varreduras, CI, registro A15); `tx.rs` com 14.056 linhas, 54% testes
+próprios, divisão avaliada e deliberadamente não feita no meio do
+ciclo. Também registrado, indecidido de propósito: os parâmetros de
+funding discordam em três lugares e a agulha 1–8%/3% do docs-sync
+ainda fixa o parâmetro velho até o texto do conselho e a agulha se
+moverem juntos (registro de varreduras, seção 7).
+
+### Contagens e corridas nesta integração, exatamente
+
+Contagens por coleta na árvore mesclada: **1.132 protótipo / 525
+oráculo / 107 raiz / 6 regtest-offline / 146 `#[test]` em Rust**;
+docs-sync com 123 checagens. Rodado aqui: docs-sync 123/123, raiz 107
+OK, regtest-offline 6 OK, auditoria de moedas 167, `simulate.py` com
+saída 0, direcionados do oráculo (liquidação antecipada + cauda de
+limiar) 18 OK, direcionados do protótipo (caudas + cadeia do keeper)
+28 OK, módulo WP5 com o portão do binário ligado 40 OK (binário release no caminho do portão), YAML dos workflows interpretado (doze ensaios), e Rust completo em release na árvore mesclada: 145 de biblioteca + 1 de binário aprovados, 0 falhas (761,92 s para a suíte de biblioteca sob carga compartilhada pesada).
+**Não rodado aqui, nomeado:** as suítes completas de 1.132 do protótipo
+e 525 do oráculo, os ensaios em regtest reexecutados na cabeça
+mesclada (47/47, 49/49, 11/11 e o A15 26/26 são corridas das frentes
+nas árvores delas), qualquer CI hospedada, qualquer coisa na Signet. Isso é da integração final;
+reivindicar aqui seria a evidência falsa que estes portões existem para
+pegar. O roll do WP6 na Signet que vence em 2026-12-22 continua
+observação datada.

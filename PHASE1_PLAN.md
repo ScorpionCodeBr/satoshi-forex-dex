@@ -6630,3 +6630,15 @@ on the new head, and the oracle's complete 501/501 run was on the
 pre-tail head `c65e835` (`GATES_C7_C8.md`). Cohort-heavy suites belong
 in release (about 293 debug CPU-seconds a full cohort setup against
 38.5 in release).
+
+Count note, 2026-12-17 (hard14/15 integration; supersedes the totals
+above, which stand as their day's record): discovery from the repo
+root on the merged tree counts 1132 tests in `prototype/tests` and
+525 tests in `prototype/oracle/tests` (+6 threshold-tail attestation,
++12 early settlement), the Rust crate carries 146 `#[test]` functions
+(+4 early settlement), the root suite is 107 tests, and
+`prototype/regtest` carries 6 offline tests. Docs-sync is 123 checks.
+Counts are not runs: the exact runs of this integration, and what was
+not run complete on this head, are recorded in the dated addendum of
+`GATES_C7_C8.md`. Design version stays 0.10.0; 35/37 = 94.6% beside
+40.8% full vision, C7/C8 still open.

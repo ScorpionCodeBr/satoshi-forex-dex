@@ -77,13 +77,16 @@ class ReadmeTailReality(unittest.TestCase):
         self.assertIn("US$ 4,000 (40%)", en)
         self.assertIn("49,9%", pt)
         self.assertIn("US$ 4.000 (40%)", pt)
-        # Built per-vault tail, and the cohort evidence boundary:
-        # 5,501 buckets in emulation, no cohort tail regtest spend.
+        # Built per-vault tail, and the cohort evidence boundary as
+        # integrated 2026-12-17 (hard15): tails spent in regtest
+        # 47/47, threshold 49/49 -- with the honest edge kept.
         self.assertIn("5,501", en)
-        self.assertIn("no cohort tail CET spent in regtest yet", en)
+        self.assertIn("cohort tails spent in regtest, 47/47", en)
+        self.assertNotIn("no cohort tail CET spent in regtest yet", en)
         self.assertIn("fund still has no L1 carrier", en)
         self.assertIn("5.501", pt)
-        self.assertIn("nenhum CET de cauda de coorte gasto em regtest", pt)
+        self.assertIn("caudas de coorte\ngastas em regtest, 47/47", pt)
+        self.assertNotIn("nenhum CET de cauda de coorte gasto", pt)
         self.assertIn("fundo ainda não tem portador no L1", pt)
 
 

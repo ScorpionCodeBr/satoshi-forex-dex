@@ -65,6 +65,10 @@ jobs:
         run: python3 scripts/audit_currency_math.py
       - name: Root tests
         run: python3 -m unittest discover -s tests
+      # Offline locks of the cohort-tail rehearsal (hard15); the
+      # rehearsal itself is in regtest.yml.
+      - name: Regtest offline tests
+        run: python3 -m unittest discover -s prototype/regtest
       # Re-derives every declared count by discovery and fails if the
       # documents declare anything else. A count is not a pass; the
       # other jobs are the passes.
