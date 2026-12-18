@@ -421,6 +421,7 @@ fn dust_threshold_sats(script: &ScriptBuf) -> Option<u64> {
 fn side_change_sats(
     side: &str,
     inputs: &[FundingInput],
+    obligation_what: &str,
     collateral_sats: u64,
     fee_share_sats: u64,
     change_script: &ScriptBuf,
@@ -449,7 +450,7 @@ fn side_change_sats(
         .ok_or_else(|| TxError::InvalidTransaction(format!("{side} collateral + fee overflow")))?;
     if total < needed {
         return Err(TxError::InvalidTransaction(format!(
-            "{side} inputs total {total} sats, below its collateral \
+            "{side} inputs total {total} sats, below its {obligation_what} \
              {collateral_sats} + fee share {fee_share_sats} = {needed}"
         )));
     }
@@ -512,6 +513,46 @@ pub fn funding_psbt(
     user_fee_sats: u64,
     hp_fee_sats: u64,
 ) -> Result<Psbt, TxError> {
+    // The legacy v1 shape, byte for byte: no carried output, so
+    // the shared builder below emits exactly the transaction it
+    // always emitted (pinned against a base-commit PSBT in
+    // `crate::fund_fee`'s tests).
+    funding_psbt_carrying(
+        terms,
+        internal,
+        user_inputs,
+        hp_inputs,
+        user_change_script,
+        hp_change_script,
+        user_fee_sats,
+        hp_fee_sats,
+        None,
+    )
+}
+
+/// The one funding builder, with an optional second output the
+/// USER side carries (insured terms v2's fund fee output,
+/// `crate::fund_fee`, DECISIONS.md section 43): output 0 stays
+/// the vault the CETs spend, the carried output is output 1
+/// exactly as given, then change. The user's obligation grows by
+/// the carried amount and nothing else moves -- the HP side, the
+/// class total, the fee shares and every refusal are the v1
+/// builder's, because there is only one builder. A carried
+/// output paying the vault script (a second unaccounted vault
+/// output) or either change script (premium and change
+/// indistinguishable on chain) refuses by name.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn funding_psbt_carrying(
+    terms: &VaultTerms,
+    internal: &XOnlyPublicKey,
+    user_inputs: &[FundingInput],
+    hp_inputs: &[FundingInput],
+    user_change_script: &ScriptBuf,
+    hp_change_script: &ScriptBuf,
+    user_fee_sats: u64,
+    hp_fee_sats: u64,
+    carried: Option<(&TxOut, &str)>,
+) -> Result<Psbt, TxError> {
     if terms.collateral_sats == 0 {
         return Err(TxError::InvalidTransaction(
             "collateral is 0 sats; mint too small to fund".to_string(),
@@ -541,10 +582,45 @@ pub fn funding_psbt(
         seen.push(input.outpoint);
     }
     let funding = funding_txout(terms, internal)?;
+    let (user_obligation_what, user_obligation) = match carried {
+        None => ("collateral", terms.collateral_sats),
+        Some((output, what)) => {
+            if output.value.to_sat() == 0 {
+                return Err(TxError::InvalidTransaction(format!(
+                    "carried {what} output is 0 sats"
+                )));
+            }
+            if output.script_pubkey == funding.script_pubkey {
+                return Err(TxError::InvalidTransaction(format!(
+                    "carried {what} output pays the vault funding \
+                     script; it would lock into the vault key as a \
+                     second, unaccounted output"
+                )));
+            }
+            if &output.script_pubkey == user_change_script
+                || &output.script_pubkey == hp_change_script
+            {
+                return Err(TxError::InvalidTransaction(format!(
+                    "carried {what} output pays a change script; \
+                     premium and change must stay distinguishable"
+                )));
+            }
+            let obligation = terms
+                .collateral_sats
+                .checked_add(output.value.to_sat())
+                .ok_or_else(|| {
+                    TxError::InvalidTransaction(
+                        "user collateral + carried output overflow".to_string(),
+                    )
+                })?;
+            ("collateral + fund premium", obligation)
+        }
+    };
     let user_change = side_change_sats(
         "user",
         user_inputs,
-        terms.collateral_sats,
+        user_obligation_what,
+        user_obligation,
         user_fee_sats,
         user_change_script,
         &funding.script_pubkey,
@@ -552,6 +628,7 @@ pub fn funding_psbt(
     let hp_change = side_change_sats(
         "hp",
         hp_inputs,
+        "collateral",
         terms.hp_collateral_sats(),
         hp_fee_sats,
         hp_change_script,
@@ -559,6 +636,9 @@ pub fn funding_psbt(
     )?;
 
     let mut output = vec![funding];
+    if let Some((carried_output, _)) = carried {
+        output.push(carried_output.clone());
+    }
     if user_change > 0 {
         output.push(TxOut {
             value: Amount::from_sat(user_change),
@@ -670,6 +750,15 @@ pub fn verify_funding_psbt(
         user_fee_sats,
         hp_fee_sats,
     )?;
+    verify_funding_psbt_against(psbt, &expected)
+}
+
+/// The exact-shape half of `verify_funding_psbt`, shared with the
+/// insured v2 gate (`crate::fund_fee`) so both versions refuse
+/// the same smuggled fields in the same words: the caller
+/// re-derives the expected PSBT through its own builder, this
+/// requires the received one to be that PSBT and nothing else.
+pub(crate) fn verify_funding_psbt_against(psbt: &Psbt, expected: &Psbt) -> Result<(), TxError> {
     if psbt.version != expected.version
         || !psbt.xpub.is_empty()
         || !psbt.proprietary.is_empty()
@@ -792,6 +881,27 @@ pub fn verify_final_funding_tx(
         hp_fee_sats,
     )?
     .unsigned_tx;
+    let prevouts: Vec<TxOut> = user_inputs
+        .iter()
+        .chain(hp_inputs.iter())
+        .map(|input| input.txout.clone())
+        .collect();
+    verify_final_funding_tx_against(tx, &expected, &prevouts)
+}
+
+/// The witness half of `verify_final_funding_tx`, shared with the
+/// insured v2 gate (`crate::fund_fee`): witnesses stripped, the
+/// received transaction must equal the re-derived expected one
+/// exactly, and every input must carry a full-commitment witness
+/// that actually spends its agreed prevout (P2WPKH or P2TR
+/// key-path, anything else refused by name).
+pub(crate) fn verify_final_funding_tx_against(
+    tx: &Transaction,
+    expected: &Transaction,
+    prevouts: &[TxOut],
+) -> Result<(), TxError> {
+    let expected = expected.clone();
+    let prevouts: Vec<TxOut> = prevouts.to_vec();
     let mut stripped = tx.clone();
     for input in &mut stripped.input {
         input.witness = Default::default();
@@ -805,11 +915,6 @@ pub fn verify_final_funding_tx(
                 .to_string(),
         ));
     }
-    let prevouts: Vec<TxOut> = user_inputs
-        .iter()
-        .chain(hp_inputs.iter())
-        .map(|input| input.txout.clone())
-        .collect();
     let secp = Secp256k1::new();
     let mut cache = SighashCache::new(tx);
     for (index, prevout) in prevouts.iter().enumerate() {

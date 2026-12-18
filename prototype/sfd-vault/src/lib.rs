@@ -16,6 +16,7 @@ pub mod cohort;
 pub mod cohort_tx;
 pub mod early_settle;
 pub mod early_wire;
+pub mod fund_fee;
 pub mod grid_v2;
 pub mod keys;
 pub mod oracle_set;
@@ -54,6 +55,11 @@ pub use early_wire::{
     EarlySetupParameters, EarlySigningSession, EARLY_ENCODING_MAGIC, EARLY_ENCODING_VERSION,
     EARLY_KIND_PARTIALS, EARLY_KIND_PRESIGNED, EARLY_KIND_PUBNONCES, EARLY_PADDED_ROWS_1_5X,
     EARLY_PADDED_ROWS_2X,
+};
+pub use fund_fee::{
+    epoch_premium_sats, funding_psbt_insured, insured_vault_id, verify_final_funding_tx_insured,
+    verify_funding_psbt_insured, EpochPremium, InsuredVaultTerms, FUND_FEE_OUTPUT_VOUT,
+    INSURED_TERMS_VERSION,
 };
 pub use keys::{aggregate_keys, KeyAggError};
 pub use oracle_set::{

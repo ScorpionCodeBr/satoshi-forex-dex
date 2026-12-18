@@ -57,6 +57,7 @@ sys.path.insert(0, str(HERE / "oracle"))
 
 import chainview  # noqa: E402
 import dlc  # noqa: E402
+import fund_l1  # noqa: E402
 import lifecycle  # noqa: E402
 from attest import load_secret as load_oracle_secret  # noqa: E402
 
@@ -245,6 +246,147 @@ def _record_grid_version(record):
 
 def _grid_rust_args(grid_version):
     return ["grid-v2"] if grid_version == 2 else []
+
+
+# Insured terms v2 (DECISIONS.md section 43): the cohort funding
+# transaction carries output 1, the exact ledger premium to the
+# epoch's n-of-n fund script, on the user side. This driver
+# computes the premium from fund_l1.py (the ledger's own
+# functions) before Rust is called and requires the builder's
+# printed premium, insured id and fee vout to agree satoshi for
+# satoshi, so the two implementations cannot drift into a
+# funding transaction neither side priced. Stated plainly: at
+# this driver's capped prototype scale the premium is dust (84
+# sats on the US$ 100 design vault) and setup refuses by name --
+# the WP5 wallets cannot buy on-chain insurance, and the wiring
+# is exercised at real notional in the tests and the regtest
+# rehearsal, not dressed up as a WP5 capability.
+_INSURANCE_INPUT_FIELDS = {"epoch_id", "fund_script_hex",
+                           "stability_rate_bps", "new_vault",
+                           "roll_charged"}
+
+
+def _insurance_plan(insurance, *, p0_cents, mint_cents, vault_id):
+    """One insured epoch, validated and priced, or a named
+    refusal. The epoch length is not an input: it is the vault's
+    own week, the only length the funding modes accept."""
+    if not isinstance(insurance, dict) \
+            or set(insurance) != _INSURANCE_INPUT_FIELDS:
+        raise Wp5Error(
+            "insurance must be exactly "
+            f"{sorted(_INSURANCE_INPUT_FIELDS)}, not "
+            f"{sorted(insurance) if isinstance(insurance, dict) else type(insurance).__name__}")
+    epoch_id = insurance["epoch_id"]
+    script_hex = insurance["fund_script_hex"]
+    if not isinstance(script_hex, str):
+        raise Wp5Error("fund_script_hex is not a hex string")
+    try:
+        script = bytes.fromhex(script_hex)
+    except ValueError:
+        raise Wp5Error("fund_script_hex is not hex") from None
+    if len(script) != 34 or script[0] != 0x51 or script[1] != 0x20 \
+            or script.hex() != script_hex.lower():
+        raise Wp5Error(
+            "fund script is not a P2TR program (OP_1 <32 bytes>); "
+            "the epoch fund is one Taproot n-of-n output, never a "
+            "single-key address")
+    for field in ("new_vault", "roll_charged"):
+        if not isinstance(insurance[field], bool):
+            raise Wp5Error(f"insurance {field} is not a bool")
+    try:
+        premium = fund_l1.epoch_premium_sats(
+            mint_cents, p0_cents, "2x",
+            epoch_seconds=lifecycle.MATURITY_SECONDS,
+            stability_rate_bps=insurance["stability_rate_bps"],
+            new_vault=insurance["new_vault"],
+            roll_charged=insurance["roll_charged"])
+        insured_id = fund_l1.insured_vault_id(
+            vault_id, epoch_id, script,
+            epoch_seconds=lifecycle.MATURITY_SECONDS,
+            stability_rate_bps=insurance["stability_rate_bps"],
+            new_vault=insurance["new_vault"],
+            roll_charged=insurance["roll_charged"],
+            premium_total_sats=premium["total_sats"])
+    except (ValueError, TypeError) as exc:
+        raise Wp5Error(f"insured terms refused: {exc}") from exc
+    if premium["total_sats"] < fund_l1.DUST_SATS:
+        raise Wp5Error(
+            f"premium {premium['total_sats']} sats is dust; a "
+            "vault this small cannot buy on-chain insurance this "
+            "epoch and must be told so, not silently uninsured "
+            "(at this driver's capped prototype scale that is "
+            "every vault)")
+    return {"version": fund_l1.INSURED_TERMS_VERSION,
+            "epoch_id": epoch_id, "fund_script_hex": script.hex(),
+            "epoch_seconds": lifecycle.MATURITY_SECONDS,
+            "stability_rate_bps": insurance["stability_rate_bps"],
+            "new_vault": insurance["new_vault"],
+            "roll_charged": insurance["roll_charged"],
+            "premium_mint_fund_sats": premium["mint_fund_sats"],
+            "premium_stability_fund_sats":
+                premium["stability_fund_sats"],
+            "premium_roll_fund_sats": premium["roll_fund_sats"],
+            "premium_sats": premium["total_sats"],
+            "fund_fee_vout": 1, "insured_id": insured_id}
+
+
+def _insured_rust_args(plan):
+    return ["insured-v2", plan["epoch_id"], plan["fund_script_hex"],
+            str(plan["epoch_seconds"]),
+            str(plan["stability_rate_bps"]),
+            "new" if plan["new_vault"] else "recurring",
+            "roll-charged" if plan["roll_charged"] else "roll-waived"]
+
+
+def _check_insured_rust_out(out, plan, what):
+    """The builder placed the premium this driver priced, or the
+    setup is refused whole: version, every slice, the total, the
+    fee vout, the fund script and the insured id."""
+    for field, value in (
+            ("insured_terms_version", plan["version"]),
+            ("premium_mint_fund_sats", plan["premium_mint_fund_sats"]),
+            ("premium_stability_fund_sats",
+             plan["premium_stability_fund_sats"]),
+            ("premium_roll_fund_sats", plan["premium_roll_fund_sats"]),
+            ("premium_sats", plan["premium_sats"]),
+            ("fund_fee_vout", plan["fund_fee_vout"])):
+        if _rust_int(out, field, what) != value:
+            raise Wp5Error(
+                f"Rust {field} disagrees with the ledger's "
+                f"({out.get(field)!r} vs {value}); refusing")
+    if out.get("insured_id") != plan["insured_id"] \
+            or out.get("fund_script_hex") != plan["fund_script_hex"] \
+            or out.get("epoch_id") != plan["epoch_id"]:
+        raise Wp5Error(
+            "Rust insured id / fund script / epoch disagrees with "
+            "the ledger's; refusing")
+
+
+def _record_insurance(record):
+    """The recorded insurance, re-priced from the record's own
+    terms, fail closed: absent is a legacy uninsured vault;
+    anything that does not re-derive exactly -- an edited
+    premium, script or insured id -- refuses, so record-funding
+    never verifies a funding transaction against terms nobody
+    agreed."""
+    if "insurance" not in record:
+        return None
+    stored = record["insurance"]
+    if not isinstance(stored, dict):
+        raise Wp5Error("recorded insurance is not an object; "
+                       "refusing to act against it")
+    plan = _insurance_plan(
+        {field: stored.get(field)
+         for field in _INSURANCE_INPUT_FIELDS},
+        p0_cents=_field(record, "p0_cents"),
+        mint_cents=_field(record, "mint_cents"),
+        vault_id=_field(record, "vault_id"))
+    if stored != plan:
+        raise Wp5Error(
+            "recorded insurance does not re-derive from the "
+            "vault's terms (premium, script or insured id "
+            "edited); refusing to act against it")
+    return plan
 
 
 def _validated_payout(record):
@@ -781,7 +923,7 @@ def verify_cohort_setup(run_dir, *, currency, tier_pubkeys=None):
 def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 user_change_script, hp_change_script,
                 created_at=None, oracle_secret=None,
-                tx_status_fn=None, grid_version=1):
+                tx_status_fn=None, grid_version=1, insurance=None):
     """Build one vault's setup and record it in run_dir/state.json.
 
     Both funding UTXO specs are verified on chain first
@@ -805,6 +947,12 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                        f"{state_path}; refusing to replace it")
     journal = _cohort_journal(state)
     pin = journal.pin(currency) if journal is not None else None
+    if insurance is not None and pin is None:
+        raise Wp5Error(
+            "insured terms v2 are a cohort epoch (DECISIONS.md "
+            "section 43); without a cohort pin there is no epoch "
+            "to insure into, refusing rather than attaching a "
+            "fund output to a per-vault announcement")
     if pin is not None:
         # A15: the pin is consumed by the cohort path below,
         # never by the per-vault announcement further down --
@@ -893,6 +1041,13 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
             bytes.fromhex(keys["user"]["pubkey"]),
             bytes.fromhex(keys["hp"]["pubkey"]), currency,
             p0_cents, mint, created_at)
+        # Priced (and dust-refused) before Rust runs or any file
+        # exists: the premium is the ledger's, and the builder
+        # must agree with it below.
+        insured = (_insurance_plan(insurance, p0_cents=p0_cents,
+                                   mint_cents=mint,
+                                   vault_id=vault_id)
+                   if insurance is not None else None)
         try:
             out = _run_rust([
                 "cohort-setup", currency.lower(), str(p0_cents),
@@ -904,7 +1059,10 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 str(REFUND_FEE_EACH_SATS),
                 str(FUNDING_FEE_EACH_SATS),
                 user_utxo, hp_utxo, user_change_script,
-                hp_change_script, str(setup_path)])
+                hp_change_script, str(setup_path),
+                *(_insured_rust_args(insured) if insured else [])])
+            if insured is not None:
+                _check_insured_rust_out(out, insured, "cohort-setup")
             _check_cohort_rust_out(
                 out, what="cohort-setup", pin=pin,
                 vault_id=vault_id, created_at=created_at,
@@ -956,6 +1114,8 @@ def setup_vault(run_dir, *, currency, p0_cents, user_utxo, hp_utxo,
                 "hp_change_script_hex": hp_change_script,
                 "status": "setup-built-not-broadcast",
             }
+            if insured is not None:
+                record["insurance"] = insured
             if currency == "BRL":
                 record["p0_price_source"] = \
                     "live-btc-brl-spot-median (operator-supplied)"
@@ -1145,6 +1305,7 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
             "setup predates UTXO/change recording; pass "
             "--user-utxo/--hp-utxo/--user-change-script/"
             "--hp-change-script from the corroborated chain view")
+    insured = _record_insurance(record)
     out = _run_rust([
         "verify-funding", currency.lower(), str(record["p0_cents"]),
         str(record["mint_cents"]), str(record["created_at"]),
@@ -1153,7 +1314,10 @@ def record_funding(run_dir, *, currency, tx_hex, user_utxo=None,
                        FUNDING_FEE_EACH_SATS)),
         user_utxo, hp_utxo, user_change_script, hp_change_script,
         tx_hex.strip(),
+        *(_insured_rust_args(insured) if insured else []),
         *_grid_rust_args(_record_grid_version(record))])
+    if insured is not None:
+        _check_insured_rust_out(out, insured, "verify-funding")
     if out.get("verified") != "true" \
             or out["funding_txid"] != record["funding_txid"]:
         raise Wp5Error("verified funding txid disagrees with setup")
@@ -2828,6 +2992,11 @@ def status_summary(run_dir, *, currency=None):
                       "block_hash"):
             if field in roll:
                 entry[f"roll_{field}"] = roll[field]
+        insurance = _nested(record, "insurance") or {}
+        for field in ("version", "epoch_id", "premium_sats",
+                      "fund_fee_vout", "insured_id"):
+            if field in insurance:
+                entry[f"insurance_{field}"] = insurance[field]
         entry["next_step"] = _next_step(record)
         summary[name] = entry
     return {"vaults": summary}
@@ -2854,6 +3023,20 @@ def main(argv=None):
     s.add_argument("--hp-utxo", required=True)
     s.add_argument("--user-change-script", required=True)
     s.add_argument("--hp-change-script", required=True)
+    s.add_argument("--insured-epoch-id",
+                   help="insured terms v2 (DECISIONS 43): cohort "
+                        "epoch id; requires a cohort pin and "
+                        "--fund-script-hex. At the capped WP5 "
+                        "scale the premium is dust and setup "
+                        "refuses by name")
+    s.add_argument("--fund-script-hex",
+                   help="the epoch's n-of-n Taproot fund script")
+    s.add_argument("--stability-rate-bps", type=int, default=300)
+    s.add_argument("--recurring", action="store_true",
+                   help="no mint slice (default: new vault)")
+    s.add_argument("--roll-waived", action="store_true",
+                   help="the section-5 ceiling does not charge "
+                        "this epoch's roll")
     s.add_argument("--grid-version", type=int, choices=[1, 2],
                    default=1, help="1 = legacy linear grid "
                    "(default), 2 = geometric (DECISIONS 39); "
@@ -2987,7 +3170,15 @@ def main(argv=None):
                 hp_utxo=args.hp_utxo,
                 user_change_script=args.user_change_script,
                 hp_change_script=args.hp_change_script,
-                grid_version=args.grid_version)
+                grid_version=args.grid_version,
+                insurance=(
+                    {"epoch_id": args.insured_epoch_id,
+                     "fund_script_hex": args.fund_script_hex,
+                     "stability_rate_bps": args.stability_rate_bps,
+                     "new_vault": not args.recurring,
+                     "roll_charged": not args.roll_waived}
+                    if args.insured_epoch_id is not None
+                    or args.fund_script_hex is not None else None))
         elif args.cmd == "discard":
             result = discard_vault(args.run_dir,
                                    currency=args.currency)
