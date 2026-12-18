@@ -392,7 +392,7 @@ class CurrencyOutput(unittest.TestCase):
             self.check(self.search(r"([\d.]+)% is the (?:cheapest|widest)", para, ccy).group(1),
                        bank_margin_pct(cfg), f"{ccy} margin restated")
             m = self.search(rf"beats it by\s+(?:kr|Mex\$) ({NUM}) — and beats "
-                            rf"\w+ by (?:kr|Mex\$) ({NUM})", para, ccy)
+                            rf"(?:a consumer FX transfer service|\w+) by (?:kr|Mex\$) ({NUM})", para, ccy)
             self.check(m.group(1), amm - bank, f"{ccy} saving restated")
             self.check(m.group(2), amm - provider,
                        f"{ccy} margin over provider")
@@ -546,7 +546,7 @@ class CurrencyOutput(unittest.TestCase):
         # already-rounded nets (197,491.21 - 196,254.88).  The exact
         # difference is 1,236.32063, which rounds to 1,236.32.
         cfg = CURRENCIES[9]
-        token = self.search(rf"beats \w+ by Mex\$ ({NUM})",
+        token = self.search(rf"beats (?:a consumer FX transfer service|\w+) by Mex\$ ({NUM})",
                             self.sections["MXN"], "MXN").group(1)
         self.count = 0
         self.check(token, amm_net(cfg) - provider_net_and_tokens(cfg)[0],

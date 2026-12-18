@@ -79,7 +79,7 @@ em `prototype/WP1_ENVIRONMENT.md`):
 |---|---|
 | `python3` 3.12.3, `bitcoind`/`bitcoin-cli` v32.1.0, `cargo`/`rustc` 1.100.1 | Presentes (checagem: `python3 scripts/check_signet_env.py` — verde, inclusive com `PATH` limpo) |
 | Nó local (`bitcoind -daemon`, Signet) | Rodando, preso no bloco 0 — a saída P2P (porta 38333) está bloqueada nesta VM. O nó funciona como carteira e assinador offline; a visão da cadeia vem de uma API pública. |
-| APIs públicas | As APIs Signet da `blockstream.info` e da `mempool.space` respondem (altura 334559 na checagem); a mempool.space expirou duas vezes na mesma manhã — tratá-la como instável, manter os dois endpoints. |
+| APIs públicas | As APIs Signet da `explorer A` e da `explorer B` respondem (altura 334559 na checagem); a explorer B expirou duas vezes na mesma manhã — tratá-la como instável, manter os dois endpoints. |
 | Carteiras `sfd-user`, `sfd-hp` | Criadas, carregadas, sem fundos (0,00000000 BTC). Endereços em `prototype/WP1_ENVIRONMENT.md`. |
 | Moedas da faucet | **Ainda não recebidas — o bloqueador imediato.** Precisa de navegador (captcha Turnstile). Ver WP1. |
 | Biblioteca DLC | Avaliada em 2026-12-10 (compartilhada com a execução do SATD — mesma toolchain, mesmo desenho Taproot da especificação): o `rust-dlc` 0.8 não compila de ponta a ponta aqui (o `dlc-manager` falha no rustc 1.100.1 via `lightning` 0.0.125) e sua maquinaria de CETs é ECDSA, não a Schnorr da especificação. Nenhuma escolha de biblioteca feita; o protótipo de assinatura adaptadora Schnorr está pronto em 2026-12-10 (`sfd-vault/src/adaptor.rs`, 7 testes — ver WP2). Ver `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`. |
@@ -126,14 +126,14 @@ pendente.**
    Registrar só chaves públicas e endereços — nunca chave privada,
    seed phrase ou arquivo de carteira.
 3. Financiar as duas carteiras pela faucet da Signet (ABERTO — precisa
-   de navegador). A `signetfaucet.com` dá 1.000–10.000 sats por pedido
+   de navegador). A `faucet A` dá 1.000–10.000 sats por pedido
    (formulário web + captcha Turnstile, sem API utilizável por linha
-   de comando); alternativas `alt.signetfaucet.com`,
-   `signetfaucet.bublina.eu.org` e a faucet do Discord da Babylon
+   de comando); alternativas `faucet A`,
+   `faucet B` e a faucet do a chat platform da a staking-protocol candidate
    (0,00102 sBTC por endereço). Necessidade de financiamento por
    carteira: **0,00241111 BTC** (0,00231111 BTC de colateral + 0,0001
    BTC de orçamento de taxas) — cerca de 25 pedidos por carteira a
-   10.000 sats, ou 3 pedidos da Babylon por carteira (verificado no
+   10.000 sats, ou 3 pedidos da a staking-protocol candidate por carteira (verificado no
    `simulate.py`). Acumular ao longo de vários dias se o limite por
    pedido apertar.
 4. Enviar uma transação de teste entre as duas carteiras e confirmá-la
@@ -1229,7 +1229,7 @@ escala (verificado no `simulate.py`); só os valores mudam.
   decidido (AMM híbrida, taxa de swap de 5 bp, 50% das
   taxas de mint/redeem para o seguro, divisão da taxa de
   rolagem de 1 bp), as três decisões abertas com tabelas
-  copiadas da saída da grade, as referências da Curve (A
+  copiadas da saída da grade, as referências da the stableswap design (A
   alto 500-10,000 justo perto do peg com queda brusca, A
   baixo 10-100 gradual; parte de admin da Stableswap-NG
   fixada no código em 50% das taxas de negociação), uma
@@ -3923,13 +3923,13 @@ escala (verificado no `simulate.py`); só os valores mudam.
   `attest --with-brl`): o lado ao vivo da perna SATBRL
   agora tem um feed de fonte sobre quatro venues nos
   contratos pesquisados em 2026-12-17 -- tickers v4 do
-  Mercado Bitcoin (linha `BTC-BRL` por `pair`/`symbol`,
+  venue E (linha `BTC-BRL` por `pair`/`symbol`,
   `last` como string decimal), `ticker/price` de dados
-  de mercado da Binance (`BTCBRL`), ticker v3 da Bitso
+  de mercado da venue A (`BTCBRL`), ticker v3 da venue H
   (`btc_brl`, `success` exatamente true), `ticker/24hr`
-  REST v3 da Foxbit (endpoint público; envelope `data`
+  REST v3 da venue G (endpoint público; envelope `data`
   com exatamente uma linha `btcbrl`, string aninhada
-  `last_trade.price`; NovaDAX considerada e rejeitada,
+  `last_trade.price`; venue I considerada e rejeitada,
   encerrando suas operações de exchange no Brasil) --
   com parsers estritos (chaves JSON duplicadas recusam,
   símbolo/book precisa casar exatamente, o preço precisa
@@ -3966,20 +3966,20 @@ escala (verificado no `simulate.py`); só os valores mudam.
   mão: as taxas de desenho liquidam e fazem mint/redeem
   em 51.120.000 centavos pelo coletor até o
   `build_round`).
-- Fase 2 feeds SATBRL verificados ao vivo; Bitso
-  substituída pela OKX (2026-12-17, substituindo o
+- Fase 2 feeds SATBRL verificados ao vivo; venue H
+  substituída pela venue F (2026-12-17, substituindo o
   limite de "verificação ao vivo pendente" acima): os
   quatro contratos de venues e o contrato Olinda da
   PTAX foram buscados ao vivo uma vez e responderam
   exatamente nos formatos das fixtures -- Mercado
-  Bitcoin, Binance e Foxbit em torno de
+  Bitcoin, venue A e venue G em torno de
   R$ 259,5 mil-260,6 mil, PTAX com fixação de
   2026-12-16 cotacaoCompra 5,76850 / cotacaoVenda
-  5,76910. A Bitso, não: o ticker `btc_brl` dela
+  5,76910. A venue H, não: o ticker `btc_brl` dela
   respondeu HTTP 400 "Unknown OrderBook btc_brl" (o
   book não existe mais lá), o que deixava só três
   venues vivas, exatamente o mínimo da perna, sem
-  redundância. O ticker de mercado v5 da OKX
+  redundância. O ticker de mercado v5 da venue F
   (`instId=BTC-BRL`, verificado ao vivo no mesmo dia:
   `code` "0", uma linha em `data`, `instType` SPOT,
   `last` "259800" como string decimal simples) a
@@ -3989,7 +3989,7 @@ escala (verificado no `simulate.py`); só os valores mudam.
   que não é string recusam pelo nome -- restaurando
   a venue reserva. Limites honestos: verificar ao
   vivo uma vez não garante que os contratos fiquem
-  (a Bitso é a prova), contar nomes de venues segue
+  (a venue H é a prova), contar nomes de venues segue
   sem verificar a independência dos operadores, e o
   cofre SATBRL na Signet segue pendente, com o
   livro-razão do lifecycle só em dry-run. 33 testes
@@ -4234,10 +4234,10 @@ biblioteca registrada com um vai/não-vai.
 **Estado: construído em 2026-12-11 (`prototype/oracle/`, só biblioteca
 padrão do Python, 23 testes offline; primeira rodada ao vivo assinada
 e verificada no mesmo dia).** BTC/USD é o TWAP de 1 hora das medianas
-por minuto (candles Coinbase/Kraken/Bitstamp; spot da Binance tentado
+por minuto (candles venue B/venue C/venue D; spot da venue A tentado
 e bloqueado por região, HTTP 451, regra de 3 de 4). EUR/USD é a
 mediana da taxa de referência diária do BCE e de dois feeds
-comerciais ao vivo (Kraken, Bitstamp), rejeição de 0,5%, perna do BCE
+comerciais ao vivo (venue C, venue D), rejeição de 0,5%, perna do BCE
 obrigatória. BTC/EUR é derivado (BTC/USD / EUR/USD, §3.4); a mediana
 spot direta de BTC/EUR é a conferência independente — divergência
 acima de 0,5% entre o EUR/USD implícito spot e o atestado para a
@@ -4249,7 +4249,7 @@ verifica. Limitação honesta: a perna do BCE é uma referência diária,
 então a perna EUR/USD é uma mediana spot ancorada nela, não um TWAP
 de 1 hora; um TWAP intradiário de FX exige feed comercial (compra da
 Fase 2, não decidida aqui). Agregadores de taxas de referência
-(Frankfurter, open.er-api) foram testados e excluídos por não serem
+(an ECB-rate aggregator, another reference-rate aggregator) foram testados e excluídos por não serem
 independentes da perna do BCE. Chave de teste do oráculo fora do
 repositório (`~/.config/sfd-oracle/`, modo 0600); chave pública em
 `prototype/oracle/RUNBOOK.md`. Endurecimento do verificador em
@@ -4309,8 +4309,8 @@ diretório recebe fsync; um registro que é ele mesmo um symlink é
 recusado de saída. A recuperação da atestação chegou em 2026-12-14 (1 teste de oráculo a mais, 38 no total): a queima registrava só evento/cofre/mensagem e um segundo `attest()` — mesmo para o mesmo resultado — era recusado, então uma queda ou perda da saída depois da queima, com o segredo do nonce destruído como manda o runbook, deixava o cofre preso no timelock de reembolso embora o oráculo tivesse atestado (reproduzido). A queima agora registra o resultado e o segredo de atestação (público depois de revelado; nunca o segredo do oráculo/nonce) antes de a revelação sair do processo, reemitir o mesmo resultado devolve a atestação registrada idêntica, e `recover_attestation` a relibera sem precisar de segredo, reverificada contra o anúncio; um segredo registrado substituído, um resultado cuja mensagem não recomputa, uma queima legada e qualquer resultado diferente são recusados. As escritas exclusivas de chave/evidência chegaram em 2026-12-14 (1 teste de oráculo a mais, 39 no total): o `keygen` checava `exists()` e depois escrevia o segredo com `write_text`, então um symlink pendurado no caminho da chave lia como ausente e o segredo era escrito através do link, o arquivo ficava no modo do umask até um chmod posterior, e um segundo keygen podia substituir a chave cuja metade pública acabara de ser impressa para fixação; a evidência da rodada sobrescrevia numa reexecução no mesmo segundo (tudo reproduzido). A criação agora é a checagem (`O_EXCL|O_NOFOLLOW`, modo 0600 desde o primeiro byte, arquivo e diretório com fsync), a evidência pega o próximo sufixo livre em vez de sobrescrever ou seguir um link plantado, e carregar o segredo recusa arquivo de chave com symlink ou acessível por grupo/outros.
 
 - O oráculo publica dois preços por rodada: BTC/USD (direto — mediana
-  do conjunto de exchanges da §5: Binance, Coinbase, Kraken,
-  Bitstamp) e EUR/USD (cruzamento — taxa de referência do euro do BCE
+  do conjunto de exchanges da §5: venue A, venue B, venue C,
+  venue D) e EUR/USD (cruzamento — taxa de referência do euro do BCE
   + mediana de dois feeds comerciais de FX, rejeição de outlier de
   0,5% conforme a §5).
 - Preços de liquidação e rolagem usam o **TWAP de 1 hora** (§5, §8).
@@ -4355,7 +4355,7 @@ explicitamente, as entradas registram `mode: dry-run` e ids de
 transação nulos. A visão da cadeia somente-leitura chegou em
 2026-12-11 (`prototype/chainview.py`, 9 testes offline,
 `cli.py chain-status`): saldos confirmado/mempool das duas carteiras
-via blockstream.info com fallback mempool.space (fonte registrada,
+via explorer A com fallback explorer B (fonte registrada,
 payloads malformados e queda total falham fechado, fundos em mempool
 nunca contam para a prontidão), julgados contra a necessidade de
 241.111 sats por carteira; saída 0 só quando as duas carteiras estão
@@ -4906,9 +4906,9 @@ prova de Merkle fechando no cabeçalho desse bloco
 (`utxo_inclusions_bound` os conta). Que um UTXO continua não
 gasto segue sendo uma ausência que prova nenhuma amarra; ali
 valem a corroboração e a reconciliação com as estatísticas.
-Checagem ao vivo em 2026-12-14: blockstream.info na ponta
+Checagem ao vivo em 2026-12-14: explorer A na ponta
 335154 reporta as duas carteiras do SFD em 0 sats,
-mempool.space deu timeout, exit 3 — o bloqueio do faucet
+explorer B deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
 Preflight sobre a visão de UTXOs amarrada entrou em 2026-12-14
@@ -4927,8 +4927,8 @@ e script, nenhum outpoint nas duas carteiras, uma identidade
 de bloco entre as duas, e nenhum UTXO confirmado acima da
 ponta de qualquer endpoint que respondeu. Checagem ao vivo em
 2026-12-14: o preflight reporta as duas carteiras do SFD em 0
-sats com 0 UTXOs amarrados (blockstream.info na ponta 335157,
-mempool.space não respondeu), exit 3 — o bloqueio do faucet
+sats com 0 UTXOs amarrados (explorer A na ponta 335157,
+explorer B não respondeu), exit 3 — o bloqueio do faucet
 continua o mesmo.
 
 Vínculo de conteúdo e inclusão do gastador entrou em 2026-12-14
@@ -4947,7 +4947,7 @@ fechando no cabeçalho desse bloco. Que uma saída continua não
 gasta segue sendo uma ausência que prova nenhuma amarra; ali
 vale a corroboração. Checagem ao vivo em 2026-12-14: uma
 transação Signet no bloco 335160 com uma saída gasta amarrou seu
-gastador no blockstream.info (ponta 335162); o mempool.space deu
+gastador no explorer A (ponta 335162); o explorer B deu
 timeout em todas as leituras, então a visão reportou não
 corroborada em vez de pronta — falha fechada com um endpoint só.
 As duas carteiras do SFD seguem reportando 0 sats — o bloqueio
@@ -4968,9 +4968,9 @@ re-deriva a contagem); uma resposta de gasto contradiz a lista
 de UTXOs e derruba aquele endpoint. Não gasto segue sendo uma
 ausência que prova nenhuma amarra — isto amarra cada endpoint
 a si mesmo, e a corroboração vale no resto. Checagem ao vivo em
-2026-12-14: o blockstream.info na ponta 335164 reporta as duas
+2026-12-14: o explorer A na ponta 335164 reporta as duas
 carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
-mempool.space deu timeout, exit 3 — o bloqueio do faucet
+explorer B deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
 Amarração de maturidade de coinbase concluída em 2026-12-14
@@ -4989,9 +4989,9 @@ um UTXO de mempool em forma de coinbase recusa de imediato, e
 moedas comuns de faucet não são afetadas
 (`utxos_mature_bound` os conta, e o preflight do WP5
 re-deriva a contagem). Checagem ao vivo em 2026-12-14: o
-blockstream.info na ponta 335165/335166 reporta as duas
+explorer A na ponta 335165/335166 reporta as duas
 carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
-mempool.space deu timeout, exit 3 — o bloqueio do faucet
+explorer B deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
 Amarração de finalidade do locktime concluída em 2026-12-14
@@ -5012,9 +5012,9 @@ ele precisa ficar fica abaixo do carimbo do cabeçalho).
 Locktime 0 e entradas todas `SEQUENCE_FINAL` não são afetados,
 uma transação de mempool não é julgada, e `utxos_final_bound`
 conta o lado dos UTXOs para o preflight do WP5 re-derivar.
-Checagem ao vivo em 2026-12-14: o blockstream.info na ponta
+Checagem ao vivo em 2026-12-14: o explorer A na ponta
 335169 reporta as duas carteiras do SFD com 0 sats e 0 UTXOs
-amarrados, o mempool.space deu timeout, exit 3 — o bloqueio do
+amarrados, o explorer B deu timeout, exit 3 — o bloqueio do
 faucet continua o mesmo.
 
 Amarração de validade da transação bruta concluída em
@@ -5036,8 +5036,8 @@ nulo só como a única entrada coinbase
 (`bad-txns-txouttotal-toolarge`). Os fixtures coinbase de teste
 agora carregam um scriptSig real com a altura, em vez do vazio
 que o consenso rejeitaria. Checagem ao vivo em 2026-12-14: o
-blockstream.info na ponta 335170 reporta as duas carteiras do
-SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
+explorer A na ponta 335170 reporta as duas carteiras do
+SFD com 0 sats e 0 UTXOs amarrados, o explorer B deu
 timeout, exit 3 — o bloqueio do faucet continua o mesmo.
 
 Amarração de serialização e tamanho concluída em 2026-12-14
@@ -5060,8 +5060,8 @@ bloco contém transação mais pesada que o próprio
 cada transação bruta que amarra, com os pisos canônicos e a
 fronteira exata de 1.000.000 de bytes / 4.000.000 de peso
 ainda aceitos. Checagem ao vivo em 2026-12-14: o
-blockstream.info na ponta 335171 reporta as duas carteiras do
-SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
+explorer A na ponta 335171 reporta as duas carteiras do
+SFD com 0 sats e 0 UTXOs amarrados, o explorer B deu
 timeout, exit 3 — o bloqueio do faucet continua o mesmo.
 
 Amarração de altura do coinbase concluída em 2026-12-14
@@ -5079,9 +5079,9 @@ transação — agora precisa comprometer exatamente a altura
 reivindicada (`bad-cb-height`); o bloco gênese é isento, o
 coinbase de um prevout não é julgado (sua altura não é
 buscada) e um gastador não pode ser coinbase. Checagem ao
-vivo em 2026-12-14: o blockstream.info na ponta 335176
+vivo em 2026-12-14: o explorer A na ponta 335176
 reporta as duas carteiras do SFD com 0 sats e 0 UTXOs
-amarrados, o mempool.space deu timeout, exit 3 — o bloqueio
+amarrados, o explorer B deu timeout, exit 3 — o bloqueio
 do faucet continua o mesmo.
 
 Amarração de conservação de valor concluída em 2026-12-14
@@ -5105,8 +5105,8 @@ de suas saídas (`bad-txns-in-belowout`); um coinbase é
 isento (subsídio mais taxas do bloco não são buscados), e
 `utxos_value_bound` conta o lado UTXO para o preflight do
 WP5 re-derivar. Checagem ao vivo em 2026-12-14: o
-blockstream.info na ponta 335178 reporta as duas carteiras
-do SFD com 0 sats e 0 UTXOs amarrados, o mempool.space deu
+explorer A na ponta 335178 reporta as duas carteiras
+do SFD com 0 sats e 0 UTXOs amarrados, o explorer B deu
 timeout, exit 3 — o bloqueio do faucet continua o mesmo.
 
 Amarração da forma de gasto concluída em 2026-12-14 (mais 1
@@ -5135,9 +5135,9 @@ assinatura não é julgada — a forma é necessária, não
 suficiente, e a inclusão é o que coloca a transação num
 bloco — e `utxos_spend_shape_bound` conta o lado UTXO para
 o preflight do WP5 re-derivar. Checagem ao vivo em
-2026-12-14: o blockstream.info na ponta 335181 reporta as
+2026-12-14: o explorer A na ponta 335181 reporta as
 duas carteiras do SFD com 0 sats e 0 UTXOs amarrados, o
-mempool.space deu timeout, exit 3 — o bloqueio do faucet
+explorer B deu timeout, exit 3 — o bloqueio do faucet
 continua o mesmo.
 
 Amarração da forma do witness Taproot concluída em
@@ -5289,8 +5289,8 @@ ele descarta é assunto da execução. Os fixtures de
 scriptSig e scriptPubKey de exatamente 10.000 bytes agora
 chegam a esse tamanho em 22 pushes, pois 10.000 pushes
 OP_0 cruzam o teto da pilha. Checagem ao vivo em
-2026-12-14: blockstream.info reportou a ponta 335206 com
-as duas carteiras do SFD ainda com 0 sats (mempool.space
+2026-12-14: explorer A reportou a ponta 335206 com
+as duas carteiras do SFD ainda com 0 sats (explorer B
 deu timeout nesta leitura), exit 3 — a distribuição das
 moedas de faucet para as carteiras do WP5 ainda está
 pendente.
@@ -5325,8 +5325,8 @@ um item inicial de tapscript de 520 bytes sob OP_1, 998
 itens P2WSH sob um witnessScript só de pushes) agora
 terminam em exatamente um item verdadeiro ou recusam sob
 cleanstack. Checagem ao vivo em 2026-12-14:
-blockstream.info reportou a ponta 335208 com as duas
-carteiras do SFD ainda com 0 sats (mempool.space deu
+explorer A reportou a ponta 335208 com as duas
+carteiras do SFD ainda com 0 sats (explorer B deu
 timeout nesta leitura), exit 3 — a distribuição das moedas
 de faucet para as carteiras do WP5 ainda está pendente.
 
@@ -5356,10 +5356,10 @@ passa lê pronto. Fixtures que só passavam pela lacuna
 201 OP_NOP terminando em pilha vazia ou falsa, 1.000
 pushes OP_0 sob um OP_DUP de P2PKH) agora carregam os
 pushes ou o final que um gasto real carrega. Checagem ao
-vivo em 2026-12-14: blockstream.info reportou a ponta
+vivo em 2026-12-14: explorer A reportou a ponta
 335211 e as duas carteiras do WP5 agora têm 241.111 sats
 confirmados cada, exatamente a necessidade de funding —
-a distribuição do faucet chegou; mempool.space deu
+a distribuição do faucet chegou; explorer B deu
 timeout nesta leitura, então a visão de funding ainda
 não está corroborada pelo segundo endpoint.
 
@@ -5369,7 +5369,7 @@ de transporte não é uma discordância, mas uma única
 leitura com timeout derrubava o endpoint inteiro, então,
 com as duas carteiras financiadas exatamente na
 necessidade, a corroboração — e o WP5 — esperava o
-mempool.space responder de primeira de uma VM onde ele
+explorer B responder de primeira de uma VM onde ele
 é intermitentemente inalcançável (reproduzido). Cada
 leitura da visão da cadeia agora tenta até três vezes
 só em falhas transitórias (timeout, reset de conexão,
@@ -5379,8 +5379,8 @@ errada são respostas e nunca repetem, cada tentativa
 continua fixada, limitada e com prazo, e a prontidão
 ainda exige que todos os endpoints respondam e
 concordem. Checagem ao vivo em 2026-12-14:
-blockstream.info na ponta 335216, as duas carteiras com
-241.111 sats confirmados cada; mempool.space deu timeout
+explorer A na ponta 335216, as duas carteiras com
+241.111 sats confirmados cada; explorer B deu timeout
 em todas as tentativas nesta leitura, então a visão de
 funding continua sem corroboração e o WP5 não começou —
 o retry remove o cara-ou-coroa quando o endpoint está só
@@ -5390,15 +5390,15 @@ fora.
 Quórum de corroboração dois-de-três entregue em
 2026-12-15 (mais 1 teste WP4, 100 no total): o retry não
 curou um host simplesmente inalcançável -- o
-mempool.space deu timeout em todas as tentativas de novo
+explorer B deu timeout em todas as tentativas de novo
 com as duas carteiras financiadas exatamente na
 necessidade, e a regra de todos-os-endpoints manteve o
 WP5 esperando esse único host instável. A visão da
 cadeia agora pergunta a três endpoints Esplora
-independentes (blockstream.info, mempool.space e
-rbitcoin.space, cuja API Signet foi verificada no mesmo
+independentes (explorer A, explorer B e
+explorer C, cuja API Signet foi verificada no mesmo
 dia servindo o mesmo bloco genesis e a mesma ponta que
-o blockstream.info) e a corroboração exige um quórum de
+o explorer A) e a corroboração exige um quórum de
 dois respondendo validamente e concordando
 (`MIN_CORROBORATING_SOURCES`); o preflight re-deriva o
 mesmo quórum das fontes registradas. A garantia não
@@ -5406,10 +5406,10 @@ muda -- duas fontes independentes concordando, uma
 resposta solitária nunca pronta, qualquer discordância
 de quem responde ainda bloqueando -- sem a falha de
 disponibilidade de um único host. Checagem ao vivo em
-2026-12-15: blockstream.info na ponta 335227, as duas
+2026-12-15: explorer A na ponta 335227, as duas
 carteiras com 241.111 sats confirmados cada em um UTXO
-vinculado cada; o mempool.space deu timeout e o
-rbitcoin.space falhou nas leituras de vinculação nesta
+vinculado cada; o explorer B deu timeout e o
+explorer C falhou nas leituras de vinculação nesta
 rodada (leitura do merkle-proof com timeout; HTTP 403
 na leitura chain-utxos), então a visão de financiamento
 segue sem corroboração, o preflight sai com código 3 e
@@ -5420,7 +5420,7 @@ de três estão fora.
 
 User-Agent explícito no fetch entregue em 2026-12-15
 (mais 1 teste WP4, 101 no total): o HTTP 403 do
-rbitcoin.space acima não era o endpoint fora do ar --
+explorer C acima não era o endpoint fora do ar --
 ele responde 403 ao agente padrão Python-urllib do
 urllib e 200 a um cliente identificado na mesma URL no
 mesmo minuto (reproduzido ao vivo), ou seja, o terceiro
@@ -5430,11 +5430,11 @@ leitura da cadeia agora carrega `FETCH_USER_AGENT`
 (`sfd-prototype/0.1 (Signet chain view)`, sem dado
 pessoal); fixação de URL, limites, prazos, retry e
 regras de concordância não mudam. Checagem ao vivo após
-a correção: blockstream.info e rbitcoin.space respondem
+a correção: explorer A e explorer C respondem
 ambos na ponta 335228 pela própria visão da cadeia. Uma
 nova execução completa do preflight nesta rodada passou
 do limite de 180 s nos timeouts de retry do
-mempool.space e não foi repetida, então prontidão
+explorer B e não foi repetida, então prontidão
 corroborada ainda não é afirmada e o WP5 não começou.
 
 Corroboração por concordância mais uma visão vinculada
@@ -5442,14 +5442,14 @@ entregue em 2026-12-15 (mais 2 testes WP4, 103 no
 total): o preflight completo então rodou e ainda saiu
 com código 3 e uma só fonte -- e escondia o motivo,
 porque o detalhe de financiamento descartava
-`endpoint_errors`. A sondagem mostrou o mempool.space
-dando timeout em toda leitura e o rbitcoin.space
+`endpoint_errors`. A sondagem mostrou o explorer B
+dando timeout em toda leitura e o explorer C
 respondendo address/utxo/tip/block-height em menos de
 um segundo enquanto toda rota `/tx/*` travava além de
 15 s e além de 60 s, ou seja, nenhum segundo endpoint
 conseguia completar as leituras de vínculo e o quórum
-nunca se formava, embora o blockstream.info vinculasse
-o conjunto por completo e o rbitcoin.space concordasse
+nunca se formava, embora o explorer A vinculasse
+o conjunto por completo e o explorer C concordasse
 em estatísticas, conjunto de UTXOs, ponta e ancestralidade
 do bloco. Uma falha de transporte nas leituras de
 vínculo agora rebaixa esse endpoint a somente
@@ -5468,8 +5468,8 @@ de dois endpoints listando-o. Checagem ao vivo em
 2026-12-15: o preflight sai com código 0,
 `ready_for_wp5: true` -- ambas as carteiras com 241.111
 sats confirmados em um UTXO vinculado cada,
-blockstream.info vinculado, rbitcoin.space concordando
-(ponta 335238 em ambos), mempool.space em timeout. O
+explorer A vinculado, explorer C concordando
+(ponta 335238 em ambos), explorer B em timeout. O
 WP5 em si ainda não começou; o próximo passo é a
 execução de aceite on-chain.
 
@@ -5554,7 +5554,7 @@ entradas/saídas/taxas exatas e cada witness; o runbook nomeava
 esse gate mas nenhum comando do operador o alcançava,
 reproduzido) txid de financiamento
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
-transmitido em 2026-12-15 07:35 -03 via blockstream.info
+transmitido em 2026-12-15 07:35 -03 via explorer A
 (`wp5.py broadcast --currency USD --what funding`, registrado
 no estado, already-known false); a leitura vinculada e
 corroborada da chain então o viu no mempool
@@ -5655,7 +5655,7 @@ reconstruído a BTC/EUR 42.139,01 atestado (mint EUR 50,56,
 119.983 sats/lado, cofre 1f695c50...e400d5) contra os UTXOs
 de troco verificados de 129.815 sats, assinado pelas duas
 carteiras, verificado pelo `record-funding` e transmitido via
-blockstream.info (txid de financiamento
+explorer A (txid de financiamento
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776,
 already-known false; a leitura vinculada o vê na mempool, o
 `confirm-funding` recusa até um bloco pousar). O financiamento
@@ -5672,7 +5672,7 @@ c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
 SATEUR no step 100 (par, preço de grade 42.139,01) pagando
 usuário 119.984 / HP 119.782 sats líquidos (txid da CET
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0);
-as duas CETs transmitidas via blockstream.info (already-known
+as duas CETs transmitidas via explorer A (already-known
 false), vistas na mempool na leitura vinculada e
 corroborada, e então confirmadas no bloco Signet 335268: o
 `confirm-cet` marcou os dois cofres como `cet-confirmed`
@@ -6169,7 +6169,7 @@ qualquer portão de conteúdo rodar (ambos reproduzidos). Os
 corpos vivos medidos nesse dia são minúsculos — 272 bytes para
 o payload de um endereço nos dois endpoints Signet, 57.176
 bytes para o maior feed do oráculo (OHLC de 1 minuto da
-Kraken), 6 bytes para a altura da ponta — e nenhuma praça ou
+venue C), 6 bytes para a altura da ponta — e nenhuma praça ou
 endpoint redireciona. Redirects agora recusam, a URL final
 precisa ser a URL pedida, e os corpos são lidos em pedaços sob
 tetos (64 KiB na visão de cadeia, 1 MiB no oráculo, 64 bytes na
@@ -6455,7 +6455,7 @@ UTXO que o `roll-setup` então consome por padrão (25 testes
 WP5). Ao vivo: o aporte de 500 sats do SATEUR foi construído
 do troco do HP da transação de financiamento EUR (9.632
 sats), assinado pela carteira sfd-hp, registrado e
-transmitido via blockstream.info (txid
+transmitido via explorer A (txid
 1096648d46e2bd131da24b3f6f04cd01a4395a18afc0725321704f2900e6b7e2,
 taxa de 200 sats, troco de 8.932 sats de volta à carteira do
 HP; corroborado no mempool; o `confirm-topup` o registrou
@@ -7196,11 +7196,11 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   do WP6 esperam o vencimento de 2026-12-22. Um pool por
   par, só centavos inteiros, taxa do oráculo como racional
   exato (centavos da moeda de cotação por centavo da moeda
-  base). O sub-pool CL -- uma posição estilo Uniswap v3
+  base). O sub-pool CL -- uma posição estilo a concentrated-liquidity AMM design v3
   sobre [centro / (1 + r), centro * (1 + r)] -- preenche
   primeiro, até a borda da faixa e não além (a parada dura
   contra fluxo tóxico); o restante vai para o sub-pool
-  stableswap estilo Curve (saldos escalados pelo preço,
+  stableswap estilo the stableswap design (saldos escalados pelo preço,
   Newton em Decimal, como no simulate.py). Um swap é cotado
   inteiro primeiro e é atômico: se os pools combinados não
   conseguem preenchê-lo ou a saída líquida fica abaixo do
@@ -7218,7 +7218,7 @@ o WP5/WP6 on-chain mais um segundo operador repetindo-os.
   com a poeira de arredondamento em floor para as taxas da
   moeda de cotação, de modo que valor nunca é criado; a
   guarda real de saque/redepósito com taxas acima do custo
-  (precedente Curve CryptoSwap) não está decidida e nenhuma
+  (precedente a crypto-swap) não está decidida e nenhuma
   é inventada. Conferência contra a seção 4.5, replicando
   o pool do shoot-out por sub-pool: slippage do CL de
   0,111 bp em 10.000 EUR e 1,080 bp em 100.000 EUR;
@@ -7294,9 +7294,9 @@ navegador, não de uma decisão.
 
 | Risco | Probabilidade | Mitigação |
 |---|---|---|
-| Seca da faucet / limites por pedido (25 pedidos por carteira a 10 mil sats) | Média | Acumular ao longo de dias; alternativa Babylon (3 pedidos por carteira); escala de fallback US$ 10 / €10 (4 pedidos por carteira); nunca usar fundos de mainnet nem moedas de terceiros |
+| Seca da faucet / limites por pedido (25 pedidos por carteira a 10 mil sats) | Média | Acumular ao longo de dias; alternativa a staking-protocol candidate (3 pedidos por carteira); escala de fallback US$ 10 / €10 (4 pedidos por carteira); nunca usar fundos de mainnet nem moedas de terceiros |
 | Nó local nunca sincroniza (saída P2P bloqueada) | Certa nesta VM | API pública para visão da cadeia + transmissão; nó mantido como carteira/assinador; se a política de saída mudar, retestar a sincronização antes de depender dela |
-| Instabilidade da API pública (a mempool.space expirou duas vezes numa manhã) | Média | Dois endpoints, ambos sondados pela checagem de ambiente; nunca depender de um só; registrar qual endpoint verificou cada transação |
+| Instabilidade da API pública (a explorer B expirou duas vezes numa manhã) | Média | Dois endpoints, ambos sondados pela checagem de ambiente; nunca depender de um só; registrar qual endpoint verificou cada transação |
 | Confiança no oráculo único (uma chave atesta as duas pernas) | Alta por desenho (protótipo) | Declarado como só-protótipo em todo lugar; FROST 5-de-7 na Fase 2; divergência além de 0,5% interrompe a liquidação |
 | Biblioteca DLC desatualizada ou errada (`rust-dlc` não provado para o SFD) | Média | O WP2 avalia contra os vetores da §3.3 primeiro; vai/não-vai registrado antes de construir sobre ela |
 | Erro do operador na rolagem manual (P1 errado, aporte errado) | Média | A CLI calcula o aporte e o exibe antes de assinar; o livro-razão registra cada entrada; o WP6 verifica o valor exato |

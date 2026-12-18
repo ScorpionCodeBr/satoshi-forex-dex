@@ -32,14 +32,14 @@ Checks tools (`bitcoind`/`bitcoin-cli`/`cargo`/`rustc`), the
 funding gate (both wallets >= 241,111 confirmed sats via public
 API; mempool never counts), ledger replay, and oracle-key presence
 (mode 0600, secret never read). Corroboration is a two-of-three
-quorum over blockstream.info, mempool.space, and rbitcoin.space
+quorum over explorer A, explorer B, and explorer C
 (2026-12-15): any two answering validly and agreeing pass, a lone
 answer or any disagreement does not. Every read carries an
 explicit User-Agent (`sfd-prototype/0.1 (Signet chain view)`):
-rbitcoin.space answers HTTP 403 to urllib's default
+explorer C answers HTTP 403 to urllib's default
 Python-urllib agent and 200 to an identified client
 (2026-12-15). An endpoint whose binding routes (`/tx/*`) fail
-in transport still corroborates by agreement -- rbitcoin.space
+in transport still corroborates by agreement -- explorer C
 serves address/utxo/tip/block-height but its `/tx/*` routes
 hang (2026-12-15) -- provided at least one quorum member
 completed the binding reads (`bound_sources`); agreement with
@@ -47,9 +47,9 @@ no bound view never reads ready, and the funding detail names
 every `endpoint_errors` entry. As of 2026-12-15 both wallets
 hold exactly 241,111 confirmed sats each (faucet distribution
 confirmed in Signet block 335210) and the full preflight exits
-0 (`ready_for_wp5: true`, tip 335238: blockstream.info bound,
-rbitcoin.space agreeing, mempool.space timed out). Note the
-run takes ~200 s while mempool.space and the rbitcoin.space
+0 (`ready_for_wp5: true`, tip 335238: explorer A bound,
+explorer C agreeing, explorer B timed out). Note the
+run takes ~200 s while explorer B and the explorer C
 binding routes time out through their retries. Everything else
 is green.
 
@@ -207,7 +207,7 @@ Coins landed (§2) and the corroborated chain view is green
 2026-12-15: SATUSD funding tx
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
 verified (P0 44,609.87, mint US$ 49.56, 111,096 sats/side),
-broadcast 2026-12-15 07:35 -03 via blockstream.info
+broadcast 2026-12-15 07:35 -03 via explorer A
 (recorded in state, already-known false) and confirmed in
 Signet block 335263 (`confirm-funding`, three sources
 agreeing). Never
@@ -221,7 +221,7 @@ before building, and `wp5.py discard` recovers a
 never-broadcast setup): P0 BTC/EUR 42,139.01, mint EUR 50.56,
 119,983 sats/side, funding txid
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776
-broadcast via blockstream.info and confirmed in Signet block
+broadcast via explorer A and confirmed in Signet block
 335267 (`confirm-funding --currency EUR`, three sources
 agreeing). Both vaults then settled on one oracle round
 (2026-12-15T113553Z: BTC/USD TWAP 45,323.66, EUR/USD
@@ -232,7 +232,7 @@ c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
 SATEUR step 100 paying user 119,984 / HP 119,782 sats net
 (CET
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0),
-both broadcast via blockstream.info, seen in the mempool on
+both broadcast via explorer A, seen in the mempool on
 the bound corroborated read, and confirmed in Signet block
 335268 (`confirm-cet` each, 2 confirmations, three sources
 agreeing; both vaults `cet-confirmed`). The WP5 round trip
@@ -499,7 +499,7 @@ manual is slice C6 of `V1_RULER.md` and is not claimed here.
   a rehearsal, not a live feed or a peg.
 - Decided since this runbook was drafted (DECISIONS.md §§1–36 at
   this edition; the file itself is the authority, not this list;
-  `spec/params.json`): rollup target Citrea (§1), BULL2 per currency and class,
+  `spec/params.json`): the decided rollup target (DECISIONS.md section 1; names kept out by convention), BULL2 per currency and class,
   tradability gated on the omnibus pool (§2 as amended by §21), oracle lag (§3), protocol roll fee 1 bp with
   50% insurance / 50% keeper split (§5), breaker swap pause (§10),
   re-centring cadence/keeper pay (§§11, 14–15), insurance

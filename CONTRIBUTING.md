@@ -15,7 +15,7 @@ this stage are about making the design correct, honest, and verifiable.
   BitVM2 bridge are the weakest points. Concrete attacks or better
   constructions are welcome.
 - **Challenge the AMM design.** Oracle-re-centred concentrated
-  liquidity vs Curve-style stableswap: build the simulation shoot-out
+  liquidity vs stableswap-style stableswap: build the simulation shoot-out
   the whitepaper calls for in §12.
 - **Add a currency.** A new SATX is a price feed and a parameter set,
   not a new trusted system — but it needs its oracle diversity review:

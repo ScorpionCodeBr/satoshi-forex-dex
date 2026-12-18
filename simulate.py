@@ -354,10 +354,10 @@ if __name__ == "__main__":
     # balanced ($500k each side). Slippage is gross of the 0.05%
     # protocol fee, which is identical for every design.
     # Designs:
-    #   SS100  Curve-style StableSwap, A = 100  (Egorov 2019 reference)
-    #   SS1000 Curve-style StableSwap, A = 1000 (3pool-style)
+    #   SS100  stableswap-style StableSwap, A = 100  (Egorov 2019 reference)
+    #   SS1000 stableswap-style StableSwap, A = 1000 (3pool-style)
     #   CL     Oracle-re-centred concentrated liquidity, range +-0.1%
-    #   CPMM   Constant product (Uniswap v2 style), baseline
+    #   CPMM   Constant product (constant-product AMM v2 style), baseline
     # StableSwap uses price-scaled balances: EUR x 1.08, USD x 1.0.
     # ================================================================
     print("\n== AMM shoot-out: SATEUR/SATUSD, $1M pool, oracle 1.08 ==")
@@ -857,7 +857,7 @@ if __name__ == "__main__":
     # SATBRL design (WHITEPAPER.md section 3.5, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 90,000 (same illustrative base as the rest of the paper)
-    #   USD/BRL 5.68 (8 Dec 2026: Finnhub 5.6828; Trading Economics
+    #   USD/BRL 5.68 (8 Dec 2026: 5.6828; Trading Economics
     #   5.7016 on 4 Dec 2026; 30-day range 5.5108-5.9490)
     #   => BTC/BRL = 90,000 * 5.68 = 511,200
     #   => EUR/BRL cross = 511,200 / 83,333.33 = 6.1344
@@ -925,7 +925,7 @@ if __name__ == "__main__":
     # SATJPY design (WHITEPAPER.md section 3.6, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 90,000 (same illustrative base as the rest of the paper)
-    #   USD/JPY 160.65 (7 Dec 2026: Finnhub 160.652; Dec 2026 range
+    #   USD/JPY 160.65 (7 Dec 2026: 160.652; Dec 2026 range
     #   159.87-161.36; 30-day range 158.15-160.82 to 5 Dec 2026)
     #   => BTC/JPY = 90,000 * 160.65 = 14,458,500
     #   => EUR/JPY cross = 1.08 * 160.65 = 173.502
@@ -1002,7 +1002,7 @@ if __name__ == "__main__":
     # SATGBP design (WHITEPAPER.md section 3.7, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 47,500 (8 Dec 2026: live price, day's range
-    #   46,065-48,720 across sources; Finnhub 46,893.93 at 17:58 UTC)
+    #   46,065-48,720 across sources; 46,893.93 at 17:58 UTC)
     #   GBP/USD 1.30 (8 Dec 2026: 1.2987-1.3012 across sources)
     #   => BTC/GBP = 47,500 / 1.30 = 36,538.46
     #   => EUR/GBP cross = 1.08 / 1.30 = 0.8308
@@ -1023,14 +1023,14 @@ if __name__ == "__main__":
     # second source for the oracle diversity review.
     # Bank cost, Dec 2026: UK high-street FX margin 2.5-4%
     # (Barclays ~2.75-3.5%, HSBC ~2.9%, Lloyds ~3.25%, NatWest ~3%),
-    # modelled at 3.0% + GBP 15 flat fee. Wise ~0.41% + $1.70 on
+    # modelled at 3.0% + GBP 15 flat fee. a consumer FX transfer service ~0.41% + $1.70 on
     # USD->GBP (third-party checks of live quotes, Nov-Dec 2026).
     # BIS Triennial Apr 2025 (final tables, Jun 2026): GBP 10.2% of
     # turnover (down from 12.9% in 2022, turnover flat ~$967bn/day
     # while the market grew 27%); GBP/USD 7.6% of turnover,
     # ~$715bn/day, 4th most-traded pair.
     # 30-day GBP/USD range: 1.2918-1.3503 (30 daily candles to
-    # 7 Dec 2026, Finnhub) = -0.63% to +3.87% around 1.30.
+    # 7 Dec 2026 = -0.63% to +3.87% around 1.30.
     # ================================================================
     print("\n== SATGBP design: mint 10,000 GBP at BTC/GBP 36,538.46 (Dec 2026) ==")
     BTC_USD_DEC2026 = 47_500.0
@@ -1061,17 +1061,17 @@ if __name__ == "__main__":
     bank_net_gbp = 10_000 / (GBP_USD_DEC2026 * 1.03) - 15
     amm_net_gbp = (10_000 / GBP_USD_DEC2026) * (1 - AMM_FEE)
     vault_net_gbp = (10_000 / GBP_USD_DEC2026) * (1 - REDEEM_FEE) * (1 - MINT_FEE)
-    wise_net_gbp = (10_000 - (10_000 * 0.0041 + 1.70)) / GBP_USD_DEC2026
+    fxsvc_net_gbp = (10_000 - (10_000 * 0.0041 + 1.70)) / GBP_USD_DEC2026
     print(f"  Bank (3.0% margin + GBP 15 fee): net {bank_net_gbp:,.2f} GBP")
     print(f"  SFD AMM (0.05%):               net {amm_net_gbp:,.2f} GBP")
     print(f"  SFD vault (0.20%):             net {vault_net_gbp:,.2f} GBP")
-    print(f"  Wise (~0.41% + $1.70):         net {wise_net_gbp:,.2f} GBP")
+    print(f"  FX service (~0.41% + $1.70):         net {fxsvc_net_gbp:,.2f} GBP")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_gbp-bank_net_gbp:,.2f} GBP "
           f"(about US$ {(amm_net_gbp-bank_net_gbp)*GBP_USD_DEC2026:,.2f})")
     assert abs(bank_net_gbp - 7_453.26) < 0.01
     assert abs(amm_net_gbp - 7_688.46) < 0.01
     assert abs(vault_net_gbp - 7_676.93) < 0.01
-    assert abs(wise_net_gbp - 7_659.46) < 0.01
+    assert abs(fxsvc_net_gbp - 7_659.46) < 0.01
     assert abs(amm_net_gbp - bank_net_gbp - 235.20) < 0.01
 
     print("\n-- EUR/GBP cross at December 2026 rates --")
@@ -1097,9 +1097,9 @@ if __name__ == "__main__":
     # SATCHF design (WHITEPAPER.md section 3.8, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 47,500 (8 Dec 2026: live price, same level as section
-    #   3.7; Finnhub BTC/USDT daily candle 8 Dec: open 47,427.88,
+    #   3.7; BTC/USDT daily candle 8 Dec: open 47,427.88,
     #   high 48,168, low 46,550.50, close 47,709.61)
-    #   USD/CHF 0.856 (8 Dec 2026: Finnhub 0.856 as of 00:00 UTC;
+    #   USD/CHF 0.856 (8 Dec 2026: 0.856 as of 00:00 UTC;
     #   SNB's own table that day 0.8555; ECB reference 0.85543 —
     #   all three within 0.06%)
     #   => BTC/CHF = 47,500 * 0.856 = 40,660
@@ -1110,7 +1110,7 @@ if __name__ == "__main__":
     # since 2022. Sixth most-traded currency, ahead of AUD and CAD.
     # SNB settlement fix: the SNB publishes 11am franc exchange
     # rates every business day for EUR, USD, GBP and JPY — SNB
-    # computed rates based on Bloomberg BFIX, published to four
+    # computed rates based on a commercial FX fix (BFIX), published to four
     # decimal places, "for information purposes only" (SNB, Current
     # interest rates and exchange rates). SNB table 8 Dec 2026:
     # 1 USD = 0.8555 CHF, 1 EUR = 0.9281 CHF. SNB policy rate 0.00%
@@ -1121,10 +1121,10 @@ if __name__ == "__main__":
     # (1.60% to 50,000; 1.40% to 100,000; 0.40% above 1,000,000),
     # plus a CHF 5 outgoing-payment fee. US$ 10,000 is CHF 8,560,
     # inside the 1.70% tier.
-    # Wise USD->CHF ~0.45% + $1.70 (third-party checks of live
+    # a consumer FX transfer service USD->CHF ~0.45% + $1.70 (third-party checks of live
     # quotes, Dec 2026: moneytransfers $27.42 on $7,000 = 0.39%;
     # currencycalculator ~0.45% estimate).
-    # 30-day USD/CHF range: 0.81276-0.85619 (Finnhub daily candles,
+    # 30-day USD/CHF range: 0.81276-0.85619 (daily candles,
     # 27 Oct-7 Dec 2026) = -5.05% to +0.02% around 0.856. The rate
     # sits at the 52-week high (0.85619, 7 Dec 2026): the franc at
     # its weakest vs the dollar in a year (52-week low 0.76038,
@@ -1158,17 +1158,17 @@ if __name__ == "__main__":
     bank_net_chf = 10_000 * USD_CHF_DEC2026 * (1 - 0.017) - 5
     amm_net_chf = amm_swap(10_000, USD_CHF_DEC2026)[1]
     vault_net_chf = vault_swap(10_000, USD_CHF_DEC2026)[1]
-    wise_net_chf = (10_000 * (1 - 0.0045) - 1.70) * USD_CHF_DEC2026
+    fxsvc_net_chf = (10_000 * (1 - 0.0045) - 1.70) * USD_CHF_DEC2026
     print(f"  Bank (UBS 1.70% markup + CHF 5 fee): net {bank_net_chf:,.2f} CHF")
     print(f"  SFD AMM (0.05%):                   net {amm_net_chf:,.2f} CHF")
     print(f"  SFD vault (0.20%):                 net {vault_net_chf:,.2f} CHF")
-    print(f"  Wise (~0.45% + $1.70):             net {wise_net_chf:,.2f} CHF")
+    print(f"  FX service (~0.45% + $1.70):             net {fxsvc_net_chf:,.2f} CHF")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_chf-bank_net_chf:,.2f} CHF "
           f"(about US$ {(amm_net_chf-bank_net_chf)/USD_CHF_DEC2026:,.2f})")
     assert abs(bank_net_chf - 8_409.48) < 0.01
     assert abs(amm_net_chf - 8_555.72) < 0.01
     assert abs(vault_net_chf - 8_542.89) < 0.01
-    assert abs(wise_net_chf - 8_520.02) < 0.01
+    assert abs(fxsvc_net_chf - 8_520.02) < 0.01
     assert abs(amm_net_chf - bank_net_chf - 146.24) < 0.01
 
     print("\n-- EUR/CHF cross at December 2026 rates --")
@@ -1197,10 +1197,10 @@ if __name__ == "__main__":
     # SATAUD design (WHITEPAPER.md section 3.9, December 2026)
     # Researched, dated rates — NOT live quotes:
     #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
-    #   sections 3.7 and 3.8; Finnhub BTC/USDT daily candle 8 Dec:
+    #   sections 3.7 and 3.8; BTC/USDT daily candle 8 Dec:
     #   open 47,427.88, high 48,168, low 46,550.50, close 47,709.61)
     #   AUD/USD 0.6576 (8 Dec 2026 close; exchangerates.org.uk and
-    #   currencynews; Finnhub close 0.65719; RBA 4pm table 0.6561)
+    #   currencynews; close 0.65719; RBA 4pm table 0.6561)
     #   => BTC/AUD = 47,500 / 0.6576 = 72,232.36
     #   => EUR/AUD cross = 1.08 / 0.6576 = 1.64234
     # BIS Triennial Apr 2025 (final tables, Jun 2026): AUD 6.1% of
@@ -1223,13 +1223,13 @@ if __name__ == "__main__":
     # 0.6421 vs mid-market 0.6585; 4.4% on average across the 35 AUD
     # corridors tracked); digital transfer fee waived for eligible
     # transfers. US$ 10,000 is AUD 15,206.81 gross.
-    # Wise USD->AUD 0.28% + $0.52 (Wise business pricing, checked
+    # a consumer FX transfer service USD->AUD 0.28% + $0.52 (a consumer FX transfer service business pricing, checked
     # Dec 2026); AUD->USD live quote 7 Dec 2026: 0.45% (FXSkipper).
     # 30-day AUD/USD range: 0.69234-0.65758 (exchange-rates.org
     # daily data, ~9 Nov-8 Dec 2026) = +5.28% to -0.00% around
     # 0.6576. The design rate sits at the 30-day low; AUD at its
     # 52-week low (0.65499 intraday, 7 Dec 2026; 52-week high
-    # 0.72777, 5 May 2026); 1-month return -5.12% (Finnhub).
+    # 0.72777, 5 May 2026); 1-month return -5.12%.
     # ================================================================
     print("\n== SATAUD design: mint 10,000 AUD at BTC/AUD 72,232.36 (Dec 2026) ==")
     AUD_USD_DEC2026 = 0.6576
@@ -1260,17 +1260,17 @@ if __name__ == "__main__":
     bank_net_aud = 10_000 * USD_AUD_DEC2026 * (1 - 0.025)
     amm_net_aud = amm_swap(10_000, USD_AUD_DEC2026)[1]
     vault_net_aud = vault_swap(10_000, USD_AUD_DEC2026)[1]
-    wise_net_aud = (10_000 * (1 - 0.0028) - 0.52) * USD_AUD_DEC2026
+    fxsvc_net_aud = (10_000 * (1 - 0.0028) - 0.52) * USD_AUD_DEC2026
     print(f"  Bank (CommBank 2.5% margin, fee waived): net {bank_net_aud:,.2f} AUD")
     print(f"  SFD AMM (0.05%):                        net {amm_net_aud:,.2f} AUD")
     print(f"  SFD vault (0.20%):                      net {vault_net_aud:,.2f} AUD")
-    print(f"  Wise (0.28% + $0.52):                   net {wise_net_aud:,.2f} AUD")
+    print(f"  a consumer FX transfer service (0.28% + $0.52):                   net {fxsvc_net_aud:,.2f} AUD")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_aud-bank_net_aud:,.2f} AUD "
           f"(about US$ {(amm_net_aud-bank_net_aud)*AUD_USD_DEC2026:,.2f})")
     assert abs(bank_net_aud - 14_826.64) < 0.01
     assert abs(amm_net_aud - 15_199.21) < 0.01
     assert abs(vault_net_aud - 15_176.41) < 0.01
-    assert abs(wise_net_aud - 15_163.44) < 0.01
+    assert abs(fxsvc_net_aud - 15_163.44) < 0.01
     assert abs(amm_net_aud - bank_net_aud - 372.57) < 0.01
 
     print("\n-- EUR/AUD cross at December 2026 rates --")
@@ -1302,7 +1302,7 @@ if __name__ == "__main__":
     #   BTC/USD 47,500 (8 Dec 2026: live price, same level as
     #   sections 3.7, 3.8 and 3.9)
     #   USD/CAD 1.4256 (8 Dec 2026: Bank of Canada daily exchange
-    #   rate for that day; Finnhub OANDA close 1.42528, day range
+    #   rate for that day; OANDA close 1.42528, day range
     #   1.42407-1.42809; Morningstar 5pm ET 1.4252)
     #   => BTC/CAD = 47,500 * 1.4256 = 67,716.00 (exact)
     #   => EUR/CAD cross = 1.08 * 1.4256 = 1.539648
@@ -1327,7 +1327,7 @@ if __name__ == "__main__":
     # natural second source for the oracle diversity review.
     # BoC policy rate 2.50% since the 25bp hike of 28 Oct 2026
     # (first hike since Jul 2023; prime 4.70%); next decision
-    # 9 Dec 2026, a second hike to 2.75% widely expected (Reuters
+    # 9 Dec 2026, a second hike to 2.75% widely expected (a commercial news-wire FX feed
     # poll 24 of 30 economists; OIS ~86%). BoC neutral range
     # 2.25-3.25%.
     # Bank cost, 8 Dec 2026: RBC published 1.3816 CAD per USD
@@ -1335,9 +1335,9 @@ if __name__ == "__main__":
     # comparison: National Bank best 2.28%, Scotiabank worst 3.17%,
     # average 2.77%) + C$45 outgoing wire fee. US$ 10,000 is
     # C$ 14,256 gross.
-    # Wise USD->CAD 8 Dec 2026: C$ 1.4269 per US$ 1, fee US$ 35.28,
+    # a consumer FX transfer service USD->CAD 8 Dec 2026: C$ 1.4269 per US$ 1, fee US$ 35.28,
     # nets C$ 14,218.66 (0.29% all-in on the day's quote).
-    # 30-day USD/CAD range: 1.41054-1.43848 (Finnhub OANDA daily
+    # 30-day USD/CAD range: 1.41054-1.43848 (OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -1.06% to +0.90% around 1.4256
     # — 1.96% of the design rate wide, the second-tightest
     # 30-day range width so far (the yen's 1.66% is tighter;
@@ -1373,17 +1373,17 @@ if __name__ == "__main__":
     bank_net_cad = 10_000 * 1.3816 - 45
     amm_net_cad = amm_swap(10_000, USD_CAD_DEC2026)[1]
     vault_net_cad = vault_swap(10_000, USD_CAD_DEC2026)[1]
-    wise_net_cad = (10_000 - 35.28) * 1.4269
+    fxsvc_net_cad = (10_000 - 35.28) * 1.4269
     print(f"  Bank (RBC 1.3816 + C$45 wire fee): net {bank_net_cad:,.2f} CAD")
     print(f"  SFD AMM (0.05%):                  net {amm_net_cad:,.2f} CAD")
     print(f"  SFD vault (0.20%):                net {vault_net_cad:,.2f} CAD")
-    print(f"  Wise (US$35.28 fee):              net {wise_net_cad:,.2f} CAD")
+    print(f"  a consumer FX transfer service (US$35.28 fee):              net {fxsvc_net_cad:,.2f} CAD")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_cad-bank_net_cad:,.2f} CAD "
           f"(about US$ {(amm_net_cad-bank_net_cad)/USD_CAD_DEC2026:,.2f})")
     assert abs(bank_net_cad - 13_771.00) < 0.01
     assert abs(amm_net_cad - 14_248.87) < 0.01
     assert abs(vault_net_cad - 14_227.50) < 0.01
-    assert abs(wise_net_cad - 14_218.66) < 0.01
+    assert abs(fxsvc_net_cad - 14_218.66) < 0.01
     assert abs(amm_net_cad - bank_net_cad - 477.87) < 0.01
 
     print("\n-- EUR/CAD cross at December 2026 rates --")
@@ -1439,7 +1439,7 @@ if __name__ == "__main__":
     # also a WMR trade currency, so the WMR 4pm London fix is the
     # natural second source for the oracle diversity review.
     # RBNZ OCR 2.75% on 8 Dec 2026; hiked 25bp to 3.00% on 9 Dec
-    # (25 of 27 economists polled by Reuters expected it; consensus
+    # (25 of 27 economists polled by a commercial news-wire FX feed expected it; consensus
     # decision after the 4-3 hold in October), with a projected peak
     # of ~3.50% in late 2027. CPI 3.7% in the Sep quarter, expected
     # 4.3% in the Dec quarter. TWI down ~5% since September;
@@ -1451,14 +1451,14 @@ if __name__ == "__main__":
     # vs official 1.8448), modelled here at 1.7% below official,
     # digital IMT transfer fee NZ$0 (ANZ fees schedule effective
     # 1 Dec 2026). US$ 10,000 is NZ$ 18,515.09 gross.
-    # Wise USD->NZD 0.31% + US$ 7.34 (bank-account funding,
+    # a consumer FX transfer service USD->NZD 0.31% + US$ 7.34 (bank-account funding,
     # RemitFinder, checked Dec 2026), applied at the 8 Dec RBNZ
     # rate: fee US$ 38.34 on US$ 10,000.
-    # 30-day NZD/USD range: 0.53611-0.56496 (Finnhub OANDA daily
+    # 30-day NZD/USD range: 0.53611-0.56496 (OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -0.74% to +4.60% around 0.5401.
     # 52-week range 0.53611 (3 Dec 2026) to 0.60927 (28 Jan 2026):
     # the design rate sits 0.74% above the year's low — the kiwi at
-    # its weakest in a year. 1-month return -3.16% (Finnhub).
+    # its weakest in a year. 1-month return -3.16%.
     # Dairy note: dairy is New Zealand's largest export — NZ$23.8bn
     # in 2024, 34% of merchandise exports, ~95% of milk production
     # exported (USDA FAS); Fonterra collects ~80% of the milk and
@@ -1490,17 +1490,17 @@ if __name__ == "__main__":
     bank_net_nzd = 10_000 * USD_NZD_DEC2026 * (1 - 0.017)
     amm_net_nzd = amm_swap(10_000, USD_NZD_DEC2026)[1]
     vault_net_nzd = vault_swap(10_000, USD_NZD_DEC2026)[1]
-    wise_net_nzd = (10_000 - (10_000 * 0.0031 + 7.34)) * USD_NZD_DEC2026
+    fxsvc_net_nzd = (10_000 - (10_000 * 0.0031 + 7.34)) * USD_NZD_DEC2026
     print(f"  Bank (ANZ 1.7% margin, NZ$0 digital fee): net {bank_net_nzd:,.2f} NZD")
     print(f"  SFD AMM (0.05%):                          net {amm_net_nzd:,.2f} NZD")
     print(f"  SFD vault (0.20%):                        net {vault_net_nzd:,.2f} NZD")
-    print(f"  Wise (0.31% + $7.34):                     net {wise_net_nzd:,.2f} NZD")
+    print(f"  a consumer FX transfer service (0.31% + $7.34):                     net {fxsvc_net_nzd:,.2f} NZD")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_nzd-bank_net_nzd:,.2f} NZD "
           f"(about US$ {(amm_net_nzd-bank_net_nzd)/USD_NZD_DEC2026:,.2f})")
     assert abs(bank_net_nzd - 18_200.33) < 0.01
     assert abs(amm_net_nzd - 18_505.83) < 0.01
     assert abs(vault_net_nzd - 18_478.08) < 0.01
-    assert abs(wise_net_nzd - 18_444.10) < 0.01
+    assert abs(fxsvc_net_nzd - 18_444.10) < 0.01
     assert abs(amm_net_nzd - bank_net_nzd - 305.50) < 0.01
 
     print("\n-- EUR/NZD cross at December 2026 rates --")
@@ -1542,7 +1542,7 @@ if __name__ == "__main__":
     #   rates, set in the daily concertation ~14:10 CET and
     #   converted to SEK, published every Swedish business day at
     #   16:15; mid-market, indicative only. USD/SEK is derived as
-    #   EUR/SEK / EUR/USD, not quoted directly. Finnhub OANDA
+    #   EUR/SEK / EUR/USD, not quoted directly. OANDA
     #   close the same day 10.34646 — 0.09% from the fixing.)
     #   => BTC/SEK = 47,500 * 10.3554 = 491,881.50
     #   => EUR/SEK cross = 1.08 * 10.3554 = 11.183832
@@ -1584,13 +1584,13 @@ if __name__ == "__main__":
     # 2.5%, RBC 3.13%). No separate transfer fee is modelled:
     # the avista board rate carries the cost. US$ 10,000 is
     # kr 103,554.00 gross.
-    # Wise USD->SEK 0.30% + US$ 7.60 (bank-transfer funding;
-    # two-point fit from Dec 2026 quotes via the Wise Comparison
+    # a consumer FX transfer service USD->SEK 0.30% + US$ 7.60 (bank-transfer funding;
+    # two-point fit from Dec 2026 quotes via the a consumer FX transfer service Comparison
     # API: US$ 10.59 on US$ 1,000, US$ 15.07 on US$ 2,500,
     # US$ 22.55 on US$ 5,000 — the fit predicts US$ 15.10 at
     # US$ 2,500 and US$ 28.60 at US$ 7,000 vs quoted US$ 15.07
     # and US$ 28.54; rate at mid-market, 0.00% margin).
-    # 30-day USD/SEK range: 9.76198-10.43792 (Finnhub OANDA daily
+    # 30-day USD/SEK range: 9.76198-10.43792 (OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -5.73% to +0.80% around
     # 10.3554 — 6.53% of the design rate wide, the second-widest
     # 30-day range width in the paper at the time (the real's
@@ -1632,17 +1632,17 @@ if __name__ == "__main__":
     bank_net_sek = 10_000 * 10.2664
     amm_net_sek = amm_swap(10_000, USD_SEK_DEC2026)[1]
     vault_net_sek = vault_swap(10_000, USD_SEK_DEC2026)[1]
-    wise_net_sek = (10_000 - (10_000 * 0.003 + 7.60)) * USD_SEK_DEC2026
+    fxsvc_net_sek = (10_000 - (10_000 * 0.003 + 7.60)) * USD_SEK_DEC2026
     print(f"  Bank (SEB buy 10.2664, 0.86% below official): net {bank_net_sek:,.2f} SEK")
     print(f"  SFD AMM (0.05%):                          net {amm_net_sek:,.2f} SEK")
     print(f"  SFD vault (0.20%):                        net {vault_net_sek:,.2f} SEK")
-    print(f"  Wise (0.30% + $7.60):                     net {wise_net_sek:,.2f} SEK")
+    print(f"  a consumer FX transfer service (0.30% + $7.60):                     net {fxsvc_net_sek:,.2f} SEK")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_sek-bank_net_sek:,.2f} SEK "
           f"(about US$ {(amm_net_sek-bank_net_sek)/USD_SEK_DEC2026:,.2f})")
     assert abs(bank_net_sek - 102_664.00) < 0.01
     assert abs(amm_net_sek - 103_502.22) < 0.01
     assert abs(vault_net_sek - 103_347.00) < 0.01
-    assert abs(wise_net_sek - 103_164.64) < 0.01
+    assert abs(fxsvc_net_sek - 103_164.64) < 0.01
     assert abs(amm_net_sek - bank_net_sek - 838.22) < 0.01
 
     print("\n-- EUR/SEK cross at December 2026 rates --")
@@ -1691,7 +1691,7 @@ if __name__ == "__main__":
     #   indicative only, not binding on any bank. The table's USD
     #   figure equals the same day's ECB concertation EUR/NOK
     #   10.6955 divided by EUR/USD 1.0846 — the same derivation
-    #   as SEK's USD rate. Finnhub OANDA close the same day
+    #   as SEK's USD rate. OANDA close the same day
     #   9.85134 — 0.10% from the fixing.)
     #   => BTC/NOK = 47,500 * 9.8612 = 468,407.00 (exact)
     #   => EUR/NOK cross = 1.08 * 9.8612 = 10.650096
@@ -1732,16 +1732,16 @@ if __name__ == "__main__":
     # margin in this paper (SEB 0.86% was thinnest). No separate
     # transfer fee is modelled: the board rate carries the cost
     # (same convention as SEK). US$ 10,000 is kr 98,612.00 gross.
-    # Wise USD->NOK 0.39% (single December 2026 quote: $27.10 on
+    # a consumer FX transfer service USD->NOK 0.39% (single December 2026 quote: $27.10 on
     # $7,000 at the mid-market rate, bank-transfer funding,
     # moneytransfers.com 2 Dec 2026), applied at the 8 Dec Norges
-    # Bank rate. The bank beats Wise here — the first currency in
+    # Bank rate. The bank beats a consumer FX transfer service here — the first currency in
     # the paper where that happens — because DNB's 0.28% margin is
-    # thinner than Wise's 0.39% fee.
-    # 30-day USD/NOK range: 9.38746-9.95737 (Finnhub OANDA daily
+    # thinner than a consumer FX transfer service's 0.39% fee.
+    # 30-day USD/NOK range: 9.38746-9.95737 (OANDA daily
     # candles, 9 Nov-8 Dec 2026) = -4.80% to +0.98% around 9.8612.
     # 1-month return +3.61% (USD/NOK up = krone down); YTD -2.33%,
-    # 1-year -2.32% (Finnhub): down 3.6% in a month but still up
+    # 1-year -2.32%: down 3.6% in a month but still up
     # ~2.3% over the year. 52-week range 9.14688 (11 May 2026) to
     # 10.24306 (17 Dec 2025): the design rate sits 7.81% above the
     # year's low and 3.73% below its high — mid-range in its own
@@ -1781,17 +1781,17 @@ if __name__ == "__main__":
     bank_net_nok = 10_000 * 9.8340
     amm_net_nok = amm_swap(10_000, USD_NOK_DEC2026)[1]
     vault_net_nok = vault_swap(10_000, USD_NOK_DEC2026)[1]
-    wise_net_nok = (10_000 * (1 - 27.10 / 7_000)) * USD_NOK_DEC2026
+    fxsvc_net_nok = (10_000 * (1 - 27.10 / 7_000)) * USD_NOK_DEC2026
     print(f"  Bank (DNB buy 9.8340, 0.28% below official): net {bank_net_nok:,.2f} NOK")
     print(f"  SFD AMM (0.05%):                          net {amm_net_nok:,.2f} NOK")
     print(f"  SFD vault (0.20%):                        net {vault_net_nok:,.2f} NOK")
-    print(f"  Wise (0.39%):                             net {wise_net_nok:,.2f} NOK")
+    print(f"  a consumer FX transfer service (0.39%):                             net {fxsvc_net_nok:,.2f} NOK")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_nok-bank_net_nok:,.2f} NOK "
           f"(about US$ {(amm_net_nok-bank_net_nok)/USD_NOK_DEC2026:,.2f})")
     assert abs(bank_net_nok - 98_340.00) < 0.01
     assert abs(amm_net_nok - 98_562.69) < 0.01
     assert abs(vault_net_nok - 98_414.87) < 0.01
-    assert abs(wise_net_nok - 98_230.23) < 0.01
+    assert abs(fxsvc_net_nok - 98_230.23) < 0.01
     assert abs(amm_net_nok - bank_net_nok - 222.69) < 0.01
 
     print("\n-- EUR/NOK cross at December 2026 rates --")
@@ -1821,7 +1821,7 @@ if __name__ == "__main__":
     print("  krona, only with the thinnest bank margin in the paper")
     print("  and the smallest saving: DNB's 0.28% is the cheapest")
     print("  bank in the paper, and the AMM still beats it by")
-    print("  kr 222.69 — and beats Wise by kr 332.46.")
+    print("  kr 222.69 — and beats a consumer FX transfer service by kr 332.46.")
     assert abs(9.95737 / USD_NOK_DEC2026 - 1) < 0.30
     assert abs(9.38746 / USD_NOK_DEC2026 - 1) < 0.30
 
@@ -1829,7 +1829,7 @@ if __name__ == "__main__":
 
     # SATMXN design (WHITEPAPER.md section 3.14, December 2026)
     # Researched, dated rates — NOT live quotes:
-    #   BTC/USD 49,342.13 (9 Dec 2026: Finnhub Binance BTC/USDT
+    #   BTC/USD 49,342.13 (9 Dec 2026: venue A BTC/USDT
     #   daily close — the first section priced at the day's close
     #   rather than a round live level; BTC up 3.88% from the
     #   US$ 47,500 level used in sections 3.7-3.13, after a
@@ -1843,7 +1843,7 @@ if __name__ == "__main__":
     #   Chapter V; SIE series SF43718. The FIX that settled
     #   obligations on 9 Dec was 19.8195, determined 7 Dec; the FIX
     #   determined 9 Dec settles obligations on 11 Dec. Cross-checks
-    #   the same day: Finnhub OANDA close 19.8117 (+0.27% above the
+    #   the same day: OANDA close 19.8117 (+0.27% above the
     #   FIX), ECB reference 19.7963, Banxico closing rate 19.7740.)
     #   => BTC/MXN = 49,342.13 * 19.7590 = 974,951.15 (exact to the cent)
     #   => EUR/MXN cross = 1.08 * 19.7590 = 21.33972
@@ -1883,18 +1883,18 @@ if __name__ == "__main__":
     # No separate transfer fee is modelled: the board rate carries
     # the cost (same convention as SEK/NOK). US$ 10,000 is
     # Mex$ 197,590.00 gross.
-    # Wise USD->MXN 0.68% (Glide True Cost index, live quote
+    # a consumer FX transfer service USD->MXN 0.68% (Glide True Cost index, live quote
     # 21 Nov 2026: $67.57 on $10,000 at the mid-market rate),
     # applied at the 9 Dec FIX. Unlike NOK, the bank does NOT beat
-    # Wise here — the fintech wins over the bank by a wide margin,
+    # a consumer FX transfer service here — the fintech wins over the bank by a wide margin,
     # and SFD beats both.
-    # 30-day USD/MXN range: daily closes 18.4197-19.8515 (Finnhub
+    # 30-day USD/MXN range: daily closes 18.4197-19.8515 (daily candles
     # OANDA daily candles, 9 Nov-9 Dec 2026) = -6.78% to +0.47%
     # around 19.7590 — 7.25% of the design rate wide, the
     # second-widest 30-day range width in the paper (the real's
     # 7.71% is wider). 1-month return +6.4% for the pair
     # (USD/MXN up 6.4% = the peso itself down 6.0%); 6 months +13.71%, 1 year +9.07%, YTD +10.02%
-    # (Finnhub). 52-week range 16.85701 (3 Sep 2026) to 19.9656
+    #. 52-week range 16.85701 (3 Sep 2026) to 19.9656
     # (7 Dec 2026): the design rate sits 17.22% above the year's
     # low and 1.03% below its high — priced near the top of its
     # own year, near but not at the weakest peso print of the year.
@@ -1929,17 +1929,17 @@ if __name__ == "__main__":
     bank_net_mxn = 10_000 * 18.9100
     amm_net_mxn = amm_swap(10_000, USD_MXN_DEC2026)[1]
     vault_net_mxn = vault_swap(10_000, USD_MXN_DEC2026)[1]
-    wise_net_mxn = (10_000 * (1 - 67.57 / 10_000)) * USD_MXN_DEC2026
+    fxsvc_net_mxn = (10_000 * (1 - 67.57 / 10_000)) * USD_MXN_DEC2026
     print(f"  Bank (BBVA buy 18.9100, 4.30% below FIX): net {bank_net_mxn:,.2f} MXN")
     print(f"  SFD AMM (0.05%):                          net {amm_net_mxn:,.2f} MXN")
     print(f"  SFD vault (0.20%):                        net {vault_net_mxn:,.2f} MXN")
-    print(f"  Wise (0.68%):                             net {wise_net_mxn:,.2f} MXN")
+    print(f"  a consumer FX transfer service (0.68%):                             net {fxsvc_net_mxn:,.2f} MXN")
     print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_mxn-bank_net_mxn:,.2f} MXN "
           f"(about US$ {(amm_net_mxn-bank_net_mxn)/USD_MXN_DEC2026:,.2f})")
     assert abs(bank_net_mxn - 189_100.00) < 0.01
     assert abs(amm_net_mxn - 197_491.21) < 0.01
     assert abs(vault_net_mxn - 197_195.02) < 0.01
-    assert abs(wise_net_mxn - 196_254.88) < 0.01
+    assert abs(fxsvc_net_mxn - 196_254.88) < 0.01
     assert abs(amm_net_mxn - bank_net_mxn - 8_391.21) < 0.01
 
     print("\n-- EUR/MXN cross at December 2026 rates --")
@@ -1975,8 +1975,8 @@ if __name__ == "__main__":
     print("  the paper, and the AMM still beats it by")
     # From the exact nets, not the difference of the rounded
     # ones: 1,236.32063 rounds to 1,236.32 (B9).
-    print(f"  Mex$ {amm_net_mxn-bank_net_mxn:,.2f} — and beats Wise "
-          f"by Mex$ {amm_net_mxn-wise_net_mxn:,.2f}.")
+    print(f"  Mex$ {amm_net_mxn-bank_net_mxn:,.2f} — and beats a consumer FX transfer service "
+          f"by Mex$ {amm_net_mxn-fxsvc_net_mxn:,.2f}.")
     assert abs(19.8515 / USD_MXN_DEC2026 - 1) < 0.30
     assert abs(18.4197 / USD_MXN_DEC2026 - 1) < 0.30
 
@@ -2038,18 +2038,18 @@ if __name__ == "__main__":
     per_wallet_fees = per_wallet + FEE_BUDGET_BTC
     req_10k = math.ceil(per_wallet_fees / 0.0001)
     req_1k = math.ceil(per_wallet_fees / 0.00001)
-    req_babylon = math.ceil(per_wallet_fees / 0.00102)
+    req_staking_candidate = math.ceil(per_wallet_fees / 0.00102)
     print(f"  Per wallet: {per_wallet:.8f} BTC collateral "
           f"(+ {FEE_BUDGET_BTC:.8f} fee budget = {per_wallet_fees:.8f} BTC)")
     print(f"  Both vaults, both sides: {both_vaults:.8f} BTC")
     print(f"  Faucet requests per wallet: {req_10k} at 10,000 sats, "
-          f"{req_1k} at 1,000 sats, {req_babylon} at 0.00102 sBTC (Babylon)")
+          f"{req_1k} at 1,000 sats, {req_staking_candidate} at 0.00102 sBTC (a staking-protocol candidate)")
     assert abs(per_wallet - 0.00231111) < 1e-8
     assert abs(both_vaults - 0.00462222) < 1e-8
     assert abs(per_wallet_fees - 0.00241111) < 1e-8
     assert req_10k == 25
     assert req_1k == 242
-    assert req_babylon == 3
+    assert req_staking_candidate == 3
 
     print("\n-- Cross-rate check (SATEUR/SATUSD must equal EUR/USD) --")
     cross = BTC_USD / BTC_EUR

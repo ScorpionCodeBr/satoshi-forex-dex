@@ -12,7 +12,13 @@ Validates, offline and with the standard library only:
 3. Declared test/check counts against their source: the
    audit_currency_math check count (by running it), Python unittest
    discovery counts, and the Rust ``#[test]`` count in source.
-4. Known stale phrases from the 2026-12-17 adversarial audit stay gone
+4. The design version string, everywhere it is declared: the
+   CHANGELOG.md current-version line is canonical, and the top
+   changelog entry (EN and PT-BR), both READMEs, the Rust crate
+   (Cargo.toml) and its Cargo.lock entry must all carry exactly
+   that version (2026-12-17: five crate bumps had been missed
+   before this check existed; a version nobody checks drifts).
+5. Known stale phrases from the 2026-12-17 adversarial audit stay gone
    (decided items listed as open, one-key FROST wording in the
    normative sections, duplicated decree reference, stale Signet
    status, the circular SATCAD ranking, the old JPY bank net).
@@ -47,6 +53,67 @@ def read(root, rel):
 
 def section_numbers(text):
     return re.findall(r"^#{2,3} (\d+(?:\.\d+)?)\.", text, re.M)
+
+
+def version_checks(root):
+    """(name, ok, detail) for every declared design-version string.
+
+    Canonical source: the "Current design version" line of
+    CHANGELOG.md. Everything else that declares the version must
+    equal it exactly -- not merely contain it somewhere, because
+    changelogs legitimately contain every older version too. The
+    manifesto's own dated version and archived snapshots are
+    deliberately not checked (history is not edited in place).
+    Returns a list so a test can mutate a temporary copy and show
+    the divergence is caught.
+    """
+    root = Path(root)
+    results = []
+
+    def add(name, ok, detail=""):
+        results.append((name, bool(ok), detail))
+
+    changelog = read(root, "CHANGELOG.md")
+    match = re.search(r"Current design version: (\d+\.\d+\.\d+)",
+                      changelog)
+    add("CHANGELOG.md declares a current design version", match)
+    if not match:
+        return results
+    version = match.group(1)
+
+    def top_entry(text):
+        m = re.search(r"^## (\d+\.\d+\.\d+) —", text, re.M)
+        return m.group(1) if m else None
+
+    changelog_pt = read(root, "CHANGELOG.pt-BR.md")
+    pt_current = re.search(r"Versão atual do desenho: (\d+\.\d+\.\d+)",
+                           changelog_pt)
+    readme = re.search(r"Design version \*\*(\d+\.\d+\.\d+)\*\*",
+                       read(root, "README.md"))
+    readme_pt = re.search(r"Versão do desenho \*\*(\d+\.\d+\.\d+)\*\*",
+                          read(root, "README.pt-BR.md"))
+    cargo = re.search(r'(?ms)^\[package\].*?^version = "(\d+\.\d+\.\d+)"',
+                      read(root, "prototype/sfd-vault/Cargo.toml"))
+    lock = re.search(r'name = "sfd-vault"\nversion = "(\d+\.\d+\.\d+)"',
+                     read(root, "prototype/Cargo.lock"))
+    surfaces = [
+        ("CHANGELOG.md top entry", top_entry(changelog)),
+        ("CHANGELOG.pt-BR.md current version",
+         pt_current.group(1) if pt_current else None),
+        ("CHANGELOG.pt-BR.md top entry", top_entry(changelog_pt)),
+        ("README.md design version",
+         readme.group(1) if readme else None),
+        ("README.pt-BR.md design version",
+         readme_pt.group(1) if readme_pt else None),
+        ("Rust crate Cargo.toml version",
+         cargo.group(1) if cargo else None),
+        ("Cargo.lock sfd-vault version",
+         lock.group(1) if lock else None),
+    ]
+    for label, found in surfaces:
+        add(f"version {version} in {label}", found == version,
+            f"found {found!r}, canonical {version!r}")
+    return results
 
 
 def main():
@@ -108,7 +175,6 @@ def main():
         ("breaker move", ">20% in 1 hour", ">20% em 1 hora"),
         ("stress twap", "15 minutes in a stress hour",
          "15 minutos numa hora de estresse"),
-        ("rollup target", "Citrea", "Citrea"),
         ("bull2 per currency", "one token per currency", "um token por moeda"),
         ("two frost keys", "two distinct FROST group keys",
          "duas chaves de grupo FROST distintas"),
@@ -143,17 +209,36 @@ def main():
           val("bond", "keeper_bond") is None)
 
     for label, text, needle in [
-        ("ARCHITECTURE rollup decided", arch, "decided Phase 2 target: Citrea"),
         ("ARCHITECTURE two frost keys", arch, "two distinct FROST group"),
         ("ARCHITECTURE amm genesis", arch, f"A = {amm_a}"),
         ("ROADMAP signet wp5 done", roadmap, "both CETs confirmed in block 335268"),
         ("ROADMAP wp6 rolls dated", roadmap, "maturity on 2026-12-22"),
         ("runbook wp5 done title", runbook, "WP5 done 2026-12-15"),
-        ("runbook decided rollup", runbook, "rollup target Citrea"),
+        ("runbook decided rollup", runbook,
+         "the decided rollup target (DECISIONS.md section 1"),
         ("PHASE1 wp5 block", phase1, "block 335268"),
         ("PHASE1.pt-BR wp5 block", phase1_pt, "bloco Signet 335268"),
     ]:
         check(label, needle in text, f"missing {needle!r}")
+
+    # The decided rollup target is named only in DECISIONS.md
+    # section 1 (company names stay out of the other documents by
+    # the author's convention, 2026-12-17 sweep). These checks
+    # therefore pin the decision reference, not a company name:
+    # each document must still say the rollup target was decided
+    # and point at DECISIONS section 1.
+    for label, text in [("WHITEPAPER.md", wp),
+                        ("WHITEPAPER.pt-BR.md", wp_pt),
+                        ("ARCHITECTURE.md", arch)]:
+        low = text.lower()
+        check(f"{label} rollup decision reference",
+              "rollup" in low and "decisions" in low
+              and ("§1" in text or "section 1" in low
+                   or "seção 1" in low or "(§1)" in text),
+              "rollup/DECISIONS section 1 reference missing")
+    check("params rollup target keeps names out",
+          "DECISIONS" in str(val("rollup", "target")),
+          f"got {val('rollup', 'target')!r}")
 
     # --- 2. EN/PT-BR numbered-section parity --------------------------
     # MANUAL and the operator runbook joined in slice C4 (2026-12-17):
@@ -293,6 +378,10 @@ def main():
           "driver-level roll open" not in docs["MANUAL.md"])
     check("stale driver-roll-open absent in MANUAL.pt-BR.md",
           "roll no driver aberto" not in docs["MANUAL.pt-BR.md"])
+
+    # --- 7. Design version string everywhere (2026-12-17) --------
+    for name, ok, detail in version_checks(root):
+        check(name, ok, detail)
 
     return report()
 

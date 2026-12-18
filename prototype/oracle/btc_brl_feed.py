@@ -78,6 +78,7 @@
 # Signet/test design only. No mainnet, no token, no
 # real funds.
 
+import os
 import urllib.request
 from decimal import Decimal
 
@@ -93,6 +94,12 @@ VENUE_URLS = {
     "foxbit": ("https://api.foxbit.com.br/rest/v3/markets"
                "/btcbrl/ticker/24hr"),
 }
+# Overridable per venue: SFD_BRL_FEED_URL_<VENUE> (upper-cased).
+# Defaults stay the live-verified public endpoints; see the
+# declared-residue note in oracle.py and
+# docs/c7-sweeps-and-closings-2026-12-17.md.
+VENUE_URLS = {k: os.environ.get("SFD_BRL_FEED_URL_" + k.upper(), v)
+              for k, v in VENUE_URLS.items()}
 # Sanity bound, not a market claim (see header).
 MAX_PLAUSIBLE_PRICE_BRL = Decimal(1_000_000_000)
 # Same response cap as oracle.py's / ptax_feed.py's feed

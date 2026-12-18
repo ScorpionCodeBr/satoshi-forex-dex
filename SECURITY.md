@@ -36,7 +36,7 @@ We will acknowledge receipt, assess the report, and publish a fix and a public n
 ## Out of scope
 
 - Any address, website, token, or social media account claiming to be SATX. Those are scams: SATX does not exist as a token. Report them to the platform where they appear.
-- Third-party projects mentioned for comparison (Circle StableFX, Synthetix, Curve, Stabull). Report issues to their own maintainers.
+- Third-party projects mentioned for comparison (a permissioned stablecoin FX platform, a synthetic-asset protocol, the stableswap design, a stablecoin AMM). Report issues to their own maintainers.
 
 ## Deployment safeguards (planned, not yet implemented)
 

@@ -75,7 +75,7 @@ prototypes. Status at the time of writing (2026-12-10, recorded in
 |---|---|
 | `python3` 3.12.3, `bitcoind`/`bitcoin-cli` v32.1.0, `cargo`/`rustc` 1.100.1 | Present (check: `python3 scripts/check_signet_env.py` — green, including with a clean `PATH`) |
 | Local node (`bitcoind -daemon`, Signet) | Running, stuck at block 0 — P2P egress (port 38333) is blocked on this VM. The node works as a wallet and offline signer; chain view comes from a public API. |
-| Public APIs | `blockstream.info` and `mempool.space` Signet APIs both answer (tip 334559 at the check); mempool.space timed out twice the same morning — treat it as flaky, keep both endpoints. |
+| Public APIs | `explorer A` and `explorer B` Signet APIs both answer (tip 334559 at the check); explorer B timed out twice the same morning — treat it as flaky, keep both endpoints. |
 | Wallets `sfd-user`, `sfd-hp` | Created, loaded, unfunded (0.00000000 BTC). Addresses in `prototype/WP1_ENVIRONMENT.md`. |
 | Faucet coins | **Not yet received — the immediate blocker.** Needs a browser (Turnstile captcha). See WP1. |
 | DLC library | Evaluated 2026-12-10 (shared with the SATD run — same toolchain, same Taproot spec shape): `rust-dlc` 0.8 does not build end to end here (`dlc-manager` fails on rustc 1.100.1 via `lightning` 0.0.125) and its CET machinery is ECDSA, not the spec's Schnorr. No library choice made; the Schnorr adaptor prototype is done 2026-12-10 (`sfd-vault/src/adaptor.rs`, 7 tests — see WP2). See `~/workspace/satoshi-dollar/prototype/RUST_DLC_EVALUATION.md`. |
@@ -119,13 +119,13 @@ satoshi-forex/
    on mainnet, never holding real value. Record only public keys and
    addresses — never a private key, seed phrase, or wallet file.
 3. Fund both wallets from the Signet faucet (OPEN — needs a browser).
-   `signetfaucet.com` gives 1,000–10,000 sats per request (web form +
+   `faucet A` gives 1,000–10,000 sats per request (web form +
    Turnstile captcha, no usable CLI API); alternatives
-   `alt.signetfaucet.com`, `signetfaucet.bublina.eu.org`, and the
-   Babylon Discord faucet (0.00102 sBTC per address). Funding need
+   `faucet A`, `faucet B`, and the
+   a staking-protocol candidate a chat platform faucet (0.00102 sBTC per address). Funding need
    per wallet: **0.00241111 BTC** (0.00231111 BTC collateral + 0.0001
    BTC fee budget) — about 25 requests per wallet at 10,000 sats, or
-   3 Babylon requests per wallet (verified in `simulate.py`).
+   3 a staking-protocol candidate requests per wallet (verified in `simulate.py`).
    Accumulate over several days if the per-request cap binds.
 4. Send a test transaction between the two wallets and confirm it
    (OPEN — needs coins first; broadcast via the public API if the
@@ -1101,7 +1101,7 @@ sats). The payout math is scale-invariant (verified in
   decided (hybrid AMM, 5 bp swap fee, 50% of mint/redeem
   fees to insurance, 1 bp roll fee split), the three open
   decisions with tables copied from the grid output, the
-  Curve reference points (high A 500-10,000 tight near
+  the stableswap design reference points (high A 500-10,000 tight near
   peg with sharp drop-off, low A 10-100 gradual;
   Stableswap-NG admin share hardcoded at 50% of trading
   fees), a labelled recommendation for each (A=100,
@@ -3513,13 +3513,13 @@ sats). The payout math is scale-invariant (verified in
   (2026-12-17, `prototype/oracle/btc_brl_feed.py`,
   `attest --with-brl`): the SATBRL leg's live side now
   has a source feed over four venues in the researched
-  2026-12-17 contracts -- Mercado Bitcoin v4 tickers
+  2026-12-17 contracts -- venue E v4 tickers
   (`BTC-BRL` row by `pair`/`symbol`, `last` as a decimal
-  string), Binance market-data `ticker/price`
-  (`BTCBRL`), Bitso v3 ticker (`btc_brl`, `success`
-  exactly true), Foxbit REST v3 `ticker/24hr` (public
+  string), venue A market-data `ticker/price`
+  (`BTCBRL`), venue H v3 ticker (`btc_brl`, `success`
+  exactly true), venue G REST v3 `ticker/24hr` (public
   endpoint; `data` envelope with exactly one `btcbrl`
-  row, nested `last_trade.price` string; NovaDAX
+  row, nested `last_trade.price` string; venue I
   considered and rejected, winding down its Brazil
   exchange operations) -- with strict parsers (duplicate JSON
   keys refuse, symbol/book must match exactly, price
@@ -3554,18 +3554,18 @@ sats). The payout math is scale-invariant (verified in
   literals: design rates settle and mint/redeem at
   51,120,000 centavos through the collector into
   `build_round`).
-- Phase 2 SATBRL feeds live-verified; Bitso replaced by
-  OKX (2026-12-17, superseding the "live verification
+- Phase 2 SATBRL feeds live-verified; venue H replaced by
+  venue F (2026-12-17, superseding the "live verification
   pending" limit above): all four venue contracts and
   the PTAX Olinda contract were fetched live once and
   answered in exactly the fixture shapes -- Mercado
-  Bitcoin, Binance and Foxbit around R$ 259.5k-260.6k,
+  Bitcoin, venue A and venue G around R$ 259.5k-260.6k,
   PTAX 2026-12-16 fix cotacaoCompra 5.76850 /
-  cotacaoVenda 5.76910. Bitso did not: its
+  cotacaoVenda 5.76910. venue H did not: its
   `btc_brl` ticker answered HTTP 400 "Unknown
   OrderBook btc_brl" (the book no longer exists
   there), which left only three live venues, exactly
-  the leg minimum with no redundancy. OKX v5 market
+  the leg minimum with no redundancy. venue F v5 market
   ticker (`instId=BTC-BRL`, live-verified the same
   day: `code` "0", one `data` row, `instType` SPOT,
   `last` "259800" as a plain decimal string) replaces
@@ -3574,7 +3574,7 @@ sats). The payout math is scale-invariant (verified in
   wrong instrument, non-SPOT type and non-string
   `last` all refuse by name -- restoring the spare
   venue. Honest limits: live-verified once is not a
-  guarantee the contracts stay (Bitso is the proof),
+  guarantee the contracts stay (venue H is the proof),
   counting venue names still does not verify operator
   independence, and the Signet SATBRL vault remains
   pending with the lifecycle ledger dry-run only. 33
@@ -3793,10 +3793,10 @@ recorded with a go/no-go.
 **Status: built 2026-12-11 (`prototype/oracle/`, Python stdlib only,
 23 offline tests; first live round signed and verified the same
 day).** BTC/USD is the 1-hour TWAP of per-minute medians
-(Coinbase/Kraken/Bitstamp candles; Binance spot attempted and
+(venue B/venue C/venue D candles; venue A spot attempted and
 region-blocked HTTP 451, 3-of-4 rule). EUR/USD is the median of the
-ECB daily reference rate and two live commercial feeds (Kraken,
-Bitstamp), 0.5% discard, ECB leg required. BTC/EUR is derived
+ECB daily reference rate and two live commercial feeds (venue C,
+venue D), 0.5% discard, ECB leg required. BTC/EUR is derived
 (BTC/USD / EUR/USD, §3.4); the direct BTC/EUR spot median is the
 independent cross-check — spot-implied EUR/USD vs attested EUR/USD
 divergence over 0.5% halts the round unsigned. First live round
@@ -3806,7 +3806,7 @@ BTC/EUR €43,310.29, cross divergence 0.11 bps, signature verifies.
 Honest limitation: the ECB leg is a daily reference, so the EUR/USD
 leg is a spot median anchored by it, not a 1-hour TWAP; an intraday
 FX TWAP needs a commercial feed (Phase 2 procurement, not decided
-here). Reference-rate aggregators (Frankfurter, open.er-api) were
+here). Reference-rate aggregators (an ECB-rate aggregator, another reference-rate aggregator) were
 probed and excluded as non-independent of the ECB leg. Oracle test
 key outside the repo (`~/.config/sfd-oracle/`, mode 0600); public key
 in `prototype/oracle/RUNBOOK.md`. Verifier hardening 2026-12-12
@@ -3849,7 +3849,7 @@ discreet price-outcome attestation (digit decomposition) is Phase
 2 design work. Durable nonce burn landed 2026-12-14 (1 more oracle test, 37 total): the burn wrote through a predictable `<registry>.tmp` with no lock and no fsync, so a planted symlink there was followed (target overwritten, registry left as a symlink to it), two concurrent attestations could both read the empty book and both reveal under one nonce, and a power loss after the rename could resurrect the pre-burn book -- each a second reveal recovering the oracle key, reproduced before the fix. Load-check-write now runs under an exclusive flock on the registry directory, the new book goes to an exclusive 0600 temp file there, is fsynced, renamed over the registry, and the directory is fsynced; a registry that is itself a symlink refuses outright. Attestation recovery landed 2026-12-14 (1 more oracle test, 38 total): the burn recorded only event/vault/message and a second `attest()` -- even for the same outcome -- refused, so a crash or lost output after the burn, with the nonce secret destroyed as the runbook requires, stranded the vault on its refund timelock although the oracle had attested (reproduced). The burn now records the outcome and the attestation secret (public once revealed; never the oracle/nonce secret) before the reveal leaves the process, re-issuing the same outcome returns the identical recorded attestation, and `recover_attestation` re-releases it with no secret needed, re-verified against the announcement; a substituted recorded secret, an outcome whose message does not recompute, a legacy burn, and any different outcome all refuse. Exclusive key/evidence writes landed 2026-12-14 (1 more oracle test, 39 total): `keygen` checked `exists()` then wrote the secret with `write_text`, so a dangling symlink at the key path read as absent and the secret was written through the link, the file sat at the umask mode until a later chmod, and a second keygen could replace the key whose public half was just printed for pinning; run evidence overwrote on a same-second rerun (all reproduced). Creation is now the check (`O_EXCL|O_NOFOLLOW`, mode 0600 from the first byte, file and directory fsynced), evidence takes the next free suffix instead of overwriting or following a planted link, and loading the secret refuses a symlinked or group/other-accessible key file.
 
 - The oracle publishes two prices per round: BTC/USD (direct — median
-  of the exchange set in §5: Binance, Coinbase, Kraken, Bitstamp) and
+  of the exchange set in §5: venue A, venue B, venue C, venue D) and
   EUR/USD (cross — ECB euro reference rate + median of two
   commercial FX feeds, 0.5% outlier rejection per §5).
 - Settlement and roll prices use the **1-hour TWAP** (§5, §8).
@@ -3890,7 +3890,7 @@ builds no transaction, signs nothing, and broadcasts nothing —
 `mode: dry-run` and null transaction ids. The read-only chain view
 landed 2026-12-11 (`prototype/chainview.py`, 9 offline tests,
 `cli.py chain-status`): confirmed/mempool balances for both wallets
-from blockstream.info with mempool.space fallback (source recorded,
+from explorer A with explorer B fallback (source recorded,
 malformed payloads and total outage fail closed, mempool funds never
 count toward readiness), judged against the 241,111-sat per-wallet
 funding need; exit 0 only when both wallets are ready, 3 when not.
@@ -4388,8 +4388,8 @@ prove inclusion in its claimed block by merkle proof folding
 to that block's header (`utxo_inclusions_bound` counts them).
 That a UTXO is still unspent remains an absence no proof can
 bind; corroboration and the stats reconciliation stand there.
-Live check 2026-12-14: blockstream.info at tip 335154 reports
-both SFD wallets at 0 sats, mempool.space timed out, exit 3 --
+Live check 2026-12-14: explorer A at tip 335154 reports
+both SFD wallets at 0 sats, explorer B timed out, exit 3 --
 the faucet blocker is unchanged.
 
 Preflight on the bound UTXO view landed 2026-12-14 (1 more
@@ -4405,8 +4405,8 @@ confirmed UTXOs, every one counted in `utxos_bound` and
 script, no outpoint in both wallets, one block identity across
 both, and no confirmed UTXO above any answering endpoint's
 tip. Live check 2026-12-14: preflight reports both SFD wallets
-at 0 sats with 0 bound UTXOs (blockstream.info tip 335157,
-mempool.space did not answer), exit 3 -- the faucet blocker is
+at 0 sats with 0 bound UTXOs (explorer A tip 335157,
+explorer B did not answer), exit 3 -- the faucet blocker is
 unchanged.
 
 Spender contents and inclusion binding landed 2026-12-14 (1 more
@@ -4424,7 +4424,7 @@ folding to that block's header. That an output is unspent
 remains an absence no proof can bind; corroboration stands
 there. Live check 2026-12-14: a Signet transaction in block
 335160 with a spent output bound its spender on
-blockstream.info (tip 335162); mempool.space timed out on every
+explorer A (tip 335162); explorer B timed out on every
 read, so the view reported uncorroborated rather than ready --
 fail-closed on a lone endpoint. Both SFD wallets still report
 0 sats -- the faucet blocker is unchanged.
@@ -4442,9 +4442,9 @@ counts them, and the WP5 preflight re-derives the count);
 a spent answer contradicts the UTXO list and fails that
 endpoint. Unspent remains an absence no proof can bind -- this
 binds each endpoint to itself, and corroboration stands on the
-rest. Live check 2026-12-14: blockstream.info at tip 335164
+rest. Live check 2026-12-14: explorer A at tip 335164
 reports both SFD wallets at 0 sats with 0 bound UTXOs,
-mempool.space timed out, exit 3 -- the faucet blocker is
+explorer B timed out, exit 3 -- the faucet blocker is
 unchanged.
 
 Coinbase maturity binding landed 2026-12-14 (1 more WP4 test,
@@ -4460,9 +4460,9 @@ tip: a confirmed coinbase output needs `COINBASE_MATURITY`
 (100) confirmations, a coinbase-shaped mempool UTXO refuses
 outright, and ordinary faucet coins are unaffected
 (`utxos_mature_bound` counts them, and the WP5 preflight
-re-derives the count). Live check 2026-12-14: blockstream.info
+re-derives the count). Live check 2026-12-14: explorer A
 at tip 335165/335166 reports both SFD wallets at 0 sats with 0
-bound UTXOs, mempool.space timed out, exit 3 -- the faucet
+bound UTXOs, explorer B timed out, exit 3 -- the faucet
 blocker is unchanged.
 
 Locktime finality binding landed 2026-12-14 (1 more WP4 test,
@@ -4481,9 +4481,9 @@ height, a timestamp locktime below the claimed block time
 timestamp). Locktime 0 and all-`SEQUENCE_FINAL` inputs are
 unaffected, a mempool transaction is not judged, and
 `utxos_final_bound` counts the UTXO side for the WP5 preflight
-to re-derive. Live check 2026-12-14: blockstream.info at tip
+to re-derive. Live check 2026-12-14: explorer A at tip
 335169 reports both SFD wallets at 0 sats with 0 bound UTXOs,
-mempool.space timed out, exit 3 -- the faucet blocker is
+explorer B timed out, exit 3 -- the faucet blocker is
 unchanged.
 
 Raw-transaction validity binding landed 2026-12-14 (1 more WP4
@@ -4503,8 +4503,8 @@ scriptSig (`bad-cb-length`), and outputs totalling at most
 `MAX_MONEY` (`bad-txns-txouttotal-toolarge`). The coinbase test
 fixtures now carry a real height-bearing scriptSig instead of
 the empty one consensus would reject. Live check 2026-12-14:
-blockstream.info at tip 335170 reports both SFD wallets at 0
-sats with 0 bound UTXOs, mempool.space timed out, exit 3 -- the
+explorer A at tip 335170 reports both SFD wallets at 0
+sats with 0 bound UTXOs, explorer B timed out, exit 3 -- the
 faucet blocker is unchanged.
 
 Serialization and size binding landed 2026-12-14 (1 more WP4
@@ -4525,8 +4525,8 @@ heavier than `MAX_BLOCK_WEIGHT` itself; `parse_raw_tx` now
 enforces all three on every raw transaction it binds, with
 the canonical floors and the exact 1,000,000-byte /
 4,000,000-weight boundary still accepted. Live check
-2026-12-14: blockstream.info at tip 335171 reports both SFD
-wallets at 0 sats with 0 bound UTXOs, mempool.space timed
+2026-12-14: explorer A at tip 335171 reports both SFD
+wallets at 0 sats with 0 bound UTXOs, explorer B timed
 out, exit 3 -- the faucet blocker is unchanged.
 
 Coinbase height binding landed 2026-12-14 (1 more WP4 test,
@@ -4542,9 +4542,9 @@ UTXO's transaction and the transaction itself -- must now
 commit exactly its claimed height (`bad-cb-height`); the
 genesis block is exempt, a prevout's coinbase is not judged
 (its height is not fetched), and a spender cannot be a
-coinbase at all. Live check 2026-12-14: blockstream.info at
+coinbase at all. Live check 2026-12-14: explorer A at
 tip 335176 reports both SFD wallets at 0 sats with 0 bound
-UTXOs, mempool.space timed out, exit 3 -- the faucet
+UTXOs, explorer B timed out, exit 3 -- the faucet
 blocker is unchanged.
 
 Value conservation binding landed 2026-12-14 (1 more WP4
@@ -4566,8 +4566,8 @@ least its output total (`bad-txns-in-belowout`); a coinbase
 is exempt (subsidy plus block fees are not fetched), and
 `utxos_value_bound` counts the UTXO side for the WP5
 preflight to re-derive. Live check 2026-12-14:
-blockstream.info at tip 335178 reports both SFD wallets at
-0 sats with 0 bound UTXOs, mempool.space timed out, exit 3
+explorer A at tip 335178 reports both SFD wallets at
+0 sats with 0 bound UTXOs, explorer B timed out, exit 3
 -- the faucet blocker is unchanged.
 
 Spend-shape binding landed 2026-12-14 (1 more WP4 test, 98
@@ -4594,9 +4594,9 @@ value. Signature validity is not judged -- shape is
 necessary, not sufficient, and inclusion is what places the
 transaction in a block -- and `utxos_spend_shape_bound`
 counts the UTXO side for the WP5 preflight to re-derive.
-Live check 2026-12-14: blockstream.info at tip 335181
+Live check 2026-12-14: explorer A at tip 335181
 reports both SFD wallets at 0 sats with 0 bound UTXOs,
-mempool.space timed out, exit 3 -- the faucet blocker is
+explorer B timed out, exit 3 -- the faucet blocker is
 unchanged.
 
 Taproot witness-shape binding landed 2026-12-14 (spend-shape
@@ -4733,8 +4733,8 @@ other opcode is not counted, since what it drops is
 execution's business. The exactly-10,000-byte scriptSig and
 scriptPubKey fixtures now reach that size in 22 pushes,
 since 10,000 OP_0 pushes cross the stack cap. Live check
-2026-12-14: blockstream.info reported tip 335206 with both
-SFD wallets still at 0 sats (mempool.space timed out on
+2026-12-14: explorer A reported tip 335206 with both
+SFD wallets still at 0 sats (explorer B timed out on
 this read), exit 3 -- distribution of the faucet coins into
 the WP5 wallets is still pending.
 
@@ -4765,8 +4765,8 @@ item, a 10,000-byte scriptPubKey ending in OP_0 pushes, a
 520-byte tapscript initial item under OP_1, 998 P2WSH
 items under a push-only witnessScript) now end on exactly
 one true item or refuse under cleanstack. Live check
-2026-12-14: blockstream.info reported tip 335208 with both
-SFD wallets still at 0 sats (mempool.space timed out on
+2026-12-14: explorer A reported tip 335208 with both
+SFD wallets still at 0 sats (explorer B timed out on
 this read), exit 3 -- distribution of the faucet coins into
 the WP5 wallets is still pending.
 
@@ -4794,10 +4794,10 @@ that only passed through the gap (P2PKH prevouts spent
 under empty scriptSigs, 201-OP_NOP scripts ending on an
 empty or false stack, 1,000 OP_0 pushes under a P2PKH
 OP_DUP) now carry the pushes or ending a real spend
-carries. Live check 2026-12-14: blockstream.info
+carries. Live check 2026-12-14: explorer A
 reported tip 335211 and both WP5 wallets now hold
 241,111 confirmed sats each, exactly the funding need
--- the faucet distribution has landed; mempool.space
+-- the faucet distribution has landed; explorer B
 timed out on this read, so the funding view is not yet
 corroborated by the second endpoint.
 
@@ -4805,7 +4805,7 @@ Transient-fetch retry landed 2026-12-14 (1 more WP4 test,
 99 total): a transient transport failure is not a
 disagreement, but one timed-out read failed the whole
 endpoint, so with both wallets funded at exactly the
-need, corroboration -- and WP5 -- waited on mempool.space
+need, corroboration -- and WP5 -- waited on explorer B
 answering first try from a VM where it is intermittently
 unreachable (reproduced). Each chain-view read now
 retries up to three attempts on transient failures only
@@ -4814,9 +4814,9 @@ a redirect, another 4xx, an oversized or slow-drip body,
 and a wrong final URL are answers and never retry, every
 attempt stays pinned, capped, and deadline-bound, and
 readiness still requires every endpoint to answer and
-agree. Live check 2026-12-14: blockstream.info tip
+agree. Live check 2026-12-14: explorer A tip
 335216, both wallets 241,111 confirmed sats each;
-mempool.space timed out on all attempts this read, so
+explorer B timed out on all attempts this read, so
 the funding view is still uncorroborated and WP5 has not
 started -- the retry removes the coin flip when the
 endpoint is merely flaky, it does not manufacture
@@ -4824,24 +4824,24 @@ corroboration while it is down.
 
 Two-of-three corroboration quorum landed 2026-12-15
 (1 more WP4 test, 100 total): retry did not cure a host
-that is simply unreachable -- mempool.space timed out on
+that is simply unreachable -- explorer B timed out on
 every attempt again with both wallets funded at exactly
 the need, and the every-endpoint rule kept WP5 waiting on
 that one flaky host. The chain view now asks three
-independent Esplora endpoints (blockstream.info,
-mempool.space, and rbitcoin.space, whose Signet API was
+independent Esplora endpoints (explorer A,
+explorer B, and explorer C, whose Signet API was
 verified the same day to serve the same genesis block
-and tip as blockstream.info) and corroboration requires
+and tip as explorer A) and corroboration requires
 a quorum of two answering validly and agreeing
 (`MIN_CORROBORATING_SOURCES`); the preflight re-derives
 the same quorum from the recorded sources. The assurance
 is unchanged -- two independent agreeing sources, a lone
 answer never ready, any answering disagreement still
 blocking -- without the single-host availability
-failure. Live check 2026-12-15: blockstream.info tip
+failure. Live check 2026-12-15: explorer A tip
 335227, both wallets 241,111 confirmed sats each in one
-bound UTXO apiece; mempool.space timed out and
-rbitcoin.space failed its binding reads this round
+bound UTXO apiece; explorer B timed out and
+explorer C failed its binding reads this round
 (merkle-proof read timed out; HTTP 403 on the
 chain-utxos read), so the funding view is still
 uncorroborated, preflight exits 3, and WP5 has not
@@ -4850,7 +4850,7 @@ second endpoint answers fully; it does not manufacture
 corroboration while two of three are down.
 
 Explicit fetch User-Agent landed 2026-12-15 (1 more WP4
-test, 101 total): the rbitcoin.space HTTP 403 above was
+test, 101 total): the explorer C HTTP 403 above was
 not the endpoint being down -- it answers 403 to urllib's
 default Python-urllib agent and 200 to an identified
 client on the same URL in the same minute (reproduced
@@ -4860,10 +4860,10 @@ read now carries `FETCH_USER_AGENT`
 (`sfd-prototype/0.1 (Signet chain view)`, no personal
 data); pinning, caps, deadlines, retry, and agreement
 rules are unchanged. Live check after the fix:
-blockstream.info and rbitcoin.space both answer tip
+explorer A and explorer C both answer tip
 335228 through the chain view itself. A full preflight
 re-run this round exceeded its 180 s bound on
-mempool.space retry timeouts and was not repeated, so
+explorer B retry timeouts and was not repeated, so
 corroborated readiness is not yet claimed and WP5 has
 not started.
 
@@ -4871,13 +4871,13 @@ Agreement-plus-one-bound-view corroboration landed
 2026-12-15 (2 more WP4 tests, 103 total): the full
 preflight then ran and still exited 3 with one source --
 and hid why, because its funding detail dropped
-`endpoint_errors`. Probing showed mempool.space timing
-out on every read and rbitcoin.space answering
+`endpoint_errors`. Probing showed explorer B timing
+out on every read and explorer C answering
 address/utxo/tip/block-height in under a second while
 every `/tx/*` route hung past 15 s and past 60 s, so no
 second endpoint could complete the binding reads and the
-quorum could never form, although blockstream.info bound
-the set fully and rbitcoin.space agreed on stats, UTXO
+quorum could never form, although explorer A bound
+the set fully and explorer C agreed on stats, UTXO
 set, tip, and block ancestry. A transport failure in the
 binding reads now downgrades that endpoint to
 agreement-only (its light reads still had to be
@@ -4892,8 +4892,8 @@ cryptographic given the ancestry hash both endpoints
 confirmed, so an invented set still needs two endpoints
 to list it. Live check 2026-12-15: preflight exits 0,
 `ready_for_wp5: true` -- both wallets 241,111 confirmed
-sats in one bound UTXO each, blockstream.info bound,
-rbitcoin.space agreeing (tip 335238 both), mempool.space
+sats in one bound UTXO each, explorer A bound,
+explorer C agreeing (tip 335238 both), explorer B
 timed out. WP5 itself has not started; the next step is
 the on-chain acceptance run.
 
@@ -4968,7 +4968,7 @@ against the agreed setup (`wp5.py record-funding`, Rust
 witness; the runbook named that gate but no operator command
 reached it, reproduced) funding txid
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
-broadcast 2026-12-15 07:35 -03 via blockstream.info
+broadcast 2026-12-15 07:35 -03 via explorer A
 (`wp5.py broadcast --currency USD --what funding`, recorded in
 state, already-known false); the bound corroborated chain read
 then saw it in the mempool (confirmed:false, corroborated:true)
@@ -5058,7 +5058,7 @@ refused on the chain check, and SATEUR was rebuilt at attested
 BTC/EUR 42,139.01 (mint EUR 50.56, 119,983 sats/side, vault
 1f695c50...e400d5) against the verified 129,815-sat change
 UTXOs, signed by both wallets, verified by `record-funding`
-and broadcast via blockstream.info (funding txid
+and broadcast via explorer A (funding txid
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776,
 already-known false; bound read sees it in the mempool,
 `confirm-funding` refuses until a block lands). SATEUR funding
@@ -5074,7 +5074,7 @@ c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
 SATEUR at grid step 100 (par, grid price 42,139.01) paying
 user 119,984 / HP 119,782 sats net (CET txid
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0);
-both CETs broadcast via blockstream.info (already-known
+both CETs broadcast via explorer A (already-known
 false), seen in the mempool on the bound corroborated read,
 and then confirmed in Signet block 335268: `confirm-cet`
 marked both vaults `cet-confirmed` (2 confirmations at the
@@ -5518,7 +5518,7 @@ price print answered under the named endpoint or venue, and a
 5 MiB body buffered whole before any content gate ran (both
 reproduced). Live bodies measured that day are tiny — 272 bytes
 for an address payload from both Signet endpoints, 57,176 bytes
-for the largest oracle feed (Kraken 1-minute OHLC), 6 bytes for a
+for the largest oracle feed (venue C 1-minute OHLC), 6 bytes for a
 tip height — and no venue or endpoint redirects. Redirects now
 refuse, the final URL must be the URL asked, and bodies are
 chunk-read under caps (64 KiB chain view, 1 MiB oracle, 64 bytes
@@ -5772,7 +5772,7 @@ records it on the bound corroborated read, storing the UTXO
 spec `roll-setup` then consumes by default (25 WP5 tests).
 Live: the SATEUR 500-sat top-up was built from the HP change
 of the EUR funding tx (9,632 sats), signed by the sfd-hp
-wallet, recorded and broadcast via blockstream.info (txid
+wallet, recorded and broadcast via explorer A (txid
 1096648d46e2bd131da24b3f6f04cd01a4395a18afc0725321704f2900e6b7e2,
 fee 200 sats, change 8,932 sats back to the HP wallet;
 corroborated in the mempool; `confirm-topup` recorded it
@@ -6431,10 +6431,10 @@ WP5/WP6 on chain plus a second operator repeating them.
   `prototype/amm.py`), while WP6 on-chain rolls wait for the
   2026-12-22 maturity. One pool per pair, integer cents only,
   oracle rate an exact rational (quote cents per base cent).
-  The CL sub-pool -- one Uniswap-v3-style position over
+  The CL sub-pool -- one a concentrated-liquidity AMM design-v3-style position over
   [centre / (1 + r), centre * (1 + r)] -- fills first, up to
   the range edge and no further (the hard stop against toxic
-  flow); the remainder routes to the Curve-style stableswap
+  flow); the remainder routes to the stableswap-style stableswap
   sub-pool (price-scaled balances, Decimal Newton, as in
   simulate.py). A swap is quoted whole first and is atomic:
   if the combined pools cannot fill it or the net output is
@@ -6450,7 +6450,7 @@ WP5/WP6 on chain plus a second operator repeating them.
   reserves to the new centre preserving pool value at the
   new rate, rounding dust floored into the quote fee balance
   so value is never created; the real withdraw/redeposit
-  fees-exceed-cost guard (Curve CryptoSwap precedent) is not
+  fees-exceed-cost guard (a crypto-swap precedent) is not
   decided and none is invented. Cross-check against
   section 4.5, replicating the shoot-out pool per sub-pool:
   CL slippage 0.111 bp at 10,000 EUR and 1.080 bp at
@@ -6518,9 +6518,9 @@ listed in §2 — and the faucet, which needs a browser, not a decision.
 
 | Risk | Likelihood | Mitigation |
 |---|---|---|
-| Faucet drought / per-request caps (25 requests per wallet at 10k sats) | Medium | Accumulate over days; Babylon alternative (3 requests per wallet); fallback scale US$ 10 / €10 (4 requests per wallet); never use mainnet funds or anyone else's coins |
+| Faucet drought / per-request caps (25 requests per wallet at 10k sats) | Medium | Accumulate over days; a staking-protocol candidate alternative (3 requests per wallet); fallback scale US$ 10 / €10 (4 requests per wallet); never use mainnet funds or anyone else's coins |
 | Local node never syncs (P2P egress blocked) | Certain on this VM | Public API for chain view + broadcast; node kept as wallet/signer; if egress policy changes, re-test sync before relying on it |
-| Public API flakiness (mempool.space timed out twice in one morning) | Medium | Two endpoints, both probed by the env check; never depend on one; record which endpoint verified each tx |
+| Public API flakiness (explorer B timed out twice in one morning) | Medium | Two endpoints, both probed by the env check; never depend on one; record which endpoint verified each tx |
 | Single-oracle trust (one key attests both legs) | High by design (prototype) | Stated as prototype-only everywhere; 5-of-7 FROST in Phase 2; divergence beyond 0.5% halts settlement |
 | DLC library stale or wrong (`rust-dlc` unproven for SFD) | Medium | WP2 evaluates against §3.3 vectors first; go/no-go recorded before building on it |
 | Manual-roll operator error (wrong P1, wrong top-up) | Medium | CLI computes the top-up and shows it before signing; ledger records every input; WP6 verifies the exact amount |

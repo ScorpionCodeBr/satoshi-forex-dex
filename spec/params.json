@@ -8,8 +8,8 @@
   },
   "rollup": {
     "target": {
-      "value": "Citrea",
-      "unit": "name",
+      "value": "the decided rollup target (DECISIONS.md section 1; company names kept out by convention)",
+      "unit": "reference",
       "source": "DECISIONS.md §1",
       "note": "Phase 2 target; rollup-agnostic interface kept; forced exit to L1 within 7 days must be demonstrated on testnet before deployment with value"
     },

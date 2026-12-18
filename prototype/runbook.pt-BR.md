@@ -32,14 +32,14 @@ Verifica ferramentas (`bitcoind`/`bitcoin-cli`/`cargo`/`rustc`), o
 portão de financiamento (ambas as carteiras >= 241,111 sats confirmados via API
 pública; mempool nunca conta), a reprodução do ledger e a presença da chave do oráculo
 (modo 0600, segredo nunca lido). A corroboração é um quórum de dois de três
-entre blockstream.info, mempool.space e rbitcoin.space
+entre explorer A, explorer B e explorer C
 (2026-12-15): quaisquer dois respondendo validamente e concordando passam; uma resposta
 solitária ou qualquer discordância, não. Toda leitura carrega um
 User-Agent explícito (`sfd-prototype/0.1 (Signet chain view)`):
-rbitcoin.space responde HTTP 403 ao agente padrão Python-urllib do urllib
+explorer C responde HTTP 403 ao agente padrão Python-urllib do urllib
 e 200 a um cliente identificado
 (2026-12-15). Um endpoint cujas rotas de vinculação (`/tx/*`) falham
-no transporte ainda corrobora por concordância -- rbitcoin.space
+no transporte ainda corrobora por concordância -- explorer C
 serve address/utxo/tip/block-height, mas suas rotas `/tx/*`
 travam (2026-12-15) -- desde que pelo menos um membro do quórum tenha
 concluído as leituras de vinculação (`bound_sources`); concordância sem
@@ -47,9 +47,9 @@ nenhuma visão vinculada nunca é lida como pronta, e o detalhe de financiamento
 cada entrada de `endpoint_errors`. Em 2026-12-15, ambas as carteiras
 detêm exatamente 241,111 sats confirmados cada uma (distribuição do faucet
 confirmada no bloco 335210 da Signet) e o preflight completo sai com
-0 (`ready_for_wp5: true`, ponta 335238: blockstream.info vinculado,
-rbitcoin.space concordando, mempool.space esgotou o tempo). Observe que a
-execução leva ~200 s enquanto mempool.space e as rotas de vinculação do rbitcoin.space
+0 (`ready_for_wp5: true`, ponta 335238: explorer A vinculado,
+explorer C concordando, explorer B esgotou o tempo). Observe que a
+execução leva ~200 s enquanto explorer B e as rotas de vinculação do explorer C
 esgotam o tempo ao longo das suas tentativas. Todo o resto
 está verde.
 
@@ -207,7 +207,7 @@ As moedas chegaram (§2) e a visão corroborada da cadeia está verde
 2026-12-15: tx de financiamento do SATUSD
 4963b6b7c41a12720a47a72681c4b1ed304d0f9ef69234b5d69382389b0ffe47
 verificada (P0 44,609.87, emissão de US$ 49.56, 111,096 sats/lado),
-transmitida em 2026-12-15 07:35 -03 via blockstream.info
+transmitida em 2026-12-15 07:35 -03 via explorer A
 (registrada no estado, already-known false) e confirmada no
 bloco 335263 da Signet (`confirm-funding`, três fontes
 concordando). Nunca
@@ -221,7 +221,7 @@ antes de construir, e `wp5.py discard` recupera uma
 configuração nunca transmitida): P0 BTC/EUR 42,139.01, emissão de EUR 50.56,
 119,983 sats/lado, txid de financiamento
 03b08ea2a308f274cc2399af3899ef0630d522b1b4bfb5a35248f7d685840776
-transmitido via blockstream.info e confirmado no bloco 335267 da Signet
+transmitido via explorer A e confirmado no bloco 335267 da Signet
 (`confirm-funding --currency EUR`, três fontes
 concordando). Ambos os vaults foram então liquidados em uma rodada do oráculo
 (2026-12-15T113553Z: TWAP BTC/USD 45,323.66, EUR/USD
@@ -232,7 +232,7 @@ c602dfe443987e5420fe57a483e66d32b3f5c81044c307b2483a7db593d4041c),
 SATEUR no passo 100 pagando usuário 119,984 / HP 119,782 sats líquidos
 (CET
 54fe9e8e7acd29f08cc3451fca79ba792cff8b9903751fccc37ce009cdf848b0),
-ambos transmitidos via blockstream.info, vistos na mempool na
+ambos transmitidos via explorer A, vistos na mempool na
 leitura corroborada vinculada, e confirmados no bloco 335268 da Signet
 (`confirm-cet` em cada um, 2 confirmações, três fontes
 concordando; ambos os vaults `cet-confirmed`). A ida e volta do WP5
@@ -499,7 +499,7 @@ manual é a fatia C6 de `V1_RULER.md` e não é reivindicada aqui.
   um ensaio, não um feed vivo nem uma paridade.
 - Decidido desde que este runbook foi rascunhado (DECISIONS.md §§1–36 nesta
   edição; o arquivo em si é a autoridade, não esta lista;
-  `spec/params.json`): alvo de rollup Citrea (§1), BULL2 por moeda e classe,
+  `spec/params.json`): o alvo de rollup decidido (DECISIONS.md seção 1; nomes fora por convenção), BULL2 por moeda e classe,
   negociabilidade controlada pelo pool omnibus (§2 conforme alterado pelo §21), atraso do oráculo (§3), taxa de rolagem do protocolo de 1 bp com
   divisão de 50% seguro / 50% keeper (§5), pausa de swap do disjuntor (§10),
   cadência de recentragem/pagamento do keeper (§§11, 14–15), regras de

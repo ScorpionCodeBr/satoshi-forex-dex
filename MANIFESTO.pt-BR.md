@@ -124,10 +124,10 @@ Três fatos convergiram:
   2025), as moedas de mercados emergentes bateram um recorde de 29% —
   e os spreads de varejo e o fechamento de fim de semana não melhoraram
   em nada.
-- **As alternativas são permissionadas.** A StableFX da Circle (2026)
+- **As alternativas são permissionadas.** A plataforma de câmbio de um emissor de stablecoin fiat (2026)
   coloca o câmbio on-chain, mas para instituições aprovadas, numa chain
   de empresa, com stablecoins de reserva fiat que um emissor pode
-  congelar. A Synthetix provou que o câmbio on-chain funciona, mas com
+  congelar. Um protocolo de ativos sintéticos provou que o câmbio on-chain funciona, mas com
   colateral cripto volátil e pool de dívida. Nenhuma é lastreada em
   bitcoin, sem permissão e com autocustódia ao mesmo tempo. Essa lacuna
   é o projeto.
