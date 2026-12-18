@@ -123,10 +123,16 @@ unsigned for the party's own wallet.
 - **Post-v1.0 by nature:** independent operators, a live
   network and public board, peer discovery, spam/DoS defences,
   real price sources and clock synchronisation, snapshot
-  rollback anchoring (`operator_state.py`'s stated limit). Six
-  colluding operators can still reveal privately: the honest
-  path is board-first and no private channel exists here, which
-  bounds procedure, not the trust model. The closed envelope
+  rollback anchoring (`operator_state.py`'s stated limit).
+  Private reveal takes **one signer, not six** (corrected
+  2026-12-18, final adversarial M4; this record said six):
+  shares go pairwise to every signer, so once the six shares
+  exist any single signer can aggregate privately and broadcast
+  before the board -- fixed outputs, the outcome the threshold
+  signed, a timing/CPFP head start of seconds. Six colluding
+  operators are the larger power, attesting an outcome no price
+  named. The honest path is board-first and no private channel
+  exists here, which bounds procedure, not either fact. The closed envelope
   kind set in `transport.py` is mapped by contract inside this
   session (documented in the module); a named kind there is the
   integrator's call.
@@ -139,3 +145,13 @@ keeper polls, watches and bumps. What remains inside "us and
 code" is named above: DKG batches over these processes, a
 fallback proposer, and the fund setup protocol at its stated
 price. This document closes no gate by adjective.
+
+> **Superseded in part, 2026-12-18:** the final adversarial found
+> this transport's board squattable by one rogue operator, one
+> malformed entry fatal to every read, no clock ceiling, poison
+> proposals standing until restart and restart amnesia for
+> evidence (H1/M4). The fixes -- pinned announcements verified at
+> publish and at read, author/payload-bound slots, per-entry
+> quarantine, event deadlines, persisted candidates/inbox/
+> equivocation -- are in `docs/early-transport-h1-m4-fixes-2026-12-18.md`.
+> Where this record and that one differ, that one governs.

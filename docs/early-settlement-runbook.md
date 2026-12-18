@@ -43,9 +43,14 @@ procedure is the only thing bounding it today:
    published to the authenticated public board
    (`prototype/oracle/bulletin_board.py` shape) **before** it is
    sent to any party, keeper or driver, and never to one party
-   alone. Six operators handing a reveal privately to one side
-   is the collusion case; an operator asked for a private reveal
-   refuses and posts the request's existence to the board.
+   alone. Private reveal needs only **one signer** once the six
+   shares are released pairwise (corrected 2026-12-18, final
+   adversarial M4 -- this runbook said six): that signer can
+   aggregate and broadcast before the board, fixed outputs and
+   the signed outcome, a head start of seconds. Six colluding
+   operators attesting an outcome no price named is the larger,
+   separate case. An operator asked for a private reveal refuses
+   and posts the request's existence to the board.
 2. Shares travel operator-to-operator over the authenticated
    transport; only the aggregated, verified reveal reaches the
    board. A share is never published: below-threshold shares are
