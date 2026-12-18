@@ -1367,7 +1367,7 @@ pub fn sign_cet_tx_adaptor_point(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn sign_cet_tx_adaptor_point_with_locktime(
+pub(crate) fn sign_cet_tx_adaptor_point_with_locktime(
     user_sk: &SecretKey,
     hp_sk: &SecretKey,
     adaptor_point_bytes: &[u8; 33],
