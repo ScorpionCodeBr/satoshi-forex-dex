@@ -1,7 +1,8 @@
-# Offline tests for prototype/funding_curve.py: the candidate kinked
-# HP funding curve (audit 2026-12-17 P0-2/M1) and divergence fee
-# (G1/M8). Proposal code only: disabled by default, live economics in
-# insurance.py/engine.py untouched.
+# Offline tests for prototype/funding_curve.py: the decided kinked
+# HP funding curve (audit 2026-12-17 P0-2/M1, DECISIONS.md 21-22,
+# wired in section 34) and divergence fee (G1/M8). Parameter
+# consistency across params.json, this module, insurance.py and
+# the documents is test_funding_parameters_ssot.py.
 
 import sys
 import unittest
@@ -13,8 +14,12 @@ import funding_curve as fc  # noqa: E402
 
 
 class TestKinkedFundingRate(unittest.TestCase):
-    def test_disabled_by_default(self):
-        self.assertFalse(fc.ENABLED_BY_DEFAULT)
+    def test_wired_no_vestigial_flag_or_duplicated_band(self):
+        # The curve is wired (economics_wiring.py); a flag
+        # nothing read and a second copy of the old band were
+        # removed rather than left to disagree again.
+        self.assertFalse(hasattr(fc, "ENABLED_BY_DEFAULT"))
+        self.assertFalse(hasattr(fc, "LIVE_STABILITY_MAX_BPS"))
 
     def test_audit_m1_knots_exact(self):
         self.assertEqual(fc.kinked_funding_rate_bps(0), 300)

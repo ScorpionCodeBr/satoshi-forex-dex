@@ -84,7 +84,8 @@
 # never burned by an attempt this layer cannot apply: wrong
 # vault state/currency, amount not equal to the input vault's
 # mint size, insufficient supply, unreadable round prices,
-# settlement price outside the CET range, zero output
+# settlement price below the CET floor (tail 301, below),
+# zero output
 # collateral, proceeds that cannot fund the output vault, the
 # same round presented for both legs, or a net below the
 # caller's minimum on every route all refuse with nothing
@@ -105,6 +106,44 @@
 # rounds can execute once the breaker clears, freshness
 # permitting. The AMM route delegates to the pool's own
 # atomic swap.
+#
+# Quote version 2: the tails, explicit (C8 remainder 5;
+# record in docs/router-tail-quote-v2-and-funding-parameters-
+# 2026-12-17.md). Version 1 quoted the grid only and refused
+# every out-of-band redeem price as "no CET exists" -- false
+# since DECISIONS.md section 37 announced tails 301/302, and
+# journal-pinned, because an AMM entry records the backstop
+# refusal it beat and replay re-quotes it. Version 2 admits
+# tail 302 (attested price strictly above the step-300 price)
+# at exactly the cap split the engine redeems, and names it:
+# the quote and every journal entry carry quote_version, the
+# CET step, the outcome kind ("grid" or "tail_above_cap_302")
+# and the boundary price, beside the attested redeem price --
+# cet_price_cents on a tail is the BOUNDARY, never a price the
+# oracle attested, and no caller input names a step, a price
+# or a version (the version is this code's, downgrading to
+# version 1 is replay-only). The risk, stated: proceeds stop
+# moving at the cap, so above it the user gains past face in
+# input-currency value and the HP's gain is capped (section
+# 37: 125% of face at +150%); the router prices no compensation
+# for that -- an HP prices it in funding, and the leftover is
+# still valued at the MINT round, not the redeem round. There
+# is nothing to grind or bribe at the boundary: step 300 and
+# tail 302 are the same split and the same 10 bp fee sat for
+# sat, so pushing an attested cent across the cap, or shopping
+# signed rounds for a higher above-cap price, changes the
+# proceeds by exactly 0 sats; both rounds still preview
+# booking (signature, tier, freshness), book once, and must be
+# distinct. Tail 301 is NOT a router redeem, coherently with
+# the engine: below the floor the exit is gap_settle (whole
+# vault, no redeem fee, the insurance obligation derived
+# there), so version 2 refuses 301 by name before booking
+# instead of redeeming around the obligation or charging the
+# waived fee; settle the gap, then reopen on fresh terms. A
+# pre-v2 entry (no quote_version) replays under version 1
+# exactly, its out-of-band refusal byte for byte; a stored
+# version that is not 2, or v2 fields that do not recompute,
+# fail closed.
 #
 # The journal is self-contained evidence like engine.py's:
 # each applied swap records the direction, amount, minimum,
@@ -214,6 +253,13 @@ import engine  # noqa: E402
 import lifecycle  # noqa: E402
 
 ROUTER_VERSION = 1
+# The QUOTE version is separate from the state version: the
+# state shape did not change, journal entries gained the v2
+# fields below, and a pre-v2 entry is version 1 by absence.
+QUOTE_VERSION = 2
+QUOTE_VERSION_LEGACY = 1
+OUTCOME_GRID = "grid"
+OUTCOME_TAIL_ABOVE_CAP = "tail_above_cap_302"
 ROUTER_KIND = "sfd_router"
 GENESIS_PREV_HASH = "0" * 64
 _ENTRY_DOMAIN = b"sfd-router-v1\n"
@@ -260,6 +306,15 @@ _FIELDS = {"amm_swap": (_AMM_FIELDS, _AMM_FIELDS | _HOOK_FIELDS,
                              | {"breaker_active"})}
 _FIELDS["amm_swap"] += tuple(f | {"stress_fired"} for f in _FIELDS["amm_swap"][2:])
 _FIELDS["backstop_swap"] += tuple(f | {"stress_fired"} for f in _FIELDS["backstop_swap"][2:])
+# Quote v2 (header): only the current, stress_fired-carrying
+# shapes may carry the version and the explicit backstop
+# outcome; no older shape is silently upgraded.
+_V2_FIELDS = {"quote_version", "backstop_cet_step",
+              "backstop_outcome",
+              "backstop_boundary_price_cents"}
+for _kind in _FIELDS:
+    _FIELDS[_kind] += tuple(f | _V2_FIELDS
+                            for f in _FIELDS[_kind][-2:])
 
 
 class RouterError(Exception):
@@ -318,6 +373,14 @@ class BackstopQuote:
     leftover_sats: int
     net_out_cents: int
     stability: StabilityQuote | None = None
+    # Quote v2, explicit (header): which quote rules priced
+    # this, grid or tail 302, and on a tail the cap boundary
+    # the attested redeem_price_cents crossed (cet_price_cents
+    # is that boundary, never an attested price). A version-1
+    # replay quote is always grid with no boundary.
+    quote_version: int = QUOTE_VERSION
+    outcome_kind: str = OUTCOME_GRID
+    boundary_price_cents: int | None = None
 
     @property
     def leftover_value_cents(self):
@@ -508,7 +571,16 @@ class Router:
                rate_bps=None, breaker_active=False,
                stress_fired=False, validate_rounds=True,
                legacy_objective=False,
+               quote_version=QUOTE_VERSION,
                stability_payable_override=_NO_OVERRIDE):
+        # Replay-only knob: quote()/swap() never expose it, so
+        # no caller can downgrade a live quote to version 1.
+        if not _is_int(quote_version) \
+                or quote_version not in (QUOTE_VERSION_LEGACY,
+                                         QUOTE_VERSION):
+            raise RouterError(
+                f"quote_version {quote_version!r} is not a "
+                "known quote version; refusing fail closed")
         input_currency, output_currency = self._currencies(direction)
         if not _is_int(amount_in_cents) or amount_in_cents <= 0:
             raise RouterError(
@@ -556,7 +628,8 @@ class Router:
                 mint_round, payable_fn=payable_fn, now=now,
                 rate_bps=rate_bps, stress_fired=stress_fired,
                 breaker_active=breaker_active,
-                validate_rounds=validate_rounds)
+                validate_rounds=validate_rounds,
+                quote_version=quote_version)
         chosen, net = self._choose(
             amm_quote.net_out_cents if amm_quote else None,
             backstop.net_out_cents if backstop else None,
@@ -598,7 +671,8 @@ class Router:
                         *, payable_fn=None, now=None,
                         rate_bps=None, stress_fired=False,
                         breaker_active=False,
-                        validate_rounds=True):
+                        validate_rounds=True,
+                        quote_version=QUOTE_VERSION):
         """(BackstopQuote, None, stability) or (None, refusal,
         stability-or-None). Every refusal here is a
         pre-check: nothing is booked, so no round is burned
@@ -696,15 +770,46 @@ class Router:
         cet = lifecycle.cet_for_price(
             in_state["p0_cents"], in_state["mint_cents"],
             in_state["total_sats"], redeem_price, cls)
-        if cet is None:
+        boundary = None
+        if cet is None and quote_version == QUOTE_VERSION_LEGACY:
+            # Byte for byte the version-1 refusal a pre-v2
+            # journal recorded; replay must recompute it.
             return refuse(
                 f"redeem price {redeem_price} cents is outside "
                 f"the input vault's CET range "
                 f"{lifecycle.cet_range_label(cls)} "
                 f"of P0 {in_state['p0_cents']}; no CET exists "
                 "for this round")
-        redeem_fee = lifecycle.fee_sats(cet["user_sats"],
-                                        lifecycle.REDEEM_FEE_BPS)
+        if cet is None:
+            cap = lifecycle.cet_cap_price_cents(
+                in_state["p0_cents"], cls)
+            if redeem_price <= cap:
+                # Strictly below the floor (the grid refused
+                # and the price is not above the cap): tail
+                # 301, which is gap_settle's exit, never a
+                # router redeem (header).
+                floor = lifecycle.cet_floor_price_cents(
+                    in_state["p0_cents"], cls)
+                return refuse(
+                    f"redeem price {redeem_price} cents is "
+                    f"strictly below the input vault's CET "
+                    f"floor {floor} cents of P0 "
+                    f"{in_state['p0_cents']} (tail outcome 301); "
+                    "the router does not redeem 301 -- "
+                    "gap_settle is that exit (whole vault, no "
+                    "redeem fee, the insurance obligation "
+                    "derived there), then reopen on fresh "
+                    "terms; refusing before booking so no "
+                    "round is burned")
+            boundary = cap
+            cet = lifecycle.cet_payout(
+                in_state["p0_cents"], in_state["mint_cents"],
+                in_state["total_sats"],
+                lifecycle.TAIL_ABOVE_CAP_STEP, cls)
+        # One fee rule, one source: grid and 302 pay 10 bp;
+        # 301 never reaches here (refused by name above).
+        _fee_bps, redeem_fee = lifecycle.redeem_fee_for_outcome(
+            cet["step"], cet["user_sats"])
         user_net = cet["user_sats"] - redeem_fee
         collateral = lifecycle.collateral_sats(
             mint_price, out_state["mint_cents"])
@@ -762,7 +867,12 @@ class Router:
             mint_fee_sats=mint_fee,
             leftover_sats=fundable_from - collateral - mint_fee,
             net_out_cents=out_state["mint_cents"],
-            stability=stability), None, stability
+            stability=stability,
+            quote_version=quote_version,
+            outcome_kind=(OUTCOME_TAIL_ABOVE_CAP
+                          if boundary is not None
+                          else OUTCOME_GRID),
+            boundary_price_cents=boundary), None, stability
 
     # -- execution -----------------------------------------------------
 
@@ -834,6 +944,14 @@ class Router:
             "engine_journal_len": engine_len,
             "breaker_active": breaker_active, "now": now,
             "stress_fired": stress_fired,
+            "quote_version": QUOTE_VERSION,
+            "backstop_cet_step": quoted.backstop.cet_step
+            if quoted.backstop else None,
+            "backstop_outcome": quoted.backstop.outcome_kind
+            if quoted.backstop else None,
+            "backstop_boundary_price_cents":
+                quoted.backstop.boundary_price_cents
+                if quoted.backstop else None,
             "net_out_cents": quoted.net_out_cents}
         if self._leg_fn is not None:
             stability = quoted.backstop_stability
@@ -1011,6 +1129,9 @@ class Router:
     @staticmethod
     def _require_backstop_amounts(backstop, redeem_entry, mint_entry):
         expected = {
+            "cet_step": backstop.cet_step,
+            "cet_price_cents": backstop.cet_price_cents,
+            "p1_cents": backstop.redeem_price_cents,
             "burned_cents": backstop.amount_in_cents,
             "user_sats": backstop.redeem_user_sats,
             "hp_sats": backstop.redeem_hp_sats,
@@ -1134,6 +1255,19 @@ class Router:
         probe._leg_fn = None
         probe._journal = []
         hook_mode = "rate_bps" in entry
+        quote_version = entry.get("quote_version",
+                                  QUOTE_VERSION_LEGACY)
+        if not _is_int(quote_version) \
+                or quote_version not in (QUOTE_VERSION_LEGACY,
+                                         QUOTE_VERSION) \
+                or (quote_version == QUOTE_VERSION_LEGACY
+                    and "quote_version" in entry):
+            # Version 1 is absence, never a stored claim: a
+            # journal that names 1 (or anything unknown) is
+            # not one a live router wrote.
+            raise RouterError(
+                "stored quote_version is not the current "
+                "version; refusing fail closed")
         breaker_active = entry.get("breaker_active", False)
         if not isinstance(breaker_active, bool):
             raise RouterError(
@@ -1158,6 +1292,7 @@ class Router:
                 stress_fired=entry.get("stress_fired", False),
                 validate_rounds="stress_fired" in entry,
                 legacy_objective="stress_fired" not in entry,
+                quote_version=quote_version,
                 stability_payable_override=
                 entry["stability_payable_sats"] if hook_mode
                 else _NO_OVERRIDE)
@@ -1177,6 +1312,20 @@ class Router:
                     "stored stability amounts do not recompute "
                     "from the recorded payable and the "
                     "recomputed quote")
+        if quote_version == QUOTE_VERSION and (
+                entry["backstop_cet_step"] != (
+                    quoted.backstop.cet_step
+                    if quoted.backstop else None)
+                or entry["backstop_outcome"] != (
+                    quoted.backstop.outcome_kind
+                    if quoted.backstop else None)
+                or entry["backstop_boundary_price_cents"] != (
+                    quoted.backstop.boundary_price_cents
+                    if quoted.backstop else None)):
+            raise RouterError(
+                "stored quote-v2 backstop outcome does not "
+                "recompute from the recorded rounds: a tail "
+                "was forged, hidden or tampered with")
         expected_kind = "amm_swap" \
             if quoted.chosen_route == ROUTE_AMM else "backstop_swap"
         if quoted.chosen_route is None \
@@ -1280,6 +1429,11 @@ class Router:
                 or entry["burned_cents"] \
                 != redeem_entry["burned_cents"] \
                 or entry["burned_cents"] != backstop.amount_in_cents \
+                or redeem_entry["cet_step"] != backstop.cet_step \
+                or redeem_entry["cet_price_cents"] \
+                != backstop.cet_price_cents \
+                or redeem_entry["p1_cents"] \
+                != backstop.redeem_price_cents \
                 or entry["redeem_user_sats"] \
                 != redeem_entry["user_sats"] \
                 or entry["redeem_user_sats"] \

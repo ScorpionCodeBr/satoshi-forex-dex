@@ -3,7 +3,8 @@
 
 Validates, offline and with the standard library only:
 
-1. ``spec/params.json`` (the SSOT index of DECISIONS.md sections 1-20)
+1. ``spec/params.json`` (the SSOT index of DECISIONS.md sections 1-20
+   plus funding, sections 21-22/34)
    parses, and its key values are present, with the same value, in the
    English and Portuguese whitepapers (and, where stated, in
    ARCHITECTURE.md / ROADMAP.md / prototype/runbook.md).
@@ -155,6 +156,16 @@ def main():
     ceiling = val("fees", "protocol_roll_fee_annual_ceiling_bps") / 100
     amm_a = val("amm", "genesis_stableswap_amplification_A")
     cl_bps = val("amm", "genesis_cl_range_half_width_bps")
+    # Funding, reconciled 2026-12-17: the curve is the fee,
+    # [100, 800] bp is the legacy governance accrual bound, and
+    # the needle is built from params so the checker can never
+    # again hold a superseded band in place.
+    fund_base = val("fees", "funding_curve_base_bps_per_year") // 100
+    fund_kink = val("fees", "funding_curve_kink_utilisation_bps") // 100
+    fund_cap = val("fees", "funding_curve_hard_cap_bps_per_year") // 100
+    fund_full = val("fees", "funding_curve_full_utilisation_bps") // 100
+    gov = [val("fees", f"governance_accrual_{k}_bps_per_year")
+           for k in ("min", "max", "default")]
     split = "/".join(str(val("amm", k)) for k in (
         "fee_split_lp_percent", "fee_split_insurance_percent",
         "fee_split_protocol_percent"))
@@ -165,7 +176,13 @@ def main():
         ("roll fee split EN/PT", "50% insurance", "50% fundo de seguro"),
         ("mint/redeem fee", "0.10% each", "0,10% cada"),
         ("amm swap fee", "0.05%", "0,05%"),
-        ("stability band", "1–8% APY, default 3%", "1–8% ao ano, padrão 3%"),
+        ("funding curve",
+         f"{fund_base}% APY to {fund_kink}% utilisation, "
+         f"{fund_cap}% hard cap at {fund_full}%",
+         f"{fund_base}% ao ano até {fund_kink}% de utilização, "
+         f"teto duro de {fund_cap}% a {fund_full}%"),
+        ("governance bound named", f"[{gov[0]}, {gov[1]}] bp",
+         f"[{gov[0]}, {gov[1]}] pb"),
         ("insurance target", "5% of that currency's supply",
          "5% da oferta daquela moeda"),
         ("amm A", f"A = {amm_a}", f"A = {amm_a}"),
@@ -205,6 +222,27 @@ def main():
           sum(val("amm", k) for k in ("fee_split_lp_percent",
               "fee_split_insurance_percent",
               "fee_split_protocol_percent")) == 100)
+    check("params funding curve is 300/8000/1200/10000",
+          (fund_base, fund_kink, fund_cap, fund_full)
+          == (3, 80, 12, 100))
+    check("params governance bound is [100, 800] default 300",
+          gov == [100, 800, 300], f"got {gov}")
+    check("params old stability band only under superseded",
+          "stability_min_bps_per_year" not in params["fees"]
+          and params["superseded"]["stability_fee_band"]
+          ["max_bps_per_year"] == 800)
+    for label, text, stale in [
+            ("WHITEPAPER.md", wp, "1–8% APY, default 3%"),
+            ("WHITEPAPER.pt-BR.md", wp_pt, "1–8% ao ano, padrão 3%"),
+            ("RISKS.md", read(root, "RISKS.md"),
+             "rises to 8% APY automatically"),
+            ("RISKS.pt-BR.md", read(root, "RISKS.pt-BR.md"),
+             "sobe a 8% ao ano automaticamente")]:
+        check(f"superseded funding band absent in {label}",
+              stale not in text)
+    check("RISKS R4 names the 12% hard cap",
+          "12% APY hard cap" in read(root, "RISKS.md")
+          and "teto duro de 12%" in read(root, "RISKS.pt-BR.md"))
     check("params bond recorded undecided, not invented",
           val("bond", "keeper_bond") is None)
 

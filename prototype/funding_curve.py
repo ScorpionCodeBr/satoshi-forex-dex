@@ -2,30 +2,31 @@
 # 2026-12-17, P0-2 / M1) and divergence-based anti-TWAP-arbitrage
 # mint/redeem fee (audit G1 / M8).
 #
-# STATUS: decided parameters (DECISIONS.md 21-22), NOT yet wired
-# into the motor. ENABLED_BY_DEFAULT is False and nothing in
-# insurance.py / engine.py imports this module: the live economics
-# remain the decided stability fee of 1-8% APY (default 3%, split
-# floor-20% insurance fund / remainder hedge provider) and the flat
-# 0.10% mint/redeem fees (WHITEPAPER.md sections 7-8, DECISIONS.md
-# sections 2 and 5). Adopting either curve is a council/integrator
-# decision recorded in DECISIONS.md, not a side effect of this file.
-# Evidence: scripts/abm_stress_sim.py (TASK-16) and
-# docs/council-2026-12-17-audit-economics.md.
+# STATUS: decided (DECISIONS.md 21-22) and WIRED (section 34):
+# economics_wiring.py accrues funding at this curve on bonded
+# registry utilisation, in the insurance journal's own
+# funding_accrual shape. The vestigial ENABLED_BY_DEFAULT flag
+# and the duplicated "live" band constants were removed
+# 2026-12-17 (nothing read the flag, and a second copy of a
+# parameter is how three places came to disagree; record in
+# docs/router-tail-quote-v2-and-funding-parameters-2026-12-17.md).
+# One quantity each, exactly: this curve is the fee in the wired
+# motor (300 bp to 80% utilisation, 1,200 bp hard cap at 100%,
+# mint pausing past it; no 1% floor, 3% is the base knot); the
+# [100, 800] bp explicit governance rate in insurance.py is the
+# legacy accrual path and its replay forgery bound, never
+# widened, zero-elapsed after a funding accrual in the wired
+# motor and still charged, named as such, by the standalone
+# composed keeper, which has no bonded registry. spec/params.json
+# indexes both; tests pin params, this module and insurance.py
+# to each other. Evidence: scripts/abm_stress_sim.py (TASK-16)
+# and docs/council-2026-12-17-audit-economics.md.
 #
 # Both functions are pure, integer-bps in / integer-bps out, and
 # piecewise linear between declared knots, so a rollup implementation
 # can reproduce them exactly with no floating point.
 
-ENABLED_BY_DEFAULT = False
-
-# Decided live parameters, restated for comparison only (the source of
-# truth stays insurance.py: STABILITY_MIN_BPS / MAX / DEFAULT and
-# STABILITY_FUND_PERCENT).
-LIVE_STABILITY_MIN_BPS = 100    # 1% APY
-LIVE_STABILITY_MAX_BPS = 800    # 8% APY
-LIVE_STABILITY_DEFAULT_BPS = 300  # 3% APY
-LIVE_FUND_PERCENT = 20          # floor 20% of stability to the fund
+FUND_PERCENT = 20               # floor 20% of funding to the fund
 
 # Audit M1 as proposed: 3% base up to 80% HP-liquidity utilisation,
 # 30% at 95%, 50% at 100%. Knots are (utilisation_bps, rate_bps).
@@ -81,7 +82,7 @@ def kinked_funding_rate_bps(utilisation_bps, knots=None):
     raise AssertionError("unreachable: knots cover [0, last]")
 
 
-def funding_split_bps(rate_bps, fund_percent=LIVE_FUND_PERCENT):
+def funding_split_bps(rate_bps, fund_percent=FUND_PERCENT):
     """Split a funding rate into (hp_bps, fund_bps) with the decided
     floor-percent-to-fund discipline: fund gets
     floor(rate * fund_percent / 100), HP keeps the remainder, so

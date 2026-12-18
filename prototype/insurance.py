@@ -22,12 +22,23 @@
 #   stability fee. If a currency's fund is exhausted, the
 #   shortfall is a pro-rata haircut for that currency's
 #   holders only (draw() below).
-# - The stability fee to the hedge provider is 1-8% APY,
-#   default 3%, "algorithmic by HP liquidity". The algorithm
-#   is not specified anywhere, so none is invented here:
-#   rate_bps is a caller/governance input validated to
-#   [100, 800] with default 300 and recorded per accrual;
-#   no HP-liquidity metric is modelled. Of the stability
+# - Two accrual quantities, never one (reconciled 2026-12-17;
+#   DECISIONS.md 21-22/34). FUNDING is the capped kinked curve
+#   in funding_curve.py (300 bp to 80% bonded-HP utilisation,
+#   1,200 bp hard cap at 100%, mint pausing past it), accrued
+#   in this journal's funding_accrual shape by
+#   economics_wiring.py on registry utilisation; the old 1-8%
+#   stability band is superseded as a fee, and there is no 1%
+#   floor under the curve. The GOVERNANCE rate below is the
+#   legacy path this keeper was built with: rate_bps is an
+#   explicit caller/governance input validated to [100, 800]
+#   with default 300 and recorded per accrual, and 800 is a
+#   replay forgery bound deliberately never widened to 1,200.
+#   In the wired motor the legacy accrual after a funding
+#   accrual is zero-elapsed and charges nothing; the standalone
+#   composed keeper, which has no bonded registry, still
+#   charges the explicit governance rate, which is not
+#   utilisation funding and must not be quoted as it. Of the
 #   fee actually paid at redeem, floor 20% goes to that
 #   currency's fund and the remainder accrues per currency
 #   as hp_claimable_sats, attributed to the hedge provider
@@ -647,9 +658,11 @@ FUND_TARGET_BPS = 500            # 5% of that currency's supply
 IN_KIND_COUNTED_PERCENT = 0
 FEE_FUND_PERCENT = 50            # 50% of mint/redeem fees
 STABILITY_FUND_PERCENT = 20      # 20% of the stability fee
-STABILITY_MIN_BPS = 100          # 1% APY
-STABILITY_MAX_BPS = 800          # 8% APY
-STABILITY_DEFAULT_BPS = 300      # 3% APY default
+# The legacy GOVERNANCE accrual bound (header), not the funding
+# curve in funding_curve.py; names kept for journal compatibility.
+STABILITY_MIN_BPS = 100          # governance floor, 1% APY
+STABILITY_MAX_BPS = 800          # governance forgery bound, 8% APY
+STABILITY_DEFAULT_BPS = 300      # governance default, 3% APY
 # DECISIONS.md section 5 (protocol roll fee).
 ROLL_FEE_BPS = 1                 # 0.01% of successor collateral
 ROLL_FEE_FUND_PERCENT = 50       # remainder: executing keeper
@@ -2913,10 +2926,11 @@ class InsuranceKeeper:
             raise InsuranceError(
                 f"rate_bps {rate_bps!r} is outside the section "
                 f"7/8 range [{STABILITY_MIN_BPS}, "
-                f"{STABILITY_MAX_BPS}] (1-8% APY, default "
-                f"{STABILITY_DEFAULT_BPS}); the algorithmic "
-                "rate is unspecified, so the rate is a "
-                "validated governance input, never invented")
+                f"{STABILITY_MAX_BPS}] (the legacy governance "
+                f"accrual bound, default "
+                f"{STABILITY_DEFAULT_BPS}; not the funding "
+                "curve, whose 1,200 bp cap lives in "
+                "funding_curve.py and never widens this bound)")
 
     @staticmethod
     def _require_keeper_id(keeper_id):

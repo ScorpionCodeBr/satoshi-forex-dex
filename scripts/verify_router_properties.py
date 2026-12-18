@@ -85,7 +85,9 @@ from bip340 import pubkey_from_secret  # noqa: E402
 
 # Specification literals, by hand from the whitepaper and the
 # router header: 0.10% mint and redeem fees (section 4.1),
-# CET range [0.5x, 2.0x] of P0 on 301 steps, 1e8 sats per BTC.
+# CET grid [0.5x, 2.0x] of P0 on 301 steps plus tail 302
+# above the cap (quote v2; 301 below the floor is gap_settle's
+# exit, refused by name), 1e8 sats per BTC.
 SPEC_FEE_BPS = 10
 SPEC_CET_STEPS = 301
 SPEC_SATS_PER_BTC = 100_000_000
@@ -377,7 +379,13 @@ def quote_call(r, rt, direction, amount, redeem_price, mint_price,
                 and collateral <= exact_collateral < collateral + 1,
                 where)
         r.check("backstop_cet_in_spec_range",
-                0 <= backstop.cet_step < SPEC_CET_STEPS
+                (0 <= backstop.cet_step < SPEC_CET_STEPS
+                 or backstop.cet_step == 302)
+                and backstop.quote_version == 2
+                and (backstop.cet_step == 302)
+                == (backstop.outcome_kind == "tail_above_cap_302")
+                and (backstop.boundary_price_cents is not None)
+                == (backstop.cet_step == 302)
                 and Fraction(p0, 2) - 1 <= backstop.cet_price_cents
                 <= 2 * p0 + 1, where)
         stability = backstop.stability
@@ -418,7 +426,9 @@ def refusal_class(refusal):
             ("not strict JSON", "round_not_json"),
             ("distinct rounds", "same_round"),
             ("no readable positive", "unreadable_price"),
-            ("CET range", "cet_out_of_range"),
+            # Quote v2: the only CET refusal left is tail 301
+            # below the floor, named as gap_settle's exit.
+            ("tail outcome 301", "cet_out_of_range"),
             ("rounds to 0 sats", "zero_collateral"),
             ("cannot fund", "unfundable")):
         if needle in refusal:
@@ -601,10 +611,11 @@ def check_quote_price_grids(r, reduced):
                         f"bps={bps} mint_price={mint_price} "
                         f"refusal={quoted.backstop_refusal}")
                 if kind == "cet_out_of_range":
+                    # V2 refuses only below the floor (301);
+                    # above the cap quotes tail 302.
                     r.check(
                         "quote_cet_refusal_implies_outside_range",
-                        2 * redeem_price < p0 + 2
-                        or redeem_price > 2 * p0,
+                        2 * redeem_price < p0 + 2,
                         f"redeem_price={redeem_price} p0={p0}")
                 r.refuse(f"quote_grid_{kind}")
     r.measure_max("measured_quote_grid_backstop_quoted", quoted_count,
@@ -613,8 +624,8 @@ def check_quote_price_grids(r, reduced):
                   "CET-range or unfundable, counted separately")
 
     # Fine redeem sweep at a fixed mint price: CET step
-    # non-decreasing, user sats non-increasing in redeem
-    # price; refusal only outside [0.5x, 2.0x] of P0.
+    # non-decreasing (302 last), user sats non-increasing in
+    # redeem price; CET refusal only below the floor.
     prev_step, prev_user = -1, None
     step_bps = 50 if reduced else 10
     for bps in range(4_500, 20_501, step_bps):
@@ -637,13 +648,15 @@ def check_quote_price_grids(r, reduced):
                     f"bps={bps}")
         prev_step, prev_user = backstop.cet_step, \
             backstop.redeem_user_sats
-    # Exact CET boundaries: 2.0x P0 quotes (or refuses only as
-    # unfundable), one cent above refuses as out of range;
-    # the rounded 0.5x floor quotes, one cent below refuses.
+    # Exact CET boundaries, quote v2: 2.0x P0 is grid step
+    # 300, one cent above is tail 302 at the SAME split (or
+    # either refuses only as unfundable -- here the mint price
+    # makes both fundable); the rounded 0.5x floor quotes, one
+    # cent below refuses as tail 301.
     floor_price = (p0 + 1) // 2
     for price, in_range in ((floor_price, True),
                             (floor_price - 1, False),
-                            (2 * p0, True), (2 * p0 + 1, False)):
+                            (2 * p0, True), (2 * p0 + 1, True)):
         quoted = quote_call(r, rt, amm.BASE_TO_QUOTE, AMOUNT,
                             price, 10**12)
         kind = refusal_class(quoted.backstop_refusal) \
@@ -651,9 +664,26 @@ def check_quote_price_grids(r, reduced):
         r.check("cet_range_boundary_flip",
                 (kind != "cet_out_of_range") == in_range,
                 f"price={price} p0={p0} kind={kind}")
+    cap_quote = quote_call(r, rt, amm.BASE_TO_QUOTE, AMOUNT,
+                           2 * p0, 10**12).backstop
+    tail_quote = quote_call(r, rt, amm.BASE_TO_QUOTE, AMOUNT,
+                            2 * p0 + 1, 10**12).backstop
+    far_quote = quote_call(r, rt, amm.BASE_TO_QUOTE, AMOUNT,
+                           10 * p0, 10**12).backstop
+    r.check("cet_range_boundary_flip",
+            cap_quote is not None and tail_quote is not None
+            and far_quote is not None
+            and (cap_quote.cet_step, tail_quote.cet_step,
+                 far_quote.cet_step) == (300, 302, 302)
+            and len({(q.redeem_user_sats, q.redeem_hp_sats,
+                      q.redeem_fee_sats, q.redeem_user_net_sats)
+                     for q in (cap_quote, tail_quote,
+                               far_quote)}) == 1,
+            "one cent across the cap, or any higher price, "
+            "changes proceeds by exactly 0 sats")
     r.measure_max("measured_cet_cap_price_cents", 2 * p0,
-                  "redeem price at exactly 2.0x P0 still prices; "
-                  "one cent above refuses")
+                  "redeem price at exactly 2.0x P0 is step 300; "
+                  "one cent above is tail 302, same split")
 
     # Fine mint sweep at P0: collateral non-increasing,
     # leftover non-decreasing, fundability monotone -- the
@@ -989,10 +1019,17 @@ def check_precheck_refusals(r, reduced):
     del missing["btc_usd_twap_cents"]
     expect("unreadable_price", "missing mint price",
            mint_round=missing)
-    expect("cet_out_of_range", "redeem below range",
+    expect("cet_out_of_range", "redeem below range (301)",
            redeem_price=p0 // 4)
-    expect("cet_out_of_range", "redeem above range",
-           redeem_price=3 * p0)
+    # Above the cap is no longer a refusal: tail 302 quotes
+    # (fundable at this mint price) and names its boundary.
+    above = quote_call(r, rt, amm.BASE_TO_QUOTE, AMOUNT,
+                       3 * p0, 10**12)
+    r.check("precheck_refusal_class",
+            above.backstop is not None
+            and above.backstop.cet_step == 302
+            and above.backstop.boundary_price_cents == 2 * p0,
+            f"above-cap quote={above.backstop!r}")
     expect("zero_collateral", "mint price astronomical",
            mint_price=10**18)
     expect("unfundable", "mint price tiny", mint_price=1_000_000)

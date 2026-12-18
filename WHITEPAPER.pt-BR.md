@@ -616,10 +616,19 @@ o BTC do fundo, paga o saque ou impõe o teto não está construído. Tudo nesta
 alguém possa pedir. No livro-razão: fundo por moeda, meta de 5% da oferta daquela
 moeda; teto efetivo `min(nível, max(nível-0, fundo/2,5%))`, de modo que promoção
 sem fundo financiado não destrava nada além do teto de arranque (seção 24); taxa de
-estabilidade de 1–8% ao ano, padrão 3% em `spec/params.json`, substituída em
-direção pela curva de funding com dobra e teto das seções 21–22 (teto duro de 12%,
-a cunhagem pausa em vez de a taxa subir sem limite; o limite de 800 pb de
-falsificação de governança do diário nunca é alargado); taxa de roll de protocolo de
+funding na curva com dobra e teto das seções 21–22, ligada na seção 34 e
+indexada em `spec/params.json`: 3% ao ano até 80% de utilização, teto duro de
+12% a 100%, sobre o nocional, piso de 20% ao fundo / resto ao HP, a cunhagem
+pausando além da utilização cheia em vez de a taxa subir sem limite. A faixa
+velha de estabilidade de 1–8% está substituída como taxa — não há piso de 1%
+sob a curva, 3% é o nó de base dela, não um padrão escolhível — e os mesmos
+números sobrevivem só como outra quantidade: a taxa explícita de governança
+de [100, 800] pb do caminho legado de acúmulo (o keeper composto, que não tem
+registro com caução, ainda cobra essa taxa e não é funding por utilização),
+cujo limite de falsificação de 800 pb no replay nunca é alargado para 1.200;
+no motor ligado esse acúmulo legado tem tempo zero depois de um acúmulo de
+funding, então os dois nunca cobram em dobro (reconciliado em 2026-12-17,
+`docs/router-tail-quote-v2-and-funding-parameters-2026-12-17.pt-BR.md`); taxa de roll de protocolo de
 1 pb (0,01%) do colateral do sucessor, o lado do usuário paga, no máximo uma
 cobrança por 7 dias por linhagem, teto anual de 0,52%, 50% fundo de seguro / 50%
 keeper que executa; repasse de taxa de mineração com teto (seção 32); registro de
@@ -657,13 +666,13 @@ nem custo de capital do HP.
 | Disjuntor | >20% em 1 hora |
 | Taxa de cunhagem / resgate | 0,10% cada (livro-razão) |
 | AMM (modelo) | A = 25, CL de 50 pb de meia-largura, 50% CL / 50% stableswap, taxa de 0,05%, divisão 80/20/0 |
-| Funding | Estabilidade de 1–8% ao ano, padrão 3% (params); dobra com teto, teto duro de 12% (seções 21–22) |
+| Funding | Dobra com teto: 3% ao ano até 80% de utilização, teto duro de 12% a 100%, cunhagem pausa além disso (seções 21–22/34); acúmulo legado de governança [100, 800] pb, outra quantidade |
 | Taxa de roll de protocolo | 1 pb, teto de 0,52%, 50% fundo de seguro / 50% keeper (livro-razão) |
 | Meta do seguro | 5% da oferta daquela moeda (livro-razão, sem portador na L1) |
 | Carência do reembolso | piso de 86.400 s no construtor (DECISIONS.md seção 40) |
 | Tetos de oferta (em fases, por moeda) | US$ 100 mil equiv. → US$ 1 mi → US$ 10 mi, condicionados ao fundo no código, não imutáveis |
 
-`spec/params.json` indexa as seções 1–20; o DECISIONS.md governa depois disso.
+`spec/params.json` indexa as seções 1–20 mais o funding (21–22/34); o DECISIONS.md governa depois disso.
 
 ## 9. Fronteiras de evidência, honestas
 
