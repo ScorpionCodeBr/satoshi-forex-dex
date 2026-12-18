@@ -787,6 +787,14 @@ class EarlyOperator:
         outcome = validate_outcome(self.path, self.announcement,
                                    payload["outcome"])
         signer_ids = self._check_signers(payload["signer_ids"])
+        if sender not in signer_ids:
+            # The honest proposer proposes its own observation
+            # with itself in the set (_maybe_propose); a set the
+            # proposer will not sign is poison, never standing
+            # (final adversarial, 2026-12-18).
+            raise EarlyTransportError(
+                "proposer is not in its own signer set; refusing "
+                "a proposal its author will not sign")
         proposal = {"outcome": outcome, "signer_ids": signer_ids}
         if self._proposal is not None and self._proposal != proposal:
             # Recorded, never obeyed: after a burn this is the
