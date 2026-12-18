@@ -43,15 +43,15 @@ financeira, jurídica ou tributária.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** (`V1_RULER.md`) | **36/37 fatias fechadas = 97,3%, C7 reaberto** (DECISIONS 53 aplicada: a primeira corrida hospedada de push foi inexequível -- defeito de arquivo de workflow, zero jobs, 2026-12-18 -- então o C7 reabriu automaticamente; só fecha de novo com corrida hospedada de push verde, `GATES_C7_C8.pt-BR.md`) | Desenho bilateral, não fungível, de Nível 1, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Parcial conta zero. |
+| **v1.0** (`V1_RULER.md`) | **37/37 fatias fechadas = 100%** (condição da DECISIONS 53 cumprida em 2026-12-18: o primeiro push hospedado foi inexequível e o C7 reabriu em 36/37, depois o push corrigido em `17d4fe4` foi verde em `ci.yml` e `regtest.yml`, job a job em `GATES_C7_C8.pt-BR.md`) | Desenho bilateral, não fungível, de Nível 1, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Parcial conta zero. |
 | **Visão completa, Fases 0–5** (`ROADMAP.md`) | **40,8%** | Tudo o que o roteiro promete, incluindo auditorias independentes, mainnet guardada, anos de operação limpa e as moedas da cauda longa. Pesos e aritmética no `README.md`; entrega parcial conta 0,5. |
 
 A distância entre os números é o ponto: uma régua de laboratório fechada ao
 lado de uma visão muito maior. O conselho de fechamento (DECISIONS 53,
-2026-12-18) fechou o C8 e fechou o C7 condicionado à primeira corrida
-hospedada de push de `ci.yml`/`regtest.yml` ser verde; vermelha ou estourada
-no tempo reabre o C7 em 36/37 automaticamente, e a condição não pode ser
-separada do 100% ao citar. Os restos julgados, e os limites nomeados que
+2026-12-18) fechou o C8 e fechou o C7 condicionado à CI hospedada; o
+primeiro push foi inexequível, o C7 reabriu em 36/37 pelo próprio
+gatilho dessa condição, e o push corrigido em `17d4fe4` foi verde nos
+dois workflows, então a condição foi cumprida, não dispensada. Os restos julgados, e os limites nomeados que
 ficam, estão em `GATES_C7_C8.pt-BR.md`. Fechar a régua do laboratório moveu a
 visão completa em exatamente nada.
 

@@ -101,7 +101,7 @@ can never look like a jump in progress. As recorded in
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** | **36/37 slices closed = 97.3%, C7 reopened** (DECISIONS 53 applied: the first hosted push run was unrunnable -- a workflow-file defect, zero jobs, 2026-12-18 -- so C7 reopened automatically; it closes again only on a green hosted push run, `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** | **37/37 slices closed = 100%** (DECISIONS 53 condition met 2026-12-18: the first hosted push was unrunnable and C7 reopened at 36/37, then the corrected push at `17d4fe4` was green in both `ci.yml` and `regtest.yml`, job by job in `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** | **40.8%** | Everything [ROADMAP.md](ROADMAP.md) promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic are in [README.md](README.md); a partial deliverable counts 0.5. |
 
 Do not inflate either number, and do not quote one without the other.
@@ -112,10 +112,10 @@ The closing council sat on 2026-12-18 (DECISIONS 53). The C8 pass
 had found a reproduced critical defect — no out-of-band settlement
 existed on L1 — and the tails it demanded were built, the final
 adversarial's highs fixed, the hidden clients graded and the complete
-suites run whole; C8 closes, and C7 closes **conditional on the first
-hosted push run of `ci.yml`/`regtest.yml` being green** (red or timed
-out reopens it at 36/37 automatically). Do not quote the 100% without
-its condition, and do not drop the named limits in
+suites run whole; C8 closes, and C7's hosted-CI condition was **met
+on 2026-12-18** (the first push was unrunnable and C7 reopened at
+36/37; the corrected push at `17d4fe4` was green in both workflows).
+Do not drop the named limits in
 [GATES_C7_C8.md](GATES_C7_C8.md). A15 (cohort buckets, emulation), this manual's slice C4
 and the C6 from-zero acceptance closed on 2026-12-17. The WP6 Signet roll
 maturing **2026-12-22** is a **dated observation, not a result**:
@@ -823,10 +823,9 @@ And the mandatory label, whenever v1.0 closes: **100% of the
 design/motor/simulations on the closed ruler, NOT a product —
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the author's new express decision.** A false 100% is
-prohibited. Today the count is 36/37 = 97.3%, C7 reopened because the first
-hosted push run was unrunnable (DECISIONS 53 applied, 2026-12-18;
-it closes again only on a green hosted push run), with the full
-vision at 40.8%.
+prohibited. Today the count is 37/37 = 100%, the hosted-CI condition
+met at `17d4fe4` after C7 reopened at 36/37 on the unrunnable first
+push (DECISIONS 53, 2026-12-18), with the full vision at 40.8%.
 
 ## 11. Reporting a defect, or contributing
 

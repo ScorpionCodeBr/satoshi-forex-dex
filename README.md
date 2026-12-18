@@ -54,7 +54,7 @@ point: a closed laboratory ruler beside a much larger vision.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **36/37 slices closed = 97.3%, C7 reopened** (DECISIONS 53 applied: the first hosted push run was unrunnable -- a workflow-file defect, zero jobs, 2026-12-18 -- so C7 reopened automatically; it closes again only on a green hosted push run, `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
+| **v1.0** ([V1_RULER.md](V1_RULER.md)) | **37/37 slices closed = 100%** (DECISIONS 53 condition met 2026-12-18: the first hosted push was unrunnable and C7 reopened at 36/37, then the corrected push at `17d4fe4` was green in both `ci.yml` and `regtest.yml`, job by job in `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Only a closed slice counts; partial counts zero. |
 | **Full vision, Phases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40.8%** | Everything the roadmap promises, including audits, guarded mainnet, years of clean operation and the long tail. Weights and arithmetic below; a partial deliverable counts 0.5. |
 
 Decided, and therefore not "waiting on the owner" anywhere:
@@ -207,14 +207,15 @@ flowchart LR
   run of `ci.yml`/`regtest.yml` being green** -- and that first push
   (2026-12-18) was unrunnable, a workflow-file defect with zero jobs
   run, so by section 53's own words C7 reopened automatically at
-  36/37; the workflows are corrected, and it closes again only on a
-  green hosted push run. Named limits that remain, none a
+  36/37; the workflows were corrected with no coverage change and
+  the corrected push (`17d4fe4`) was green in both workflows, so C7
+  is closed again and the condition is met, not waived. Named limits that remain, none a
   slice: DKG batches/fallback proposer, the chunked fund-setup
   protocol, the roll transaction's v2 fee output (rollover and
   insurance mutually exclusive in the driver; both motors must not run
   on one vault), the ledger cliff and first-come draw, `tx.rs`, the
-  signed-format name residue (`GATES_C7_C8.md`). **36/37 = 97.3%, C7 reopened
-  until a green hosted push run, beside 40.8%**, design, motor and
+  signed-format name residue (`GATES_C7_C8.md`). **37/37 = 100%, hosted-CI condition met,
+  beside 40.8%**, design, motor and
   simulations, NOT a product.
 
 

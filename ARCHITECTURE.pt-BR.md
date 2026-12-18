@@ -3,12 +3,12 @@
 Inglês: [ARCHITECTURE.md](ARCHITECTURE.md)
 
 Reescrita para o desenho 0.10.0 (2026-12-17), costurada à 0.11.0 no
-conselho de fechamento (2026-12-18, DECISIONS 53). **36/37 fatias da v1.0
-= 97,3%, C7 reaberto, ao lado de 40,8% da visão completa das
-Fases 0–5** (`V1_RULER.pt-BR.md`, `GATES_C7_C8.pt-BR.md`; DECISIONS 53
-aplicada -- a primeira corrida hospedada de push foi inexequível,
-defeito de arquivo de workflow, então o C7 reabriu automaticamente e
-só fecha de novo com corrida hospedada de push verde). Desenho, motor e simulações, **NÃO um
+conselho de fechamento (2026-12-18, DECISIONS 53). **37/37 fatias da v1.0
+= 100%, ao lado de 40,8% da visão completa das Fases 0–5**
+(`V1_RULER.pt-BR.md`, `GATES_C7_C8.pt-BR.md`; condição da DECISIONS 53
+cumprida -- o primeiro push hospedado foi inexequível e o C7 reabriu
+em 36/37, depois o push corrigido em `17d4fe4` foi verde nos dois
+workflows). Desenho, motor e simulações, **NÃO um
 produto** — adoção zero, sem liquidez viva, estabilidade/peg real não
 provados, sem token, sem mainnet, sem auditoria independente. Mainnet só com
 decisão expressa nova do autor. Onde este arquivo e `V1_RULER.md` /

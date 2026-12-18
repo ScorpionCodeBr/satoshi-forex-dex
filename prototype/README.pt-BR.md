@@ -23,10 +23,10 @@ comandos foram rodados de novo para esta edição e quais não foram.
 
 Estado, nas duas réguas sempre reportadas lado a lado (2026-12-18,
 governa [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)):
-**36/37 fatias da v1.0 fechadas = 97,3%, C7 reaberto**
-(DECISIONS 53 aplicada: a primeira corrida hospedada de push foi
-inexequível, defeito de arquivo de workflow com zero jobs; o C7 só
-fecha de novo com corrida hospedada de push verde), ao lado de **40,8% da visão completa das Fases 0–5**. Versão do
+**37/37 fatias da v1.0 fechadas = 100%**
+(condição da DECISIONS 53 cumprida: o primeiro push hospedado foi
+inexequível e o C7 reabriu em 36/37; o push corrigido em `17d4fe4` foi
+verde nos dois workflows), ao lado de **40,8% da visão completa das Fases 0–5**. Versão do
 desenho 0.11.0. Os limites nomeados que ficam estão em
 [`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md), não largados aqui.
 

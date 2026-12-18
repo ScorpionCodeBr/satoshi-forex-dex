@@ -118,11 +118,12 @@ class ReadmeTailReality(unittest.TestCase):
         self.assertIn("exit-only", en)
         self.assertIn("28,614-sat", en)
         self.assertNotIn("transport specified, not built", en)
-        # DECISIONS 53 applied 2026-12-18: first hosted push unrunnable,
-        # so C7 reopened; no surface may keep the conditional 100%.
-        self.assertIn("36/37 = 97.3%", en)
-        self.assertIn("C7 reopened", en)
-        self.assertNotIn("37/37 = 100%", en)
+        # DECISIONS 53, 2026-12-18: first hosted push unrunnable, C7
+        # reopened at 36/37, corrected push green, condition met. The
+        # reopening may not be quietly dropped from the surface.
+        self.assertIn("37/37 = 100%", en)
+        self.assertIn("36/37", en)
+        self.assertIn("condition met", en)
         self.assertIn("40.8%", en)
         self.assertIn("5.501", pt)
         self.assertIn("caudas de coorte\ngastas em regtest, 47/47", pt)
@@ -130,9 +131,9 @@ class ReadmeTailReality(unittest.TestCase):
         self.assertNotIn("fundo ainda não tem portador no L1", pt)
         self.assertIn("coorte segurada fechada", pt)
         self.assertIn("provado impossível", pt)
-        self.assertIn("36/37 = 97,3%", pt)
-        self.assertIn("C7 reaberto", pt)
-        self.assertNotIn("37/37 = 100%", pt)
+        self.assertIn("37/37 = 100%", pt)
+        self.assertIn("36/37", pt)
+        self.assertIn("cumprida", pt)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,12 @@ corrigidos sem mudança de cobertura ou timeout; registro em
 `GATES_C7_C8.pt-BR.md`, última seção. A entrada 0.11.0 abaixo fica como
 escrita no seu dia.
 
+Verde no mesmo dia: o push corrigido `17d4fe4` passou nos dois
+workflows que portam (CI 4/4, regtest 15/15 ensaios do push), então o
+C7 está fechado de novo -- **37/37 = 100%, ao lado de 40,8%, NÃO um
+produto**; a versão fica 0.11.0, 1.0.0 continuando a decisão posterior
+que a seção 53 deixou aberta.
+
 ## 0.11.0 — 2026-12-18
 
 Bump menor: mudanças de desenho decididas DECISIONS 39-52, que a 0.10.0

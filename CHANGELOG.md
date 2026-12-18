@@ -35,6 +35,11 @@ push run. Workflows corrected with no coverage or timeout change;
 record in `GATES_C7_C8.md`, last section. The 0.11.0 entry below stands
 as written on its day.
 
+Green the same day: corrected push `17d4fe4` passed both gating
+workflows (CI 4/4, regtest 15/15 push rehearsals), so C7 is closed
+again -- **37/37 = 100%, beside 40.8%, NOT a product**; version stays
+0.11.0, 1.0.0 remaining the later decision section 53 left open.
+
 ## 0.11.0 — 2026-12-18
 
 Minor bump: decided design changes DECISIONS 39-52, which 0.10.0 was

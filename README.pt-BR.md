@@ -55,7 +55,7 @@ uma régua de laboratório fechada ao lado de uma visão muito maior.
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **36/37 fatias fechadas = 97,3%, C7 reaberto** (DECISIONS 53 aplicada: a primeira corrida hospedada de push foi inexequível -- defeito de arquivo de workflow, zero jobs, 2026-12-18 -- então o C7 reabriu automaticamente; só fecha de novo com corrida hospedada de push verde, `GATES_C7_C8.pt-BR.md`) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** ([V1_RULER.pt-BR.md](V1_RULER.pt-BR.md)) | **37/37 fatias fechadas = 100%** (condição da DECISIONS 53 cumprida em 2026-12-18: o primeiro push hospedado foi inexequível e o C7 reabriu em 36/37, depois o push corrigido em `17d4fe4` foi verde em `ci.yml` e `regtest.yml`, job a job em `GATES_C7_C8.pt-BR.md`) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** ([ROADMAP.md](ROADMAP.md)) | **40,8%** | Tudo o que o roadmap promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e conta abaixo; entrega parcial conta 0,5. |
 
 Decidido, e portanto sem "esperando o dono" em lugar nenhum:
@@ -219,15 +219,17 @@ flowchart LR
   `ci.yml`/`regtest.yml` ser verde** — e esse primeiro push
   (2026-12-18) foi inexequível, defeito de arquivo de workflow com
   zero jobs rodados, então pelas próprias palavras da seção 53 o C7
-  reabriu automaticamente em 36/37; os workflows estão corrigidos, e
-  ele só fecha de novo com corrida hospedada de push verde. Limites nomeados que ficam, nenhum
+  reabriu automaticamente em 36/37; os workflows foram corrigidos
+  sem mudança de cobertura e o push corrigido (`17d4fe4`) foi verde
+  nos dois workflows, então o C7 está fechado de novo e a condição
+  foi cumprida, não dispensada. Limites nomeados que ficam, nenhum
   uma fatia: lotes de DKG/proponente de reserva, o protocolo de
   montagem do fundo em pedaços, a saída de taxa v2 do roll (rolagem e
   seguro mutuamente exclusivos no driver; os dois motores não podem
   rodar num cofre só), o penhasco do livro e o saque por ordem de
   chegada, `tx.rs`, o resíduo de nomes do formato assinado
-  (`GATES_C7_C8.pt-BR.md`). **36/37 = 97,3%, C7 reaberto até corrida
-  hospedada de push verde, ao lado de 40,8%**, desenho, motor e simulações, NÃO um
+  (`GATES_C7_C8.pt-BR.md`). **37/37 = 100%, condição da CI hospedada
+  cumprida, ao lado de 40,8%**, desenho, motor e simulações, NÃO um
   produto.
 
 

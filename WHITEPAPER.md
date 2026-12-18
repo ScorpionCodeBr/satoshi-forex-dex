@@ -44,15 +44,15 @@ financial, legal, or tax advice.
 
 | Ruler | Progress | Denominator |
 |---|---|---|
-| **v1.0** (`V1_RULER.md`) | **36/37 slices closed = 97.3%, C7 reopened** (DECISIONS 53 applied: the first hosted push run was unrunnable -- a workflow-file defect, zero jobs, 2026-12-18 -- so C7 reopened automatically; it closes again only on a green hosted push run, `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Partial counts zero. |
+| **v1.0** (`V1_RULER.md`) | **37/37 slices closed = 100%** (DECISIONS 53 condition met 2026-12-18: the first hosted push was unrunnable and C7 reopened at 36/37, then the corrected push at `17d4fe4` was green in both `ci.yml` and `regtest.yml`, job by job in `GATES_C7_C8.md`) | Tier-1 bilateral, non-fungible design for USD/EUR/BRL — design, motor and simulations reachable offline, on regtest/Signet, and in labelled emulation. Partial counts zero. |
 | **Full vision, Phases 0–5** (`ROADMAP.md`) | **40.8%** | Everything the roadmap promises, including independent audits, guarded mainnet, years of clean operation and the long-tail currencies. Weights and arithmetic in `README.md`; a partial deliverable counts 0.5. |
 
 The distance between the numbers is the point: a closed laboratory
 ruler beside a much larger vision. The closing council (DECISIONS 53,
-2026-12-18) closed C8 and closed C7 conditional on the first hosted
-push run of `ci.yml`/`regtest.yml` being green; red or timed out
-reopens C7 at 36/37 automatically, and the condition may not be quoted
-away from the 100%. The remainders it judged, and the named limits that
+2026-12-18) closed C8 and closed C7 conditional on hosted CI; the
+first push was unrunnable, C7 reopened at 36/37 by that condition's
+own trigger, and the corrected push at `17d4fe4` was green in both
+workflows, so the condition is met, not waived. The remainders it judged, and the named limits that
 remain, are in `GATES_C7_C8.md`. Closing the laboratory ruler moved
 the full vision by exactly nothing.
 

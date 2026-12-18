@@ -108,7 +108,7 @@ escopo da v1.0 nunca pareça um salto de progresso. Como registrado em
 
 | Régua | Progresso | Denominador |
 |---|---|---|
-| **v1.0** | **36/37 fatias fechadas = 97,3%, C7 reaberto** (DECISIONS 53 aplicada: a primeira corrida hospedada de push foi inexequível -- defeito de arquivo de workflow, zero jobs, 2026-12-18 -- então o C7 reabriu automaticamente; só fecha de novo com corrida hospedada de push verde, `GATES_C7_C8.pt-BR.md`) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
+| **v1.0** | **37/37 fatias fechadas = 100%** (condição da DECISIONS 53 cumprida em 2026-12-18: o primeiro push hospedado foi inexequível e o C7 reabriu em 36/37, depois o push corrigido em `17d4fe4` foi verde em `ci.yml` e `regtest.yml`, job a job em `GATES_C7_C8.pt-BR.md`) | Desenho Tier-1 bilateral, não-fungível, para USD/EUR/BRL — desenho, motor e simulações alcançáveis offline, em regtest/Signet e em emulação rotulada. Só fatia fechada conta; parcial conta zero. |
 | **Visão completa, Fases 0–5** | **40,8%** | Tudo o que o [ROADMAP.md](ROADMAP.md) promete, incluindo auditorias, mainnet guardada, anos de operação limpa e a cauda longa. Pesos e aritmética estão no [README.pt-BR.md](README.pt-BR.md); entrega parcial conta 0,5. |
 
 Não infle nenhum dos dois números, e não cite um sem o outro. O
@@ -120,10 +120,10 @@ passagem C8 tinha achado um defeito crítico reproduzido — não existia
 liquidação fora da banda no L1 — e as caudas exigidas foram
 construídas, os altos do adversarial final corrigidos, os clientes
 ocultos avaliados e as suítes completas rodadas inteiras; o C8 fecha, e
-o C7 fecha **condicionado à primeira corrida hospedada de push de
-`ci.yml`/`regtest.yml` ser verde** (vermelha ou estourada no tempo
-reabre em 36/37 automaticamente). Não cite o 100% sem a condição, nem
-largue os limites nomeados em
+a condição de CI hospedada do C7 foi **cumprida em 2026-12-18** (o
+primeiro push foi inexequível e o C7 reabriu em 36/37; o push corrigido
+em `17d4fe4` foi verde nos dois workflows). Não largue os limites
+nomeados em
 [GATES_C7_C8.pt-BR.md](GATES_C7_C8.pt-BR.md). A A15 (baldes de
 coorte, emulação), a fatia C4 deste manual e a aceitação do zero C6
 fecharam em 2026-12-17. O roll WP6 na Signet que vence em **2026-12-22** é
@@ -852,10 +852,9 @@ E o rótulo obrigatório, quando a v1.0 fechar: **100% do
 desenho/motor/simulações na régua fechada, NÃO um produto — adoção zero,
 sem liquidez viva, estabilidade/peg reais não provados, mainnet só numa
 nova decisão expressa do autor.** Um 100% falso é proibido. Hoje a
-contagem é 36/37 = 97,3%, C7 reaberto porque a primeira corrida
-hospedada de push foi inexequível (DECISIONS 53 aplicada,
-2026-12-18; só fecha de novo com corrida hospedada de push verde),
-com a visão completa em 40,8%.
+contagem é 37/37 = 100%, condição da CI hospedada cumprida em
+`17d4fe4` depois de o C7 reabrir em 36/37 no primeiro push inexequível
+(DECISIONS 53, 2026-12-18), com a visão completa em 40,8%.
 
 ## 11. Reportar um defeito, ou contribuir
 

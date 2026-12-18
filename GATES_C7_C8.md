@@ -2,15 +2,15 @@
 
 [Português](GATES_C7_C8.pt-BR.md)
 
-**C7 REOPENED, 2026-12-18 (DECISIONS 53 applied, last section of
-this file): the first hosted push run was unrunnable -- a
-workflow-file defect, zero jobs run -- which section 53 names as a
-reopening trigger beside red and timed out. The count is therefore
-36/37 = 97.3%, beside 40.8% of the full vision, design 0.11.0, NOT a
-product; C7 closes again only on a green hosted push run of
-`ci.yml` and `regtest.yml`. C8 stays closed. The dated record below,
-closing council included, stands as its days' evidence; where it
-says a gate is closed or conditional, the last section governs.**
+**C7 CLOSED AGAIN, 2026-12-18 (DECISIONS 53 condition met, last
+section of this file): the first hosted push was unrunnable and C7
+reopened at 36/37 by section 53's own trigger; the corrected push at
+`17d4fe4` was green in `ci.yml` (4/4 jobs) and `regtest.yml` (15/15
+push rehearsals, fund skipped as dispatch-only), so the count is
+37/37 = 100% of the design/motor/simulations, beside 40.8% of the
+full vision, design 0.11.0, NOT a product. The dated record below
+stands as its days' evidence; where it disagrees, the last section
+governs.**
 
 **Verdict: neither gate closes in this round. 35/37 v1.0 slices =
 94.6%, beside 40.8% of the full Phases 0–5 vision (`V1_RULER.md`).
@@ -748,3 +748,51 @@ a dated observation whose failure reopens A8. Whoever reads the
 corrected push run records it here, job by job, with counts and skip
 counts from the logs; green closes C7 again in that commit, and
 anything else leaves 36/37 standing with the reason named.
+
+## The corrected hosted push, 2026-12-18: green, C7 closed again at 37/37
+
+Head `17d4fe4` (the reopening commit above), push to `main`. Both
+gating workflows green; counts and skip counts below are from the run
+logs, not from job colours. `properties.yml` is dispatch-only and was
+not dispatched: it does not gate (section 53), its file passes the
+same schema check, and no hosted property-grid run is claimed.
+
+**`ci.yml`, run 50235736960, success, 4/4 jobs, zero skips:**
+
+| Job | Log verdict | Wall |
+|---|---|---|
+| Surface | `simulate.py` OK; currency audit 167 checks, 0 failed; root 113 tests OK; regtest-offline 6 OK; docs-sync 133, 0 failed | 9 s |
+| Rust | `cargo test --release --locked`: 164 + 1 passed, 0 failed, 0 ignored | 2 m 20 s |
+| Prototype | WP5 gate on: 1,265 tests in 198.2 s, OK, no skip line | 4 m 02 s |
+| Oracle | 538 tests in 234.4 s, OK, no skip line | 4 m 00 s |
+
+**`regtest.yml`, run 50235737057, success, 15/15 push rehearsals,
+fund job skipped visibly as dispatch-only** (whole table run locally,
+24/24, section 53; a skip is never a pass and is not counted as one):
+WP5 49 checks, tail CETs 19/19, threshold CET 21, cohort CET 26 in
+474 s (the slow job, 8 m 45 s wall, debug grids and all), driver roll
+33, keeper 34, SATBRL 23, fee market all verdicts hold, TRUC/P2A probe
+all verdicts match, cohort tails 47/47 in 142 s, threshold tails
+49/49, early settlement 11/11, cohort early 15/15, grid v2 12/12,
+insured funding 18/18. Every other job finished inside about ninety
+seconds, setup included -- the timeouts (180/300/350 minutes) turned
+out to be ceilings with an order of magnitude of room on a clean
+hosted runner, which is a measured fact now, dated, and no reason to
+cut coverage or to claim the local shared-machine times were wrong.
+
+**Ruling:** section 53 said C7 "closes again only on a green hosted
+run". This is that run, for the exact head it checked out, so **C7 is
+closed again: 37/37 = 100% of the design/motor/simulations on the
+closed ruler, beside 40.8% of the full Phases 0-5 vision, design
+0.11.0, NOT a product** -- adoption zero, no live liquidity, real
+stability/peg unproven, mainnet only on the owner's new express
+decision. The condition was met, not waived, and the reopening above
+stays in the record: a gate that quietly forgets it reopened is worth
+nothing. Green CI proves the laboratory code does what its tests say
+on a clean machine; it proves nothing about operators, liquidity, a
+peg or mainnet, and it moved the full vision by exactly nothing. The
+WP6 Signet roll on 2026-12-22 stays a dated observation whose failure
+reopens A8; a future red push run is a defect to fix and record, and
+if it falsifies a counted claim the slice it falsifies reopens.
+Version stays 0.11.0 in this commit: taking the design to 1.0.0 was
+left by section 53 as a later decision, neither owed nor taken here.

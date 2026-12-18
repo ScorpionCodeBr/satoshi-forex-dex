@@ -2,16 +2,15 @@
 
 [English](GATES_C7_C8.md)
 
-**C7 REABERTO, 2026-12-18 (DECISIONS 53 aplicada, última seção deste
-arquivo): a primeira corrida hospedada de push foi inexequível --
-defeito de arquivo de workflow, zero jobs rodados -- o que a seção 53
-nomeia como gatilho de reabertura ao lado de vermelha e timeout. A
-contagem é portanto 36/37 = 97,3%, ao lado de 40,8% da visão completa,
-desenho 0.11.0, NÃO um produto; o C7 só fecha de novo com corrida
-hospedada de push verde de `ci.yml` e `regtest.yml`. O C8 fica fechado.
-O registro datado abaixo, conselho de fechamento incluído, fica como
-evidência dos seus dias; onde ele diz que um portão está fechado ou
-condicionado, governa a última seção.**
+**C7 FECHADO DE NOVO, 2026-12-18 (condição da DECISIONS 53 cumprida,
+última seção deste arquivo): o primeiro push hospedado foi inexequível
+e o C7 reabriu em 36/37 pelo próprio gatilho da seção 53; o push
+corrigido em `17d4fe4` foi verde em `ci.yml` (4/4 jobs) e
+`regtest.yml` (15/15 ensaios do push, fundo pulado como só-dispatch),
+então a contagem é 37/37 = 100% do desenho/motor/simulações, ao lado de
+40,8% da visão completa, desenho 0.11.0, NÃO um produto. O registro
+datado abaixo fica como evidência dos seus dias; onde discordar,
+governa a última seção.**
 
 **Veredito: nenhum dos dois portões fecha nesta rodada. 35/37 fatias da
 v1.0 = 94,6%, ao lado de 40,8% da visão completa das Fases 0–5
@@ -799,3 +798,53 @@ fechado; nenhuma fatia além do C7 se move; a rolagem Signet do WP6 em
 corrida corrigida de push a registra aqui, job a job, com contagens e
 pulos dos logs; verde fecha o C7 de novo naquele commit, e qualquer
 outra coisa deixa 36/37 de pé com o motivo nomeado.
+
+## O push hospedado corrigido, 2026-12-18: verde, C7 fechado de novo em 37/37
+
+Head `17d4fe4` (o commit de reabertura acima), push na `main`. Os dois
+workflows que portam verdes; contagens e pulos abaixo vêm dos logs das
+corridas, não das cores dos jobs. `properties.yml` é só por dispatch e
+não foi disparado: não porta (seção 53), o arquivo passa a mesma
+checagem de schema, e nenhuma corrida hospedada de grades de
+propriedade é reivindicada.
+
+**`ci.yml`, corrida 50235736960, sucesso, 4/4 jobs, zero pulos:**
+Superfície (`simulate.py` OK; auditoria de moedas 167 checagens, 0
+falhas; raiz 113 testes OK; regtest-offline 6 OK; docs-sync 133, 0
+falhas) em 9 s; Rust (`cargo test --release --locked`: 164 + 1
+passados, 0 falhas, 0 ignorados) em 2 min 20 s; Protótipo, portão WP5
+ligado, 1.265 testes em 198,2 s, OK sem linha de pulo, 4 min 02 s;
+Oráculo, 538 testes em 234,4 s, OK sem linha de pulo, 4 min.
+
+**`regtest.yml`, corrida 50235737057, sucesso, 15/15 ensaios do push,
+job do fundo pulado visivelmente como só-dispatch** (tabela inteira
+rodada localmente, 24/24, seção 53; pulo nunca é passe e não conta como
+um): WP5 49 checagens, CETs de cauda 19/19, CET limiar 21, CET de
+coorte 26 em 474 s (o job lento, 8 min 45 s de parede, grades debug e
+tudo), rolagem do driver 33, keeper 34, SATBRL 23, mercado de taxas
+todos os vereditos de pé, sonda TRUC/P2A todos os vereditos batem,
+caudas de coorte 47/47 em 142 s, caudas limiar 49/49, liquidação
+antecipada 11/11, coorte antecipada 15/15, grade v2 12/12,
+financiamento segurado 18/18. Todo o resto terminou dentro de uns
+noventa segundos, setup incluído -- os timeouts (180/300/350 minutos)
+se mostraram tetos com uma ordem de grandeza de folga num runner
+hospedado limpo, fato medido agora, datado, e nenhum motivo para cortar
+cobertura.
+
+**Decisão:** a seção 53 disse que o C7 só fecharia de novo com corrida
+hospedada verde. Esta é essa corrida, para o head exato que ela baixou,
+então **o C7 está fechado de novo: 37/37 = 100% do
+desenho/motor/simulações na régua fechada, ao lado de 40,8% da visão
+completa das Fases 0-5, desenho 0.11.0, NÃO um produto** -- adoção
+zero, sem liquidez viva, estabilidade/peg reais não provados, mainnet
+só com decisão expressa nova do dono. A condição foi cumprida, não
+dispensada, e a reabertura acima fica no registro: portão que esquece
+quieto que reabriu não vale nada. CI verde prova que o código de
+laboratório faz o que os testes dizem numa máquina limpa; não prova
+nada sobre operadores, liquidez, peg ou mainnet, e moveu a visão
+completa em exatamente nada. A rolagem Signet do WP6 em 2026-12-22 fica
+observação datada cuja falha reabre o A8; corrida vermelha futura é
+defeito a corrigir e registrar, e se falsificar afirmação contada a
+fatia falsificada reabre. A versão fica 0.11.0 neste commit: levar o
+desenho a 1.0.0 ficou, pela seção 53, decisão posterior, nem devida nem
+tomada aqui.

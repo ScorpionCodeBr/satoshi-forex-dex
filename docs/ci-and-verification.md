@@ -270,6 +270,18 @@ unrunnable reopens C7, so the count is 36/37 = 97.3% until a green
 hosted push run (`GATES_C7_C8.md`, last section). Hosted runtimes are
 still unmeasured; no green hosted run exists yet.
 
+Green, 2026-12-18, same day: the corrected push at `17d4fe4` passed
+`ci.yml` (run 50235736960, 4/4 jobs, zero skips -- surface 9 s, Rust
+release 164+1 in 2 m 20 s, prototype 1,265 with the WP5 gate on in
+4 m 02 s, oracle 538 in 4 m) and `regtest.yml` (run 50235737057, 15/15
+push rehearsals, fund skipped as dispatch-only; slowest cohort CET
+8 m 45 s wall, everything else about ninety seconds or less, setup
+included). Those are the first measured hosted times; the timeouts
+have an order of magnitude of room and stay as ceilings, not as
+estimates. C7 closed again on that run (`GATES_C7_C8.md`, last
+section). `properties.yml` has still never been dispatched, so the
+full grids' hosted times remain unmeasured and unclaimed.
+
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
 every cohort-touching suite is slower than its C6 line and the debug
 numbers especially so; that is measured per setup above and not yet
