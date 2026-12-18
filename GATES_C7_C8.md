@@ -467,8 +467,12 @@ gate closes here; the closing council judges.
   pauses, first-come thin fund); exit-only route built, mint only at zero
   shortfall, 0 sats over manual, versioned fail-closed replay, 11 tests. The
   **28,614-sat boundary cliff is measured, not removed**; 301 is not flat.
+  Dated correction 2026-12-18 (M5): the zero-shortfall mint leg above
+  was removed -- the band re-levered 99.9% of face one cent above a
+  1-satoshi pause trigger; the cliff is ledger-only, flat on L1 gross,
+  priced in `docs/m5-cliff-and-relever-council-2026-12-18.md`.
 - **C7:** DECISIONS 46-49, Portuguese index in the same commit; CI matrix
-  sixteen rehearsals (`rehearse_grid_v2.py` and `rehearse_insured_funding.py`
+  sixteen scripts -- fifteen rehearsals plus one probe (`rehearse_grid_v2.py` and `rehearse_insured_funding.py`
   on push, 180 minutes as a ceiling with room, hosted times unmeasured; the
   fund rehearsal still dispatch-only); the early runbook's "specified, not
   built" replaced by what exists and what it still owes.
@@ -513,7 +517,7 @@ targeted new fronts with the binary gate on (route 301, board keeper, grid v2
 early, fund fee wiring, the two seam tests) 36 OK, early transport 10 OK,
 conflict neighbours (router quote v2, early keeper, early settlement) 27 OK,
 Rust release targeted (fund_fee, early_settle) 14 passed, 148 filtered out,
-workflow YAML parsed (sixteen rehearsals). **Not run here, named:** the
+workflow YAML parsed (fifteen rehearsals plus one probe). **Not run here, named:** the
 complete 1,237 prototype and 535 oracle suites, the full Rust suite, any
 regtest rehearsal re-run on the merged head (12/12 and 18/18 are their fronts'
 runs on their trees), any hosted CI, Signet anything. Those are their own

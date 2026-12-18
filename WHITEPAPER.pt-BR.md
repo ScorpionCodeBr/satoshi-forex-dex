@@ -597,8 +597,12 @@ liquidação de gap mais o seu saque para uma cunhagem nova foi contado e
 recusado (DECISIONS.md seção 49: não se financia na mesma face, escrow não é
 produto, as pausas do saque e do disjuntor, um fundo fino por ordem de
 chegada, um penhasco de fronteira medido de 28.614 sats — a fronteira da 301
-não é plana); a rota só-de-saída está construída, mint só com rombo zero,
-0 sats sobre a sequência manual.
+do livro não é plana; em bruto na L1 ela é); a rota só-de-saída está
+construída, e a perna de mint com rombo zero dela foi removida em
+2026-12-18 (M5: a banda dedutível re-alavancava 99,9% da face com
+seguro novo um centavo acima de um gatilho de pausa de 1 satoshi;
+`docs/m5-cliff-and-relever-council-2026-12-18.pt-BR.md`), 0 sats
+sobre a sequência manual.
 Diários velhos repetem sob a versão 1 bit a bit, e um cofre é cotado na versão
 de grade fixada nele. As taxas de cunhagem/resgate são 0,10% cada no
 modelo. Uma pool cotando pior que o encosto seria arbitrada — num mercado com

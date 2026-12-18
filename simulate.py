@@ -81,7 +81,7 @@ def _independent_checks():
 
 
 # ----------------------------------------------------------------
-# AMM primitives (WHITEPAPER.md section 4.5) and the composed
+# AMM primitives (WHITEPAPER.md section 6.1) and the composed
 # hybrid pool (DECISIONS.md section 8), lifted to module level
 # 2026-12-17 (audit P7) so tests/test_simulate_independent.py can
 # check them against hand-derived values. Previously these were
@@ -269,12 +269,50 @@ def recentre_run(vol, trigger_bps, max_age_hours,
 if __name__ == "__main__":
     import argparse
     _parser = argparse.ArgumentParser(
-        description="SFD whitepaper arithmetic, offline, no arguments. "
+        description="SFD whitepaper arithmetic, offline. "
                     "Laboratory emulation: no token, no live AMM or "
                     "liquidity, no funds, nothing guaranteed. "
                     "v1.0 ruler is USD/EUR/BRL; other currencies are "
                     "later-currency design sections.")
-    _parser.parse_args()  # --help prints help; anything else exits 2
+    _parser.add_argument(
+        "--short", action="store_true",
+        help="run every section and assertion, print only the banner, "
+             "the vault example, the section count and the verdict")
+    _args = _parser.parse_args()  # --help prints help; unknown exits 2
+    if _args.short:
+        # The body below is one long __main__ by history; rather than
+        # reindent thousands of lines, capture its output and print a
+        # summary extracted from it. Every assertion still runs, and
+        # if the OK verdict never arrives the full output is printed
+        # instead, so a failure is never summarised away.
+        import atexit as _atexit
+        import io as _io
+        import sys as _sys
+        _real_stdout, _buffer = _sys.stdout, _io.StringIO()
+        _sys.stdout = _buffer
+
+        def _print_short():
+            _sys.stdout = _real_stdout
+            _lines = _buffer.getvalue().splitlines()
+            _verdict = [ln for ln in _lines if ln.strip()][-1:] or [""]
+            if not _verdict[0].startswith("OK:"):
+                print(_buffer.getvalue(), end="")
+                return
+            _sections = [ln for ln in _lines if ln.startswith("== ")]
+            _settles = [ln for ln in _lines
+                        if ln.startswith("settle:")][:4]
+            print("\n".join(_lines[:2]))
+            print()
+            print("Vault example (10,000 EUR, illustrative rates):")
+            print("\n".join("  " + ln for ln in _settles))
+            print()
+            print(f"{len(_sections)} sections and every assertion ran; "
+                  f"{len(_lines)} lines suppressed. Run without "
+                  "--short for the full tables (later currencies, AMM "
+                  "shoot-out, council arithmetic).")
+            print(_verdict[0])
+
+        _atexit.register(_print_short)
     _independent_checks()
     print("SFD LABORATORY EMULATION -- arithmetic on illustrative rates.")
     print("No token, no live AMM, no live liquidity, no funds, nothing "
@@ -288,7 +326,8 @@ if __name__ == "__main__":
     print("== SATEUR vault: mint 10,000 EUR at BTC/EUR 83,333.33 ==")
     print(f"Each side locks {MINT_EUR/BTC_EUR:.6f} BTC, "
           f"total {2*MINT_EUR/BTC_EUR:.6f} BTC (20,000 EUR)\n")
-    print("-- Single settlement (WHITEPAPER.md section 3.3) --")
+    print("-- Single settlement (vault arithmetic, WHITEPAPER.md "
+          "sections 3.1/3.3; EUR illustration, the paper table is USD) --")
     for p1 in [75_000.00, 91_666.67, 41_666.67, 166_666.67]:
         show("settle", MINT_EUR, BTC_EUR, p1)
     # Asserts: user always whole, HP is 2x the move
@@ -298,7 +337,7 @@ if __name__ == "__main__":
         assert abs(r["user_ccy"] - MINT_EUR) < 0.01, r
         assert abs(r["hp_return"] - hp_ret) < 0.001, r
 
-    print("\n== Forex DEX swaps (WHITEPAPER.md section 4.2) ==")
+    print("\n== Forex DEX swaps (WHITEPAPER.md section 6.1) ==")
     for label, amount, rate, unit in [
         ("10,000 SATEUR -> SATUSD", 10_000, EUR_USD, "USD"),
         ("10,000 SATUSD -> SATBRL", 10_000, USD_BRL, "BRL"),
@@ -317,18 +356,24 @@ if __name__ == "__main__":
     assert abs(amm_swap(10_000, EUR_BRL)[1] - 58_290.84) < 0.01
     assert abs(vault_swap(10_000, EUR_USD)[1] - 10_778.41) < 0.01
 
-    print("\n== Cost comparison: US$ 10,000 USD -> BRL (WHITEPAPER.md section 6) ==")
+    print("\n== Cost comparison: US$ 10,000 USD -> BRL (WHITEPAPER.md sections 2.1/6.1) ==")
     bank_net = 10_000 * (1 - 0.02 - 0.035) * USD_BRL
     amm_net = amm_swap(10_000, USD_BRL)[1]
     vault_net = vault_swap(10_000, USD_BRL)[1]
     print(f"  Bank (2% spread + 3.5% IOF): cost US$ 550.00 | net R$ {bank_net:,.2f}")
     print(f"  SFD AMM (0.05%):            cost US$ 5.00   | net R$ {amm_net:,.2f}")
     print(f"  SFD vault (0.20%):          cost US$ 20.00  | net R$ {vault_net:,.2f}")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): US$ 545.00 | +R$ {amm_net-bank_net:,.2f}")
+    bank_pretax = 10_000 * (1 - 0.02) * USD_BRL
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): US$ 195.00 | +R$ {amm_net-bank_pretax:,.2f}")
+    print("  The 3.5% IOF (US$ 350.00) in the bank line is NOT a saving: "
+          "swapping on-chain would not remove tax or reporting duties "
+          "(WHITEPAPER.md section 2.1); no SFD tax is modelled here, so "
+          "the net lines are not like-for-like and only the before-tax "
+          "difference above compares spread with fee.")
     assert abs(bank_net - 51_030.00) < 0.01
-    assert abs(amm_net - bank_net - 2_943.00) < 0.01
+    assert abs(amm_net - bank_pretax - 1_053.00) < 0.01
 
-    print("\n== Forward hedge (WHITEPAPER.md section 4.4) ==")
+    print("\n== Forward hedge (WHITEPAPER.md section 6.2) ==")
     print(f"  Exporter locks EUR 100,000 at EUR/BRL {EUR_BRL:.3f} for 90 days")
     print(f"  Strike value inside the collateral band (capped forward, "
           f"NOT guaranteed; beyond the band the payoff caps): "
@@ -339,17 +384,18 @@ if __name__ == "__main__":
           f"hedged R$ {100_000*EUR_BRL:,.2f} (hedge paid)")
     assert abs(100_000 * EUR_BRL - 583_200.00) < 0.01
 
-    print("\n== Fees, 10,000 EUR / 30 days (WHITEPAPER.md section 7) ==")
+    print("\n== Fees, 10,000 EUR / 30 days (WHITEPAPER.md sections 7/8) ==")
     print(f"  Mint 0.10%: {MINT_EUR*0.001:.2f} EUR")
     print(f"  Stability 3% APY: {MINT_EUR*0.03*30/365:.2f} EUR")
     print(f"  Redeem 0.10%: {MINT_EUR*0.001:.2f} EUR")
     print(f"  Total: {MINT_EUR*0.001 + MINT_EUR*0.03*30/365 + MINT_EUR*0.001:.2f} EUR")
     assert abs(MINT_EUR*0.001 + MINT_EUR*0.03*30/365 + MINT_EUR*0.001 - 44.66) < 0.01
 
-    print("\nAll rows match WHITEPAPER.md sections 3.3, 4.2, 4.4, 6 and 7.")
+    print("\nRows above: WHITEPAPER.md sections 3.1/3.3 (vault), 6.1 "
+          "(swaps, costs), 2.1 (IOF), 6.2 (forward), 7/8 (fees).")
 
     # ================================================================
-    # AMM design shoot-out (WHITEPAPER.md section 4.5)
+    # AMM design shoot-out (WHITEPAPER.md section 6.1)
     # Pool: SATEUR/SATUSD, oracle rate 1.08 USD/EUR, TVL $1,000,000,
     # balanced ($500k each side). Slippage is gross of the 0.05%
     # protocol fee, which is identical for every design.
@@ -433,7 +479,7 @@ if __name__ == "__main__":
     # exhaustion). Neither is free.
     assert ss100_first < 300 and ss100_second > 1000
     assert ss1000_first < ss100_first and ss1000_second > 1000
-    print("\nShoot-out complete: no design dominates — see WHITEPAPER.md 4.5.")
+    print("\nShoot-out complete: no design dominates — see WHITEPAPER.md 6.1.")
 
     # ================================================================
     # Decision grid for the open Phase 2 parameters
@@ -897,11 +943,14 @@ if __name__ == "__main__":
     print(f"  Bank (2% spread + 3.5% IOF): net R$ {bank_net_dec:,.2f}")
     print(f"  SFD AMM (0.05%):            net R$ {amm_net_dec:,.2f}")
     print(f"  SFD vault (0.20%):          net R$ {vault_net_dec:,.2f}")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): US$ 545.00 | +R$ {amm_net_dec-bank_net_dec:,.2f}")
+    bank_pretax_dec = 10_000 * (1 - 0.02) * USD_BRL_DEC2026
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): US$ 195.00 | +R$ {amm_net_dec-bank_pretax_dec:,.2f}")
+    print("  IOF is not a saving (section 2.1 note above): the bank net "
+          "includes 3.5% IOF, the SFD nets model no tax.")
     assert abs(bank_net_dec - 53_676.00) < 0.01
     assert abs(amm_net_dec - 56_771.60) < 0.01
     assert abs(vault_net_dec - 56_686.46) < 0.01
-    assert abs(amm_net_dec - bank_net_dec - 3_095.60) < 0.01
+    assert abs(amm_net_dec - bank_pretax_dec - 1_107.60) < 0.01
 
     print("\n-- EUR/BRL cross at December 2026 rates --")
     gross, net = amm_swap(10_000, EUR_BRL_DEC2026)
@@ -972,7 +1021,7 @@ if __name__ == "__main__":
     print(f"  Bank (TTB 159.40 + JPY 1,500 receiving fee): net {bank_net_jpy:,.2f} JPY")
     print(f"  SFD AMM (0.05%):            net {amm_net_jpy:,.2f} JPY")
     print(f"  SFD vault (0.20%):          net {vault_net_jpy:,.2f} JPY")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_jpy-bank_net_jpy:,.2f} JPY "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_jpy-bank_net_jpy:,.2f} JPY "
           f"(about US$ {(amm_net_jpy-bank_net_jpy)/USD_JPY_DEC2026:,.2f})")
     assert abs(bank_net_jpy - 1_592_500.00) < 0.01
     assert abs(amm_net_jpy - 1_605_696.75) < 0.01
@@ -1066,7 +1115,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):               net {amm_net_gbp:,.2f} GBP")
     print(f"  SFD vault (0.20%):             net {vault_net_gbp:,.2f} GBP")
     print(f"  FX service (~0.41% + $1.70):         net {fxsvc_net_gbp:,.2f} GBP")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_gbp-bank_net_gbp:,.2f} GBP "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_gbp-bank_net_gbp:,.2f} GBP "
           f"(about US$ {(amm_net_gbp-bank_net_gbp)*GBP_USD_DEC2026:,.2f})")
     assert abs(bank_net_gbp - 7_453.26) < 0.01
     assert abs(amm_net_gbp - 7_688.46) < 0.01
@@ -1163,7 +1212,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                   net {amm_net_chf:,.2f} CHF")
     print(f"  SFD vault (0.20%):                 net {vault_net_chf:,.2f} CHF")
     print(f"  FX service (~0.45% + $1.70):             net {fxsvc_net_chf:,.2f} CHF")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_chf-bank_net_chf:,.2f} CHF "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_chf-bank_net_chf:,.2f} CHF "
           f"(about US$ {(amm_net_chf-bank_net_chf)/USD_CHF_DEC2026:,.2f})")
     assert abs(bank_net_chf - 8_409.48) < 0.01
     assert abs(amm_net_chf - 8_555.72) < 0.01
@@ -1265,7 +1314,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                        net {amm_net_aud:,.2f} AUD")
     print(f"  SFD vault (0.20%):                      net {vault_net_aud:,.2f} AUD")
     print(f"  a consumer FX transfer service (0.28% + $0.52):                   net {fxsvc_net_aud:,.2f} AUD")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_aud-bank_net_aud:,.2f} AUD "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_aud-bank_net_aud:,.2f} AUD "
           f"(about US$ {(amm_net_aud-bank_net_aud)*AUD_USD_DEC2026:,.2f})")
     assert abs(bank_net_aud - 14_826.64) < 0.01
     assert abs(amm_net_aud - 15_199.21) < 0.01
@@ -1378,7 +1427,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                  net {amm_net_cad:,.2f} CAD")
     print(f"  SFD vault (0.20%):                net {vault_net_cad:,.2f} CAD")
     print(f"  a consumer FX transfer service (US$35.28 fee):              net {fxsvc_net_cad:,.2f} CAD")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_cad-bank_net_cad:,.2f} CAD "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_cad-bank_net_cad:,.2f} CAD "
           f"(about US$ {(amm_net_cad-bank_net_cad)/USD_CAD_DEC2026:,.2f})")
     assert abs(bank_net_cad - 13_771.00) < 0.01
     assert abs(amm_net_cad - 14_248.87) < 0.01
@@ -1495,7 +1544,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                          net {amm_net_nzd:,.2f} NZD")
     print(f"  SFD vault (0.20%):                        net {vault_net_nzd:,.2f} NZD")
     print(f"  a consumer FX transfer service (0.31% + $7.34):                     net {fxsvc_net_nzd:,.2f} NZD")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_nzd-bank_net_nzd:,.2f} NZD "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_nzd-bank_net_nzd:,.2f} NZD "
           f"(about US$ {(amm_net_nzd-bank_net_nzd)/USD_NZD_DEC2026:,.2f})")
     assert abs(bank_net_nzd - 18_200.33) < 0.01
     assert abs(amm_net_nzd - 18_505.83) < 0.01
@@ -1637,7 +1686,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                          net {amm_net_sek:,.2f} SEK")
     print(f"  SFD vault (0.20%):                        net {vault_net_sek:,.2f} SEK")
     print(f"  a consumer FX transfer service (0.30% + $7.60):                     net {fxsvc_net_sek:,.2f} SEK")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_sek-bank_net_sek:,.2f} SEK "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_sek-bank_net_sek:,.2f} SEK "
           f"(about US$ {(amm_net_sek-bank_net_sek)/USD_SEK_DEC2026:,.2f})")
     assert abs(bank_net_sek - 102_664.00) < 0.01
     assert abs(amm_net_sek - 103_502.22) < 0.01
@@ -1786,7 +1835,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                          net {amm_net_nok:,.2f} NOK")
     print(f"  SFD vault (0.20%):                        net {vault_net_nok:,.2f} NOK")
     print(f"  a consumer FX transfer service (0.39%):                             net {fxsvc_net_nok:,.2f} NOK")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_nok-bank_net_nok:,.2f} NOK "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_nok-bank_net_nok:,.2f} NOK "
           f"(about US$ {(amm_net_nok-bank_net_nok)/USD_NOK_DEC2026:,.2f})")
     assert abs(bank_net_nok - 98_340.00) < 0.01
     assert abs(amm_net_nok - 98_562.69) < 0.01
@@ -1934,7 +1983,7 @@ if __name__ == "__main__":
     print(f"  SFD AMM (0.05%):                          net {amm_net_mxn:,.2f} MXN")
     print(f"  SFD vault (0.20%):                        net {vault_net_mxn:,.2f} MXN")
     print(f"  a consumer FX transfer service (0.68%):                             net {fxsvc_net_mxn:,.2f} MXN")
-    print(f"  Saving, AMM vs bank (model, no live AMM/liquidity): +{amm_net_mxn-bank_net_mxn:,.2f} MXN "
+    print(f"  Fee/spread difference, AMM vs bank, before tax (model, no live AMM/liquidity): +{amm_net_mxn-bank_net_mxn:,.2f} MXN "
           f"(about US$ {(amm_net_mxn-bank_net_mxn)/USD_MXN_DEC2026:,.2f})")
     assert abs(bank_net_mxn - 189_100.00) < 0.01
     assert abs(amm_net_mxn - 197_491.21) < 0.01

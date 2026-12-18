@@ -1,3 +1,6 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+# Dry-run ledgers and operator material: never committed (MANUAL 3)
+prototype/ledger/
+ledger/

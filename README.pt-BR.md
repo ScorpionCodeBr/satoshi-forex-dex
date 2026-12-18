@@ -19,6 +19,13 @@ reais. Não envie fundos para nenhum endereço que afirme ser SATX.
 > alavancado. **L1** é o próprio Bitcoin. Números **WP**, **A**, **B** e
 > **C** são pacotes de trabalho e fatias da régua em `V1_RULER.md` —
 > contabilidade interna, pode pular numa primeira leitura.
+> **DKG** é a cerimônia em que operadores do oráculo fazem uma chave
+> compartilhada que nenhum deles tem sozinho; **TWAP**, um preço
+> médio ponderado pelo tempo; **CPFP**, pagar a taxa de uma
+> transação presa pela filha dela; um **AMM**, uma pool automática
+> de mercado; **pb**, um ponto-base, 0,01%. As caudas **301/302**
+> são os dois desfechos pré-assinados fora da grade de preços:
+> abaixo do piso e acima do teto.
 
 **Rode em 30 segundos** (Python 3, só biblioteca padrão, shell POSIX,
 offline; ambiente de referência Python 3.12.3 em Linux — Windows
@@ -27,7 +34,7 @@ nativo não é reivindicado como testado). Da raiz do repositório:
 ```bash
 git clone https://github.com/ScorpionCodeBr/satoshi-forex-dex.git sfd
 cd sfd
-python3 simulate.py   # emulação de laboratório (saída em inglês); termina com veredito OK
+python3 simulate.py --short   # laboratório (saída em inglês); uma dúzia de linhas, veredito OK por último
 ```
 
 Inglês: [README.md](README.md) ·
@@ -93,32 +100,6 @@ de provedor de hedge ou de LP apareça, nem que sete operadores
 independentes existam. A rolagem WP6 na Signet, com vencimento em
 2026-12-22, é uma observação datada, não um resultado reivindicado cedo.
 
-**Ciclos 2–3, 2026-12-17 (DECISIONS 39, estado; 42–49), C7/C8 ainda abertos:**
-grade geométrica v2 fiada e versionada (v1 bit a bit e ainda o padrão; pior
-23,2/30,0 pb contra 50,4/83,0 da v1, bilateral), a borda antecipada dela
-decidida como a imagem do seletor dos preços de gatilho — um resultado
-precificado 6,02 pb de P0 dentro da linha, declarado — e as duas liquidações
-v2 gastas em regtest 12/12; a cotação v2 do roteador admite a cauda 302 plana
-no teto, e a 301 roteada foi contada e recusada na forma anunciada (um mint
-novo abaixo do piso não se financia, escrow não é produto, a pausa do saque
-a proíbe, um penhasco de fronteira medido de 28.614 sats), com a rota
-só-de-saída construída no lugar; liquidação antecipada fiada e o transporte
-por operador dela construído — processos separados, queima durável,
-revelação primeiro no quadro, keeper do quadro, em emulação local; e o único
-portador possível do fundo na L1, um fundo de época de coorte segurada
-fechada (regtest 24/24), agora com a saída de taxa v2 em Rust e os drivers
-(18/18; 84 sats de poeira na escala do WP5, então os cofres WP5 entregues
-recusam seguro pelo nome), ao lado da prova de que um teto global, uma taxa
-compulsória e qualquer portador entre estranhos não segurados são
-impossíveis no Bitcoin de hoje. Ainda à frente, exatamente: lotes de DKG e
-um proponente de reserva sobre esses processos, o protocolo de montagem do
-fundo em pedaços, a saída de taxa v2 da transação de roll, o penhasco de
-28.614 sats e o saque do livro-razão por ordem de chegada, e a corrida
-completa, a CI hospedada verde, os clientes ocultos e o conselho de
-fechamento (`GATES_C7_C8.pt-BR.md`). A régua não se move só por fiação: **35/37 = 94,6%
-ao lado de 40,8%**, desenho 0.10.0, desenho, motor e simulações, NÃO um
-produto.
-
 ## Como funciona
 
 ```mermaid
@@ -149,7 +130,8 @@ flowchart LR
    fica com o resto, que é uma exposição 2x comprada em BTC. **Abaixo de
    0,5x não há BTC suficiente no cofre para pagar o valor de face** — a
    falta é real, o fundo de seguro é finito (um fundo de 5% cobre um gap do
-   2x só até cerca de −51,5%) e, além dele, o desenho declara um haircut
+   2x só até cerca de −51,5%, não −52,5%, porque o fundo em BTC cai
+   junto com o gap) e, além dele, o desenho declara um haircut
    proporcional **no modelo de livro-razão**. Fora da banda, a cauda
    L1 por cofre agora existe (DECISIONS 37, 2026-12-17): dois desfechos
    anunciados a mais, **303 CETs por tier** — abaixo do piso o cofre
@@ -198,6 +180,31 @@ flowchart LR
    testam contabilidade e incentivos sob premissas declaradas; não são um
    DEX onde alguém possa negociar, e as cotações da retaguarda de
    cunhagem/resgate excluem a liquidez viva que não existe.
+
+### O que os ciclos 2-3 acrescentaram (2026-12-17, DECISIONS 39, 42-49; C7/C8 abertas)
+
+- Grade v2, geométrica e versionada (v1 bit a bit, ainda o padrão;
+  pior 23,2/30,0 pb contra 50,4/83,0 da v1), as duas liquidações v2
+  gastas em regtest 12/12.
+- Caudas roteadas com honestidade: 302 plana no teto; a rota de mint
+  301 anunciada contada e recusada, a rota só-de-saída construída, e
+  a perna de mint com rombo zero removida em 2026-12-18 depois que o
+  adversarial final (M5) mostrou a banda re-alavancando 99,9% da
+  face. A fronteira do livro guarda um penhasco medido de **28.614
+  sats** numa semana, crescendo com a idade da linhagem; em bruto na
+  L1 ela é plana.
+- Liquidação antecipada fiada, transporte por operador em emulação
+  local; o fundo de época de coorte segurada fechada (regtest 24/24)
+  com a saída de taxa v2 em Rust (18/18; poeira na escala do WP5), ao
+  lado da prova de que teto global, taxa compulsória e qualquer
+  portador entre estranhos não segurados são impossíveis no Bitcoin
+  de hoje.
+- Ainda à frente, exatamente: lotes de DKG/proponente de reserva, o
+  protocolo de montagem do fundo em pedaços, a saída de taxa v2 da
+  transação de roll, o penhasco e o saque do livro por ordem de
+  chegada, e a corrida completa, a CI hospedada verde e o conselho
+  de fechamento (`GATES_C7_C8.pt-BR.md`). **35/37 = 94,6% ao lado de 40,8%**, desenho, motor e simulações, NÃO um produto.
+
 
 ## Exemplo numérico — rodado do código
 

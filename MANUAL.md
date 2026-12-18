@@ -178,24 +178,31 @@ cargo line below is a subshell for exactly that reason — several
 oracle tests import `prototype.*`, so discovering tests from inside
 `prototype/` is not the documented invocation.
 
-### 4.2 Track A — the ten-minute check
+### 4.2 Track A — the one-minute check
 
-About ten minutes on an ordinary machine, machine-dependent and not
-a promise. No network, no node, no Rust:
+Measured about 40 seconds total on the reference machine
+(2026-12-18: `simulate.py` about 3 s, docs-sync about 13 s, root
+tests about 23 s); machine-dependent, not a promise. No network,
+no node, no Rust:
 
 ```bash
-python3 simulate.py
+python3 simulate.py --short
 python3 scripts/check_docs_sync.py
 python3 -m unittest discover -s tests
 ```
 
 What you should see, and what it means:
 
-1. `simulate.py` prints the whitepaper arithmetic — settlement
-   tables, crosses, swaps, the forward example, fees — and exits 0.
-   Every number in the paper must come out of this script. It uses
-   illustrative rates, makes no network calls, touches no funds, and
-   proves no peg, liquidity or solvency.
+1. `simulate.py --short` runs every section and assertion and
+   prints about a dozen lines: the laboratory banner, the vault
+   example, the section count, and the last line, which is the
+   anchor — `OK: arithmetic checks passed (emulation only; no peg,
+   liquidity, solvency or payment proved).` Exit 0 plus that line
+   is a correct run. Without `--short` the same run prints the
+   full tables (30 sections, roughly 680 lines: settlement,
+   crosses, swaps, forward, fees, later currencies, council
+   arithmetic) and ends with the same `OK:` line. Illustrative
+   rates, no network, no funds, no peg/liquidity/solvency proved.
 2. `scripts/check_docs_sync.py` re-derives declared counts and
    parameters from the tree (it runs the currency-math audit, counts
    Python tests by discovery and Rust tests from source) and fails
@@ -240,7 +247,7 @@ Notes before you run it:
 - Budget real time. Measured in C6 on the reference environment
   (shared machine, clean Rust build): cargo tests 665 s, prototype
   suite 431 s plus 263 s for the WP5 round trips, oracle suite
-  717 s. Track A took under a minute. Expect the prototype suite to take a while. The 24 WP5 round-trip
+  717 s. Track A took under a minute (about 40 s measured 2026-12-18). Expect the prototype suite to take a while. The 24 WP5 round-trip
   tests each build a full CET grid. Slow is normal; `No space left on
   device` means your `TMPDIR` is still too small.
 - Read the skips, do not just read the final word. With
@@ -286,23 +293,59 @@ regtest with a test oracle and synthetic fixes) and
 co-sign refusal). Threshold-CET and fee-market rehearsals are in the
 same directory. None of them is a live feed, a live market or a peg.
 
-### 4.5 Dry-run ledger
+### 4.5 Dry-run ledger — the runnable replay, here
 
 The mint / settle / roll ledger works today and broadcasts nothing.
-It lives in `prototype/cli.py`, runs **from `prototype/`**, and the
-exact procedure — pin the oracle key first, then mint, status,
-settle, roll, cross-check, with every flag — is
-**[prototype/runbook.md](prototype/runbook.md) section 4**. This
-manual points there instead of duplicating it, so the two can never
-drift apart.
+It lives in `prototype/cli.py` and runs **from `prototype/`**. This
+replay is executable as written (executed 2026-12-18, exit 0); the
+operator shape with placeholders is
+[prototype/runbook.md](prototype/runbook.md) section 4, and this
+block is its section 4.1 with the vault ids captured instead of
+copied by hand.
 
-The shape of it, so you know what you are about to do: attested
-mint/settle/roll refuse without a pinned oracle key and refuse any
-other signer; the mint price must equal the attested price exactly,
-and an operator-asserted fixture price needs an explicit flag and is
-labelled as such forever; roll prints the HP top-up before anything
-is recorded. This layer builds no transaction, signs nothing,
-broadcasts nothing — `--broadcast` is refused explicitly (section 8).
+What the numbers are: the default mint is **10,000 cents = 100
+units** a vault; `--now 1797313668` is 2026-12-15 05:47:48 UTC and
+`1797334553` is 11:35:53 UTC that day — the timestamps of the two
+signed rounds already in the tree, so a recorded round is not
+refused as stale (labelled replay, never a live price). `U`/`H` are
+test-only public keys (the curve generator and its double; never
+use them for anything real).
+
+```bash
+cd prototype
+K=40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+U=0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+H=02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+A1=oracle/runs/attestation-2026-12-15T054748Z.json
+A2=oracle/runs/attestation-2026-12-15T113553Z.json
+L=ledger/replay.jsonl
+id_of() { python3 -c 'import json,sys; print(json.load(sys.stdin)["vault_id"])'; }
+python3 cli.py --ledger $L pin-oracle --oracle-pubkey $K
+EUR=$(python3 cli.py --ledger $L mint --currency EUR --p0-cents 4156483 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668 | id_of)
+USD=$(python3 cli.py --ledger $L mint --currency USD --p0-cents 4460987 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668 | id_of)
+python3 cli.py --ledger $L status
+python3 cli.py --ledger $L settle --vault-id $EUR --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger $L settle --vault-id $USD --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger $L cross-check
+```
+
+Expected, summarized: EUR mint 240,588 sats a side, USD 224,165
+(visible in `status`); both settlements at CET step 103;
+`cross-check` ends `"deviation_bps": 0, "within_tolerance": true`.
+The ledger lands in `prototype/ledger/`, which `.gitignore`
+covers — never commit ledger or key material. A `status` on a
+ledger that does not exist refuses with a non-zero exit (a typo'd
+path is not an empty book). A roll of these vaults is correctly
+refused as not due; roll arithmetic is proved by the suites and
+the regtest rehearsal, not by this replay.
+
+The rules behind it: attested mint/settle/roll refuse without a
+pinned oracle key and refuse any other signer; the mint price must
+equal the attested price exactly, and an operator-asserted fixture
+price needs an explicit flag and is labelled as such forever; roll
+prints the HP top-up before anything is recorded. This layer
+builds no transaction, signs nothing, broadcasts nothing —
+`--broadcast` is refused explicitly (section 8).
 
 ### 4.6 Track D — Signet, for operators
 
@@ -723,7 +766,7 @@ any parameter you want to argue with.
 | Regtest rehearsals | Real consensus rules accept the correct transactions and reject the wrong-step, early and cross-tier ones, on a local chain | Live fees, peers, mempool behaviour at scale, liquidity, a peg. Free coins, movable clock, test oracle where stated |
 | Signet WP5, block 335268 | USD and EUR vaults funded and settled on a public test network under **one** oracle round, payouts checked against the arithmetic | Threshold operation, independent operators, a roll (due 2026-12-22, an observation), real capital, a peg |
 | Threshold CETs on regtest | Actual DKG 5-of-7 / 6-of-7 shares can complete both tier CETs; consensus rejects the cross-tier secret | That seven independent operators exist, a real network, or a commercial feed. One process held the operators |
-| Tail rehearsals (19/19, 49/49, 47/47) | Steps 301/302 single-oracle; both threshold tiers; cohort lower/upper/boundary buckets from full tables — real consensus, actual DKG shares, wrong secrets refused | Operator independence (one process), a live feed, Signet tails, a real gap, live fees, or that the fund pays outside an insured epoch (closed cohort fund: regtest 24/24, Rust fee output and transport open) |
+| Tail rehearsals (19/19, 49/49, 47/47) | Steps 301/302 single-oracle; both threshold tiers; cohort lower/upper/boundary buckets from full tables — real consensus, actual DKG shares, wrong secrets refused | Operator independence (one process), a live feed, Signet tails, a real gap, live fees, or that the fund pays outside an insured epoch (closed cohort fund: regtest 24/24, Rust v2 fee output built 18/18 and early transport built in local emulation, DECISIONS 48/46; chunked fund-setup protocol and roll-tx fee output still open) |
 | Cohort band/cushion regtest (26/26) | Threshold shares spent cohort band and 1.5x cushion CETs; outputs checked against an independently re-derived plan | Operator independence or a live cohort (tails: the row above) |
 | Cohort whole-table emulation | All 5,501 buckets a tier settle and conserve; clamps exact; no one-bucket jump reaches 1% of the total; band-only plans refuse by name | All 5,501 buckets spent on chain (four tail buckets did), phone cost (unmeasured — no physical hardware), liquidity or a peg |
 | Stress ABM and who-pays ledger | Consequences of **declared scenarios**: haircuts quantified, small-vault fee breakevens, conservation per path | Measurements. Daily steps, constant funding, no HP hedging or capital cost where the document says so |

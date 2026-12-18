@@ -498,8 +498,13 @@ abertos.** Nenhum portão fecha aqui; o conselho de fechamento julga.
   só-de-saída construída, mint só com rombo zero, 0 sats sobre a manual,
   replay versionado que falha fechado, 11 testes. O **penhasco de fronteira
   de 28.614 sats está medido, não removido**; a 301 não é plana.
+  Correção datada de 2026-12-18 (M5): a perna de mint com rombo zero
+  acima foi removida -- a banda re-alavancava 99,9% da face um centavo
+  acima de um gatilho de pausa de 1 satoshi; o penhasco é só de livro,
+  plano em bruto na L1, precificado em
+  `docs/m5-cliff-and-relever-council-2026-12-18.pt-BR.md`.
 - **C7:** DECISIONS 46–49, índice em português no mesmo commit; matriz da CI
-  com dezesseis ensaios (`rehearse_grid_v2.py` e
+  com dezesseis scripts -- quinze ensaios mais uma sonda (`rehearse_grid_v2.py` e
   `rehearse_insured_funding.py` no push, 180 minutos como teto com folga,
   tempos hospedados não medidos; o ensaio do fundo continua só por despacho);
   o "especificado, não construído" do runbook antecipado trocado pelo que
@@ -549,7 +554,7 @@ antecipada, fiação da taxa do fundo, os dois testes de costura) 36 OK,
 transporte antecipado 10 OK, vizinhos de conflito (cotação v2 do roteador,
 keeper antecipado, liquidação antecipada) 27 OK, Rust em release direcionado
 (fund_fee, early_settle) 14 passados, 148 filtrados, YAML dos workflows
-analisado (dezesseis ensaios). **Não rodado aqui, nomeado:** as suítes
+analisado (quinze ensaios mais uma sonda). **Não rodado aqui, nomeado:** as suítes
 completas de 1.237 do protótipo e 535 do oráculo, a suíte Rust inteira,
 qualquer ensaio em regtest reexecutado na cabeça mesclada (12/12 e 18/18 são
 as corridas das frentes nas árvores delas), qualquer CI hospedada, qualquer

@@ -190,24 +190,30 @@ repositório**; `cli.py`, `wp5.py` e `preflight.py` rodam **de
 isso — vários testes do oráculo importam `prototype.*`, então descobrir
 testes de dentro de `prototype/` não é a invocação documentada.
 
-### 4.2 Trilha A — a conferência de dez minutos
+### 4.2 Trilha A — a conferência de um minuto
 
-Cerca de dez minutos numa máquina comum, dependente da máquina e sem
-garantia. Sem rede, sem nó, sem Rust:
+Medido cerca de 40 segundos no total na máquina de referência
+(2026-12-18: `simulate.py` uns 3 s, docs-sync uns 13 s, testes da
+raiz uns 23 s); dependente da máquina, sem garantia. Sem rede, sem
+nó, sem Rust:
 
 ```bash
-python3 simulate.py
+python3 simulate.py --short
 python3 scripts/check_docs_sync.py
 python3 -m unittest discover -s tests
 ```
 
 O que você deve ver, e o que isso significa:
 
-1. `simulate.py` imprime a aritmética do whitepaper — tabelas de
-   liquidação, crosses, swaps, o exemplo de forward, taxas — e sai com
-   0. Todo número do paper precisa sair desse script. Ele usa taxas
-   ilustrativas, não faz chamadas de rede, não toca em fundos e não
-   prova peg, liquidez nem solvência.
+1. `simulate.py --short` roda todas as seções e asserções e imprime
+   cerca de uma dúzia de linhas: a faixa de laboratório, o exemplo
+   do cofre, a contagem de seções e a última linha, que é a âncora —
+   `OK: arithmetic checks passed (emulation only; no peg,
+   liquidity, solvency or payment proved).` Saída 0 mais essa linha
+   é uma corrida correta. Sem `--short`, a mesma corrida imprime as
+   tabelas completas (30 seções, umas 680 linhas) e termina com a
+   mesma linha `OK:`. Taxas ilustrativas, sem rede, sem fundos, sem
+   provar peg, liquidez nem solvência.
 2. `scripts/check_docs_sync.py` rederiva contagens e parâmetros
    declarados a partir da árvore (roda a auditoria da matemática das
    moedas, conta testes Python por descoberta e testes Rust a partir
@@ -253,7 +259,7 @@ Notas antes de rodar:
 - Reserve tempo real. Medido na C6 no ambiente de referência
   (máquina compartilhada, build Rust limpa): testes cargo 665 s,
   suíte do protótipo 431 s mais 263 s das idas e voltas WP5, suíte
-  do oráculo 717 s. A trilha A levou menos de um minuto. Espere que a suíte do protótipo demore. Os 24 testes WP5 de ida e
+  do oráculo 717 s. A trilha A levou menos de um minuto (uns 40 s medidos em 2026-12-18). Espere que a suíte do protótipo demore. Os 24 testes WP5 de ida e
   volta constroem, cada um, uma grade inteira de CETs. Lento é normal;
   `No space left on device` significa que o seu `TMPDIR` continua
   pequeno demais.
@@ -301,24 +307,62 @@ recusa de coassinatura). Os ensaios de CET de limiar e de mercado de
 taxas estão no mesmo diretório. Nenhum deles é um feed vivo, um mercado
 vivo ou um peg.
 
-### 4.5 Livro-razão em dry-run
+### 4.5 Livro-razão em dry-run — o replay executável, aqui
 
 O livro-razão de emissão / liquidação / roll funciona hoje e não
-transmite nada. Ele vive em `prototype/cli.py`, roda **de
-`prototype/`**, e o procedimento exato — fixar primeiro a chave do
-oráculo, depois emitir, status, liquidar, rolar, conferência cruzada,
-com todas as flags — é a **seção 4 de
-[prototype/runbook.pt-BR.md](prototype/runbook.pt-BR.md)**. Este manual aponta para
-lá em vez de duplicar, para que os dois nunca se afastem.
+transmite nada. Ele vive em `prototype/cli.py` e roda **de
+`prototype/`**. Este replay é executável como está escrito
+(executado em 2026-12-18, saída 0); a forma de operador, com
+espaços reservados, é a seção 4 de
+[prototype/runbook.pt-BR.md](prototype/runbook.pt-BR.md), e este
+bloco é a seção 4.1 dela com os ids dos cofres capturados em vez de
+copiados à mão.
 
-A forma da coisa, para você saber o que está prestes a fazer: emissão,
-liquidação e roll atestados recusam sem uma chave de oráculo fixada e
-recusam qualquer outro assinante; o preço de emissão precisa ser
-exatamente o preço atestado, e um preço de fixture afirmado pelo
-operador exige uma flag explícita e fica rotulado assim para sempre; o
-roll imprime o top-up do HP antes de qualquer coisa ser registrada.
-Essa camada não constrói transação, não assina nada, não transmite
-nada — `--broadcast` é recusado explicitamente (seção 8).
+O que os números são: a emissão padrão é **10.000 centavos = 100
+unidades** por cofre; `--now 1797313668` é 2026-12-15 05:47:48 UTC
+e `1797334553` é 11:35:53 UTC do mesmo dia — os instantes das duas
+rodadas assinadas já na árvore, para uma rodada registrada não ser
+recusada como velha (replay rotulado, nunca preço vivo). `U`/`H`
+são chaves públicas só de teste (o gerador da curva e o dobro dele;
+nunca use para nada real).
+
+```bash
+cd prototype
+K=40dc1a86a338f66ebb6a4e18beb1fee448dadc2fcba3028b52a644bc228b4738
+U=0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
+H=02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
+A1=oracle/runs/attestation-2026-12-15T054748Z.json
+A2=oracle/runs/attestation-2026-12-15T113553Z.json
+L=ledger/replay.jsonl
+id_of() { python3 -c 'import json,sys; print(json.load(sys.stdin)["vault_id"])'; }
+python3 cli.py --ledger $L pin-oracle --oracle-pubkey $K
+EUR=$(python3 cli.py --ledger $L mint --currency EUR --p0-cents 4156483 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668 | id_of)
+USD=$(python3 cli.py --ledger $L mint --currency USD --p0-cents 4460987 --attestation $A1 --oracle-pubkey $K --user-pubkey $U --hp-pubkey $H --now 1797313668 --created-at 1797313668 | id_of)
+python3 cli.py --ledger $L status
+python3 cli.py --ledger $L settle --vault-id $EUR --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger $L settle --vault-id $USD --attestation $A2 --oracle-pubkey $K --now 1797334553
+python3 cli.py --ledger $L cross-check
+```
+
+Esperado, resumido: emissão EUR 240.588 sats por lado, USD 224.165
+(visível no `status`); as duas liquidações no passo CET 103; o
+`cross-check` termina com `"deviation_bps": 0,
+"within_tolerance": true`. O livro cai em `prototype/ledger/`, que
+o `.gitignore` cobre — nunca comite livro nem material de chave.
+Um `status` num livro que não existe recusa com saída diferente de
+zero (caminho digitado errado não é livro vazio). Um roll desses
+cofres é corretamente recusado como não devido; a aritmética de
+roll é provada pelas suítes e pelo ensaio em regtest, não por este
+replay.
+
+As regras por trás: emissão, liquidação e roll atestados recusam
+sem chave de oráculo fixada e recusam qualquer outro assinante; o
+preço de emissão precisa ser exatamente o atestado, e um preço de
+fixture afirmado pelo operador exige flag explícita e fica rotulado
+assim para sempre; o roll imprime o top-up do HP antes de qualquer
+coisa ser registrada. Essa camada não constrói transação, não
+assina nada, não transmite nada — `--broadcast` é recusado
+explicitamente (seção 8).
 
 ### 4.6 Trilha D — Signet, para operadores
 
@@ -751,7 +795,7 @@ para qualquer parâmetro com o qual você queira discutir.
 | Ensaios em regtest | Regras de consenso reais aceitam as transações corretas e rejeitam as do passo errado, as antecipadas e as de outra camada, numa cadeia local | Taxas vivas, pares, comportamento de mempool em escala, liquidez, peg. Moedas grátis, relógio móvel, oráculo de teste onde declarado |
 | WP5 na Signet, bloco 335268 | Cofres de USD e EUR financiados e liquidados numa rede de teste pública sob **uma** rodada de oráculo, pagamentos conferidos contra a aritmética | Operação de limiar, operadores independentes, um roll (devido em 2026-12-22, uma observação), capital real, peg |
 | CETs de limiar em regtest | Cotas reais de DKG 5-de-7 / 6-de-7 conseguem completar as CETs das duas camadas; o consenso rejeita o segredo da outra camada | Que sete operadores independentes existam, uma rede real, ou um feed comercial. Um processo segurou os operadores |
-| Ensaios das caudas (19/19, 49/49, 47/47) | Passos 301/302 no oráculo único; os dois níveis de limiar; baldes inferior/superior/fronteira da coorte de tabelas completas — consenso real, cotas reais de DKG, segredos errados recusados | Independência dos operadores (um processo), feed vivo, caudas na Signet, gap real, taxas vivas, ou que o fundo pague fora de uma época segurada (fundo de coorte fechada: regtest 24/24, saída de taxa em Rust e transporte abertos) |
+| Ensaios das caudas (19/19, 49/49, 47/47) | Passos 301/302 no oráculo único; os dois níveis de limiar; baldes inferior/superior/fronteira da coorte de tabelas completas — consenso real, cotas reais de DKG, segredos errados recusados | Independência dos operadores (um processo), feed vivo, caudas na Signet, gap real, taxas vivas, ou que o fundo pague fora de uma época segurada (fundo de coorte fechada: regtest 24/24, saída de taxa v2 em Rust construída 18/18 e transporte antecipado construído em emulação local, DECISIONS 48/46; protocolo de setup do fundo em pedaços e saída de taxa da tx de roll ainda abertos) |
 | Banda/colchão da coorte em regtest (26/26) | Cotas de limiar gastaram CETs de banda da coorte e do colchão 1,5x; saídas conferidas contra um plano re-derivado de forma independente | Independência de operadores ou uma coorte viva (caudas: a linha acima) |
 | Emulação da tabela inteira da coorte | Todos os 5.501 baldes por nível liquidam e conservam; clamps exatos; nenhum salto de um balde alcança 1% do total; planos só de banda recusam pelo nome | Os 5.501 baldes gastos em cadeia (quatro de cauda foram), custo em celular (não medido — sem hardware físico), liquidez ou peg |
 | ABM de estresse e livro de quem paga | Consequências de **cenários declarados**: haircuts quantificados, equilíbrios de taxa de cofre pequeno, conservação por caminho | Medições. Passos diários, funding constante, sem hedge nem custo de capital do HP onde o documento diz isso |

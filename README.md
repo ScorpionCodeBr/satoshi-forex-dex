@@ -19,6 +19,12 @@ funds to any address claiming to be SATX.
 > is the leveraged other side. **L1** is Bitcoin itself. **WP**, **A**,
 > **B** and **C** numbers are work packages and ruler slices in
 > `V1_RULER.md` — bookkeeping, safe to skip on a first read.
+> **DKG** is the ceremony where oracle operators make one shared
+> key none of them holds alone; **TWAP** a time-weighted average
+> price; **CPFP** paying a stuck transaction's fee through its
+> child; an **AMM** an automated market-maker pool; **bp** a basis
+> point, 0.01%. Tails **301/302** are the two pre-signed outcomes
+> outside the price grid: below the floor, and above the cap.
 
 **Run it in 30 seconds** (Python 3, standard library only, POSIX shell,
 offline; reference environment Python 3.12.3 on Linux — native Windows
@@ -27,7 +33,7 @@ is not claimed as tested). From the repository root:
 ```bash
 git clone https://github.com/ScorpionCodeBr/satoshi-forex-dex.git sfd
 cd sfd
-python3 simulate.py   # laboratory emulation; ends with an OK verdict
+python3 simulate.py --short   # laboratory emulation; a dozen lines, OK verdict last
 ```
 
 Portuguese: [README.pt-BR.md](README.pt-BR.md) ·
@@ -91,30 +97,6 @@ peg, solvency under a real gap, that hedge-provider or LP capital shows up,
 or that seven independent operators exist. The WP6 Signet roll maturing
 2026-12-22 is a dated observation, not a result claimed early.
 
-**Cycles 2-3, 2026-12-17 (DECISIONS 39 status, 42-49), C7/C8 still open:**
-geometric grid v2 wired and versioned (v1 bit for bit and still the
-default; worst 23.2/30.0 bp against v1 50.4/83.0, bilateral), its early
-edge decided as the selector's image of the trigger prices -- one outcome
-priced 6.02 bp of P0 inside the line, declared -- and both v2 settlements
-regtest-spent 12/12; router quote v2 admits tail 302 flat at the cap, and
-the routed 301 was counted and refused in its advertised shape (a fresh
-mint below the floor cannot fund itself, escrow is not proceeds, the draw
-pause forbids it, a measured 28,614-sat boundary cliff) with the exit-only
-route built instead; early settlement wired and its per-operator transport
-built -- separate processes, durable burn, board-first reveal, board
-keeper, in local emulation; and the fund's only possible L1 carrier, a
-closed insured cohort epoch fund (regtest 24/24), now with the Rust v2 fee
-output and drivers (18/18; 84 sats of dust at WP5 scale, so shipped WP5
-vaults refuse insurance by name), beside the proof that a global cap, a
-compulsory fee and any carrier between uninsured strangers are impossible
-in Bitcoin today. Still ahead, exactly: DKG batches and a fallback
-proposer over those processes, the chunked fund-setup protocol, the roll
-transaction's v2 fee output, the 28,614-sat cliff and first-come ledger
-draw, and the complete run, green hosted CI, hidden clients and closing
-council (`GATES_C7_C8.md`). The
-ruler does not move for wiring alone: **35/37 = 94.6% beside 40.8%**,
-design 0.10.0, design, motor and simulations, NOT a product.
-
 ## How it works
 
 ```mermaid
@@ -144,7 +126,8 @@ flowchart LR
    and satoshi rounding; the provider takes the rest, which is a 2x long
    BTC exposure. **Below 0.5x there is not enough BTC in the vault to pay
    face** — the shortfall is real, the insurance fund is finite (a 5% fund
-   covers a 2x gap only to about −51.5%), and beyond it the design states a
+   covers a 2x gap only to about −51.5%, not −52.5%, because the
+   BTC-denominated fund falls with the gap), and beyond it the design states a
    pro-rata haircut **in the ledger model**. Out of band, the per-vault
    L1 tail now exists (DECISIONS 37, 2026-12-17): two more announced
    outcomes, **303 CETs a tier** — below the floor the whole vault to
@@ -189,6 +172,29 @@ flowchart LR
    accounting and incentives under stated assumptions; they are not a DEX
    anyone can trade on, and mint/redeem backstop quotes exclude live
    liquidity that does not exist.
+
+### What cycles 2-3 added (2026-12-17, DECISIONS 39, 42-49; C7/C8 open)
+
+- Grid v2, geometric and versioned (v1 bit for bit, still default;
+  worst 23.2/30.0 bp against v1 50.4/83.0), both v2 settlements
+  regtest-spent 12/12.
+- Tails routed honestly: 302 flat at the cap; the advertised 301
+  mint route counted and refused, the **exit-only** route built,
+  its zero-shortfall mint leg removed 2026-12-18 after the final
+  adversarial pass (M5) showed the band re-levering 99.9% of face.
+  The ledger boundary keeps a measured **28,614-sat** cliff at a
+  week, growing with lineage age; on L1 gross it is flat.
+- Early settlement wired, per-operator transport in local
+  emulation; the closed insured cohort epoch fund (regtest 24/24)
+  with the Rust v2 fee output (18/18; dust at WP5 scale), beside
+  the proof that a global cap, a compulsory fee and any carrier
+  between uninsured strangers are impossible in Bitcoin today.
+- Still ahead, exactly: DKG batches/fallback proposer, the chunked
+  fund-setup protocol, the roll transaction's v2 fee output, the
+  cliff and first-come ledger draw, and the complete run, green
+  hosted CI and closing council (`GATES_C7_C8.md`). **35/37 = 94.6% beside 40.8%**, design, motor and simulations, NOT a
+  product.
+
 
 ## Worked example — run from the code
 

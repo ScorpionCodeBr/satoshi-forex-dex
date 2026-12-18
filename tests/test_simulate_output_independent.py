@@ -256,8 +256,14 @@ class Output(unittest.TestCase):
                          (r"AMM \(0.05%\).*net R\$ ([\d,]+\.\d+)", amm),
                          (r"vault \(0.20%\):\s+cost US\$ ([\d.]+)", 20),
                          (r"vault \(0.20%\).*net R\$ ([\d,]+\.\d+)", vault),
-                         (r"Saving.*US\$ ([\d.]+)", 545),
-                         (r"Saving.*\+R\$ ([\d,]+\.\d+)", amm - bank)]:
+                         # Before tax only (2026-12-18 hidden
+                         # clients): the 3.5% IOF in the bank line is
+                         # not a saving, so the difference compares
+                         # the 2% spread with the 0.05% fee -- US$ 195,
+                         # never the old US$ 545.
+                         (r"before tax.*US\$ ([\d.]+)", 195),
+                         (r"before tax.*\+R\$ ([\d,]+\.\d+)",
+                          amm - 10000 * Fraction(98, 100) * usd_brl)]:
             check(self, h, re.search(pat, s)[1], exp)
 
         h, s = self.sec("Forward hedge")
@@ -544,9 +550,15 @@ class Output(unittest.TestCase):
                                      r"([\d,]+\.\d+)", s)[1], vault)
             bank = num(re.search(r"Bank \(.*?\): net (?:R\$ )?([\d,]+\.\d+)",
                                  s)[1])
-            m = re.search(r"Saving, AMM vs bank \(model, no live AMM/liquidity\): (?:US\$ [\d.]+ \| )?"
+            m = re.search(r"Fee/spread difference, AMM vs bank, before tax \(model, no live AMM/liquidity\): (?:US\$ [\d.]+ \| )?"
                           r"\+?(?:R\$ )?([\d,]+\.\d+)", s)
-            check(self, h, m[1], float(amm) - bank, extra_tol=0.01)
+            # BRL's bank net includes 3.5% IOF, which is not a saving
+            # (2026-12-18): its difference is against the 2% spread
+            # alone. Every other bank quote is spread/fee only.
+            bank_pretax = (10000 * 0.98 * float(per_usd)
+                           if ccy == "BRL" else bank)
+            check(self, h, m[1], float(amm) - bank_pretax,
+                  extra_tol=0.01)
             # EUR cross swap
             m = re.search(rf"10,000 SATEUR -> SAT{ccy}: gross (?:R\$ )?"
                           r"([\d,]+\.\d+) \w* ?\| fee (?:R\$ )?([\d,]+\.\d+) \| "
@@ -819,12 +831,12 @@ class Output(unittest.TestCase):
 EXPECTED = {'== AMM re-centring cadence (DECISIONS.md section 11) == (bounds)': 27,
  '== AMM shoot-out: SATEUR/SATUSD, $1M pool, oracle 1.08 ==': 34,
  '== Attributed-claim authorization/cadence (DECISIONS.md section 17) ==': 18,
- '== Cost comparison: US$ 10,000 USD -> BRL (WHITEPAPER.md section 6) ==': 8,
+ '== Cost comparison: US$ 10,000 USD -> BRL (WHITEPAPER.md sections 2.1/6.1) ==': 8,
  '== Decision grid: open Phase 2 parameters (not adopted) ==': 158,
  '== Draw authorization and proof (DECISIONS.md section 19) ==': 16,
- '== Fees, 10,000 EUR / 30 days (WHITEPAPER.md section 7) ==': 4,
- '== Forex DEX swaps (WHITEPAPER.md section 4.2) ==': 13,
- '== Forward hedge (WHITEPAPER.md section 4.4) ==': 3,
+ '== Fees, 10,000 EUR / 30 days (WHITEPAPER.md sections 7/8) ==': 4,
+ '== Forex DEX swaps (WHITEPAPER.md section 6.1) ==': 13,
+ '== Forward hedge (WHITEPAPER.md section 6.2) ==': 3,
  '== In-kind insurance balance (DECISIONS.md section 12) ==': 26,
  '== Insurance-claim trigger (DECISIONS.md section 16) ==': 42,
  '== Per-holder haircut allocation (DECISIONS.md section 18) ==': 6,

@@ -69,6 +69,16 @@ class CliProperties(unittest.TestCase):
         self.assertEqual(json.loads(out)["mode"], "dry-run")
         self.assertEqual(self.run_cli(["status"])[0], 0)
 
+    def test_missing_ledger_status_refused(self):
+        # Hidden clients, 2026-12-18: a typo'd path exited 0 with
+        # an empty book. Reading commands refuse; mint still creates.
+        for cmd in (["status"], ["cross-check"]):
+            code, _, err = self.run_cli(cmd)
+            self.assertNotEqual(code, 0, cmd)
+            self.assertIn("does not exist", err)
+        self.assertEqual(self.run_cli(self.mint())[0], 0)
+        self.assertEqual(self.run_cli(["status"])[0], 0)
+
     def test_non_canonical_numbers_refused(self):
         for value in ("10_000_000", "+100", " 100", "0100", "1.0",
                       "1e7", "0x10", "١٠٠", "9" * 5000):

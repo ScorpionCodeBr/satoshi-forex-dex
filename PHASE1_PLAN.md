@@ -6663,8 +6663,16 @@ route, +6 board keeper, +12 grid v2 early, +5 fund fee wiring, +2 seam
 tests at integration) and 535 tests in `prototype/oracle/tests` (+10 early
 transport), the Rust crate carries 163 `#[test]` functions, the root suite
 is 111 tests, and `prototype/regtest` carries 6 offline tests. Docs-sync is
-133 checks; sixteen regtest rehearsals in the CI matrix (fund dispatch-only).
+133 checks; fifteen regtest rehearsals plus one probe in the CI matrix (fund dispatch-only).
 Counts are not runs: the exact runs of this integration, and what was not
 run complete on this head, are in the cycle-3 addendum of `GATES_C7_C8.md`.
 Design version stays 0.10.0; 35/37 = 94.6% beside 40.8% full vision,
 C7/C8 still open.
+
+Count note, 2026-12-18 (hidden-clients surface fixes plus M5;
+supersedes the totals above): discovery counts 1250 tests in
+`prototype/tests` (final adversarial +10, M5 cliff/band +2, missing
+ledger +1), 535 tests in `prototype/oracle/tests`, 163 Rust
+`#[test]` functions, root suite 113 tests. Parallel fronts may move
+these again; the integrator re-measures. Design version bump is the
+closing integrator's, not this slice's.

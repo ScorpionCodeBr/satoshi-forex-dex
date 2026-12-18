@@ -359,6 +359,16 @@ def main(argv=None):
                 expected_sequences=args.expect_sequence)
             _print(result)
             return 0 if result["ready"] else 3
+        if args.cmd in ("status", "cross-check", "settle", "roll") \
+                and not Path(args.ledger).exists():
+            # Hidden clients, 2026-12-18: a typo'd ledger path used
+            # to exit 0 with an empty book. Only pin-oracle/mint may
+            # create a ledger; reading one that does not exist is a
+            # refusal, never an empty success.
+            print(f"refused: ledger {args.ledger} does not exist; "
+                  "only pin-oracle or mint creates one -- check the "
+                  "path", file=sys.stderr)
+            return 1
         ledger = lifecycle.Ledger(args.ledger)
         if args.cmd == "pin-oracle":
             _print(ledger.pin_oracle(

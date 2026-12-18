@@ -7454,8 +7454,17 @@ da fiação da taxa do fundo, +2 testes de costura na integração) e 535 testes
 em `prototype/oracle/tests` (+10 do transporte antecipado), a crate Rust
 carrega 163 funções `#[test]`, a suíte da raiz tem 111 testes, e
 `prototype/regtest` carrega 6 testes offline. O docs-sync tem 133 checagens;
-dezesseis ensaios em regtest na matriz da CI (fundo só por despacho).
+quinze ensaios mais uma sonda em regtest na matriz da CI (fundo só por despacho).
 Contagem não é corrida: as corridas exatas desta integração, e o que não
 rodou completo nesta cabeça, estão no adendo do ciclo 3 de
 `GATES_C7_C8.pt-BR.md`. A versão de desenho fica 0.10.0; 35/37 = 94,6% ao
 lado de 40,8% da visão completa, C7/C8 ainda abertos.
+
+Nota de contagem, 2026-12-18 (correções de superfície dos clientes
+ocultos mais M5; supera os totais acima): a descoberta conta 1250
+testes em `prototype/tests` (adversarial final +10, penhasco/banda
+M5 +2, livro inexistente +1), 535 testes em
+`prototype/oracle/tests`, 163 funções Rust `#[test]`, suíte da raiz
+com 113 testes. Frentes paralelas podem mover isso de novo; quem
+integra remede. O bump da versão do desenho é do integrador de
+fechamento, não desta fatia.
