@@ -57,6 +57,26 @@ pub const MATURITY_SECONDS: u64 = 604_800;
 /// maturity plus a grace day, well inside this ceiling.
 pub const REFUND_LOCKTIME_MAX_DELAY_SECONDS: u64 = MATURITY_SECONDS;
 
+/// Earliest the refund locktime may sit after maturity: one day,
+/// the grace every driver already fixed (`REFUND_GRACE_SECONDS`
+/// in the Python drivers), now the library floor too (C8
+/// remainder 6, 2026-12-17). Why a day and not the normal tier's
+/// 3,600 s: the window must cover the attestation itself (TWAP
+/// close, threshold aggregation), the normal CETs' 3,600 s
+/// priority delay, median-time-past lag (about an hour behind
+/// wall clock in expectation, miner-pushable within consensus
+/// bounds), fee congestion and a keeper that is offline for
+/// hours and retries -- a refund final inside any of those lets
+/// the losing party unwind at par instead of settling, which is
+/// the whole attack the timelock exists to stop. Why not more:
+/// a silent oracle then locks both collaterals longer for no
+/// named threat, and the ceiling above already bounds it. The
+/// cost is declared: oracle silence is detected at maturity but
+/// the exit opens a day later, exactly as the drivers always
+/// behaved; the library merely stops letting a counterparty
+/// negotiate it away.
+pub const REFUND_LOCKTIME_MIN_GRACE_SECONDS: u64 = 86_400;
+
 /// Early-roll trigger: 3,000 bps = 30% (PHASE1_PLAN.md WP2/WP6).
 pub const ROLL_TRIGGER_BPS: u32 = 3_000;
 

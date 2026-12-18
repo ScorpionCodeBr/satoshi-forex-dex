@@ -3940,3 +3940,67 @@ in-band tolerance 50.4/83.0 bp, bilateral, the fund does not cover
 it. Reopening trigger: a wired v2 worst above 50 bp in any class,
 or a fund L1 carrier existing (remainder 3), which would make
 reimbursement priceable again.
+
+## 40. C8 code remainders: refund grace floor, no redeem fee on 301, WP5 tails pre-checked (2026-12-17)
+
+(Numbered 40 at hard15 integration; the parallel grid/deductible council kept 39.)
+
+**Refund minimum grace (remainder 6).** `refund_tx` now refuses a
+locktime inside `REFUND_LOCKTIME_MIN_GRACE_SECONDS` = 86,400 s
+after maturity -- the grace every driver already fixed, made the
+library floor. Until now maturity + 1 s built on the
+single-oracle path, and the threshold/cohort tier-window check
+alone passed +3,601 s (checked, not assumed; both setups rebuild
+the refund through `refund_tx`, so one floor closes all three
+paths, plus signing, receiving and stored-setup decode). Why a
+day and not the normal tier's 3,600 s: the window must cover the
+attestation, the normal CETs' 3,600 s delay, median-time-past
+lag, fee congestion and a keeper offline for hours; why not
+more: a silent oracle would lock both collaterals longer for no
+named threat (ceiling unchanged, one vault cycle). Declared
+cost: silence is detected at maturity, the exit opens a day
+later -- exactly the drivers' behaviour, no longer negotiable
+away. The Python keeper registration refuses inside the grace
+too (a custom +1 s locktime registered there and failed only
+later, in Rust). Old stored setups with a shorter grace now fail
+decode by name; every driver wrote 86,400 s. Two regtest
+rehearsals that built +3,600 s refunds now use the grace day
+(not re-run in this front).
+
+**No redeem fee on tail 301 (remainder 5c).** One rule, one
+source (`lifecycle.redeem_fee_for_outcome`): grid and 302, the
+user pays 10 bp of the gross BTC leg; 301, nobody pays. The
+engine gap path -- the authoritative exit the insurance
+obligation keys on -- never charged it; lifecycle `settle()`
+recorded 222 sats on the prototype vault only because the tails
+arrived after the fee code, so one crash settled two ways. The
+claim below the floor is already impaired, the HP share is 0,
+and the insurance shortfall keys on the gross total, so the fee
+would be covered by no one. (Protocol fees have no L1 carrier on
+any outcome, section 35; that limit is not the reason.)
+Declared cost: a bounded 10 bp step at the floor (user net
+222,000 sats at step 0, 222,222 one cent below, prototype
+vault), the engine's pre-existing boundary, inside the
+50.4/83.0 bp grid deviation. Conservation asserted per line:
+user net + HP + fee == total. A lifecycle journal written in the
+one-day window with a 301 fee line now re-derives as a mismatch,
+loudly, not silently accepted.
+
+**WP5 completion wired to tails, burn last (remainder 5a).** A
+secret-free Rust `check-cet` mode decodes the setup (re-deriving
+and verifying every outcome and the refund) and prints the row
+and actual transaction outputs; the driver compares them with
+its independently derived expectation BEFORE `dlc.attest` burns
+the oracle nonce, for every outcome. 301, 302 and the grid floor
+settle -- the floor was refused as a "zero-fee CET" and never
+was one in Rust (one output, user pays the 200-sat relay fee out
+of the whole vault, regtest-confirmed on 301 in section 37), and
+refusing step 0 while settling the byte-identical 301 would be
+incoherent. `confirm-cet` binds the one-output shape too, and a
+roll from a tail refuses by name in the driver (302 would
+otherwise reopen at the cap price on a sentinel). Proved through
+the real binary: tampered setup refuses with no used-nonce
+registry, then the honest setup settles 301; 302 at the exact
+cap split; floor single output. Offline with fake UTXOs -- no
+tail was broadcast by this driver on any network, and the router
+backstop (remainder 5, versioned quote) stays open.

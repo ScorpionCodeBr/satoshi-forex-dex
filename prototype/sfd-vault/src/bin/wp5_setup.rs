@@ -38,6 +38,12 @@
 //!   wp5_setup complete <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
 //!       <setup-file> <step>   (attestation secret hex on stdin)
+//!   wp5_setup check-cet <same arguments as complete, no stdin>
+//!       secret-free cross-check of one pre-signed outcome (grid
+//!       or tail 301/302): decode re-derives and verifies the
+//!       whole setup, then this prints the row and the actual
+//!       transaction outputs, so the driver can refuse a
+//!       disagreement BEFORE attesting burns the oracle nonce
 //!   wp5_setup cohort-setup <usd|eur|brl> <p0_cents> <mint_cents>
 //!       <created_at> <user-secret-file> <hp-secret-file>
 //!       <cohort-maturity>
@@ -613,6 +619,60 @@ fn main() {
             println!("outputs={}", target.tx.output.len());
             println!("user_output_sats={}", target.tx.output[0].value.to_sat());
             println!("fee_sats={}", target.fee_sats);
+        }
+
+        "check-cet" => {
+            // C8 remainder 5a: the pre-burn cross-check. Same
+            // arguments as `complete`, no secret read at all.
+            if args.len() != 9 {
+                fail(
+                    "usage: wp5_setup check-cet <usd|eur|brl> <p0> <mint> <created_at> \
+                      <user-pk> <hp-pk> <setup-file> <step>",
+                );
+            }
+            let user_pk = parse_pubkey33(&args[5], "user pubkey");
+            let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
+            let terms = VaultTerms::new(
+                user_pk.serialize(),
+                hp_pk.serialize(),
+                currency(&args[1]),
+                parse_u64(&args[2], "p0_cents"),
+                parse_u64(&args[3], "mint_cents"),
+                parse_u64(&args[4], "created_at"),
+            )
+            .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
+            let setup_bytes = std::fs::read(&args[7])
+                .unwrap_or_else(|e| fail(&format!("cannot read setup file: {e}")));
+            // Decode re-derives every outcome transaction and
+            // verifies every adaptor signature and the refund;
+            // a tampered or pre-tail setup refuses here, before
+            // any nonce is at risk.
+            let setup = decode_presigned_setup(&setup_bytes, &terms)
+                .unwrap_or_else(|e| fail(&format!("setup refused: {e}")));
+            let step: usize = args[8]
+                .parse()
+                .unwrap_or_else(|_| fail("step is not an unsigned integer"));
+            let target = setup
+                .presigned
+                .get(step)
+                .unwrap_or_else(|| fail("step outside the announced outcomes"));
+            println!("step={}", target.payout.step);
+            println!("price_cents={}", target.payout.price_cents);
+            println!("user_sats={}", target.payout.user_sats);
+            println!("hp_sats={}", target.payout.hp_sats);
+            println!("outputs={}", target.tx.output.len());
+            println!("user_output_sats={}", target.tx.output[0].value.to_sat());
+            println!(
+                "hp_output_sats={}",
+                target
+                    .tx
+                    .output
+                    .get(1)
+                    .map(|o| o.value.to_sat())
+                    .unwrap_or(0)
+            );
+            println!("fee_sats={}", target.fee_sats);
+            println!("outcomes={}", setup.presigned.len());
         }
 
         "cohort-setup" => {

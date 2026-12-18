@@ -595,8 +595,11 @@ class Engine:
                 state["p0_cents"], state["mint_cents"],
                 state["total_sats"],
                 lifecycle.TAIL_ABOVE_CAP_STEP, _class_of(state))
-        fee = lifecycle.fee_sats(cet["user_sats"],
-                                 lifecycle.REDEEM_FEE_BPS)
+        # Single fee rule (lifecycle.redeem_fee_for_outcome):
+        # grid and 302 pay 10 bp here; 301 never reaches redeem
+        # (gap_settle above, fee waived there and in lifecycle).
+        _fee_bps, fee = lifecycle.redeem_fee_for_outcome(
+            cet["step"], cet["user_sats"])
         entry = self._append({
             "kind": "redeem", "vault_id": vault_id,
             "booking_seq": booked.seq, "round_hash": booked.round_hash,

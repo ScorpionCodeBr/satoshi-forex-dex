@@ -161,7 +161,7 @@ def main():
 
         # Anchor the chain clock at the prototype terms' created_at
         # (1,700,000,000 in the example) so the refund leg's
-        # timestamp locktime (maturity + 1 hour) starts in the
+        # timestamp locktime (maturity + 1 day) starts in the
         # future, as it would on Signet.
         node.cli("setmocktime", 1_700_000_000)
         node.cli("createwallet", "miner")
@@ -235,8 +235,8 @@ def main():
         # --- Leg 2: SATEUR refund after locktime, no attestation ---
         txid, vout = fund("eur", 240_000)
         # Maturity is created_at + 7 days = 1,700,604,800; the refund
-        # locktime sits one hour past it.
-        locktime = 1_700_604_800 + 3_600
+        # locktime sits the builder's minimum grace (one day) past it.
+        locktime = 1_700_604_800 + 86_400
         refund = cargo_example("refund", "eur", txid, vout, locktime, 100)
         check("refund returns 120,000 - 100 to each side",
               int(refund["each_sats"]) == 119_900, refund["each_sats"])

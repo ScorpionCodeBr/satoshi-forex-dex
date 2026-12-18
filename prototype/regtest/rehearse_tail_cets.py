@@ -205,7 +205,7 @@ def main():
         print(f"node: {node.rpc('getnetworkinfo')['subversion']} "
               f"(regtest, mocktime, test keys only)")
         # Anchor the chain clock at the prototype terms' created_at
-        # so each refund's timestamp locktime (maturity + 1 hour)
+        # so each refund's timestamp locktime (maturity + 1 day)
         # starts in the future, as it would on a live chain.
         node.cli("setmocktime", CREATED_AT)
         node.cli("createwallet", "miner")
@@ -270,10 +270,10 @@ def main():
         def refund_exists_but_unused(leg, txid, vout):
             # The exit the tails replace out here: co-signed,
             # through the secret-free receiving gate in Rust, and
-            # non-final until an hour past maturity. Built and
-            # shown, never broadcast -- the tail CET settles.
+            # non-final until the one-day grace past maturity.
+            # Built and shown, never broadcast -- the tail CET settles.
             refund = cargo_example("refund", "usd", txid, vout,
-                                   MATURITY + 3_600, 100)
+                                   MATURITY + 86_400, 100)
             check(f"{leg}: refund still exists (111,111 - 100 sats "
                   f"to each side)",
                   int(refund["each_sats"]) == COLLATERAL - 100,

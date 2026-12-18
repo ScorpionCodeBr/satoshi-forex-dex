@@ -1253,6 +1253,22 @@ def confirm_funding(run_dir, *, currency, tx_status_fn=None):
     return record
 
 
+def _expected_cet_outputs(payout, total, agreed_fee=CET_FEE_SATS):
+    """(user output, HP output, fee) the Rust CET must carry,
+    derived here independently of Rust (cet_effective_fee_sats
+    there): HP share covering fee + dust pays the agreed fee
+    from its share, two outputs; otherwise one output, fee
+    max(agreed, HP share) -- at the floor and tail 301 (HP 0)
+    the user pays the 200-sat relay fee out of the whole vault,
+    never a zero-fee transaction. Conservation by construction:
+    outputs + fee == total."""
+    if payout["hp_sats"] >= agreed_fee + TOPUP_MIN_CHANGE_SATS:
+        return (payout["user_sats"],
+                payout["hp_sats"] - agreed_fee, agreed_fee)
+    fee = max(agreed_fee, payout["hp_sats"])
+    return total - fee, 0, fee
+
+
 def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     """Attest the settled step and complete its CET; returns hex.
 
@@ -1310,32 +1326,42 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
     total = 2 * _require_int(
         "recorded collateral",
         _field(record, "collateral_sats_per_side"), 1, MAX_SATS)
-    payout = lifecycle.cet_for_price(record["p0_cents"],
-                                     record["mint_cents"], total,
-                                     p1_cents)
-    if payout is None:
-        # Tails 301/302 exist in the announced outcomes
-        # (lifecycle.outcome_for_price); this WP5 completion
-        # path is NOT wired to them yet, on purpose: it burns
-        # the oracle nonce in dlc.attest BEFORE the Rust
-        # `complete` step cross-checks the payouts, 301 is the
-        # zero-HP-share relay-fee question step 0 already
-        # refuses below, and the fee cross-check here assumes
-        # hp_sats - CET_FEE_SATS. Wire it only with the Rust
-        # complete step proven on 301/302 and the burn ordered
-        # after that proof -- never by swapping in
-        # outcome_for_price alone.
+    # Tails included (C8 remainder 5a, 2026-12-17): 301 below
+    # the floor, 302 above the cap, and the grid floor itself,
+    # which this path used to refuse as a "zero-fee CET" -- it
+    # never was one in Rust (the user pays the relay fee out of
+    # the whole vault, regtest-confirmed on 301), and refusing
+    # step 0 while settling the byte-identical 301 would be
+    # incoherent. The order is the fix: the secret-free Rust
+    # cross-check runs FIRST (decode re-derives and verifies the
+    # whole setup; the row and actual outputs must match the
+    # independently derived expectation), and only then does
+    # dlc.attest burn the oracle nonce. A disagreement or a
+    # tampered/pre-tail setup refuses with nothing attested.
+    payout = lifecycle.outcome_for_price(record["p0_cents"],
+                                         record["mint_cents"], total,
+                                         p1_cents)
+    rust_args = [currency.lower(), str(record["p0_cents"]),
+                 str(record["mint_cents"]), str(record["created_at"]),
+                 record["user_pubkey"], record["hp_pubkey"],
+                 record["setup_file"], str(payout["step"])]
+    checked = _run_rust(["check-cet", *rust_args])
+    user_out, hp_out, fee = _expected_cet_outputs(payout, total)
+    expected = {"step": payout["step"],
+                "price_cents": payout["price_cents"],
+                "user_sats": payout["user_sats"],
+                "hp_sats": payout["hp_sats"],
+                "outputs": 2 if hp_out else 1,
+                "user_output_sats": user_out,
+                "hp_output_sats": hp_out, "fee_sats": fee,
+                "outcomes": lifecycle.OUTCOME_COUNT}
+    got = {k: int(checked[k]) for k in expected
+           if k in checked and checked[k].lstrip("-").isdigit()}
+    if got != expected:
         raise Wp5Error(
-            f"settlement price {p1_cents} cents is outside the "
-            f"[0.5x, 2.0x] grid of P0 {record['p0_cents']}; a "
-            "tail CET (301/302) exists but WP5 completion is "
-            "not wired to it yet (nonce-burn ordering and the "
-            "floor relay fee); nothing was attested")
-    if payout["step"] == 0:
-        raise Wp5Error(
-            "settlement lands on the grid floor (HP share 0, "
-            "zero-fee CET); completion refuses it by design -- "
-            "who pays relay at the floor is an open WP5 question")
+            f"Rust pre-signed outcome {payout['step']} disagrees "
+            f"with the derived payout ({got} != {expected}); "
+            "nothing was attested, the oracle nonce is unburned")
     ann = json.loads(Path(record["announcement_file"]).read_text())
     nonce_secret = bytes.fromhex(
         (run_dir / f"oracle-nonce-{currency.lower()}.key")
@@ -1347,15 +1373,18 @@ def complete(run_dir, *, currency, p1_cents, oracle_secret=None):
         price_bps=payout["price_bps"], user_sats=payout["user_sats"],
         hp_sats=payout["hp_sats"],
         registry_path=str(run_dir / "used-nonces.json"))
-    out = _run_rust([
-        "complete", currency.lower(), str(record["p0_cents"]),
-        str(record["mint_cents"]), str(record["created_at"]),
-        record["user_pubkey"], record["hp_pubkey"],
-        record["setup_file"], str(payout["step"])],
-        stdin=attestation["secret"] + "\n")
-    if int(out["user_sats"]) != payout["user_sats"] or \
-            int(out["hp_sats"]) != payout["hp_sats"] - CET_FEE_SATS:
-        raise Wp5Error("completed CET payouts disagree with the grid")
+    out = _run_rust(["complete", *rust_args],
+                    stdin=attestation["secret"] + "\n")
+    # Same expectation the pre-burn check proved (complete prints
+    # the gross user row and the HP output); a mismatch now can
+    # only be a driver/binary skew, and it still refuses loudly
+    # instead of recording a settlement nobody derived.
+    if int(out["user_sats"]) != payout["user_sats"] \
+            or int(out["hp_sats"]) != hp_out \
+            or int(out["user_output_sats"]) != user_out \
+            or int(out["fee_sats"]) != fee:
+        raise Wp5Error("completed CET payouts disagree with the "
+                       "pre-checked outcome")
     if currency == "BRL":
         record["settlement_price_source"] = \
             "ptax-derived-fix (operator-supplied at complete)"
@@ -1412,21 +1441,26 @@ def confirm_cet(run_dir, *, currency, tx_status_fn=None):
                        record.get("cet_fee_sats", CET_FEE_SATS),
                        0, MAX_SATS)
     cet = _nested(record, "cet") or {}
-    if payout["user_sats"] + payout["hp_sats"] != 2 * collateral \
-            or payout["hp_sats"] <= fee:
+    if payout["user_sats"] + payout["hp_sats"] != 2 * collateral:
         raise Wp5Error(
-            "recorded payout does not conserve the vault total "
-            "minus a positive HP share after the CET fee; "
+            "recorded payout does not conserve the vault total; "
             "refusing to confirm against it")
+    # One output at the floor / tail 301 (user pays the relay
+    # fee), two elsewhere -- the same derived expectation the
+    # pre-burn cross-check proved, so a tail CET is confirmable
+    # instead of stranded completed-but-unconfirmable.
+    user_out, hp_out, _fee = _expected_cet_outputs(
+        payout, 2 * collateral, fee)
+    outputs = [(0, _field(record, "user_payout_script_hex"),
+                user_out)]
+    if hp_out:
+        outputs.append((1, _field(record, "hp_payout_script_hex"),
+                        hp_out))
     read = tx_status_fn or chainview.tx_status
     try:
         view = read(
             _field(cet, "cet_txid", "CET recording"),
-            expected_outputs=[
-                (0, _field(record, "user_payout_script_hex"),
-                 payout["user_sats"]),
-                (1, _field(record, "hp_payout_script_hex"),
-                 payout["hp_sats"] - fee)],
+            expected_outputs=outputs,
             expected_inputs=[
                 (0, _field(record, "funding_txid"), 0,
                  _field(record, "vault_script_hex"),
@@ -1576,6 +1610,13 @@ def _roll_plan_record(record, roll_fee_sats):
                            0, MAX_SATS)
     maturity = _require_int("recorded maturity",
                             _field(record, "maturity"), 0)
+    if lifecycle.is_tail_step(payout["step"]):
+        raise Wp5Error(
+            f"roll from a tail outcome ({payout['step']}) is "
+            "refused: the tail carries no real reopening price "
+            "(its price is the boundary, its bps a sentinel) -- "
+            "the tail CET is the settlement; mint a fresh vault "
+            "at a real price")
     if payout["hp_sats"] <= cet_fee:
         raise Wp5Error(
             "HP payout does not cover the CET fee; nothing to roll")

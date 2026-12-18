@@ -355,6 +355,65 @@ class EngineAndJournalTailTest(unittest.TestCase):
                 self.assertEqual(reloaded.vaults(), ledger.vaults())
 
 
+    def test_301_charges_no_redeem_fee_in_any_ledger(self):
+        # C8 remainder 5c: lifecycle settle() recorded the 10 bp
+        # redeem-fee line on tail 301 while the engine gap path
+        # (the same whole-vault split, the exit the insurance
+        # obligation keys on) charges none -- one crash, two
+        # ledgers, 222 sats apart on this vault. The fee is
+        # waived on 301 everywhere: the claim is already impaired
+        # (whole vault < face), the HP share is 0, and the
+        # insurance shortfall keys on the gross total, so the
+        # fee would be covered by no one. 302 and the grid
+        # keep the normal fee. Conservation per line: user net +
+        # HP + fee == total, payer named (the user, or nobody).
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = lifecycle.Ledger(Path(tmp) / "ledger.jsonl")
+            ledger.pin_oracle(LF.PUBKEY)
+            vault = lifecycle.mint(
+                ledger, currency="USD", p0_cents=9_000_000,
+                mint_cents=10_000, user_pubkey=LF.USER_PK,
+                hp_pubkey=LF.HP_PK, created_at=LF.NOW - 86_400)
+            s = lifecycle.settle(
+                ledger, vault_id=vault["vault_id"],
+                attestation=LF.signed_round(30_000.0),
+                oracle_pubkey=LF.PUBKEY, now=LF.NOW)["settlement"]
+            self.assertEqual(s["cet_step"], 301)
+            self.assertEqual(
+                (s["redeem_fee_bps"], s["redeem_fee_sats"],
+                 s["user_net_sats"], s["hp_sats"]),
+                (0, 0, vault["total_sats"], 0))
+            self.assertEqual(s["user_net_sats"] + s["hp_sats"]
+                             + s["redeem_fee_sats"],
+                             vault["total_sats"])
+            self.assertEqual(ledger.close_record_mismatches(), [])
+            life_net = s["user_net_sats"]
+        # The engine gap path credits its whole total too and
+        # collects no fee (mint fee only; its P0 is the round's,
+        # so its total is its own, not the fixture's).
+        eng = E.minted()
+        total = eng.vault("vault-1")["total_sats"]
+        fees_before = eng.fees_sats
+        low = stress_twap.select_attested_price(
+            30_000 * E.USD, 31_000 * E.USD, 30_000 * E.USD, None,
+            30_000 * E.USD)
+        result = eng.gap_settle("vault-1", E.signed(low),
+                                stress_fired=False,
+                                breaker_active=False, now=E.NOW)
+        self.assertTrue(result.applied, result.failures)
+        self.assertEqual(result.entry["user_sats"], total)
+        self.assertEqual(eng.fees_sats, fees_before)
+        self.assertEqual(life_net, 222_222)
+        # One rule, one source: 301 waived, floor/302/grid normal.
+        for step, user in ((0, 222_222), (301, 222_222),
+                           (302, 55_556), (150, 111_111)):
+            bps, fee = lifecycle.redeem_fee_for_outcome(step, user)
+            if step == 301:
+                self.assertEqual((bps, fee), (0, 0))
+            else:
+                self.assertEqual(bps, lifecycle.REDEEM_FEE_BPS)
+                self.assertEqual(fee, user * 10 // 10_000)
+
     def test_autoroll_pre_tail_journal_still_replays(self):
         keeper = A.make_keeper()
         A.flagged_due(keeper)

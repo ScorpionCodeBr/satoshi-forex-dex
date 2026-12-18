@@ -624,6 +624,43 @@ def fee_sats(amount_sats, fee_bps):
     return amount_sats * fee_bps // 10_000
 
 
+def redeem_fee_for_outcome(step, user_sats):
+    """(bps, sats) of the redeem fee for one settled outcome --
+    the single source every ledger prices from (C8 remainder 5c).
+
+    Tail 301 (strictly below the floor) charges NONE, in the
+    lifecycle ledger exactly as in the engine gap path, which is
+    the authoritative exit the insurance obligation keys on and
+    never charged it; lifecycle settle() recorded the line only
+    because the tails arrived after the fee code, so one crash
+    settled 222 sats apart on the prototype vault depending on
+    which ledger wrote it. Who pays, per line: on the grid and
+    tail 302 the user pays 10 bp of the gross BTC leg (protocol
+    fees are ledger numbers with no L1 carrier on ANY outcome,
+    DECISIONS.md section 35 -- that limit is not the reason
+    here); on 301 nobody pays, because the claim is already
+    impaired (the whole vault is worth less than face), the HP
+    share is 0, and the insurance shortfall is derived from the
+    gross total, so a fee would come straight out of the
+    impaired user and be covered by no one. Declared cost of
+    the waiver: a bounded 10 bp step at the floor (user net
+    222,000 sats at step 0, 222,222 one cent below it on the
+    prototype vault) -- the engine's pre-existing boundary,
+    inside the 50.4/83.0 bp grid deviation and the fund
+    deductible, recorded in DECISIONS.md rather than hidden.
+    Conservation either way: user net + HP + fee == total.
+    """
+    _require_int("outcome step", step, 0)
+    if step >= OUTCOME_COUNT:
+        raise LifecycleError(
+            f"outcome step {step} is past the pinned table "
+            f"({OUTCOME_COUNT} outcomes); no fee rule exists for it")
+    _require_int("fee amount", user_sats, 0)
+    if step == TAIL_BELOW_FLOOR_STEP:
+        return 0, 0
+    return REDEEM_FEE_BPS, fee_sats(user_sats, REDEEM_FEE_BPS)
+
+
 def _x_is_curve_point(x):
     if x >= _SECP256K1_P:
         return False
@@ -1166,8 +1203,9 @@ class Ledger:
                 exact_user, exact_hp = settle_sats(
                     mint["total_sats"], mint["mint_cents"], p1) \
                     if cet is not None else (None, None)
-                fee = fee_sats(cet["user_sats"], REDEEM_FEE_BPS) \
-                    if cet is not None else None
+                fee_bps, fee = (redeem_fee_for_outcome(
+                    cet["step"], cet["user_sats"])
+                    if cet is not None else (None, None))
                 ok = (
                     vid in minted and vid not in closed
                     and entry.get("mode") == "dry-run"
@@ -1202,8 +1240,7 @@ class Ledger:
                         s.get("grid_deviation_sats"),
                         cet["user_sats"] - exact_user)
                     and _strict_int_eq(
-                        s.get("redeem_fee_bps", REDEEM_FEE_BPS),
-                        REDEEM_FEE_BPS)
+                        s.get("redeem_fee_bps", fee_bps), fee_bps)
                     and _strict_int_eq(
                         s.get("redeem_fee_sats", fee), fee)
                     and _strict_int_eq(
@@ -1582,6 +1619,8 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
                                 vault["total_sats"], p1, cls)
     exact_user, exact_hp = settle_sats(vault["total_sats"],
                                        vault["mint_cents"], p1)
+    fee_bps, fee = redeem_fee_for_outcome(cet["step"],
+                                          cet["user_sats"])
     return {
         "attested_price_cents": p1,
         "oracle_signed_at": rnd["signed_at"],
@@ -1592,14 +1631,15 @@ def _settlement(ledger, vault, rnd, oracle_pubkey, now,
         "user_sats": cet["user_sats"], "hp_sats": cet["hp_sats"],
         "exact_user_sats": exact_user, "exact_hp_sats": exact_hp,
         "grid_deviation_sats": cet["user_sats"] - exact_user,
-        # 0.10% redeem fee on the user's BTC leg (section 4.1).
+        # 0.10% redeem fee on the user's BTC leg (section 4.1),
+        # waived on tail 301 exactly as the engine gap path
+        # waives it (redeem_fee_for_outcome, the single source).
         # The CET split above is gross and unchanged; the fee is a
         # separate leg, recorded with the user net so the cost is
         # visible before signing. Recipient split is Phase 2.
-        "redeem_fee_bps": REDEEM_FEE_BPS,
-        "redeem_fee_sats": fee_sats(cet["user_sats"], REDEEM_FEE_BPS),
-        "user_net_sats": cet["user_sats"]
-        - fee_sats(cet["user_sats"], REDEEM_FEE_BPS),
+        "redeem_fee_bps": fee_bps,
+        "redeem_fee_sats": fee,
+        "user_net_sats": cet["user_sats"] - fee,
         "settlement_txid": None,
     }
 

@@ -85,7 +85,10 @@ use crate::adaptor::{
     sign_plain_with_context, verify_cet_adaptor_point, verify_cet_signature, AdaptorError,
 };
 use crate::cet::CetPayout;
-use crate::terms::{Currency, VaultTerms, REFUND_LOCKTIME_MAX_DELAY_SECONDS, ROLL_TRIGGER_BPS};
+use crate::terms::{
+    Currency, VaultTerms, REFUND_LOCKTIME_MAX_DELAY_SECONDS, REFUND_LOCKTIME_MIN_GRACE_SECONDS,
+    ROLL_TRIGGER_BPS,
+};
 
 /// Error building a CET transaction or its sighash.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2271,9 +2274,14 @@ fn verify_completed_cet_with_locktime(
 /// dlcspecs puts the refund "well after the expected oracle
 /// attestation", and the expected attestation here is maturity
 /// (`created_at` plus 7 days), so `refund_locktime` must be a Unix
-/// timestamp strictly after `terms.maturity` — maturity plus a grace
-/// period is the natural choice, recorded by the caller, not
-/// defaulted here. Before this gate only zero was refused, so a
+/// timestamp at least `REFUND_LOCKTIME_MIN_GRACE_SECONDS` (one
+/// day, the drivers' grace) after `terms.maturity` — until
+/// 2026-12-17 strictly-after was the whole floor, so maturity
+/// plus one second built and a negotiated refund could race the
+/// attestation, the normal tier's delay and any keeper retry
+/// (C8 remainder 6). Threshold and cohort setups rebuild the
+/// refund through here, so the floor closes all three paths;
+/// their tier-window check alone would have passed +3,601 s. Before this gate only zero was refused, so a
 /// locktime at or before maturity (or a block-height locktime below
 /// 500,000,000 that the chain had already passed) passed every
 /// builder, signer, and receiving gate: the refund was broadcastable
@@ -2321,6 +2329,16 @@ pub fn refund_tx(
              maturity {}; the refund would be broadcastable before or \
              as the oracle attests, letting either party unwind at par \
              instead of settling",
+            terms.maturity
+        )));
+    }
+    if u64::from(refund_locktime) < terms.maturity + REFUND_LOCKTIME_MIN_GRACE_SECONDS {
+        return Err(TxError::InvalidTransaction(format!(
+            "refund locktime {refund_locktime} sits inside the \
+             {REFUND_LOCKTIME_MIN_GRACE_SECONDS}-second minimum grace \
+             after maturity {}; the refund would race the attestation, \
+             the normal tier delay and any keeper retry, letting the \
+             losing party unwind at par instead of settling",
             terms.maturity
         )));
     }
@@ -7835,9 +7853,34 @@ mod tests {
                 )
                 .is_err());
             }
-            // One second after maturity is the earliest legal
-            // locktime; maturity plus a grace day is the natural one.
-            assert!(refund_tx(&terms, funding_outpoint(), &funding, maturity + 1, 0, 0).is_ok());
+            // Minimum grace (C8 remainder 6): until 2026-12-17
+            // one second after maturity built here, while every
+            // driver fixed 86,400 s -- so the raw library let a
+            // counterparty negotiate a refund that races the
+            // attestation, the normal tier's 3,600 s delay and
+            // any keeper retry, and unwind at par in a crash.
+            // The builder floor is now the drivers' grace day
+            // itself; +3,601 (past the tier window check) and
+            // +86,399 refuse by name, +86,400 builds.
+            for short in [maturity + 1, maturity + 3_600, maturity + 3_601, maturity + 86_399] {
+                let err = refund_tx(&terms, funding_outpoint(), &funding, short, 0, 0)
+                    .expect_err("refund grace below one day refused");
+                assert!(err.to_string().contains("grace"), "{err}");
+                assert!(sign_refund_tx(
+                    &secret(1),
+                    &secret(2),
+                    &terms,
+                    funding_outpoint(),
+                    &funding,
+                    short,
+                    0,
+                    0,
+                    [0x41; 32],
+                    [0x42; 32],
+                )
+                .is_err());
+            }
+            assert!(refund_tx(&terms, funding_outpoint(), &funding, maturity + 86_400, 0, 0).is_ok());
             // The window also has a ceiling: one more vault cycle
             // (7 days) after maturity is the latest legal locktime.
             // Beyond it a silent oracle locks both collaterals far
@@ -13409,6 +13452,20 @@ mod tests {
         // A refund inside the stress window is refused at setup.
         assert!(check_tier_refund_window(&terms, (terms.maturity + 60) as u32).is_err());
         assert!(check_tier_refund_window(&terms, (terms.maturity + 86_400) as u32).is_ok());
+        // The tier window alone would pass maturity + 3,601; the
+        // builder's one-day grace floor is what closes threshold
+        // and cohort too, since both setups rebuild the refund
+        // through `refund_tx` (C8 remainder 6, checked not assumed).
+        assert!(check_tier_refund_window(&terms, (terms.maturity + 3_601) as u32).is_ok());
+        assert!(refund_tx(
+            &terms,
+            funding_outpoint(),
+            &funding,
+            (terms.maturity + 3_601) as u32,
+            0,
+            0
+        )
+        .is_err());
     }
 
     #[test]

@@ -100,16 +100,25 @@ intended number as a receipt.
    (versioned terms, Python/oracle/Rust/threshold/WP5, vectors,
    regtest near the 1.5x floor) lands; interim tolerance 50.4/83.0 bp,
    bilateral, the fund does not cover it.
-5. **Wiring gaps named in DECISIONS 37:** WP5 driver completion is
-   not wired to tails (it burns the oracle nonce before the Rust
-   cross-check; the order must reverse); the router backstop still
-   refuses out-of-band quotes (admitting 302 needs a versioned quote
-   decision); lifecycle `settle()` records the redeem-fee line on 301
-   where the engine gap path charges none.
-6. **Refund builder minimum grace:** the raw library accepts a
-   locktime one second past maturity on the single-oracle path
-   (drivers fix 86,400 s); a minimum grace in the builder, with its
-   own tests, is open.
+5. **Wiring gaps named in DECISIONS 37 — two of three closed
+   2026-12-17 (DECISIONS 40).** WP5 completion is wired to the
+   tails with the order reversed: a secret-free Rust `check-cet`
+   cross-check (whole setup re-derived and verified, row and
+   actual outputs) runs before the oracle nonce burns, for every
+   outcome; 301/302 and the grid floor settle through the real
+   binary offline, a tampered setup refuses unburned, a roll from
+   a tail refuses by name. No tail was broadcast by that driver on
+   any network. The 301 redeem fee is one rule in one source:
+   nobody pays on 301, the user pays 10 bp on the grid and 302,
+   conservation asserted, the bounded 10 bp floor step declared.
+   **Still open:** the router backstop refuses out-of-band quotes
+   (admitting 302 needs a versioned quote decision).
+6. **Refund builder minimum grace — closed 2026-12-17
+   (DECISIONS 40).** The builder floor is the drivers' 86,400 s;
+   +1 s, +3,601 s (past the tier-window check, so threshold and
+   cohort had the same hole) and +86,399 s refuse by name in Rust
+   and at Python keeper registration. The two regtest rehearsals
+   that built +3,600 s refunds were updated, not re-run here.
 7. **Audit catalogue lag:** `ADVERSARIAL_AUDIT_2026-12-17.md` still
    lists closed slices as open against its own update rule; the
    Joint-Feldman DKG bias limit and vetted Noise_XX stay real limits.
