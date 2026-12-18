@@ -133,11 +133,13 @@
 # price of a fund with no custodian.
 #
 # Honest limits. This is design, motor and regtest evidence,
-# not a product: the Rust vault transaction builder does not
-# yet emit the v2 fee output (the output is specified and
-# built here, versioned, and rehearsed on chain; wiring it
-# into tx.rs and the drivers is a named integration slice,
-# deliberately not done across parallel fronts); no transport
+# not a product: the Rust vault transaction builder now emits
+# the v2 fee output (sfd-vault/src/fund_fee.rs, the drivers
+# wired, docs/fund-fee-output-v2-wiring-2026-12-17.md), but
+# the roll transaction does not yet carry one, so a successor
+# funded by a roll rather than a fresh funding transaction
+# pays its next epoch only if the epoch re-forms around a
+# funding transaction; no transport
 # for the setup session exists here; the LP, keeper and
 # hedge-provider fee slices are not carried (they are owed to
 # named parties, not to a fund, and stay bilateral/ledger);
@@ -578,6 +580,53 @@ def insured_terms(face_cents, p0_cents, leverage_class, *,
             "total_collateral_sats": terms["total_sats"],
             "fee_output": {"amount": premium_sats,
                            "script_pubkey": bytes(fund_script_pubkey)}}
+
+
+def insured_vault_id(vault_id, epoch_id, fund_script_pubkey, *,
+                     epoch_seconds, stability_rate_bps, new_vault,
+                     roll_charged, premium_total_sats):
+    """The insured id, byte for byte the Rust builder's
+    (sfd-vault/src/fund_fee.rs `insured_vault_id`): SHA-256
+    under the v2 domain over the 32-byte vault id, the
+    length-prefixed epoch id, the fund script, the epoch
+    length, the stability rate, the new/recurring and roll
+    flags and the derived premium total. The vault id itself
+    is unchanged -- grids and pins name vaults by it -- so this
+    is the identity that separates an insured vault from its
+    uninsured twin and from every other epoch, script or rate,
+    beside the funding txid no two shapes share. `vault_id` is
+    32 bytes or their hex."""
+    if isinstance(vault_id, str):
+        try:
+            vault_id = bytes.fromhex(vault_id)
+        except ValueError:
+            raise FundL1Error("vault_id is not hex") from None
+    if not isinstance(vault_id, (bytes, bytearray)) \
+            or len(vault_id) != 32:
+        raise FundL1Error("vault_id is not 32 bytes")
+    if not isinstance(epoch_id, str) or not epoch_id \
+            or len(epoch_id.encode()) > 128 \
+            or any(ord(c) < 32 or ord(c) == 127 for c in epoch_id):
+        raise FundL1Error(
+            "epoch_id is not 1..=128 bytes without control "
+            "characters")
+    script = bytes(fund_script_pubkey)
+    if len(script) != 34 or script[0] != 0x51 or script[1] != 0x20:
+        raise FundL1Error("fund script is not a P2TR program")
+    _require_int("epoch_seconds", epoch_seconds, 1)
+    _require_int("stability_rate_bps", stability_rate_bps, 0)
+    _require_int("premium_total_sats", premium_total_sats, 0)
+    if not isinstance(new_vault, bool) \
+            or not isinstance(roll_charged, bool):
+        raise FundL1Error("new_vault/roll_charged are not bools")
+    epoch = epoch_id.encode()
+    return hashlib.sha256(
+        b"sfd-insured-vault-terms-v2\x00" + bytes(vault_id)
+        + len(epoch).to_bytes(4, "big") + epoch + script
+        + epoch_seconds.to_bytes(8, "big")
+        + stability_rate_bps.to_bytes(4, "big")
+        + bytes([new_vault, roll_charged])
+        + premium_total_sats.to_bytes(8, "big")).hexdigest()
 
 
 # --- The epoch fund ---------------------------------------------

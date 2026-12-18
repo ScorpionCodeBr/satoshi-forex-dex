@@ -96,6 +96,34 @@
 //!       after the roll fee returns as output 1 to the HP payout
 //!       script, exact amount re-derived, never folded into fee)
 //!
+//! Insured terms v2 (DECISIONS.md section 43, `fund_fee.rs`):
+//! `cohort-setup` and `verify-funding` take one optional trailing
+//! block, and two secret-free modes require it --
+//!   insured-v2 <epoch-id> <fund-script-hex> <epoch-seconds>
+//!       <stability-bps> <new|recurring> <roll-charged|roll-waived>
+//! The funding transaction then carries output 1, the exact
+//! ledger premium to the epoch's n-of-n fund script, on the user
+//! side; absent is the legacy v1 funding, byte for byte. The
+//! funding modes require the epoch to be the vault's own
+//! (maturity minus creation), so no driver prices a week of
+//! insurance over a year of accrual. A premium below dust
+//! refuses by name. `grid-v2` and `insured-v2` refuse together:
+//! the fund is a cohort epoch, and the cohort table is its own
+//! grid.
+//!   wp5_setup insured-terms <usd|eur|brl> <p0_cents> <mint_cents>
+//!       <created_at> <user-pubkey33-hex> <hp-pubkey33-hex>
+//!       insured-v2 ...   (secret-free: derived premium, insured
+//!       id and fee output only; the epoch length is the caller's
+//!       stated one, because no transaction is built)
+//!   wp5_setup insured-funding-psbt <usd|eur|brl> <p0_cents>
+//!       <mint_cents> <created_at> <user-pubkey33-hex>
+//!       <hp-pubkey33-hex> <funding-fee-each-sats> <user-utxo>
+//!       <hp-utxo> <user-change-script-hex> <hp-change-script-hex>
+//!       insured-v2 ...   (secret-free: the setup session needs
+//!       every funding txid and fee outpoint before the
+//!       consolidation and draws are pre-signed, and a PSBT needs
+//!       no secret to exist)
+//!
 //! Secret files hold one 64-char hex secret, mode 0600, outside the
 //! repo; keygen creates them exclusively and never overwrites. The
 //! setup file (encoded pre-signed grid + refund) is also written
@@ -113,11 +141,12 @@ use std::str::FromStr;
 use sfd_vault::{
     aggregate_internal_key, complete_cet, complete_signed_refund, decode_cohort_presigned_setup,
     decode_presigned_setup, encode_cohort_presigned_setup, encode_presigned_setup, funding_address,
-    funding_psbt, funding_txout, payout_script_pubkey, presign_all_cets, presign_cohort_setup,
-    sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx, verify_final_funding_tx,
-    verify_signed_roll, verify_signed_roll_withdraw, CohortSet, CohortSetupParameters,
-    CohortTierAnnouncement, Currency, FundingInput, GridVersion, LeverageClass, OracleTier,
-    VaultTerms,
+    funding_psbt, funding_psbt_insured, funding_txout, payout_script_pubkey, presign_all_cets,
+    presign_cohort_setup, sign_refund_tx, sign_roll_tx, sign_roll_withdraw_tx,
+    verify_final_funding_tx, verify_final_funding_tx_insured, verify_signed_roll,
+    verify_signed_roll_withdraw, CohortSet, CohortSetupParameters, CohortTierAnnouncement,
+    Currency, FundingInput, GridVersion, InsuredVaultTerms, LeverageClass, OracleTier, VaultTerms,
+    FUND_FEE_OUTPUT_VOUT,
 };
 
 fn fail(msg: &str) -> ! {
@@ -336,6 +365,62 @@ fn parse_cohort_set(args: &[String], at: usize, cur: Currency) -> CohortSet {
     set
 }
 
+/// The trailing `insured-v2` block over one vault's terms. The
+/// library derives the premium and the insured id and refuses
+/// dust, a non-Taproot fund script and a rate outside the decided
+/// band; `funding` additionally requires the epoch to be the
+/// vault's own length, because a transaction is about to carry
+/// the premium.
+fn parse_insured(block: &[String], terms: &VaultTerms, funding: bool) -> InsuredVaultTerms {
+    let flag = |value: &str, yes: &str, no: &str| match value {
+        v if v == yes => true,
+        v if v == no => false,
+        other => fail(&format!("insured-v2 flag {other} is not {yes}|{no}")),
+    };
+    let epoch_seconds = parse_u64(&block[3], "epoch seconds");
+    if funding && epoch_seconds != terms.maturity - terms.created_at {
+        fail(&format!(
+            "insured epoch {epoch_seconds}s is not the vault's own {}s \
+             (maturity minus creation); refusing to price one epoch \
+             and fund another",
+            terms.maturity - terms.created_at
+        ));
+    }
+    InsuredVaultTerms::new(
+        terms.clone(),
+        block[1].clone(),
+        ScriptBuf::from_bytes(hex_bytes(&block[2], "fund script")),
+        epoch_seconds,
+        block[4]
+            .parse()
+            .unwrap_or_else(|_| fail("stability bps is not a u32")),
+        flag(&block[5], "new", "recurring"),
+        flag(&block[6], "roll-charged", "roll-waived"),
+    )
+    .unwrap_or_else(|e| fail(&format!("insured terms refused: {e}")))
+}
+
+/// The v2 fields every insured mode prints, so a driver checks the
+/// premium it computed from the ledger against the one the
+/// builder placed, satoshi for satoshi.
+fn print_insured(insured: &InsuredVaultTerms) {
+    println!("insured_terms_version={}", insured.version());
+    println!("insured_id={}", hex_string(&insured.insured_id));
+    println!("epoch_id={}", insured.epoch_id);
+    println!("premium_mint_fund_sats={}", insured.premium.mint_fund_sats);
+    println!(
+        "premium_stability_fund_sats={}",
+        insured.premium.stability_fund_sats
+    );
+    println!("premium_roll_fund_sats={}", insured.premium.roll_fund_sats);
+    println!("premium_sats={}", insured.premium.total_sats);
+    println!("fund_fee_vout={FUND_FEE_OUTPUT_VOUT}");
+    println!(
+        "fund_script_hex={}",
+        hex_string(insured.fund_script_pubkey.as_bytes())
+    );
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Grid v2 (DECISIONS.md section 39): one optional trailing
@@ -355,15 +440,38 @@ fn main() {
         && !matches!(
             args.first().map(String::as_str),
             Some(
-                "setup" | "verify-funding" | "complete" | "check-cet" | "roll-setup"
+                "setup"
+                    | "verify-funding"
+                    | "complete"
+                    | "check-cet"
+                    | "roll-setup"
                     | "roll-withdraw-setup"
             )
         )
     {
         fail("grid-v2 names the per-vault grid only; cohort and key modes refuse it");
     }
+    // Insured terms v2: one optional trailing seven-token block,
+    // after any grid token is popped, so the two can be refused
+    // together by name rather than one hiding the other.
+    let insured_block = if args.len() >= 7 && args[args.len() - 7] == "insured-v2" {
+        Some(args.split_off(args.len() - 7))
+    } else {
+        None
+    };
+    if insured_block.is_some() && grid_version == GridVersion::V2Geometric {
+        fail("grid-v2 and insured-v2 refuse together; the epoch fund is a cohort, and the cohort table is its own grid");
+    }
+    if insured_block.is_some()
+        && !matches!(
+            args.first().map(String::as_str),
+            Some("cohort-setup" | "verify-funding" | "insured-terms" | "insured-funding-psbt")
+        )
+    {
+        fail("insured-v2 names the cohort funding path only (cohort-setup, verify-funding, insured-terms, insured-funding-psbt)");
+    }
     if args.is_empty() {
-        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|cohort-setup|verify-cohort-setup|roll-setup|roll-withdraw-setup ...");
+        fail("usage: wp5_setup keygen|pubkey|setup|verify-funding|complete|cohort-setup|verify-cohort-setup|insured-terms|insured-funding-psbt|roll-setup|roll-withdraw-setup ...");
     }
     match args[0].as_str() {
         "keygen" => {
@@ -566,19 +674,38 @@ fn main() {
                 .unwrap_or_else(|e| fail(&format!("finalized tx does not parse: {e}")));
             let internal = aggregate_internal_key(&user_pk, &hp_pk)
                 .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
-            verify_final_funding_tx(
-                &tx,
-                &terms,
-                &internal,
-                std::slice::from_ref(&user_input),
-                std::slice::from_ref(&hp_input),
-                &user_change,
-                &hp_change,
-                funding_fee_each,
-                funding_fee_each,
-            )
+            let insured = insured_block
+                .as_deref()
+                .map(|block| parse_insured(block, &terms, true));
+            match &insured {
+                Some(insured) => verify_final_funding_tx_insured(
+                    &tx,
+                    insured,
+                    &internal,
+                    std::slice::from_ref(&user_input),
+                    std::slice::from_ref(&hp_input),
+                    &user_change,
+                    &hp_change,
+                    funding_fee_each,
+                    funding_fee_each,
+                ),
+                None => verify_final_funding_tx(
+                    &tx,
+                    &terms,
+                    &internal,
+                    std::slice::from_ref(&user_input),
+                    std::slice::from_ref(&hp_input),
+                    &user_change,
+                    &hp_change,
+                    funding_fee_each,
+                    funding_fee_each,
+                ),
+            }
             .unwrap_or_else(|e| fail(&format!("final funding tx refused: {e}")));
             println!("funding_txid={}", tx.compute_txid());
+            if let Some(insured) = &insured {
+                print_insured(insured);
+            }
             println!("verified=true");
         }
         "complete" => {
@@ -762,16 +889,35 @@ fn main() {
 
             let internal = aggregate_internal_key(&user_pk, &hp_pk)
                 .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
-            let psbt = funding_psbt(
-                &terms,
-                &internal,
-                std::slice::from_ref(&user_input),
-                std::slice::from_ref(&hp_input),
-                &user_change,
-                &hp_change,
-                funding_fee_each,
-                funding_fee_each,
-            )
+            // Insured v2 or legacy v1, one builder: output 0 is
+            // the vault either way, so the cohort grids and refund
+            // below pre-sign against whichever funding txid the
+            // parties actually agreed, premium included or not.
+            let insured = insured_block
+                .as_deref()
+                .map(|block| parse_insured(block, &terms, true));
+            let psbt = match &insured {
+                Some(insured) => funding_psbt_insured(
+                    insured,
+                    &internal,
+                    std::slice::from_ref(&user_input),
+                    std::slice::from_ref(&hp_input),
+                    &user_change,
+                    &hp_change,
+                    funding_fee_each,
+                    funding_fee_each,
+                ),
+                None => funding_psbt(
+                    &terms,
+                    &internal,
+                    std::slice::from_ref(&user_input),
+                    std::slice::from_ref(&hp_input),
+                    &user_change,
+                    &hp_change,
+                    funding_fee_each,
+                    funding_fee_each,
+                ),
+            }
             .unwrap_or_else(|e| fail(&format!("funding PSBT refused: {e}")));
             let funding_txid = psbt.unsigned_tx.compute_txid();
             let funding_outpoint = OutPoint {
@@ -887,6 +1033,73 @@ fn main() {
                 reopened.normal.last().map_or(0, |c| c.cet.bucket)
             );
             println!("setup_bytes={}", setup.len());
+            if let Some(insured) = &insured {
+                print_insured(insured);
+            }
+        }
+        "insured-terms" | "insured-funding-psbt" => {
+            let mode = args[0].clone();
+            let Some(block) = &insured_block else {
+                fail(&format!("{mode} requires the trailing insured-v2 block"));
+            };
+            let want = if mode == "insured-terms" { 7 } else { 12 };
+            if args.len() != want {
+                fail(
+                    "usage: wp5_setup insured-terms <usd|eur|brl> <p0> <mint> \
+                      <created_at> <user-pk> <hp-pk> insured-v2 ... | \
+                      insured-funding-psbt <usd|eur|brl> <p0> <mint> \
+                      <created_at> <user-pk> <hp-pk> <funding-fee-each> \
+                      <user-utxo> <hp-utxo> <user-change-script> \
+                      <hp-change-script> insured-v2 ...",
+                );
+            }
+            let user_pk = parse_pubkey33(&args[5], "user pubkey");
+            let hp_pk = parse_pubkey33(&args[6], "hp pubkey");
+            let terms = VaultTerms::new(
+                user_pk.serialize(),
+                hp_pk.serialize(),
+                currency(&args[1]),
+                parse_u64(&args[2], "p0_cents"),
+                parse_u64(&args[3], "mint_cents"),
+                parse_u64(&args[4], "created_at"),
+            )
+            .unwrap_or_else(|e| fail(&format!("vault terms refused: {e}")));
+            let insured = parse_insured(block, &terms, mode != "insured-terms");
+            println!("vault_id={}", hex_string(&terms.vault_id));
+            println!("collateral_sats={}", terms.collateral_sats);
+            println!("total_sats={}", terms.total_sats());
+            println!("created_at={}", terms.created_at);
+            println!("maturity={}", terms.maturity);
+            if mode == "insured-funding-psbt" {
+                let funding_fee_each = parse_u64(&args[7], "funding fee each");
+                let user_input = parse_utxo(&args[8], "user utxo");
+                let hp_input = parse_utxo(&args[9], "hp utxo");
+                let user_change = ScriptBuf::from_bytes(hex_bytes(&args[10], "user change script"));
+                let hp_change = ScriptBuf::from_bytes(hex_bytes(&args[11], "hp change script"));
+                let internal = aggregate_internal_key(&user_pk, &hp_pk)
+                    .unwrap_or_else(|e| fail(&format!("aggregate key failed: {e}")));
+                let psbt = funding_psbt_insured(
+                    &insured,
+                    &internal,
+                    std::slice::from_ref(&user_input),
+                    std::slice::from_ref(&hp_input),
+                    &user_change,
+                    &hp_change,
+                    funding_fee_each,
+                    funding_fee_each,
+                )
+                .unwrap_or_else(|e| fail(&format!("funding PSBT refused: {e}")));
+                let funding = funding_txout(&terms, &internal)
+                    .unwrap_or_else(|e| fail(&format!("funding txout failed: {e}")));
+                println!(
+                    "vault_script_hex={}",
+                    hex_string(funding.script_pubkey.as_bytes())
+                );
+                println!("funding_txid={}", psbt.unsigned_tx.compute_txid());
+                println!("funding_psbt={}", base64_encode(&psbt.serialize()));
+                println!("output_count={}", psbt.unsigned_tx.output.len());
+            }
+            print_insured(&insured);
         }
         "verify-cohort-setup" => {
             if args.len() != 16 {
