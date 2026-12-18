@@ -83,11 +83,21 @@ class ReadmeTailReality(unittest.TestCase):
         self.assertIn("5,501", en)
         self.assertIn("cohort tails spent in regtest, 47/47", en)
         self.assertNotIn("no cohort tail CET spent in regtest yet", en)
-        self.assertIn("fund still has no L1 carrier", en)
+        # Cycle 2 (DECISIONS 43): the carrier exists only inside a
+        # closed insured epoch, and the uninsured case is a proof,
+        # not a gap. Neither half may be dropped either.
+        self.assertNotIn("fund still has no L1 carrier", en)
+        self.assertIn("only inside a closed insured cohort epoch", en)
+        self.assertIn("proved impossible", en)
+        self.assertIn("a routed 301 is not built", en)
+        self.assertIn("35/37 = 94.6% beside 40.8%", en)
         self.assertIn("5.501", pt)
         self.assertIn("caudas de coorte\ngastas em regtest, 47/47", pt)
         self.assertNotIn("nenhum CET de cauda de coorte gasto", pt)
-        self.assertIn("fundo ainda não tem portador no L1", pt)
+        self.assertNotIn("fundo ainda não tem portador no L1", pt)
+        self.assertIn("coorte segurada fechada", pt)
+        self.assertIn("provado impossível", pt)
+        self.assertIn("35/37 = 94,6%", pt)
 
 
 if __name__ == "__main__":

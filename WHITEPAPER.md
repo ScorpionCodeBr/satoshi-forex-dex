@@ -486,8 +486,8 @@ operators, buckets chosen not feed-measured, USD only, mocktime.
 | Path | You trust | You do not need to trust | Silence / refusal |
 |---|---|---|---|
 | Single oracle | That one key attests the true outcome, on time | The counterparty to settle: the attested CET broadcasts alone | Refund after locktime, each side's own collateral |
-| Threshold | That 5-of-7 (6-of-7 in the stress window) do not collude or share one failure; independence is unproven — one process in every rehearsal | Any single operator; the counterparty at maturity | Refund; early settlement mechanism regtest-proved, driver wiring open (4.5) |
-| Cohort | The same threshold set, plus the pinned table; the oracle cannot single your vault out | Any single operator; that the oracle knows your terms | Refund; early checkpoints designed and library-tested, no cohort regtest spend or wiring yet (4.5); roll from a cohort CET does not exist yet |
+| Threshold | That 5-of-7 (6-of-7 in the stress window) do not collude or share one failure; independence is unproven — one process in every rehearsal | Any single operator; the counterparty at maturity | Refund; early settlement wired and regtest-proved, per-operator transport not built (4.5) |
+| Cohort | The same threshold set, plus the pinned table; the oracle cannot single your vault out | Any single operator; that the oracle knows your terms | Refund; cohort early checkpoint spent in regtest 15/15, transport not built (4.5); roll from a cohort CET does not exist yet |
 
 In every path you also trust: Bitcoin consensus, the correctness of this
 unaudited code, your own key custody, and that the attested price was
@@ -520,12 +520,19 @@ consensus-proved on the threshold path: a first-passage early event
 (hourly; 184/196 added CETs at 2x/1.5x, one nonce DKG a vault) whose
 −40% CET confirmed in regtest about seven days before maturity from six
 real DKG shares, **11/11**, consensus refusing the wrong-step reveal;
-the cohort shape is six-hourly stress checkpoints, library-tested.
-Still open, so the C8 remainder does not close: two-party signing
-sessions/encoding for early sets, driver/keeper/autoroll wiring, a
-cohort checkpoint spend in regtest, announcement lead time in the
-runbooks. An early settlement pays out; reopening a successor stays a
-cooperative roll or a fresh vault.
+the cohort shape is six-hourly stress checkpoints. **Wired the same
+day (DECISIONS.md section 44):** two-party sessions and the `SFDE`
+encoding, the chain-agnostic keeper naming the cooperative successor
+in the same entry (a priceless fresh vault on a tail), padding, the
+operator runbook, and the cohort checkpoint spent under consensus,
+**15/15** -- an in-band checkpoint completes no row, about -40%
+confirmed days before maturity, below the floor a 2-digit tail prefix.
+Still open, so the C8 remainder does not self-close: per-operator
+transport is specified, not built (every rehearsal holds shares in one
+process), board polling and CPFP firing take caller-supplied reveals,
+the successor is named, not executed, and grid v2 early settlement
+refuses by name. An early settlement pays out; reopening a successor
+stays a cooperative roll or a fresh vault.
 
 ### 4.6 Refund and fee-market survival
 
@@ -576,8 +583,13 @@ backstop; genesis reserves 50% CL / 50% stableswap; swap fee 0.05%, split
 circuit breaker (>20% in 1 hour) swaps and deposits pause until a
 stress-tier re-centring; withdrawals and fee claims never pause. The router
 quotes whole vaults and exact multi-vault subsets on a denomination ladder
-(section 26, no buffer pool); it still refuses out-of-band backstop quotes,
-and admitting tail 302 needs a versioned quote decision (open C8 item).
+(section 26, no buffer pool). Quote v2 (DECISIONS.md section 42) admits
+tail 302 above the cap at exactly the cap split -- flat, so pushing a
+print across the cap gains 0 sats -- and refuses 301 by name before
+booking, because `gap_settle` is that exit; routing a gap settlement
+plus its draw into a fresh mint is not built. Old journals replay under
+version 1 byte for byte, and a vault is quoted on its pinned grid
+version.
 Mint/redeem fees are 0.10% each in the model. A pool quoting worse than the
 backstop would be arbitraged — in a market with arbitrageurs, which this
 emulation does not have.
@@ -611,15 +623,31 @@ The global R factor was rejected for Tier 1 with council numbers (section
 28: no atomic carrier, the cut pays the safe vault's HP, a run manufactured,
 par broken); the candidate stays disabled by test.
 
-## 7. Economics: a ledger without an L1 carrier
+## 7. Economics: a ledger, and the one carrier Bitcoin allows
 
 ### 7.1 Fund, fees and cap — the declared limit
 
-**The insurance fund, protocol fees and the mint cap have no L1 carrier
-between two bilateral strangers** (DECISIONS.md section 35: ledger numbers;
-no CET output collects a protocol fee on chain). Who holds the fund BTC,
-pays the draw or enforces the cap is unbuilt. Everything in this section is
-therefore accounting that a future carrier would have to honor, not money
+**Between two bilateral strangers there is still no carrier, and now
+that is a proof, not a gap** (DECISIONS.md section 43): a trustless open
+mutual fund needs a covenant Bitcoin does not have, whoever can sign a
+not-yet-enumerated fund spend can sign a theft, and a global cap or a
+compulsory protocol fee is impossible for the same reason -- two strangers
+can always fund a plain bilateral DLC no consensus rule will ever know
+about. What can exist is a club, and it was built: the **closed insured
+cohort epoch fund**. Custody is the members, n-of-n, a dead key path, no
+custodian to bond; insured terms v2 pay the epoch's fees on chain in the
+funding transaction; one session before any broadcast fixes the
+consolidation, a draw per short bucket adaptor-locked to the same cohort
+attestation that settles the vaults (no claim, no queue, the pro-rata
+haircut in the signed outputs) and the dissolutions; the cap binds
+insured supply at enrollment and uninsured vaults not at all. Regtest
+**24/24**, the whole 3,071-bucket table pre-signed and recomputed
+secret-free, thefts and a double draw refused by consensus. Exact edges:
+the Rust builder and drivers do not yet emit the v2 fee output, there is
+no setup transport, the carryover in the rehearsal was minted, not
+accumulated over years, one epoch of premiums is 0.078% of a -55%
+shortfall, and accumulation against the members' will is not claimed.
+Outside an insured epoch, everything below is accounting, not money
 anyone can claim. In the ledger: per-currency fund, target 5% of that
 currency's supply; effective cap `min(tier, max(tier-0, fund/2.5%))`, so
 promotion without a funded fund unlocks nothing past the bootstrap cap
@@ -644,7 +672,7 @@ not a slashable lock.
 
 The haircut is quantified, not hidden (section 30): a 5% fund covers a 2x
 gap only to −51.46%; at −60% ledger recovery is 82.00% (80.00% from the
-vault tail, the rest fund, if a carrier existed). At −60% the 1.5x CET
+vault tail, the rest fund, inside an insured epoch with a funded carryover). At −60% the 1.5x CET
 still pays the holder 100.00% in simulation, at −70% 91.50% vs 61.50% at 2x
 (`scripts/b10_class_1_5x_stress.py`). Beyond the fund, pro-rata haircut by
 largest remainder. Time-to-fund in the stress ABM includes swap revenue
@@ -667,7 +695,7 @@ no HP hedging or capital cost.
 |---|---|
 | Classes | 2x (C + C, band [0.5x, 2.0x]) · 1.5x (C + 2C, floor P0/3, cap 2.0x) |
 | Outcomes per vault | 301-step grid + tails 301/302 = 303 CETs a tier; cohort 5,501 buckets a tier |
-| Roll cycle / early trigger | 7 days / ±30% (roll cooperative; unilateral early settlement mechanism proved on threshold regtest, wiring open) |
+| Roll cycle / early trigger | 7 days / ±30% (roll cooperative; unilateral early settlement wired, threshold 11/11 and cohort 15/15 in regtest, transport not built) |
 | Oracle | Single; or two distinct FROST group keys, 5-of-7 normal / 6-of-7 stress, stress priority window 3,600 s |
 | TWAP | 1 hour; 15 minutes in a stress hour; 5 minutes AMM re-centring (model) |
 | Circuit breaker | >20% in 1 hour |
@@ -675,7 +703,7 @@ no HP hedging or capital cost.
 | AMM (model) | A = 25, CL 50 bps half-width, 50% CL / 50% stableswap, fee 0.05%, split 80/20/0 |
 | Funding | Capped kink: 3% APY to 80% utilisation, 12% hard cap at 100%, mint pauses past it (sections 21–22/34); legacy governance accrual [100, 800] bp, a different quantity |
 | Protocol roll fee | 1 bp, 0.52% ceiling, 50% insurance / 50% keeper (ledger) |
-| Insurance target | 5% of that currency's supply (ledger, no L1 carrier) |
+| Insurance target | 5% of that currency's supply (ledger; L1 only inside a closed insured cohort epoch, section 43) |
 | Refund grace | 86,400 s builder floor (DECISIONS.md section 40) |
 | Supply caps (phased, per currency) | US$ 100k equiv. → US$ 1M → US$ 10M, fund-gated in code, not immutable |
 
@@ -689,9 +717,9 @@ no HP hedging or capital cost.
 | Tails clamp continuously | Single-oracle regtest 19/19; threshold both tiers 49/49; cohort tails 47/47; conservation all 303 / 5,501 in library | Independent operators, live feed choosing buckets, Signet tails, real gap |
 | Threshold shares complete CETs | Regtest 21/21, actual DKG shares | Independent operators — one process held them |
 | Cohort non-singling-out | 5,501 buckets; band/cushion regtest 26/26; tails 47/47 from full tables | Live oracle; phone cost; operator independence |
-| Rolls | Driver and keeper rolls on regtest (A8/A13); unilateral early settlement threshold regtest 11/11 | Signet roll (dated 2026-12-22); early-settlement wiring and cohort checkpoint spend |
+| Rolls | Driver and keeper rolls on regtest (A8/A13); early settlement threshold 11/11, cohort checkpoint 15/15, sessions/keeper/padding | Signet roll (dated 2026-12-22); per-operator transport, grid v2 early settlement |
 | BRL vault | Regtest 23/23, synthetic PTAX-midpoint fixes | Live PTAX feed, threshold set, real peg |
-| Engine/AMM/fund/forwards | One-process emulation, journal replay, who-pays ABM | Liquidity, HP capital, solvency under a real gap, L1 carrier |
+| Engine/AMM/fund/forwards | One-process emulation, journal replay, who-pays ABM; closed insured cohort fund in regtest 24/24; grid v2 wired, worst 23.2/30.0 bp every US$ 1 | Liquidity, HP capital, solvency under a real gap, Rust fee-output wiring, setup transport, a v2 regtest settlement, any carrier for uninsured strangers (proved impossible) |
 | Arithmetic | `simulate.py` + independent audit, 167 checks | That simulated numbers hold in production |
 
 Counts and complete-run status are dated in `GATES_C7_C8.md`; a complete
@@ -702,10 +730,10 @@ counts that move.
 
 Core risks: oracle collusion or error (BTC/USD corrupts every currency at
 once); oracle silence in a crash (refund, own collateral only); a gap past
-the floor before a roll (clamp plus finite, carrier-less fund); HP capital
+the floor before a roll (clamp plus a finite fund that exists only inside an insured epoch); HP capital
 never showing up, or drying up in a bear market (mint pauses, redeem stays
 open in the model); implementation bugs in unaudited DLC code; fee spikes
-against exact-input funding; grid deviation until grid v2 is wired (section 39); regulatory
+against exact-input funding; grid deviation per version, v1 50.4/83.0 and v2 23.2/30.0 bp (section 39); regulatory
 and tax uncertainty per jurisdiction. Full register: [RISKS.md](RISKS.md).
 
 Post-v1.0 limits, never gates and never "waiting": mainnet and real money
@@ -714,8 +742,10 @@ passive self-custody / tradable BULL2; rollup mint/redeem; absolute 6-of-7
 L1 enforcement beyond the 3,600 s window; seven independent operators, real
 network, vetted Noise_XX, commercial intraday FX; independent external
 audits and formal proof; adoption, live liquidity, real HP/LP capital, peg
-and solvency under a real gap; the fund's L1 custody/carrier, protocol-fee
-collection and cap enforcement between bilateral strangers; Phase 4 scale
+and solvency under a real gap; a global cap, a compulsory fee or any
+fund carrier between uninsured bilateral strangers (proved impossible in
+Bitcoin today, section 43 -- an issuer or a covenant, not a slice);
+underwriter capital; Phase 4 scale
 and Phase 5 long-tail currencies beyond USD/EUR/BRL. Triggers are in
 `V1_RULER.md`.
 

@@ -362,3 +362,100 @@ nas árvores delas), qualquer CI hospedada, qualquer coisa na Signet. Isso é da
 reivindicar aqui seria a evidência falsa que estes portões existem para
 pegar. O roll do WP6 na Signet que vence em 2026-12-22 continua
 observação datada.
+
+## Adendo datado, 2026-12-17 — integração hard16 ciclo 2 (C7/C8 ainda abertos)
+
+Cinco frentes sobre a base `29e147c` mescladas: documentos rodada 2, cotação
+v2 do roteador e funding, fiação da liquidação antecipada, o portador do
+fundo na L1, grade v2. Dois conflitos, os dois costuras reais:
+`prototype/router.py` (cotação v2 e a versão de grade fixada na mesma
+chamada — resolvido passando `grid_version` pela grade, teto, piso e
+pagamento de cauda, a recusa legada bit a bit porque os centavos de
+fronteira são compartilhados, e travado por um teste de costura novo: um
+cofre v2 cota a sua linha geométrica dentro da faixa e a 302 no teto
+compartilhado) e `lib.rs` (os dois módulos novos mantidos). **35/37 = 94,6%
+ao lado de 40,8% da visão completa, desenho 0.10.0, C7 e C8 ainda abertos.**
+Fiação não move a régua; o conselho de fechamento julga.
+
+### Construído e evidenciado neste ciclo
+
+- **C8 (4) grade v2 fiada** (DECISIONS 39, estado): termos/id versionados,
+  tabelas ppm fixadas, seletor por ponto médio exato, anúncios, sessões,
+  livro-razão/motor/keeper/roteador/seguro, Rust e WP5; v1 bit a bit e ainda
+  todo padrão. Pior **23,2/30,0 pb** a cada US$ 1 contra 50,4/83,0 da v1,
+  bilateral, absoluto médio sem mudança.
+- **C8 (5) cotação v2 do roteador** (DECISIONS 42): 302 plana no teto (0 sats
+  para moer), 301 recusada pelo nome antes de reservar, diários da versão 1
+  bit a bit. Funding reconciliado: uma curva com dobra e teto, o limite
+  legado de [100, 800] pb nomeado, a agulha do docs-sync construída dos
+  parâmetros.
+- **C8 (2) liquidação antecipada fiada** (DECISIONS 44): checkpoint de coorte
+  gasto **15/15** em regtest (dentro da faixa não completa nada, prefixo de
+  cauda), sessões/codificação `SFDE`, keeper nomeando o sucessor cooperativo,
+  enchimento, runbook.
+- **C8 (3) o portador do fundo, e a prova de impossibilidade** (DECISIONS 43):
+  fundo de época de coorte segurada fechada, membros n-de-n, taxas na cadeia
+  nos termos segurados v2, saques enumerados com o corte nas saídas assinadas,
+  teto na inscrição; regtest **24/24**, a tabela inteira de 3.071 buckets
+  pré-assinada e recalculada sem segredo. Um teto global, uma taxa compulsória
+  e qualquer portador entre estranhos não segurados estão **provados
+  impossíveis** no Bitcoin de hoje — um emissor ou um covenant, não uma fatia.
+- **C7 documentos:** `ROADMAP.pt-BR.md` completo, `DECISIONS.pt-BR.md` um
+  índice travado por teste (seções 42–45 indexadas no mesmo commit), política
+  de tradução e resíduo de formato assinado **v3** registrados como
+  **propostos ao conselho, não decididos** (DECISIONS 45). Matriz da CI:
+  `rehearse_cohort_early.py` no push; `rehearse_fund_l1.py` **só por
+  despacho, 350 minutos**, declarado (3.071 buckets em Python puro; um
+  primeiro despacho o mede hospedado).
+
+### Resto exato
+
+C8: **(2)** transporte por operador para a liquidação antecipada
+(especificado, não construído; cotas num só processo, sessões provadas em
+biblioteca, não dirigidas por fio em regtest), varredura do
+quadro/mempool/disparo de CPFP, o sucessor do auto-roll nomeado, não
+executado; **(3)** o construtor em Rust e os drivers não emitem a saída de
+taxa v2 do fundo nem carregam a sua sessão de montagem, sem transporte de
+montagem do fundo, a tabela de saques do nível normal não gasta na cadeia, o
+par em português do registro do fundo — e a escolha do conselho sobre a
+fronteira provada; **(4)** liquidação antecipada na grade v2 (recusa pelo
+nome; a borda de gatilho é escolha de conselho) e nenhuma liquidação v2 em
+regtest; **(5)** uma 301 roteada (liquidação de gap mais saque para uma
+cunhagem nova) não está construída; **(8)** o conselho de fechamento não foi
+realizado. O integrador não fiou a saída de taxa em Rust nem a liquidação
+antecipada na v2 na costura: a primeira precisa de termos/id versionados,
+drivers e uma sessão de montagem através da camada voltada ao consenso, a
+segunda é explicitamente escolha de conselho — nenhuma é pequena e segura
+aqui; as duas são candidatas do ciclo 3 se o conselho as exigir.
+
+C7: a corrida completa na cabeça final; CI hospedada verde (nenhuma corrida
+hospedada existe); os clientes ocultos rigorosos de novo, incluindo o
+relatório com nota do só-manual (ainda nenhuma nota inventada); traduções
+datadas e a própria política de tradução (proposta, seção 45); o resíduo de
+nomes do formato assinado v3, exatamente como precificado; `tx.rs` ainda sem
+divisão, de propósito.
+
+### Contagens e corridas nesta integração, exatamente
+
+Contagens por coleta na árvore mesclada: **1.201 protótipo / 525 oráculo /
+111 raiz / 6 regtest-offline / 153 `#[test]` em Rust**; docs-sync 133
+checagens. Rodado aqui: docs-sync 133/133, raiz 111 OK (um teste de
+superfície de portão primeiro falhou na agulha velha "sem portador na L1" e
+foi movido para a verdade nova, as duas metades travadas), regtest-offline 6
+OK, auditoria de moedas 167, `simulate.py` saída 0, direcionados do protótipo
+cotação-v2-do-roteador + fonte única do funding + curva de funding + grade v2
++ keeper antecipado + fundo na L1, 81 OK, o teste de costura novo
+grade-v2/cotação-v2 1 OK, roteador + CETs de cauda 29 OK, Rust release
+direcionado (early_wire, early_settle, cet, grid_v2, oracle_set) 33 passaram,
+119 filtrados, YAML do workflow analisado (catorze ensaios). **Não rodado
+aqui, nomeado:** as suítes completas de 1.201 do protótipo e 525 do oráculo, a
+suíte Rust completa, qualquer ensaio em regtest reexecutado na cabeça mesclada
+(15/15 e 24/24 são corridas das frentes nas árvores delas), qualquer CI
+hospedada, qualquer coisa na Signet. Isso é de frentes próprias, depois desta
+costura; reivindicar aqui seria a evidência falsa que estes portões existem
+para pegar. O roll do WP6 na Signet que vence em 2026-12-22 continua
+observação datada.
+
+Desenho, motor e simulações, NÃO um produto — adoção zero, sem liquidez viva,
+estabilidade/peg real não provados, mainnet só com decisão expressa nova do
+autor.

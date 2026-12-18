@@ -86,9 +86,10 @@ número de um caminho é evidência para outro.
 
 Uma cauda é uma divisão com teto, não um peg. Abaixo do piso, o cofre
 inteiro ainda vale menos que o valor de face, o fundo de seguro no
-modelo é finito, e **o fundo, as taxas de protocolo e o teto ainda
-não têm portador no L1** entre dois estranhos bilaterais — só números
-de livro-razão. O refund é a saída para o silêncio do oráculo, não
+modelo é finito, e **o fundo só tem portador na L1 dentro de uma época de
+coorte segurada fechada** (DECISIONS 43, regtest 24/24; entre estranhos não
+segurados um está provado impossível, como um teto global e uma taxa
+compulsória). O refund é a saída para o silêncio do oráculo, não
 uma liquidação.
 
 Rolls, por caminho: no caminho de oráculo único, a CET atestada pode
@@ -98,8 +99,9 @@ de coorte, as CETs de nível carregam `lock_time = vencimento`
 (estresse) ou +3.600 s (normal), então um roll antecipado de ±30% é
 **só cooperativo**. A liquidação antecipada unilateral (DECISIONS 41)
 está construída nas camadas de oráculo/transação e provada em regtest no
-caminho de limiar (11/11); sessões/codificação, ligação em driver/keeper
-e um gasto de checkpoint de coorte ficam abertos. Roll a
+caminho de limiar (11/11), desde então fiada com sessões/codificação, keeper
+e enchimento e o checkpoint de coorte gasto 15/15 (DECISIONS 44); o transporte
+por operador não está construído. Roll a
 partir de uma cauda é recusado pelo nome em toda parte: o preço real é
 desconhecido, só a fronteira, então a cauda liquida e um sucessor abre
 em termos novos. O roll do WP6 na Signet que vence em **2026-12-22** é
@@ -245,18 +247,24 @@ Resumidos; as autoridades são o [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)
 (restos abertos dos portões — não limites pós-v1.0, e não
 reetiquetados para fechar uma porcentagem):
 
-- Ligação da liquidação antecipada (sessões/codificação,
-  driver/keeper) e um gasto de checkpoint de coorte em regtest; o
-  mecanismo em si está provado em regtest de limiar, 11/11.
-- O fundo de seguro, as taxas de protocolo e o teto não têm portador
-  no L1 entre estranhos bilaterais; quem guarda o BTC do fundo, paga o
-  saque ou impõe o teto não está construído.
-- O pior desvio da grade de CETs é 50,4 pb no 2x e 83,0 pb no 1,5x,
-  varrido a cada US$ 1. Decidido (DECISIONS 39), não fiado: franquia é
-  primeira perda só de gap; grade v2 de razão constante, pior
-  23,2/30,0 pb em emulação, adotada; tolerância provisória bilateral.
-- O backstop do roteador ainda recusa cotações fora da banda (a 302
-  precisa de decisão de cotação versionada). Pré-checagens de cauda no
+- Transporte por operador para a liquidação antecipada e a montagem do
+  fundo (especificado, não construído; todo ensaio detém as cotas num só
+  processo), varredura do quadro/disparo de CPFP, o sucessor do auto-roll
+  nomeado, não executado.
+- O fundo de época de coorte segurada fechada existe (DECISIONS 43, regtest
+  24/24), mas o construtor em Rust e os drivers ainda não emitem a sua saída
+  de taxa v2, a tabela de saques do nível normal não foi gasta na cadeia, e
+  entre estranhos não segurados um portador, um teto global e uma taxa
+  compulsória estão provados impossíveis.
+- A grade v2 (DECISIONS 39) está fiada e versionada: v1 linear legada com
+  pior 50,4/83,0 pb, v2 de razão constante com pior 23,2/30,0 pb, as duas
+  varridas a cada US$ 1 no código fiado; o desvio continua bilateral, a
+  franquia só de gap. Ainda aberto: liquidação antecipada na v2 (recusa pelo
+  nome; as bordas de gatilho precisam de escolha de conselho) e uma liquidação
+  v2 em regtest.
+- A cotação v2 do roteador admite a 302 plana no teto e recusa a 301 pelo
+  nome (DECISIONS 42); uma liquidação de gap roteada mais o saque não está
+  construída. Pré-checagens de cauda no
   WP5, a regra de taxa da 301 e o piso de reembolso de 86.400 s fecharam
   na DECISIONS 40.
 - Um oráculo na Signet; operadores de limiar e de coorte num processo;

@@ -476,7 +476,7 @@ emitting the transaction.
   in the vault to pay face; since 2026-12-17 a tail CET (step 301,
   section 6.4) pays the user that whole vault instead of leaving the
   refund as the only exit — still less than face, before any insurance
-  fund, and the fund in the model is finite with no L1 carrier yet.
+  fund, and the fund is finite and exists on L1 only inside a closed insured cohort epoch (DECISIONS 43).
   Never quote section 6.1 without this row.
 
 ### 6.4 The tails: steps 301 and 302, and the cliff they closed
@@ -530,14 +530,17 @@ both tiers, 49/49** (`docs/threshold-tail-regtest-2026-12-17.md`:
 301/302 stress 6-of-7 in-window and normal 5-of-7 after +3,600 s,
 boundary controls, actual DKG shares; one process, mocktime). A tail is a capped split, not a
 peg: below the floor the vault is worth less than face, the insurance
-obligation is real and the fund still has no L1 carrier, and above
+obligation is real and the fund pays only inside an insured epoch (DECISIONS 43; uninsured strangers: proved impossible), and above
 the cap the user gains past face (125% at +150%) while the HP's gain
 is capped — an HP prices that in funding. Of the DECISIONS 37 wiring
 gaps, WP5 tail completion (secret-free pre-check before the nonce
 burns) and the 301 redeem fee (nobody pays on 301) closed in
-DECISIONS 40, with the 86,400 s refund builder floor; the router
-backstop still refuses out-of-band quotes (302 needs a versioned
-quote decision).
+DECISIONS 40, with the 86,400 s refund builder floor; router quote v2
+(DECISIONS 42) now admits 302 flat at the cap and refuses 301 by name
+(`gap_settle` is that exit; a routed 301 is not built). Grid v2 is wired
+and versioned (worst 23.2/30.0 bp against v1 50.4/83.0, bilateral; no v2
+regtest yet, v2 early settlement refuses by name), and a vault is quoted
+on its pinned grid version.
 
 ### 6.5 The cohort, for real: 5,501 buckets, tails in regtest
 
@@ -602,8 +605,8 @@ the path. This is the table to quote, not a slogan about exits:
 | Path | Early ±30% roll | If the other side refuses |
 |---|---|---|
 | Single oracle | Built; driver and keeper rolls closed on regtest | The attested CET can be settled alone; refusal is not fee-free in v1.0 (DECISIONS 35) |
-| Threshold tiers | Roll **cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | In the wired drivers, the tail clamp at maturity; the unilateral early-settlement mechanism is regtest-proved (11/11), wiring open |
-| Cohort | Roll **cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same clamp at maturity (tails regtest 47/47, section 6.5); early checkpoints library-tested only |
+| Threshold tiers | Roll **cooperative only**: tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal) | Early settlement wired and regtest-proved (11/11); per-operator transport not built, successor named, not executed |
+| Cohort | Roll **cooperative only**, same tier locktimes; WP5 cohort roll refuses by name today | Same clamp at maturity (tails regtest 47/47, section 6.5); early checkpoint spent in regtest 15/15, transport not built |
 | Any tail (301/302, tail bucket) | **Refused by name everywhere** | The actual price is unknown, only the boundary, so no successor can be priced from it: settle the tail, reopen on fresh terms |
 
 Unilateral early settlement: the mechanism is decided and built at the
@@ -611,9 +614,11 @@ oracle and transaction layers (DECISIONS 41,
 `docs/early-settlement-council.md`) and consensus-proved on the
 threshold path in regtest, 11/11 (−40% CET about seven days before
 maturity, six real DKG shares); cohort six-hourly checkpoints are
-library-tested. Sessions/encoding, driver/keeper wiring and a cohort
-checkpoint regtest spend stay open, so the drivers above still settle
-a refusal only at maturity. The WP6 Signet roll maturing
+spent in regtest, **15/15**. Sessions/encoding, keeper, padding and the
+runbook are built (DECISIONS 44); per-operator transport is specified,
+not built (every rehearsal holds shares in one process), board polling
+and CPFP firing take caller-supplied reveals, and the successor is named,
+not executed. The WP6 Signet roll maturing
 2026-12-22 is a dated observation on the single-oracle path, and the
 Signet vaults it concerns predate the tails.
 
@@ -714,7 +719,7 @@ any parameter you want to argue with.
 | Regtest rehearsals | Real consensus rules accept the correct transactions and reject the wrong-step, early and cross-tier ones, on a local chain | Live fees, peers, mempool behaviour at scale, liquidity, a peg. Free coins, movable clock, test oracle where stated |
 | Signet WP5, block 335268 | USD and EUR vaults funded and settled on a public test network under **one** oracle round, payouts checked against the arithmetic | Threshold operation, independent operators, a roll (due 2026-12-22, an observation), real capital, a peg |
 | Threshold CETs on regtest | Actual DKG 5-of-7 / 6-of-7 shares can complete both tier CETs; consensus rejects the cross-tier secret | That seven independent operators exist, a real network, or a commercial feed. One process held the operators |
-| Tail rehearsals (19/19, 49/49, 47/47) | Steps 301/302 single-oracle; both threshold tiers; cohort lower/upper/boundary buckets from full tables — real consensus, actual DKG shares, wrong secrets refused | Operator independence (one process), a live feed, Signet tails, a real gap, live fees, or that the fund pays — it has no L1 carrier |
+| Tail rehearsals (19/19, 49/49, 47/47) | Steps 301/302 single-oracle; both threshold tiers; cohort lower/upper/boundary buckets from full tables — real consensus, actual DKG shares, wrong secrets refused | Operator independence (one process), a live feed, Signet tails, a real gap, live fees, or that the fund pays outside an insured epoch (closed cohort fund: regtest 24/24, Rust fee output and transport open) |
 | Cohort band/cushion regtest (26/26) | Threshold shares spent cohort band and 1.5x cushion CETs; outputs checked against an independently re-derived plan | Operator independence or a live cohort (tails: the row above) |
 | Cohort whole-table emulation | All 5,501 buckets a tier settle and conserve; clamps exact; no one-bucket jump reaches 1% of the total; band-only plans refuse by name | All 5,501 buckets spent on chain (four tail buckets did), phone cost (unmeasured — no physical hardware), liquidity or a peg |
 | Stress ABM and who-pays ledger | Consequences of **declared scenarios**: haircuts quantified, small-vault fee breakevens, conservation per path | Measurements. Daily steps, constant funding, no HP hedging or capital cost where the document says so |
@@ -728,9 +733,9 @@ capital showing up, and seven independent operators existing are not.
 
 Summarised here; the authority, with triggers, is the limits section
 of [V1_RULER.md](V1_RULER.md). Open C7/C8 gate remainders —
-early-settlement wiring and a cohort checkpoint spend, no L1 carrier
-for the fund/fees/cap, grid v2 decided but not wired, the router 302
-quote, the closing council — are **not** in this
+per-operator transport, the Rust fund fee output, grid v2 early
+settlement and regtest, a routed 301, the complete run, green hosted CI,
+hidden clients, the closing council — are **not** in this
 list: they are open gate items in [GATES_C7_C8.md](GATES_C7_C8.md),
 and calling them post-v1.0 limits to close a percentage would be a
 false 100%. These are limits, never gates dressed

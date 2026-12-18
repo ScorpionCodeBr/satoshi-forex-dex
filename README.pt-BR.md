@@ -93,6 +93,26 @@ de provedor de hedge ou de LP apareça, nem que sete operadores
 independentes existam. A rolagem WP6 na Signet, com vencimento em
 2026-12-22, é uma observação datada, não um resultado reivindicado cedo.
 
+**Ciclo 2, 2026-12-17 (DECISIONS 39, estado; 42–45), C7/C8 ainda abertos:**
+grade geométrica v2 fiada e versionada (v1 bit a bit e ainda o padrão; pior
+23,2/30,0 pb contra 50,4/83,0 da v1, bilateral, ainda sem regtest da v2,
+liquidação antecipada na v2 recusando pelo nome); cotação v2 do roteador
+admite a cauda 302 plana no teto e recusa a 301 pelo nome (`gap_settle` é
+essa saída; uma 301 roteada não está construída), funding reconciliado numa
+curva mais um limite legado nomeado; liquidação antecipada fiada — sessões,
+codificação, keeper, enchimento, checkpoint de coorte gasto em regtest
+15/15 — com o transporte por operador especificado, não construído; e o
+único portador possível do fundo na L1 construído, um fundo de época de
+coorte segurada fechada detido n-de-n pelos membros (regtest 24/24), ao lado
+da prova de que um teto global, uma taxa compulsória e qualquer portador
+entre estranhos não segurados são impossíveis no Bitcoin de hoje. O
+construtor em Rust ainda não emite a saída de taxa v2 do fundo, não existe
+transporte para nenhuma das montagens, e a corrida completa, a CI hospedada
+verde, os clientes ocultos e o conselho de fechamento ainda estão à frente
+(`GATES_C7_C8.pt-BR.md`). A régua não se move só por fiação: **35/37 = 94,6%
+ao lado de 40,8%**, desenho 0.10.0, desenho, motor e simulações, NÃO um
+produto.
+
 ## Como funciona
 
 ```mermaid
@@ -132,8 +152,10 @@ flowchart LR
    limiar (49/49). Cofres de coorte assinam a tabela inteira, **5.501
    baldes por tier** (DECISIONS 38), caudas de coorte gastas em regtest,
    47/47 — quatro baldes de cauda/fronteira, um processo, mocktime. O reembolso volta a ser só a saída para o
-   silêncio do oráculo; o que nenhuma cauda cria é colateral, e o fundo
-   ainda não tem portador no L1 (`GATES_C7_C8.pt-BR.md`). Nenhuma frase deste repo deve ser lida como
+   silêncio do oráculo; o que nenhuma cauda cria é colateral, e o fundo só
+   existe na L1 dentro de uma época de coorte segurada fechada (DECISIONS 43;
+   entre estranhos não segurados um portador está provado impossível).
+   Nenhuma frase deste repo deve ser lida como
    "você sempre recebe o valor de face de volta".
 2. **Rolagens.** A cada 7 dias, ou antes a ±30%, o cofre deve rolar para um
    sucessor ao novo preço. As formas de rolagem e a aritmética exata de
@@ -150,9 +172,10 @@ flowchart LR
    a rolagem antecipada de ±30% é **só cooperativa**. A liquidação
    antecipada *unilateral* (DECISIONS 41) está construída nas camadas
    de oráculo/transação e provada em regtest no caminho de limiar
-   (11/11); sessões/codificação, ligação em driver/keeper e um gasto de
-   checkpoint de coorte ficam abertos, então os drivers fiados ainda
-   liquidam uma recusa na maturidade, no clamp.
+   (11/11) e desde então fiada (DECISIONS 44: sessões/codificação, keeper,
+   enchimento, checkpoint de coorte gasto 15/15); o transporte por operador
+   está especificado, não construído, o sucessor é nomeado, não executado, e
+   a liquidação antecipada na grade v2 recusa pelo nome.
 3. **Oráculo minimizado, mas não eliminado.** Preço fiat é dado externo,
    então o SFD é de confiança minimizada, nunca "100% sem confiança". Hoje:
    um oráculo na Signet; shares FROST de limiar provadas em regtest num
@@ -218,17 +241,20 @@ gastas em regtest, 47/47 (inferior, superior, as duas fronteiras de
 piso, tabelas completas; só esses baldes, USD, baldes escolhidos,
 mocktime). Cauda é split com teto, não o peg: abaixo do piso
 o cofre vale menos que a face, a obrigação do seguro é real e **o
-fundo ainda não tem portador no L1** entre estranhos bilaterais, e a
-rolagem antecipada de ±30% continua cooperativa (liquidação
-antecipada: mecanismo provado, ligação aberta). O C8 portanto continua aberto pelo nome
+fundo só tem portador na L1 dentro de uma época de coorte segurada fechada**
+(DECISIONS 43, regtest 24/24; entre estranhos bilaterais não segurados um
+está provado impossível, como um teto global e uma taxa compulsória), e a
+rolagem antecipada de ±30% continua cooperativa (liquidação antecipada
+fiada, transporte não construído). O C8 portanto continua aberto pelo nome
 (`GATES_C7_C8.pt-BR.md`); rebaixar os restos dele a pós-v1.0 para
 fechar 100% seria um 100% falso.
 
 Quem paga é o colateral, não uma promessa — além da banda, o cofre
 inteiro, que abaixo do piso ainda vale menos que a face. A classe 1.5x
 e o fundo encolhem o buraco em simulação (DECISIONS.md seção 21);
-nenhum dos dois enfrentou um gap real, e o fundo ainda não tem portador
-no L1 entre dois estranhos bilaterais (só números de livro-razão).
+nenhum dos dois enfrentou um gap real, e fora de uma época segurada o fundo
+são só números de livro-razão — uma época de prêmios é 0,078% de um rombo a
+−55%, e a acumulação é de anos.
 
 Forwards, corrigido: o exemplo de € 100.000 do paper a EUR/BRL 5,832 tem
 valor de strike de R$ 583.200 **dentro da sua banda de colateral**. É um

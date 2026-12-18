@@ -150,13 +150,19 @@ vale menos que o valor de face, e acima do teto o usuário ganha além do valor 
 face (125% a +150%) enquanto o ganho do HP tem teto, o que um HP precifica no
 funding.
 
-A quantização da grade é real e medida: varrido a cada US$ 1, o pior desvio do
-valor de face exato é **50,4 pb a 2x e 83,0 pb a 1,5x**, além da franquia de 50 pb
-do fundo de seguro. Decidido em 2026-12-17 (DECISIONS.md seção 39), ainda não
-fiado: a franquia é primeira perda só de gap e nunca encontra o desvio dentro da
-faixa; uma grade v2 de razão constante, as mesmas 301 CETs, medida em emulação no
-pior exato de 23,2/30,0 pb, está adotada. Até a v2 ser fiada, a tolerância
-provisória é 50,4/83,0 pb, bilateral, e o fundo não a cobre (`GATES_C7_C8.md`).
+A quantização da grade é real e medida. Na grade linear legada v1, varrido a
+cada US$ 1, o pior desvio do valor de face exato é **50,4 pb a 2x e 83,0 pb a
+1,5x**, além da franquia de 50 pb do fundo de seguro — que é primeira perda só
+de gap e nunca encontra o desvio dentro da faixa (DECISIONS.md seção 39). A
+grade v2 de razão constante adotada está agora fiada, versionada (cofres v1
+ficam com as suas linhas bit a bit; a v2 é uma escolha explícita amarrada no
+id do cofre): as mesmas 301 CETs mais as caudas, os mesmos centavos de
+fronteira, peg exato, seletor por ponto médio exato, e medida no código fiado
+a cada US$ 1 no pior de **23,2 pb (2x) e 30,0 pb (1,5x)**, dentro do critério
+de 50 pb, médias com sinal +0,02/+0,04 pb, desvio absoluto médio honestamente
+sem mudança (11,55/14,93 pb). De um jeito ou de outro o desvio é bilateral e o
+fundo não o cobre; a liquidação antecipada na v2 não está fiada e recusa pelo
+nome (`docs/grid-deductible-council.md`, `GATES_C7_C8.md`).
 
 ### 3.3 Exemplo — rodado do código
 
@@ -480,8 +486,8 @@ não 5.501 gastos; um só processo, buckets escolhidos, só USD, mocktime.
 | Caminho | Você confia em | Você não precisa confiar em | Silêncio / recusa |
 |---|---|---|---|
 | Oráculo único | Aquela única chave atestar o resultado verdadeiro, a tempo | A contraparte para liquidar: a CET atestada transmite sozinha | Reembolso depois do timelock, o colateral de cada lado |
-| Limiar | Que 5-de-7 (6-de-7 na janela de estresse) não conspirem nem compartilhem uma só falha; independência não provada — um só processo em todo ensaio | Qualquer operador sozinho; a contraparte no vencimento | Reembolso; mecanismo de liquidação antecipada provado em regtest, ligação no driver aberta (4.5) |
-| Coorte | O mesmo conjunto de limiar, mais a tabela fixada; o oráculo não pode singularizar o seu cofre | Qualquer operador sozinho; que o oráculo conheça os seus termos | Reembolso; checkpoints antecipados desenhados e testados em biblioteca, sem gasto de coorte em regtest nem ligação ainda (4.5); roll a partir de CET de coorte ainda não existe |
+| Limiar | Que 5-de-7 (6-de-7 na janela de estresse) não conspirem nem compartilhem uma só falha; independência não provada — um só processo em todo ensaio | Qualquer operador sozinho; a contraparte no vencimento | Reembolso; liquidação antecipada fiada e provada em regtest, transporte por operador não construído (4.5) |
+| Coorte | O mesmo conjunto de limiar, mais a tabela fixada; o oráculo não pode singularizar o seu cofre | Qualquer operador sozinho; que o oráculo conheça os seus termos | Reembolso; checkpoint antecipado de coorte gasto em regtest 15/15, transporte não construído (4.5); roll a partir de CET de coorte ainda não existe |
 
 Em todo caminho você também confia: no consenso do Bitcoin, na correção deste
 código não auditado, na custódia da sua própria chave, e em que o preço atestado
@@ -513,11 +519,18 @@ limiar: um evento antecipado de primeira passagem (de hora em hora; 184/196 CETs
 a mais a 2x/1,5x, um DKG de nonce por cofre) cuja CET a −40% confirmou em regtest
 cerca de sete dias antes do vencimento, de seis partes reais de DKG, **11/11**, o
 consenso recusando a revelação do passo errado; a forma de coorte são checkpoints
-de estresse de seis em seis horas, testados em biblioteca. Ainda aberto, por isso
-o resto do C8 não fecha: sessões de assinatura entre duas partes/codificação dos
-conjuntos antecipados, ligação em driver/keeper/autoroll, um gasto de checkpoint
-de coorte em regtest, antecedência de anúncio nos runbooks. Liquidação antecipada
-paga; reabrir um sucessor continua roll cooperativo ou cofre novo.
+de estresse de seis em seis horas. **Fiado no mesmo dia (DECISIONS.md seção 44):**
+sessões entre duas partes e a codificação `SFDE`, o keeper agnóstico de cadeia
+nomeando o sucessor cooperativo na mesma entrada (cofre novo sem preço numa
+cauda), enchimento, o runbook do operador, e o checkpoint de coorte gasto sob
+consenso, **15/15** — um checkpoint dentro da faixa não completa nenhuma linha,
+cerca de −40% confirmado dias antes do vencimento, abaixo do piso um prefixo de
+cauda de 2 dígitos. Ainda aberto, por isso o resto do C8 não se fecha sozinho:
+o transporte por operador está especificado, não construído (todo ensaio detém
+as partes num só processo), a varredura do quadro e o disparo de CPFP recebem
+revelações de quem chama, o sucessor é nomeado, não executado, e a liquidação
+antecipada na grade v2 recusa pelo nome. Liquidação antecipada paga; reabrir um
+sucessor continua roll cooperativo ou cofre novo.
 
 ### 4.6 Reembolso e sobrevivência ao mercado de taxas
 
@@ -569,9 +582,13 @@ taxa de troca de 0,05%, divisão 80/20/0 LP/seguro/protocolo até o fundo chegar
 meta. Durante um disjuntor (>20% em 1 hora), trocas e depósitos pausam até um
 re-centramento de nível de estresse; retiradas e pedidos de taxa nunca pausam. O
 roteador cota cofres inteiros e subconjuntos exatos de vários cofres numa escada de
-denominações (seção 26, sem pool de amortecimento); ele ainda recusa cotações de
-encosto fora da faixa, e admitir a cauda 302 precisa de uma decisão de cotação
-versionada (item aberto do C8). As taxas de cunhagem/resgate são 0,10% cada no
+denominações (seção 26, sem pool de amortecimento). A cotação v2 (DECISIONS.md
+seção 42) admite a cauda 302 acima do teto exatamente na divisão do teto —
+plana, de modo que empurrar um preço além do teto ganha 0 sats — e recusa a 301
+pelo nome antes de reservar, porque `gap_settle` é essa saída; rotear uma
+liquidação de gap mais o seu saque para uma cunhagem nova não está construído.
+Diários velhos repetem sob a versão 1 bit a bit, e um cofre é cotado na versão
+de grade fixada nele. As taxas de cunhagem/resgate são 0,10% cada no
 modelo. Uma pool cotando pior que o encosto seria arbitrada — num mercado com
 arbitradores, que esta emulação não tem.
 
@@ -604,16 +621,31 @@ chama. O fator R global foi rejeitado para o Nível 1 com números de conselho (
 28: sem portador atômico, o corte paga o HP do cofre seguro, uma corrida fabricada,
 par quebrado); o candidato continua desligado por teste.
 
-## 7. Economia: um livro-razão sem portador na L1
+## 7. Economia: um livro-razão, e o único portador que o Bitcoin permite
 
 ### 7.1 Fundo, taxas e teto — o limite declarado
 
-**O fundo de seguro, as taxas de protocolo e o teto de cunhagem não têm portador na
-L1 entre dois estranhos bilaterais** (DECISIONS.md seção 35: números de
-livro-razão; nenhuma saída de CET recolhe taxa de protocolo na cadeia). Quem guarda
-o BTC do fundo, paga o saque ou impõe o teto não está construído. Tudo nesta seção
-é, portanto, contabilidade que um portador futuro teria de honrar, não dinheiro que
-alguém possa pedir. No livro-razão: fundo por moeda, meta de 5% da oferta daquela
+**Entre dois estranhos bilaterais continua não havendo portador, e agora isso é
+uma prova, não uma lacuna** (DECISIONS.md seção 43): um fundo mútuo aberto sem
+confiança precisa de um covenant que o Bitcoin não tem, quem pode assinar um
+gasto do fundo ainda não enumerado pode assinar um roubo, e um teto global ou uma
+taxa de protocolo compulsória são impossíveis pela mesma razão — dois estranhos
+sempre podem financiar um DLC bilateral simples do qual nenhuma regra de consenso
+jamais saberá. O que pode existir é um clube, e ele foi construído: o **fundo de
+época de coorte segurada fechada**. A custódia é dos membros, n-de-n, caminho de
+chave morto, nenhum custodiante para caucionar; os termos segurados v2 pagam as
+taxas da época na cadeia, na transação de financiamento; uma sessão antes de
+qualquer transmissão fixa a consolidação, um saque por bucket curto travado por
+adaptor à mesma atestação de coorte que liquida os cofres (sem pedido, sem fila,
+o corte proporcional nas saídas assinadas) e as dissoluções; o teto amarra a
+oferta segurada na inscrição e cofres não segurados de jeito nenhum. Regtest
+**24/24**, a tabela inteira de 3.071 buckets pré-assinada e recalculada sem
+segredo, roubos e um saque duplo recusados pelo consenso. Bordas exatas: o
+construtor em Rust e os drivers ainda não emitem a saída de taxa v2, não há
+transporte de montagem, o carrego do ensaio foi cunhado, não acumulado por anos,
+uma época de prêmios é 0,078% de um rombo a −55%, e acumulação contra a vontade
+dos membros não é reivindicada. Fora de uma época segurada, tudo abaixo é
+contabilidade, não dinheiro que alguém possa pedir. No livro-razão: fundo por moeda, meta de 5% da oferta daquela
 moeda; teto efetivo `min(nível, max(nível-0, fundo/2,5%))`, de modo que promoção
 sem fundo financiado não destrava nada além do teto de arranque (seção 24); taxa de
 funding na curva com dobra e teto das seções 21–22, ligada na seção 34 e
@@ -637,7 +669,7 @@ checagem, não uma trava confiscável.
 
 O corte (haircut) é quantificado, não escondido (seção 30): um fundo de 5% cobre um
 gap 2x só até −51,46%; a −60% a recuperação no livro-razão é 82,00% (80,00% da
-cauda do cofre, o resto fundo, se um portador existisse). A −60% a CET 1,5x ainda
+cauda do cofre, o resto fundo, dentro de uma época segurada com carrego financiado). A −60% a CET 1,5x ainda
 paga ao detentor 100,00% em simulação, a −70% 91,50% contra 61,50% a 2x
 (`scripts/b10_class_1_5x_stress.py`). Além do fundo, corte proporcional por maior
 resto. O tempo-até-o-fundo no ABM de estresse inclui receita de troca de uma pool
@@ -660,7 +692,7 @@ nem custo de capital do HP.
 |---|---|
 | Classes | 2x (C + C, faixa [0,5x, 2,0x]) · 1,5x (C + 2C, piso P0/3, teto 2,0x) |
 | Resultados por cofre | Grade de 301 passos + caudas 301/302 = 303 CETs por nível; coorte 5.501 buckets por nível |
-| Ciclo de roll / gatilho antecipado | 7 dias / ±30% (roll cooperativo; mecanismo de liquidação antecipada unilateral provado em regtest de limiar, ligação aberta) |
+| Ciclo de roll / gatilho antecipado | 7 dias / ±30% (roll cooperativo; liquidação antecipada unilateral fiada, limiar 11/11 e coorte 15/15 em regtest, transporte não construído) |
 | Oráculo | Único; ou duas chaves de grupo FROST distintas, 5-de-7 normal / 6-de-7 estresse, janela de prioridade de estresse de 3.600 s |
 | TWAP | 1 hora; 15 minutos numa hora de estresse; 5 minutos para recentrar a AMM (modelo) |
 | Disjuntor | >20% em 1 hora |
@@ -668,7 +700,7 @@ nem custo de capital do HP.
 | AMM (modelo) | A = 25, CL de 50 pb de meia-largura, 50% CL / 50% stableswap, taxa de 0,05%, divisão 80/20/0 |
 | Funding | Dobra com teto: 3% ao ano até 80% de utilização, teto duro de 12% a 100%, cunhagem pausa além disso (seções 21–22/34); acúmulo legado de governança [100, 800] pb, outra quantidade |
 | Taxa de roll de protocolo | 1 pb, teto de 0,52%, 50% fundo de seguro / 50% keeper (livro-razão) |
-| Meta do seguro | 5% da oferta daquela moeda (livro-razão, sem portador na L1) |
+| Meta do seguro | 5% da oferta daquela moeda (livro-razão; L1 só dentro de uma época de coorte segurada fechada, seção 43) |
 | Carência do reembolso | piso de 86.400 s no construtor (DECISIONS.md seção 40) |
 | Tetos de oferta (em fases, por moeda) | US$ 100 mil equiv. → US$ 1 mi → US$ 10 mi, condicionados ao fundo no código, não imutáveis |
 
@@ -682,9 +714,9 @@ nem custo de capital do HP.
 | Caudas travam continuamente | Oráculo único em regtest 19/19; limiar nos dois níveis 49/49; caudas de coorte 47/47; conservação nos 303 / 5.501 em biblioteca | Operadores independentes, feed vivo escolhendo buckets, caudas na Signet, gap real |
 | Partes de limiar completam CETs | Regtest 21/21, partes reais de DKG | Operadores independentes — um só processo os detinha |
 | Não singularização de coorte | 5.501 buckets; faixa/almofada em regtest 26/26; caudas 47/47 de tabelas completas | Oráculo vivo; custo em celular; independência dos operadores |
-| Rolls | Rolls no driver e no keeper em regtest (A8/A13); liquidação antecipada unilateral em regtest de limiar 11/11 | Roll na Signet (datado 2026-12-22); ligação da liquidação antecipada e gasto de checkpoint de coorte |
+| Rolls | Rolls no driver e no keeper em regtest (A8/A13); liquidação antecipada limiar 11/11, checkpoint de coorte 15/15, sessões/keeper/enchimento | Roll na Signet (datado 2026-12-22); transporte por operador, liquidação antecipada na grade v2 |
 | Cofre em BRL | Regtest 23/23, fixes sintéticos de ponto médio da PTAX | Feed vivo da PTAX, conjunto de limiar, peg real |
-| Motor/AMM/fundo/forwards | Emulação num só processo, replay de diário, ABM de quem-paga | Liquidez, capital de HP, solvência sob gap real, portador na L1 |
+| Motor/AMM/fundo/forwards | Emulação num só processo, replay de diário, ABM de quem-paga; fundo de coorte segurada fechada em regtest 24/24; grade v2 fiada, pior 23,2/30,0 pb a cada US$ 1 | Liquidez, capital de HP, solvência sob gap real, fiação da saída de taxa em Rust, transporte de montagem, uma liquidação v2 em regtest, qualquer portador para estranhos não segurados (provado impossível) |
 | Aritmética | `simulate.py` + auditoria independente, 167 verificações | Que números simulados se mantenham em produção |
 
 Contagens e estado de rodadas completas são datados em `GATES_C7_C8.md`; uma suíte
@@ -695,10 +727,10 @@ contagens que se movem.
 
 Riscos centrais: conspiração ou erro do oráculo (BTC/USD corrompe todas as moedas de
 uma vez); silêncio do oráculo numa queda (reembolso, só o próprio colateral); um gap
-além do piso antes de um roll (clamp mais fundo finito e sem portador); capital de HP
+além do piso antes de um roll (clamp mais um fundo finito que só existe dentro de uma época segurada); capital de HP
 nunca aparecer, ou secar num mercado de baixa (a cunhagem pausa, o resgate continua
 aberto no modelo); bugs de implementação em código DLC não auditado; picos de taxa
-contra financiamento de entrada exata; desvio da grade além da franquia; incerteza
+contra financiamento de entrada exata; desvio da grade por versão, v1 50,4/83,0 e v2 23,2/30,0 pb (seção 39); incerteza
 regulatória e tributária por jurisdição. Registro completo: [RISKS.md](RISKS.md).
 
 Limites pós-v1.0, nunca portões e nunca "esperando": mainnet e dinheiro real (só com
@@ -707,8 +739,9 @@ passiva / BULL2 negociável; cunhagem/resgate em rollup; imposição absoluta do
 na L1 além da janela de 3.600 s; sete operadores independentes, rede real, Noise_XX
 vetado, câmbio comercial intradiário; auditorias externas independentes e prova
 formal; adoção, liquidez viva, capital real de HP/LP, peg e solvência sob gap real;
-custódia/portador do fundo na L1, recolhimento de taxas de protocolo e imposição do
-teto entre estranhos bilaterais; escala da Fase 4 e moedas da cauda longa da Fase 5
+um teto global, uma taxa compulsória ou qualquer portador do fundo entre estranhos
+bilaterais não segurados (provado impossível no Bitcoin de hoje, seção 43 — um
+emissor ou um covenant, não uma fatia); capital de subscritores; escala da Fase 4 e moedas da cauda longa da Fase 5
 além de USD/EUR/BRL. Os gatilhos estão em `V1_RULER.md`.
 
 ## 11. Roteiro

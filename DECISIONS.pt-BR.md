@@ -1,14 +1,14 @@
 # Registro de decisões — ÍNDICE em português (não é tradução)
 
 > **Este arquivo não decide nada e não é uma segunda fonte.**
-> `DECISIONS.md` (4.041 linhas na cabeça `29e147c`, 2026-12-17) é o
+> `DECISIONS.md` (4.240 linhas, seções 1–45, 2026-12-17) é o
 > único registro normativo. Em qualquer divergência — de número, de
 > alcance ou de interpretação — **o inglês governa, sempre**, e este
 > índice está errado até ser corrigido. Nenhuma implementação,
 > auditoria ou citação pode se apoiar neste arquivo: cite a seção do
 > inglês.
 >
-> Por que só um índice: traduzir 4.041 linhas de decisões vivas às
+> Por que só um índice: traduzir 4.240 linhas de decisões vivas às
 > pressas criaria exatamente o perigo que a varredura C7 nomeou —
 > uma segunda fonte da verdade que deriva em silêncio, onde um leitor
 > em português implementa o parâmetro velho com confiança. Um índice
@@ -67,8 +67,12 @@
 | 37 | CETs de cauda por cofre: o penhasco de reembolso está fechado, caudas de coorte não — **caudas de coorte depois na §38** | 3732 |
 | 38 | Caudas de coorte: enumeração da tabela completa, 5.501 baldes por nível | 3830 |
 | 39 | Desvio de grade não é trabalho da franquia: grade geométrica v2 adotada, primeira perda de gap de 50 bp fica | 3900 |
-| 40 | Restos de código do C8: piso de graça de reembolso, sem taxa de redeem na 301, caudas do WP5 pré-checadas | 3944 |
-| 41 | Liquidação antecipada unilateral: evento de primeira passagem por cofre, checkpoints de coorte a cada seis horas | 4008 |
+| 40 | Restos de código do C8: piso de graça de reembolso, sem taxa de redeem na 301, caudas do WP5 pré-checadas | 3969 |
+| 41 | Liquidação antecipada unilateral: evento de primeira passagem por cofre, checkpoints de coorte a cada seis horas | 4033 |
+| 42 | Cotação v2 do roteador admite a cauda 302; funding são duas quantidades nomeadas | 4068 |
+| 43 | O portador do fundo na L1: fundo de época de coorte segurada fechada, e o que é impossível | 4114 |
+| 44 | Liquidação antecipada fiada: checkpoint de coorte gasto, sessões, keeper, enchimento | 4178 |
+| 45 | Proposto ao conselho de fechamento, não decidido: política de tradução e formato assinado v3 | 4215 |
 
 Desenho, motor e simulações, **NÃO um produto** — adoção zero, sem
 liquidez viva, estabilidade/peg real não provados, mainnet só com

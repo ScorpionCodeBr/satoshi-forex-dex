@@ -341,3 +341,95 @@ their trees), any hosted CI, Signet anything.
 Those belong to the final integration; claiming them here would be
 the false evidence these gates exist to catch. The WP6 Signet roll
 maturing 2026-12-22 stays a dated observation.
+
+## Dated addendum, 2026-12-17 — hard16 cycle-2 integration (C7/C8 still open)
+
+Five fronts on base `29e147c` merged: documents round 2, router quote
+v2 and funding, early-settlement wiring, the fund L1 carrier, grid v2.
+Two conflicts, both real seams: `prototype/router.py` (quote v2 and the
+pinned grid version in the same call — resolved by threading
+`grid_version` through the grid, cap, floor and tail payout, the legacy
+refusal byte for byte because the boundary cents are shared, and locked
+by a new seam test: a v2 vault quotes its geometric row in band and 302
+at the shared cap) and `lib.rs` (both new modules kept). **35/37 =
+94.6% beside 40.8% full vision, design 0.10.0, C7 and C8 still open.**
+Wiring does not move the ruler; the closing council judges.
+
+### Built and evidenced this cycle
+
+- **C8 (4) grid v2 wired** (DECISIONS 39 status): versioned terms/id,
+  pinned ppm tables, exact-midpoint selector, announcements, sessions,
+  ledger/engine/keeper/router/insurance, Rust and WP5; v1 bit for bit
+  and still every default. Worst **23.2/30.0 bp** every US$ 1 against
+  v1 50.4/83.0, bilateral, mean absolute unchanged.
+- **C8 (5) router quote v2** (DECISIONS 42): 302 flat at the cap (0 sats
+  to grind), 301 refused by name before booking, version-1 journals
+  byte for byte. Funding reconciled: one capped kinked curve, the
+  [100, 800] bp legacy bound named, docs-sync needle built from params.
+- **C8 (2) early settlement wired** (DECISIONS 44): cohort checkpoint
+  spent **15/15** in regtest (in-band completes nothing, tail prefix),
+  `SFDE` sessions/encoding, keeper naming the cooperative successor,
+  padding, runbook.
+- **C8 (3) the fund's carrier, and the impossibility proof** (DECISIONS
+  43): closed insured cohort epoch fund, members n-of-n, fees on chain
+  in insured terms v2, enumerated draws with the haircut in the signed
+  outputs, cap at enrollment; regtest **24/24**, the whole 3,071-bucket
+  table pre-signed and recomputed secret-free. A global cap, a
+  compulsory fee and any carrier between uninsured strangers are
+  **proved impossible** in Bitcoin today — an issuer or a covenant, not
+  a slice.
+- **C7 documents:** `ROADMAP.pt-BR.md` complete, `DECISIONS.pt-BR.md` an
+  index locked by test (sections 42-45 indexed in the same commit),
+  translation policy and signed-format **v3** residue registered as
+  **proposed to the council, not decided** (DECISIONS 45). CI matrix:
+  `rehearse_cohort_early.py` on push; `rehearse_fund_l1.py`
+  **dispatch-only, 350 minutes**, declared (3,071 buckets in pure
+  Python; a first dispatch measures it hosted).
+
+### Exact remainder
+
+C8: **(2)** per-operator transport for early settlement (specified, not
+built; shares in one process, sessions library-proved, not driven over a
+wire in regtest), board polling/mempool/CPFP firing, the autoroll
+successor named, not executed; **(3)** the Rust builder and drivers do
+not emit the fund's v2 fee output or carry its setup session, no fund
+setup transport, the normal-tier draw table not chain-spent, the
+Portuguese pair of the fund record — and the council's choice on the
+proved boundary; **(4)** grid v2 early settlement (refuses by name; the
+trigger edge is a council choice) and no v2 regtest settlement; **(5)**
+a routed 301 (gap settlement plus draw into a fresh mint) is not built;
+**(8)** the closing council has not been held. The integrator did not
+wire the Rust fee output or v2 early settlement in the stitch: the first
+needs versioned terms/id, drivers and a setup session across the
+consensus-facing layer, the second is explicitly a council choice —
+neither is small and safe here; both are cycle-3 candidates if the
+council demands them.
+
+C7: the complete run on the final head; green hosted CI (no hosted run
+exists); the hidden rigorous clients again, including the graded
+manual-only report (still no grade invented); dated translations and the
+translation policy itself (proposed, section 45); the signed-format v3
+name residue, exactly as priced; `tx.rs` still unsplit, deliberately.
+
+### Counts and runs at this integration, exactly
+
+Counts by collection on the merged tree: **1,201 prototype / 525 oracle /
+111 root / 6 regtest-offline / 153 Rust `#[test]`**; docs-sync 133 checks.
+Run here: docs-sync 133/133, root 111 OK (one gate-surface test first
+failed on the old "no L1 carrier" needle and was moved to the new truth,
+both halves locked), regtest-offline 6 OK, currency audit 167,
+`simulate.py` exit 0, targeted prototype router-quote-v2 + funding SSOT +
+funding curve + grid v2 + early keeper + fund L1 81 OK, the new
+grid-v2/quote-v2 seam test 1 OK, router + tail CETs 29 OK, Rust release
+targeted (early_wire, early_settle, cet, grid_v2, oracle_set) 33 passed,
+119 filtered out, workflow YAML parsed (fourteen rehearsals). **Not run
+here, named:** the complete 1,201 prototype and 525 oracle suites, the
+full Rust suite, any regtest rehearsal re-run on the merged head (15/15
+and 24/24 are their fronts' runs on their trees), any hosted CI, Signet
+anything. Those are their own fronts, after this stitch; claiming them
+here would be the false evidence these gates exist to catch. The WP6
+Signet roll maturing 2026-12-22 stays a dated observation.
+
+Design, motor and simulations, NOT a product — adoption zero, no live
+liquidity, real stability/peg unproven, mainnet only on the owner's new
+express decision.

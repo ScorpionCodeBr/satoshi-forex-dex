@@ -27,7 +27,7 @@ HP key ────┘    303 CETs a tier (301 grid + tails 301/302)
    Engine · insurance ledger · cap · auto-roll · AMM · router · forwards
                      EMULATION, one process, ledger numbers
                      │
-   Fungible SATX · omnibus · rollup mint/redeem · fund L1 carrier · mainnet
+   Fungible SATX · omnibus · rollup mint/redeem · uninsured fund carrier (impossible) · mainnet
                      POST-v1.0 LIMIT, not built
 ```
 
@@ -109,9 +109,10 @@ an early ±30% roll itself stays cooperative. Unilateral early
 *settlement* (DECISIONS.md section 41): first-passage early event on the
 threshold path, consensus-proved in regtest **11/11** (−40% CET about
 seven days before maturity, six real DKG shares); cohort six-hourly
-stress checkpoints library-tested. Open, so C8 remainder 2 stands:
-sessions/encoding, driver/keeper wiring, cohort checkpoint regtest
-spend. It removes the counterparty from the exit, never the oracle.
+stress checkpoints spent in regtest **15/15**, with sessions/encoding,
+keeper, padding and runbook built (section 44). Open: per-operator
+transport (specified, not built), the successor named, not executed,
+grid v2 early settlement refusing by name. It removes the counterparty from the exit, never the oracle.
 
 ## 4. Oracle data
 
@@ -133,11 +134,15 @@ lock), signed v2 spot with 10% mint pause, auto-roll keeper, oracle-bound
 hybrid AMM (CL 50 bps half-width, stableswap A = 25, 50% CL / 50%
 stableswap, 0.05% fee split 80/20/0, breaker pause, withdrawals never
 pause), whole-vault and fractional subset router (out-of-band backstop
-quotes still refused), class-B staleness pause (unbound), capped bilateral
-forwards, who-pays stress ABM. **The insurance fund, protocol fees and the
-cap have no L1 carrier between bilateral strangers** — no CET output
-collects a protocol fee on chain; who holds the fund BTC or enforces the cap
-is unbuilt. Wired motor USD/EUR; BRL has no live feed in the engine.
+quote v2 admitting 302 flat at the cap, 301 refused by name, section 42),
+class-B staleness pause (unbound), capped bilateral forwards, who-pays
+stress ABM. Grid v2 is wired and versioned (23.2/30.0 bp against v1
+50.4/83.0; no v2 regtest yet). **The fund's only possible L1 carrier is a
+closed insured cohort epoch** (section 43: members n-of-n, fees on chain
+in insured terms v2, enumerated draws, cap at enrollment, regtest 24/24);
+between uninsured bilateral strangers a carrier, a global cap and a
+compulsory fee are proved impossible. The Rust builder does not yet emit
+the v2 fee output and no setup transport exists. Wired motor USD/EUR; BRL has no live feed in the engine.
 
 ## 6. Not built — post-v1.0, with triggers
 
@@ -146,7 +151,7 @@ Fungible Tier-2 SATX, omnibus rolls, passive self-custody, tradable BULL2
 verifiable bridge or demonstrated demand, section 23 gates); rollup
 mint/redeem and forced exit (a Phase 2 rollup target and fallback are
 decided in DECISIONS.md section 1, rollup-agnostic interface kept; trigger:
-target-testnet forced-exit demonstration); fund L1 custody/carrier;
+target-testnet forced-exit demonstration); any fund carrier, global cap or compulsory fee between uninsured strangers (proved impossible, section 43), underwriter capital;
 absolute 6-of-7 enforcement (trigger: production covenant capability);
 independent operators and feeds; audits, formal proof, live liquidity, peg
 under a real gap. The earlier architecture drew the rollup as if present;
@@ -171,9 +176,11 @@ it is not, and this section is the correction.
 Numbered record: `DECISIONS.md` (1–20 indexed in `spec/params.json`; 21–22
 economics councils; 23 Tier-1 bilateral; 24–36 cap, routing, pause,
 fee-market, who-pays, transport, cohort, wiring; 37 per-vault tails; 38
-cohort full enumeration; 39 grid v2/deductible; 40 refund grace, 301 fee, WP5 tails; 41 unilateral early settlement). Open: `DECISIONS_PENDING.md` short list with
-triggers, plus C7/C8 remainders in `GATES_C7_C8.md` —
-early-settlement wiring and cohort checkpoint spend, L1 carrier, grid v2
-wiring (decided, section 39), router out-of-band quote (302), closing
-council. Cohort/threshold tail regtest (47/47, 49/49), WP5 tail
+cohort full enumeration; 39 grid v2/deductible; 40 refund grace, 301 fee, WP5 tails; 41 unilateral early settlement; 42 router quote v2 and funding; 43 closed
+insured cohort fund and the impossibility proof; 44 early settlement
+wired; 45 translation/v3 proposed, not decided). Open:
+`DECISIONS_PENDING.md` short list with triggers, plus C7/C8 remainders in
+`GATES_C7_C8.md` — per-operator transport, Rust fund fee output, grid v2
+early settlement and regtest, a routed 301, complete run, green hosted CI,
+hidden clients, closing council. Cohort/threshold tail regtest (47/47, 49/49), WP5 tail
 pre-checks and the refund builder grace closed 2026-12-17. Nothing here authorizes mainnet.

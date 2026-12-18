@@ -48,7 +48,17 @@ jobs:
   rehearsal:
     name: Regtest ${{ matrix.script }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The fund rehearsal pre-signs and secret-free recomputes a
+    # whole 3,071-bucket draw table in pure Python (288.6 s sign +
+    # 425.3 s verify locally under heavy shared load, for one of
+    # its two cohorts), so it is dispatch-only with the larger
+    # timeout below: a first dispatch measures it hosted, and only
+    # then is it an honest question whether it belongs on push.
+    # Skipping it on push is visible in the run, never silent.
+    if: >-
+      matrix.script != 'rehearse_fund_l1.py' ||
+      github.event_name == 'workflow_dispatch'
+    timeout-minutes: ${{ matrix.script == 'rehearse_fund_l1.py' && 350 || 180 }}
     strategy:
       # One rehearsal failing must not hide the verdict of the others.
       fail-fast: false
@@ -72,6 +82,14 @@ jobs:
           - rehearse_cohort_tails.py
           - rehearse_threshold_tail_cets.py
           - rehearse_early_settlement.py
+          # hard16 cycle 2, added at integration: cohort early
+          # checkpoint spent (15/15 locally; invokes the same
+          # release early_cet example pre-built below) and the
+          # closed insured cohort epoch fund (24/24 locally;
+          # pure Python, no cargo, dispatch-only -- see the job
+          # condition above).
+          - rehearse_cohort_early.py
+          - rehearse_fund_l1.py
     env:
       TMPDIR: ${{ runner.temp }}/sfd-tmp
     steps:

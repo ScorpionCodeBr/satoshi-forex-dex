@@ -28,7 +28,7 @@ Chave do HP ───────┘    303 CETs por nível (301 de grade + caud
    Motor · livro-razão de seguro · teto · auto-roll · AMM · roteador · forwards
                              EMULAÇÃO, um só processo, números de livro-razão
                              │
-   SATX fungível · omnibus · rollup · portador do fundo na L1 · mainnet
+   SATX fungível · omnibus · rollup · portador para não segurados (impossível) · mainnet
                              LIMITE PÓS-v1.0, não construído
 ```
 
@@ -114,9 +114,10 @@ então um roll antecipado a ±30% em si continua cooperativo. Liquidação
 antecipada *unilateral* (DECISIONS.md seção 41): evento de primeira passagem no
 caminho de limiar, provado por consenso em regtest **11/11** (CET a −40% cerca de
 sete dias antes do vencimento, seis partes reais de DKG); checkpoints de estresse
-de coorte de seis em seis horas testados em biblioteca. Aberto, por isso o resto 2
-do C8 fica: sessões/codificação, ligação em driver/keeper, gasto de checkpoint de
-coorte em regtest. Tira a contraparte da saída, nunca o oráculo.
+de coorte de seis em seis horas gastos em regtest **15/15**, com
+sessões/codificação, keeper, enchimento e runbook construídos (seção 44).
+Aberto: transporte por operador (especificado, não construído), o sucessor
+nomeado, não executado, liquidação antecipada na grade v2 recusando pelo nome. Tira a contraparte da saída, nunca o oráculo.
 
 ## 4. Dados do oráculo
 
@@ -139,11 +140,15 @@ não trava confiscável), spot v2 assinado com pausa de cunhagem a 10%, keeper d
 auto-roll, AMM híbrida amarrada ao oráculo (CL de 50 pb de meia-largura, stableswap
 A = 25, 50% CL / 50% stableswap, taxa de 0,05% dividida 80/20/0, pausa de disjuntor,
 retiradas nunca pausam), roteador de cofres inteiros e de subconjuntos fracionários
-(cotações de encosto fora da faixa ainda recusadas), pausa de velhice de classe B
-(não amarrada), forwards bilaterais com teto, ABM de estresse de quem-paga. **O fundo
-de seguro, as taxas de protocolo e o teto não têm portador na L1 entre estranhos
-bilaterais** — nenhuma saída de CET recolhe taxa de protocolo na cadeia; quem guarda
-o BTC do fundo ou impõe o teto não está construído. Motor ligado USD/EUR; o BRL não
+(cotação v2 admitindo a 302 plana no teto, 301 recusada pelo nome, seção 42),
+pausa de velhice de classe B (não amarrada), forwards bilaterais com teto, ABM de
+estresse de quem-paga. A grade v2 está fiada e versionada (23,2/30,0 pb contra
+50,4/83,0 da v1; ainda sem regtest da v2). **O único portador possível do fundo na
+L1 é uma época de coorte segurada fechada** (seção 43: membros n-de-n, taxas na
+cadeia nos termos segurados v2, saques enumerados, teto na inscrição, regtest
+24/24); entre estranhos bilaterais não segurados um portador, um teto global e uma
+taxa compulsória estão provados impossíveis. O construtor em Rust ainda não emite
+a saída de taxa v2 e não existe transporte de montagem. Motor ligado USD/EUR; o BRL não
 tem feed vivo no motor.
 
 ## 6. Não construído — pós-v1.0, com gatilhos
@@ -153,7 +158,7 @@ por moeda e classe, condicionado à pool omnibus; gatilho: ponte madura e verifi
 ou demanda demonstrada, portões da seção 23); cunhagem/resgate em rollup e saída
 forçada (um alvo de rollup da Fase 2 e uma reserva estão decididos na seção 1 do
 DECISIONS.md, interface agnóstica de rollup mantida; gatilho: demonstração de saída
-forçada na testnet do alvo); custódia/portador do fundo na L1; imposição absoluta do
+forçada na testnet do alvo); qualquer portador do fundo, teto global ou taxa compulsória entre estranhos não segurados (provado impossível, seção 43), capital de subscritores; imposição absoluta do
 6-de-7 (gatilho: capacidade de covenant em produção); operadores e feeds
 independentes; auditorias, prova formal, liquidez viva, peg sob gap real. A
 arquitetura anterior desenhava o rollup como se estivesse presente; não está, e esta
@@ -177,10 +182,13 @@ seção é a correção.
 Registro numerado: `DECISIONS.md` (1–20 indexadas em `spec/params.json`; 21–22
 conselhos de economia; 23 Nível 1 bilateral; 24–36 teto, roteamento, pausa, mercado
 de taxas, quem-paga, transporte, coorte, ligação; 37 caudas por cofre; 38 enumeração
-completa de coorte; 39 grade v2/franquia; 40 carência de reembolso, taxa da 301, caudas no WP5; 41 liquidação antecipada unilateral). Aberto: lista curta de `DECISIONS_PENDING.md` com gatilhos, mais
-os restos C7/C8 em `GATES_C7_C8.md` — ligação da liquidação antecipada e gasto de
-checkpoint de coorte, portador na L1, fiação da grade v2 (decidida, seção 39),
-cotação fora da faixa do roteador (302), conselho de fechamento. Regtest de caudas
+completa de coorte; 39 grade v2/franquia; 40 carência de reembolso, taxa da 301, caudas no WP5; 41 liquidação antecipada unilateral; 42 cotação v2 do roteador e funding; 43 fundo
+de coorte segurada fechada e a prova de impossibilidade; 44 liquidação antecipada
+fiada; 45 tradução/v3 propostos, não decididos). Aberto: lista curta de
+`DECISIONS_PENDING.md` com gatilhos, mais os restos C7/C8 em `GATES_C7_C8.md` —
+transporte por operador, saída de taxa do fundo em Rust, liquidação antecipada e
+regtest da grade v2, uma 301 roteada, corrida completa, CI hospedada verde,
+clientes ocultos, conselho de fechamento. Regtest de caudas
 de coorte/limiar (47/47, 49/49), pré-checagens de cauda no WP5 e a carência no
 construtor de reembolso fecharam em 2026-12-17. Nada aqui autoriza
 mainnet.

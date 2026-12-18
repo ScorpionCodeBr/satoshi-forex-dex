@@ -319,5 +319,66 @@ class ComposedTailTest(unittest.TestCase):
         self.assertEqual(reloaded.to_dict(), keeper.to_dict())
 
 
+class GridV2QuoteV2IntegrationTest(unittest.TestCase):
+    def test_v2_vault_quotes_its_own_rows_and_the_shared_cap(self):
+        # Cycle-2 integration seam: quote v2 and grid v2 landed
+        # on parallel fronts. In band the quote must be the
+        # geometric row (not the legacy row at the same price);
+        # above the cap, tail 302 at the boundary both versions
+        # share, cent for cent.
+        pool = bound_amm.BoundAmm(
+            "pool-eur-usd", "EUR", "USD",
+            oracle_set_id=T.ORACLE_SET_ID,
+            tier_pubkeys=T.TIER_PUBKEYS)
+        eng = engine.Engine()
+        eng.open_vault("in-vault", currency="USD",
+                       mint_cents=T.AMOUNT, user_pubkey=T.USER_KEY,
+                       hp_pubkey=T.HP_KEY,
+                       oracle_set_id=T.ORACLE_SET_ID,
+                       tier_pubkeys=T.TIER_PUBKEYS, grid_version=2)
+        minted = eng.mint("in-vault", T.signed(twap_end=T.NOW - 300),
+                          stress_fired=False, breaker_active=False,
+                          now=T.NOW)
+        self.assertTrue(minted.applied, minted.failures)
+        eng.open_vault("out-vault", currency="EUR",
+                       mint_cents=900_000, user_pubkey=T.USER_KEY,
+                       hp_pubkey=T.HP_KEY,
+                       oracle_set_id=T.ORACLE_SET_ID,
+                       tier_pubkeys=T.TIER_PUBKEYS)
+        r = router.Router(pool, eng)
+        state = eng.vault("in-vault")
+        self.assertEqual(state["grid_version"], 2)
+        p0, total = state["p0_cents"], state["total_sats"]
+        price = p0 * 6 // 5
+        v1 = lifecycle.cet_for_price(p0, T.AMOUNT, total, price,
+                                     "2x", 1)
+        v2 = lifecycle.cet_for_price(p0, T.AMOUNT, total, price,
+                                     "2x", 2)
+        self.assertNotEqual((v1["step"], v1["user_sats"]),
+                            (v2["step"], v2["user_sats"]))
+        q = quote(r, priced(price, T.NOW - 60),
+                  priced(20_000_000, T.NOW - 120),
+                  direction=amm.QUOTE_TO_BASE)
+        b = q.backstop
+        self.assertIsNotNone(b, q.backstop_refusal)
+        self.assertEqual((b.cet_step, b.cet_price_cents,
+                          b.redeem_user_sats, b.redeem_hp_sats),
+                         (v2["step"], v2["price_cents"],
+                          v2["user_sats"], v2["hp_sats"]))
+        q = quote(r, priced(2 * p0 + 1, T.NOW - 60),
+                  priced(20_000_000, T.NOW - 120),
+                  direction=amm.QUOTE_TO_BASE)
+        b = q.backstop
+        self.assertIsNotNone(b, q.backstop_refusal)
+        cap = lifecycle.cet_payout(p0, T.AMOUNT, total, 300,
+                                   "2x", 2)
+        self.assertEqual((b.cet_step, b.boundary_price_cents,
+                          b.redeem_user_sats, b.redeem_hp_sats),
+                         (302, 2 * p0, cap["user_sats"],
+                          cap["hp_sats"]))
+        self.assertEqual(b.redeem_user_net_sats + b.redeem_hp_sats
+                         + b.redeem_fee_sats, total)
+
+
 if __name__ == "__main__":
     unittest.main()

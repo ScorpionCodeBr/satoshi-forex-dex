@@ -7419,7 +7419,7 @@ contra 38,5 em release).
 
 Nota de contagem, 2026-12-17 (integração hard14/15; supera os totais
 acima, que ficam como registro do seu dia): a descoberta a partir da
-raiz do repositório na árvore mesclada conta 1145 testes em
+raiz do repositório na árvore mesclada conta 1132 testes em
 `prototype/tests` e 525 testes em `prototype/oracle/tests` (+6 de
 atestação de cauda de limiar, +12 de liquidação antecipada), a crate
 Rust carrega 146 funções `#[test]` (+4 de liquidação antecipada), a
@@ -7429,3 +7429,19 @@ corridas exatas desta integração, e o que não rodou completo nesta
 cabeça, estão no adendo datado de `GATES_C7_C8.pt-BR.md`. A versão de
 desenho fica 0.10.0; 35/37 = 94,6% ao lado de 40,8% da visão completa,
 C7/C8 ainda abertos.
+
+Nota de contagem, 2026-12-17 (integração hard16 ciclo 2; supera os totais
+acima, que ficam como registro do seu dia — uma frente paralela tinha
+editado a nota hard14/15 no lugar para os 1145 da sua própria árvore,
+restaurados aqui aos 1132 mesclados): a descoberta a partir da raiz do
+repositório na árvore mesclada conta 1201 testes em `prototype/tests`
+(+9 cotação v2 do roteador, +4 fonte única do funding, +5 keeper
+antecipado, +36 fundo na L1, +14 grade v2, +1 teste de costura
+grade-v2/cotação-v2 na integração) e 525 testes em
+`prototype/oracle/tests`, a crate Rust carrega 153 funções `#[test]`, a
+suíte da raiz tem 111 testes, e `prototype/regtest` carrega 6 testes
+offline. O docs-sync tem 133 checagens. Contagem não é corrida: as corridas
+exatas desta integração, e o que não rodou completo nesta cabeça, estão no
+adendo do ciclo 2 de `GATES_C7_C8.pt-BR.md`. A versão de desenho fica
+0.10.0; 35/37 = 94,6% ao lado de 40,8% da visão completa, C7/C8 ainda
+abertos.

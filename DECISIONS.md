@@ -3941,6 +3941,31 @@ it. Reopening trigger: a wired v2 worst above 50 bp in any class,
 or a fund L1 carrier existing (remainder 3), which would make
 reimbursement priceable again.
 
+**Status, cycle-2 integration (2026-12-17).** Wired, versioned:
+`grid_version` in terms and vault id (v2 tag byte, v1 bit for bit and
+still every default), the pinned ppm table once per language, the
+exact-midpoint selector, single-oracle and threshold announcements,
+tier-operator sessions, ledger/engine/keeper/router/insurance, Rust
+CET/threshold/roll and the WP5 driver; cohort modes refuse the token
+(the cohort table is its own geometric grid). Measured on the wired
+code, every US$ 1: v2 worst **23.2 bp (2x) / 30.0 bp (1.5x)**,
+signed means +0.02/+0.04 bp, mean absolute 11.55/14.93 bp --
+unchanged, as the council said. The declared tolerance is therefore
+per version (v1 50.4/83.0 bp, v2 23.2/30.0 bp), bilateral either
+way, and the fund covers neither. At integration the parallel router
+quote v2 (section 42) was threaded through the pinned grid version
+and locked by a seam test: a v2 vault quotes its geometric row in
+band and tail 302 at the boundary cent both versions share. Exact
+remainder: **v2 early settlement is not wired and refuses by name**
+(its trigger edge is a council choice, not arithmetic -- at exactly
+0.7x P0 the 2x selector names step 73, priced past the trigger line);
+the Rust roll trigger shifts fail-closed by about 10 bp of price at
+that edge; **no v2 regtest settlement yet**. Remainder 4 is wired,
+not self-closed; the closing council judges it. The fund carrier of
+section 43 now exists for closed insured cohorts, so the reopening
+trigger above is live as a pricing question only -- reimbursement
+was not adopted here.
+
 ## 40. C8 code remainders: refund grace floor, no redeem fee on 301, WP5 tails pre-checked (2026-12-17)
 
 (Numbered 40 at hard15 integration; the parallel grid/deductible council kept 39.)
@@ -4039,3 +4064,177 @@ announcement lead time and board publication in the operator
 runbooks, padding cohort early sizes. C8 remainder 2 therefore stands
 as wiring-plus-cohort-spend in `GATES_C7_C8.md`; operator independence
 and transport stay unproved (one process holds shares here).
+
+## 42. Router quote v2 admits tail 302; funding is two named quantities (C8 remainder 5)
+
+Decided and built 2026-12-17, criteria fixed before counting:
+`docs/router-tail-quote-v2-and-funding-parameters-2026-12-17.md`
+(Portuguese pair alongside). Emulation only; no real funds or mainnet.
+
+**Quote v2.** Version 1 refused every out-of-band backstop price as
+"no CET exists" -- false since section 37, and journal-pinned.
+New entries carry `quote_version: 2` plus the explicit outcome
+(step, `grid` or `tail_above_cap_302`, boundary price); absence is
+version 1, replayed byte for byte; a stored version that is not 2,
+or v2 fields that do not recompute, fail closed. The version is the
+code's, never a caller input, so there is no downgrade to shop for.
+Strictly above the step-300 price, 302 pays exactly the cap split
+the engine redeems, one fee rule (10 bp), stability and fundability
+unchanged; the tail's `cet_price_cents` is the boundary, named as
+such, never an attested price. Measured flat: cap cent, cap+1,
+1.5x and 5x the cap pay the identical sats, so pushing a print
+across the cap gains exactly 0 sats. **Tail 301 is refused by name
+before booking** -- `gap_settle` is that exit (whole vault, no
+redeem fee, the insurance obligation derived there); the test proves
+the same unburned round then gap-settles. Routing a gap settlement
+plus its draw into a fresh mint is a new mechanism and is **not
+built**; nobody may read this section as 301 routed. The composed
+and fractional routers inherit v2; execution and replay bind the
+engine redeem's step, boundary and attested price to the quote.
+Cycle-2 seam: the quote prices the input vault's pinned grid version
+(section 39 status), locked by test.
+
+**Funding, one source of truth.** The capped kinked curve of sections
+21-22/34 is the fee in the wired motor: 300 bp a year on notional to
+80% utilisation, linear to a 1,200 bp hard cap at 100%, mint pausing
+past it, floor-20% fund / remainder HP. There is no 1% floor and 3%
+is the base knot, not a choosable default. The [100, 800] bp
+governance accrual bound survives only as a different quantity: the
+legacy explicit rate (the composed keeper, which has no bonded
+registry, still charges it and is not utilisation funding) and its
+replay forgery bound, never widened to 1,200. In the wired motor the
+legacy accrual after a funding accrual is zero-elapsed, so the two
+never double-charge. `spec/params.json`, both whitepapers, RISKS R4
+(12% is the holder's worst case) and the docs-sync needle moved
+together; the old 1-8% band lives only under `superseded`, and a
+test pins params, curve, bound and normative documents to each
+other. Dated records keep their dated numbers. No parameter here has
+met a real HP.
+
+## 43. The fund's L1 carrier: closed insured cohort epoch fund, and what is impossible (C8 remainder 3)
+
+Decided and built 2026-12-17, criteria fixed before counting, every
+option priced: `docs/fund-l1-carrier-council-2026-12-17.md`,
+`prototype/fund_l1.py`. Design, motor and simulations, NOT a product.
+
+**Proved impossible in Bitcoin today.** A trustless open mutual fund
+(arbitrary inflows, arbitrary claims) needs a covenant; script checks
+signatures, hashes and time, never output amounts or "this spend pays
+the people the oracle just shorted", and a pre-signed transaction can
+only name a known UTXO and an enumerated outcome. Whoever can sign a
+not-yet-enumerated fund spend can sign a theft. The same proof one
+level up: **a global cap and a compulsory protocol fee are
+impossible** -- two strangers can always fund a plain bilateral DLC
+under a public announcement, pay no fee, and no consensus rule will
+ever know a vault exists. Any document claiming a cap over all SFD
+supply is claiming an issuer. Bond slashing likewise needs an
+adjudicator committee. Bonded threshold escrow (a third of fund
+income guarding the fund, the price operators also holding the money),
+embedded bilateral reserve (a higher collateral class with an
+insurance label) and the hybrids were rejected for v1.0 with numbers;
+underwriter capital is named a post-v1.0 economic question.
+
+**Adopted: insurance as a club good.** One epoch is one cohort
+maturity; members may differ in entry price, class and notional.
+Custody is the members, n-of-n, one Taproot output with a dead key
+path -- no operator, keeper, provider or oracle can move a satoshi,
+and no bond, because there is no custodian to bond. Insured terms v2
+add a fee output to the vault funding transaction (the ledger's own
+numbers: US$ 10,000 at 90,000, one week, 8,500 sats new, 1,833
+recurring); a premium below dust refuses by name. One session before
+any broadcast fixes the consolidation, the draws and the dissolutions.
+Draws are enumerated per short bucket and adaptor-locked to the same
+cohort attestation that settles the vaults -- no new oracle event, no
+claim, no queue, no race; pro-rata haircut in the signed outputs.
+The cap binds insured supply at enrollment, from the actual UTXO, and
+uninsured vaults not at all. Rollover is interactive, dissolution
+pre-signed: this claims epoch commitment, heterogeneity and churn
+subsidy, **never permanent accumulation by mechanism**, and a 5% fund
+still covers a 2x gap only to about -51.46%. One epoch of premiums is
+0.078% of a -55% shortfall; nobody should read this as the peg made
+safe.
+
+Evidence: 36 offline tests and regtest **24/24** (whole 3,071-bucket
+draw table pre-signed and secret-free recomputed before broadcast;
+consensus refused the non-final draw and dissolution, a 2-of-3 theft,
+a reused-signature theft and the neighbouring bucket's genuine
+secret; the -70%-class draw paid the pro-rata haircut exact, a double
+draw refused, a shallow crash paid whole with the remainder's
+dissolution confirmed). Honest edges: one process held the members
+and the test oracle, vault collateral outputs were placeholders, the
+carryover was minted by the rehearsal miner instead of accumulated
+over years, only spent buckets are chain evidence, no fee market
+contested the fixed miner fee.
+
+Exact remainder: the Rust vault transaction builder and the drivers do
+not yet emit or carry the v2 fee output and the setup session
+(specified, built and rehearsed in Python); no transport for the
+setup session; the normal tier's draw table is library-shaped, not
+chain-spent; the Portuguese pair of the council record. If the closing
+council demands a global cap, the honest answer is that the demand is
+for an issuer or a covenant, and the slice cannot close in Bitcoin
+today. That choice is the council's, with this section as evidence.
+
+## 44. Early settlement wired: cohort checkpoint spent, sessions, keeper, padding (C8 remainder 2)
+
+Built 2026-12-17 on section 41's design:
+`docs/early-settlement-wiring-2026-12-17.md`,
+`docs/early-settlement-runbook.md`. It removes the counterparty from
+the early exit, never the oracle.
+
+The council's named code remainders are built and evidenced. Cohort
+checkpoint spent under consensus, **15/15**: an in-band checkpoint
+completes no row, checked row by row; about -40% confirmed days before
+maturity, the same secret on the neighbouring bucket refused by
+consensus; below the floor spent as a 2-digit tail prefix; the refund
+dead afterwards. Two-party sessions and the `SFDE` encoding
+(`early_wire.rs`): session bound to terms, plan and parameters,
+`sign` consumes, aggregation secret-free with every partial verified,
+hostile bytes refused by name. The chain-agnostic keeper
+(`prototype/early_keeper.py`) checks every reported amount before
+journaling, journals an in-band checkpoint as a no-op, and names the
+cooperative successor in the same entry -- a priceless fresh vault on
+a tail, so no sentinel ever becomes a reopening price. Padding to the
+exact length of a 200/288-row cap (size metadata only; timing,
+checkpoint count and chain data still show), and the operator runbook.
+
+Exact remainder, not dressed up: **per-operator transport is specified,
+not built** (separate processes, persisted burn state, authenticated
+DKG/share/board channels, atomic reveal publication; every rehearsal
+still holds shares in one process, and the regtest helper pre-signs
+with both test secrets at setup, so the sessions are library-proved,
+not driven over a wire in regtest); board polling, mempool watching
+and CPFP firing take caller-supplied reveals and clock; the autoroll
+successor is named, not executed, because Bitcoin today cannot force
+CET outputs into a successor; grid v2 early settlement refuses by
+name (section 39). Whether C8 closes on the v1.0 ruler depends on
+whether the ruler demands transport inside "us and code" or records it
+as the operator limit it also is. This section does not close it by
+adjective.
+
+## 45. Proposed to the closing council, not decided: translation policy and signed-format v3
+
+**This section decides nothing.** It registers two proposals so the
+closing council judges them with their prices attached, and so no
+later reader mistakes either for a rule.
+
+Translation (`docs/translation-policy.md`, EN+PT-BR;
+`docs/c7-docs2-2026-12-17.md`): `ROADMAP.pt-BR.md` is complete and
+`DECISIONS.pt-BR.md` is an index on purpose -- titles and line numbers,
+English governing, locked by test so the commit that adds a decision
+updates the index. "Translate everything" is priced at about 5,900
+lines, and the proposed policy (normative surfaces paired, dated
+evidence English, a full decisions translation only with an owner and
+mechanical parity) is left to the council. The cycle's dated records
+were deliberately not translated ahead of that choice, which would
+have pre-judged it.
+
+Signed-format name residue (`docs/signed-format-name-residue.md`): the
+rename is **v3, not v2** (v2 is the threshold round), with two legacy
+formats. The recommendation is to refuse a cosmetic migration that
+either keeps the names in a public registry or destroys public
+auditability of rounds; the exact v3 plan is written anyway, in case
+the owner decides otherwise. `tx.rs` was likewise not split this cycle,
+deliberately: a file move under three active settlement fronts turns
+every merge into a conflict in the consensus-facing layer to save no
+behaviour at all. Length is still not a measured defect.

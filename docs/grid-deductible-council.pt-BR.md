@@ -99,3 +99,38 @@ perto do piso 1.5x. O caminho de coorte não precisa de nada. O resto 4
 da C8 está **decidido, não fechado**, até essa fatia pousar e ser
 reverificada; a tolerância interina D acima é a superfície declarada.
 Adoção zero, sem liquidez viva, peg real não provado.
+
+## Fiado (2026-12-17, fatia da grade v2; integração do ciclo 2)
+
+Versionado em todo lugar onde a grade por cofre é nomeada: `grid_version`
+nos termos e no id do cofre (byte de etiqueta 0x02 na v2; a v1 não tem
+byte, então ids, linhas e o seletor legado de arredondamento duplo ficam
+bit a bit, e a v1 continua todo padrão), a tabela ppm fixada uma vez por
+linguagem, o seletor por ponto médio exato (um preço exatamente num ponto
+médio leva o passo menor, nas duas linguagens), anúncios de oráculo único
+e de limiar, sessões de operador de nível, os caminhos de
+livro-razão/motor/keeper/roteador/seguro, CET/limiar/roll em Rust e o
+driver WP5 (os modos de coorte recusam o token — a tabela de coorte é a
+sua própria grade geométrica). Os centavos de fronteira são os centavos da
+v1 nas duas versões, então as caudas 301/302 continuam as mesmas bordas;
+versões desconhecidas, booleanas ou em texto falham fechado. Vetores entre
+linguagens fixam as 303 linhas, três ids de cofre v2 e os bytes do
+descritor. Na integração, a cotação v2 do roteador (DECISIONS 42) foi
+passada pela versão de grade fixada e travada por um teste de costura.
+
+Medido no código fiado, a cada US$ 1 (P0 90.000, face 10.000): pior da v2
+**+23,2 pb a 2x** (135.001 preços) e **+30,0 pb a 1,5x** (150.001), K2
+(50 pb, nas duas classes) atendido; médias com sinal +0,02/+0,04 pb,
+absoluto médio 11,55/14,93 pb — sem mudança, como o conselho disse. A
+tolerância declarada agora é por versão: **v1 50,4/83,0 pb, v2 23,2/30,0
+pb, bilateral de um jeito ou de outro**, e o fundo não cobre nenhuma das
+duas.
+
+Resto exato, não escondido: **a liquidação antecipada na v2 não está
+fiada** — o construtor em Rust recusa termos v2 pelo nome (as bordas de
+gatilho são índices de passo da v1, e a exatamente 0,7x P0 o seletor 2x da
+v2 nomeia o passo 73, precificado além da linha de gatilho, então a borda é
+escolha de conselho, não aritmética); o gatilho de roll em Rust se desloca
+falhando fechado por cerca de 10 pb de preço nessa borda; **ainda não há
+liquidação v2 em regtest**. O resto 4 do C8 está fiado, não fechado por si
+mesmo. Desenho, motor e simulações — não um produto.

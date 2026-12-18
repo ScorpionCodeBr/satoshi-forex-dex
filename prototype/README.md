@@ -81,8 +81,9 @@ one path is evidence for another.
 
 A tail is a capped split, not a peg. Below the floor the whole vault
 is still worth less than face, the insurance fund in the model is
-finite, and **the fund, protocol fees and the cap have no L1 carrier**
-between two bilateral strangers yet — ledger numbers only. The refund
+finite, and **the fund has an L1 carrier only inside a closed insured
+cohort epoch** (DECISIONS 43, regtest 24/24; between uninsured strangers
+one is proved impossible, as are a global cap and a compulsory fee). The refund
 is the exit for oracle silence, not a settlement.
 
 Rolls, per path: on the single-oracle path the attested CET can be
@@ -91,8 +92,9 @@ rolls are closed on regtest; on the threshold and cohort paths the
 tier CETs carry `lock_time = maturity` (stress) or +3,600 s (normal),
 so an early ±30% roll is **cooperative only**. Unilateral early
 settlement (DECISIONS 41) is built at the oracle/transaction layers
-and regtest-proved on the threshold path (11/11); sessions/encoding,
-driver/keeper wiring and a cohort checkpoint spend stay open. A roll from a tail is refused by name everywhere:
+and regtest-proved on the threshold path (11/11), since wired with
+sessions/encoding, keeper and padding and the cohort checkpoint spent
+15/15 (DECISIONS 44); per-operator transport is not built. A roll from a tail is refused by name everywhere:
 the actual price is unknown, only the boundary, so the tail settles
 and a successor opens on fresh terms. The WP6 Signet roll maturing
 **2026-12-22** is a dated observation, not a result.
@@ -230,21 +232,24 @@ Summarised; the authorities are [`../V1_RULER.md`](../V1_RULER.md)
 (open gate remainders — not post-v1.0 limits, and not relabelled to
 close a percentage):
 
-- Early-settlement wiring (sessions/encoding, driver/keeper) and a
-  cohort checkpoint regtest spend; the mechanism itself is
-  threshold-regtest-proved, 11/11.
-- The insurance fund, protocol fees and the cap have no L1 carrier
-  between bilateral strangers; who holds the fund BTC, pays the draw
-  or enforces the cap is unbuilt.
+- Per-operator transport for early settlement and the fund setup
+  (specified, not built; every rehearsal holds shares in one process),
+  board polling/CPFP firing, the autoroll successor named, not executed.
+- The closed insured cohort epoch fund exists (DECISIONS 43, regtest
+  24/24), but the Rust builder and drivers do not yet emit its v2 fee
+  output, the normal-tier draw table is not chain-spent, and between
+  uninsured strangers a carrier, global cap and compulsory fee are
+  proved impossible.
 - Grid v2 (DECISIONS 39) is wired and versioned: legacy linear v1
   worst 50.4/83.0 bp, constant-ratio v2 worst 23.2/30.0 bp, both
   swept every US$ 1 on the wired code; the deviation stays bilateral,
   the deductible gap-only. Still open in this slice: v2 early
   settlement (refuses by name; its trigger edges need a council
   choice) and a v2 regtest settlement.
-- The router backstop still refuses out-of-band quotes (302 needs a
-  versioned quote decision). WP5 tail pre-checks, the 301 fee rule and
-  the 86,400 s refund floor closed in DECISIONS 40.
+- Router quote v2 admits 302 flat at the cap and refuses 301 by name
+  (DECISIONS 42); a routed gap settlement plus draw is not built. WP5
+  tail pre-checks, the 301 fee rule and the 86,400 s refund floor closed
+  in DECISIONS 40.
 - One oracle on Signet; threshold and cohort operators in one
   process; no independent operators, real network, commercial feed,
   green hosted CI yet (workflows exist, no hosted run recorded), independent audit or formal proof. Property grids and

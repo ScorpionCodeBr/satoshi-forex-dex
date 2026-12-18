@@ -6633,7 +6633,7 @@ in release (about 293 debug CPU-seconds a full cohort setup against
 
 Count note, 2026-12-17 (hard14/15 integration; supersedes the totals
 above, which stand as their day's record): discovery from the repo
-root on the merged tree counts 1145 tests in `prototype/tests` and
+root on the merged tree counts 1132 tests in `prototype/tests` and
 525 tests in `prototype/oracle/tests` (+6 threshold-tail attestation,
 +12 early settlement), the Rust crate carries 146 `#[test]` functions
 (+4 early settlement), the root suite is 107 tests, and
@@ -6642,3 +6642,16 @@ Counts are not runs: the exact runs of this integration, and what was
 not run complete on this head, are recorded in the dated addendum of
 `GATES_C7_C8.md`. Design version stays 0.10.0; 35/37 = 94.6% beside
 40.8% full vision, C7/C8 still open.
+
+Count note, 2026-12-17 (hard16 cycle-2 integration; supersedes the totals
+above, which stand as their day's record -- a parallel front had edited
+the hard14/15 note in place to its own tree's 1145, restored here to the
+merged 1132): discovery from the repo root on the merged tree counts 1201 tests in
+`prototype/tests` (+9 router quote v2, +4 funding SSOT, +5 early keeper,
++36 fund L1, +14 grid v2, +1 grid-v2/quote-v2 seam test at integration)
+and 525 tests in `prototype/oracle/tests`, the Rust crate carries 153 `#[test]` functions,
+the root suite is 111 tests, and `prototype/regtest` carries 6 offline
+tests. Docs-sync is 133 checks. Counts are not runs: the exact runs of
+this integration, and what was not run complete on this head, are in the
+cycle-2 addendum of `GATES_C7_C8.md`. Design version stays 0.10.0;
+35/37 = 94.6% beside 40.8% full vision, C7/C8 still open.

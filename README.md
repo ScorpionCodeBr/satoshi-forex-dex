@@ -91,6 +91,24 @@ peg, solvency under a real gap, that hedge-provider or LP capital shows up,
 or that seven independent operators exist. The WP6 Signet roll maturing
 2026-12-22 is a dated observation, not a result claimed early.
 
+**Cycle 2, 2026-12-17 (DECISIONS 39 status, 42-45), C7/C8 still open:**
+geometric grid v2 wired and versioned (v1 bit for bit and still the
+default; worst 23.2/30.0 bp against v1 50.4/83.0, bilateral, no v2
+regtest yet, v2 early settlement refuses by name); router quote v2 admits
+tail 302 flat at the cap and refuses 301 by name (`gap_settle` is that
+exit; a routed 301 is not built), funding reconciled to one curve plus a
+named legacy bound; early settlement wired -- sessions, encoding, keeper,
+padding, cohort checkpoint spent in regtest 15/15 -- with per-operator
+transport specified, not built; and the fund's only possible L1 carrier
+built, a closed insured cohort epoch fund held n-of-n by its members
+(regtest 24/24), beside the proof that a global cap, a compulsory fee and
+any carrier between uninsured strangers are impossible in Bitcoin today.
+The Rust builder does not yet emit the fund's v2 fee output, no transport
+exists for either setup, and the complete run, green hosted CI, hidden
+clients and the closing council are still ahead (`GATES_C7_C8.md`). The
+ruler does not move for wiring alone: **35/37 = 94.6% beside 40.8%**,
+design 0.10.0, design, motor and simulations, NOT a product.
+
 ## How it works
 
 ```mermaid
@@ -130,8 +148,9 @@ flowchart LR
    38), cohort tails spent in regtest, 47/47 — four tail/boundary
    buckets, one process held the operators, mocktime.
    The refund is again the exit for oracle silence only; what no tail
-   creates is collateral, and the fund still has no L1 carrier
-   (`GATES_C7_C8.md`). No
+   creates is collateral, and the fund exists on L1 only inside a closed
+   insured cohort epoch (DECISIONS 43; between uninsured strangers a
+   carrier is proved impossible). No
    sentence in this repo should be read as "you always get face back".
 2. **Rolls.** Every 7 days, or early at ±30%, the vault is meant to roll
    into a successor at the new price. Roll shapes and exact top-up /
@@ -146,9 +165,11 @@ flowchart LR
    `lock_time = maturity` (stress) or +3,600 s (normal), so an early
    ±30% roll is **cooperative only**. Unilateral early *settlement*
    (DECISIONS 41) is built at the oracle/transaction layers and
-   regtest-proved on the threshold path (11/11); sessions/encoding,
-   driver/keeper wiring and a cohort checkpoint spend stay open, so
-   the wired drivers still settle a refusal at maturity, at the clamp.
+   regtest-proved on the threshold path (11/11) and since wired
+   (DECISIONS 44: sessions/encoding, keeper, padding, cohort checkpoint
+   spent 15/15); per-operator transport is specified, not built, the
+   successor is named, not executed, and grid v2 early settlement refuses
+   by name.
 3. **Oracle, minimized but not eliminated.** A fiat price is external data,
    so SFD is trust-minimized, never "100% trustless". Today: one oracle on
    Signet; threshold FROST shares proven on regtest in one process, the
@@ -207,17 +228,20 @@ tier**, the same clamp, regression-proved in emulation and cohort
 tails spent in regtest, 47/47 (lower, upper, both floor boundaries,
 full tables; only those buckets, USD, chosen buckets, mocktime). A tail is a capped split, not the peg: below the floor the
 vault is worth less than face, the insurance obligation is real and
-**the fund still has no L1 carrier** between bilateral strangers, and
-an early ±30% roll stays cooperative (early settlement: mechanism
-proved, wiring open). C8 therefore stays open by name (`GATES_C7_C8.md`);
+**the fund has an L1 carrier only inside a closed insured cohort epoch**
+(DECISIONS 43, regtest 24/24; between uninsured bilateral strangers one
+is proved impossible, as are a global cap and a compulsory fee), and an
+early ±30% roll stays cooperative (early settlement wired, transport not
+built). C8 therefore stays open by name (`GATES_C7_C8.md`);
 relabelling its remainders post-v1.0 to close 100% would be a false
 100%.
 
 Collateral, not a promise, is what pays — past the band, the whole
 vault, which is still worth less than face below the floor. The 1.5x
 class and the fund shrink the hole in simulation (DECISIONS.md
-section 21); neither has met a real gap, and the fund has no L1
-carrier between two bilateral strangers yet (ledger numbers only).
+section 21); neither has met a real gap, and outside an insured epoch the fund is
+ledger numbers only -- one epoch of premiums is 0.078% of a -55%
+shortfall, and accumulation is years.
 
 Forwards, corrected: the whitepaper's € 100,000 example at EUR/BRL 5.832
 has a strike value of R$ 583,200 **inside its collateral band**. It is a

@@ -80,6 +80,8 @@ python3 prototype/regtest/probe_truc_p2a.py
 python3 prototype/regtest/rehearse_cohort_tails.py
 python3 prototype/regtest/rehearse_threshold_tail_cets.py
 python3 prototype/regtest/rehearse_early_settlement.py
+python3 prototype/regtest/rehearse_cohort_early.py
+python3 prototype/regtest/rehearse_fund_l1.py
 ```
 
 The last three landed in the hard14/15 integration (2026-12-17;
@@ -89,7 +91,16 @@ The last three landed in the hard14/15 integration (2026-12-17;
 `docs/early-settlement-council.md`) and were added to the regtest
 matrix at integration; all three invoke cargo `--release` themselves,
 two with `--offline`, so the workflow pre-builds `early_cet` beside
-`regtest_cet`.
+`regtest_cet`. Cycle 2 (2026-12-17) added the last two:
+`rehearse_cohort_early.py` (15/15 on its front's tree, the same release
+`early_cet` example) joins the push matrix, and `rehearse_fund_l1.py`
+(24/24) is **dispatch-only with a 350-minute timeout**, because it
+pre-signs and secret-free recomputes a whole 3,071-bucket draw table in
+pure Python (288.6 s sign + 425.3 s verify locally under heavy shared
+load, one of its two cohorts). That is a decision, declared: a first
+dispatch measures it hosted, only then is the push path an honest
+question, and skipping it on push is visible in the run, never silent.
+Locally, budget accordingly and do not call a timeout a pass.
 
 Each starts its own throwaway regtest node and exits 0 only if every
 check it prints passes; the printed count is the authority, not a
@@ -158,9 +169,10 @@ for a head); superseded pull-request runs are.
 
 ### `.github/workflows/regtest.yml` -- push to main, on demand
 
-One job per rehearsal from section 1, twelve in parallel,
+One job per rehearsal from section 1, fourteen in the matrix (thirteen
+on push; the fund rehearsal dispatch-only, section 1),
 `fail-fast: false` so one failure cannot hide the other verdicts,
-180 minutes each. The node is Bitcoin Core 32.1, the reference
+180 minutes each, 350 for the fund. The node is Bitcoin Core 32.1, the reference
 version, downloaded from the project's official site and refused
 unless its SHA-256 equals the value pinned in the workflow -- the
 same digest verified against the signed `SHA256SUMS` when the
@@ -215,8 +227,12 @@ that is the integration run and then the hosted run, not a claim made
 here. Integration note, 2026-12-17 (hard14/15): counts on the merged
 tree are 1,132 prototype / 525 oracle / 107 root / 6 regtest-offline
 and 146 Rust `#[test]` functions, docs-sync 123 checks; the exact
-local runs are in the dated addendum of `GATES_C7_C8.md`. No hosted
-run exists yet -- workflows in the tree are not green CI.
+local runs are in the dated addendum of `GATES_C7_C8.md`. Cycle-2
+integration note, 2026-12-17: counts on the merged tree are 1,201
+prototype / 525 oracle / 111 root / 6 regtest-offline and 153 Rust
+`#[test]` functions, docs-sync 133 checks, fourteen regtest rehearsals
+in the matrix (fund dispatch-only). No hosted run exists yet --
+workflows in the tree are not green CI.
 
 Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
 every cohort-touching suite is slower than its C6 line and the debug
