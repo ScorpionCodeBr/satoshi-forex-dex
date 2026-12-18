@@ -1,0 +1,161 @@
+# Hosted CI for SFD (gate C7, remainder 1; see docs/ci-and-verification.md).
+#
+# Every job runs a complete, documented suite exactly as written in
+# prototype/runbook.md section 6 / MANUAL.md section 4.3 -- no subset,
+# no skipped gate. The suites are slow by design (pure-Python crypto,
+# full CET grids, 5,501-bucket cohort setups), so they run as parallel
+# jobs on separate runners with generous timeouts instead of being cut
+# down. Laboratory code only: no secrets, no deployment, no mainnet,
+# no real funds; the only network use is fetching the crates pinned in
+# prototype/Cargo.lock and the pinned toolchains.
+#
+# Two deliberate, labelled deviations from the local commands, both
+# about build profile, neither about what is tested:
+#   1. Rust tests run in --release. The runbook itself says cohort-
+#      heavy suites belong in release (a debug cohort setup is about
+#      293 CPU-seconds against 38.5 in release, DECISIONS 38).
+#   2. The WP5 binary the prototype suite gates on is built in release
+#      and copied to prototype/target/debug/wp5_setup, the one path
+#      prototype/wp5.py looks at. Same sources, same --locked lockfile,
+#      fresh mtime, so the SFD_REQUIRE_WP5_BIN=1 gate is exercised at
+#      full strength; only the optimization level differs from a local
+#      debug build. Debug-profile evidence remains a local run.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push supersedes a pull-request run still burning runner time;
+# runs on main are evidence for a head and are never cancelled.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Reference environment (prototype/WP1_ENVIRONMENT.md, MANUAL.md
+  # section 3): Python 3.12.3, Rust 1.100.1. Pinned here so a hosted
+  # run names its toolchain instead of drifting with the runner image.
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: never
+  CARGO_NET_RETRY: "5"
+
+jobs:
+  surface:
+    name: Surface (simulate, currency audit, root tests, docs-sync)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # Standard library only, by design: nothing to install.
+      - name: simulate.py
+        run: python3 simulate.py
+      - name: Currency math audit
+        run: python3 scripts/audit_currency_math.py
+      - name: Root tests
+        run: python3 -m unittest discover -s tests
+      # Re-derives every declared count by discovery and fails if the
+      # documents declare anything else. A count is not a pass; the
+      # other jobs are the passes.
+      - name: Docs sync
+        run: python3 scripts/check_docs_sync.py
+
+  rust:
+    name: Rust (cargo test --release --locked)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version
+          cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            prototype/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-release-${{ hashFiles('prototype/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-release-
+      # --locked: the committed Cargo.lock is the dependency set; a
+      # lockfile that would have to change fails instead of drifting.
+      # Not --offline: a fresh runner has a cold crate cache, and
+      # fetching the locked crates once is the documented first step.
+      - name: Cargo tests, release, complete
+        working-directory: prototype
+        run: cargo test --release --locked
+
+  prototype:
+    name: Prototype suite (WP5 binary gate on)
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      # The WP5 round trips need a roomy TMPDIR (a 512 MB tmpfs filled
+      # and failed them locally, runbook section 6).
+      TMPDIR: ${{ runner.temp }}/sfd-tmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Pin Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            prototype/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-release-${{ hashFiles('prototype/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-release-
+      - name: Build the WP5 binary (release, at the path wp5.py gates on)
+        run: |
+          mkdir -p "$TMPDIR"
+          (cd prototype && cargo build --release --locked --bin wp5_setup)
+          mkdir -p prototype/target/debug
+          install -m 0755 prototype/target/release/wp5_setup \
+            prototype/target/debug/wp5_setup
+          ls -l prototype/target/debug/wp5_setup
+      # Exact documented command. SFD_REQUIRE_WP5_BIN=1 turns a missing
+      # or stale binary into a loud failure instead of a quiet skip;
+      # read the skip count in the log, a skip is never a pass.
+      - name: Prototype suite, complete
+        run: SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests
+
+  oracle:
+    name: Oracle suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      TMPDIR: ${{ runner.temp }}/sfd-tmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # Pure standard-library Python: no Rust binary, no node, no
+      # network. Run from the repository root, as documented -- several
+      # oracle tests import prototype.*.
+      - name: Oracle suite, complete
+        run: |
+          mkdir -p "$TMPDIR"
+          python3 -m unittest discover -s prototype/oracle/tests
