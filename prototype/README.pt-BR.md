@@ -1,0 +1,273 @@
+# Protótipo do SFD — o que há neste diretório, e como conferir
+
+[English](README.md) · [Manual](../MANUAL.pt-BR.md) ·
+[Runbook do operador](runbook.pt-BR.md) · [Régua da v1.0](../V1_RULER.pt-BR.md) ·
+[Portões C7/C8](../GATES_C7_C8.pt-BR.md)
+
+Este diretório guarda o protótipo funcional do SFD, a Satoshi Forex
+DEX: cofres DLC bilaterais e não-fungíveis em Taproot para USD, EUR e
+BRL, os oráculos que atestam seus preços e um motor e um mercado
+emulados ao redor deles. É um laboratório, **NÃO um produto** —
+adoção zero, sem liquidez viva, sem token, estabilidade/peg reais não
+provados, e mainnet ou dinheiro real só com decisão expressa nova do
+autor. Só offline, regtest e moedas de teste da Signet. **Nunca envie
+fundos a nenhum endereço que diga ser SATX.**
+
+Esta edição substitui uma cuja substância era de 2026-12-10 (um
+bloqueio de faucet que já não bloqueia, contagens velhas, layout
+velho). O histórico datado que ela carregava não se perdeu: vive em
+[`../DECISIONS.md`](../DECISIONS.md), [`../PHASE1_PLAN.pt-BR.md`](../PHASE1_PLAN.pt-BR.md),
+[`WP1_ENVIRONMENT.md`](WP1_ENVIRONMENT.md) e no histórico do git. Este
+arquivo descreve a árvore como ela está, e diz com clareza quais
+comandos foram rodados de novo para esta edição e quais não foram.
+
+Estado, nas duas réguas sempre reportadas lado a lado (2026-12-17,
+governa [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)):
+**35/37 fatias da v1.0 fechadas = 94,6%**, ao lado de **40,8% da visão
+completa das Fases 0–5**. Versão do desenho 0.10.0. Os dois itens
+abertos da v1.0 são os portões de fechamento C7 (clientes ocultos
+rigorosos) e C8 (passagem adversarial final mais conselhão); os restos
+exatos estão em [`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md),
+não reetiquetados aqui.
+
+## Comece por aqui
+
+Se você é novo, leia primeiro o [`../MANUAL.pt-BR.md`](../MANUAL.pt-BR.md):
+ele explica o desenho em linguagem simples, com números trabalhados, e
+suas trilhas dizem o que você precisa para cada nível de conferência.
+Este arquivo é o mapa do código. O procedimento do operador —
+preflight, a rodada na Signet, o livro-razão em dry-run, a suíte
+completa de testes na ordem — é o [`runbook.pt-BR.md`](runbook.pt-BR.md),
+apontado em vez de duplicado, para os dois nunca divergirem.
+
+Regra de diretório de trabalho, aprendida de um defeito real: caminhos
+`scripts/...` e toda descoberta de testes Python rodam **da raiz do
+repositório**; `cli.py`, `wp5.py` e `preflight.py` rodam **de
+`prototype/`**.
+
+## Os três caminhos de liquidação, com precisão
+
+Não misture os três; a evidência de cada um é diferente, e nenhum
+número de um caminho é evidência para outro.
+
+1. **Por cofre, oráculo único.** Um anúncio assinado por cofre, um
+   nonce novo por cofre, **303 CETs** pré-assinadas antes do
+   financiamento: a grade de 301 passos sobre [0,5x, 2,0x] de `P0` no
+   2x (a classe 1,5x alcança [P0/3, 2,0x]), mais dois resultados de
+   cauda (DECISIONS 37) — o passo **301** abaixo do piso paga o cofre
+   inteiro ao usuário, o passo **302** acima do teto paga exatamente
+   a divisão do teto — mais um refund com timelock para o silêncio do
+   oráculo. Cofres em USD e EUR foram financiados e liquidados na
+   **Signet** sob uma rodada de oráculo em 2026-12-15, as duas CETs
+   confirmadas no bloco **335268**; essa rodada é anterior às caudas.
+   As duas caudas estão **confirmadas em regtest** neste caminho
+   (19/19 checagens, `regtest/rehearse_tail_cets.py`), com o próprio
+   consenso recusando o segredo do piso/teto na cauda.
+2. **Por cofre, níveis de limiar.** As mesmas 303 CETs por nível sob
+   duas chaves de grupo FROST (normal 5-de-7, estresse 6-de-7).
+   Partes reais de DKG completaram as CETs dos dois níveis em
+   regtest, com o consenso rejeitando o segredo do outro nível — **um
+   processo guardava os operadores, então independência não está
+   provada**. As caudas dos níveis de limiar são só testadas em
+   biblioteca, ainda não ensaiadas em cadeia (item aberto do C8).
+3. **Coorte.** Um anúncio por (moeda, vencimento diário), sem id de
+   cofre: os níveis atestam em qual balde geométrico global de 50 pb
+   caiu o preço de liquidação, e cada cofre pré-assina a **tabela
+   inteira, 5.501 baldes por nível** (DECISIONS 38) — sua banda nos
+   representantes dos baldes, abaixo do piso o total inteiro ao
+   usuário, acima do teto a divisão do teto, o mesmo clamp das caudas
+   por cofre. CETs de banda e de colchão da coorte foram gastas em
+   regtest a partir de partes de limiar (26/26 checagens, DECISIONS
+   36); as caudas da tabela inteira estão implementadas e provadas
+   por regressão **em emulação, sem nenhuma CET de cauda de coorte
+   gasta em regtest ainda** — item aberto nomeado do C8, não evidência
+   reivindicada aqui.
+
+Uma cauda é uma divisão com teto, não um peg. Abaixo do piso, o cofre
+inteiro ainda vale menos que o valor de face, o fundo de seguro no
+modelo é finito, e **o fundo, as taxas de protocolo e o teto ainda
+não têm portador no L1** entre dois estranhos bilaterais — só números
+de livro-razão. O refund é a saída para o silêncio do oráculo, não
+uma liquidação.
+
+Rolls, por caminho: no caminho de oráculo único, a CET atestada pode
+ser liquidada sozinha se uma co-assinatura for recusada, e os rolls de
+driver e de keeper estão fechados em regtest; nos caminhos de limiar e
+de coorte, as CETs de nível carregam `lock_time = vencimento`
+(estresse) ou +3.600 s (normal), então um roll antecipado de ±30% é
+**só cooperativo** — nada pode ser travado antes do vencimento. Roll a
+partir de uma cauda é recusado pelo nome em toda parte: o preço real é
+desconhecido, só a fronteira, então a cauda liquida e um sucessor abre
+em termos novos. O roll do WP6 na Signet que vence em **2026-12-22** é
+uma observação datada, não um resultado.
+
+## Layout
+
+```text
+prototype/
+  sfd-vault/        crate Rust (edição 2021): a camada de transações do L1
+    src/terms.rs    VaultTerms, moedas, classes 2x / 1,5x
+    src/cet.rs      grade de CETs e pagamentos das caudas, satoshis inteiros
+    src/tx.rs       transações DLC em Taproot: financiamento, 303 CETs,
+                    refund, rolls, setup MuSig2 de duas partes, verificadores
+                    sem segredo
+    src/cohort.rs   tabela de baldes da coorte (0..=5500) e plano inteiro
+    src/cohort_tx.rs pré-assinatura da coorte, codificação, portões de recepção
+    src/keys.rs  src/adaptor.rs  src/oracle_set.rs
+    src/bin/wp5_setup.rs   o binário de setup do WP5 que o driver Python chama
+    examples/       regtest_cet.rs, cohort_tail_bench.rs
+  oracle/           rodadas de oráculo e atestação (Python, só biblioteca padrão)
+                    rodadas TWAP de oráculo único com regras de parada, anúncio/
+                    atestação DLC, perna em BRL, partes de limiar/FROST, DKG,
+                    atestação e transporte de coorte, rodadas registradas em
+                    runs/; veja oracle/README.md
+  cli.py lifecycle.py chainview.py
+                    livro-razão dry-run de mint/liquidação/roll (encadeado por
+                    hash, re-derivado na reprodução) e visão de cadeia somente
+                    leitura, corroborada. Não transmite nada; --broadcast recusado
+  wp5.py preflight.py
+                    driver de aceitação na Signet (plano, setup, portões de
+                    confirmação de financiamento e CET, roll, fixação de coorte)
+                    e o portão de preflight somente leitura
+  *.py              o motor e o mercado emulados, um processo, números de
+                    livro-razão: engine, AMM e AMM limitada, roteador, seguro e
+                    políticas de sinistro, forwards, auto-roll e keeper, mercado
+                    de taxas, escada de teto, curva de funding, fiação econômica,
+                    driver de coorte e suas políticas
+  regtest/          ensaios de consenso local e seus documentos:
+                    WP5/WP6, CETs de cauda, CET de coorte, CET de limiar,
+                    SATBRL, keeper, roll de driver, mercado de taxas
+  tests/  oracle/tests/   as suítes do protótipo e do oráculo
+  runbook.md        procedimento do operador, EN/PT-BR; a seção 6 é a suíte
+  WP1_ENVIRONMENT.md registro do ambiente de referência (versões, carteiras)
+```
+
+Emulação diz emulação: motor, AMM, roteador, seguro e forwards não
+movem moedas e não provam liquidez, peg nem solvência. Os operadores
+de limiar e de coorte são operadores lógicos num único processo
+físico. Regtest são regras reais de consenso numa cadeia que só você
+está rodando, com moedas grátis e um relógio que você pode mover.
+
+## Comandos, e o que foi realmente rodado de novo para esta edição
+
+Rodados de novo e confirmados em 2026-12-17 contra a árvore
+`8036f00`, da raiz do repositório salvo indicação. Contagem é coleta,
+não aprovação, e contagens se movem conforme fatias fecham — o
+`check_docs_sync.py` é o mecanismo que mantém honestas as contagens
+declaradas.
+
+```bash
+python3 simulate.py                    # saída 0; faixa de laboratório primeiro, veredito OK por último
+python3 simulate.py --help             # saída 0; ajuda real, argumento desconhecido sai não-zero
+python3 scripts/audit_currency_math.py # 167 checks passed, 0 failed
+python3 scripts/check_docs_sync.py     # 114 checks passed, 0 failed
+(cd prototype && python3 cli.py --help)       # mint, pin-oracle, status, cross-check,
+                                              # chain-status, chain-utxos, chain-tx, settle, roll
+(cd prototype && python3 wp5.py --help)       # plan, setup, portões de financiamento/CET/refund/roll,
+                                              # pin-cohort, verify-cohort-setup, status, ...
+(cd prototype && python3 preflight.py --help) # somente leitura; --offline pula a checagem de API pública
+```
+
+Contagens de testes coletadas por descoberta nessa árvore, não rodadas
+por inteiro para esta edição: **1.128** do protótipo
+(`prototype/tests`), **507** do oráculo (`prototype/oracle/tests`),
+**98** da raiz (`tests`) e **142** funções Rust `#[test]` contadas no
+código-fonte. O [`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md),
+seção 3, diz exatamente quais suítes rodaram completas em qual cabeça
+— inclusive que as suítes completas do protótipo e do oráculo e os
+ensaios em regtest **não** foram rodados de novo por inteiro na árvore
+mesclada das caudas. Não leia este arquivo como reivindicando o
+contrário.
+
+A suíte completa, na ordem, é a seção 6 do
+[`runbook.pt-BR.md`](runbook.pt-BR.md) — rode de lá, porque a ordem
+importa: `cargo test --offline` sozinho **não** deixa
+`target/debug/wp5_setup` numa árvore limpa (a aceitação do zero,
+[`../ACCEPTANCE_C6.pt-BR.md`](../ACCEPTANCE_C6.pt-BR.md), provou), então
+a linha explícita
+`(cd prototype && cargo build --offline --bin wp5_setup)` e o
+`SFD_REQUIRE_WP5_BIN=1` não são opcionais. Avisos práticos, todos
+aconteceram de verdade:
+
+- Dê à suíte um `TMPDIR` folgado num disco real, fora de um tmpfs
+  pequeno: um `/tmp` de 512 MB encheu e derrubou as idas e voltas do
+  WP5 com um `No space left on device` real. Isso é limite de
+  ambiente, não aprovação nem veredito sobre o código.
+- Suítes pesadas de coorte pertencem ao **release**: um setup de
+  coorte em debug custa cerca de 293 segundos de CPU contra cerca de
+  38,5 em release (DECISIONS 38). A pré-assinatura da tabela inteira
+  guarda 759.340 bytes por cofre; esse preço medido faz parte do
+  registro do desenho, não é surpresa a descobrir.
+- A primeira compilação do cargo precisa das crates do `Cargo.lock`
+  já no seu cache local ou de rede para buscá-las; `--offline` depois
+  prova que nenhuma rede a mais é usada. Python é só biblioteca padrão
+  — se um passo parecer pedir para instalar um pacote Python, pare e
+  releia.
+- Skip nunca é aprovação, contagem de descoberta não é rodada, e
+  transmissão não é confirmação.
+
+Os ensaios em regtest vivem em `regtest/`, cada um com seu documento e
+seus limites — leia o documento antes de rodar o script. Eles precisam
+de `bitcoind`/`bitcoin-cli` no `PATH` e de uma cadeia local
+descartável; nenhum toca a Signet, a mainnet ou fundos reais.
+
+## Números que você pode conferir
+
+Todo número vem de código nesta árvore, nunca de um documento copiando
+outro documento. A camada Rust usa satoshis inteiros; o
+`../simulate.py` é a aritmética do whitepaper em taxas ilustrativas, e
+os `tests/` da raiz re-derivam seus números de forma independente, de
+literais publicados, sem importá-lo.
+
+As caudas por cofre, no exemplo do próprio README (face de US$ 10.000,
+`P0` US$ 90.000, 11.111.111 sats por lado no 2x, antes de fundo e
+taxas; DECISIONS 37): a −50,1% a cauda 301 paga 22.222.222 sats,
+99,80% da face, onde o refund pagava 49,90%; a −60% paga os mesmos
+22.222.222 sats = US$ 8.000 = 80% da face, onde o refund pagava 40%;
+a +100,1% a cauda 302 paga a divisão do teto 5.555.556 / 16.666.666.
+No cofre-protótipo de US$ 100 em regtest, a 301 confirmou como uma
+única saída de 222.022 sats depois da taxa de 200 sats e a 302 como
+55.556 / 166.466. Números de coorte são números de emulação: 5.501
+baldes por nível, a divisão do teto 55.556 / 166.666 sats no
+protótipo 2x (55.556 / 277.777 no 1,5x), cada balde liquidando e
+conservando, nenhum salto de um balde alcançando 1% do total
+(DECISIONS 38). Nenhum número de cauda de coorte é evidência de cadeia.
+
+## Limites honestos deste diretório
+
+Resumidos; as autoridades são o [`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md)
+(limites, com gatilhos) e o [`../GATES_C7_C8.pt-BR.md`](../GATES_C7_C8.pt-BR.md)
+(restos abertos dos portões — não limites pós-v1.0, e não
+reetiquetados para fechar uma porcentagem):
+
+- Nenhum gasto de cauda de coorte em regtest; caudas dos níveis de
+  limiar não ensaiadas em cadeia; nenhuma liquidação unilateral
+  antecipada nos caminhos de limiar ou de coorte.
+- O fundo de seguro, as taxas de protocolo e o teto não têm portador
+  no L1 entre estranhos bilaterais; quem guarda o BTC do fundo, paga o
+  saque ou impõe o teto não está construído.
+- O pior desvio da grade de CETs é 50,4 pb no 2x e 83,0 pb no 1,5x,
+  varrido a cada US$ 1; a franquia de 50 pb do fundo não absorve
+  83,0 pb, e essa pergunta está indecidida.
+- Lacunas de fiação nomeadas (DECISIONS 37): a conclusão pelo driver
+  WP5 não está ligada às caudas, o backstop do roteador ainda recusa
+  cotações fora da banda, e uma linha de taxa de resgate difere entre
+  ciclo de vida e motor na cauda 301.
+- Um oráculo na Signet; operadores de limiar e de coorte num processo;
+  sem operadores independentes, rede real, feed comercial, CI
+  hospedada, auditoria independente ou prova formal. Grades de
+  propriedades e passagens adversariais são evidência, não auditoria.
+- SATX fungível, cofres omnibus, mint/resgate em rollup, liquidez
+  viva, adoção e um peg real são limites pós-v1.0. Nada aqui é um
+  passo rumo a implantar fundos reais.
+
+Sem segredos na árvore, nunca: chaves de oráculo, segredos de nonce,
+arquivos de carteira e registros vivem fora do repositório. Se um
+passo falhar para você, isso é um defeito de primeira classe — reporte
+como descreve a seção 11 do [`../MANUAL.pt-BR.md`](../MANUAL.pt-BR.md),
+em vez de supor que você errou.
+
+Desenho, motor e simulações na régua fechada do
+[`../V1_RULER.pt-BR.md`](../V1_RULER.pt-BR.md), **NÃO um produto** —
+adoção zero, sem liquidez viva, estabilidade/peg reais não provados,
+mainnet só com decisão expressa nova do autor.
