@@ -1,0 +1,122 @@
+# Hosted regtest rehearsals (gate C7, remainder 1; see
+# docs/ci-and-verification.md).
+#
+# One job per rehearsal, in parallel, each on a throwaway regtest node
+# with free coins: real consensus rules, real witnesses, a chain only
+# the runner is running, a clock the script can move. That proves
+# transaction shapes and nothing about live fees, peers, liquidity or
+# a peg. No mainnet, no Signet, no real funds, no secrets.
+#
+# The node binary is the reference version (prototype/WP1_ENVIRONMENT.md:
+# Bitcoin Core 32.1.0), downloaded from the project's official site and
+# refused unless its SHA-256 equals the pinned value below -- the same
+# digest verified locally against the signed SHA256SUMS at install time.
+# The hash pin is what CI checks; re-verifying the release signatures is
+# a human step, named as such in docs/ci-and-verification.md.
+#
+# Not run on pull requests: the cohort rehearsal pre-signs both full
+# 5,501-bucket tier grids per call through the scripts' own debug
+# `cargo run` (about 293 CPU-seconds a setup, DECISIONS 38), so the
+# matrix is evidence for a head on main, or on demand, not a toll on
+# every proposed change. The complete unit suites in ci.yml do run on
+# pull requests.
+
+name: Regtest
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: regtest-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.100.1"
+  CARGO_TERM_COLOR: never
+  CARGO_NET_RETRY: "5"
+  BITCOIN_CORE_VERSION: "32.1"
+  BITCOIN_CORE_TARBALL: "bitcoin-32.1-x86_64-linux-gnu.tar.gz"
+  BITCOIN_CORE_SHA256: "61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963"
+
+jobs:
+  rehearsal:
+    name: Regtest ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      # One rehearsal failing must not hide the verdict of the others.
+      fail-fast: false
+      matrix:
+        script:
+          - rehearse_wp5.py
+          - rehearse_tail_cets.py
+          - rehearse_threshold_cet.py
+          - rehearse_cohort_cet.py
+          - rehearse_driver_roll.py
+          - rehearse_keeper.py
+          - rehearse_satbrl.py
+          - rehearse_fee_market.py
+          - probe_truc_p2a.py
+    env:
+      TMPDIR: ${{ runner.temp }}/sfd-tmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Pin Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+          rustc --version
+      - name: Install Bitcoin Core ${{ env.BITCOIN_CORE_VERSION }} (pinned hash)
+        run: |
+          mkdir -p "$TMPDIR" "$HOME/.local/bin"
+          cd "$TMPDIR"
+          curl -fsSLO --retry 5 \
+            "https://bitcoincore.org/bin/bitcoin-core-${BITCOIN_CORE_VERSION}/${BITCOIN_CORE_TARBALL}"
+          echo "${BITCOIN_CORE_SHA256}  ${BITCOIN_CORE_TARBALL}" | sha256sum --check --strict -
+          tar xzf "$BITCOIN_CORE_TARBALL"
+          # ~/.local/bin is deliberate: rehearse_fee_market.py and
+          # probe_truc_p2a.py look there and nowhere else, and every
+          # other rehearsal accepts it too.
+          install -m 0755 "bitcoin-${BITCOIN_CORE_VERSION}/bin/bitcoind" \
+            "bitcoin-${BITCOIN_CORE_VERSION}/bin/bitcoin-cli" \
+            "$HOME/.local/bin/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/bitcoind" --version | head -1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            prototype/target
+          key: cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-regtest-${{ hashFiles('prototype/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ env.RUST_VERSION }}-regtest-
+      # Pre-build what the scripts invoke, in the profiles they invoke
+      # it: most call `cargo run --example regtest_cet` (debug),
+      # rehearse_tail_cets.py calls it --release, and
+      # rehearse_driver_roll.py needs the WP5 binary at
+      # prototype/target/debug/wp5_setup. The binary placed there is
+      # the release build, as in ci.yml and for the same labelled
+      # reason; the example builds are the scripts' own profiles.
+      - name: Build Rust example and WP5 binary
+        run: |
+          (cd prototype && cargo build --locked --example regtest_cet)
+          (cd prototype && cargo build --release --locked \
+            --example regtest_cet --bin wp5_setup)
+          mkdir -p prototype/target/debug
+          install -m 0755 prototype/target/release/wp5_setup \
+            prototype/target/debug/wp5_setup
+      # Exact documented invocation, from the repository root. Exit 0
+      # only if every check the script prints passes; the printed count
+      # in the log is the authority, not a number copied into a document.
+      - name: Run ${{ matrix.script }}
+        run: python3 "prototype/regtest/${{ matrix.script }}"

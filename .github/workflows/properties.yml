@@ -1,0 +1,58 @@
+# Full-grid property verification, on demand (see
+# docs/ci-and-verification.md).
+#
+# The unit suites in ci.yml wrap these same properties at reduced
+# grids. The scripts here are the full deterministic grids -- property
+# verification over a grid, NOT a formal proof and NOT an independent
+# audit, exactly as each script's own header says. Their hosted
+# runtimes are unmeasured, so this workflow is dispatch-only with one
+# runner per script and a long timeout: a first dispatch measures
+# them, and nothing about a head on main waits on an unmeasured grid.
+# Pure standard-library Python, offline, no secrets, no funds.
+
+name: Properties (full grids)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  grid:
+    name: ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        script:
+          - verify_amm_properties.py
+          - verify_autoroll_properties.py
+          - verify_bip340_properties.py
+          - verify_bound_amm_properties.py
+          - verify_cadence_properties.py
+          - verify_cap_ladder_properties.py
+          - verify_chainview_properties.py
+          - verify_cli_properties.py
+          - verify_engine_properties.py
+          - verify_forwards_properties.py
+          - verify_insurance_properties.py
+          - verify_lifecycle_properties.py
+          - verify_payout_properties.py
+          - verify_policy_properties.py
+          - verify_preflight_properties.py
+          - verify_router_properties.py
+          - verify_stress_twap_properties.py
+          - verify_wp5_properties.py
+    env:
+      TMPDIR: ${{ runner.temp }}/sfd-tmp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run ${{ matrix.script }} (full grid)
+        run: |
+          mkdir -p "$TMPDIR"
+          time python3 "scripts/${{ matrix.script }}"

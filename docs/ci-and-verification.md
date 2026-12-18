@@ -1,0 +1,257 @@
+# Hosted CI and the canonical verification commands
+
+Gate C7, remainder 1 (`GATES_C7_C8.md`): "No hosted CI, and no
+complete run recorded on the new head." This document is the hosted
+half and the exact commands, in one place. It changes no test and no
+count: `prototype/runbook.md` section 6 and `MANUAL.md` section 4.3
+remain the documented suite, `scripts/check_docs_sync.py` remains the
+mechanism that keeps declared counts honest, and a discovery count is
+still not a pass. **Design, motor and simulations, NOT a product** --
+a green hosted run is evidence that the laboratory code does what its
+tests say on a clean machine, and nothing about adoption, liquidity,
+a peg, or mainnet, which stays behind the owner's new express
+decision.
+
+## 1. The canonical complete run, locally
+
+From the repository root, in this order. Order matters, and the
+explicit build line is not optional: from-zero acceptance (C6) proved
+`cargo test` alone does not leave `target/debug/wp5_setup` in a clean
+tree, so the suite failed its own binary gate.
+
+```bash
+export TMPDIR="$HOME/sfd-tmp"
+mkdir -p "$TMPDIR"
+python3 simulate.py
+python3 scripts/audit_currency_math.py
+(cd prototype && cargo test --offline)
+(cd prototype && cargo build --offline --bin wp5_setup)
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests
+python3 -m unittest discover -s prototype/oracle/tests
+python3 -m unittest discover -s tests
+python3 scripts/check_docs_sync.py
+```
+
+The gates inside those lines, named so nobody "fixes" a slow run by
+removing one:
+
+- `SFD_REQUIRE_WP5_BIN=1` -- the WP5 binary gate. Without it, a
+  missing or stale (older than the Rust sources) `wp5_setup` binary
+  skips the round-trip tests with the reason named; with it, either
+  is a loud failure. `prototype/wp5.py` looks at exactly one path,
+  `prototype/target/debug/wp5_setup`. A complete run without this
+  variable is not a complete run.
+- A roomy `TMPDIR` -- the WP5 round trips each build a full CET grid;
+  a 512 MB tmpfs `/tmp` filled and failed them on 2026-12-17. That is
+  an environment limit, not a pass.
+- Repository root for every Python suite -- several oracle tests
+  import `prototype.*`; discovery from inside `prototype/` is not the
+  documented invocation.
+- `--offline` after the first fetch -- the first cargo build needs
+  the crates in `prototype/Cargo.lock` already cached or network to
+  fetch them once; offline afterwards proves no further network.
+- Read the skips. Any skip should name its reason; a skip is never a
+  pass, and a suite you did not actually run, with its exit code, is
+  not evidence.
+
+Reference toolchain: Python 3.12.3 (standard library only -- there is
+nothing to pip-install), Rust 1.100.1, Bitcoin Core 32.1.0 for
+regtest (`prototype/WP1_ENVIRONMENT.md`, `MANUAL.md` section 3). The
+crate is edition 2021 with dependencies pinned in
+`prototype/Cargo.lock`.
+
+### Regtest rehearsals, locally
+
+With `bitcoind`/`bitcoin-cli` on `PATH` or in `~/.local/bin` (two
+scripts, `rehearse_fee_market.py` and `probe_truc_p2a.py`, look only
+in `~/.local/bin`), cargo available, and the WP5 binary built as
+above, each from the repository root:
+
+```bash
+python3 prototype/regtest/rehearse_wp5.py
+python3 prototype/regtest/rehearse_tail_cets.py
+python3 prototype/regtest/rehearse_threshold_cet.py
+python3 prototype/regtest/rehearse_cohort_cet.py
+python3 prototype/regtest/rehearse_driver_roll.py
+python3 prototype/regtest/rehearse_keeper.py
+python3 prototype/regtest/rehearse_satbrl.py
+python3 prototype/regtest/rehearse_fee_market.py
+python3 prototype/regtest/probe_truc_p2a.py
+```
+
+Each starts its own throwaway regtest node and exits 0 only if every
+check it prints passes; the printed count is the authority, not a
+number copied into a document. Read the sibling document in
+`prototype/regtest/` before quoting a result. Local consensus, free
+coins, a movable clock: transaction shapes proven, live fees, peers,
+liquidity and a peg not.
+
+### Full property grids, locally
+
+The unit suites wrap the property scripts at reduced grids. The full
+deterministic grids are the 18 `scripts/verify_*_properties.py`
+scripts, each runnable alone from the root, for example
+`python3 scripts/verify_engine_properties.py`. Property verification
+over a grid is not a formal proof and not an independent audit, as
+every one of those headers says.
+
+## 2. What the hosted CI runs
+
+Three workflows, no secrets, read-only token, no deployment. The only
+network use is fetching the pinned toolchain, the crates in the
+committed lockfile, and (regtest only) the pinned node tarball.
+
+### `.github/workflows/ci.yml` -- push to main, pull requests, on demand
+
+Four parallel jobs, because the suites are slow by design and cutting
+them down to fit one job would be the false evidence the gates exist
+to catch:
+
+| Job | Runs, complete | Timeout |
+|---|---|---|
+| Surface | `simulate.py`, currency audit, root tests, docs-sync | 60 min |
+| Rust | `cargo test --release --locked` in `prototype/` | 180 min |
+| Prototype | WP5 binary built, then `SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests` | 300 min |
+| Oracle | `python3 -m unittest discover -s prototype/oracle/tests` | 180 min |
+
+Python is pinned to 3.12 and Rust to 1.100.1 (installed with rustup
+in the job, so the log names the toolchain instead of drifting with
+the runner image; there is still no `rust-toolchain` file in the tree
+-- that C7 remainder is not closed by a workflow variable). Cargo
+registry and `prototype/target` are cached on the lockfile hash.
+
+Two deliberate, labelled deviations from the local commands, both
+about build profile, neither about what is tested:
+
+1. **Rust in `--release`, `--locked`, not `--offline`.** The runbook
+   itself says cohort-heavy suites belong in release: a debug cohort
+   setup is about 293 CPU-seconds against 38.5 in release
+   (DECISIONS 38), and the Rust suite builds several. `--locked`
+   makes the committed `Cargo.lock` the dependency set -- a lockfile
+   that would have to change fails instead of drifting. Not
+   `--offline`, because a fresh runner has a cold crate cache and
+   fetching the locked crates once is the documented first step.
+2. **The WP5 binary is the release build, copied to
+   `prototype/target/debug/wp5_setup`.** That is the one path
+   `prototype/wp5.py` gates on. Same sources, same lockfile, fresh
+   mtime, so `SFD_REQUIRE_WP5_BIN=1` is exercised at full strength;
+   only the optimization level differs from a local debug build, and
+   it is the difference between about 293 and 38.5 CPU-seconds for
+   every cohort setup the prototype suite builds. Debug-profile
+   evidence remains a local run, and the workflow says so in its
+   header.
+
+Runs on main are never cancelled by a newer push (a run is evidence
+for a head); superseded pull-request runs are.
+
+### `.github/workflows/regtest.yml` -- push to main, on demand
+
+One job per rehearsal from section 1, nine in parallel,
+`fail-fast: false` so one failure cannot hide the other verdicts,
+180 minutes each. The node is Bitcoin Core 32.1, the reference
+version, downloaded from the project's official site and refused
+unless its SHA-256 equals the value pinned in the workflow -- the
+same digest verified against the signed `SHA256SUMS` when the
+reference machine installed it. The hash pin is what CI checks;
+re-verifying the release signatures is a human step and CI does not
+claim it. The binaries are installed into `~/.local/bin` because two
+scripts look nowhere else.
+
+The scripts invoke Rust themselves and CI does not rewrite that:
+most call `cargo run --example regtest_cet` in debug,
+`rehearse_tail_cets.py` calls it `--release`, and
+`rehearse_driver_roll.py` needs the WP5 binary (the release build at
+the gated path, as above). All three are pre-built so the rehearsal
+step is the rehearsal, not the compile. The cohort rehearsal is the
+slow one by arithmetic: four `cohort-cet-external` calls, each
+pre-signing both full 5,501-bucket tier grids in debug at about 293
+CPU-seconds a setup, plus the pure-Python threshold DKG -- tens of
+minutes, inside the timeout, and the reason this workflow is
+evidence for a head on main rather than a toll on every pull request.
+
+### `.github/workflows/properties.yml` -- on demand only
+
+The 18 full property grids, one runner each, 350 minutes. Their
+hosted runtimes are unmeasured, so nothing waits on them: a first
+dispatch measures them, and only then is it an honest question
+whether any belong in the push path.
+
+## 3. Measured times, and what is not measured
+
+Local, shared machine, from-zero acceptance C6 (`ACCEPTANCE_C6.md`,
+2026-12-17, pre-tail counts) -- a floor for expectations, not a
+promise about a hosted runner:
+
+| Suite | Measured | Tree |
+|---|---|---|
+| `simulate.py` | 2 s | C6 |
+| Root tests | 5.7 s (93 tests) | C6 |
+| `cargo test --offline` debug, clean build | 665 s (130 + 1) | C6, pre-tail |
+| Prototype suite | 431 s, plus 263 s for the WP5 module with the gate on (24 round trips) | C6, pre-tail |
+| Oracle suite | 712 s (483 tests) | C6, pre-tail |
+| `rehearse_wp5.py` | 122 s, 49 checks | C6 |
+| One cohort setup | about 293 CPU-s debug, 38.5 CPU-s release | DECISIONS 38 |
+
+The surface job's exact commands were run locally when these
+workflows were written (2026-12-17, head `8036f00` plus the workflows,
+shared machine under heavy parallel load): `simulate.py` exit 0 in
+3 s, currency audit 167 checks passed, root suite 98 tests OK in
+31 s, docs-sync 114 checks passed; discovery on that tree counted
+1,128 prototype / 507 oracle / 98 root and 142 Rust `#[test]`
+functions. The heavy suites were not re-run complete in that front --
+that is the integration run and then the hosted run, not a claim made
+here.
+
+Since C6 the tails landed (303 CETs a tier, 5,501 cohort buckets), so
+every cohort-touching suite is slower than its C6 line and the debug
+numbers especially so; that is measured per setup above and not yet
+measured per suite on the new head. **Hosted runtimes are unmeasured
+until the first hosted run finishes** -- the timeouts in section 2
+are sized from the arithmetic above with room, and this document
+does not invent a hosted number. When the first runs land, their job
+durations are the numbers to copy here, dated.
+
+## 4. What CI does not cover, exactly
+
+- **Debug-profile Rust tests and a debug WP5 binary** (section 2).
+  The regtest example builds are the scripts' own profiles, debug
+  included; the cargo test suite in debug is a local run.
+- **Signet.** Track D has real calendar time, a faucet and an
+  operator in it (`MANUAL.md` section 4.6). No hosted job touches a
+  live network, a faucet, or anyone's coins.
+- **The dry-run ledger procedure** (runbook section 4) as a human
+  following the manual, and from-zero acceptance itself: CI is a
+  clean machine running commands, not a reader. C6 stays a human
+  (or hidden-client) exercise.
+- **Studies and councils** -- `scripts/*_study.py`, the council and
+  ABM scripts, `check_signet_env.py`, the liveness harness. They
+  produce dated numbers for documents; re-running them per push
+  would prove determinism at best, and several read live or dated
+  inputs. Not in CI, on purpose.
+- **Release-signature verification** of the node tarball (hash pin
+  only, section 2), and any supply-chain claim beyond the committed
+  `Cargo.lock` and the pinned toolchain versions.
+- **Other platforms.** One hosted Linux image. The code is
+  standard-library Python and edition-2021 Rust, and no Windows or
+  macOS run is claimed.
+- **Everything a test cannot prove**: independent operators, live
+  liquidity, a real gap, real stability or a peg, external audit.
+  Green CI moves no ruler by itself; it is the evidence half of C7
+  remainder 1, and the gate closes only when its other remainders do.
+
+## 5. Reading a run as evidence
+
+A run counts for the exact head it checked out, and only for the
+jobs that finished. Quote it as: workflow, head SHA, job, the count
+and skip count the log printed, exit verdict. `unittest` prints
+`Ran N tests` and `OK` or `OK (skipped=K)` -- a skip is never a pass,
+and with the WP5 gate on there should be no WP5 skip at all. A
+cancelled or timed-out job is no evidence, not a failure of the code
+and not a pass. On demand:
+
+```bash
+gh workflow run ci.yml
+gh workflow run regtest.yml
+gh workflow run properties.yml
+gh run list --limit 10
+```
