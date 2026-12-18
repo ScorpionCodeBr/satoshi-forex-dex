@@ -22,7 +22,10 @@ specification).
 
 The oracle is the specification, not the implementation:
 collateral and fees are judged by exact rational floor
-intervals (Fraction), the exact split by the round-half-up
+intervals (Fraction) -- the redeem fee per DECISIONS.md
+section 40, 10 bp on the grid and tail 302 and exactly zero
+on tail 301, where nobody pays -- the exact split by the
+round-half-up
 interval clamped to the vault total, CET prices by the
 0.5%-step grid relation over [0.5x, 2.0x] of P0, the tails
 by their stated splits (301 strictly below the step-0 price:
@@ -96,8 +99,10 @@ from bip340 import pubkey_from_secret  # noqa: E402
 # (sections 3.2/9), CET grid 301 steps of 0.5% over [0.5x,
 # 2.0x] of P0 plus tails 301/302 (303 announced outcomes;
 # tail price_bps are the sentinels 0 and u32 max, never
-# prices), mint/redeem fees 0.10% (section 4.1), cross
-# tolerance 0.5% (section 5).
+# prices), mint/redeem fees 0.10% (section 4.1) with the
+# DECISIONS.md section 40 exception (no redeem fee on tail
+# 301; grid and 302 pay 10 bp), cross tolerance 0.5%
+# (section 5).
 SPEC_MATURITY_SECONDS = 7 * 24 * 3_600
 SPEC_TRIGGER_LOW = Fraction(7, 10)
 SPEC_TRIGGER_HIGH = Fraction(13, 10)
@@ -259,6 +264,26 @@ def floor_interval_ok(value, exact):
     return type(value) is int and value <= exact < value + 1
 
 
+def spec_redeem_fee_ok(step, bps, sats, user_sats):
+    """The redeem-fee rule of DECISIONS.md section 40 (C8
+    remainder 5c), one rule in one source: on the grid and
+    tail 302 the user pays 10 bp of the gross BTC leg, judged
+    as the exact rational floor interval; on tail 301 nobody
+    pays, so both the bps and the sats are exactly zero -- the
+    claim below the floor is already impaired, the HP share
+    is 0, and the insurance shortfall keys on the gross total.
+    An earlier draft of this grid demanded the 10 bp line on
+    301 too; that was this script lagging section 40, not the
+    ledger, which had already been aligned to the engine gap
+    path (lifecycle.redeem_fee_for_outcome)."""
+    if type(bps) is not int or type(sats) is not int:
+        return False
+    if step == SPEC_TAIL_BELOW_FLOOR:
+        return bps == 0 and sats == 0
+    return bps == 10 and floor_interval_ok(sats,
+                                           user_sats * SPEC_FEE)
+
+
 def round_half_up_ok(value, exact, cap):
     """value is exact rounded half-up, clamped to [0, cap]."""
     if type(value) is not int or not 0 <= value <= cap:
@@ -373,6 +398,26 @@ def check_collateral_and_fees(r):
         r.check("fee_ten_bps_relation",
                 Fraction(fee) <= amount * SPEC_FEE < fee + 1,
                 f"amount={amount} fee={fee}")
+    # The redeem fee for EVERY announced outcome, per
+    # DECISIONS.md section 40: 301 is the only waiver, and it
+    # waives the bps line as well as the sats, so a sub-satoshi
+    # grid fee (999 sats floors to 0) can never be mistaken for
+    # the tail rule. Step 0 pays like the rest of the grid --
+    # the bounded 10 bp step at the floor section 40 declares.
+    for step in range(SPEC_OUTCOMES):
+        for amount in (0, 999, 111_111, 222_222, 10 ** 9):
+            bps, fee = lifecycle.redeem_fee_for_outcome(step,
+                                                        amount)
+            r.check("redeem_fee_rule_per_outcome",
+                    spec_redeem_fee_ok(step, bps, fee, amount)
+                    and 0 <= fee <= amount,
+                    f"step={step} amount={amount} bps={bps} "
+                    f"fee={fee}")
+    # No fee rule exists past the pinned table, or below it.
+    for step in (-1, SPEC_OUTCOMES, SPEC_OUTCOMES + 1):
+        expect_raise(r, "redeem_fee_step_outside_table",
+                     lambda st=step:
+                     lifecycle.redeem_fee_for_outcome(st, 222_222))
 
 
 def check_settle_math(r):
@@ -1114,12 +1159,17 @@ def check_settle_transitions(r):
                 where)
         r.measure("settle_grid_deviation_sats",
                   s["grid_deviation_sats"], where)
+        # In band the section 40 rule is the plain 10 bp line.
         r.check("settle_redeem_fee",
                 s["redeem_fee_bps"] == 10
-                and floor_interval_ok(s["redeem_fee_sats"],
-                                      s["user_sats"] * SPEC_FEE)
+                and spec_redeem_fee_ok(s["cet_step"],
+                                       s["redeem_fee_bps"],
+                                       s["redeem_fee_sats"],
+                                       s["user_sats"])
                 and s["user_net_sats"]
-                == s["user_sats"] - s["redeem_fee_sats"],
+                == s["user_sats"] - s["redeem_fee_sats"]
+                and s["user_net_sats"] + s["hp_sats"]
+                + s["redeem_fee_sats"] == total,
                 where)
         state = lifecycle.Ledger(path).vaults()[vault["vault_id"]]
         r.check("settle_replay_state",
@@ -1136,11 +1186,12 @@ def check_settle_transitions(r):
     # Tail settlements on the ledger: below the floor settles
     # 301 (the whole vault), above the cap 302 (exactly the
     # at-cap split observed in the grid above) -- neither is a
-    # refusal any more, and both re-derive on replay. The
-    # ledger settle records the 0.10% redeem fee line on a
-    # tail too (gross CET split unchanged); the engine's
-    # below-floor gap exit, which charges no fee, is the other
-    # ledger's path and is verified there.
+    # refusal any more, and both re-derive on replay. The fee
+    # line follows DECISIONS.md section 40, not the gross split
+    # alone: 302 records the 0.10% redeem fee like the grid,
+    # 301 records exactly (0 bp, 0 sats) in this ledger exactly
+    # as in the engine gap exit -- one crash must not settle two
+    # ways -- and the user net is the whole vault.
     cap_user = None
     for dollars, step in ((44_999.0, SPEC_TAIL_BELOW_FLOOR),
                           (180_001.0, SPEC_TAIL_ABOVE_CAP),
@@ -1169,10 +1220,17 @@ def check_settle_transitions(r):
                 and s["cet_price_cents"]
                 == (P0_USD // 2 if step == SPEC_TAIL_BELOW_FLOOR
                     else 2 * P0_USD)
-                and floor_interval_ok(s["redeem_fee_sats"],
-                                      s["user_sats"] * SPEC_FEE)
+                and spec_redeem_fee_ok(step,
+                                       s["redeem_fee_bps"],
+                                       s["redeem_fee_sats"],
+                                       s["user_sats"])
                 and s["user_net_sats"]
                 == s["user_sats"] - s["redeem_fee_sats"]
+                and s["user_net_sats"] + s["hp_sats"]
+                + s["redeem_fee_sats"] == total
+                and (step != SPEC_TAIL_BELOW_FLOOR
+                     or (s["hp_sats"] == 0
+                         and s["user_net_sats"] == total))
                 and s["grid_deviation_sats"]
                 == s["user_sats"] - s["exact_user_sats"],
                 f"{where}: {s}")
