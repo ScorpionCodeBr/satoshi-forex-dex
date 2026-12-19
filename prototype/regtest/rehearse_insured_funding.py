@@ -283,7 +283,7 @@ def main():
                                            draw, 0,
                                            epoch.leaf_script),
                                        point, p)
-                      for m, p in zip(members, presigs))
+                      for m, p in zip(members, presigs, strict=True))
               and plan["uncovered_sats"] > 0)
 
         def adapted(secret):
@@ -339,7 +339,7 @@ def main():
                                   adapted(int(att["secret"], 16)))
         expected = [(amount, m.payout_script.hex())
                     for m, amount in zip(members,
-                                         plan["payouts_sats"])
+                                         plan["payouts_sats"], strict=True)
                     if amount]
         check(f"normal draw confirmed after maturity + 3,600, "
               f"haircut {plan['payouts_sats']} exact, fund gone",

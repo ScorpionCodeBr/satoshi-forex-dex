@@ -389,7 +389,7 @@ def _twap_cents(samples, start, end):
             return Fraction(samples[0][1])
         if ts >= samples[-1][0]:
             return Fraction(samples[-1][1])
-        for (t0, p0), (t1, p1) in zip(samples, samples[1:]):
+        for (t0, p0), (t1, p1) in zip(samples, samples[1:], strict=False):
             if t0 <= ts <= t1:
                 return p0 + Fraction((p1 - p0) * (ts - t0), t1 - t0)
         return Fraction(samples[-1][1])
@@ -399,14 +399,14 @@ def _twap_cents(samples, start, end):
                if start < ts < end]
     points.append((end, price_at(end)))
     area = sum(Fraction(t1 - t0) * (p0 + p1) / 2
-               for (t0, p0), (t1, p1) in zip(points, points[1:]))
+               for (t0, p0), (t1, p1) in zip(points, points[1:], strict=False))
     return round(area / (end - start))
 
 
 def _window_gap(by_ts, start, end):
     """Largest uncovered stretch inside [start, end], in seconds."""
     stamps = [start] + sorted(ts for ts in by_ts if start < ts < end) + [end]
-    return max(b - a for a, b in zip(stamps, stamps[1:]))
+    return max(b - a for a, b in zip(stamps, stamps[1:], strict=False))
 
 
 def select_from_samples(samples, hour_end, previous_hour_twap_cents):

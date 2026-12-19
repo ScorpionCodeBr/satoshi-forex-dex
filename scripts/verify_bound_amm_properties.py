@@ -925,7 +925,7 @@ def check_cadence_enforcement(r):
         except bound_amm.BoundAmmError:
             outcomes.append((eur, False, "refused"))
             r.refuse("cadence_min_interval")
-    flips = sum(1 for a, b in zip(outcomes, outcomes[1:])
+    flips = sum(1 for a, b in zip(outcomes, outcomes[1:], strict=False)
                 if a[1] != b[1])
     r.check("cadence_deviation_single_flip",
             flips == 1 and not outcomes[0][1]

@@ -419,8 +419,8 @@ def stats_payload(chain=(0, 0, 0, 0, 0), mempool=(0, 0, 0, 0, 0),
     keys = ("funded_txo_count", "funded_txo_sum",
             "spent_txo_count", "spent_txo_sum", "tx_count")
     return {"address": address,
-            "chain_stats": dict(zip(keys, chain)),
-            "mempool_stats": dict(zip(keys, mempool))}
+            "chain_stats": dict(zip(keys, chain, strict=True)),
+            "mempool_stats": dict(zip(keys, mempool, strict=True))}
 
 
 def funded(sats, address=ADDR):
@@ -523,7 +523,7 @@ def verify_quorum():
     options = balances + (None, "garbage")
     for combo in itertools.product(options, repeat=3):
         def fetch(url, combo=combo):
-            for (label, base), value in zip(ENDPOINTS3, combo):
+            for (label, base), value in zip(ENDPOINTS3, combo, strict=True):
                 if url.startswith(base + "/"):
                     if value is None:
                         raise OSError("timed out")

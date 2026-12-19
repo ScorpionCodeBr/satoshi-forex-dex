@@ -596,12 +596,12 @@ def check_mint_grid(r, reduced):
             seq = [coll_by[(currency, c, mint_cents)]
                    for c in prices]
             r.check("mint_collateral_antitone_in_price",
-                    all(a >= b for a, b in zip(seq, seq[1:])),
+                    all(a >= b for a, b in zip(seq, seq[1:], strict=False)),
                     f"mint={mint_cents} seq={seq}")
         for cents in prices:
             seq = [coll_by[(currency, cents, m)] for m in mints]
             r.check("mint_collateral_monotone_in_mint_size",
-                    all(a <= b for a, b in zip(seq, seq[1:])),
+                    all(a <= b for a, b in zip(seq, seq[1:], strict=False)),
                     f"price={cents} seq={seq}")
     # Zero-collateral boundary flips exactly: collateral is
     # 1 sat at price == mint * 1e8 and the mint refuses before
@@ -773,14 +773,14 @@ def check_redeem_sweep(r, reduced):
     hps = [e["hp_sats"] for _, e in entries]
     fees = [e["redeem_fee_sats"] for _, e in entries]
     r.check("redeem_sweep_step_monotone",
-            all(a <= b for a, b in zip(steps, steps[1:])),
+            all(a <= b for a, b in zip(steps, steps[1:], strict=False)),
             f"steps={steps[:5]}...{steps[-5:]}")
     r.check("redeem_sweep_user_antitone",
-            all(a >= b for a, b in zip(users, users[1:])), "")
+            all(a >= b for a, b in zip(users, users[1:], strict=False)), "")
     r.check("redeem_sweep_hp_monotone",
-            all(a <= b for a, b in zip(hps, hps[1:])), "")
+            all(a <= b for a, b in zip(hps, hps[1:], strict=False)), "")
     r.check("redeem_sweep_fee_antitone",
-            all(a >= b for a, b in zip(fees, fees[1:])), "")
+            all(a >= b for a, b in zip(fees, fees[1:], strict=False)), "")
     r.check("redeem_sweep_endpoints",
             steps[0] == 0 and steps[-1] == SPEC_CET_STEPS - 1,
             f"first={steps[0]} last={steps[-1]}")
@@ -942,7 +942,7 @@ def check_gap_sweep(r, reduced):
                           recovery / mint_cents, where)
     seq = [v for _, v in sorted(recoveries)]
     r.check("gap_recovery_monotone_in_price",
-            all(a <= b for a, b in zip(seq, seq[1:])), "")
+            all(a <= b for a, b in zip(seq, seq[1:], strict=False)), "")
     # Flip exactly at the floor: at/above raises before
     # booking and the same round redeems; one cent below
     # gap-settles (odd P0 included -- no overlap, no hole).
@@ -1023,7 +1023,7 @@ def check_roll_check(r, reduced):
     # The not-due prices form one contiguous interval: due
     # flags flip at most twice across the sweep (due, not
     # due, due).
-    flips = sum(1 for a, b in zip(due_flags, due_flags[1:])
+    flips = sum(1 for a, b in zip(due_flags, due_flags[1:], strict=False)
                 if a != b)
     r.check("roll_check_not_due_interval_contiguous",
             flips <= 2 and not all(due_flags)

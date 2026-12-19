@@ -514,7 +514,7 @@ def check_recentre_boundaries(r, reduced):
                   booked=True), 3_600)):
         dues = [recentre_call(r, age=age, **kwargs).due
                 for age in range(boundary - 600, boundary + 601, 60)]
-        flips_seen = sum(1 for a, b in zip(dues, dues[1:]) if a != b)
+        flips_seen = sum(1 for a, b in zip(dues, dues[1:], strict=False) if a != b)
         r.check("measured_age_fuzz_single_flip",
                 flips_seen == 1 and not dues[0] and dues[-1],
                 f"boundary={boundary} dues={dues}")

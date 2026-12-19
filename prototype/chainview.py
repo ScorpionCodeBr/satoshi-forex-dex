@@ -2939,7 +2939,7 @@ def _bind_raw_tx(view, raw_hex, txid):
         raise ChainViewError(
             f"payload input/output count != raw transaction "
             f"for {txid}")
-    for claimed, actual in zip(view["inputs"], raw["inputs"]):
+    for claimed, actual in zip(view["inputs"], raw["inputs"], strict=True):
         if bool(claimed.get("coinbase")) \
                 != bool(actual.get("coinbase")) \
                 or claimed["sequence"] != actual["sequence"] \
@@ -2949,7 +2949,7 @@ def _bind_raw_tx(view, raw_hex, txid):
             raise ChainViewError(
                 f"payload input {claimed!r} != raw transaction "
                 f"input {actual!r} for {txid}")
-    for claimed, actual in zip(view["outputs"], raw["outputs"]):
+    for claimed, actual in zip(view["outputs"], raw["outputs"], strict=True):
         if claimed["scriptpubkey"] != actual["scriptpubkey"] \
                 or claimed["value_sats"] != actual["value_sats"]:
             raise ChainViewError(
@@ -2971,7 +2971,7 @@ def _bind_prevouts(view, raw, fetch, base, txid):
     """
     cache = {}
     bound = 0
-    for entry, raw_entry in zip(view["inputs"], raw["inputs"]):
+    for entry, raw_entry in zip(view["inputs"], raw["inputs"], strict=True):
         if entry.get("coinbase"):
             continue
         prev_txid = entry["txid"]

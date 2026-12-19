@@ -507,7 +507,7 @@ def _grid_v2_midpoint_sums(p0_cents, leverage_class):
     (P0, class) so the selector is a bisect, not 301 rows."""
     prices = [_grid_v2_price_cents(p0_cents, step, leverage_class)
               for step in range(CET_COUNT)]
-    return tuple(a + b for a, b in zip(prices, prices[1:]))
+    return tuple(a + b for a, b in zip(prices, prices[1:], strict=False))
 
 
 def cet_floor_price_cents(p0_cents, leverage_class="2x",
