@@ -472,7 +472,7 @@ class BulletinBoard:
         peer_entries = peer.entries()
         common = 0
         for local_entry, peer_entry in zip(
-                self._entries, peer_entries, strict=True):
+                self._entries, peer_entries, strict=False):
             if entry_hash(local_entry) != entry_hash(peer_entry):
                 evidence = {
                     "v": 1,
@@ -556,7 +556,7 @@ def check_common_view(roster, context, view_a, view_b):
     board_b = _as_board(roster, context, view_b)
     entries_a, entries_b = board_a.entries(), board_b.entries()
     common = 0
-    for entry_a, entry_b in zip(entries_a, entries_b, strict=True):
+    for entry_a, entry_b in zip(entries_a, entries_b, strict=False):
         if entry_hash(entry_a) != entry_hash(entry_b):
             return {
                 "compatible": False,
