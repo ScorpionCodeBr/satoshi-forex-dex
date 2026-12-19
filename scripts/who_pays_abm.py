@@ -200,7 +200,7 @@ def _split_fee(ledger, label, payer, fee_sats, price, shares):
         amounts.append(amt)
         paid += amt
     ledger.transfer(label, payer, shares[0][0], fee_sats - paid, price)
-    for (payee, _frac), amt in zip(shares[1:], amounts):
+    for (payee, _frac), amt in zip(shares[1:], amounts, strict=False):
         ledger.transfer(label, payer, payee, amt, price)
 
 

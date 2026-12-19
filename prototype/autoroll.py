@@ -337,7 +337,7 @@ def _strict_equal(left, right):
             _strict_equal(left[key], right[key]) for key in left)
     if isinstance(left, list):
         return len(left) == len(right) and all(
-            _strict_equal(a, b) for a, b in zip(left, right))
+            _strict_equal(a, b) for a, b in zip(left, right, strict=True))
     return left == right
 
 

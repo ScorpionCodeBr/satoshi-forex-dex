@@ -65,7 +65,7 @@ def geo_ppm_table(cls):
     rows[below] = 1_000_000
     rows[-1] = 2_000_000
     assert len(rows) == 301 and all(
-        a < b for a, b in zip(rows, rows[1:]))
+        a < b for a, b in zip(rows, rows[1:], strict=False))
     return rows
 
 
@@ -122,7 +122,7 @@ def worst_exact(rows):
     """Exact worst |deviation|: deviation is linear in price for
     a fixed CET, so each interval's worst is at a midpoint edge."""
     worst = Fraction(0)
-    for a, b in zip(rows, rows[1:]):
+    for a, b in zip(rows, rows[1:], strict=False):
         mid = Fraction(a["price_cents"] + b["price_cents"], 2)
         for r in (a, b):
             dev = (Fraction(r["user_sats"]) * mid
