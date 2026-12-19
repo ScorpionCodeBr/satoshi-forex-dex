@@ -249,7 +249,7 @@ def spec_twap_cents(samples, start, end):
     exact Fraction is the stated half-even rule.
     """
     area = Fraction(0)
-    for (t0, p0), (t1, p1) in zip(samples, samples[1:]):
+    for (t0, p0), (t1, p1) in zip(samples, samples[1:], strict=False):
         a, b = max(t0, start), min(t1, end)
         if b <= a:
             continue
@@ -527,7 +527,7 @@ def verify_sample_twaps(r):
         stamps.append(min(3600, stamps[-1] + steps[i % len(steps)]))
         i += 1
     r.check("irregular_hours", 2700 not in stamps
-            and max(b - a for a, b in zip(stamps, stamps[1:])) <= 60,
+            and max(b - a for a, b in zip(stamps, stamps[1:], strict=False)) <= 60,
             "fixture must skip the stress bound within the gap rule")
     for seed in (3, 11, 99):
         check_hour(r, "irregular_hours", lcg_series(seed, stamps),

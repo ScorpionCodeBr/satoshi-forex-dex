@@ -605,7 +605,7 @@ def _strict_equal(a, b):
             _strict_equal(a[k], b[k]) for k in a)
     if isinstance(a, list):
         return len(a) == len(b) and all(
-            _strict_equal(x, y) for x, y in zip(a, b))
+            _strict_equal(x, y) for x, y in zip(a, b, strict=True))
     return a == b
 
 

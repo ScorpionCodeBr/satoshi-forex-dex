@@ -270,7 +270,7 @@ def early_step_for_price(p0_cents, price_cents, leverage_class="2x",
         prices = [_step_price_cents(p0_cents, i, leverage_class, 2)
                   for i in range(td.GRID_STEPS)]
         step = bisect.bisect_left(
-            [a + b for a, b in zip(prices, prices[1:])],
+            [a + b for a, b in zip(prices, prices[1:], strict=False)],
             2 * price_cents)
     elif leverage_class == "2x":
         bps = (price_cents * 10_000 + p0_cents // 2) // p0_cents
@@ -893,7 +893,7 @@ def verify_checkpoint_reveal(announcement, reveal):
     secrets = reveal["digit_secrets"]
     if not isinstance(secrets, list) or len(secrets) != DIGIT_COUNT:
         return ["digit_secrets are not seven secrets"]
-    for digit, (value, secret) in enumerate(zip(digits, secrets)):
+    for digit, (value, secret) in enumerate(zip(digits, secrets, strict=True)):
         if not _verify_secret(
                 secret, announcement["nonce_pubkeys"][digit],
                 announcement["oracle_pubkey"],

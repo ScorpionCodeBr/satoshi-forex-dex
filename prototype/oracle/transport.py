@@ -195,7 +195,7 @@ def _chacha20_block(key, counter, nonce):
         _quarter_round(work, 3, 4, 9, 14)
     return struct.pack(
         "<16I", *[((w + s) & 0xFFFFFFFF)
-                  for w, s in zip(work, state)])
+                  for w, s in zip(work, state, strict=True)])
 
 
 def _chacha20(key, nonce, data, counter=1):
@@ -204,7 +204,7 @@ def _chacha20(key, nonce, data, counter=1):
         block = _chacha20_block(key, counter, nonce)
         counter += 1
         chunk = data[off:off + 64]
-        out.extend(a ^ b for a, b in zip(chunk, block))
+        out.extend(a ^ b for a, b in zip(chunk, block, strict=True))
     return bytes(out)
 
 

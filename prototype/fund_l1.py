@@ -842,11 +842,11 @@ def _pay_above_dust(total, weights):
     while eligible:
         shares = _largest_remainder(
             total, [weights[i] for i in eligible])
-        keep = [i for i, share in zip(eligible, shares)
+        keep = [i for i, share in zip(eligible, shares, strict=True)
                 if share >= DUST_SATS]
         if len(keep) == len(eligible):
             payouts = [0] * len(weights)
-            for i, share in zip(eligible, shares):
+            for i, share in zip(eligible, shares, strict=True):
                 payouts[i] = share
             skipped = [initial[i] if payouts[i] == 0 else 0
                        for i in range(len(weights))]
@@ -1073,7 +1073,7 @@ class EpochFund:
         outputs = [{"amount": amount,
                     "script_pubkey": bytes(m.payout_script)}
                    for m, amount in zip(self.members,
-                                        plan["payouts_sats"])
+                                        plan["payouts_sats"], strict=True)
                    if amount]
         if plan["remainder_sats"]:
             outputs.append({"amount": plan["remainder_sats"],
@@ -1110,7 +1110,7 @@ class EpochFund:
                           "script_pubkey": self.script_pubkey}],
               "outputs": [{"amount": amount,
                            "script_pubkey": bytes(m.payout_script)}
-                          for m, amount in zip(self.members, payouts)
+                          for m, amount in zip(self.members, payouts, strict=True)
                           if amount]}
         return tx, payouts
 
@@ -1201,7 +1201,7 @@ def _verify_signatures(fund, tx, signatures, what, failures,
         failures.append(f"{what} is not signed by every member")
         return
     sighash = tapscript_sighash(tx, input_index, fund.leaf_script)
-    for member, sig in zip(fund.members, signatures):
+    for member, sig in zip(fund.members, signatures, strict=True):
         if not bip340.schnorr_verify(member.holder_xonly,
                                      sighash, sig):
             failures.append(
@@ -1396,7 +1396,7 @@ def verify_epoch_package(fund, fund_outpoint, tiers, package,
                     f"{len(presigs)} pre-signatures for "
                     f"{len(fund.members)} members")
                 continue
-            for member, presig in zip(fund.members, presigs):
+            for member, presig in zip(fund.members, presigs, strict=True):
                 if not adaptor_verify(member.holder_xonly, sighash,
                                       point, presig):
                     failures.append(
@@ -1517,7 +1517,7 @@ class EarlyTranche:
         outputs = [{"amount": amount,
                     "script_pubkey": bytes(m.payout_script)}
                    for m, amount in zip(self.epoch.members,
-                                        plan["payouts_sats"])
+                                        plan["payouts_sats"], strict=True)
                    if amount]
         if plan["remainder_sats"]:
             outputs.append({"amount": plan["remainder_sats"],
@@ -1583,7 +1583,7 @@ class EarlyTranche:
                 if len(presigs) != len(fund.members) or not all(
                         adaptor_verify(m.holder_xonly, sighash,
                                        point, pre)
-                        for m, pre in zip(fund.members, presigs)):
+                        for m, pre in zip(fund.members, presigs, strict=True)):
                     failures.append(
                         f"checkpoint {checkpoint} band {band[0]}: "
                         "pre-signatures do not verify")

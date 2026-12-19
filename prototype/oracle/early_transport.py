@@ -1319,7 +1319,7 @@ class EarlyOperator:
         lam = frost._lagrange_at_zero(signer_ids, self.operator_id)
         values = []
         for nonce, nonce_hex, message in zip(
-                self._snap["nonces"], nonce_hexes, messages):
+                self._snap["nonces"], nonce_hexes, messages, strict=True):
             if nonce["secret"] is None:
                 raise EarlyTransportError(
                     "nonce secret already destroyed without a burn "
@@ -1371,7 +1371,7 @@ class EarlyOperator:
         secrets = []
         for index, (nonce, nonce_hex, message) in enumerate(zip(
                 self._snap["nonces"],
-                _nonce_hexes(self.path, announcement), messages)):
+                _nonce_hexes(self.path, announcement), messages, strict=True)):
             verification = {
                 i: (dkg_transport._decode_point(
                         self._snap["verification_key"][str(i)]),

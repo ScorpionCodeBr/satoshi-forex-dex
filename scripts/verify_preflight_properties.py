@@ -222,7 +222,7 @@ def _wallet(role, index, amounts=(NEED,), n_sources=2,
             "confirmed_sats": confirmed,
             "shortfall_sats": max(0, NEED - confirmed),
             "funding_need_sats": NEED, "source": labels[0],
-            "sources": dict(zip(labels, values)),
+            "sources": dict(zip(labels, values, strict=True)),
             "tip_heights": {label: tip for label in labels},
             "utxos_bound": len(utxos) + len(mempool) if full else 0,
             "utxo_inclusions_bound": len(utxos) if full else 0,
@@ -652,7 +652,7 @@ def verify_ledger_and_key(r, tmp):
 def verify_verdict_and_purity(r, tmp):
     def checks(oks):
         return [{"name": name, "ok": ok, "detail": "d"}
-                for name, ok in zip(CHECK_NAMES, oks)]
+                for name, ok in zip(CHECK_NAMES, oks, strict=True)]
 
     for mask in range(16):
         oks = tuple(bool(mask >> i & 1) for i in range(4))

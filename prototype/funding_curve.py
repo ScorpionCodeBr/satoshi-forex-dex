@@ -76,7 +76,7 @@ def kinked_funding_rate_bps(utilisation_bps, knots=None):
         return knots[0][1]
     if utilisation_bps >= knots[-1][0]:
         return knots[-1][1]
-    for (u0, r0), (u1, r1) in zip(knots, knots[1:]):
+    for (u0, r0), (u1, r1) in zip(knots, knots[1:], strict=False):
         if u0 <= utilisation_bps <= u1:
             return r0 + (r1 - r0) * (utilisation_bps - u0) // (u1 - u0)
     raise AssertionError("unreachable: knots cover [0, last]")

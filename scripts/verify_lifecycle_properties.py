@@ -583,7 +583,7 @@ def check_cet_grid(r):
                 all(a["user_sats"] >= b["user_sats"]
                     and a["hp_sats"] <= b["hp_sats"]
                     for a, b in zip(price_order,
-                                    price_order[1:])),
+                                    price_order[1:], strict=False)),
                 where)
     # Step outside the 303 announced outcomes refuses; 301
     # and 302 themselves are valid (checked per combo above).

@@ -180,7 +180,7 @@ def hp_eval(events, lock, payoffs=None, weekly_credit_per_day=0.0,
     credit_sum = 0.0
     last = len(events) - 1
     for i, ((dt, _r, _price, _final), payoff) in enumerate(
-            zip(events, payoffs)):
+            zip(events, payoffs, strict=True)):
         if payoff == 0.0:
             ruin = True
         credit = weekly_credit_per_day * dt
@@ -220,7 +220,7 @@ def _kinked_rate_fast(utilisation, knots):
     u = utilisation * 10_000.0
     if u <= knots[0][0]:
         return knots[0][1] / 10_000.0
-    for (u0, r0), (u1, r1) in zip(knots, knots[1:]):
+    for (u0, r0), (u1, r1) in zip(knots, knots[1:], strict=False):
         if u <= u1:
             return (r0 + (r1 - r0) * (u - u0) / (u1 - u0)) / 10_000.0
     return knots[-1][1] / 10_000.0

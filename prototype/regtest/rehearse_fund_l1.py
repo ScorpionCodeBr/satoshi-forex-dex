@@ -483,7 +483,7 @@ def main():
                         int(att["secret"], 16)))
         expected = [(amount, m.payout_script.hex())
                     for m, amount in zip(epoch.members,
-                                         deep_plan["payouts_sats"])
+                                         deep_plan["payouts_sats"], strict=True)
                     if amount]
         check(f"deep: draw confirmed, all three holders paid the "
               f"haircut {deep_plan['payouts_sats']} (+1,000 fee = "
@@ -536,7 +536,7 @@ def main():
               "refused rollover",
               outputs_of(raw) == [(a, m.payout_script.hex())
                                   for m, a in zip(s_epoch.members,
-                                                  s_payouts) if a]
+                                                  s_payouts, strict=True) if a]
               and sum(s_payouts) + 1_000
               == s_plan["remainder_sats"])
 

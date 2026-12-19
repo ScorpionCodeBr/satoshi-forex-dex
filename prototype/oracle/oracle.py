@@ -402,7 +402,7 @@ def twap(samples, start, end):
             return samples[0][1]
         if ts >= samples[-1][0]:
             return samples[-1][1]
-        for (t0, p0), (t1, p1) in zip(samples, samples[1:]):
+        for (t0, p0), (t1, p1) in zip(samples, samples[1:], strict=False):
             if t0 <= ts <= t1:
                 return p1 if t1 == t0 else p0 + (p1 - p0) * (ts - t0) / (t1 - t0)
         return samples[-1][1]
@@ -411,7 +411,7 @@ def twap(samples, start, end):
     points += [(ts, p) for ts, p in samples if start < ts < end]
     points.append((end, price_at(end)))
     area = sum((t1 - t0) * (p0 + p1) / 2
-               for (t0, p0), (t1, p1) in zip(points, points[1:]))
+               for (t0, p0), (t1, p1) in zip(points, points[1:], strict=False))
     return area / (end - start)
 
 
