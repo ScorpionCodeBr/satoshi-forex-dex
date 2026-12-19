@@ -43,7 +43,9 @@ def main():
     txt = WHITEPAPER.read_text(encoding="utf-8")
     fails, oks = [], []
 
-    def check(name, got, want, tol=D("0.02")):
+    def check(name, got, want, tol=None):
+        if tol is None:
+            tol = D("0.02")
         if abs(D(str(got)) - D(str(want))) <= tol:
             oks.append(name)
         else:
