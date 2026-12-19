@@ -1226,5 +1226,163 @@ class SpeedRound20261218Test(unittest.TestCase):
                                  old(case, limit))
 
 
+class LedgerStreamingLoadTest(unittest.TestCase):
+    """Load parses and chain-verifies line by line, with a
+    declared per-line ceiling and no total ceiling (speed round
+    queue, 2026-12-18: 50,000 lines used to be parsed in full
+    even with the chain broken at entry 0).
+
+    Error precedence changes on purpose: the first defect in
+    file order is the one reported, so an early chain break now
+    wins over a later malformed or non-UTF-8 line. Every defect
+    still refuses when it is the first one; no earlier test
+    pinned the old parse-everything-first precedence, only the
+    refusals themselves."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "ledger.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def chained(events):
+        """Writer-shaped lines for events, hash chain recomputed
+        the way rewrite_ledger above does it."""
+        lines, prev = [], None
+        for i, event in enumerate(events):
+            entry = dict(event, seq=i, prev_hash=prev)
+            entry["entry_hash"] = hashlib.sha256(
+                lifecycle._canonical(entry)).hexdigest()
+            prev = entry["entry_hash"]
+            lines.append(json.dumps(entry, sort_keys=True))
+        return lines
+
+    def notes(self, count):
+        return self.chained([{"kind": "note", "mode": "dry-run",
+                              "n": i} for i in range(count)])
+
+    def padded_line(self, total_bytes):
+        """One valid chained entry whose line is exactly
+        total_bytes of ASCII (hash length is fixed, so one
+        measurement sizes the pad)."""
+        base = self.chained([{"kind": "note", "mode": "dry-run",
+                              "pad": ""}])[0]
+        line = self.chained([{"kind": "note", "mode": "dry-run",
+                              "pad": "x" * (total_bytes - len(base))}])[0]
+        self.assertEqual(len(line.encode()), total_bytes)
+        return line
+
+    def test_early_chain_break_wins_over_every_later_defect(self):
+        # Deterministic fail-fast proof, no timing: each tail
+        # would raise a DIFFERENT error if it were ever parsed,
+        # decoded or measured, so the chain message proves the
+        # load stopped at entry 0. The old load reported the
+        # tail's error in every case.
+        broken = json.loads(self.notes(1)[0])
+        broken["prev_hash"] = "00" * 32
+        head = (json.dumps(broken, sort_keys=True) + "\n").encode()
+        tails = [b"{not json\n",
+                 b'{"kind": "\xff"}\n',  # invalid UTF-8
+                 b'{"a": 1, "a": 2}\n',  # duplicate key
+                 b"x" * (lifecycle.MAX_LEDGER_LINE_BYTES * 4) + b"\n",
+                 b"{not json\n" * 5000]
+        for tail in tails:
+            self.path.write_bytes(head + tail)
+            with self.assertRaises(lifecycle.LifecycleError) as ctx:
+                lifecycle.Ledger(self.path)
+            self.assertEqual(str(ctx.exception),
+                             "ledger hash chain broken at entry 0")
+
+    def test_break_mid_chain_wins_over_later_malformed_line(self):
+        lines = self.notes(3)
+        tampered = json.loads(lines[2])
+        tampered["n"] = 999  # hash no longer recomputes
+        lines[2] = json.dumps(tampered, sort_keys=True)
+        self.path.write_text("\n".join(lines) + "\n{not json\n")
+        with self.assertRaises(lifecycle.LifecycleError) as ctx:
+            lifecycle.Ledger(self.path)
+        self.assertEqual(
+            str(ctx.exception),
+            "ledger entry 2 hash mismatch (tampered or corrupted)")
+
+    def test_later_defect_still_refuses_when_it_is_the_first(self):
+        # Streaming masks nothing: behind a sound chain the
+        # malformed, non-UTF-8 and non-object lines refuse with
+        # the same messages as before, line numbers included
+        # (blank lines still count and are still skipped).
+        sound = "\n".join(self.notes(2)) + "\n"
+        self.path.write_text(sound + "\n{not json\n")
+        with self.assertRaises(lifecycle.LifecycleError) as ctx:
+            lifecycle.Ledger(self.path)
+        self.assertIn("ledger line 4 is not valid JSON",
+                      str(ctx.exception))
+        self.path.write_bytes(sound.encode() + b'{"kind": "\xff"}\n')
+        with self.assertRaises(lifecycle.LifecycleError) as ctx:
+            lifecycle.Ledger(self.path)
+        self.assertIn("cannot be read as UTF-8 JSONL",
+                      str(ctx.exception))
+        self.path.write_text(sound + '["not", "an", "object"]\n')
+        with self.assertRaises(lifecycle.LifecycleError) as ctx:
+            lifecycle.Ledger(self.path)
+        self.assertEqual(str(ctx.exception),
+                         "ledger entry 2 is not an object")
+
+    def test_crlf_and_blank_lines_load_as_before(self):
+        lines = self.notes(3)
+        self.path.write_bytes(
+            ("\r\n" + "\r\n\r\n".join(lines) + "\r\n").encode())
+        self.assertEqual(len(lifecycle.Ledger(self.path).entries), 3)
+
+    def test_legitimate_long_ledger_loads_and_appends(self):
+        # No total ceiling: a long ledger is the legitimate
+        # shape. 2,000 entries here (the 50,000-line figure is
+        # measured, not re-run in the suite), then one append
+        # through the flock re-read and a reload, unchanged.
+        self.path.write_text("\n".join(self.notes(2000)) + "\n")
+        ledger = lifecycle.Ledger(self.path)
+        self.assertEqual(len(ledger.entries), 2000)
+        entry = ledger.append({"kind": "note", "mode": "dry-run",
+                               "n": 2000})
+        self.assertEqual(entry["seq"], 2000)
+        self.assertEqual(lifecycle.Ledger(self.path).entries,
+                         ledger.entries)
+
+    def test_per_line_ceiling_boundary_at_load(self):
+        cap = lifecycle.MAX_LEDGER_LINE_BYTES
+        self.path.write_text(self.padded_line(cap) + "\n")
+        self.assertEqual(len(lifecycle.Ledger(self.path).entries), 1)
+        # One byte over, and a far-over line that is not even
+        # JSON: the ceiling refuses both before parsing, so the
+        # hostile line is never held or decoded in full.
+        for data in ((self.padded_line(cap + 1) + "\n").encode(),
+                     b"x" * (cap * 8) + b"\n",
+                     b"x" * (cap * 8)):  # no trailing newline either
+            self.path.write_bytes(data)
+            with self.assertRaises(lifecycle.LifecycleError) as ctx:
+                lifecycle.Ledger(self.path)
+            self.assertIn("per-line ceiling", str(ctx.exception))
+
+    def test_append_never_writes_what_load_refuses(self):
+        cap = lifecycle.MAX_LEDGER_LINE_BYTES
+        ledger = lifecycle.Ledger(self.path)
+        with self.assertRaises(lifecycle.LifecycleError) as ctx:
+            ledger.append({"kind": "note", "mode": "dry-run",
+                           "pad": "x" * cap})
+        self.assertIn("per-line ceiling", str(ctx.exception))
+        self.assertEqual(ledger.entries, [])
+        self.assertFalse(self.path.exists())
+        # Exactly at the ceiling appends and reloads: seq 0,
+        # prev_hash null and a 64-hex hash, as padded_line sized.
+        base = len(self.chained([{"kind": "note", "mode": "dry-run",
+                                  "pad": ""}])[0])
+        ledger.append({"kind": "note", "mode": "dry-run",
+                       "pad": "x" * (cap - base)})
+        self.assertEqual(len(self.path.read_bytes()), cap + 1)
+        self.assertEqual(lifecycle.Ledger(self.path).entries,
+                         ledger.entries)
+
+
 if __name__ == "__main__":
     unittest.main()

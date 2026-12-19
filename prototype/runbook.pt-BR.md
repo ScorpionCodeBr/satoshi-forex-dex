@@ -446,7 +446,7 @@ python3 simulate.py                                   # exit 0
 python3 scripts/audit_currency_math.py                # 167 verificações, 0 falhas (2026-12-17)
 (cd prototype && cargo test --offline)                # 165 funções #[test] em Rust contadas no código-fonte (2026-12-18 integração das correções finais; rode as suítes pesadas de coorte em release -- um setup de coorte em debug é cerca de 293 CPU-segundos contra 38,5 em release, DECISIONS 38); NÃO deixa target/debug/wp5_setup (C6)
 (cd prototype && cargo build --offline --bin wp5_setup)  # exigido pelo portão abaixo
-SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1269 testes contados a partir da raiz do repositório (2026-12-18, 0.11.2: +3 regressões da rodada de rapidez, portão do binário incluído)
+SFD_REQUIRE_WP5_BIN=1 python3 -m unittest discover -s prototype/tests  # 1280 testes contados a partir da raiz do repositório (2026-12-18, 0.11.3: +7 regressões de streaming/fail-fast do ledger, +4 de progresso do cap-ladder, portão do binário incluído)
 python3 -m unittest discover -s prototype/oracle/tests # 539 testes contados a partir da raiz do repositório (2026-12-18, 0.11.2: +1 regressão de fronteira de aninhamento profundo)
 python3 -m unittest discover -s tests                  # 113 testes da raiz (simulate/matemática do whitepaper independentes mais as regressões de superfície dos portões) (2026-12-17; os 14 defeitos isolados do simulate.py estão corrigidos e suas regressões passam em força total, fatia B9 fechada); omitido aqui até a passagem de correção de 2026-12-17
 ```

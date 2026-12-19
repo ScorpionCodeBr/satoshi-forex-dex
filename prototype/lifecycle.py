@@ -920,6 +920,19 @@ def _provenance_ok(entry, pin, rolls):
     return False
 
 
+# Per-line ceiling for the ledger, and deliberately NO total
+# ceiling: a legitimate ledger grows without bound, one writer
+# line does not. The four writers emit fixed field shapes
+# (_RECORD_FIELDS: fixed-length hex ids, keys and hashes, integer
+# amounts), measured 2026-12-18 on a real pin/mint/roll/settle
+# flow at 237 / up to 970 / 1,033 / 789 bytes; extreme terms move
+# digit counts by tens of bytes a field, never orders of
+# magnitude. 128 KiB is about 127x the largest line observed, so
+# it refuses only a line no writer here can have produced, and
+# append() refuses to write one load would refuse.
+MAX_LEDGER_LINE_BYTES = 131_072
+
+
 class Ledger:
     """Append-only JSONL ledger with a SHA-256 hash chain."""
 
@@ -928,11 +941,36 @@ class Ledger:
             raise LifecycleError(
                 f"ledger path must be a path, got {path!r}")
         self.path = Path(path)
-        self.entries = self._read_entries(self.path)
-        self._verify_chain(self.entries)
+        self.entries = self._load_entries(self.path)
 
     @staticmethod
-    def _read_entries(path):
+    def _load_entries(path):
+        """Stream the ledger: decode, parse and chain-verify one
+        physical line at a time, so the first defect in file order
+        is the one reported and nothing behind it is read into a
+        record. The old load read, decoded and parsed the whole
+        file before verifying entry 0 (50,000 lines measured in
+        seconds with the chain broken at entry 0, and a later
+        malformed line masked the break). Error precedence
+        therefore changes on purpose -- an early chain break now
+        wins over a later malformed or non-UTF-8 line -- while
+        every refusal and message stays the same when its defect
+        is the first. Binary lines, decoded one at a time, are
+        what makes that exact: a text reader decodes a buffered
+        chunk ahead, so invalid UTF-8 lines later could still
+        surface first. The bounded readline means a line past
+        MAX_LEDGER_LINE_BYTES is refused without ever holding it
+        in full; the file as a whole has no ceiling.
+
+        A physical line is newline-terminated, the only shape
+        append() writes. Blank lines are skipped (and counted),
+        CRLF loads, and the exotic separators str.splitlines
+        knows still split inside a physical line, exactly as the
+        whole-file load split them; the one shape that changes is
+        a file with no newline at all past the ceiling (a CR-only
+        ledger over 128 KiB, say), which is now one overlong
+        physical line instead of many small ones.
+        """
         # O_NOFOLLOW: a ledger path that is a symlink is not the
         # operator's ledger -- loading through it would judge (and
         # appends would extend) whatever file it points at.
@@ -948,36 +986,68 @@ class Ledger:
             raise LifecycleError(
                 f"ledger path {path} cannot be opened: {exc}"
             ) from exc
+        entries, prev, lineno = [], None, 0
         try:
-            with os.fdopen(fd, encoding="utf-8") as fh:
-                text = fh.read()
-        except (OSError, UnicodeDecodeError) as exc:
+            with os.fdopen(fd, "rb") as fh:
+                while True:
+                    # Ceiling + CRLF: a return that fills the bound
+                    # without a newline is overlong however it ends.
+                    raw = fh.readline(MAX_LEDGER_LINE_BYTES + 2)
+                    if not raw:
+                        break
+                    content = raw[:-1] if raw.endswith(b"\n") else raw
+                    if content.endswith(b"\r"):
+                        content = content[:-1]
+                    if len(content) > MAX_LEDGER_LINE_BYTES:
+                        raise LifecycleError(
+                            f"ledger line {lineno + 1} exceeds the "
+                            f"{MAX_LEDGER_LINE_BYTES}-byte per-line "
+                            "ceiling (the largest writer line "
+                            "measured is about 1 KB); refusing to "
+                            "parse it")
+                    try:
+                        text = raw.decode("utf-8")
+                    except UnicodeDecodeError as exc:
+                        raise LifecycleError(
+                            f"ledger path {path} cannot be read as "
+                            f"UTF-8 JSONL: {exc}") from exc
+                    for line in text.splitlines():
+                        lineno += 1
+                        if line.strip():
+                            entry = strict_json_loads(
+                                line, f"ledger line {lineno}")
+                            prev = Ledger._verify_entry(
+                                entry, len(entries), prev)
+                            entries.append(entry)
+        except OSError as exc:
             raise LifecycleError(
                 f"ledger path {path} cannot be read as UTF-8 "
                 f"JSONL: {exc}") from exc
-        entries = []
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            if line.strip():
-                entries.append(strict_json_loads(
-                    line, f"ledger line {lineno}"))
         return entries
+
+    @staticmethod
+    def _verify_entry(entry, i, prev):
+        """One entry against its position and predecessor;
+        returns its hash. The messages are the whole-chain
+        check's, unchanged."""
+        if not isinstance(entry, dict):
+            raise LifecycleError(f"ledger entry {i} is not an object")
+        if not _strict_int_eq(entry.get("seq"), i):
+            raise LifecycleError(f"ledger seq gap at entry {i}")
+        if entry.get("prev_hash") != prev:
+            raise LifecycleError(f"ledger hash chain broken at entry {i}")
+        body = {k: v for k, v in entry.items() if k != "entry_hash"}
+        if hashlib.sha256(_canonical(body)).hexdigest() != \
+                entry.get("entry_hash"):
+            raise LifecycleError(f"ledger entry {i} hash mismatch "
+                                 "(tampered or corrupted)")
+        return entry["entry_hash"]
 
     @staticmethod
     def _verify_chain(entries):
         prev = None
         for i, entry in enumerate(entries):
-            if not isinstance(entry, dict):
-                raise LifecycleError(f"ledger entry {i} is not an object")
-            if not _strict_int_eq(entry.get("seq"), i):
-                raise LifecycleError(f"ledger seq gap at entry {i}")
-            if entry.get("prev_hash") != prev:
-                raise LifecycleError(f"ledger hash chain broken at entry {i}")
-            body = {k: v for k, v in entry.items() if k != "entry_hash"}
-            if hashlib.sha256(_canonical(body)).hexdigest() != \
-                    entry.get("entry_hash"):
-                raise LifecycleError(f"ledger entry {i} hash mismatch "
-                                     "(tampered or corrupted)")
-            prev = entry["entry_hash"]
+            prev = Ledger._verify_entry(entry, i, prev)
 
     def append(self, event):
         """Append one entry durably and exclusively.
@@ -1002,6 +1072,16 @@ class Ledger:
         tear the final line; the strict load then refuses the
         whole ledger rather than replaying a partial history --
         fail closed, operator repairs.
+
+        The re-read keeps this O(n) per append, on purpose: it is
+        what catches a stale instance, an on-disk tamper and a
+        mutated in-memory entry list in one comparison, and a
+        cached file hash would catch only the first two while
+        chaining onto whatever memory now claims. The streaming
+        load makes a broken on-disk ledger refuse at its first
+        defect instead of after a full parse; a sound long ledger
+        still costs a full verified re-read per append, the
+        laboratory ledger's declared scale limit.
         """
         if not isinstance(event, dict):
             raise LifecycleError(
@@ -1014,13 +1094,17 @@ class Ledger:
         entry["entry_hash"] = hashlib.sha256(_canonical(entry)).hexdigest()
         line = (json.dumps(entry, sort_keys=True, allow_nan=False)
                 + "\n").encode("utf-8")
+        if len(line) - 1 > MAX_LEDGER_LINE_BYTES:
+            raise LifecycleError(
+                f"ledger entry exceeds the {MAX_LEDGER_LINE_BYTES}"
+                "-byte per-line ceiling load enforces; refusing "
+                "to write a line the ledger could never reload")
         parent = self.path.parent
         parent.mkdir(parents=True, exist_ok=True)
         dir_fd = os.open(parent, os.O_RDONLY)
         try:
             fcntl.flock(dir_fd, fcntl.LOCK_EX)
-            on_disk = self._read_entries(self.path)
-            self._verify_chain(on_disk)
+            on_disk = self._load_entries(self.path)
             if on_disk != self.entries:
                 raise LifecycleError(
                     "ledger changed on disk since this instance "

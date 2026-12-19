@@ -86,3 +86,48 @@ well capped (frame/body/deadline limits already in place).
 Speed was not bought by cutting any test, check or refusal: every
 fix keeps the same outputs and rejections, with the equivalence or
 outcome pinned by regression.
+
+## Amendment, 2026-12-18 (design 0.11.3): the named queue, worked
+
+The queue above was the next round's work, same day. State still
+unchanged: 37/37 = 100% of the design/motor/simulations, beside
+40.8% of the full vision, NOT a product -- adoption zero, no live
+liquidity, real stability/peg unproven. The 0.11.2 head `ebe9502`
+passed all three hosted workflows (CI 50358861873, Properties
+50358861869, Regtest 50358861774), claimed for that head only.
+
+Closed:
+
+- **Ledger load streams and fails fast.** Binary lines decoded,
+  parsed and chain-verified one at a time; the first defect in file
+  order is the one reported (precedence changes on purpose, every
+  refusal/message unchanged when its defect is first). Measured:
+  50,000 lines broken at entry 0, 0.886-0.918 s CPU before to
+  0.000 s; 50,000 valid lines equal at about 1.84-1.88 s CPU either
+  way (no regression, no gain claimed). `MAX_LEDGER_LINE_BYTES =
+  131072` per line -- about 127x the largest writer line measured
+  (1,033 bytes, a roll; pin 237, mint up to 970, settle 789) -- and
+  deliberately no total ceiling. A 50 MB single line refuses in
+  0.001 s without being held in full; `append` refuses an over-cap
+  line, so load and write agree. Deterministic fail-fast
+  regressions, +7 tests.
+- **`verify_cap_ladder` declares expected scale/time and prints
+  progress** (1,613,004 checks, 14.3 s hosted 2026-12-18, dated;
+  stderr only, stdout/exit unchanged; A/B reduced run identical,
+  49,901 checks, 0 failures; +4 tests).
+
+Still honest limits, not defects bolted over:
+
+- `Ledger.append` stays O(n) per append on purpose: the verified
+  re-read catches a stale instance, an on-disk tamper and a mutated
+  in-memory list in one comparison; a cached hash would catch only
+  the first two. Entries stay in memory O(n). The laboratory
+  ledger's declared scale limit.
+- A file with no newline past the ceiling (CR-only over 128 KiB) is
+  now one overlong physical line; a hand-tampered over-cap entry
+  refuses at load instead of parsing.
+
+Remaining queue: progress for `verify_autoroll` (slowest hosted
+grid, 23.8 s) and the other silent `verify_*` scripts; measured
+size shapes before any ceiling on the other local files. WP6 Signet
+2026-12-22 remains a dated observation, unchanged.

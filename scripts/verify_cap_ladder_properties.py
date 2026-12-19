@@ -61,6 +61,22 @@ journal copy; it does not anchor one against an external
 copy, and a truncated prefix journal replays as the
 earlier state (measured below, not asserted away).
 
+Expected scale and time: the full grid measured 1,613,004
+checks in 14.3 s on the hosted properties runner on
+2026-12-18 (head c642cb9, run 50314480850; see
+.github/workflows/properties.yml). That is a dated
+measurement, not a promise: a loaded local machine timed
+this script out past 120 s the same day, with nothing
+printed to say whether it was working or stuck
+(docs/speed-round-2026-12-18.md). So a direct run now
+declares that expectation up front and prints stage and
+sequence progress with elapsed time -- on stderr only, in
+the bracketed style of scripts/verify.py. Stdout stays
+exactly the result report it always was, FAIL lines stay
+on stderr as before, and no check, grid, constant or exit
+code changes. Importing run_all() (the reduced-grid unit
+tests) prints nothing unless a progress callback is passed.
+
 Usage: python3 scripts/verify_cap_ladder_properties.py
 Exit 0 iff every property holds; nonzero with a counterexample
 otherwise. Standard library only, deterministic.
@@ -71,6 +87,7 @@ import hashlib
 import itertools
 import json
 import sys
+import time
 from fractions import Fraction
 from pathlib import Path
 
@@ -610,11 +627,13 @@ SEQUENCE_ACTIONS = [
 SEQUENCE_ACTIONS_REDUCED = SEQUENCE_ACTIONS[:6]
 
 
-def check_sequences(r, reduced):
+def check_sequences(r, reduced, progress=None):
     actions = SEQUENCE_ACTIONS_REDUCED if reduced \
         else SEQUENCE_ACTIONS
     length = 4 if reduced else 5
-    for sequence in itertools.product(actions, repeat=length):
+    total_sequences = len(actions) ** length
+    for index, sequence in enumerate(
+            itertools.product(actions, repeat=length), start=1):
         ladder = CapLadder(GENESIS)
         now = GENESIS
         for delta, kind, extra in sequence:
@@ -626,6 +645,12 @@ def check_sequences(r, reduced):
         r.check("sequence_replay_reproduces_state",
                 snapshot(replayed) == snapshot(ladder),
                 f"sequence={[a[1] for a in sequence]}")
+        # This loop is most of the wall time, so stage progress
+        # alone would still leave it silent; report periodically.
+        # Counting only -- no check depends on the callback.
+        if progress is not None and (index % 4096 == 0
+                                     or index == total_sequences):
+            progress(f"sequences {index}/{total_sequences}")
     # Two-currency interleavings: events alternate currencies,
     # isolation is checked at every step by attempt().
     pair_actions = [(SPEC_PERIOD, "advance", ()),
@@ -956,17 +981,29 @@ def check_replay_tampering(r, reduced):
                   "longest proper prefix that loads")
 
 
-def run_all(reduced=False):
+def run_all(reduced=False, progress=None):
+    # Same stages, same order, same checks as before progress
+    # existed; progress=None (the unit tests) prints nothing.
     r = Results()
-    check_constants(r)
-    check_genesis(r, reduced)
-    check_advance_boundaries(r, reduced)
-    check_depeg_grid(r, reduced)
-    check_draw_post_mortem(r, reduced)
-    check_mint_grid(r, reduced)
-    check_sequences(r, reduced)
-    check_malformed(r, reduced)
-    check_replay_tampering(r, reduced)
+    stages = (
+        ("constants", lambda: check_constants(r)),
+        ("genesis", lambda: check_genesis(r, reduced)),
+        ("advance_boundaries",
+         lambda: check_advance_boundaries(r, reduced)),
+        ("depeg_grid", lambda: check_depeg_grid(r, reduced)),
+        ("draw_post_mortem",
+         lambda: check_draw_post_mortem(r, reduced)),
+        ("mint_grid", lambda: check_mint_grid(r, reduced)),
+        ("sequences",
+         lambda: check_sequences(r, reduced, progress=progress)),
+        ("malformed", lambda: check_malformed(r, reduced)),
+        ("replay_tampering",
+         lambda: check_replay_tampering(r, reduced)),
+    )
+    for name, stage in stages:
+        if progress is not None:
+            progress(f"stage {name}")
+        stage()
     return r
 
 
@@ -975,7 +1012,19 @@ def _fmt(frac):
 
 
 def main():
-    r = run_all()
+    started = time.monotonic()
+
+    def progress(message):
+        # stderr only: stdout is the result report, unchanged.
+        print(f"[cap_ladder] {message} "
+              f"(elapsed {time.monotonic() - started:.1f}s)",
+              file=sys.stderr, flush=True)
+
+    progress("full grid; expected scale 1,613,004 checks in "
+             "14.3s on the hosted runner (2026-12-18), longer "
+             "on a loaded machine; progress here, result on stdout")
+    r = run_all(progress=progress)
+    progress("checks done; printing result")
     total = sum(r.counts.values())
     print("SFD cap-ladder property verification "
           "(oracle: ROADMAP.md Phases 3-4 and the cap_ladder.py "

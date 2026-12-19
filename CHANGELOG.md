@@ -2,7 +2,7 @@
 
 [Português](CHANGELOG.pt-BR.md)
 
-**Current design version: 0.11.2 (2026-12-18).**
+**Current design version: 0.11.3 (2026-12-18).**
 
 > **Honest label, every version:** this is the design, motor and
 > simulations on the closed ruler in `V1_RULER.md`, **NOT a product**
@@ -29,6 +29,52 @@ after the ruler closed: the design **stays 0.11.x on purpose** --
 1.0.0 is reserved until there are independent operators, the WP6
 Signet roll has been observed, and real liquidity exists. It is not
 an open later decision any more, and no percentage earns it early.
+
+## 0.11.3 — 2026-12-18
+
+Patch: the speed round's named queue, closed where the design was
+clear and left honest where it is not. No design change, no slice
+moved: **37/37 v1.0 slices = 100% of the
+design/motor/simulations, beside 40.8% of the full Phases 0-5
+vision. NOT a product** -- adoption zero, no live liquidity, real
+stability/peg unproven, mainnet only on the author's new express
+decision. The WP6 Signet roll remains a dated observation on
+2026-12-22, unchanged. Dated amendment in
+`docs/speed-round-2026-12-18.md`.
+
+- **The ledger loads streaming and fail-fast.** Binary lines,
+  decoded, parsed and chain-verified one at a time, so the first
+  defect in file order is the one reported (error precedence
+  changes on purpose; every refusal and message is unchanged when
+  its defect is first). 50,000 lines with the chain broken at
+  entry 0: 0.886-0.918 s CPU before, 0.000 s now; 50,000 valid
+  lines equal (about 1.84-1.88 s CPU either way -- no regression,
+  and none claimed as a gain). Per-line ceiling
+  `MAX_LEDGER_LINE_BYTES = 131072`, about 127x the largest writer
+  line measured (1,033 bytes, a roll), deliberately no total
+  ceiling: a legitimate ledger grows without bound, one writer
+  line does not. A 50 MB single line refuses in 0.001 s; `append`
+  refuses to write a line load would refuse. Deterministic
+  fail-fast regressions (+7 tests).
+- **`verify_cap_ladder` declares its expected scale and prints
+  progress.** 1,613,004 checks in 14.3 s on the hosted runner
+  (2026-12-18, dated measurement, not a promise) declared up
+  front; stage and sequence progress with elapsed time on stderr
+  only, stdout and exit code unchanged. A/B reduced run identical:
+  49,901 checks, 0 failures (+4 tests).
+- **Previous head confirmed green:** `ebe9502` (0.11.2) passed all
+  three hosted workflows -- CI run 50358861873, Properties run
+  50358861869, Regtest run 50358861774 -- claimed for that head
+  only.
+- Honest limits kept: `Ledger.append` stays O(n) per append on
+  purpose (the re-read is what catches a stale instance, an
+  on-disk tamper and a mutated in-memory list in one comparison),
+  entries stay in memory O(n), a CR-only file past the per-line
+  ceiling is now one overlong physical line, and a hand-tampered
+  over-ceiling entry refuses at load. Remaining queue:
+  `verify_autoroll` progress (slowest hosted grid, 23.8 s) and the
+  other silent `verify_*` scripts; size ceilings for the other
+  local files, still not bolted on without a measured shape.
 
 ## 0.11.2 — 2026-12-18
 

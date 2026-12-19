@@ -7509,3 +7509,17 @@ regtest-offline e docs-sync não mudam. Números, condições e limites
 honestos em `docs/speed-round-2026-12-18.pt-BR.md`. 37/37 do
 laboratório, ao lado de 40,8% da visão completa, NÃO um produto;
 0.11.x de propósito.
+
+Nota de contagem, 2026-12-18 (fila de rapidez, desenho 0.11.3; supera
+os totais acima, que ficam como registro do seu dia): a descoberta a
+partir da raiz do repositório conta 1280 testes em `prototype/tests`
+(+7 regressões de streaming/fail-fast do ledger, +4 de progresso do
+cap-ladder) e 539 testes em `prototype/oracle/tests` (sem mudança);
+as contagens de Rust, raiz, regtest-offline e docs-sync não mudam. A
+cabeça anterior `ebe9502` passou nos três workflows hospedados (CI
+50358861873, Properties 50358861869, Regtest 50358861774),
+reivindicado só para aquela cabeça. Números e limites na emenda
+datada de `docs/speed-round-2026-12-18.pt-BR.md`. 37/37 do
+laboratório, ao lado de 40,8% da visão completa, NÃO um produto;
+0.11.x de propósito; observação datada WP6 Signet 2026-12-22 sem
+mudança.

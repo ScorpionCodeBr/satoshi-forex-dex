@@ -41,7 +41,7 @@ Manifesto: [MANIFESTO.md](MANIFESTO.md) ·
 Full design: [WHITEPAPER.md](WHITEPAPER.md) ·
 Closed v1.0 ruler: [V1_RULER.md](V1_RULER.md) ·
 Manual (start here): [MANUAL.md](MANUAL.md) ·
-Design version **0.11.2** (2026-12-18; 0.11.x on purpose, 1.0.0 reserved for independent operators, WP6 observed, and real liquidity): [CHANGELOG.md](CHANGELOG.md) —
+Design version **0.11.3** (2026-12-18; 0.11.x on purpose, 1.0.0 reserved for independent operators, WP6 observed, and real liquidity): [CHANGELOG.md](CHANGELOG.md) —
 design, motor and simulations on the closed ruler, NOT a product:
 adoption zero, no live liquidity, real stability/peg unproven,
 mainnet only on the owner's new express decision.

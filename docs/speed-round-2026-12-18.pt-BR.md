@@ -92,3 +92,51 @@ rede é bem limitada (tetos de frame/corpo/prazo já existiam).
 Rapidez não foi comprada cortando teste, checagem ou recusa: cada
 correção mantém as mesmas saídas e rejeições, com a equivalência ou
 o resultado presos por regressão.
+
+## Emenda, 2026-12-18 (desenho 0.11.3): a fila nomeada, trabalhada
+
+A fila acima foi o trabalho da rodada seguinte, no mesmo dia. Estado
+ainda sem mudança: 37/37 = 100% do desenho/motor/simulações, ao lado
+de 40,8% da visão completa, NÃO um produto -- adoção zero, sem
+liquidez viva, estabilidade/peg reais não provados. A cabeça 0.11.2
+`ebe9502` passou nos três workflows hospedados (CI 50358861873,
+Properties 50358861869, Regtest 50358861774), reivindicado só para
+aquela cabeça.
+
+Fechado:
+
+- **A carga do ledger é streaming e fail-fast.** Linhas binárias
+  decodificadas, parseadas e verificadas na cadeia uma a uma; o
+  primeiro defeito na ordem do arquivo é o reportado (a precedência
+  muda de propósito, cada recusa/mensagem igual quando o defeito
+  dela é o primeiro). Medido: 50.000 linhas quebradas na entrada 0,
+  0,886-0,918 s de CPU antes para 0,000 s; 50.000 linhas válidas
+  iguais em cerca de 1,84-1,88 s de CPU dos dois jeitos (sem
+  regressão, nenhum ganho reivindicado). `MAX_LEDGER_LINE_BYTES =
+  131072` por linha -- cerca de 127x a maior linha de escritor
+  medida (1.033 bytes, um roll; pin 237, mint até 970, settle 789)
+  -- e deliberadamente sem teto total. Uma linha única de 50 MB
+  recusa em 0,001 s sem ser segurada inteira; o `append` recusa
+  linha acima do teto, então carga e escrita concordam. Regressões
+  fail-fast determinísticas, +7 testes.
+- **O `verify_cap_ladder` declara escala/tempo esperados e imprime
+  progresso** (1.613.004 checagens, 14,3 s hospedado 2026-12-18,
+  datado; só stderr, stdout/saída sem mudança; corrida reduzida A/B
+  idêntica, 49.901 checagens, 0 falhas; +4 testes).
+
+Limites ainda honestos, não defeitos tampados:
+
+- O `Ledger.append` continua O(n) por append de propósito: a
+  releitura verificada pega instância velha, adulteração em disco e
+  lista em memória mutada numa comparação só; um hash em cache
+  pegaria só os dois primeiros. As entradas ficam em memória O(n).
+  O limite de escala declarado do ledger de laboratório.
+- Um arquivo sem newline além do teto (só-CR acima de 128 KiB) agora
+  é uma linha física longa demais; uma entrada adulterada à mão
+  acima do teto recusa na carga em vez de parsear.
+
+Fila restante: progresso para o `verify_autoroll` (grade hospedada
+mais lenta, 23,8 s) e os outros scripts `verify_*` silenciosos;
+formas de tamanho medidas antes de qualquer teto nos outros arquivos
+locais. WP6 Signet 2026-12-22 continua observação datada, sem
+mudança.

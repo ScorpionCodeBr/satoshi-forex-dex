@@ -2,7 +2,7 @@
 
 [English](CHANGELOG.md)
 
-**Versão atual do desenho: 0.11.2 (2026-12-18).**
+**Versão atual do desenho: 0.11.3 (2026-12-18).**
 
 > **Rótulo honesto, em toda versão:** isto é o desenho, o motor e as
 > simulações na régua fechada de `V1_RULER.pt-BR.md`, **NÃO um
@@ -31,6 +31,53 @@ de propósito** -- 1.0.0 está reservado até existirem operadores
 independentes, a rolagem Signet do WP6 ter sido observada e haver
 liquidez real. Não é mais decisão posterior aberta, e nenhum
 percentual o ganha cedo.
+
+## 0.11.3 — 2026-12-18
+
+Patch: a fila nomeada da rodada de rapidez, fechada onde o desenho
+era claro e mantida honesta onde não é. Sem mudança de desenho,
+nenhuma fatia movida: **37/37 fatias da v1.0 = 100% do
+desenho/motor/simulações, ao lado de 40,8% da visão completa das
+Fases 0-5. NÃO um produto** -- adoção zero, sem liquidez viva,
+estabilidade/peg reais não provados, mainnet só com decisão
+expressa nova do autor. O roll WP6 na Signet continua observação
+datada em 2026-12-22, sem mudança. Emenda datada em
+`docs/speed-round-2026-12-18.pt-BR.md`.
+
+- **O ledger carrega em streaming e fail-fast.** Linhas binárias,
+  decodificadas, parseadas e verificadas na cadeia uma a uma, de
+  modo que o primeiro defeito na ordem do arquivo é o reportado (a
+  precedência de erro muda de propósito; cada recusa e mensagem
+  fica igual quando o defeito dela é o primeiro). 50.000 linhas
+  com a cadeia quebrada na entrada 0: 0,886-0,918 s de CPU antes,
+  0,000 s agora; 50.000 linhas válidas iguais (cerca de 1,84-1,88 s
+  de CPU dos dois jeitos -- sem regressão, e nenhuma reivindicada
+  como ganho). Teto por linha `MAX_LEDGER_LINE_BYTES = 131072`,
+  cerca de 127x a maior linha de escritor medida (1.033 bytes, um
+  roll), deliberadamente sem teto total: um ledger legítimo cresce
+  sem limite, uma linha de escritor não. Uma linha única de 50 MB
+  recusa em 0,001 s; o `append` recusa escrever linha que a carga
+  recusaria. Regressões fail-fast determinísticas (+7 testes).
+- **O `verify_cap_ladder` declara a escala esperada e imprime
+  progresso.** 1.613.004 checagens em 14,3 s no runner hospedado
+  (2026-12-18, medição datada, não promessa) declaradas na frente;
+  progresso de estágio e de sequências com tempo decorrido só no
+  stderr, stdout e código de saída sem mudança. Corrida reduzida
+  A/B idêntica: 49.901 checagens, 0 falhas (+4 testes).
+- **Cabeça anterior confirmada verde:** `ebe9502` (0.11.2) passou
+  nos três workflows hospedados -- CI corrida 50358861873,
+  Properties corrida 50358861869, Regtest corrida 50358861774 --
+  reivindicado só para aquela cabeça.
+- Limites honestos mantidos: o `Ledger.append` continua O(n) por
+  append de propósito (a releitura é o que pega instância velha,
+  adulteração em disco e lista em memória mutada numa comparação
+  só), as entradas ficam em memória O(n), um arquivo só-CR além do
+  teto por linha agora é uma linha física longa demais, e uma
+  entrada adulterada à mão acima do teto recusa na carga. Fila
+  restante: progresso do `verify_autoroll` (grade hospedada mais
+  lenta, 23,8 s) e os outros scripts `verify_*` silenciosos; tetos
+  de tamanho para os outros arquivos locais, ainda não pregados
+  sem forma medida.
 
 ## 0.11.2 — 2026-12-18
 

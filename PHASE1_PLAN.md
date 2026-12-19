@@ -6712,3 +6712,16 @@ deep-nesting boundary regression); Rust, root, regtest-offline and
 docs-sync counts are unchanged. Numbers, conditions and honest
 limits in `docs/speed-round-2026-12-18.md`. 37/37 of the laboratory,
 beside 40.8% full vision, NOT a product; 0.11.x on purpose.
+
+Count note, 2026-12-18 (speed queue, design 0.11.3; supersedes the
+totals above, which stand as their day's record): discovery from the
+repo root counts 1280 tests in `prototype/tests` (+7 ledger
+streaming/fail-fast regressions, +4 cap-ladder progress) and 539
+tests in `prototype/oracle/tests` (unchanged); Rust, root,
+regtest-offline and docs-sync counts are unchanged. The previous
+head `ebe9502` passed all three hosted workflows (CI 50358861873,
+Properties 50358861869, Regtest 50358861774), claimed for that head
+only. Numbers and limits in the dated amendment of
+`docs/speed-round-2026-12-18.md`. 37/37 of the laboratory, beside
+40.8% full vision, NOT a product; 0.11.x on purpose; WP6 Signet
+2026-12-22 dated observation unchanged.
