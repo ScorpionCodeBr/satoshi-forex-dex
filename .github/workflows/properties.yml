@@ -61,7 +61,7 @@ jobs:
           - verify_stress_twap_properties.py
           - verify_wp5_properties.py
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The runner context does not exist in a job-level env (that
       # is exactly what made the first hosted push unrunnable,
       # 2026-12-18); set the roomy TMPDIR from a step instead.
@@ -69,7 +69,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sfd-tmp"
           echo "TMPDIR=$RUNNER_TEMP/sfd-tmp" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Run ${{ matrix.script }} (full grid)
