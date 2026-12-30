@@ -109,7 +109,7 @@ jobs:
           - rehearse_grid_v2.py
           - rehearse_insured_funding.py
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The runner context does not exist in a job-level env (that
       # is exactly what made the first hosted push unrunnable,
       # 2026-12-18); set the roomy TMPDIR from a step instead.
@@ -117,7 +117,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sfd-tmp"
           echo "TMPDIR=$RUNNER_TEMP/sfd-tmp" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Pin Rust toolchain
@@ -141,7 +141,7 @@ jobs:
             "$HOME/.local/bin/"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/bitcoind" --version | head -1
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -186,7 +186,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # The runner context does not exist in a job-level env (that
       # is exactly what made the first hosted push unrunnable,
       # 2026-12-18); set the roomy TMPDIR from a step instead.
@@ -194,7 +194,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sfd-tmp"
           echo "TMPDIR=$RUNNER_TEMP/sfd-tmp" >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - name: Pin Rust toolchain
@@ -218,7 +218,7 @@ jobs:
             "$HOME/.local/bin/"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/bitcoind" --version | head -1
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
